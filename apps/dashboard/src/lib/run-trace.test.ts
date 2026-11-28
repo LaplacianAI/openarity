@@ -243,6 +243,17 @@ describe("groupTrace", () => {
     expect(stepsOf(t)[0]?.other).toEqual([during]);
   });
 
+  it("shows what the run asked the person, and how it ended", () => {
+    const trace = groupTrace([
+      e("asked", { tool_call_id: "c1", question_id: "q1", agent: "hub", question: "Which tag?" }),
+      e("answered", { question_id: "q1", status: "answered" }),
+    ]);
+    expect(trace.items).toEqual([
+      { type: "asked", text: "Which tag?" },
+      { type: "answered", status: "answered" },
+    ]);
+  });
+
   it("shows what the run told the person while it worked", () => {
     const trace = groupTrace([
       e("said", { tool_call_id: "c1", agent: "hub", text: "v0.4.0 is tagged" }),

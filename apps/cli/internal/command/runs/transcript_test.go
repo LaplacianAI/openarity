@@ -1169,3 +1169,26 @@ func TestWhatTheRunSaidIsShownUnderALine(t *testing.T) {
 		t.Errorf("out = %q", out)
 	}
 }
+
+// A question the run asked is a line saying so with the question under it,
+// made safe like an answer, and how it ended is a line of its own.
+func TestAQuestionAndItsEndAreShown(t *testing.T) {
+	stream := frameOf("1", "asked", `{"tool_call_id":"c1","question_id":"q1","agent":"release","question":"Tag v1.0.0\u001b[2J or v0.4.0?"}`) +
+		frameOf("2", "waiting", `{"reason":"question","said":"I need the tag."}`) +
+		frameOf("3", "answered", `{"question_id":"q1","status":"answered"}`) +
+		frameOf("4", "answered", `{"question_id":"q2","status":"expired"}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	for _, want := range []string{
+		"? asked the person\n  Tag v1.0.0 or v0.4.0?\n",
+		"⏸ waiting for the person's answer\n  I need the tag.\n",
+		"✓ the person answered\n",
+		"· nobody answered in time\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("out = %q, want %q in it", out, want)
+		}
+	}
+}

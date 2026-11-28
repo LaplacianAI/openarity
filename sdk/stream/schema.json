@@ -191,7 +191,7 @@
       "properties": {
         "at": { "$ref": "#/$defs/envelope/properties/at" },
         "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
-        "reason": { "type": "string", "description": "What the run waits for: approval, a person's answer; or sandbox, room in the team's sandbox." },
+        "reason": { "type": "string", "description": "What the run waits for: approval, a person's answer to a request; question, a person's answer to what it asked; or sandbox, room in the team's sandbox." },
         "said": { "type": "string", "description": "What the run told the person, in its own words." }
       }
     },
@@ -215,6 +215,29 @@
         "tool_call_id": { "type": "string", "description": "The call that said it." },
         "agent": { "type": "string", "description": "The agent of the run that said it; for a delegate, not the one answering." },
         "text": { "type": "string" }
+      }
+    },
+    "asked": {
+      "type": "object",
+      "required": ["tool_call_id", "question_id", "agent", "question"],
+      "properties": {
+        "at": { "$ref": "#/$defs/envelope/properties/at" },
+        "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
+        "tool_call_id": { "type": "string", "description": "The call that asked." },
+        "question_id": { "type": "string" },
+        "agent": { "type": "string", "description": "The agent of the run that asked; for a delegate, not the one answering." },
+        "question": { "type": "string" }
+      }
+    },
+    "answered": {
+      "type": "object",
+      "required": ["question_id", "status"],
+      "properties": {
+        "at": { "$ref": "#/$defs/envelope/properties/at" },
+        "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
+        "question_id": { "type": "string" },
+        "tool_call_id": { "type": "string", "description": "The call that asked." },
+        "status": { "type": "string", "enum": ["answered", "expired", "cancelled"] }
       }
     },
     "custom": {

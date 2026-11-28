@@ -1541,6 +1541,7 @@ UPDATE runs SET
 WHERE runs.id = $1 AND runs.status = 'waiting'
   AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.root_run_id = runs.id AND a.status = 'pending')
   AND NOT EXISTS (SELECT 1 FROM room_waits w WHERE w.root_run_id = runs.id AND w.ended IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.root_run_id = runs.id AND q.status = 'pending')
 RETURNING runs.id, runs.attempt
 `
 
@@ -1550,7 +1551,7 @@ type RequeueAnsweredRow struct {
 }
 
 // A parked run whose tree waits on nothing more (no person to answer, no
-// room still waited for) is queued again, under its
+// question still asked, no room still waited for) is queued again, under its
 // next attempt: a finished DBOS workflow id never runs again, so each resume
 // is a workflow of its own. The time spent waiting is not the run's.
 func (q *Queries) RequeueAnswered(ctx context.Context, id uuid.UUID) (RequeueAnsweredRow, error) {
@@ -1563,27 +1564,36 @@ func (q *Queries) RequeueAnswered(ctx context.Context, id uuid.UUID) (RequeueAns
 const runAwaits = `-- name: RunAwaits :one
 WITH w AS (
     SELECT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = $1::uuid AND a.told_at IS NULL) AS asked,
+           EXISTS (SELECT 1 FROM questions q WHERE q.run_id = $1::uuid AND q.told_at IS NULL) AS questioned,
            EXISTS (SELECT 1 FROM room_waits r WHERE r.run_id = $1::uuid AND r.told_at IS NULL) AS room,
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = $1::uuid AND c.status = 'waiting') AS child,
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = $1::uuid AND c.status = 'waiting'
-                   AND c.waiting_for IS DISTINCT FROM 'sandbox') AS child_person
+                   AND c.waiting_for IS DISTINCT FROM 'sandbox' AND c.waiting_for IS DISTINCT FROM 'question') AS child_approval,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = $1::uuid AND c.status = 'waiting'
+                   AND c.waiting_for = 'question') AS child_question
 )
-SELECT (asked OR room OR child)::bool AS awaits, (asked OR child_person)::bool AS person FROM w
+SELECT (asked OR questioned OR room OR child)::bool AS awaits,
+       (asked OR questioned OR child_approval OR child_question)::bool AS person,
+       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question
+FROM w
 `
 
 type RunAwaitsRow struct {
-	Awaits bool
-	Person bool
+	Awaits   bool
+	Person   bool
+	Question bool
 }
 
 // Whether a run whose turn has ended is waiting rather than finished: a
-// request it made that its model has not been told the answer to, a wait
-// for sandbox room it has not been told the end of, or a child that waits.
-// person is whether any of that is a person's to answer, here or below.
+// request it made, or a question it asked, that its model has not been told
+// the answer to, a wait for sandbox room it has not been told the end of, or
+// a child that waits. person is whether any of that is a person's to answer,
+// here or below; question is whether all of a person's part is questions,
+// no approval among it.
 func (q *Queries) RunAwaits(ctx context.Context, id uuid.UUID) (RunAwaitsRow, error) {
 	row := q.db.QueryRow(ctx, runAwaits, id)
 	var i RunAwaitsRow
-	err := row.Scan(&i.Awaits, &i.Person)
+	err := row.Scan(&i.Awaits, &i.Person, &i.Question)
 	return i, err
 }
 

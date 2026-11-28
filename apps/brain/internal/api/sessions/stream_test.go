@@ -140,6 +140,15 @@ func TestEveryRecordedKindBecomesItsEvent(t *testing.T) {
 			eventRow(23, "said", &run, `{"tool_call_id":"c10","agent":"release","text":"v0.4.0 is tagged"}`),
 			stream.Said{ToolCallID: "c10", Agent: "release", Text: "v0.4.0 is tagged"},
 		},
+		// As the runtime writes them: ask.go, and AppendAnsweredEvent.
+		{
+			eventRow(24, "asked", &run, `{"tool_call_id":"c11","question_id":"q1","agent":"release","question":"Which tag?"}`),
+			stream.Asked{ToolCallID: "c11", QuestionID: "q1", Agent: "release", Question: "Which tag?"},
+		},
+		{
+			eventRow(25, "answered", &run, `{"question_id":"q1","tool_call_id":"c11","status":"cancelled"}`),
+			stream.Answered{QuestionID: "q1", ToolCallID: "c11", Status: "cancelled"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.row.Kind, func(t *testing.T) {

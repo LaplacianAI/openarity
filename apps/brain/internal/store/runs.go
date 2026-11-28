@@ -159,12 +159,22 @@ func answerChannel(ctx context.Context, q *db.Queries, run db.Run, finish db.Fin
 }
 
 // endApprovals cancels what a run tree that has ended still asks, and says so
-// on each asking run, so a channel can take its prompt down, and ends what it
-// still waits for in the sandbox, so the sweep makes no room for it. The
+// on each asking run, so a channel can take its prompt down, ends its
+// questions, so the person's next message is no answer to them, and ends what
+// it still waits for in the sandbox, so the sweep makes no room for it. The
 // caller holds the tree's session.
 func endApprovals(ctx context.Context, q *db.Queries, root uuid.UUID) error {
 	if _, err := q.EndTreeRoomWaits(ctx, db.EndTreeRoomWaitsParams{RootRunID: root, Ended: db.RoomWaitCancelled}); err != nil {
 		return fmt.Errorf("end what run %s waits for in the sandbox: %w", root, err)
+	}
+	cancelled, err := q.CancelTreeQuestions(ctx, root)
+	if err != nil {
+		return fmt.Errorf("end what run %s still asks its person: %w", root, err)
+	}
+	for _, id := range cancelled {
+		if err := q.AppendAnsweredEvent(ctx, id); err != nil {
+			return fmt.Errorf("record that question %s was cancelled: %w", id, err)
+		}
 	}
 	ended, err := q.CancelRunApprovals(ctx, root)
 	if err != nil {

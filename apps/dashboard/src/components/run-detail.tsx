@@ -737,6 +737,10 @@ function TraceView({
                   <span className="font-medium text-foreground">
                     Waiting for room in the sandbox
                   </span>
+                ) : item.reason === "question" ? (
+                  <span className="font-medium text-foreground">
+                    Waiting for the person's answer
+                  </span>
                 ) : (
                   <>
                     <span className="font-medium text-foreground">Waiting for a person</span>
@@ -768,6 +772,25 @@ function TraceView({
               <Note key={key} kind="said">
                 <span className="font-medium text-foreground">Told the person</span>
                 <span className="mt-0.5 block whitespace-pre-wrap">{item.text}</span>
+              </Note>
+            );
+          case "asked":
+            return (
+              <Note key={key} kind="asked">
+                <span className="font-medium text-foreground">Asked the person</span>
+                <span className="mt-0.5 block whitespace-pre-wrap">{item.text}</span>
+              </Note>
+            );
+          case "answered":
+            return (
+              <Note key={key} kind="answered">
+                <span className="font-medium text-foreground">
+                  {item.status === "answered"
+                    ? "The person answered"
+                    : item.status === "expired"
+                      ? "Nobody answered in time"
+                      : "The question was no longer asked"}
+                </span>
               </Note>
             );
           default:

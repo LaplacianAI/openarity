@@ -8071,7 +8071,9 @@ type ClientInterface interface {
 	// and hears the answer in `approval_decided`. A run the team's sandbox
 	// has no room for waits in `run_waiting` too, its `reason` `sandbox`.
 	// A file a run hands the person is `file_sent`, and something it tells
-	// them while it works is `said`.
+	// them while it works is `said`. A run that asks them something it
+	// cannot go on without says so in `asked`, waits in `run_waiting`, its
+	// `reason` `question`, and hears how it ended in `answered`.
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
 	// conversation until the client leaves, with a `: keep-alive` comment
@@ -11576,7 +11578,9 @@ func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID 
 // and hears the answer in `approval_decided`. A run the team's sandbox
 // has no room for waits in `run_waiting` too, its `reason` `sandbox`.
 // A file a run hands the person is `file_sent`, and something it tells
-// them while it works is `said`.
+// them while it works is `said`. A run that asks them something it
+// cannot go on without says so in `asked`, waits in `run_waiting`, its
+// `reason` `question`, and hears how it ended in `answered`.
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the
 // conversation until the client leaves, with a `: keep-alive` comment
@@ -20784,7 +20788,9 @@ type ClientWithResponsesInterface interface {
 	// and hears the answer in `approval_decided`. A run the team's sandbox
 	// has no room for waits in `run_waiting` too, its `reason` `sandbox`.
 	// A file a run hands the person is `file_sent`, and something it tells
-	// them while it works is `said`.
+	// them while it works is `said`. A run that asks them something it
+	// cannot go on without says so in `asked`, waits in `run_waiting`, its
+	// `reason` `question`, and hears how it ended in `answered`.
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
 	// conversation until the client leaves, with a `: keep-alive` comment
@@ -29612,7 +29618,9 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 // and hears the answer in `approval_decided`. A run the team's sandbox
 // has no room for waits in `run_waiting` too, its `reason` `sandbox`.
 // A file a run hands the person is `file_sent`, and something it tells
-// them while it works is `said`.
+// them while it works is `said`. A run that asks them something it
+// cannot go on without says so in `asked`, waits in `run_waiting`, its
+// `reason` `question`, and hears how it ended in `answered`.
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the
 // conversation until the client leaves, with a `: keep-alive` comment

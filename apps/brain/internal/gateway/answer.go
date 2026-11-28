@@ -63,6 +63,12 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{unanswered: "the sender's member may not start runs"}, nil
 	}
 
+	// A run that asked its person something is waiting on this: the
+	// message is their answer, never a steer that would give it up.
+	if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID); answered || err != nil {
+		return out, err
+	}
+
 	active, err := q.ActiveSessionRun(ctx, s.ID)
 	switch {
 	case err == nil:

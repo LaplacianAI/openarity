@@ -1,0 +1,76 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// Questions is what answering a run's question takes.
+type Questions interface {
+	PendingSessionQuestion(ctx context.Context, arg db.PendingSessionQuestionParams) (db.Question, error)
+	PendingAutomationQuestion(ctx context.Context, arg db.PendingAutomationQuestionParams) (db.Question, error)
+	AnswerQuestion(ctx context.Context, arg db.AnswerQuestionParams) (db.Question, error)
+	AppendAnsweredEvent(ctx context.Context, id uuid.UUID) error
+	LockRunSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	RequeueAnswered(ctx context.Context, id uuid.UUID) (db.RequeueAnsweredRow, error)
+}
+
+// answerQuestion is a message that answers what a run asked its person: the
+// oldest question still waiting in this conversation for its sender, as a
+// run asks the person it runs for and nobody else in a group answers it, or, in a person's own
+// chat with none, the oldest their schedules or watchers ask there, whose
+// runs are in conversations of their own. The message is the answer, not a
+// steer and not a run's input, and gives up nothing else the tree waits for.
+// It is left unmarked, neither asking nor a tap's answer, so it stays in the
+// conversation as what they wrote, and no run takes it. false is no question
+// it answers.
+func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID) (outcome, bool, error) {
+	asked, err := q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{SessionID: s.ID, UserID: m.UserID})
+	if errors.Is(err, pgx.ErrNoRows) && s.ScheduleID == nil && s.WatcherID == nil && s.ProviderRef != nil {
+		asked, err = q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
+			ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,
+		})
+	}
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return outcome{}, false, nil
+	case err != nil:
+		return outcome{}, false, fmt.Errorf("questions waiting for %s: %w", m.UserID, err)
+	}
+
+	// Under the root's session, as every writer of a run takes it: the
+	// sweep expiring it, and the tree ending, take the same lock.
+	if _, err := q.LockRunSession(ctx, asked.RootRunID); err != nil {
+		return outcome{}, false, fmt.Errorf("lock the session of run %s: %w", asked.RootRunID, err)
+	}
+	answered, err := q.AnswerQuestion(ctx, db.AnswerQuestionParams{
+		ID: asked.ID, Answer: inputOf(m), AnsweredBy: &m.UserID, MessageID: &messageID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Ended or past its time since it was read: the message is what
+		// it would have been with no question.
+		return outcome{}, false, nil
+	}
+	if err != nil {
+		return outcome{}, false, fmt.Errorf("answer question %s: %w", asked.ID, err)
+	}
+	if err := q.AppendAnsweredEvent(ctx, answered.ID); err != nil {
+		return outcome{}, false, fmt.Errorf("record that question %s was answered: %w", answered.ID, err)
+	}
+	row, err := q.RequeueAnswered(ctx, answered.RootRunID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Still running or parking, or waiting on something else: its park,
+		// or the last answer, queues it.
+		return outcome{steered: answered.RootRunID}, true, nil
+	case err != nil:
+		return outcome{}, false, fmt.Errorf("queue run %s again: %w", answered.RootRunID, err)
+	}
+	return outcome{steered: answered.RootRunID, resumed: &row}, true, nil
+}

@@ -467,6 +467,24 @@ type Proposal struct {
 	AppliedAt *time.Time
 }
 
+type Question struct {
+	ID         uuid.UUID
+	TeamID     uuid.UUID
+	RunID      uuid.UUID
+	RootRunID  uuid.UUID
+	SessionID  uuid.UUID
+	CallID     string
+	Question   string
+	Status     string
+	Answer     *string
+	AnsweredBy *uuid.UUID
+	MessageID  *uuid.UUID
+	ExpiresAt  time.Time
+	CreatedAt  time.Time
+	EndedAt    *time.Time
+	ToldAt     *time.Time
+}
+
 type Reply struct {
 	ID            int64
 	TeamID        uuid.UUID
