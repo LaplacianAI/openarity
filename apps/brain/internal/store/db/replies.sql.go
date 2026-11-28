@@ -240,7 +240,9 @@ const getReplyReach = `-- name: GetReplyReach :one
 SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL
         AND (s.channel_id IS NULL OR ch.provider = 'dashboard'
              OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))))::bool AS answers,
-       (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed
+       (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,
+       (s.channel_id IS NULL OR ch.provider = 'dashboard'
+        OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)))::bool AS asks
 FROM runs r
 JOIN runs root ON root.id = r.root_run_id
 JOIN sessions s ON s.id = root.session_id
@@ -251,6 +253,7 @@ WHERE r.id = $1::uuid
 type GetReplyReachRow struct {
 	Answers  bool
 	Streamed bool
+	Asks     bool
 }
 
 // Whether a run can tell its person something while it works (reply), and
@@ -258,11 +261,13 @@ type GetReplyReachRow struct {
 // stream, or on a channel it can post to. A schedule's or a watcher's
 // conversation answers nobody who is waiting, so it says no; a delegate
 // answers as its root does. streamed is a conversation read on its stream,
-// whose event is the delivery.
+// whose event is the delivery. asks is whether it can ask its person
+// something and wait (ask): the same, a schedule's or a watcher's included,
+// whose owner is asked in their chat.
 func (q *Queries) GetReplyReach(ctx context.Context, runID uuid.UUID) (GetReplyReachRow, error) {
 	row := q.db.QueryRow(ctx, getReplyReach, runID)
 	var i GetReplyReachRow
-	err := row.Scan(&i.Answers, &i.Streamed)
+	err := row.Scan(&i.Answers, &i.Streamed, &i.Asks)
 	return i, err
 }
 

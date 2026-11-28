@@ -380,6 +380,91 @@ func TestWritingToARunThatWaitsForRoomEndsTheWait(t *testing.T) {
 	}
 }
 
+// A message to a run that asked its person something is their answer: kept
+// on the question, not a steer, giving up nothing else the tree waits for,
+// and the run queued again once nothing else waits.
+func TestAMessageAnswersTheQuestionARunAsked(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	if err := a.deliver(t, delivery("m-1", "release it")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	waiting := a.store.created[0].ID
+	asked := db.Question{ID: uuid.New(), RunID: uuid.New(), RootRunID: waiting, Question: "Which tag?", Status: "pending"}
+	a.store.sessionQuestion = &asked
+	other := uuid.New()
+	a.store.asking = []db.Approval{{ID: uuid.New(), RootRunID: waiting, RequestedFor: &other}}
+	a.store.roomWaits = 1
+
+	if err := a.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.answered; len(got) != 1 || got[0].ID != asked.ID || got[0].Answer != "v1.0.0" ||
+		got[0].AnsweredBy == nil || got[0].MessageID == nil {
+		t.Fatalf("answered %+v, want the question answered with the message", got)
+	}
+	if !slices.Equal(a.store.answeredEvents, []uuid.UUID{asked.ID}) || !slices.Equal(a.store.lockedRuns, []uuid.UUID{waiting}) {
+		t.Errorf("events %v, locked %v; want the answer recorded under the root's session", a.store.answeredEvents, a.store.lockedRuns)
+	}
+	if len(a.store.steers[waiting]) != 0 || len(a.store.superseded) != 0 || len(a.store.roomEnded) != 0 {
+		t.Errorf("steers %v, superseded %v, waits ended %v; want none for an answer",
+			a.store.steers[waiting], a.store.superseded, a.store.roomEnded)
+	}
+	if len(a.runs.resumed) != 0 {
+		t.Errorf("resumed %v while an approval is still pending", a.runs.resumed)
+	}
+
+	// Nothing else waiting: the run is queued again after the commit.
+	b := newAnswering()
+	if err := b.deliver(t, delivery("m-1", "release it")); err != nil {
+		t.Fatal(err)
+	}
+	root := b.store.created[0].ID
+	b.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: root, Status: "pending"}
+	b.store.requeued = &db.RequeueAnsweredRow{ID: root, Attempt: 1}
+	if err := b.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	if want := []db.RequeueAnsweredRow{{ID: root, Attempt: 1}}; !slices.Equal(b.runs.resumed, want) {
+		t.Errorf("resumed %v, want %v", b.runs.resumed, want)
+	}
+}
+
+// In a person's own chat with no question of its own, their message answers
+// a question their schedule or watcher asks there; one ended since it was
+// read leaves the message what it would have been.
+func TestAMessageAnswersAnAutomationsQuestionInTheChat(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	sched := db.Question{ID: uuid.New(), RootRunID: uuid.New(), Status: "pending"}
+	a.store.automationQuestion = &sched
+	m := delivery("m-1", "yes, publish")
+	if err := a.deliver(t, m); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.answered; len(got) != 1 || got[0].ID != sched.ID {
+		t.Fatalf("answered %+v, want the schedule's question", got)
+	}
+	if got := a.store.automationAsked; len(got) != 1 || got[0].UserID != m.UserID || got[0].ProviderRef != m.Session.Ref {
+		t.Errorf("looked for %+v, want the sender's, in this chat", got)
+	}
+	if len(a.store.created) != 0 {
+		t.Errorf("started %d runs for an answer", len(a.store.created))
+	}
+
+	gone := newAnswering()
+	gone.store.automationQuestion = &db.Question{ID: uuid.New(), RootRunID: uuid.New(), Status: "pending"}
+	gone.store.questionGone = true
+	if err := gone.deliver(t, delivery("m-1", "yes, publish")); err != nil {
+		t.Fatal(err)
+	}
+	if len(gone.store.created) != 1 {
+		t.Errorf("started %d runs, want the message to start one as it would with no question", len(gone.store.created))
+	}
+}
+
 // A steer names its sender by ref when the provider gave no display name.
 func TestASteerFallsBackToTheSendersRef(t *testing.T) {
 	t.Parallel()

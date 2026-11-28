@@ -35,6 +35,8 @@ import { absoluteTime } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
 import {
   type Conversation,
+  type Question,
+  questionsIn,
   type RunTurn,
   type Said,
   type Step,
@@ -269,6 +271,7 @@ function RunTurnView({
   const asked = requestsOf(c, run);
   const answerStep = [...run.steps].reverse().find((s) => s.text !== "")?.step ?? null;
   const told = toldIn(c, run);
+  const questions = questionsIn(c, run);
   return (
     <li data-turn={run.id} data-status={run.status} className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -302,6 +305,28 @@ function RunTurnView({
                 <span className="mb-0.5 block text-xs text-muted-foreground">{t.agent}</span>
               ) : null}
               <Markdown>{t.text}</Markdown>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {questions.length > 0 ? (
+        // What it asked, as the person reads it in their waiting message: a
+        // delegate's under its own name, and how to answer one still open.
+        <ul aria-label={`What ${run.agent} asked`} className="space-y-2">
+          {questions.map((q) => (
+            <li
+              key={q.questionId}
+              data-question={q.status}
+              className="max-w-[75ch] border-l-2 border-waiting pl-3 text-sm"
+            >
+              {q.agent !== run.agent ? (
+                <span className="mb-0.5 block text-xs text-muted-foreground">{q.agent} asks</span>
+              ) : null}
+              <p className="whitespace-pre-wrap break-words">{q.question}</p>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {questionState(q.status)}
+              </span>
             </li>
           ))}
         </ul>
@@ -670,4 +695,18 @@ function ReplyStatus({ run }: { run: Run }) {
 function clip(s: string, max: number): string {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+/** Where a question stands, in the words the person acts on. */
+function questionState(status: Question["status"]): string {
+  switch (status) {
+    case "pending":
+      return "Your next message answers this.";
+    case "answered":
+      return "Answered.";
+    case "expired":
+      return "Nobody answered in time.";
+    default:
+      return "No longer asked.";
+  }
 }

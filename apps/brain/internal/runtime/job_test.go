@@ -462,6 +462,14 @@ func (*sweepRows) ListDueRoomWaits(context.Context, db.ListDueRoomWaitsParams) (
 
 func (*sweepRows) PushRoomWait(context.Context, db.PushRoomWaitParams) (int64, error) { return 0, nil }
 
+func (*sweepRows) ListDueQuestions(context.Context, int32) ([]db.ListDueQuestionsRow, error) {
+	return nil, nil
+}
+
+func (*sweepRows) ExpireQuestionOf(context.Context, uuid.UUID, uuid.UUID) (bool, *db.RequeueAnsweredRow, error) {
+	return false, nil, nil
+}
+
 func (*sweepRows) InTx(context.Context, func(*db.Queries) error) error {
 	return errors.New("the sweep has nothing to expire here")
 }

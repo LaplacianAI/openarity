@@ -395,18 +395,26 @@ WHERE parent_run_id = sqlc.arg('parent_id')::uuid AND status = 'waiting'
 ORDER BY created_at, id;
 
 -- Whether a run whose turn has ended is waiting rather than finished: a
--- request it made that its model has not been told the answer to, a wait
--- for sandbox room it has not been told the end of, or a child that waits.
--- person is whether any of that is a person's to answer, here or below.
+-- request it made, or a question it asked, that its model has not been told
+-- the answer to, a wait for sandbox room it has not been told the end of, or
+-- a child that waits. person is whether any of that is a person's to answer,
+-- here or below; question is whether all of a person's part is questions,
+-- no approval among it.
 -- name: RunAwaits :one
 WITH w AS (
     SELECT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = sqlc.arg('id')::uuid AND a.told_at IS NULL) AS asked,
+           EXISTS (SELECT 1 FROM questions q WHERE q.run_id = sqlc.arg('id')::uuid AND q.told_at IS NULL) AS questioned,
            EXISTS (SELECT 1 FROM room_waits r WHERE r.run_id = sqlc.arg('id')::uuid AND r.told_at IS NULL) AS room,
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.status = 'waiting') AS child,
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.status = 'waiting'
-                   AND c.waiting_for IS DISTINCT FROM 'sandbox') AS child_person
+                   AND c.waiting_for IS DISTINCT FROM 'sandbox' AND c.waiting_for IS DISTINCT FROM 'question') AS child_approval,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.status = 'waiting'
+                   AND c.waiting_for = 'question') AS child_question
 )
-SELECT (asked OR room OR child)::bool AS awaits, (asked OR child_person)::bool AS person FROM w;
+SELECT (asked OR questioned OR room OR child)::bool AS awaits,
+       (asked OR questioned OR child_approval OR child_question)::bool AS person,
+       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question
+FROM w;
 
 -- name: ParkRun :execrows
 UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(),
@@ -414,7 +422,7 @@ UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_
 WHERE id = sqlc.arg('id') AND worker = sqlc.arg('worker')::text AND status = 'running';
 
 -- A parked run whose tree waits on nothing more (no person to answer, no
--- room still waited for) is queued again, under its
+-- question still asked, no room still waited for) is queued again, under its
 -- next attempt: a finished DBOS workflow id never runs again, so each resume
 -- is a workflow of its own. The time spent waiting is not the run's.
 -- name: RequeueAnswered :one
@@ -427,6 +435,7 @@ UPDATE runs SET
 WHERE runs.id = $1 AND runs.status = 'waiting'
   AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.root_run_id = runs.id AND a.status = 'pending')
   AND NOT EXISTS (SELECT 1 FROM room_waits w WHERE w.root_run_id = runs.id AND w.ended IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.root_run_id = runs.id AND q.status = 'pending')
 RETURNING runs.id, runs.attempt;
 
 -- The run's session, when nothing else in it is queued or running: the

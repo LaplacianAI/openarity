@@ -193,6 +193,10 @@ func (t *transcript) event(f frame, p payload) error {
 		t.fileSent(p)
 	case "said":
 		t.toldPerson(p)
+	case "asked":
+		t.asked(p)
+	case "answered":
+		t.answered(p)
 	case finishedEvent, endEvent:
 	default:
 		t.block()
@@ -230,7 +234,11 @@ func (t *transcript) approvalRequested(p payload) {
 // answer is in.
 func (t *transcript) waiting(p payload) {
 	t.block()
-	t.line(t.paint.warn("⏸ waiting for a person to answer"))
+	if p.Reason == "question" {
+		t.line(t.paint.warn("⏸ waiting for the person's answer"))
+	} else {
+		t.line(t.paint.warn("⏸ waiting for a person to answer"))
+	}
 	for _, l := range answer(t.paint, p.Said) {
 		t.line(strings.TrimRight("  "+l, " "))
 	}
@@ -248,6 +256,30 @@ func (t *transcript) fileSent(p payload) {
 		" ("+cli.Line(p.File.MediaType)+", "+sizeOf(p.File.Size)+")"))
 	if p.Caption != "" {
 		t.line(elbow + t.clipAfter(elbow, cli.Line(p.Caption)))
+	}
+}
+
+// asked is a question the run asked its person, the brain's text made safe
+// like an answer's.
+func (t *transcript) asked(p payload) {
+	t.block()
+	t.line(t.paint.warn("?") + " " + t.clipAfter("? ", "asked the person"))
+	for _, l := range answer(t.paint, p.Question) {
+		t.line(strings.TrimRight("  "+l, " "))
+	}
+}
+
+// answered is how a question ended. The answer itself is the person's
+// message in the conversation, which a run's events do not carry.
+func (t *transcript) answered(p payload) {
+	t.block()
+	switch p.Status {
+	case "answered":
+		t.line(t.paint.mark("✓") + " the person answered")
+	case "expired":
+		t.line(t.paint.muted("· nobody answered in time"))
+	default:
+		t.line(t.paint.muted("· the question was " + cli.Line(p.Status)))
 	}
 }
 

@@ -51,6 +51,8 @@ type Store interface {
 	RunAwaits(ctx context.Context, id uuid.UUID) (db.RunAwaitsRow, error)
 	ListUntoldRoomWaits(ctx context.Context, runID uuid.UUID) ([]db.RoomWait, error)
 	MarkRoomWaitsTold(ctx context.Context, ids []uuid.UUID) error
+	ListUntoldQuestions(ctx context.Context, runID uuid.UUID) ([]db.Question, error)
+	MarkQuestionsTold(ctx context.Context, ids []uuid.UUID) error
 }
 
 const (
@@ -304,7 +306,10 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 		}
 		if awaits.Awaits {
 			why := waitsForRoom
-			if awaits.Person {
+			switch {
+			case awaits.Question:
+				why = waitsForQuestion
+			case awaits.Person:
 				why = waitsForPerson
 			}
 			return e.park(ctx, row, l, output, why)

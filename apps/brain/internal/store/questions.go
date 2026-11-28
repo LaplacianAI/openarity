@@ -1,0 +1,63 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// AskQuestion keeps a run's question for its person, its session held first
+// as every writer of a run takes it, so a cancel or an answer, which take the
+// same lock, either comes before (and nothing is asked, the run no longer
+// running) or after (and finds the question). pgx.ErrNoRows is nothing asked.
+func (s *Store) AskQuestion(ctx context.Context, arg db.InsertQuestionParams) (db.Question, error) {
+	var asked db.Question
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if _, err := q.LockRunSession(ctx, arg.RunID); err != nil {
+			return fmt.Errorf("lock the session of run %s: %w", arg.RunID, err)
+		}
+		var err error
+		asked, err = q.InsertQuestion(ctx, arg)
+		return err
+	})
+	return asked, err
+}
+
+// ExpireQuestionOf ends a question nobody answered in time, under its root's
+// session as an answer is written, says so on the run that asked, and queues
+// the root again when nothing else of its tree waits. False is a question
+// answered or ended meanwhile, or not yet due by the database's clock.
+func (s *Store) ExpireQuestionOf(ctx context.Context, id, root uuid.UUID) (bool, *db.RequeueAnsweredRow, error) {
+	var (
+		expired bool
+		again   *db.RequeueAnsweredRow
+	)
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if _, err := q.LockRunSession(ctx, root); err != nil {
+			return fmt.Errorf("lock the session of run %s: %w", root, err)
+		}
+		n, err := q.ExpireQuestion(ctx, id)
+		if err != nil || n == 0 {
+			return err
+		}
+		expired = true
+		if err := q.AppendAnsweredEvent(ctx, id); err != nil {
+			return fmt.Errorf("record that question %s went unanswered: %w", id, err)
+		}
+		row, err := q.RequeueAnswered(ctx, root)
+		if err == nil {
+			again = &row
+			return nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("queue run %s again: %w", root, err)
+	})
+	return expired, again, err
+}

@@ -85,6 +85,9 @@ type payload struct {
 	// A file the run handed its person.
 	File    *sentFile `json:"file"`
 	Caption string    `json:"caption"`
+
+	// A question the run asked its person.
+	Question string `json:"question"`
 }
 
 // sentFile is a file_sent event's file.

@@ -3348,6 +3348,35 @@ describe("writing in a conversation", () => {
     );
   });
 
+  it("shows what a run's delegate asked, and that the next message answers it", async () => {
+    writer({
+      [SESSION]: { body: MINE },
+      [CONVO]: () =>
+        conversation(
+          sf("run_started", { run_id: "r1", agent: "hub" }),
+          sf("run_started", { run_id: "r2", agent: "billing", parent_run_id: "r1" }),
+          sf("asked", {
+            run_id: "r2",
+            tool_call_id: "c1",
+            question_id: "q1",
+            agent: "billing",
+            question: "Refund in full?",
+          }),
+          sf("run_waiting", {
+            run_id: "r1",
+            reason: "question",
+            said: "Billing needs one answer.",
+          }),
+        ),
+    });
+    await open("?tab=messages");
+
+    const asked = await screen.findByRole("list", { name: "What hub asked" });
+    expect(within(asked).getByRole("listitem")).toHaveTextContent(
+      "billing asksRefund in full?Your next message answers this.",
+    );
+  });
+
   it("shows what a run and its delegate said while they worked, above the answer", async () => {
     writer({
       [SESSION]: { body: MINE },

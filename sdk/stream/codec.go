@@ -122,6 +122,10 @@ func decodeEvent(kind Kind, data []byte) (Event, error) {
 		return as[FileSent](data)
 	case KindSaid:
 		return as[Said](data)
+	case KindAsked:
+		return as[Asked](data)
+	case KindAnswered:
+		return as[Answered](data)
 	case KindCustom:
 		return as[Custom](data)
 	}
