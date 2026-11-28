@@ -226,6 +226,14 @@ export function team(actions: string[], superAdmin = false): Record<string, Repl
   };
 }
 
+/** The signed-in user's id when a test signs in with `signedIn`. */
+export const ME = "u-me";
+
+/** The team with these permissions, and /whoami answering as ME. */
+export function signedIn(actions: string[]): Record<string, Reply> {
+  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me" } } };
+}
+
 /**
  * Renders a route's component. The router plugin splits each route's
  * component into its own chunk, so the first render suspends while it
@@ -265,9 +273,13 @@ export async function pageOf(route: { options: { component?: unknown } }): Promi
  * tree does under the /ui layout, without the layout's sidebar and sign-in.
  * Returns the router, so a test can read where it ended up.
  */
-export function showAt(at: string, routes: [path: string, route: AnyRoute][], strict = false) {
+export function showAt(
+  at: string,
+  routes: [path: string, route: AnyRoute][],
+  strict = false,
+  client: QueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   setToken("a-token");
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRootRoute({ component: Outlet });
   for (const [path, route] of routes) {
     route.update({ id: path, path, getParentRoute: () => root } as never);

@@ -13,23 +13,12 @@ import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { SEARCH_PAUSE_MS, useSettled } from "@/lib/settle";
 import { cn } from "@/lib/utils";
 
 export type Picked = { id: string; name: string };
 
 export type SearchResult = { items: Picked[]; more: boolean };
-
-/** How long typing has to pause before the brain is asked. */
-const SETTLE_MS = 200;
-
-function useSettled(value: string, ms: number): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), ms);
-    return () => clearTimeout(timer);
-  }, [value, ms]);
-  return settled;
-}
 
 export function Picker({
   label,
@@ -69,7 +58,7 @@ export function Picker({
 }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
-  const q = useSettled(typed, SETTLE_MS);
+  const [q] = useSettled(typed, SEARCH_PAUSE_MS);
   // The active option belongs to one search: a new search starts at its first match.
   const [cursor, setCursor] = useState({ q: "", i: 0 });
   const active = cursor.q === q ? cursor.i : 0;
