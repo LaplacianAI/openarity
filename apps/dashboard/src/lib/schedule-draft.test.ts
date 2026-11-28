@@ -151,6 +151,24 @@ describe("a schedule's edit", () => {
     expect(scheduleRequest(draft({ mode: "repeat", zone: "Mars/Olympus" }))).toBe(why);
   });
 
+  it("saves a rename of one whose zone this browser cannot read, the zone unchanged", () => {
+    const far = { ...schedule, timezone: "Mars/Olympus" };
+    const d = scheduleDraftOf(far);
+    expect(scheduleUpdate(far, { ...d, name: "daily" })).toEqual({ name: "daily" });
+    expect(scheduleUpdate(far, { ...d, every: "3" })).toEqual({
+      when: { kind: "every", every_seconds: 10_800 },
+    });
+    // A once is read in its zone, so one this browser cannot read is still said.
+    const once = { ...far, when: { kind: "at" as const, at: "2026-12-01T03:30:00Z" } };
+    expect(
+      scheduleUpdate(once, { ...scheduleDraftOf(once), date: "2026-12-01", time: "09:00" }),
+    ).toBe("Pick a time zone from the list, such as Europe/London.");
+    // A new zone is still checked.
+    expect(scheduleUpdate(schedule, { ...scheduleDraftOf(schedule), zone: "Mars/Olympus" })).toBe(
+      "Pick a time zone from the list, such as Europe/London.",
+    );
+  });
+
   it("asks for a day when a repeat is made a once", () => {
     const d = scheduleDraftOf(schedule);
     expect(scheduleUpdate(schedule, { ...d, mode: "once", date: "" })).toBe(

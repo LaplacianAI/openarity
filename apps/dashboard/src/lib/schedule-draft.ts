@@ -94,6 +94,11 @@ function cap(s: string): string {
 export function whenOf(d: ScheduleDraft): ScheduleWhen | string {
   // Every rule is read in its zone, so one the browser does not know is said here, not by the brain.
   if (!knownZone(d.zone)) return "Pick a time zone from the list, such as Europe/London.";
+  return ruleOf(d);
+}
+
+/** The rule as written, its zone not checked: a once alone needs the browser to read it. */
+function ruleOf(d: ScheduleDraft): ScheduleWhen | string {
   switch (d.mode) {
     case "cron": {
       const rule = d.cron.trim();
@@ -174,7 +179,9 @@ export function scheduleUpdate(s: Schedule, d: ScheduleDraft): UpdateScheduleReq
   if (base.name !== s.name) out.name = base.name;
   if (base.objective !== s.objective) out.objective = base.objective;
   if (d.zone !== s.timezone) out.timezone = d.zone;
-  const when = whenOf(d);
+  // A zone the brain already holds needs no check, though this browser may not know
+  // it, unless a once must be read in it.
+  const when = d.zone === s.timezone && d.mode !== "once" ? ruleOf(d) : whenOf(d);
   if (typeof when === "string") return when;
   // A once whose day and time read as they did is unchanged, even in the hour
   // the clocks pass twice, where the instant it was saved at may be the second.

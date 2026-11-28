@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { WRITE_SCHEDULES } from "@/api/scheduled";
-import type { Schedule, Watcher } from "@/api/types";
+import type { ScheduleStatus, WatcherStatus } from "@/api/types";
 import { Time } from "@/components/facts";
 import { Button } from "@/components/ui/button";
 import {
@@ -173,7 +173,7 @@ export function TriggerActions({
   edit,
 }: {
   rights: TriggerRights;
-  status: Schedule["status"] | Watcher["status"];
+  status: ScheduleStatus | WatcherStatus;
   acts: TriggerActs;
   /** What the Delete dialog names, and what it says is kept. */
   deleting: { name: string; kept: string };

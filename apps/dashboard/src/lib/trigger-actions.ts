@@ -52,6 +52,9 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
 
 type Status = "active" | "paused";
 
+/** Pause and resume send the status alone. */
+type StatusBody = { status: Status };
+
 /** What a patch said it did, for its toast. */
 const DID: Record<Status | "edited", string> = {
   active: "Resumed",
@@ -82,7 +85,7 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
   teamId: string;
   item: T;
   api: {
-    update: (teamId: string, id: string, body: U) => Promise<T>;
+    update: (teamId: string, id: string, body: U | StatusBody) => Promise<T>;
     confirm: (teamId: string, id: string) => Promise<T>;
     takeOver: (teamId: string, id: string) => Promise<T>;
     remove: (teamId: string, id: string) => Promise<unknown>;
@@ -107,11 +110,11 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
   };
   const fail = (err: Error) => toast.error(err.message);
 
-  // Every write here answers with the item, and a watcher's may carry its
-  // secret, so each is gcTime 0: no answer stays in the mutation cache once
-  // the page goes.
+  // Patch, confirm and take over answer with the item, and a watcher's may
+  // carry its secret, so each is gcTime 0: no answer stays in the mutation
+  // cache once the page goes. Delete answers with nothing to keep.
   const patch = useMutation({
-    mutationFn: (body: U) => api.update(teamId, item.id, body),
+    mutationFn: (body: U | StatusBody) => api.update(teamId, item.id, body),
     gcTime: 0,
     onSuccess: (next, body) => {
       if (!body.status) {
@@ -155,8 +158,8 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
 
   // What the shared actions run; a page adds only what is its own.
   const acts: TriggerActs = {
-    resume: { pending: patch.isPending, run: () => patch.mutate({ status: "active" } as U) },
-    pause: { pending: patch.isPending, run: () => patch.mutate({ status: "paused" } as U) },
+    resume: { pending: patch.isPending, run: () => patch.mutate({ status: "active" }) },
+    pause: { pending: patch.isPending, run: () => patch.mutate({ status: "paused" }) },
     takeOver: { pending: takeOver.isPending, run: () => takeOver.mutate() },
     remove: {
       pending: remove.isPending,
@@ -165,5 +168,5 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     },
   };
 
-  return { saved, fail, problem, setProblem, patch, confirm, takeOver, remove, acts };
+  return { saved, fail, problem, setProblem, patch, confirm, takeOver, acts };
 }
