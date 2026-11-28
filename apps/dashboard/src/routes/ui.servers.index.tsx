@@ -61,7 +61,11 @@ import {
   discoveryOf,
   draftOf,
   EMPTY_SERVER,
+  ENV_KEY,
   editRequest,
+  envRef,
+  envSecretName,
+  envValues,
   SECRET_NAME,
   type ServerDraft,
   serverRequest,
@@ -1002,17 +1006,24 @@ function ServerDialog({
 
   const qc = useQueryClient();
   const save = useMutation({
-    // A token is written first and the server then names it: a server saved
-    // before its secret exists would fail its first discovery.
+    // A token or a value is written first and the server then names it: a
+    // server saved before its secret exists would fail its first discovery,
+    // and one whose secret was not written is not saved.
     mutationFn: async ({
       body,
       token,
       clientSecret,
+      env,
     }: {
       body: MCPServerRequest;
       token: string;
       clientSecret: string;
+      env: { name: string; value: string }[];
     }) => {
+      for (const { name, value } of env) {
+        await putMCPSecret(teamId, envSecretName(body.name, name), { [ENV_KEY]: value });
+        body.env = { ...body.env, [name]: envRef(teamId, body.name, name) };
+      }
       if (token) {
         await putMCPSecret(teamId, body.name, { [TOKEN_KEY]: token });
         body.auth_secret_ref = tokenRef(teamId, body.name);
@@ -1055,7 +1066,7 @@ function ServerDialog({
         <DialogHeader>
           <DialogTitle>{server ? "Edit server" : "Register an MCP server"}</DialogTitle>
           <DialogDescription>
-            A token typed here goes to the secret store and is never shown again.
+            A token or value typed here goes to the secret store and is never shown again.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -1079,8 +1090,16 @@ function ServerDialog({
               );
               return;
             }
+            const env = envValues(draft);
+            const unkept = env.find((v) => !SECRET_NAME.test(envSecretName(body.name, v.name)));
+            if (unkept) {
+              setProblem(
+                `To keep ${unkept.name}'s value here, its name and the server's are letters, digits, _ and - only, and 123 characters together at most.`,
+              );
+              return;
+            }
             setProblem(null);
-            save.mutate({ body, token, clientSecret });
+            save.mutate({ body, token, clientSecret, env });
           }}
         >
           <ServerFields

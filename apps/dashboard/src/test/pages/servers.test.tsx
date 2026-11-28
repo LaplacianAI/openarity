@@ -55,7 +55,7 @@ const base = {
   url: "",
   authRef: "",
   command: "",
-  env: "",
+  env: [],
   vars: "",
   egress: "",
   bare: false,
@@ -66,6 +66,9 @@ const base = {
   clientSecretRef: "",
   scopes: "",
 };
+
+const ref = (name: string, r: string) => ({ name, mode: "reference" as const, value: "", ref: r });
+const val = (name: string, v: string) => ({ name, mode: "value" as const, value: v, ref: "" });
 
 /** The row a server's name sits in. */
 function rowOf(name: string): HTMLElement {
@@ -106,7 +109,11 @@ describe("the register form", () => {
         ...base,
         transport: "command",
         command: "npx\n-y\n\n/srv/My Files\n",
-        env: "TOKEN=teams/t/mcp/f#k\n\nOTHER = r#k",
+        env: [
+          { name: "TOKEN", mode: "reference", value: "", ref: "teams/t/mcp/f#k" },
+          { name: "", mode: "value", value: "", ref: "" },
+          { name: " OTHER ", mode: "reference", value: "", ref: " r#k " },
+        ],
         bare: true,
       }),
     ).toEqual({
@@ -122,14 +129,29 @@ describe("the register form", () => {
     ["no URL", { ...base }, /URL/],
     ["no command", { ...base, transport: "command" as const }, /command/],
     [
-      "env without =",
-      { ...base, transport: "command" as const, command: "npx", env: "TOKEN" },
-      /NAME=reference/,
+      "a reference row with no reference",
+      { ...base, transport: "command" as const, command: "npx", env: [ref("TOKEN", "")] },
+      /Give TOKEN a reference/,
     ],
     [
-      "env with no name",
-      { ...base, transport: "command" as const, command: "npx", env: "=r#k" },
-      /NAME=reference/,
+      "a value row with nothing typed or stored",
+      { ...base, transport: "command" as const, command: "npx", env: [val("TOKEN", "")] },
+      /Type TOKEN's value/,
+    ],
+    [
+      "a variable with no name",
+      { ...base, transport: "command" as const, command: "npx", env: [ref(" ", "r#k")] },
+      /Name each variable/,
+    ],
+    [
+      "a variable named twice",
+      {
+        ...base,
+        transport: "command" as const,
+        command: "npx",
+        env: [ref("TOKEN", "r#k"), val("TOKEN", "x")],
+      },
+      /twice/,
     ],
   ])("refuses %s before anything is sent", (_, draft, said) => {
     const got = serverRequest(draft);
@@ -470,6 +492,76 @@ describe("registering a server", () => {
     expect(server).not.toContain("lin-secret-value");
   });
 
+  async function registerMail() {
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "mail");
+    await userEvent.click(screen.getByRole("radio", { name: /a command/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: /^command$/i }), "npx");
+    await userEvent.click(screen.getByRole("button", { name: /add a variable/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Variable 1's name" }), "IMAP_PASS");
+    await userEvent.type(screen.getByLabelText("IMAP_PASS's value"), "hunter2");
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+  }
+
+  it("keeps a typed environment value in the secret store, and names it", async () => {
+    const mail = { ...github, id: "m8", name: "mail", url: undefined, command: ["npx"] };
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "PUT /teams/{id}/mcp-secrets/{name}": { status: 204 },
+      "POST /teams/{id}/mcp-servers": { status: 201, body: mail },
+    });
+    showServers();
+    await registerMail();
+
+    await waitFor(() => expect(seen.some((s) => s.method === "POST")).toBe(true));
+    const writes = seen.filter((s) => s.method !== "GET");
+    expect(writes.map((s) => `${s.method} ${s.path}`)).toEqual([
+      `PUT /teams/${TEAM}/mcp-secrets/mail-env-IMAP_PASS`,
+      `POST /teams/${TEAM}/mcp-servers`,
+    ]);
+    expect(JSON.parse(String(writes[0]?.body))).toEqual({ values: { value: "hunter2" } });
+    const server = String(writes[1]?.body);
+    expect(JSON.parse(server)).toEqual({
+      name: "mail",
+      command: ["npx"],
+      env: { IMAP_PASS: `teams/${TEAM}/mcp/mail-env-IMAP_PASS#value` },
+    });
+    expect(server).not.toContain("hunter2");
+  });
+
+  it("writes no value whose secret could not be named, and says why", async () => {
+    const seen = brain({ ...team(["tool:write"]), ...servers });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "my mail");
+    await userEvent.click(screen.getByRole("radio", { name: /a command/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: /^command$/i }), "npx");
+    await userEvent.click(screen.getByRole("button", { name: /add a variable/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Variable 1's name" }), "IMAP_PASS");
+    await userEvent.type(screen.getByLabelText("IMAP_PASS's value"), "hunter2");
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("To keep IMAP_PASS's value here");
+    expect(seen.some((s) => s.method !== "GET")).toBe(false);
+  });
+
+  it("registers nothing when the secret store does not take an environment value", async () => {
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "PUT /teams/{id}/mcp-secrets/{name}": {
+        status: 503,
+        text: "the secret store is unavailable",
+      },
+    });
+    showServers();
+    await registerMail();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("the secret store is unavailable");
+    expect(seen.some((s) => s.method === "POST")).toBe(false);
+  });
+
   it("registers nothing when the secret store does not take the token", async () => {
     const seen = brain({
       ...team(["tool:write"]),
@@ -600,8 +692,9 @@ describe("editing a server", () => {
     expect(within(dialog).getByRole("textbox", { name: /^command$/i })).toHaveValue(
       "npx\n-y\n/srv/My Files",
     );
-    expect(within(dialog).getByLabelText(/^environment$/i)).toHaveValue(
-      `TOKEN=teams/${TEAM}/mcp/files#token`,
+    expect(within(dialog).getByRole("textbox", { name: "TOKEN's name" })).toHaveValue("TOKEN");
+    expect(within(dialog).getByRole("textbox", { name: "TOKEN's reference" })).toHaveValue(
+      `teams/${TEAM}/mcp/files#token`,
     );
     expect(within(dialog).getByRole("switch", { name: /bare/i })).toBeChecked();
   });
@@ -642,6 +735,41 @@ describe("editing a server", () => {
       env: { TOKEN: `teams/${TEAM}/mcp/files#token` },
       bare: true,
     });
+  });
+
+  it("writes a stored environment value only when a new one is typed", async () => {
+    const stored = `teams/${TEAM}/mcp/files-env-TOKEN#value`;
+    const kept = { ...files, env: { TOKEN: stored } };
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "GET /teams/{id}/mcp-servers": { body: { items: [kept] } },
+      "PUT /teams/{id}/mcp-secrets/{name}": { status: 204 },
+      "PUT /teams/{id}/mcp-servers/{serverID}": { body: kept },
+    });
+    showServers();
+
+    let dialog = await editing("files");
+    expect(within(dialog).getByLabelText("TOKEN's value")).toHaveValue("");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(seen.some((s) => s.path.includes("/mcp-servers/"))).toBe(true));
+    // Untouched, it is named as it was and nothing is written to the store.
+    expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(false);
+    expect(JSON.parse(String(seen.find((s) => s.method === "PUT")?.body)).env).toEqual({
+      TOKEN: stored,
+    });
+
+    seen.length = 0;
+    dialog = await editing("files");
+    await userEvent.type(within(dialog).getByLabelText("TOKEN's value"), "new-one");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(seen.some((s) => s.path.includes("/mcp-servers/"))).toBe(true));
+    const writes = seen.filter((s) => s.method !== "GET");
+    expect(writes.map((s) => `${s.method} ${s.path}`)).toEqual([
+      `PUT /teams/${TEAM}/mcp-secrets/files-env-TOKEN`,
+      `PUT /teams/${TEAM}/mcp-servers/m2`,
+    ]);
+    expect(JSON.parse(String(writes[1]?.body)).env).toEqual({ TOKEN: stored });
   });
 
   it("sends a new URL with the rest unchanged, then reads the list again", async () => {

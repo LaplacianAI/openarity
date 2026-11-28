@@ -6,6 +6,7 @@ import {
   EMPTY_SERVER,
   editRequest,
   egressOf,
+  envValues,
   missesRegistry,
   serverRequest,
 } from "@/lib/server-draft";
@@ -57,7 +58,14 @@ describe("a command server's settings and network", () => {
 
   it.each([
     ["a setting with no =", { vars: "IMAP_HOST" }, /NAME=value/],
-    ["a name in both lists", { env: "A=teams/t/mcp/x#k", vars: "A=1" }, /both/],
+    [
+      "a name in both lists",
+      {
+        env: [{ name: "A", mode: "reference" as const, value: "", ref: "teams/t/mcp/x#k" }],
+        vars: "A=1",
+      },
+      /both/,
+    ],
     ["a place with no port", { egress: "imap.gmail.com" }, /host:port/],
     ["a port past 65535", { egress: "imap.gmail.com:70000" }, /host:port/],
     ["a named port", { egress: "imap.gmail.com:imaps" }, /host:port/],
@@ -95,5 +103,47 @@ describe("the npm registry hint", () => {
 
   it("does not show for a command that is not npx", () => {
     expect(missesRegistry({ ...mail, command: "uvx\nmcp-server-time" })).toBe(false);
+  });
+});
+
+describe("a command server's environment", () => {
+  const typed = {
+    ...mail,
+    env: [
+      { name: "IMAP_PASS", mode: "value" as const, value: " hunter2 ", ref: "" },
+      { name: "API_KEY", mode: "reference" as const, value: "", ref: "teams/t1/mcp/keys#api" },
+    ],
+  };
+
+  it("leaves a typed value out of the request, for the form to write and name", () => {
+    expect(serverRequest(typed)).toMatchObject({ env: { API_KEY: "teams/t1/mcp/keys#api" } });
+    expect(JSON.stringify(serverRequest(typed))).not.toContain("hunter2");
+    expect(envValues(typed)).toEqual([{ name: "IMAP_PASS", value: "hunter2" }]);
+    // A url server writes none, whatever a hidden row still holds.
+    expect(envValues({ ...typed, transport: "url" })).toEqual([]);
+  });
+
+  it("reads a value the form stored back as one, kept until a new one is typed", () => {
+    const d = draftOf({
+      ...stored,
+      env: {
+        IMAP_PASS: "teams/t1/mcp/mail-env-IMAP_PASS#value",
+        API_KEY: "teams/t1/mcp/keys#api",
+        // Another variable's secret is a reference, not this one's value.
+        OTHER: "teams/t1/mcp/mail-env-IMAP_PASS#value",
+      },
+    });
+    expect(d.env.map((r) => [r.name, r.mode])).toEqual([
+      ["IMAP_PASS", "value"],
+      ["API_KEY", "reference"],
+      ["OTHER", "reference"],
+    ]);
+    expect(envValues(d)).toEqual([]);
+    expect(serverRequest(d)).toMatchObject({
+      env: {
+        IMAP_PASS: "teams/t1/mcp/mail-env-IMAP_PASS#value",
+        API_KEY: "teams/t1/mcp/keys#api",
+      },
+    });
   });
 });

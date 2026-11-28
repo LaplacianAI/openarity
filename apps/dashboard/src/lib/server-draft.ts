@@ -1,12 +1,28 @@
 import type { Egress, MCPServer, MCPServerRequest } from "@/api/types";
 
+/** One variable of a command server's environment. */
+export type EnvRow = {
+  name: string;
+  /** A value typed here, which the form writes to the secret store; or a reference to a secret already there. */
+  mode: "value" | "reference";
+  /** The value typed: never read back, so never filled in. */
+  value: string;
+  /**
+   * The secret it names. Typed, for a reference; for a value, the one
+   * already stored, kept unless a new value is typed.
+   */
+  ref: string;
+};
+
+export const EMPTY_ENV_ROW: EnvRow = { name: "", mode: "value", value: "", ref: "" };
+
 export type ServerDraft = {
   name: string;
   transport: "url" | "command";
   url: string;
   authRef: string;
   command: string;
-  env: string;
+  env: EnvRow[];
   /** NAME=value, one per line: plain settings, shown as they are. */
   vars: string;
   /** host:port, one per line: where its sandbox room may connect. */
@@ -33,7 +49,7 @@ export const EMPTY_SERVER: ServerDraft = {
   url: "",
   authRef: "",
   command: "",
-  env: "",
+  env: [],
   vars: "",
   egress: "",
   bare: false,
@@ -53,8 +69,10 @@ export function scopesOf(typed: string): string[] {
 
 /**
  * The form as the API takes it. A command is one argument per line, because
- * splitting a line on spaces breaks every argument that has one; env is one
- * NAME=reference per line. What the brain refuses, it explains.
+ * splitting a line on spaces breaks every argument that has one. A value
+ * typed into the environment is not in it: the form writes it to the secret
+ * store first and then names it (see envValues). What the brain refuses, it
+ * explains.
  */
 export function serverRequest(d: ServerDraft): MCPServerRequest | string {
   const name = d.name.trim();
@@ -97,13 +115,22 @@ export function serverRequest(d: ServerDraft): MCPServerRequest | string {
   body.command = argv;
 
   const env: Record<string, string> = {};
-  for (const line of d.env
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)) {
-    const at = line.indexOf("=");
-    if (at <= 0) return `"${line}" is not NAME=reference.`;
-    env[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  const named = new Set<string>();
+  for (const row of d.env) {
+    const k = row.name.trim();
+    const ref = row.ref.trim();
+    const value = row.value.trim();
+    if (!k && !ref && !value) continue;
+    if (!k) return "Name each variable in the environment.";
+    if (named.has(k)) return `${k} is in the environment twice.`;
+    named.add(k);
+    if (row.mode === "reference") {
+      if (!ref) return `Give ${k} a reference to a secret, or type its value.`;
+      env[k] = ref;
+    } else if (!value) {
+      if (!ref) return `Type ${k}'s value.`;
+      env[k] = ref;
+    }
   }
   body.env = env;
 
@@ -112,7 +139,7 @@ export function serverRequest(d: ServerDraft): MCPServerRequest | string {
     const at = line.indexOf("=");
     if (at <= 0) return `"${line}" is not NAME=value.`;
     const k = line.slice(0, at).trim();
-    if (k in env) return `${k} is in both the environment and the settings; keep it in one.`;
+    if (named.has(k)) return `${k} is in both the environment and the settings; keep it in one.`;
     vars[k] = line.slice(at + 1).trim();
   }
   if (Object.keys(vars).length > 0) body.vars = vars;
@@ -167,9 +194,12 @@ export function draftOf(s: MCPServer): ServerDraft {
     url: s.url ?? "",
     authRef: s.auth_secret_ref ?? "",
     command: (s.command ?? []).join("\n"),
-    env: Object.entries(s.env ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join("\n"),
+    env: Object.entries(s.env ?? {}).map(([k, v]) => ({
+      name: k,
+      mode: ENV_REF.exec(v)?.[1] === k ? "value" : "reference",
+      value: "",
+      ref: v,
+    })),
     vars: Object.entries(s.vars ?? {})
       .map(([k, v]) => `${k}=${v}`)
       .join("\n"),
@@ -195,6 +225,32 @@ export const SECRET_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function tokenRef(teamId: string, serverName: string): string {
   return `teams/${teamId}/mcp/${serverName}#${TOKEN_KEY}`;
+}
+
+/**
+ * Where a value typed into a command server's environment is written: a
+ * secret of its own for each variable, since a write replaces every key a
+ * secret holds and the others cannot be read back to send with it.
+ */
+export const ENV_KEY = "value";
+
+export function envSecretName(serverName: string, variable: string): string {
+  return `${serverName}-env-${variable}`;
+}
+
+export function envRef(teamId: string, serverName: string, variable: string): string {
+  return `teams/${teamId}/mcp/${envSecretName(serverName, variable)}#${ENV_KEY}`;
+}
+
+/** A reference the form wrote for a typed value: it reads back as a value that is stored. */
+const ENV_REF = /^teams\/[^/]+\/mcp\/[A-Za-z0-9_-]+-env-([A-Za-z0-9_-]+)#value$/;
+
+/** The values typed into a command server's environment, to write before the server names them. */
+export function envValues(d: ServerDraft): { name: string; value: string }[] {
+  if (d.transport !== "command") return [];
+  return d.env
+    .filter((r) => r.mode === "value" && r.name.trim() && r.value.trim())
+    .map((r) => ({ name: r.name.trim(), value: r.value.trim() }));
 }
 
 /** Where a client secret typed into a server's form is written: a secret of its own, beside a token's. */

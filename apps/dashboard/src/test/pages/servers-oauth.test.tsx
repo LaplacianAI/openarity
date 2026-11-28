@@ -78,7 +78,7 @@ const draft = {
   url: "https://gmailmcp.example/mcp/v1",
   authRef: "teams/t/mcp/x#token",
   command: "",
-  env: "",
+  env: [],
   vars: "",
   egress: "",
   bare: false,
