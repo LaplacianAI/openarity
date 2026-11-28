@@ -115,13 +115,29 @@ describe("a schedule's edit", () => {
     expect(scheduleUpdate(schedule, { ...d, zone: "UTC" })).toEqual({ timezone: "UTC" });
   });
 
-  it("leaves a once alone until a new day is typed", () => {
+  it("reads a once back as its day and time, and sends a change of either", () => {
     const once = { ...schedule, when: { kind: "at" as const, at: "2026-12-01T03:30:00Z" } };
     const d = scheduleDraftOf(once);
+    expect(d).toMatchObject({ mode: "once", date: "2026-12-01", time: "09:00" });
     expect(scheduleUpdate(once, d)).toEqual({});
+    // The time alone changed: sent, not dropped.
+    expect(scheduleUpdate(once, { ...d, time: "10:15" })).toEqual({
+      when: { kind: "at", at: "2026-12-01T04:45:00.000Z" },
+    });
     expect(scheduleUpdate(once, { ...d, date: "2026-12-02", time: "09:00" })).toEqual({
       when: { kind: "at", at: "2026-12-02T03:30:00.000Z" },
     });
+  });
+
+  it("keeps a once saved at the second of a repeated hour when nothing is changed", () => {
+    const once = {
+      ...schedule,
+      timezone: "Europe/London",
+      when: { kind: "at" as const, at: "2026-10-25T01:30:00Z" },
+    };
+    const d = scheduleDraftOf(once);
+    expect(d).toMatchObject({ date: "2026-10-25", time: "01:30" });
+    expect(scheduleUpdate(once, d)).toEqual({});
   });
 
   it("asks for a day when a repeat is made a once", () => {

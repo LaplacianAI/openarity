@@ -14,7 +14,7 @@ import type {
   Watcher,
   WatcherSource,
 } from "@/api/types";
-import { wallToInstant } from "@/lib/when";
+import { instantToWall, wallToInstant } from "@/lib/when";
 
 /** The brain's own caps. */
 export const MAX_NAME = 80;
@@ -66,21 +66,23 @@ export function emptyScheduleDraft(zone: string): ScheduleDraft {
   };
 }
 
+/** A length a person typed: its seconds, or the sentence that says why it is not one. */
+export type Length = { seconds: number } | { error: string };
+
+/** The range a length must fall in, with each end as a person reads it. */
+type Range = { min: number; least?: string; max: number; most: string };
+
+const EVERY: Range = { min: MIN_EVERY, least: "a minute", max: MAX_EVERY, most: "31 days" };
+const COOLDOWN: Range = { min: 0, max: MAX_COOLDOWN, most: "7 days" };
+
 /** Seconds for "every N unit", or why not. */
-export function lengthOf(
-  n: string,
-  unit: Unit,
-  what: string,
-  min: number,
-  max: number,
-): number | string {
+export function lengthOf(n: string, unit: Unit, what: string, range: Range): Length {
   const t = n.trim();
-  if (!/^\d+$/.test(t)) return `Say ${what} as a whole number.`;
-  const sec = Number(t) * UNIT_SECONDS[unit];
-  if (sec < min)
-    return min === 0 ? `Say ${what} as a whole number.` : `${cap(what)} is at least a minute.`;
-  if (sec > max) return `${cap(what)} is at most ${max === MAX_EVERY ? "31 days" : "7 days"}.`;
-  return sec;
+  if (!/^\d+$/.test(t)) return { error: `Say ${what} as a whole number.` };
+  const seconds = Number(t) * UNIT_SECONDS[unit];
+  if (seconds < range.min) return { error: `${cap(what)} is at least ${range.least}.` };
+  if (seconds > range.max) return { error: `${cap(what)} is at most ${range.most}.` };
+  return { seconds };
 }
 
 function cap(s: string): string {
@@ -96,8 +98,8 @@ export function whenOf(d: ScheduleDraft): ScheduleWhen | string {
       return { kind: "cron", cron: rule };
     }
     case "repeat": {
-      const sec = lengthOf(d.every, d.unit, "how often", MIN_EVERY, MAX_EVERY);
-      return typeof sec === "string" ? sec : { kind: "every", every_seconds: sec };
+      const l = lengthOf(d.every, d.unit, "how often", EVERY);
+      return "error" in l ? l.error : { kind: "every", every_seconds: l.seconds };
     }
     case "once": {
       if (!d.date || !d.time) return "Say the day and the time it runs.";
@@ -151,8 +153,11 @@ export function scheduleDraftOf(s: Schedule, agentName?: string): ScheduleDraft 
     d.unit = unit;
     d.every = String(sec / UNIT_SECONDS[unit]);
   } else {
+    // A once reads back as the day and time it fires, in its own zone.
     d.mode = "once";
     d.cron = "";
+    const wall = s.when.at ? instantToWall(s.when.at, s.timezone) : null;
+    if (wall) [d.date, d.time] = [wall.date, wall.time];
   }
   d.agent = s.hub || !s.agent_id ? null : { id: s.agent_id, name: agentName ?? s.agent_id };
   return d;
@@ -166,12 +171,13 @@ export function scheduleUpdate(s: Schedule, d: ScheduleDraft): UpdateScheduleReq
   if (base.name !== s.name) out.name = base.name;
   if (base.objective !== s.objective) out.objective = base.objective;
   if (d.zone !== s.timezone) out.timezone = d.zone;
-  // A once left without a day keeps the time it has; a rule made a once needs one.
-  if (!(d.mode === "once" && !d.date && s.when.kind === "at")) {
-    const when = whenOf(d);
-    if (typeof when === "string") return when;
-    if (JSON.stringify(when) !== JSON.stringify(s.when)) out.when = when;
-  }
+  const when = whenOf(d);
+  if (typeof when === "string") return when;
+  // A once whose day and time read as they did is unchanged, even in the hour
+  // the clocks pass twice, where the instant it was saved at may be the second.
+  const wall = s.when.kind === "at" && s.when.at ? instantToWall(s.when.at, d.zone) : null;
+  const same = d.mode === "once" && wall !== null && wall.date === d.date && wall.time === d.time;
+  if (!same && JSON.stringify(when) !== JSON.stringify(s.when)) out.when = when;
   const wasHub = s.hub || !s.agent_id;
   if (d.agent === null && !wasHub) out.hub = true;
   if (d.agent && d.agent.id !== s.agent_id) out.agent_id = d.agent.id;
@@ -225,14 +231,14 @@ function urlOf(v: string): string | null {
 function lengths(d: WatcherDraft): { every_seconds?: number; cooldown_seconds?: number } | string {
   const out: { every_seconds?: number; cooldown_seconds?: number } = {};
   if (d.source !== "webhook" && d.every.trim()) {
-    const sec = lengthOf(d.every, d.everyUnit, "how often it looks", MIN_EVERY, MAX_EVERY);
-    if (typeof sec === "string") return sec;
-    out.every_seconds = sec;
+    const l = lengthOf(d.every, d.everyUnit, "how often it looks", EVERY);
+    if ("error" in l) return l.error;
+    out.every_seconds = l.seconds;
   }
   if (d.cooldown.trim()) {
-    const sec = lengthOf(d.cooldown, d.cooldownUnit, "the cooldown", 0, MAX_COOLDOWN);
-    if (typeof sec === "string") return sec;
-    out.cooldown_seconds = sec;
+    const l = lengthOf(d.cooldown, d.cooldownUnit, "the cooldown", COOLDOWN);
+    if ("error" in l) return l.error;
+    out.cooldown_seconds = l.seconds;
   }
   return out;
 }

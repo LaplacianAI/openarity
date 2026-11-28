@@ -10,6 +10,7 @@ import { type KeyboardEvent, useId, useRef, useState } from "react";
 
 import { listScheduleTargets } from "@/api";
 import { nextCursorOf } from "@/api/client";
+import { triggerKeys } from "@/api/scheduled";
 import type { SchedulePlace, ScheduleTargetPick } from "@/api/types";
 import { placeReason } from "@/lib/schedules";
 import { SEARCH_PAUSE_MS, useSettled } from "@/lib/settle";
@@ -73,7 +74,7 @@ export function PlacePicker({
   const input = useRef<HTMLInputElement>(null);
 
   const places = useInfiniteQuery({
-    queryKey: ["schedule-targets", teamId, q],
+    queryKey: triggerKeys.places(teamId, q),
     queryFn: ({ pageParam, signal }) => listScheduleTargets(teamId, { q }, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,

@@ -29,6 +29,10 @@ export const triggerKeys = {
   history: (kind: TriggerKind, teamId: Team, id: string) =>
     [kind === "schedule" ? "schedule-fires" : "watcher-checks", teamId, id] as const,
   news: (teamId: Team) => ["scheduled-news", teamId] as const,
+  /** The next times a rule says, as typed. */
+  preview: (teamId: Team, rule: string) => ["schedule-preview", teamId, rule] as const,
+  /** Where one may answer, for a search. */
+  places: (teamId: Team, q: string) => ["schedule-targets", teamId, q] as const,
   settings: (teamId: Team) => ["schedule-settings", teamId] as const,
 };
 

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { setToken } from "@/api/token";
 import type { Schedule, ScheduleSettings } from "@/api/types";
 import { TriggerStrip } from "@/components/trigger-strip";
-import { brain, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { brain, ME, pageOf, type Seen, STAMP, showAt, signedIn, TEAM } from "@/test/brain";
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts, Toaster: () => null }));
@@ -32,12 +32,6 @@ afterEach(() => {
 
 const ALL = ["schedule:read", "schedule:write"];
 const MANAGER = [...ALL, "schedule:manage"];
-const ME = "u-me";
-
-/** The team with these permissions, signed in as ME. */
-function as(actions: string[]) {
-  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me" } } };
-}
 
 function schedule(over: Partial<Schedule> = {}): Schedule {
   return {
@@ -84,7 +78,7 @@ function bodyOf(seen: Seen[], method: string, path: string): unknown {
 describe("the schedules list", () => {
   it("lists the reader's own, each in words, and offers New", async () => {
     const seen = brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/scheduled/news": EMPTY_NEWS,
       "GET /teams/{id}/schedules": {
         body: {
@@ -113,12 +107,12 @@ describe("the schedules list", () => {
   });
 
   it("says what it takes to read, and what it takes to make one", async () => {
-    brain({ ...as([]), "GET /teams/{id}/scheduled/news": EMPTY_NEWS });
+    brain({ ...signedIn([]), "GET /teams/{id}/scheduled/news": EMPTY_NEWS });
     at("/ui/schedules");
     expect(await screen.findByText(/schedule:read/)).toBeInTheDocument();
 
     brain({
-      ...as(["schedule:read"]),
+      ...signedIn(["schedule:read"]),
       "GET /teams/{id}/scheduled/news": EMPTY_NEWS,
       "GET /teams/{id}/schedules": { body: { items: [] } },
     });
@@ -129,7 +123,7 @@ describe("the schedules list", () => {
 
   it("offers everyone's only to a reader who manages them", async () => {
     brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/scheduled/news": EMPTY_NEWS,
       "GET /teams/{id}/schedules": { body: { items: [] } },
     });
@@ -142,7 +136,7 @@ describe("the schedules list", () => {
 describe("the news", () => {
   it("names each thing that happened, and marks one seen as it is opened", async () => {
     const seen = brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/scheduled/news": {
         body: {
           items: [
@@ -176,9 +170,9 @@ describe("the news", () => {
     expect(open).toHaveAttribute("href", "/ui/sessions/sess-2");
     await userEvent.click(open);
     await waitFor(() =>
-      expect(
-        bodyOf(seen, "POST", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/scheduled/news/seen"),
-      ).toEqual({ watcher_id: "w1" }),
+      expect(bodyOf(seen, "POST", `/teams/${TEAM}/scheduled/news/seen`)).toEqual({
+        watcher_id: "w1",
+      }),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/sess-2"));
   });
@@ -186,7 +180,7 @@ describe("the news", () => {
   it("opens the conversation even when marking it seen fails, and says so", async () => {
     toasts.error.mockClear();
     brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/scheduled/news": {
         body: {
           items: [
@@ -216,7 +210,7 @@ describe("the news", () => {
 describe("making a schedule", () => {
   function maker(more: Parameters<typeof brain>[0] = {}) {
     return brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/schedule-settings": {
         body: {
           agents_may_schedule: true,
@@ -242,11 +236,7 @@ describe("making a schedule", () => {
     at("/ui/schedules/new");
     expect(await screen.findByLabelText("Time zone")).toHaveValue("Asia/Kolkata");
     await screen.findByText(/Next/);
-    const asked = bodyOf(
-      seen,
-      "POST",
-      "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/schedules/preview",
-    );
+    const asked = bodyOf(seen, "POST", `/teams/${TEAM}/schedules/preview`);
     expect(asked).toEqual({
       when: { kind: "cron", cron: "0 9 * * 1-5" },
       timezone: "Asia/Kolkata",
@@ -292,7 +282,7 @@ describe("making a schedule", () => {
     await userEvent.click(screen.getByRole("button", { name: "Make schedule" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/schedules/s9"));
-    expect(bodyOf(seen, "POST", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/schedules")).toEqual({
+    expect(bodyOf(seen, "POST", `/teams/${TEAM}/schedules`)).toEqual({
       name: "standup",
       objective: "Summarise yesterday.",
       when: { kind: "cron", cron: "0 9 * * 1-5" },
@@ -366,9 +356,7 @@ describe("making a schedule", () => {
     await userEvent.type(screen.getByLabelText("What each run does"), "y");
     await userEvent.click(screen.getByRole("button", { name: "Make schedule" }));
     await waitFor(() =>
-      expect(
-        bodyOf(seen, "POST", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/schedules"),
-      ).toMatchObject({
+      expect(bodyOf(seen, "POST", `/teams/${TEAM}/schedules`)).toMatchObject({
         target: { kind: "channel", channel_id: "c1", ref: "C01" },
       }),
     );
@@ -378,7 +366,7 @@ describe("making a schedule", () => {
 describe("a schedule's page", () => {
   function page(s: Schedule, actions = ALL, more: Parameters<typeof brain>[0] = {}) {
     return brain({
-      ...as(actions),
+      ...signedIn(actions),
       "GET /teams/{id}/schedules/{sid}/fires": {
         body: {
           items: [
@@ -456,9 +444,7 @@ describe("a schedule's page", () => {
     at("/ui/schedules/s1");
     await userEvent.click(await screen.findByRole("button", { name: "Pause" }));
     await waitFor(() =>
-      expect(
-        bodyOf(seen, "PATCH", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/schedules/s1"),
-      ).toEqual({ status: "paused" }),
+      expect(bodyOf(seen, "PATCH", `/teams/${TEAM}/schedules/s1`)).toEqual({ status: "paused" }),
     );
     expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
   });
@@ -487,9 +473,7 @@ describe("a schedule's page", () => {
     expect(screen.queryByRole("button", { name: /Where it answers/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(
-        bodyOf(seen, "PATCH", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/schedules/s1"),
-      ).toEqual({ name: "daily" }),
+      expect(bodyOf(seen, "PATCH", `/teams/${TEAM}/schedules/s1`)).toEqual({ name: "daily" }),
     );
   });
 
@@ -539,6 +523,54 @@ describe("a schedule's page", () => {
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
   });
 
+  it("fills a once's day and time, and sends a time changed alone", async () => {
+    const seen = page(
+      schedule({ when: { kind: "at", at: "2026-12-01T09:00:00Z" }, timezone: "UTC" }),
+      ALL,
+      {
+        "PATCH /teams/{id}/schedules/{sid}": { body: schedule() },
+        "POST /teams/{id}/schedules/preview": { body: { timezone: "UTC", upcoming: [] } },
+      },
+    );
+    at("/ui/schedules/s1");
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Day")).toHaveValue("2026-12-01");
+    const time = screen.getByLabelText("Time");
+    expect(time).toHaveValue("09:00");
+    await userEvent.clear(time);
+    await userEvent.type(time, "10:15");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(bodyOf(seen, "PATCH", `/teams/${TEAM}/schedules/s1`)).toEqual({
+        when: { kind: "at", at: "2026-12-01T10:15:00.000Z" },
+      }),
+    );
+  });
+
+  it("says why its maker's actions are missing when who the reader is cannot be read", async () => {
+    page(schedule(), ALL, { "GET /whoami": { status: 500, body: { error: "down" } } });
+    at("/ui/schedules/s1");
+    expect(await screen.findByText(/Who you are could not be read/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run now" })).not.toBeInTheDocument();
+  });
+
+  it("offers Take over to a manager without schedule:write, and nothing else", async () => {
+    page(
+      schedule({
+        created_by: "someone-else",
+        status: "paused",
+        paused_reason: "maker_gone",
+        next_fire_at: undefined,
+      }),
+      ["schedule:read", "schedule:manage"],
+    );
+    at("/ui/schedules/s1");
+    expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  });
+
   it("offers nothing to change without schedule:write, and says so", async () => {
     page(schedule(), ["schedule:read"]);
     at("/ui/schedules/s1");
@@ -559,20 +591,18 @@ describe("the team's schedule settings", () => {
 
   it("saves the whole, with what changed", async () => {
     const seen = brain({
-      ...as(["team:settings"]),
+      ...signedIn(["team:settings"]),
       "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
       "GET /teams/{id}/schedule-settings": { body: stored },
       "PUT /teams/{id}/schedule-settings": { body: { ...stored, schedules_per_team: 30 } },
     });
     at("/ui/settings/schedules");
-    const team_ = await screen.findByLabelText("Per team");
-    await userEvent.clear(team_);
-    await userEvent.type(team_, "30");
+    const perTeam = await screen.findByLabelText("Per team");
+    await userEvent.clear(perTeam);
+    await userEvent.type(perTeam, "30");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(
-        bodyOf(seen, "PUT", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/schedule-settings"),
-      ).toEqual({
+      expect(bodyOf(seen, "PUT", `/teams/${TEAM}/schedule-settings`)).toEqual({
         ...stored,
         schedules_per_team: 30,
       }),
@@ -582,7 +612,7 @@ describe("the team's schedule settings", () => {
   it("keeps what is typed through a refetch that brings someone else's change", async () => {
     let reads = 0;
     brain({
-      ...as(["team:settings"]),
+      ...signedIn(["team:settings"]),
       "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
       "GET /teams/{id}/schedule-settings": () => {
         reads += 1;
@@ -591,9 +621,9 @@ describe("the team's schedule settings", () => {
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     at("/ui/settings/schedules", client);
-    const team_ = await screen.findByLabelText("Per team");
-    await userEvent.clear(team_);
-    await userEvent.type(team_, "30");
+    const perTeam = await screen.findByLabelText("Per team");
+    await userEvent.clear(perTeam);
+    await userEvent.type(perTeam, "30");
     await act(() => client.invalidateQueries({ queryKey: ["schedule-settings", TEAM] }));
     await waitFor(() => expect(reads).toBe(2));
     expect(screen.getByLabelText("Per team")).toHaveValue("30");
@@ -602,7 +632,7 @@ describe("the team's schedule settings", () => {
   it("takes someone else's change when nothing is typed", async () => {
     let reads = 0;
     brain({
-      ...as(["team:settings"]),
+      ...signedIn(["team:settings"]),
       "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
       "GET /teams/{id}/schedule-settings": () => {
         reads += 1;
@@ -616,16 +646,40 @@ describe("the team's schedule settings", () => {
     await waitFor(() => expect(screen.getByLabelText("Runs an hour")).toHaveValue("99"));
   });
 
+  it("keeps what is typed while a save is on its way", async () => {
+    let release = () => {};
+    brain({
+      ...signedIn(["team:settings"]),
+      "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
+      "GET /teams/{id}/schedule-settings": { body: stored },
+      "PUT /teams/{id}/schedule-settings": () =>
+        new Promise((r) => {
+          release = () => r({ body: { ...stored, schedules_per_team: 30 } });
+        }),
+    });
+    at("/ui/settings/schedules");
+    const perTeam = await screen.findByLabelText("Per team");
+    await userEvent.clear(perTeam);
+    await userEvent.type(perTeam, "30");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const hour = screen.getByLabelText("Runs an hour");
+    await userEvent.clear(hour);
+    await userEvent.type(hour, "25");
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByLabelText("Per team")).toHaveValue("30"));
+    expect(screen.getByLabelText("Runs an hour")).toHaveValue("25");
+  });
+
   it("refuses a team limit below one person's, and saves nothing", async () => {
     const seen = brain({
-      ...as(["team:settings"]),
+      ...signedIn(["team:settings"]),
       "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
       "GET /teams/{id}/schedule-settings": { body: stored },
     });
     at("/ui/settings/schedules");
-    const team_ = await screen.findByLabelText("Per team");
-    await userEvent.clear(team_);
-    await userEvent.type(team_, "4");
+    const perTeam = await screen.findByLabelText("Per team");
+    await userEvent.clear(perTeam);
+    await userEvent.type(perTeam, "4");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/fewer than the 5 one person may/)).toBeInTheDocument();
     expect(seen.some((s) => s.method === "PUT")).toBe(false);
@@ -636,7 +690,7 @@ describe("the line over a schedule's own conversation", () => {
   function strip(sessionExtra: Record<string, string>) {
     const Probe = () => (
       <TriggerStrip
-        teamId="6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d"
+        teamId={TEAM}
         session={
           {
             id: "sess-1",
@@ -664,7 +718,7 @@ describe("the line over a schedule's own conversation", () => {
 
   it("names it, says when it fires next, and marks what it did as seen", async () => {
     const seen = brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/schedules/{sid}": { body: schedule() },
       "POST /teams/{id}/scheduled/news/seen": { status: 204 },
     });
@@ -679,15 +733,15 @@ describe("the line over a schedule's own conversation", () => {
     expect(await screen.findByRole("menuitem", { name: "Pause" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Run now" })).toBeInTheDocument();
     await waitFor(() =>
-      expect(
-        bodyOf(seen, "POST", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/scheduled/news/seen"),
-      ).toEqual({ schedule_id: "s1" }),
+      expect(bodyOf(seen, "POST", `/teams/${TEAM}/scheduled/news/seen`)).toEqual({
+        schedule_id: "s1",
+      }),
     );
   });
 
   it("offers Pause on another's, but not Run now, which is its maker's", async () => {
     brain({
-      ...as(MANAGER),
+      ...signedIn(MANAGER),
       "GET /teams/{id}/schedules/{sid}": { body: schedule({ created_by: "someone-else" }) },
       "POST /teams/{id}/scheduled/news/seen": { status: 204 },
     });
@@ -699,7 +753,7 @@ describe("the line over a schedule's own conversation", () => {
 
   it("says a watcher's state in words when it has no next look", async () => {
     brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/watchers/{wid}": {
         body: {
           id: "w1",
@@ -726,7 +780,7 @@ describe("the line over a schedule's own conversation", () => {
 
   it("asks nothing of one the reader may not read schedules to open", async () => {
     const seen = brain({
-      ...as([]),
+      ...signedIn([]),
       "GET /teams/{id}/schedules/{sid}": { body: schedule() },
     });
     strip({ schedule_id: "s1" });
@@ -736,7 +790,7 @@ describe("the line over a schedule's own conversation", () => {
 
   it("says only where it came from when the reader cannot open it", async () => {
     brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/schedules/{sid}": { status: 404, body: { error: "not found" } },
     });
     strip({ schedule_id: "s1" });

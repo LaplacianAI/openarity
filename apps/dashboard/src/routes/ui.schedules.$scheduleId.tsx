@@ -111,72 +111,76 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
   const proposed = s.status === "proposed";
   const paused = s.status === "paused";
 
-  const actions = may.write ? (
-    <>
-      {proposed && may.drive ? (
-        <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
-          Confirm
-        </Button>
-      ) : null}
-      {paused ? (
-        <Button
-          size="sm"
-          loading={patch.isPending}
-          onClick={() => patch.mutate({ status: "active" })}
-        >
-          Resume
-        </Button>
-      ) : null}
-      {s.status === "active" ? (
-        <>
-          {may.drive ? (
+  // Take over is schedule:manage alone; everything else needs schedule:write.
+  const actions =
+    may.write || may.takeOver ? (
+      <>
+        {proposed && may.drive ? (
+          <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
+            Confirm
+          </Button>
+        ) : null}
+        {paused && may.write ? (
+          <Button
+            size="sm"
+            loading={patch.isPending}
+            onClick={() => patch.mutate({ status: "active" })}
+          >
+            Resume
+          </Button>
+        ) : null}
+        {s.status === "active" && may.write ? (
+          <>
+            {may.drive ? (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={run.isPending}
+                onClick={() => run.mutate()}
+              >
+                Run now
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="outline"
-              loading={run.isPending}
-              onClick={() => run.mutate()}
+              loading={patch.isPending}
+              onClick={() => patch.mutate({ status: "paused" })}
             >
-              Run now
+              Pause
             </Button>
-          ) : null}
+          </>
+        ) : null}
+        {may.takeOver ? (
           <Button
             size="sm"
             variant="outline"
-            loading={patch.isPending}
-            onClick={() => patch.mutate({ status: "paused" })}
+            loading={takeOver.isPending}
+            onClick={() => takeOver.mutate()}
           >
-            Pause
+            Take over
           </Button>
-        </>
-      ) : null}
-      {may.takeOver ? (
-        <Button
-          size="sm"
-          variant="outline"
-          loading={takeOver.isPending}
-          onClick={() => takeOver.mutate()}
-        >
-          Take over
-        </Button>
-      ) : null}
-      {may.drive && !editing && s.status !== "done" ? (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setEditing(scheduleDraftOf(s, agent.data?.name))}
-        >
-          Edit
-        </Button>
-      ) : null}
-      <DeleteTrigger
-        name={s.name}
-        kept="It stops firing. Its conversation and its runs are kept."
-        pending={remove.isPending}
-        problem={remove.error?.message ?? null}
-        onDelete={() => remove.mutate()}
-      />
-    </>
-  ) : null;
+        ) : null}
+        {may.drive && !editing && s.status !== "done" ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setEditing(scheduleDraftOf(s, agent.data?.name))}
+          >
+            Edit
+          </Button>
+        ) : null}
+        {may.write ? (
+          <DeleteTrigger
+            name={s.name}
+            kept="It stops firing. Its conversation and its runs are kept."
+            pending={remove.isPending}
+            problem={remove.error?.message ?? null}
+            onDelete={() => remove.mutate()}
+          />
+        ) : null}
+      </>
+    ) : null;
 
   const finding = scheduleFinding(s, may.mine ?? true);
   return (
@@ -222,7 +226,6 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
             draft={editing}
             set={(p) => setEditing((d) => (d ? { ...d, ...p } : d))}
             editing
-            once={s.when.kind === "at"}
           />
           <SaveBar status="Only what you changed is sent." problem={problem}>
             <Button

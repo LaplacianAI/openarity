@@ -1,11 +1,11 @@
 import { QueryClient } from "@tanstack/react-query";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import type { Watcher } from "@/api/types";
-import { brain, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { brain, ME, pageOf, type Seen, STAMP, showAt, signedIn, TEAM } from "@/test/brain";
 
 const { Route: ListRoute } = await import("@/routes/ui.schedules.index");
 const { Route: NewRoute } = await import("@/routes/ui.schedules.watchers.new");
@@ -19,12 +19,6 @@ afterEach(() => {
 });
 
 const ALL = ["schedule:read", "schedule:write"];
-const ME = "u-me";
-
-/** The team with these permissions, signed in as ME. */
-function as(actions: string[]) {
-  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me" } } };
-}
 const SECRET = "oawh_EXAMPLEsecretNotReal0123456789abcdefghijklm";
 const HOOK = "https://brain.example/hooks/watchers/abc";
 
@@ -93,7 +87,7 @@ const DETAIL = {
 
 describe("making a watcher", () => {
   it("asks for what each source takes", async () => {
-    brain({ ...as(ALL) });
+    brain({ ...signedIn(ALL) });
     at("/ui/schedules/watchers/new");
     expect(await screen.findByLabelText("Page address")).toBeInTheDocument();
     expect(screen.getByLabelText("Only this part (optional)")).toBeInTheDocument();
@@ -110,7 +104,7 @@ describe("making a watcher", () => {
 
   it("sends a page with its selector and a cooldown of none", async () => {
     const seen = brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "POST /teams/{id}/watchers": { status: 201, body: watcher() },
       "GET /teams/{id}/watchers/{wid}": { body: watcher() },
       ...DETAIL,
@@ -136,7 +130,7 @@ describe("making a watcher", () => {
 
   it("shows a webhook's address and secret once, keeps the secret out of the cache, and lets it go", async () => {
     brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "POST /teams/{id}/watchers": {
         status: 201,
         body: watcher({
@@ -184,7 +178,7 @@ describe("making a watcher", () => {
   });
 
   it("refuses an address that is not one, and sends nothing", async () => {
-    const seen = brain({ ...as(ALL) });
+    const seen = brain({ ...signedIn(ALL) });
     at("/ui/schedules/watchers/new");
     await userEvent.type(await screen.findByLabelText("Name"), "x");
     await userEvent.type(screen.getByLabelText("What each run does"), "y");
@@ -197,7 +191,7 @@ describe("making a watcher", () => {
 
 describe("a watcher's page", () => {
   it("says what it watches, and lists each look in words", async () => {
-    brain({ ...as(ALL), "GET /teams/{id}/watchers/{wid}": { body: watcher() }, ...DETAIL });
+    brain({ ...signedIn(ALL), "GET /teams/{id}/watchers/{wid}": { body: watcher() }, ...DETAIL });
     at("/ui/schedules/watchers/w1");
     expect(
       await screen.findByText(/watches the page example.com\/prices, every 2 h/),
@@ -209,7 +203,7 @@ describe("a watcher's page", () => {
 
   it("makes a webhook waiting for its secret one, shown here once and dropped on Done", async () => {
     const seen = brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({
           source: "webhook",
@@ -239,7 +233,7 @@ describe("a watcher's page", () => {
 
   it("offers a manager pause and delete on another's webhook, never its secret", async () => {
     brain({
-      ...as([...ALL, "schedule:manage"]),
+      ...signedIn([...ALL, "schedule:manage"]),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({
           source: "webhook",
@@ -258,7 +252,7 @@ describe("a watcher's page", () => {
 
     cleanup();
     brain({
-      ...as([...ALL, "schedule:manage"]),
+      ...signedIn([...ALL, "schedule:manage"]),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({
           source: "webhook",
@@ -278,7 +272,7 @@ describe("a watcher's page", () => {
 
     cleanup();
     brain({
-      ...as([...ALL, "schedule:manage"]),
+      ...signedIn([...ALL, "schedule:manage"]),
       "GET /teams/{id}/watchers/{wid}": { body: watcher({ created_by: "someone-else" }) },
       ...DETAIL,
     });
@@ -288,12 +282,16 @@ describe("a watcher's page", () => {
   });
 
   it("says when the browser will not copy the secret, and selects it to copy by hand", async () => {
-    vi.stubGlobal("navigator", {
-      ...navigator,
-      clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+    // The browser refuses, as it does on a plain http address.
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error("denied")) },
+    });
+    onTestFinished(() => {
+      delete (navigator as { clipboard?: unknown }).clipboard;
     });
     brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({
           source: "webhook",
@@ -316,9 +314,24 @@ describe("a watcher's page", () => {
     expect(window.getSelection()?.toString()).toBe(SECRET);
   });
 
+  it("keeps no answer of a pause in the mutation cache once the page goes", async () => {
+    brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/watchers/{wid}": { body: watcher() },
+      "PATCH /teams/{id}/watchers/{wid}": { body: watcher({ status: "paused" }) },
+      ...DETAIL,
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    at("/ui/schedules/watchers/w1", client);
+    await userEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    await screen.findByRole("button", { name: "Resume" });
+    cleanup();
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
+  });
+
   it("sends a cooldown of none as 0, and clears a selector", async () => {
     const seen = brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/watchers/{wid}": { body: watcher({ selector: "#t" }) },
       "PATCH /teams/{id}/watchers/{wid}": { body: watcher() },
       ...DETAIL,
@@ -343,7 +356,7 @@ describe("a watcher's page", () => {
 describe("the watchers list", () => {
   it("lists the reader's own, with what each watches", async () => {
     brain({
-      ...as(ALL),
+      ...signedIn(ALL),
       "GET /teams/{id}/scheduled/news": { body: { items: [], count: 0, more: false } },
       "GET /teams/{id}/watchers": {
         body: {

@@ -139,6 +139,21 @@ export function fresh(seen: ReadonlySet<string> | null, now: readonly string[]):
   return now.filter((id) => !seen.has(id));
 }
 
+/** What was there at the last look, and what it was taken for: a team, a viewer, the switch. */
+type Baseline = { for: string; keys: Set<string> | null };
+
+/** Starts the baseline again, from the next look, when what it is for has changed. */
+function baselineFor(b: { current: Baseline }, context: string) {
+  if (b.current.for !== context) b.current = { for: context, keys: null };
+}
+
+/** The keys in `now` the baseline has not seen, which then becomes `now`. */
+function newSince(b: { current: Baseline }, now: readonly string[]): Set<string> {
+  const out = new Set(fresh(b.current.keys, now));
+  b.current.keys = new Set(now);
+  return out;
+}
+
 /** The requests this viewer may answer: telling anyone else is noise. */
 export function answerable(
   items: readonly ToolApproval[],
@@ -258,9 +273,9 @@ export function useApprovalNotices({
   // is there when that changes: a new team, or the switch turned on again,
   // for both; a new viewer for the requests, which are filtered by who they
   // are. Permissions arriving late change neither.
-  const seen = useRef<{ for: string; ids: Set<string> | null }>({ for: "", ids: null });
+  const seen = useRef<Baseline>({ for: "", keys: null });
   const senders = useRef<{ for: string; n: number | null }>({ for: "", n: null });
-  const heard = useRef<{ for: string; keys: Set<string> | null }>({ for: "", keys: null });
+  const heard = useRef<Baseline>({ for: "", keys: null });
   const who = useRef(can);
   who.current = can;
 
@@ -269,18 +284,15 @@ export function useApprovalNotices({
     // make every request waiting on someone else read as new.
     const may = `${who.current("approval:self")}|${who.current("approval:decide")}`;
     const now = `${on}|${teamId}|${me}|${may}`;
-    if (seen.current.for !== now) seen.current = { for: now, ids: null };
+    baselineFor(seen, now);
     // A request looked at before the viewer was known is looked at again
     // once they are, as a new baseline: their own were not told apart.
     if (!on || pending === undefined) return;
     const mine = answerable(pending, who.current, me);
-    const ids = new Set(
-      fresh(
-        seen.current.ids,
-        mine.map((a) => a.id),
-      ),
+    const ids = newSince(
+      seen,
+      mine.map((a) => a.id),
     );
-    seen.current.ids = new Set(mine.map((a) => a.id));
     const news = mine.filter((a) => ids.has(a.id));
     if (news.length > BURST) {
       const { title, body } = requestsNotice(news.length);
@@ -310,12 +322,11 @@ export function useApprovalNotices({
 
   useEffect(() => {
     const now = `${on}|${teamId}`;
-    if (heard.current.for !== now) heard.current = { for: now, keys: null };
+    baselineFor(heard, now);
     if (!on || scheduled === undefined) return;
     const keyOf = (i: ScheduledNewsItem) => `${i.schedule_id ?? i.watcher_id}|${i.fired_at}`;
     const keys = scheduled.map(keyOf);
-    const fresher = new Set(fresh(heard.current.keys, keys));
-    heard.current.keys = new Set(keys);
+    const fresher = newSince(heard, keys);
     const news = scheduled.filter((i) => fresher.has(keyOf(i)));
     if (news.length === 0) return;
     const { title, body } = scheduledNotice(news);

@@ -87,10 +87,12 @@ function Form({
   };
   const dirty = !same(draft, settingsDraftOf(stored));
   const save = useMutation({
-    mutationFn: (body: ScheduleSettings) => saveScheduleSettings(teamId, body),
-    onSuccess: (next) => {
+    mutationFn: ({ body }: { body: ScheduleSettings; sent: ScheduleSettingsDraft }) =>
+      saveScheduleSettings(teamId, body),
+    onSuccess: (next, { sent }) => {
       qc.setQueryData(triggerKeys.settings(teamId), next);
-      setDraft(settingsDraftOf(next));
+      // What was typed while it saved is kept; otherwise the form shows what the brain kept.
+      setDraft((d) => (same(d, sent) ? settingsDraftOf(next) : d));
       setSaved(true);
     },
     onError: (err: Error) => setProblem(err.message),
@@ -120,7 +122,7 @@ function Form({
       onSave={() => {
         const body = scheduleSettingsRequest(draft);
         if (typeof body === "string") return setProblem(body);
-        save.mutate(body);
+        save.mutate({ body, sent: draft });
       }}
     >
       <SwitchField

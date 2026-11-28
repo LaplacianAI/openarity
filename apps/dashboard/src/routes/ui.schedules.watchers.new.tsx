@@ -39,13 +39,13 @@ function NewWatcher() {
       ) : !perms.can(WRITE_SCHEDULES) ? (
         <ReadOnlyNote permission={WRITE_SCHEDULES} what="watchers" />
       ) : (
-        <Maker teamId={teamId} />
+        <WatcherMaker teamId={teamId} />
       )}
     </div>
   );
 }
 
-function Maker({ teamId }: { teamId: string }) {
+function WatcherMaker({ teamId }: { teamId: string }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<WatcherDraft>(emptyWatcherDraft);

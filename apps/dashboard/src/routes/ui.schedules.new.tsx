@@ -50,14 +50,14 @@ function NewSchedule() {
               Change it below if the schedule should keep another.
             </p>
           ) : null}
-          <Maker teamId={teamId} zone={settings.data?.timezone ?? readerZone()} />
+          <ScheduleMaker teamId={teamId} zone={settings.data?.timezone ?? readerZone()} />
         </>
       )}
     </div>
   );
 }
 
-function Maker({ teamId, zone }: { teamId: string; zone: string }) {
+function ScheduleMaker({ teamId, zone }: { teamId: string; zone: string }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const empty = emptyScheduleDraft(zone);

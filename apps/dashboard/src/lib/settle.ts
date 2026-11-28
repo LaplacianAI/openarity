@@ -5,9 +5,11 @@ export const SEARCH_PAUSE_MS = 200;
 
 /**
  * The value as it was once it stopped changing for `ms`, and its key. It
- * changes when the key does: by default the value itself, or a key the
- * caller gives for a value that is a new object each render.
+ * changes when the key does: a string is its own key; any other value names
+ * one, as it may be a new object each render.
  */
+export function useSettled(value: string, ms: number): [string, string];
+export function useSettled<T>(value: T, ms: number, key: string): [T, string];
 export function useSettled<T>(value: T, ms: number, key: string = String(value)): [T, string] {
   const [settled, setSettled] = useState({ key, value });
   const latest = useRef(value);

@@ -142,9 +142,22 @@ export function useCurrentTeam() {
   return { teamId: known, teams: items, isPending: teams.isPending, choose: chooseTeam };
 }
 
-/** The signed-in user's id, from /whoami, which the shell reads already. */
-export function useMe(): string | null {
+/** A user's id in /whoami's answer, if it carries one. */
+function idOf(whoami: unknown): string | null {
+  if (typeof whoami !== "object" || whoami === null || !("id" in whoami)) return null;
+  return typeof whoami.id === "string" ? whoami.id : null;
+}
+
+/**
+ * The signed-in user's id, from /whoami, which the shell reads already, and
+ * whether reading it failed, so a page can say why it offers less.
+ */
+export function useWhoami(): { id: string | null; failed: boolean } {
   const whoami = useQuery({ queryKey: ["whoami"], queryFn: ({ signal }) => fetchWhoami(signal) });
-  const id = (whoami.data as { id?: unknown } | undefined)?.id;
-  return typeof id === "string" ? id : null;
+  return { id: idOf(whoami.data), failed: whoami.isError };
+}
+
+/** The signed-in user's id, or null until it is known. */
+export function useMe(): string | null {
+  return useWhoami().id;
 }

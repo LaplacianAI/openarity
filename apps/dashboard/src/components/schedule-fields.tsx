@@ -7,6 +7,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useId, useMemo } from "react";
 
 import { listAgents, previewSchedule } from "@/api";
+import { triggerKeys } from "@/api/scheduled";
 import type { ScheduleWhen } from "@/api/types";
 import { Choice, Segments } from "@/components/choices";
 import { type Picked, Picker } from "@/components/picker";
@@ -59,7 +60,7 @@ export function WhenField({
   const [asked, askedKey] = useSettled({ when, zone: draft.zone }, SETTLE_MS, key);
   const rule = typeof asked.when === "string" ? null : asked.when;
   const preview = useQuery({
-    queryKey: ["schedule-preview", teamId, askedKey],
+    queryKey: triggerKeys.preview(teamId, askedKey),
     queryFn: ({ signal }) =>
       previewSchedule(teamId, { when: rule as ScheduleWhen, timezone: asked.zone }, signal),
     enabled: rule !== null && knownZone(asked.zone),

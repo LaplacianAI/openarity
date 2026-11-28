@@ -156,14 +156,16 @@ export function RightsNote({
   rights,
   noun,
 }: {
-  rights: { pending: boolean; write: boolean; mine: boolean | null };
+  rights: { pending: boolean; write: boolean; mine: boolean | null; unknown: boolean };
   noun: "schedule" | "watcher";
 }) {
   if (rights.pending) return null;
   const says = !rights.write
     ? `Changing a ${noun} needs ${WRITE_SCHEDULES} in the team.`
-    : rights.mine !== false
-      ? null
-      : `Made by someone else: you may pause, resume or delete it. Only its maker may ${noun === "schedule" ? "run it" : "look now"}, confirm, or change what it does.`;
+    : rights.unknown
+      ? `Who you are could not be read, so what only its maker may do is not offered. Reload the page to try again.`
+      : rights.mine !== false
+        ? null
+        : `Made by someone else: you may pause, resume or delete it. Only its maker may ${noun === "schedule" ? "run it" : "look now"}, confirm, or change what it does.`;
   return says ? <p className="text-xs text-muted-foreground">{says}</p> : null;
 }

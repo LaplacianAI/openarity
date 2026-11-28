@@ -91,14 +91,11 @@ export function ScheduleForm({
   draft,
   set,
   editing = false,
-  once = false,
 }: {
   teamId: string;
   draft: ScheduleDraft;
   set: (patch: Partial<ScheduleDraft>) => void;
   editing?: boolean;
-  /** The schedule being edited is a once already, so an empty day keeps its time. */
-  once?: boolean;
 }) {
   const id = useId();
   return (
@@ -126,11 +123,6 @@ export function ScheduleForm({
           onChange={(zone) => set({ zone })}
           hint="A cron rule and a once are read in this zone; times are shown in yours."
         />
-        {editing && once && draft.mode === "once" && !draft.date ? (
-          <p className="text-xs text-muted-foreground">
-            Leave the day empty to keep the time it has.
-          </p>
-        ) : null}
       </FormSection>
       <FormSection
         title="Who runs it"

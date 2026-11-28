@@ -119,91 +119,95 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
 
   // An agent's webhook watcher waits for its secret rather than for a yes:
   // making the secret is what starts it.
-  const actions = may.write ? (
-    <>
-      {w.status === "proposed" && may.drive ? (
-        <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
-          Confirm
-        </Button>
-      ) : null}
-      {w.status === "waiting_secret" && may.drive ? (
-        <Button size="sm" loading={secret.isPending} onClick={() => secret.mutate()}>
-          Generate secret
-        </Button>
-      ) : null}
-      {paused ? (
-        <Button
-          size="sm"
-          loading={patch.isPending}
-          onClick={() => patch.mutate({ status: "active" })}
-        >
-          Resume
-        </Button>
-      ) : null}
-      {w.status === "active" ? (
-        <>
-          {hook || !may.drive ? null : (
+  // Take over is schedule:manage alone; everything else needs schedule:write.
+  const actions =
+    may.write || may.takeOver ? (
+      <>
+        {w.status === "proposed" && may.drive ? (
+          <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
+            Confirm
+          </Button>
+        ) : null}
+        {w.status === "waiting_secret" && may.drive ? (
+          <Button size="sm" loading={secret.isPending} onClick={() => secret.mutate()}>
+            Generate secret
+          </Button>
+        ) : null}
+        {paused && may.write ? (
+          <Button
+            size="sm"
+            loading={patch.isPending}
+            onClick={() => patch.mutate({ status: "active" })}
+          >
+            Resume
+          </Button>
+        ) : null}
+        {w.status === "active" && may.write ? (
+          <>
+            {hook || !may.drive ? null : (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={look.isPending}
+                onClick={() => look.mutate()}
+              >
+                Look now
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
-              loading={look.isPending}
-              onClick={() => look.mutate()}
+              loading={patch.isPending}
+              onClick={() => patch.mutate({ status: "paused" })}
             >
-              Look now
+              Pause
             </Button>
-          )}
+            {hook && may.drive ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={secret.isPending}
+                onClick={() => secret.mutate()}
+              >
+                New secret
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+        {may.takeOver ? (
           <Button
             size="sm"
             variant="outline"
-            loading={patch.isPending}
-            onClick={() => patch.mutate({ status: "paused" })}
+            loading={takeOver.isPending}
+            onClick={() => takeOver.mutate()}
           >
-            Pause
+            Take over
           </Button>
-          {hook && may.drive ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={secret.isPending}
-              onClick={() => secret.mutate()}
-            >
-              New secret
-            </Button>
-          ) : null}
-        </>
-      ) : null}
-      {may.takeOver ? (
-        <Button
-          size="sm"
-          variant="outline"
-          loading={takeOver.isPending}
-          onClick={() => takeOver.mutate()}
-        >
-          Take over
-        </Button>
-      ) : null}
-      {may.drive && !editing ? (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setEditing(watcherDraftOf(w, agent.data?.name))}
-        >
-          Edit
-        </Button>
-      ) : null}
-      <DeleteTrigger
-        name={w.name}
-        kept={
-          hook
-            ? "Its address stops answering at once. Its conversation and runs are kept."
-            : "It stops looking. Its conversation and runs are kept."
-        }
-        pending={remove.isPending}
-        problem={remove.error?.message ?? null}
-        onDelete={() => remove.mutate()}
-      />
-    </>
-  ) : null;
+        ) : null}
+        {may.drive && !editing ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setEditing(watcherDraftOf(w, agent.data?.name))}
+          >
+            Edit
+          </Button>
+        ) : null}
+        {may.write ? (
+          <DeleteTrigger
+            name={w.name}
+            kept={
+              hook
+                ? "Its address stops answering at once. Its conversation and runs are kept."
+                : "It stops looking. Its conversation and runs are kept."
+            }
+            pending={remove.isPending}
+            problem={remove.error?.message ?? null}
+            onDelete={() => remove.mutate()}
+          />
+        ) : null}
+      </>
+    ) : null;
 
   const finding = watcherFinding(w, may.mine ?? true);
   return (

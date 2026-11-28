@@ -163,6 +163,26 @@ function offsetAt(t: number, zone: string): number {
   return asUTC - t;
 }
 
+/** An instant as a wall date and time in zone, as a form's day and time fields hold them. */
+export function instantToWall(iso: string, zone: string): { date: string; time: string } | null {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime()) || !knownZone(zone)) return null;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const part = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return {
+    date: `${part("year")}-${part("month")}-${part("day")}`,
+    time: `${part("hour")}:${part("minute")}`,
+  };
+}
+
 /**
  * A wall time ("2026-12-01", "09:00") read in zone, as an instant. Null when
  * it is not a time, or the zone's clocks skip it, so it never happens there.

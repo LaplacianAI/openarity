@@ -226,6 +226,14 @@ export function team(actions: string[], superAdmin = false): Record<string, Repl
   };
 }
 
+/** The signed-in user's id when a test signs in with `signedIn`. */
+export const ME = "u-me";
+
+/** The team with these permissions, and /whoami answering as ME. */
+export function signedIn(actions: string[]): Record<string, Reply> {
+  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me" } } };
+}
+
 /**
  * Renders a route's component. The router plugin splits each route's
  * component into its own chunk, so the first render suspends while it
