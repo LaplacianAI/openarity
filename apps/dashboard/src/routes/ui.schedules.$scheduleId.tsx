@@ -81,7 +81,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     enabled: Boolean(s.agent_id) && !s.hub,
     staleTime: 60_000,
   });
-  const { fail, problem, setProblem, patch, confirm, takeOver, remove } = useTriggerActions({
+  const { fail, problem, setProblem, patch, confirm, acts } = useTriggerActions({
     kind: "schedule",
     teamId,
     item: s,
@@ -91,7 +91,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
       takeOver: takeOverSchedule,
       remove: deleteSchedule,
     },
-    canWrite: may.write,
+    rights: may,
     onEdited: () => setEditing(null),
   });
   const run = useMutation({
@@ -138,15 +138,10 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
           </Button>
         ) : null
       }
-      resume={{ pending: patch.isPending, run: () => patch.mutate({ status: "active" }) }}
-      pause={{ pending: patch.isPending, run: () => patch.mutate({ status: "paused" }) }}
-      takeOver={{ pending: takeOver.isPending, run: () => takeOver.mutate() }}
-      remove={{
+      acts={acts}
+      deleting={{
         name: s.name,
         kept: "It stops firing. Its conversation and its runs are kept.",
-        pending: remove.isPending,
-        problem: remove.error?.message ?? null,
-        run: () => remove.mutate(),
       }}
     />
   );

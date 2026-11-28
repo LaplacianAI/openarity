@@ -80,7 +80,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
     enabled: Boolean(w.agent_id) && !w.hub,
     staleTime: 60_000,
   });
-  const { saved, fail, problem, setProblem, patch, confirm, takeOver, remove } = useTriggerActions({
+  const { saved, fail, problem, setProblem, patch, confirm, takeOver, acts } = useTriggerActions({
     kind: "watcher",
     teamId,
     item: w,
@@ -90,7 +90,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
       takeOver: takeOverWatcher,
       remove: deleteWatcher,
     },
-    canWrite: may.write,
+    rights: may,
     onEdited: () => setEditing(null),
   });
   const look = useMutation({
@@ -173,17 +173,12 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
           </Button>
         ) : null
       }
-      resume={{ pending: patch.isPending, run: () => patch.mutate({ status: "active" }) }}
-      pause={{ pending: patch.isPending, run: () => patch.mutate({ status: "paused" }) }}
-      takeOver={{ pending: takeOver.isPending, run: () => takeOver.mutate() }}
-      remove={{
+      acts={acts}
+      deleting={{
         name: w.name,
         kept: hook
           ? "Its address stops answering at once. Its conversation and runs are kept."
           : "It stops looking. Its conversation and runs are kept.",
-        pending: remove.isPending,
-        problem: remove.error?.message ?? null,
-        run: () => remove.mutate(),
       }}
     />
   );

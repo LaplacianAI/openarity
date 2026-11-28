@@ -92,6 +92,8 @@ function cap(s: string): string {
 
 /** The rule the draft's When says, or why it says none. */
 export function whenOf(d: ScheduleDraft): ScheduleWhen | string {
+  // Every rule is read in its zone, so one the browser does not know is said here, not by the brain.
+  if (!knownZone(d.zone)) return "Pick a time zone from the list, such as Europe/London.";
   switch (d.mode) {
     case "cron": {
       const rule = d.cron.trim();
@@ -104,7 +106,6 @@ export function whenOf(d: ScheduleDraft): ScheduleWhen | string {
     }
     case "once": {
       if (!d.date || !d.time) return "Say the day and the time it runs.";
-      if (!knownZone(d.zone)) return "Pick a time zone from the list, such as Europe/London.";
       const at = wallToInstant(d.date, d.time, d.zone);
       if (!at) return `${d.date} ${d.time} does not happen in ${d.zone}: the clocks skip it.`;
       return { kind: "at", at };

@@ -52,12 +52,30 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
 
 type Status = "active" | "paused";
 
+/** What a patch said it did, for its toast. */
+const DID: Record<Status | "edited", string> = {
+  active: "Resumed",
+  paused: "Paused",
+  edited: "Saved",
+};
+
+/** One write a page offers: whether it is on its way, and what starts it. */
+export type Act = { pending: boolean; run: () => void };
+
+/** The writes every schedule's and watcher's page shares. */
+export type TriggerActs = {
+  resume: Act;
+  pause: Act;
+  takeOver: Act;
+  remove: Act & { problem: string | null };
+};
+
 export function useTriggerActions<T extends Item, U extends { status?: Status }>({
   kind,
   teamId,
   item,
   api,
-  canWrite,
+  rights,
   onEdited,
 }: {
   kind: TriggerKind;
@@ -69,8 +87,8 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     takeOver: (teamId: string, id: string) => Promise<T>;
     remove: (teamId: string, id: string) => Promise<unknown>;
   };
-  /** Whether the reader may resume it, which Take over's toast must not promise otherwise. */
-  canWrite: boolean;
+  /** What the reader may do: Take over's toast promises a resume only to one who may make it. */
+  rights: TriggerRights;
   /** An edit was saved: the page leaves its form. */
   onEdited: () => void;
 }) {
@@ -89,8 +107,9 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
   };
   const fail = (err: Error) => toast.error(err.message);
 
-  // Each answer is the item, which for a watcher can carry a secret: none
-  // stays in the mutation cache once the page goes.
+  // Every write here answers with the item, and a watcher's may carry its
+  // secret, so each is gcTime 0: no answer stays in the mutation cache once
+  // the page goes.
   const patch = useMutation({
     mutationFn: (body: U) => api.update(teamId, item.id, body),
     gcTime: 0,
@@ -99,14 +118,7 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
         onEdited();
         setProblem(null);
       }
-      saved(
-        next,
-        body.status === "paused"
-          ? `Paused ${next.name}`
-          : body.status === "active"
-            ? `Resumed ${next.name}`
-            : `Saved ${next.name}`,
-      );
+      saved(next, `${DID[body.status ?? "edited"]} ${next.name}`);
     },
     onError: (err: Error, body) => (body.status ? fail(err) : setProblem(err.message)),
   });
@@ -122,7 +134,7 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     onSuccess: (next) =>
       saved(
         next,
-        canWrite
+        rights.write
           ? `${next.name} is yours; it stays paused until you resume it`
           : `${next.name} is yours; it stays paused, and resuming it needs ${WRITE_SCHEDULES}`,
       ),
@@ -141,5 +153,17 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     },
   });
 
-  return { saved, fail, problem, setProblem, patch, confirm, takeOver, remove };
+  // What the shared actions run; a page adds only what is its own.
+  const acts: TriggerActs = {
+    resume: { pending: patch.isPending, run: () => patch.mutate({ status: "active" } as U) },
+    pause: { pending: patch.isPending, run: () => patch.mutate({ status: "paused" } as U) },
+    takeOver: { pending: takeOver.isPending, run: () => takeOver.mutate() },
+    remove: {
+      pending: remove.isPending,
+      run: () => remove.mutate(),
+      problem: remove.error?.message ?? null,
+    },
+  };
+
+  return { saved, fail, problem, setProblem, patch, confirm, takeOver, remove, acts };
 }

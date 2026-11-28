@@ -26,6 +26,8 @@ await Promise.all([
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  toasts.success.mockClear();
+  toasts.error.mockClear();
   window.sessionStorage.clear();
   setToken(null);
 });
@@ -178,7 +180,6 @@ describe("the news", () => {
   });
 
   it("opens the conversation even when marking it seen fails, and says so", async () => {
-    toasts.error.mockClear();
     brain({
       ...signedIn(ALL),
       "GET /teams/{id}/scheduled/news": {
@@ -447,6 +448,7 @@ describe("a schedule's page", () => {
       expect(bodyOf(seen, "PATCH", `/teams/${TEAM}/schedules/s1`)).toEqual({ status: "paused" }),
     );
     expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(toasts.success).toHaveBeenCalledWith("Paused standup");
   });
 
   it("asks before deleting, and says the conversation is kept", async () => {
@@ -580,6 +582,13 @@ describe("a schedule's page", () => {
 });
 
 describe("the team's schedule settings", () => {
+  /** Types a team limit, once the form is there. */
+  async function typePerTeam(value: string) {
+    const perTeam = await screen.findByLabelText("Per team");
+    await userEvent.clear(perTeam);
+    await userEvent.type(perTeam, value);
+  }
+
   const stored: ScheduleSettings = {
     agents_may_schedule: true,
     timezone: "Asia/Kolkata",
@@ -597,9 +606,7 @@ describe("the team's schedule settings", () => {
       "PUT /teams/{id}/schedule-settings": { body: { ...stored, schedules_per_team: 30 } },
     });
     at("/ui/settings/schedules");
-    const perTeam = await screen.findByLabelText("Per team");
-    await userEvent.clear(perTeam);
-    await userEvent.type(perTeam, "30");
+    await typePerTeam("30");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(bodyOf(seen, "PUT", `/teams/${TEAM}/schedule-settings`)).toEqual({
@@ -621,9 +628,7 @@ describe("the team's schedule settings", () => {
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     at("/ui/settings/schedules", client);
-    const perTeam = await screen.findByLabelText("Per team");
-    await userEvent.clear(perTeam);
-    await userEvent.type(perTeam, "30");
+    await typePerTeam("30");
     await act(() => client.invalidateQueries({ queryKey: ["schedule-settings", TEAM] }));
     await waitFor(() => expect(reads).toBe(2));
     expect(screen.getByLabelText("Per team")).toHaveValue("30");
@@ -658,9 +663,7 @@ describe("the team's schedule settings", () => {
         }),
     });
     at("/ui/settings/schedules");
-    const perTeam = await screen.findByLabelText("Per team");
-    await userEvent.clear(perTeam);
-    await userEvent.type(perTeam, "30");
+    await typePerTeam("30");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     const hour = screen.getByLabelText("Runs an hour");
     await userEvent.clear(hour);
@@ -679,9 +682,7 @@ describe("the team's schedule settings", () => {
       "GET /teams/{id}/schedule-settings": { body: stored },
     });
     at("/ui/settings/schedules");
-    const perTeam = await screen.findByLabelText("Per team");
-    await userEvent.clear(perTeam);
-    await userEvent.type(perTeam, "4");
+    await typePerTeam("4");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/fewer than the 5 one person may/)).toBeInTheDocument();
     expect(seen.some((s) => s.method === "PUT")).toBe(false);

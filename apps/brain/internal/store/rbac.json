@@ -90,7 +90,7 @@
     },
     {
       "name": "schedule:manage",
-      "description": "See everyone's schedules and watchers in a team, and take over one whose maker is gone"
+      "description": "See everyone's schedules and watchers in a team; with schedule:write, pause, resume or delete them; and take over one whose maker is gone or may no longer run it"
     }
   ],
   "roles": [

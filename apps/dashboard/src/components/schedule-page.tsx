@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { WRITE_SCHEDULES } from "@/api/scheduled";
+import type { Schedule, Watcher } from "@/api/types";
 import { Time } from "@/components/facts";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { TriggerRights } from "@/lib/trigger-actions";
+import type { TriggerActs, TriggerRights } from "@/lib/trigger-actions";
 
 /** The breadcrumb, title and one line every schedule and watcher page opens with. */
 export function TriggerHeader({
@@ -51,7 +52,10 @@ export function TriggerHeader({
       </nav>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">{title}</h1>
-        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+        {actions ? (
+          // Hidden when the actions render nothing, as for a reader who may do none.
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">{actions}</div>
+        ) : null}
       </div>
       {line ? <div className="text-sm text-muted-foreground">{line}</div> : null}
     </header>
@@ -149,70 +153,71 @@ export function AskStrip({
   );
 }
 
-/** One action a page offers: what it does, and whether it is on its way. */
-type Act = { pending: boolean; run: () => void };
-
 /**
  * The actions a schedule's page and a watcher's page share, each offered to
  * whoever the brain lets do it: Resume, Pause and Delete need schedule:write;
- * Take over needs schedule:manage alone. A page passes its own beside them:
- * what comes first (Confirm, a secret), what runs it while it is active (Run
- * now, Look now), what follows Pause, and Edit.
+ * Take over needs schedule:manage alone. Its maker's actions are the page's
+ * own, already gated on `rights.drive`, and render in this order:
+ *
+ *   first (Confirm, Generate secret) · Resume · whileActive (Run now, Look
+ *   now) · Pause · afterPause (New secret) · Take over · edit · Delete
  */
 export function TriggerActions({
   rights,
   status,
+  acts,
+  deleting,
   first,
   whileActive,
   afterPause,
   edit,
-  resume,
-  pause,
-  takeOver,
-  remove,
 }: {
   rights: TriggerRights;
-  status: string;
+  status: Schedule["status"] | Watcher["status"];
+  acts: TriggerActs;
+  /** What the Delete dialog names, and what it says is kept. */
+  deleting: { name: string; kept: string };
   first?: ReactNode;
   whileActive?: ReactNode;
   afterPause?: ReactNode;
   edit?: ReactNode;
-  resume: Act;
-  pause: Act;
-  takeOver: Act;
-  remove: Act & { name: string; kept: string; problem: string | null };
 }) {
   const write = rights.write;
   return (
     <>
       {first}
       {write && status === "paused" ? (
-        <Button size="sm" loading={resume.pending} onClick={resume.run}>
+        <Button size="sm" loading={acts.resume.pending} onClick={acts.resume.run}>
           Resume
         </Button>
       ) : null}
       {write && status === "active" ? (
         <>
           {whileActive}
-          <Button size="sm" variant="outline" loading={pause.pending} onClick={pause.run}>
+          <Button size="sm" variant="outline" loading={acts.pause.pending} onClick={acts.pause.run}>
             Pause
           </Button>
           {afterPause}
         </>
       ) : null}
       {rights.takeOver ? (
-        <Button size="sm" variant="outline" loading={takeOver.pending} onClick={takeOver.run}>
+        <Button
+          size="sm"
+          variant="outline"
+          loading={acts.takeOver.pending}
+          onClick={acts.takeOver.run}
+        >
           Take over
         </Button>
       ) : null}
       {edit}
       {write ? (
         <DeleteTrigger
-          name={remove.name}
-          kept={remove.kept}
-          pending={remove.pending}
-          problem={remove.problem}
-          onDelete={remove.run}
+          name={deleting.name}
+          kept={deleting.kept}
+          pending={acts.remove.pending}
+          problem={acts.remove.problem}
+          onDelete={acts.remove.run}
         />
       ) : null}
     </>

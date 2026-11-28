@@ -17,6 +17,8 @@ await Promise.all([pageOf(ListRoute), pageOf(NewRoute), pageOf(DetailRoute)]);
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  toasts.success.mockClear();
+  toasts.error.mockClear();
   window.sessionStorage.clear();
   setToken(null);
 });
@@ -319,7 +321,6 @@ describe("a watcher's page", () => {
   });
 
   it("lets a manager without schedule:write take over a webhook, shows its secret once, and lets it go", async () => {
-    toasts.success.mockClear();
     const gone = watcher({
       source: "webhook",
       url: undefined,
@@ -373,6 +374,66 @@ describe("a watcher's page", () => {
     expect(await screen.findByText(/Who you are could not be read/)).toBeInTheDocument();
     expect(screen.getByText("Waiting for a yes: an agent proposed it.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    // What any writer may do stays.
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+
+    // Waiting for its secret, it does not tell an unknown reader to make one.
+    cleanup();
+    brain({
+      ...signedIn(ALL),
+      "GET /whoami": { status: 500, body: { error: "down" } },
+      "GET /teams/{id}/watchers/{wid}": {
+        body: watcher({
+          source: "webhook",
+          url: undefined,
+          hook_url: HOOK,
+          status: "waiting_secret",
+        }),
+      },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(await screen.findByText("It starts once it has a secret.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate secret" })).not.toBeInTheDocument();
+  });
+
+  it("promises a resume after Take over only to one who may make it", async () => {
+    const gone = watcher({
+      status: "paused",
+      paused_reason: "maker_gone",
+      created_by: "someone-else",
+    });
+    brain({
+      ...signedIn([...ALL, "schedule:manage"]),
+      "GET /teams/{id}/watchers/{wid}": { body: gone },
+      "POST /teams/{id}/watchers/{wid}/take-over": { body: { ...gone, created_by: ME } },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    await userEvent.click(await screen.findByRole("button", { name: "Take over" }));
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith(
+        "prices is yours; it stays paused until you resume it",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+  });
+
+  it("offers no Take over to a writer who does not manage schedules", async () => {
+    brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/watchers/{wid}": {
+        body: watcher({
+          status: "paused",
+          paused_reason: "maker_gone",
+          created_by: "someone-else",
+        }),
+      },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
   });
 
   it("keeps no answer of a pause in the mutation cache once the page goes", async () => {

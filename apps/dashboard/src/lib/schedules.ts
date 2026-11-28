@@ -156,10 +156,12 @@ export function scheduleFinding(
 export function watcherFinding(w: Watcher, mine: boolean | null = true): string | null {
   const y = yes(mine);
   if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
-  if (w.status === "waiting_secret")
-    return mine !== false
+  if (w.status === "waiting_secret") {
+    if (mine === null) return "It starts once it has a secret.";
+    return mine
       ? "It starts once it has a secret: generate one, and give it to the sender."
       : "It starts once its maker generates its secret.";
+  }
   if (w.waiting_change)
     return `An agent asked ${w.waiting_change.says}. It runs as it is until ${y.until}.`;
   if (w.status === "paused")
