@@ -52,7 +52,12 @@ export const SCREENS = [
   { name: "schedule-new", path: "/ui/schedules/new", open: "Its own conversation" },
   { name: "watcher-new", path: "/ui/schedules/watchers/new" },
   // By name: "New schedule" and "New watcher" link under the same paths and come first.
-  { name: "schedule", path: "/ui/schedules", follow: "/ui/schedules/", followName: "morning-brief" },
+  {
+    name: "schedule",
+    path: "/ui/schedules",
+    follow: "/ui/schedules/",
+    followName: "morning-brief",
+  },
   {
     name: "watcher",
     path: "/ui/schedules?view=watchers",
