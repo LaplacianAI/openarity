@@ -6055,6 +6055,18 @@ components:
           description: |
             A conversation on the dashboard channel that the team's builder
             answers, rather than its hub. Fixed when the conversation starts.
+        schedule_id:
+          type: string
+          format: uuid
+          description: |
+            The schedule whose own conversation this is. Each schedule runs in
+            its own conversation, and answers there unless it was told to answer
+            in a chat or channel. Absent on every other conversation, including a
+            chat or channel a schedule answers in.
+        watcher_id:
+          type: string
+          format: uuid
+          description: The watcher whose own conversation this is; absent on any other.
         id:
           type: string
           format: uuid
