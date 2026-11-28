@@ -47,6 +47,7 @@ type Runs interface {
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
 	Superseding
 	Approvals
+	Questions
 }
 
 type Queries interface {

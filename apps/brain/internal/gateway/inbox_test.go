@@ -33,6 +33,19 @@ type inboxStore struct {
 	superseded []db.SupersedeApprovalsParams
 	decided    []uuid.UUID
 
+	// Questions waiting: one in the message's own conversation, and one an
+	// automation of its sender's asks in the same chat. answered is each
+	// answer written, and answeredEvents each event; questionGone answers
+	// none, as a question ended since it was read.
+	sessionQuestion    *db.Question
+	sessionAsked       []db.PendingSessionQuestionParams
+	automationQuestion *db.Question
+	automationAsked    []db.PendingAutomationQuestionParams
+	answered           []db.AnswerQuestionParams
+	answeredEvents     []uuid.UUID
+	questionGone       bool
+	lockedRuns         []uuid.UUID
+
 	stored   map[string]db.InsertMessageParams
 	ids      map[string]uuid.UUID
 	sessions map[string]db.Session
@@ -149,6 +162,47 @@ func (f *inboxStore) SupersedeApprovals(_ context.Context, arg db.SupersedeAppro
 func (f *inboxStore) AppendDecidedEvents(_ context.Context, ids []uuid.UUID) error {
 	f.decided = append(f.decided, ids...)
 	return nil
+}
+
+func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSessionQuestionParams) (db.Question, error) {
+	f.sessionAsked = append(f.sessionAsked, arg)
+	if f.sessionQuestion == nil {
+		return db.Question{}, pgx.ErrNoRows
+	}
+	return *f.sessionQuestion, nil
+}
+
+func (f *inboxStore) PendingAutomationQuestion(_ context.Context, arg db.PendingAutomationQuestionParams) (db.Question, error) {
+	f.automationAsked = append(f.automationAsked, arg)
+	if f.automationQuestion == nil {
+		return db.Question{}, pgx.ErrNoRows
+	}
+	return *f.automationQuestion, nil
+}
+
+func (f *inboxStore) AnswerQuestion(_ context.Context, arg db.AnswerQuestionParams) (db.Question, error) {
+	if f.questionGone {
+		return db.Question{}, pgx.ErrNoRows
+	}
+	f.answered = append(f.answered, arg)
+	var q db.Question
+	for _, w := range []*db.Question{f.sessionQuestion, f.automationQuestion} {
+		if w != nil && w.ID == arg.ID {
+			q = *w
+		}
+	}
+	q.Status, q.Answer = "answered", &arg.Answer
+	return q, nil
+}
+
+func (f *inboxStore) AppendAnsweredEvent(_ context.Context, id uuid.UUID) error {
+	f.answeredEvents = append(f.answeredEvents, id)
+	return nil
+}
+
+func (f *inboxStore) LockRunSession(_ context.Context, id uuid.UUID) (uuid.UUID, error) {
+	f.lockedRuns = append(f.lockedRuns, id)
+	return uuid.New(), nil
 }
 
 func (f *inboxStore) RequeueAnswered(context.Context, uuid.UUID) (db.RequeueAnsweredRow, error) {

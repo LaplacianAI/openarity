@@ -534,6 +534,27 @@ export type SessionEvent =
       kind: "said";
       data: { at: string; run_id: string; tool_call_id: string; agent: string; text: string };
     }
+  | {
+      kind: "asked";
+      data: {
+        at: string;
+        run_id: string;
+        tool_call_id: string;
+        question_id: string;
+        agent: string;
+        question: string;
+      };
+    }
+  | {
+      kind: "answered";
+      data: {
+        at: string;
+        run_id: string;
+        question_id: string;
+        tool_call_id?: string;
+        status: "answered" | "expired" | "cancelled";
+      };
+    }
   | { kind: "other"; name: string; data: unknown };
 
 export type RunRequest = {

@@ -436,6 +436,8 @@ const SESSION_KINDS = new Set([
   "run_waiting",
   "file_sent",
   "said",
+  "asked",
+  "answered",
 ]);
 
 /**

@@ -115,10 +115,23 @@ func reportOf(ctx context.Context, s DelegateStore, child db.Run) string {
 // caller must do, which is to say so to the person in its own words and
 // stop. The child carries on, and reports again, when the run resumes.
 func waitingReport(child db.Run, t toldPerson) string {
-	if child.WaitingFor != nil && waitsFor(*child.WaitingFor) == waitsForRoom {
+	var why waitsFor
+	if child.WaitingFor != nil {
+		why = waitsFor(*child.WaitingFor)
+	}
+	switch why {
+	case waitsForRoom:
 		return fmt.Sprintf("%s is waiting for room in the team's sandbox and carries on once there is, "+
 			"or once it has waited an hour. Say in a line that it waits for the sandbox, then end your "+
 			"turn; its next report comes to you when it carries on.\n\n%s", child.AgentName, report(child, reportEnd(), t))
+	case waitsForQuestion:
+		// Its question is sent to them as it asked it: the agent answering
+		// them adds a line at most, and never asks it again in its words.
+		return fmt.Sprintf("%s asked the person something and carries on once they answer; its question "+
+			"is sent to them as it wrote it. Say at most a line of why it asks, without asking it again, "+
+			"then end your turn; its next report comes to you when it carries on.\n\n%s",
+			child.AgentName, report(child, reportEnd(), t))
+	case waitsForPerson:
 	}
 	return fmt.Sprintf("%s is waiting for a person's approval and carries on once they answer. "+
 		"Tell them in your own words what it needs and why, then end your turn; its next report "+

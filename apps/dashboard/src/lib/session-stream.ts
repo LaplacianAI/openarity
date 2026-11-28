@@ -89,6 +89,18 @@ export type RunTurn = {
   files: SentFile[];
   /** What it told the person while it worked, in the order said, each once. */
   told: Told[];
+  /** What it asked the person and waits on, in the order asked, each once. */
+  questions: Question[];
+};
+
+/** A question a run asked the person, and how far it has got. */
+export type Question = {
+  runId: string;
+  questionId: string;
+  agent: string;
+  question: string;
+  at: string;
+  status: "pending" | "answered" | "expired" | "cancelled";
 };
 
 /** Something a run told the person while it worked, by the call that said it. */
@@ -184,6 +196,7 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
         requests: [],
         files: [],
         told: [],
+        questions: [],
       };
       const runs = { ...c.runs, [run.id]: run };
       if (parent) {
@@ -328,6 +341,36 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
             },
       );
     }
+    case "asked": {
+      const d = env.data;
+      return withRun(next, d.run_id, (r) =>
+        r.questions.some((q) => q.questionId === d.question_id)
+          ? r
+          : {
+              ...r,
+              questions: [
+                ...r.questions,
+                {
+                  runId: d.run_id,
+                  questionId: d.question_id,
+                  agent: d.agent,
+                  question: d.question,
+                  at: d.at,
+                  status: "pending",
+                },
+              ],
+            },
+      );
+    }
+    case "answered": {
+      const d = env.data;
+      return withRun(next, d.run_id, (r) => ({
+        ...r,
+        questions: r.questions.map((q) =>
+          q.questionId === d.question_id ? { ...q, status: d.status } : q,
+        ),
+      }));
+    }
     case "run_finished": {
       const d = env.data;
       return withRun(next, d.run_id, (r) => ({
@@ -420,6 +463,26 @@ export function toldIn(c: Conversation, run: RunTurn): Told[] {
     if (seen.has(r.id)) return;
     seen.add(r.id);
     all.push(...r.told);
+    for (const id of r.children) {
+      const child = c.runs[id];
+      if (child) walk(child);
+    }
+  };
+  walk(run);
+  return all.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+/**
+ * What a run and the runs it handed work to asked the person, oldest first:
+ * a delegate asks through the conversation it works for.
+ */
+export function questionsIn(c: Conversation, run: RunTurn): Question[] {
+  const all: Question[] = [];
+  const seen = new Set<string>();
+  const walk = (r: RunTurn) => {
+    if (seen.has(r.id)) return;
+    seen.add(r.id);
+    all.push(...r.questions);
     for (const id of r.children) {
       const child = c.runs[id];
       if (child) walk(child);

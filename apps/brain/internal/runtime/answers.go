@@ -145,7 +145,8 @@ func startingCall(child db.Run) string {
 // anything else: each child that waited carries on, to its report or to
 // waiting again; each of the run's own requests that was answered is acted
 // on, an approved call made then, with exactly the arguments that were
-// approved; and each of its waits for sandbox room that ended is told.
+// approved; each of its waits for sandbox room that ended is told; and each
+// question it asked is told with its answer, or that none came.
 // Empty when nothing happened, as on a resume after a crash.
 func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) ([]agent.Content, error) {
 	var (
@@ -200,6 +201,18 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 	if len(waits) > 0 {
 		if err := e.store.MarkRoomWaitsTold(context.WithoutCancel(ctx), waits); err != nil {
 			return nil, fmt.Errorf("recording that run %s was told how its waits for room ended: %w", row.ID, err)
+		}
+	}
+
+	answers, asked, err := e.questionsEnded(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	parts = append(parts, answers...)
+	// Told once, as an approval's answer is.
+	if len(asked) > 0 {
+		if err := e.store.MarkQuestionsTold(context.WithoutCancel(ctx), asked); err != nil {
+			return nil, fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
 		}
 	}
 

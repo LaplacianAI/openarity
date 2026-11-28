@@ -16,15 +16,18 @@ type waitingPayload struct {
 	Said   string `json:"said,omitempty"`
 }
 
-// waitsFor is what a parked run waits for: a person, or room in the team's
-// sandbox. A run that waits for both waits for the person, whose part is the
-// one to act on. It is stored as runs.waiting_for and sent as the waiting
+// waitsFor is what a parked run waits for: a person's approval, a person's
+// answer to what it asked, or room in the team's sandbox. A run that waits
+// for a person and for room waits for the person, whose part is the one to
+// act on, and one asked for an approval and an answer waits for the
+// approval, which says more. It is stored as runs.waiting_for and sent as the waiting
 // event's reason, which the stream's run_waiting carries.
 type waitsFor string
 
 const (
-	waitsForPerson waitsFor = "approval"
-	waitsForRoom   waitsFor = "sandbox"
+	waitsForPerson   waitsFor = "approval"
+	waitsForQuestion waitsFor = "question"
+	waitsForRoom     waitsFor = "sandbox"
 )
 
 // park ends a run's attempt without finishing it: its turn ended with a

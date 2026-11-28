@@ -40,6 +40,8 @@ const (
 	KindRunWaiting       Kind = "run_waiting"
 	KindFileSent         Kind = "file_sent"
 	KindSaid             Kind = "said"
+	KindAsked            Kind = "asked"
+	KindAnswered         Kind = "answered"
 	KindCustom           Kind = "custom"
 )
 
@@ -49,7 +51,7 @@ func Kinds() []Kind {
 		KindMessage, KindMessageConsumed, KindRunStarted, KindStepStarted,
 		KindTextMessageChunk, KindReasoningChunk, KindToolCallChunk, KindToolCallResult,
 		KindUsage, KindCompacted, KindRunFinished,
-		KindApprovalRequest, KindApprovalDecided, KindRunWaiting, KindFileSent, KindSaid, KindCustom,
+		KindApprovalRequest, KindApprovalDecided, KindRunWaiting, KindFileSent, KindSaid, KindAsked, KindAnswered, KindCustom,
 	}
 }
 
@@ -226,8 +228,8 @@ type ApprovalDecided struct {
 }
 
 // RunWaiting is a run that stopped rather than finishing, for what Reason
-// names: approval, a person's answer, or sandbox, room in the team's
-// sandbox. It holds nothing, and carries on when that comes. Said is what it
+// names: approval, a person's answer to a request; question, a person's
+// answer to what it asked; or sandbox, room in the team's sandbox. It holds nothing, and carries on when that comes. Said is what it
 // said about it, in its own words.
 type RunWaiting struct {
 	Reason string `json:"reason"`
@@ -249,6 +251,26 @@ type Said struct {
 	ToolCallID string `json:"tool_call_id"`
 	Agent      string `json:"agent"`
 	Text       string `json:"text"`
+}
+
+// Asked is a run asking its person something it cannot go on without, by
+// the call that asked (ask): the run waits for their answer, which their
+// next message in the conversation is. Agent is the run's agent, which for a
+// delegate is not the one answering.
+type Asked struct {
+	ToolCallID string `json:"tool_call_id"`
+	QuestionID string `json:"question_id"`
+	Agent      string `json:"agent"`
+	Question   string `json:"question"`
+}
+
+// Answered is how a question ended: answered, by the person's message the
+// conversation already holds; expired, nobody answering in time; or
+// cancelled, the run ending first.
+type Answered struct {
+	QuestionID string `json:"question_id"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	Status     string `json:"status"`
 }
 
 // Custom is an event the catalog has no kind for: a server's own, named.
@@ -281,5 +303,7 @@ func (ApprovalDecided) Kind() Kind   { return KindApprovalDecided }
 func (RunWaiting) Kind() Kind        { return KindRunWaiting }
 func (FileSent) Kind() Kind          { return KindFileSent }
 func (Said) Kind() Kind              { return KindSaid }
+func (Asked) Kind() Kind             { return KindAsked }
+func (Answered) Kind() Kind          { return KindAnswered }
 func (Custom) Kind() Kind            { return KindCustom }
 func (u Unknown) Kind() Kind         { return u.Of }

@@ -86,7 +86,10 @@ type Builder struct {
 	// replies is how a run tells its person something mid-run (reply.go);
 	// without it no run is given reply. noteSeq writes what it said, as
 	// note does, and kickEvent has a channel's reply sent now.
-	replies   ReplyStore
+	replies ReplyStore
+	// questions is how a run asks its person and waits (ask.go); without it
+	// no run is given ask.
+	questions QuestionStore
 	noteSeq   func(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) (int32, error)
 	kickEvent func(runID uuid.UUID, seq int32)
 	// scheduling hands a top-level run the schedule and watch tools
@@ -236,15 +239,22 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	work := a.Workspace && (b.workspaces != nil || b.replay) &&
 		settings.SandboxProvider != string(sandbox.None)
 	// A run, or a delegate of one, answering a person tells them things as
-	// it works. Known before the MCP tools, as a server's reply then yields.
-	say, says, err := b.replyFor(ctx, run, l)
+	// it works, and one that reaches its person, an automation's too, asks
+	// them. Known before the MCP tools, as a server's reply or ask then
+	// yields.
+	reach, err := b.reachOf(ctx, run)
 	if err != nil {
 		return Built{}, err
+	}
+	say, says := b.replyFor(run, l, reach)
+	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern)
+	if cannotAsk != nil {
+		built.Unavailable = append(built.Unavailable, *cannotAsk)
 	}
 	var held catalogue
 	if a.ID != uuid.Nil {
 		held, err = b.tools(ctx, a.ID, l.Narrow,
-			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says}, gates, &built)
+			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks}, gates, &built)
 		if err != nil {
 			built.Close()
 			return Built{}, err
@@ -328,11 +338,17 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		}
 	}
 
-	// Only the person the run answers reads what it says, as they read its
-	// answer, so it is a read.
-	if says {
-		built.answerable[say.Name] = say
-		gated, refused := gates.gate(say, target{name: say.Name, class: approval.ClassFor(approval.Looks, actor)})
+	// Only the person the run answers reads what it says or asks, as they
+	// read its answer, so each is a read.
+	for _, t := range []struct {
+		tool agent.Tool
+		held bool
+	}{{say, says}, {question, asks}} {
+		if !t.held {
+			continue
+		}
+		built.answerable[t.tool.Name] = t.tool
+		gated, refused := gates.gate(t.tool, target{name: t.tool.Name, class: approval.ClassFor(approval.Looks, actor)})
 		if refused != nil {
 			built.Unavailable = append(built.Unavailable, *refused)
 		} else {
@@ -669,7 +685,7 @@ var toolNameShape = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 // reservedFor is which of the brain's own tools a run holds, whose names an
 // MCP server's tool may not take.
-type reservedFor struct{ hub, web, browse, work, reply bool }
+type reservedFor struct{ hub, web, browse, work, reply, ask bool }
 
 func reserved(name string, r reservedFor) bool {
 	switch name {
@@ -689,6 +705,8 @@ func reserved(name string, r reservedFor) bool {
 	// that server's everywhere else.
 	case ReplyToolName:
 		return r.reply
+	case AskToolName:
+		return r.ask
 	}
 	if slices.Contains(BrowserToolNames, name) {
 		return r.browse

@@ -86,8 +86,14 @@ func defaultTeamSettings() db.TeamSetting {
 		CompactionMessages:  defaultCompactionMessages,
 		CompactionTokensMin: defaultCompactionTokensMin,
 		CompactionTokensMax: defaultCompactionTokensMax,
+		// The column's default: a question asked waits this long for its
+		// answer, as a request would were approvals on.
+		ApprovalTtlMinutes: defaultApprovalTTLMinutes,
 	}
 }
+
+// defaultApprovalTTLMinutes is team_settings.approval_ttl_minutes's default.
+const defaultApprovalTTLMinutes = 60
 
 // previewOver is the size past which a tool result reaches the model as its
 // first 4 KiB and last 2 KiB and a read_output handle: a large result is

@@ -1102,6 +1102,34 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the parent does not say it again; one whose post failed is in the
   delegate's answer instead. The name is reserved only on a run that holds it: an
   email server's `reply` stays the server's everywhere else.
+- **A run asks its person something and waits with `ask`** (design: reply,
+  ask and answering while a run works, PR 2). Offered wherever a run's tree
+  reaches its person (`GetReplyReach.asks`): a chat's and the dashboard's,
+  and a schedule's and a watcher's too, whose owner is asked in their chat
+  (*user*, 2026-11-28), with delegates as their root. Not one in its own
+  conversation on the dashboard (`trigger:<id>`), the default for both:
+  nobody may write there and no chat shares it, so a question could only
+  expire (*user*, 2026-11-29). Not in ReWOO, which
+  plans every call before making one. A question is a `questions` row, kept
+  under the root's session lock, and the run parks as for an approval, its
+  `waiting_for` `question` when it waits on questions alone. The question
+  reaches the person in the message the root sends as it parks, beside any
+  approval requests, as it was asked and a delegate's under its agent's
+  name, rather than posted by the tool: a delegate's question and its
+  parent's waiting line would otherwise be two messages (*user*,
+  2026-11-28). The person's next message answers the oldest question
+  still waiting, so quoting one does not pick it; the person is the run's
+  (`runs.user_id`), so in a group nobody else's message answers it. In a person's own chat
+  with no question of its own, their message answers the oldest question a
+  schedule or watcher of theirs asks there, as those runs are in
+  conversations of their own (*user*, 2026-11-28); nobody else's message
+  does. An answer is not a steer: it gives up no approval and no wait for
+  room, is left neither asking nor an answer so it stays in the
+  conversation, and queues the root once nothing else waits. Unanswered
+  past the team's approval time, it expires in the sweep and the run is
+  told to decide for itself. Three a run. A team that never saved settings
+  waits the column's default, 60 minutes, which `defaultTeamSettings` now
+  carries.
 - **A run hands its person a file with `send_file` (F3).** Any file of the
   conversation, a person's or a tool's, by its id, looked up within the
   session so another conversation's is a missing row, and again by the

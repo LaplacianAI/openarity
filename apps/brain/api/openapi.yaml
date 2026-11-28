@@ -1423,7 +1423,9 @@ paths:
         and hears the answer in `approval_decided`. A run the team's sandbox
         has no room for waits in `run_waiting` too, its `reason` `sandbox`.
         A file a run hands the person is `file_sent`, and something it tells
-        them while it works is `said`.
+        them while it works is `said`. A run that asks them something it
+        cannot go on without says so in `asked`, waits in `run_waiting`, its
+        `reason` `question`, and hears how it ended in `answered`.
         Events the catalog has no kind for are `custom`, named by the kind
         the run recorded. The stream does not end: it follows the
         conversation until the client leaves, with a `: keep-alive` comment
@@ -6584,7 +6586,7 @@ components:
     SessionEventRunWaiting:
       type: object
       description: |
-        The data of a `run_waiting` frame on a session's stream. A run that stopped rather than finishing, for a person's answer (`reason` is `approval`) or for room in the team's sandbox (`sandbox`); `said` is what it said about it, in its own words.
+        The data of a `run_waiting` frame on a session's stream. A run that stopped rather than finishing, for a person's answer to a request (`reason` is `approval`) or to its question (`question`), or for room in the team's sandbox (`sandbox`); `said` is what it said about it, in its own words.
       required: [reason]
       properties:
         at:
@@ -6595,7 +6597,7 @@ components:
           format: uuid
         reason:
           type: string
-          description: "`approval` or `sandbox`"
+          description: "`approval`, `question` or `sandbox`"
         said:
           type: string
     SessionEventFileSent:
@@ -6634,6 +6636,47 @@ components:
           type: string
         text:
           type: string
+    SessionEventAsked:
+      type: object
+      description: |
+        The data of an `asked` frame on a session's stream. A run asking the person something it cannot go on without, with `ask`: it waits, and the person's next message in the conversation is the answer. `agent` is the agent of the run that asked, which for a delegate is not the one answering. In a channel's conversation the question is posted in the message the run sends as it waits.
+      required: [tool_call_id, question_id, agent, question]
+      properties:
+        at:
+          type: string
+          format: date-time
+        run_id:
+          type: string
+          format: uuid
+        tool_call_id:
+          type: string
+        question_id:
+          type: string
+          format: uuid
+        agent:
+          type: string
+        question:
+          type: string
+    SessionEventAnswered:
+      type: object
+      description: |
+        The data of an `answered` frame on a session's stream. How a question ended: `answered`, by the person's message the conversation already holds; `expired`, nobody answering within the team's approval time; or `cancelled`, the run ending first.
+      required: [question_id, status]
+      properties:
+        at:
+          type: string
+          format: date-time
+        run_id:
+          type: string
+          format: uuid
+        question_id:
+          type: string
+          format: uuid
+        tool_call_id:
+          type: string
+        status:
+          type: string
+          enum: [answered, expired, cancelled]
     SessionEventCustom:
       type: object
       description: |

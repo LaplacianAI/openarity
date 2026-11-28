@@ -32,7 +32,7 @@ const (
 // run's tree answers, the reply that posts it to a channel, and how often the
 // tree has already spoken.
 type ReplyStore interface {
-	GetReplyReach(ctx context.Context, runID uuid.UUID) (db.GetReplyReachRow, error)
+	PersonReach
 	InsertSaidReply(ctx context.Context, arg db.InsertSaidReplyParams) (int64, error)
 	CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error)
 }
@@ -45,6 +45,12 @@ type ReplyStore interface {
 var saying [64]sync.Mutex
 
 func sayingFor(root uuid.UUID) *sync.Mutex { return &saying[root[15]%byte(len(saying))] }
+
+// PersonReach is where a run's tree reaches its person, which reply and ask
+// both read.
+type PersonReach interface {
+	GetReplyReach(ctx context.Context, runID uuid.UUID) (db.GetReplyReachRow, error)
+}
 
 // replying is the tool. toChannel is a tree answering a channel, whose words
 // are also a reply; a conversation read on its stream has the event alone.
@@ -214,19 +220,12 @@ func (b *Builder) WithReplies(s ReplyStore) *Builder {
 // replyFor is the tool for a run, when its tree answers a person: a
 // delegate's as its root's. A replay holds a stand-in wherever a run might,
 // as it has no conversation to ask; called, it says so and sends nothing.
-func (b *Builder) replyFor(ctx context.Context, run db.Run, l Lineage) (agent.Tool, bool, error) {
+func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (agent.Tool, bool) {
 	if b.replay {
-		return (&replying{run: run}).tool(), true, nil
+		return (&replying{run: run}).tool(), true
 	}
-	if b.replies == nil || b.noteSeq == nil {
-		return agent.Tool{}, false, nil
-	}
-	reach, err := b.replies.GetReplyReach(ctx, run.ID)
-	if err != nil {
-		return agent.Tool{}, false, fmt.Errorf("reading whether the run answers a person: %w", err)
-	}
-	if !reach.Answers {
-		return agent.Tool{}, false, nil
+	if b.replies == nil || b.noteSeq == nil || !reach.Answers {
+		return agent.Tool{}, false
 	}
 	r := &replying{
 		store: b.replies, run: run, toChannel: !reach.Streamed,
@@ -237,5 +236,23 @@ func (b *Builder) replyFor(ctx context.Context, run db.Run, l Lineage) (agent.To
 	if b.kickEvent != nil {
 		r.kick = func(seq int32) { b.kickEvent(run.ID, seq) }
 	}
-	return r.tool(), true, nil
+	return r.tool(), true
+}
+
+// reachOf is where a run's tree reaches its person, read once for reply
+// and ask: nowhere for a replay, which reaches nobody, or a builder given
+// neither.
+func (b *Builder) reachOf(ctx context.Context, run db.Run) (db.GetReplyReachRow, error) {
+	if b.replay || b.replies == nil && b.questions == nil {
+		return db.GetReplyReachRow{}, nil
+	}
+	var reach PersonReach = b.questions
+	if b.replies != nil {
+		reach = b.replies
+	}
+	r, err := reach.GetReplyReach(ctx, run.ID)
+	if err != nil {
+		return db.GetReplyReachRow{}, fmt.Errorf("reading whether the run reaches a person: %w", err)
+	}
+	return r, nil
 }

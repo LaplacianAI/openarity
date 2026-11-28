@@ -35,6 +35,8 @@ func samples() []Event {
 		RunWaiting{Reason: "approval", Said: "May I send it?"},
 		FileSent{ToolCallID: "c2", File: File{ID: "f1", Filename: "report.pdf", MediaType: "application/pdf", Size: 3}, Caption: "The report"},
 		Said{ToolCallID: "c3", Agent: "release", Text: "v0.4.0 is tagged"},
+		Asked{ToolCallID: "c4", QuestionID: "q1", Agent: "release", Question: "Tag v1.0.0 or v0.4.0?"},
+		Answered{QuestionID: "q1", ToolCallID: "c4", Status: "answered"},
 		Custom{Name: "wrap_up", Value: json.RawMessage(`{"left":40}`)},
 	}
 }

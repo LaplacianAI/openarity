@@ -35,6 +35,8 @@ type SweepStore interface {
 	ListUnstartedRuns(ctx context.Context, olderThanSeconds float64) ([]db.ListUnstartedRunsRow, error)
 	TakeOverStaleRuns(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error)
 	ListDueApprovals(ctx context.Context, batch int32) ([]db.ListDueApprovalsRow, error)
+	ListDueQuestions(ctx context.Context, batch int32) ([]db.ListDueQuestionsRow, error)
+	ExpireQuestionOf(ctx context.Context, id, root uuid.UUID) (bool, *db.RequeueAnsweredRow, error)
 	ListDueRoomWaits(ctx context.Context, arg db.ListDueRoomWaitsParams) ([]db.ListDueRoomWaitsRow, error)
 	PushRoomWait(ctx context.Context, arg db.PushRoomWaitParams) (int64, error)
 	TxStore
@@ -139,7 +141,7 @@ func (j *Job) sweepOnce(ctx context.Context) error {
 
 	// Expired first: a run its expiry queues again is enqueued here, and
 	// one whose enqueue fails is found below on a later sweep.
-	failed := j.expire(ctx)
+	failed := append(j.expire(ctx), j.expireQuestions(ctx)...)
 
 	queued, err := j.store.ListUnstartedRuns(ctx, unstartedAfter.Seconds())
 	if err != nil {
@@ -193,6 +195,38 @@ func (j *Job) expire(ctx context.Context) []error {
 	}
 	if expired > 0 {
 		j.logger.InfoContext(ctx, "Expired requests nobody answered in time", "requests", expired)
+	}
+	return failed
+}
+
+// expireQuestions ends the questions nobody answered in time, each under
+// its root's session as an answer is written, and resumes the root to say
+// so once nothing else of its tree waits.
+func (j *Job) expireQuestions(ctx context.Context) []error {
+	due, err := j.store.ListDueQuestions(ctx, expireBatch)
+	if err != nil {
+		return []error{fmt.Errorf("listing questions past their time: %w", err)}
+	}
+	var failed []error
+	expired := 0
+	for _, q := range due {
+		ok, again, err := j.store.ExpireQuestionOf(ctx, q.ID, q.RootRunID)
+		if err != nil {
+			failed = append(failed, fmt.Errorf("expiring question %s: %w", q.ID, err))
+			continue
+		}
+		if ok {
+			expired++
+		}
+		if again == nil {
+			continue
+		}
+		if err := j.resume(again.ID, again.Attempt); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	if expired > 0 {
+		j.logger.InfoContext(ctx, "Expired questions nobody answered in time", "questions", expired)
 	}
 	return failed
 }

@@ -101,9 +101,14 @@ func ask(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said st
 	if err != nil {
 		return false, fmt.Errorf("list what run %s asks: %w", runID, err)
 	}
-	// Empty only when what the tree waits for is sandbox room: a run that has
-	// just parked goes back to the queue when nothing of its tree is pending
-	// and no room is still waited for.
+	questions, err := q.ListTreePendingQuestions(ctx, runID)
+	if err != nil {
+		return false, fmt.Errorf("list what run %s asks its person: %w", runID, err)
+	}
+	said = withQuestions(said, questions)
+	// Empty only when what the tree waits for is sandbox room or an answer:
+	// a run that has just parked goes back to the queue when nothing of its
+	// tree is pending and no room is still waited for.
 	if len(pending) == 0 {
 		return tellWaiting(ctx, q, runID, seq, said)
 	}
@@ -145,8 +150,36 @@ func ask(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said st
 	return n > 0, nil
 }
 
+// withQuestions is what a run said as it parked, with each question its tree
+// asks after it, as it was asked: a delegate's named, so the person knows
+// who asks, and how to answer.
+func withQuestions(said string, questions []db.ListTreePendingQuestionsRow) string {
+	if len(questions) == 0 {
+		return said
+	}
+	var b strings.Builder
+	if s := strings.TrimSpace(said); s != "" {
+		b.WriteString(s + "\n\n")
+	}
+	for i, q := range questions {
+		if len(questions) > 1 {
+			fmt.Fprintf(&b, "%d. ", i+1)
+		}
+		if q.Delegated {
+			b.WriteString(q.AgentName + " asks: ")
+		}
+		b.WriteString(q.Question + "\n")
+	}
+	if len(questions) > 1 {
+		b.WriteString("\nReply here to answer the first; each message after answers the next.")
+	} else {
+		b.WriteString("\nReply here to answer.")
+	}
+	return b.String()
+}
+
 // tellWaiting sends a run's conversation what it said as it parked to wait
-// for sandbox room, or, when it said nothing, that it waits.
+// for sandbox room or an answer, or, when it said nothing, that it waits.
 func tellWaiting(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (bool, error) {
 	if strings.TrimSpace(said) == "" {
 		said = waitingQuietly

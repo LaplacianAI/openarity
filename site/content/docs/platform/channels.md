@@ -505,6 +505,38 @@ already said, so that is not said again. A run and its delegates say ten
 things at most before the answer. A schedule's or a watcher's run has no
 `reply`: nobody is waiting, and its answer is its one message.
 
+### Asking you something
+
+A run that needs something only you can give (a choice that is yours, or
+something only you know) asks with its `ask` tool and waits. The question
+comes in the message it sends as it waits, as it asked it, a delegate's under
+its agent's name, and your next message in the conversation is the answer:
+
+```text
+you    release the notes for v1.0.0
+bot    I need one thing before I publish.
+
+       Publish to the blog as well as the changelog?
+
+       Reply here to answer.
+you    changelog only
+bot    Published the v1.0.0 notes to the changelog.
+```
+
+Your answer is not a steer: it gives up nothing else the run waits for, such
+as an approval. With two questions waiting, each message answers the next, in
+the order they were asked. A run asks the person it runs for: in a group,
+another member's message is not an answer, and goes on as any message would.
+A schedule's or a watcher's run asks too, in the chat it posts to, and only
+its owner's message there answers it. One that posts to its own
+conversation on the dashboard asks nothing: nobody writes there, so it
+decides for itself. A question nobody answers within the
+team's approval time (Settings → Approvals, 5 to 1440 minutes, 60 by default)
+expires on the next sweep, and the run decides for itself or says in its
+answer what it needed. A run asks three questions at most, and a run that
+ends first takes its questions with it. A `custom` channel with no reply URL
+has nowhere to send a question, so its runs never ask.
+
 ### What a reply looks like
 
 A `POST` with `Content-Type: application/json`:

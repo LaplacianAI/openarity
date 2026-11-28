@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import type { SessionEnvelope, SessionEvent } from "@/api/types";
 
-import { type Conversation, empty, fold, saying, stepOf, toldIn, worked } from "./session-stream";
+import {
+  type Conversation,
+  empty,
+  fold,
+  questionsIn,
+  saying,
+  stepOf,
+  toldIn,
+  worked,
+} from "./session-stream";
 
 const at = "2026-11-13T10:00:00Z";
 let n = 0;
@@ -245,6 +254,43 @@ describe("fold", () => {
       { toolCallId: "c2", file: chart, caption: "" },
     ]);
     expect(all(frames(sent("c9", report))).runs).toEqual({});
+  });
+
+  it("keeps what a run and its delegate asked, each once, with how each ended", () => {
+    const asked = (
+      run: string,
+      id: string,
+      agent: string,
+      question: string,
+      when: string,
+    ): SessionEvent => ({
+      kind: "asked",
+      data: { at: when, run_id: run, tool_call_id: "c1", question_id: id, agent, question },
+    });
+    const c = all(
+      frames(
+        started("r1"),
+        started("r2", "billing", "r1"),
+        asked("r1", "q1", "hub", "Which tag?", "2026-11-13T10:00:01Z"),
+        asked("r2", "q2", "billing", "Refund in full?", "2026-11-13T10:00:05Z"),
+        asked("r1", "q1", "hub", "Which tag?", "2026-11-13T10:00:01Z"),
+        {
+          kind: "answered",
+          data: { at: "2026-11-13T10:01:00Z", run_id: "r1", question_id: "q1", status: "answered" },
+        },
+        {
+          kind: "answered",
+          data: { at: "2026-11-13T10:02:00Z", run_id: "r2", question_id: "q2", status: "expired" },
+        },
+      ),
+    );
+    expect(c.runs.r1?.questions).toHaveLength(1);
+    const root = c.runs.r1;
+    if (!root) throw new Error("no root");
+    expect(questionsIn(c, root).map((q) => `${q.agent}: ${q.question} (${q.status})`)).toEqual([
+      "hub: Which tag? (answered)",
+      "billing: Refund in full? (expired)",
+    ]);
   });
 
   it("keeps what a run said while it worked, each call once, and its delegates' with it, oldest first", () => {
