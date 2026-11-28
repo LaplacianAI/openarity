@@ -23,7 +23,9 @@ A schedule has a name, an objective, and a time:
   09:00, or `@daily`.
 
 A once and a cron rule are read in the schedule's time zone, which is the
-team's unless it names its own. The dashboard shows the next three times as a
+team's unless it names its own. A once in an hour the clocks skip is refused;
+on the dashboard, a once in an hour the clocks pass twice is the first time it
+comes round. The dashboard shows the next three times as a
 rule is typed, in your own zone and in the schedule's.
 
 The hub runs it and hands work on, unless it names one agent. Each run is
@@ -45,8 +47,9 @@ Each time is fired once. A fire can be:
 
 Five failed runs in a row pause it. So does its maker leaving the team or
 losing the right to run its agent, and where it answers, or the agent that runs
-it, going away. A paused
-schedule says why on its page; Resume starts it again. An admin with
+it, going away. A paused schedule says why on its page; Resume starts it again.
+Only its maker may run it now, change what it does, or confirm what an agent
+asked; anyone else who may see it can pause, resume or delete it. An admin with
 `schedule:manage` can **take over** one whose maker is gone: it becomes theirs
 and stays paused until they resume it.
 

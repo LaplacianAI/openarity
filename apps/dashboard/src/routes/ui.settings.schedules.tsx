@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useId, useState } from "react";
 
 import { getScheduleSettings, saveScheduleSettings } from "@/api";
+import { triggerKeys } from "@/api/scheduled";
 import type { ScheduleSettings } from "@/api/types";
 import { Field } from "@/components/registry-bits";
 import { ZoneField } from "@/components/schedule-fields";
@@ -33,7 +34,7 @@ function Schedules() {
 
 function Body({ teamId, canWrite }: { teamId: string; canWrite: boolean }) {
   const settings = useQuery({
-    queryKey: ["schedule-settings", teamId],
+    queryKey: triggerKeys.settings(teamId),
     queryFn: ({ signal }) => getScheduleSettings(teamId, signal),
   });
   if (settings.isPending) {
@@ -54,14 +55,7 @@ function Body({ teamId, canWrite }: { teamId: string; canWrite: boolean }) {
       />
     );
   }
-  return (
-    <Form
-      key={JSON.stringify(settings.data)}
-      teamId={teamId}
-      canWrite={canWrite}
-      stored={settings.data}
-    />
-  );
+  return <Form key={teamId} teamId={teamId} canWrite={canWrite} stored={settings.data} />;
 }
 
 function Form({
@@ -76,6 +70,14 @@ function Form({
   const qc = useQueryClient();
   const id = useId();
   const [draft, setDraft] = useState<ScheduleSettingsDraft>(() => settingsDraftOf(stored));
+  // What the draft was made from. A newer copy from the brain (a refetch, or
+  // this page's own save) replaces the draft only while nothing is typed in
+  // it, so a refetch never drops an edit.
+  const [base, setBase] = useState(stored);
+  if (stored !== base) {
+    setBase(stored);
+    if (same(draft, settingsDraftOf(base))) setDraft(settingsDraftOf(stored));
+  }
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const set = (patch: Partial<ScheduleSettingsDraft>) => {
@@ -83,11 +85,12 @@ function Form({
     setSaved(false);
     setProblem(null);
   };
-  const dirty = JSON.stringify(draft) !== JSON.stringify(settingsDraftOf(stored));
+  const dirty = !same(draft, settingsDraftOf(stored));
   const save = useMutation({
     mutationFn: (body: ScheduleSettings) => saveScheduleSettings(teamId, body),
     onSuccess: (next) => {
-      qc.setQueryData(["schedule-settings", teamId], next);
+      qc.setQueryData(triggerKeys.settings(teamId), next);
+      setDraft(settingsDraftOf(next));
       setSaved(true);
     },
     onError: (err: Error) => setProblem(err.message),
@@ -148,4 +151,8 @@ function Form({
       </p>
     </Section>
   );
+}
+
+function same(a: ScheduleSettingsDraft, b: ScheduleSettingsDraft): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }

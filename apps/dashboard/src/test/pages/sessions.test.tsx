@@ -337,7 +337,7 @@ describe("a session's page", () => {
   });
 
   it("names the schedule whose own conversation it is, and an ordinary one names none", async () => {
-    listed({
+    const trigger = {
       [SESSION]: { body: { ...session, schedule_id: "sch-1" } },
       "GET /teams/{id}/schedules/{sid}": {
         body: {
@@ -356,12 +356,20 @@ describe("a session's page", () => {
         },
       },
       "POST /teams/{id}/scheduled/news/seen": { status: 204 },
-    });
+    };
+    listed({ ...trigger, ...team(["schedule:read"]) });
     at(PAGE);
     expect(await screen.findByRole("link", { name: "morning-brief" })).toHaveAttribute(
       "href",
       "/ui/schedules/sch-1",
     );
+
+    // A reader who may not read schedules is told only where it came from, and nothing is asked.
+    cleanup();
+    const unread = listed(trigger);
+    at(PAGE);
+    expect(await screen.findByText(/From a schedule you cannot open/)).toBeInTheDocument();
+    expect(unread.some((x) => x.path.includes("/schedules/"))).toBe(false);
 
     cleanup();
     const seen = listed({});

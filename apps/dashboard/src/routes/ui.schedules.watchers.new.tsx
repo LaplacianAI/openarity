@@ -6,11 +6,12 @@ import { toast } from "sonner";
 
 import { createWatcher } from "@/api";
 import { usePermissions } from "@/api/permissions";
+import { triggerKeys, WRITE_SCHEDULES } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
 import type { CreateWatcherRequest, Watcher } from "@/api/types";
 import { ReadOnlyNote } from "@/components/registry-bits";
 import { WatcherForm } from "@/components/schedule-form";
-import { TriggerHeader } from "@/components/schedule-page";
+import { FormLoading, TriggerHeader } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui-bits";
@@ -20,8 +21,6 @@ import { emptyWatcherDraft, type WatcherDraft, watcherRequest } from "@/lib/sche
 export const Route = createFileRoute("/ui/schedules/watchers/new")({
   component: NewWatcher,
 });
-
-const WRITE = "schedule:write";
 
 function NewWatcher() {
   const { teamId } = useCurrentTeam();
@@ -35,8 +34,10 @@ function NewWatcher() {
       />
       {!teamId ? (
         <EmptyState title="No team" body="Join or create a team to watch for changes." />
-      ) : perms.isPending ? null : !perms.can(WRITE) ? (
-        <ReadOnlyNote permission={WRITE} what="watchers" />
+      ) : perms.isPending ? (
+        <FormLoading what="the form" />
+      ) : !perms.can(WRITE_SCHEDULES) ? (
+        <ReadOnlyNote permission={WRITE_SCHEDULES} what="watchers" />
       ) : (
         <Maker teamId={teamId} />
       )}
@@ -62,8 +63,8 @@ function Maker({ teamId }: { teamId: string }) {
     onSuccess: async (w) => {
       unsaved.current = false;
       const { secret: _shownOnce, ...kept } = w;
-      qc.setQueryData(["watchers", teamId, w.id], kept);
-      void qc.invalidateQueries({ queryKey: ["watchers", teamId, "list"] });
+      qc.setQueryData(triggerKeys.one("watcher", teamId, w.id), kept);
+      void qc.invalidateQueries({ queryKey: triggerKeys.lists("watcher", teamId) });
       toast.success(`Made ${w.name}`);
       if (w.secret) {
         setMade(w);

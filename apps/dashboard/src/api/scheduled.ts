@@ -10,11 +10,32 @@ import { getScheduledNews } from "./index";
 import { usePermissions } from "./permissions";
 
 export const READ_SCHEDULES = "schedule:read";
+export const WRITE_SCHEDULES = "schedule:write";
+export const MANAGE_SCHEDULES = "schedule:manage";
+
+export type TriggerKind = "schedule" | "watcher";
+
+type Team = string | null;
+const noun = (kind: TriggerKind) => (kind === "schedule" ? "schedules" : "watchers");
+
+/** The query keys the schedule and watcher screens share, so a write refreshes what it changed. */
+export const triggerKeys = {
+  all: (kind: TriggerKind, teamId: Team) => [noun(kind), teamId] as const,
+  one: (kind: TriggerKind, teamId: Team, id: string) => [noun(kind), teamId, id] as const,
+  lists: (kind: TriggerKind, teamId: Team) => [noun(kind), teamId, "list"] as const,
+  list: (kind: TriggerKind, teamId: Team, all: boolean) =>
+    [noun(kind), teamId, "list", all] as const,
+  /** A schedule's fires, or a watcher's looks and deliveries. */
+  history: (kind: TriggerKind, teamId: Team, id: string) =>
+    [kind === "schedule" ? "schedule-fires" : "watcher-checks", teamId, id] as const,
+  news: (teamId: Team) => ["scheduled-news", teamId] as const,
+  settings: (teamId: Team) => ["schedule-settings", teamId] as const,
+};
 
 export function useScheduledNews(teamId: string | null, every = 60_000, background = false) {
   const perms = usePermissions(teamId);
   return useQuery({
-    queryKey: ["scheduled-news", teamId],
+    queryKey: triggerKeys.news(teamId),
     queryFn: ({ signal }) => getScheduledNews(teamId as string, signal),
     enabled: Boolean(teamId) && !perms.isPending && perms.can(READ_SCHEDULES),
     staleTime: Math.min(every, 30_000),

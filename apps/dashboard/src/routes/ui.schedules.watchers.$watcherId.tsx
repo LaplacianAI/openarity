@@ -1,8 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 
 import {
   checkWatcherNow,
@@ -16,12 +15,12 @@ import {
   updateWatcher,
 } from "@/api";
 import { nextCursorOf } from "@/api/client";
-import { usePermissions } from "@/api/permissions";
+import { triggerKeys } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
-import type { UpdateWatcherRequest, Watcher } from "@/api/types";
+import type { Watcher } from "@/api/types";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { WatcherForm } from "@/components/schedule-form";
-import { AskStrip, DeleteTrigger, TriggerHeader } from "@/components/schedule-page";
+import { AskStrip, DeleteTrigger, RightsNote, TriggerHeader } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
@@ -31,20 +30,18 @@ import { LoadMore } from "@/components/ui-bits";
 import { SaveBar } from "@/components/unsaved";
 import { type WatcherDraft, watcherDraftOf, watcherUpdate } from "@/lib/schedule-draft";
 import { checkSays, statusWord, watcherFinding, watchesSays } from "@/lib/schedules";
+import { useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { lengthSays } from "@/lib/when";
 
 export const Route = createFileRoute("/ui/schedules/watchers/$watcherId")({
   component: WatcherScreen,
 });
 
-const WRITE = "schedule:write";
-const MANAGE = "schedule:manage";
-
 function WatcherScreen() {
   const { watcherId } = Route.useParams();
   const { teamId } = useCurrentTeam();
   const watcher = useQuery({
-    queryKey: ["watchers", teamId, watcherId],
+    queryKey: triggerKeys.one("watcher", teamId, watcherId),
     queryFn: ({ signal }) => getWatcher(teamId as string, watcherId, signal),
     enabled: Boolean(teamId),
   });
@@ -75,55 +72,31 @@ function WatcherScreen() {
 
 function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const perms = usePermissions(teamId);
-  const canWrite = !perms.isPending && perms.can(WRITE);
-  const canManage = !perms.isPending && perms.can(MANAGE);
+  const may = useTriggerRights(teamId, w);
   const [editing, setEditing] = useState<WatcherDraft | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
   const agent = useQuery({
     queryKey: ["agents", teamId, w.agent_id],
     queryFn: () => getAgent(teamId, w.agent_id as string),
     enabled: Boolean(w.agent_id) && !w.hub,
     staleTime: 60_000,
   });
-
-  // A secret is kept out of the query cache: an answer carrying one is stored without it.
-  const saved = (next: Watcher, said: string) => {
-    const { secret: _once, ...kept } = next;
-    qc.setQueryData(["watchers", teamId, w.id], kept);
-    void qc.invalidateQueries({ queryKey: ["watchers", teamId, "list"] });
-    void qc.invalidateQueries({ queryKey: ["scheduled-news", teamId] });
-    toast.success(said);
-  };
-  const fail = (err: Error) => toast.error(err.message);
-
-  const patch = useMutation({
-    mutationFn: (body: UpdateWatcherRequest) => updateWatcher(teamId, w.id, body),
-    onSuccess: (next, body) => {
-      setEditing(null);
-      setProblem(null);
-      saved(
-        next,
-        body.status === "paused"
-          ? `Paused ${next.name}`
-          : body.status === "active"
-            ? `Resumed ${next.name}`
-            : `Saved ${next.name}`,
-      );
+  const { saved, fail, problem, setProblem, patch, confirm, takeOver, remove } = useTriggerActions({
+    kind: "watcher",
+    teamId,
+    item: w,
+    api: {
+      update: updateWatcher,
+      confirm: confirmWatcher,
+      takeOver: takeOverWatcher,
+      remove: deleteWatcher,
     },
-    onError: (err: Error, body) => (body.status ? fail(err) : setProblem(err.message)),
-  });
-  const confirm = useMutation({
-    mutationFn: () => confirmWatcher(teamId, w.id),
-    onSuccess: (next) => saved(next, `Confirmed ${next.name}`),
-    onError: fail,
+    onEdited: () => setEditing(null),
   });
   const look = useMutation({
     mutationFn: () => checkWatcherNow(teamId, w.id),
     onSuccess: (next) => {
       saved(next, "Looking now: a change runs it");
-      void qc.invalidateQueries({ queryKey: ["watcher-checks", teamId, w.id] });
+      void qc.invalidateQueries({ queryKey: triggerKeys.history("watcher", teamId, w.id) });
     },
     onError: fail,
   });
@@ -132,42 +105,28 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
     mutationFn: () => rollWatcherSecret(teamId, w.id),
     gcTime: 0,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["watchers", teamId, w.id] });
-      void qc.invalidateQueries({ queryKey: ["watchers", teamId, "list"] });
+      void qc.invalidateQueries({ queryKey: triggerKeys.one("watcher", teamId, w.id) });
+      void qc.invalidateQueries({ queryKey: triggerKeys.lists("watcher", teamId) });
     },
     onError: fail,
-  });
-  const takeOver = useMutation({
-    mutationFn: () => takeOverWatcher(teamId, w.id),
-    gcTime: 0,
-    onSuccess: (next) => saved(next, `${next.name} is yours; it stays paused until you resume it`),
-    onError: fail,
-  });
-  const remove = useMutation({
-    mutationFn: () => deleteWatcher(teamId, w.id),
-    onSuccess: async () => {
-      void qc.invalidateQueries({ queryKey: ["watchers", teamId, "list"] });
-      toast.success(`Deleted ${w.name}`);
-      await navigate({ to: "/ui/schedules", search: { view: "watchers" } });
-    },
   });
 
   const hook = w.source === "webhook";
   const paused = w.status === "paused";
-  const orphaned =
-    paused && (w.paused_reason === "maker_gone" || w.paused_reason === "maker_cannot_run");
   const shown =
     secret.data ??
     (takeOver.data?.secret ? { secret: takeOver.data.secret, url: takeOver.data.hook_url } : null);
 
-  const actions = canWrite ? (
+  // An agent's webhook watcher waits for its secret rather than for a yes:
+  // making the secret is what starts it.
+  const actions = may.write ? (
     <>
-      {w.status === "proposed" && !hook ? (
+      {w.status === "proposed" && may.drive ? (
         <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
           Confirm
         </Button>
       ) : null}
-      {hook && (w.status === "waiting_secret" || w.status === "proposed") ? (
+      {w.status === "waiting_secret" && may.drive ? (
         <Button size="sm" loading={secret.isPending} onClick={() => secret.mutate()}>
           Generate secret
         </Button>
@@ -183,7 +142,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
       ) : null}
       {w.status === "active" ? (
         <>
-          {hook ? null : (
+          {hook || !may.drive ? null : (
             <Button
               size="sm"
               variant="outline"
@@ -201,7 +160,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
           >
             Pause
           </Button>
-          {hook ? (
+          {hook && may.drive ? (
             <Button
               size="sm"
               variant="ghost"
@@ -213,7 +172,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
           ) : null}
         </>
       ) : null}
-      {orphaned && canManage ? (
+      {may.takeOver ? (
         <Button
           size="sm"
           variant="outline"
@@ -223,7 +182,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
           Take over
         </Button>
       ) : null}
-      {editing ? null : (
+      {may.drive && !editing ? (
         <Button
           size="sm"
           variant="ghost"
@@ -231,7 +190,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
         >
           Edit
         </Button>
-      )}
+      ) : null}
       <DeleteTrigger
         name={w.name}
         kept={
@@ -246,7 +205,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
     </>
   ) : null;
 
-  const finding = watcherFinding(w);
+  const finding = watcherFinding(w, may.mine ?? true);
   return (
     <div className="space-y-6">
       <TriggerHeader
@@ -278,16 +237,12 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
         <AskStrip
           says={w.waiting_change.says}
           since={w.waiting_change.since}
-          canConfirm={canWrite}
+          canConfirm={may.drive}
           pending={confirm.isPending}
           onConfirm={() => confirm.mutate()}
         />
       ) : null}
-      {!canWrite && !perms.isPending ? (
-        <p className="text-xs text-muted-foreground">
-          Changing a watcher needs {WRITE} in the team.
-        </p>
-      ) : null}
+      <RightsNote rights={may} noun="watcher" />
 
       {editing ? (
         <form
@@ -371,7 +326,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
 
 function Checks({ teamId, w }: { teamId: string; w: Watcher }) {
   const checks = useInfiniteQuery({
-    queryKey: ["watcher-checks", teamId, w.id],
+    queryKey: triggerKeys.history("watcher", teamId, w.id),
     queryFn: ({ pageParam, signal }) => listWatcherChecks(teamId, w.id, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,

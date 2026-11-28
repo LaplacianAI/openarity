@@ -20,6 +20,7 @@ import {
 } from "@/api";
 import { ApiError } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
+import { READ_SCHEDULES, triggerKeys } from "@/api/scheduled";
 import type { Schedule, Session, Watcher } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +30,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useMediaQuery } from "@/lib/media";
+import { statusWord } from "@/lib/schedules";
+import { useTriggerRights } from "@/lib/trigger-actions";
 import { timeBoth } from "@/lib/when";
 
 export function TriggerStrip({ teamId, session }: { teamId: string; session: Session }) {
@@ -38,21 +41,22 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
   const id = scheduleId ?? watcherId ?? "";
   const qc = useQueryClient();
   const perms = usePermissions(teamId);
-  const canWrite = !perms.isPending && perms.can("schedule:write");
+  const canRead = !perms.isPending && perms.can(READ_SCHEDULES);
   const wide = useMediaQuery("(min-width: 48rem)");
 
   const item = useQuery<Schedule | Watcher>({
-    queryKey: [kind === "schedule" ? "schedules" : "watchers", teamId, id],
+    queryKey: triggerKeys.one(kind ?? "schedule", teamId, id),
     queryFn: ({ signal }) =>
       kind === "schedule" ? getSchedule(teamId, id, signal) : getWatcher(teamId, id, signal),
-    enabled: kind !== null,
+    enabled: kind !== null && canRead,
   });
+  const may = useTriggerRights(teamId, item.data);
 
   // What it did is seen once its conversation is open.
   const seen = useMutation({
     mutationFn: () =>
       markScheduledNewsSeen(teamId, kind === "schedule" ? { schedule_id: id } : { watcher_id: id }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["scheduled-news", teamId] }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: triggerKeys.news(teamId) }),
   });
   const mark = seen.mutate;
   useEffect(() => {
@@ -65,10 +69,9 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
         ? updateSchedule(teamId, id, { status })
         : updateWatcher(teamId, id, { status }),
     onSuccess: (next) => {
-      qc.setQueryData([kind === "schedule" ? "schedules" : "watchers", teamId, id], next);
-      void qc.invalidateQueries({
-        queryKey: [kind === "schedule" ? "schedules" : "watchers", teamId],
-      });
+      const k = kind ?? "schedule";
+      qc.setQueryData(triggerKeys.one(k, teamId, id), next);
+      void qc.invalidateQueries({ queryKey: triggerKeys.lists(k, teamId) });
       toast.success(next.status === "paused" ? `Paused ${next.name}` : `Resumed ${next.name}`);
     },
     onError: (err: Error) => toast.error(err.message),
@@ -90,10 +93,11 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
   const Icon = kind === "schedule" ? CalendarClock : Eye;
   const word = kind === "schedule" ? "Schedule" : "Watcher";
 
-  // Another's, or deleted: say where it came from, and offer nothing.
-  if (item.isError) {
+  // Another's, deleted, or the reader may not read schedules: say where it came from, and offer nothing.
+  if (item.isError || (!perms.isPending && !canRead)) {
     const gone =
-      item.error instanceof ApiError && (item.error.status === 404 || item.error.status === 403);
+      !canRead ||
+      (item.error instanceof ApiError && (item.error.status === 404 || item.error.status === 403));
     return (
       <p
         data-trigger-strip
@@ -111,11 +115,12 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
       ? `next ${timeBoth(x.next_fire_at, x.timezone).here}`
       : "next_check_at" in x && x.next_check_at
         ? `looks again ${timeBoth(x.next_check_at, "UTC").here}`
-        : x.status;
+        : statusWord(x.status);
   const paused = x.status === "paused";
-  const canToggle = canWrite && (x.status === "active" || paused);
+  // Pausing is for anyone who may write it; running is its maker's, as the run is theirs.
+  const canToggle = may.write && (x.status === "active" || paused);
   const canRun =
-    canWrite &&
+    may.drive &&
     x.status === "active" &&
     !(kind === "watcher" && "source" in x && x.source === "webhook");
 

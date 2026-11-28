@@ -166,6 +166,8 @@ function offsetAt(t: number, zone: string): number {
 /**
  * A wall time ("2026-12-01", "09:00") read in zone, as an instant. Null when
  * it is not a time, or the zone's clocks skip it, so it never happens there.
+ * In the hour the clocks pass twice it is the first: the time as it first
+ * comes round, in every zone.
  */
 export function wallToInstant(date: string, time: string, zone: string): string | null {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -176,9 +178,12 @@ export function wallToInstant(date: string, time: string, zone: string): string 
   const wall = Date.UTC(y, mo - 1, da, h, mi);
   const check = new Date(wall);
   if (check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== da) return null;
-  // Two passes settle the offset either side of a change of clocks.
-  let at = wall - offsetAt(wall, zone);
-  at = wall - offsetAt(at, zone);
-  if (at + offsetAt(at, zone) !== wall) return null;
-  return new Date(at).toISOString();
+  // The offsets a day either side are the zone's before and after any one
+  // change of clocks; each that reads back as this wall time is a match.
+  const day = 86_400_000;
+  const matches = [offsetAt(wall - day, zone), offsetAt(wall + day, zone)]
+    .map((offset) => wall - offset)
+    .filter((at) => at + offsetAt(at, zone) === wall);
+  if (matches.length === 0) return null;
+  return new Date(Math.min(...matches)).toISOString();
 }

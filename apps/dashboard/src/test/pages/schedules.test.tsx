@@ -1,12 +1,16 @@
+import { QueryClient } from "@tanstack/react-query";
 import { createRoute } from "@tanstack/react-router";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import type { Schedule, ScheduleSettings } from "@/api/types";
 import { TriggerStrip } from "@/components/trigger-strip";
-import { brain, pageOf, type Seen, STAMP, showAt, team } from "@/test/brain";
+import { brain, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
+
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts, Toaster: () => null }));
 
 const { Route: ListRoute } = await import("@/routes/ui.schedules.index");
 const { Route: NewsRoute } = await import("@/routes/ui.schedules.news");
@@ -27,6 +31,13 @@ afterEach(() => {
 });
 
 const ALL = ["schedule:read", "schedule:write"];
+const MANAGER = [...ALL, "schedule:manage"];
+const ME = "u-me";
+
+/** The team with these permissions, signed in as ME. */
+function as(actions: string[]) {
+  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me" } } };
+}
 
 function schedule(over: Partial<Schedule> = {}): Schedule {
   return {
@@ -41,6 +52,7 @@ function schedule(over: Partial<Schedule> = {}): Schedule {
     status: "active",
     next_fire_at: "2026-12-01T09:00:00Z",
     upcoming: ["2026-12-01T09:00:00Z", "2026-12-02T09:00:00Z", "2026-12-03T09:00:00Z"],
+    created_by: ME,
     created_at: STAMP,
     updated_at: STAMP,
     ...over,
@@ -49,14 +61,19 @@ function schedule(over: Partial<Schedule> = {}): Schedule {
 
 const EMPTY_NEWS = { body: { items: [], count: 0, more: false } };
 
-function at(path: string) {
-  return showAt(path, [
-    ["/ui/schedules/", ListRoute],
-    ["/ui/schedules/news", NewsRoute],
-    ["/ui/schedules/new", NewRoute],
-    ["/ui/schedules/$scheduleId", DetailRoute],
-    ["/ui/settings/schedules", SettingsRoute],
-  ]);
+function at(path: string, client?: QueryClient) {
+  return showAt(
+    path,
+    [
+      ["/ui/schedules/", ListRoute],
+      ["/ui/schedules/news", NewsRoute],
+      ["/ui/schedules/new", NewRoute],
+      ["/ui/schedules/$scheduleId", DetailRoute],
+      ["/ui/settings/schedules", SettingsRoute],
+    ],
+    false,
+    client,
+  );
 }
 
 function bodyOf(seen: Seen[], method: string, path: string): unknown {
@@ -67,7 +84,7 @@ function bodyOf(seen: Seen[], method: string, path: string): unknown {
 describe("the schedules list", () => {
   it("lists the reader's own, each in words, and offers New", async () => {
     const seen = brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/scheduled/news": EMPTY_NEWS,
       "GET /teams/{id}/schedules": {
         body: {
@@ -87,6 +104,8 @@ describe("the schedules list", () => {
       "href",
       "/ui/schedules/new",
     );
+    // The tab's list is its panel.
+    expect(screen.getByRole("tabpanel", { name: "Schedules" })).toContainElement(list);
     // Its own, not everyone's.
     expect(
       seen.find((s) => s.path.startsWith("/teams/") && s.path.includes("/schedules?"))?.path,
@@ -94,12 +113,12 @@ describe("the schedules list", () => {
   });
 
   it("says what it takes to read, and what it takes to make one", async () => {
-    brain({ ...team([]), "GET /teams/{id}/scheduled/news": EMPTY_NEWS });
+    brain({ ...as([]), "GET /teams/{id}/scheduled/news": EMPTY_NEWS });
     at("/ui/schedules");
     expect(await screen.findByText(/schedule:read/)).toBeInTheDocument();
 
     brain({
-      ...team(["schedule:read"]),
+      ...as(["schedule:read"]),
       "GET /teams/{id}/scheduled/news": EMPTY_NEWS,
       "GET /teams/{id}/schedules": { body: { items: [] } },
     });
@@ -110,7 +129,7 @@ describe("the schedules list", () => {
 
   it("offers everyone's only to a reader who manages them", async () => {
     brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/scheduled/news": EMPTY_NEWS,
       "GET /teams/{id}/schedules": { body: { items: [] } },
     });
@@ -123,7 +142,7 @@ describe("the schedules list", () => {
 describe("the news", () => {
   it("names each thing that happened, and marks one seen as it is opened", async () => {
     const seen = brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/scheduled/news": {
         body: {
           items: [
@@ -153,7 +172,9 @@ describe("the news", () => {
     expect(within(news).getByText(/Skipped: its conversation was busy/)).toBeInTheDocument();
     expect(within(news).getByText(/Could not read it/)).toBeInTheDocument();
 
-    await userEvent.click(within(news).getAllByRole("button", { name: "Open" })[1] as HTMLElement);
+    const open = within(news).getAllByRole("link", { name: "Open" })[1] as HTMLElement;
+    expect(open).toHaveAttribute("href", "/ui/sessions/sess-2");
+    await userEvent.click(open);
     await waitFor(() =>
       expect(
         bodyOf(seen, "POST", "/teams/6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d/scheduled/news/seen"),
@@ -161,12 +182,41 @@ describe("the news", () => {
     );
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/sess-2"));
   });
+
+  it("opens the conversation even when marking it seen fails, and says so", async () => {
+    toasts.error.mockClear();
+    brain({
+      ...as(ALL),
+      "GET /teams/{id}/scheduled/news": {
+        body: {
+          items: [
+            {
+              schedule_id: "s1",
+              name: "standup",
+              session_id: "sess-1",
+              fired_at: STAMP,
+              outcome: "failed",
+            },
+          ],
+          count: 1,
+          more: false,
+        },
+      },
+      "POST /teams/{id}/scheduled/news/seen": { status: 500, body: { error: "the brain is down" } },
+    });
+    const router = at("/ui/schedules/news");
+    await userEvent.click(await screen.findByRole("link", { name: "Open" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/sess-1"));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(expect.stringMatching(/Could not mark it seen/)),
+    );
+  });
 });
 
 describe("making a schedule", () => {
   function maker(more: Parameters<typeof brain>[0] = {}) {
     return brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/schedule-settings": {
         body: {
           agents_may_schedule: true,
@@ -207,10 +257,14 @@ describe("making a schedule", () => {
     const seen = maker();
     at("/ui/schedules/new");
     await screen.findByText(/Next/);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
     const before = seen.filter((x) => x.path.endsWith("/preview")).length;
-    await userEvent.clear(screen.getByLabelText("Cron rule"));
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.clear(screen.getByLabelText("Cron rule"));
     expect(await screen.findByText("Write a cron rule, or pick one.")).toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 400));
+    // Past the pause a rule waits before it is asked about.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(seen.filter((x) => x.path.endsWith("/preview"))).toHaveLength(before);
   });
 
@@ -252,6 +306,15 @@ describe("making a schedule", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Make schedule" }));
     expect(await screen.findByText("Name it.")).toBeInTheDocument();
     expect(seen.some((s) => s.method === "POST" && s.path.endsWith("/schedules"))).toBe(false);
+  });
+
+  it("says when the team's zone could not be read, and starts in the reader's", async () => {
+    maker({ "GET /teams/{id}/schedule-settings": { status: 500, body: { error: "down" } } });
+    at("/ui/schedules/new");
+    expect(await screen.findByText(/time zone could not be read/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Time zone")).toHaveValue(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
   });
 
   it("lists where it may answer, with why a place cannot be picked", async () => {
@@ -315,7 +378,7 @@ describe("making a schedule", () => {
 describe("a schedule's page", () => {
   function page(s: Schedule, actions = ALL, more: Parameters<typeof brain>[0] = {}) {
     return brain({
-      ...team(actions),
+      ...as(actions),
       "GET /teams/{id}/schedules/{sid}/fires": {
         body: {
           items: [
@@ -430,6 +493,52 @@ describe("a schedule's page", () => {
     );
   });
 
+  it("asks for a day when an edit makes a rule a once, and sends nothing without one", async () => {
+    const seen = page(schedule(), ALL, {
+      "POST /teams/{id}/schedules/preview": { body: { timezone: "UTC", upcoming: [] } },
+    });
+    at("/ui/schedules/s1");
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Once" }));
+    expect(screen.queryByText(/keep the time it has/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findAllByText("Say the day and the time it runs.")).not.toHaveLength(0);
+    expect(seen.some((x) => x.method === "PATCH")).toBe(false);
+  });
+
+  it("offers another's only what its maker's runs allow: pause and delete, never run or change", async () => {
+    page(schedule({ created_by: "someone-else" }), MANAGER);
+    at("/ui/schedules/s1");
+    expect(await screen.findByText(/Made by someone else/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+
+    cleanup();
+    page(
+      schedule({ created_by: "someone-else", status: "proposed", next_fire_at: undefined }),
+      MANAGER,
+    );
+    at("/ui/schedules/s1");
+    expect(
+      await screen.findByText("Waiting for its maker's yes: an agent proposed it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+
+    cleanup();
+    page(
+      schedule({
+        created_by: "someone-else",
+        waiting_change: { says: "to run it hourly", since: STAMP },
+      }),
+      MANAGER,
+    );
+    at("/ui/schedules/s1");
+    expect(await screen.findByText(/until its maker confirms/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+
   it("offers nothing to change without schedule:write, and says so", async () => {
     page(schedule(), ["schedule:read"]);
     at("/ui/schedules/s1");
@@ -450,7 +559,7 @@ describe("the team's schedule settings", () => {
 
   it("saves the whole, with what changed", async () => {
     const seen = brain({
-      ...team(["team:settings"]),
+      ...as(["team:settings"]),
       "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
       "GET /teams/{id}/schedule-settings": { body: stored },
       "PUT /teams/{id}/schedule-settings": { body: { ...stored, schedules_per_team: 30 } },
@@ -470,9 +579,46 @@ describe("the team's schedule settings", () => {
     );
   });
 
+  it("keeps what is typed through a refetch that brings someone else's change", async () => {
+    let reads = 0;
+    brain({
+      ...as(["team:settings"]),
+      "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
+      "GET /teams/{id}/schedule-settings": () => {
+        reads += 1;
+        return { body: reads === 1 ? stored : { ...stored, fires_per_hour: 99 } };
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    at("/ui/settings/schedules", client);
+    const team_ = await screen.findByLabelText("Per team");
+    await userEvent.clear(team_);
+    await userEvent.type(team_, "30");
+    await act(() => client.invalidateQueries({ queryKey: ["schedule-settings", TEAM] }));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByLabelText("Per team")).toHaveValue("30");
+  });
+
+  it("takes someone else's change when nothing is typed", async () => {
+    let reads = 0;
+    brain({
+      ...as(["team:settings"]),
+      "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
+      "GET /teams/{id}/schedule-settings": () => {
+        reads += 1;
+        return { body: reads === 1 ? stored : { ...stored, fires_per_hour: 99 } };
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    at("/ui/settings/schedules", client);
+    expect(await screen.findByLabelText("Runs an hour")).toHaveValue("20");
+    await act(() => client.invalidateQueries({ queryKey: ["schedule-settings", TEAM] }));
+    await waitFor(() => expect(screen.getByLabelText("Runs an hour")).toHaveValue("99"));
+  });
+
   it("refuses a team limit below one person's, and saves nothing", async () => {
     const seen = brain({
-      ...team(["team:settings"]),
+      ...as(["team:settings"]),
       "GET /teams/{id}/settings": { body: { model: { name: "m" } } },
       "GET /teams/{id}/schedule-settings": { body: stored },
     });
@@ -518,7 +664,7 @@ describe("the line over a schedule's own conversation", () => {
 
   it("names it, says when it fires next, and marks what it did as seen", async () => {
     const seen = brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/schedules/{sid}": { body: schedule() },
       "POST /teams/{id}/scheduled/news/seen": { status: 204 },
     });
@@ -539,9 +685,58 @@ describe("the line over a schedule's own conversation", () => {
     );
   });
 
+  it("offers Pause on another's, but not Run now, which is its maker's", async () => {
+    brain({
+      ...as(MANAGER),
+      "GET /teams/{id}/schedules/{sid}": { body: schedule({ created_by: "someone-else" }) },
+      "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+    });
+    strip({ schedule_id: "s1" });
+    await userEvent.click(await screen.findByRole("button", { name: "What to do with standup" }));
+    expect(await screen.findByRole("menuitem", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Run now" })).not.toBeInTheDocument();
+  });
+
+  it("says a watcher's state in words when it has no next look", async () => {
+    brain({
+      ...as(ALL),
+      "GET /teams/{id}/watchers/{wid}": {
+        body: {
+          id: "w1",
+          name: "deploys",
+          objective: "o",
+          source: "webhook",
+          hook_url: "https://brain.example/hooks/watchers/w1",
+          cooldown_seconds: 3600,
+          hub: true,
+          target: { kind: "own" },
+          session_id: "sess-1",
+          status: "waiting_secret",
+          created_by: ME,
+          created_at: STAMP,
+          updated_at: STAMP,
+        },
+      },
+      "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+    });
+    strip({ watcher_id: "w1" });
+    expect(await screen.findByText(/needs its secret/)).toBeInTheDocument();
+    expect(screen.queryByText(/waiting_secret/)).not.toBeInTheDocument();
+  });
+
+  it("asks nothing of one the reader may not read schedules to open", async () => {
+    const seen = brain({
+      ...as([]),
+      "GET /teams/{id}/schedules/{sid}": { body: schedule() },
+    });
+    strip({ schedule_id: "s1" });
+    expect(await screen.findByText(/From a schedule you cannot open/)).toBeInTheDocument();
+    expect(seen.some((x) => x.path.includes("/schedules/"))).toBe(false);
+  });
+
   it("says only where it came from when the reader cannot open it", async () => {
     brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/schedules/{sid}": { status: 404, body: { error: "not found" } },
     });
     strip({ schedule_id: "s1" });

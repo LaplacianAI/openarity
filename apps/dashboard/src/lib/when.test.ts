@@ -69,9 +69,16 @@ describe("a wall time read in a zone", () => {
     expect(wallToInstant("2026-12-01", "09:00", "Mars/Olympus")).toBeNull();
   });
 
-  it("is one of the two when the clocks pass it twice", () => {
-    const at = wallToInstant("2026-10-25", "01:30", "Europe/London");
-    expect(["2026-10-25T00:30:00.000Z", "2026-10-25T01:30:00.000Z"]).toContain(at);
+  it("is the first of the two when the clocks pass it twice", () => {
+    // 01:30 in London comes round in summer time, then again an hour later in winter time.
+    expect(wallToInstant("2026-10-25", "01:30", "Europe/London")).toBe("2026-10-25T00:30:00.000Z");
+    // In New York the hour repeats at 01:00 too, five hours behind.
+    expect(wallToInstant("2026-11-01", "01:30", "America/New_York")).toBe(
+      "2026-11-01T05:30:00.000Z",
+    );
+    // Either side of it, one answer.
+    expect(wallToInstant("2026-10-25", "02:30", "Europe/London")).toBe("2026-10-25T02:30:00.000Z");
+    expect(wallToInstant("2026-10-25", "00:30", "Europe/London")).toBe("2026-10-24T23:30:00.000Z");
   });
 });
 

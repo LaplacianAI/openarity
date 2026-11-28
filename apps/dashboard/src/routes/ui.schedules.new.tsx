@@ -5,11 +5,12 @@ import { toast } from "sonner";
 
 import { createSchedule, getScheduleSettings } from "@/api";
 import { usePermissions } from "@/api/permissions";
+import { triggerKeys, WRITE_SCHEDULES } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
 import type { CreateScheduleRequest } from "@/api/types";
 import { ReadOnlyNote } from "@/components/registry-bits";
 import { ScheduleForm } from "@/components/schedule-form";
-import { TriggerHeader } from "@/components/schedule-page";
+import { FormLoading, TriggerHeader } from "@/components/schedule-page";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui-bits";
 import { LeaveGuard, SaveBar } from "@/components/unsaved";
@@ -20,13 +21,11 @@ export const Route = createFileRoute("/ui/schedules/new")({
   component: NewSchedule,
 });
 
-const WRITE = "schedule:write";
-
 function NewSchedule() {
   const { teamId } = useCurrentTeam();
   const perms = usePermissions(teamId);
   const settings = useQuery({
-    queryKey: ["schedule-settings", teamId],
+    queryKey: triggerKeys.settings(teamId),
     queryFn: ({ signal }) => getScheduleSettings(teamId as string, signal),
     enabled: Boolean(teamId),
   });
@@ -39,10 +38,20 @@ function NewSchedule() {
       />
       {!teamId ? (
         <EmptyState title="No team" body="Join or create a team to schedule its agents." />
-      ) : perms.isPending || settings.isPending ? null : !perms.can(WRITE) ? (
-        <ReadOnlyNote permission={WRITE} what="schedules" />
+      ) : perms.isPending || settings.isPending ? (
+        <FormLoading what="the form" />
+      ) : !perms.can(WRITE_SCHEDULES) ? (
+        <ReadOnlyNote permission={WRITE_SCHEDULES} what="schedules" />
       ) : (
-        <Maker teamId={teamId} zone={settings.data?.timezone ?? readerZone()} />
+        <>
+          {settings.isError ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              The team's time zone could not be read, so the form starts in yours, {readerZone()}.
+              Change it below if the schedule should keep another.
+            </p>
+          ) : null}
+          <Maker teamId={teamId} zone={settings.data?.timezone ?? readerZone()} />
+        </>
       )}
     </div>
   );
@@ -61,8 +70,8 @@ function Maker({ teamId, zone }: { teamId: string; zone: string }) {
     mutationFn: (body: CreateScheduleRequest) => createSchedule(teamId, body),
     onSuccess: async (s) => {
       unsaved.current = false;
-      qc.setQueryData(["schedules", teamId, s.id], s);
-      void qc.invalidateQueries({ queryKey: ["schedules", teamId, "list"] });
+      qc.setQueryData(triggerKeys.one("schedule", teamId, s.id), s);
+      void qc.invalidateQueries({ queryKey: triggerKeys.lists("schedule", teamId) });
       const next = s.next_fire_at ? ` · next ${timeBoth(s.next_fire_at, s.timezone).here}` : "";
       toast.success(`Made ${s.name}${next}`);
       await navigate({ to: "/ui/schedules/$scheduleId", params: { scheduleId: s.id } });

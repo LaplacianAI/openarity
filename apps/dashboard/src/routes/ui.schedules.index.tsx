@@ -1,21 +1,37 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { toast } from "sonner";
 
 import { listSchedules, listWatchers, markScheduledNewsSeen } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
-import { READ_SCHEDULES, useScheduledNews } from "@/api/scheduled";
+import {
+  MANAGE_SCHEDULES,
+  READ_SCHEDULES,
+  triggerKeys,
+  useScheduledNews,
+  WRITE_SCHEDULES,
+} from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
-import type { Schedule, ScheduledNewsItem, Watcher } from "@/api/types";
+import type { Page, Schedule, ScheduledNewsItem, Watcher } from "@/api/types";
 import { Time } from "@/components/facts";
 import { ErrorState, ForbiddenState } from "@/components/states";
 import { StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, LoadMore, PageHeader } from "@/components/ui-bits";
-import { checkSays, fireSays, newsSays, statusWord, watchesSays } from "@/lib/schedules";
+import {
+  checkSays,
+  fireSays,
+  newsSays,
+  SCHEDULE_STATUSES,
+  statusWord,
+  WATCHER_STATUSES,
+  watchesSays,
+} from "@/lib/schedules";
 import { cn } from "@/lib/utils";
 import { timeBoth, whenSays } from "@/lib/when";
 
@@ -32,9 +48,6 @@ export const Route = createFileRoute("/ui/schedules/")({
   component: () => <Schedules view={Route.useSearch().view ?? "schedules"} />,
 });
 
-export const WRITE_SCHEDULES = "schedule:write";
-export const MANAGE_SCHEDULES = "schedule:manage";
-
 export function Schedules({ view: asked }: { view: View }) {
   const { teamId } = useCurrentTeam();
   const perms = usePermissions(teamId);
@@ -42,7 +55,8 @@ export function Schedules({ view: asked }: { view: View }) {
   const canManage = !perms.isPending && perms.can(MANAGE_SCHEDULES);
   const news = useScheduledNews(teamId);
   const navigate = useNavigate();
-  const view: View = asked === "all" && !perms.isPending && !canManage ? "schedules" : asked;
+  // The lists render once permissions are in, so Everyone's is never asked for by one who cannot.
+  const view: View = asked === "all" && !canManage ? "schedules" : asked;
 
   const finding =
     news.data && news.data.count > 0
@@ -95,18 +109,20 @@ export function Schedules({ view: asked }: { view: View }) {
             <TabsTrigger value="watchers">Watchers</TabsTrigger>
             {canManage ? <TabsTrigger value="all">Everyone's</TabsTrigger> : null}
           </TabsList>
-          {view === "news" ? (
-            <News teamId={teamId} />
-          ) : view === "watchers" ? (
-            <WatcherList teamId={teamId} all={false} />
-          ) : view === "all" ? (
-            <div className="space-y-6">
-              <ScheduleList teamId={teamId} all />
-              <WatcherList teamId={teamId} all />
-            </div>
-          ) : (
-            <ScheduleList teamId={teamId} all={false} />
-          )}
+          <TabsContent value={view}>
+            {view === "news" ? (
+              <News teamId={teamId} />
+            ) : view === "watchers" ? (
+              <WatcherList teamId={teamId} all={false} />
+            ) : view === "all" ? (
+              <div className="space-y-6">
+                <ScheduleList teamId={teamId} all />
+                <WatcherList teamId={teamId} all />
+              </div>
+            ) : (
+              <ScheduleList teamId={teamId} all={false} />
+            )}
+          </TabsContent>
         </Tabs>
       )}
     </div>
@@ -149,7 +165,6 @@ const ROW =
 function News({ teamId }: { teamId: string }) {
   const news = useScheduledNews(teamId);
   const qc = useQueryClient();
-  const navigate = useNavigate();
   const seen = useMutation({
     mutationFn: (item: ScheduledNewsItem) =>
       markScheduledNewsSeen(
@@ -158,7 +173,9 @@ function News({ teamId }: { teamId: string }) {
           ? { watcher_id: item.watcher_id }
           : { schedule_id: item.schedule_id as string },
       ),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ["scheduled-news", teamId] }),
+    // The conversation opens either way; a mark that failed is said, as the item stays new.
+    onError: (err: Error) => toast.error(`Could not mark it seen: ${err.message}`),
+    onSettled: () => void qc.invalidateQueries({ queryKey: triggerKeys.news(teamId) }),
   });
   if (news.isPending) return <Loading what="the news" />;
   if (news.isError)
@@ -198,19 +215,15 @@ function News({ teamId }: { teamId: string }) {
                 iso={item.fired_at}
                 className="text-xs text-muted-foreground max-md:justify-self-start"
               />
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  seen.mutate(item);
-                  void navigate({
-                    to: "/ui/sessions/$sessionId",
-                    params: { sessionId: item.session_id },
-                  });
-                }}
-              >
-                Open
-                <ArrowRight aria-hidden className="size-3" />
+              <Button size="sm" variant="outline" asChild>
+                <Link
+                  to="/ui/sessions/$sessionId"
+                  params={{ sessionId: item.session_id }}
+                  onClick={() => seen.mutate(item)}
+                >
+                  Open
+                  <ArrowRight aria-hidden className="size-3" />
+                </Link>
               </Button>
             </li>
           );
@@ -225,55 +238,81 @@ function News({ teamId }: { teamId: string }) {
   );
 }
 
-function ScheduleList({ teamId, all }: { teamId: string; all: boolean }) {
+/** One page of a list at a time, its own or everyone's: what a schedule list and a watcher list share. */
+function TriggerList<T extends { id: string }>({
+  kind,
+  teamId,
+  all,
+  fetch,
+  empty,
+  row,
+}: {
+  kind: "schedule" | "watcher";
+  teamId: string;
+  all: boolean;
+  fetch: (cursor: string | null, signal: AbortSignal) => Promise<Page<T>>;
+  empty: { mine: string; everyone: string; body: string };
+  row: (item: T) => ReactNode;
+}) {
+  const plural = `${kind}s`;
   const list = useInfiniteQuery({
-    queryKey: ["schedules", teamId, "list", all],
-    queryFn: ({ pageParam, signal }) =>
-      listSchedules(
-        teamId,
-        { all, status: ["proposed", "active", "paused", "done"] },
-        pageParam,
-        signal,
-      ),
+    queryKey: triggerKeys.list(kind, teamId, all),
+    queryFn: ({ pageParam, signal }) => fetch(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
   });
   const rows = list.data?.pages.flatMap((p) => p.items) ?? [];
   return (
-    <section aria-label={all ? "Everyone's schedules" : "Your schedules"} className="space-y-2">
-      {all ? <h2 className="text-base font-medium">Schedules</h2> : null}
+    <section aria-label={all ? `Everyone's ${plural}` : `Your ${plural}`} className="space-y-2">
+      {all ? (
+        <h2 className="text-base font-medium">{kind === "schedule" ? "Schedules" : "Watchers"}</h2>
+      ) : null}
       {list.isPending ? (
-        <Loading what="schedules" />
+        <Loading what={plural} />
       ) : list.isError ? (
         <ErrorState
-          what="the schedules"
+          what={`the ${plural}`}
           error={list.error}
           onRetry={() => list.refetch()}
           retrying={list.isRefetching}
         />
       ) : rows.length === 0 ? (
-        <EmptyState
-          title={all ? "Nobody has a schedule" : "No schedules yet"}
-          body="A schedule runs an agent at a time you set, and answers where you choose: its own conversation, a chat, a channel, or your direct messages."
-        />
+        <EmptyState title={all ? empty.everyone : empty.mine} body={empty.body} />
       ) : (
         <>
           <ul className="divide-y divide-rule">
-            {rows.map((s) => (
-              <li key={s.id}>
-                <ScheduleRow s={s} />
-              </li>
+            {rows.map((item) => (
+              <li key={item.id}>{row(item)}</li>
             ))}
           </ul>
           <LoadMore
             hasMore={Boolean(list.hasNextPage)}
             loading={list.isFetchingNextPage}
             onClick={() => list.fetchNextPage()}
-            loadedLabel={`${rows.length} schedule${rows.length === 1 ? "" : "s"} loaded`}
+            loadedLabel={`${rows.length} ${rows.length === 1 ? kind : plural} loaded`}
           />
         </>
       )}
     </section>
+  );
+}
+
+function ScheduleList({ teamId, all }: { teamId: string; all: boolean }) {
+  return (
+    <TriggerList<Schedule>
+      kind="schedule"
+      teamId={teamId}
+      all={all}
+      fetch={(cursor, signal) =>
+        listSchedules(teamId, { all, status: SCHEDULE_STATUSES }, cursor, signal)
+      }
+      empty={{
+        mine: "No schedules yet",
+        everyone: "Nobody has a schedule",
+        body: "A schedule runs an agent at a time you set, and answers where you choose: its own conversation, a chat, a channel, or your direct messages.",
+      }}
+      row={(s) => <ScheduleRow s={s} />}
+    />
   );
 }
 
@@ -306,54 +345,21 @@ function ScheduleRow({ s }: { s: Schedule }) {
 }
 
 function WatcherList({ teamId, all }: { teamId: string; all: boolean }) {
-  const list = useInfiniteQuery({
-    queryKey: ["watchers", teamId, "list", all],
-    queryFn: ({ pageParam, signal }) =>
-      listWatchers(
-        teamId,
-        { all, status: ["proposed", "waiting_secret", "active", "paused"] },
-        pageParam,
-        signal,
-      ),
-    initialPageParam: null as string | null,
-    getNextPageParam: nextCursorOf,
-  });
-  const rows = list.data?.pages.flatMap((p) => p.items) ?? [];
   return (
-    <section aria-label={all ? "Everyone's watchers" : "Your watchers"} className="space-y-2">
-      {all ? <h2 className="text-base font-medium">Watchers</h2> : null}
-      {list.isPending ? (
-        <Loading what="watchers" />
-      ) : list.isError ? (
-        <ErrorState
-          what="the watchers"
-          error={list.error}
-          onRetry={() => list.refetch()}
-          retrying={list.isRefetching}
-        />
-      ) : rows.length === 0 ? (
-        <EmptyState
-          title={all ? "Nobody has a watcher" : "No watchers yet"}
-          body="A watcher runs an agent when a web page or a feed changes, or when a service such as GitHub calls its address."
-        />
-      ) : (
-        <>
-          <ul className="divide-y divide-rule">
-            {rows.map((w) => (
-              <li key={w.id}>
-                <WatcherRow w={w} />
-              </li>
-            ))}
-          </ul>
-          <LoadMore
-            hasMore={Boolean(list.hasNextPage)}
-            loading={list.isFetchingNextPage}
-            onClick={() => list.fetchNextPage()}
-            loadedLabel={`${rows.length} watcher${rows.length === 1 ? "" : "s"} loaded`}
-          />
-        </>
-      )}
-    </section>
+    <TriggerList<Watcher>
+      kind="watcher"
+      teamId={teamId}
+      all={all}
+      fetch={(cursor, signal) =>
+        listWatchers(teamId, { all, status: WATCHER_STATUSES }, cursor, signal)
+      }
+      empty={{
+        mine: "No watchers yet",
+        everyone: "Nobody has a watcher",
+        body: "A watcher runs an agent when a web page or a feed changes, or when a service such as GitHub calls its address.",
+      }}
+      row={(w) => <WatcherRow w={w} />}
+    />
   );
 }
 

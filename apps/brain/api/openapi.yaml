@@ -6057,9 +6057,10 @@ components:
           type: string
           format: uuid
           description: |
-            The schedule whose own conversation this is: where it runs, and
-            answers when it answers in its own conversation. Absent on any
-            other conversation, including a chat a schedule posts in.
+            The schedule whose own conversation this is. Each schedule runs in
+            its own conversation, and answers there unless it was told to answer
+            in a chat or channel. Absent on every other conversation, including a
+            chat or channel a schedule answers in.
         watcher_id:
           type: string
           format: uuid

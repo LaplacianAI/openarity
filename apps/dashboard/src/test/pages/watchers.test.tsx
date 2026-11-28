@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +19,12 @@ afterEach(() => {
 });
 
 const ALL = ["schedule:read", "schedule:write"];
+const ME = "u-me";
+
+/** The team with these permissions, signed in as ME. */
+function as(actions: string[]) {
+  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me" } } };
+}
 const SECRET = "oawh_EXAMPLEsecretNotReal0123456789abcdefghijklm";
 const HOOK = "https://brain.example/hooks/watchers/abc";
 
@@ -35,6 +41,7 @@ function watcher(over: Partial<Watcher> = {}): Watcher {
     target: { kind: "own" },
     session_id: "sess-1",
     status: "active",
+    created_by: ME,
     created_at: STAMP,
     updated_at: STAMP,
     ...over,
@@ -86,7 +93,7 @@ const DETAIL = {
 
 describe("making a watcher", () => {
   it("asks for what each source takes", async () => {
-    brain({ ...team(ALL) });
+    brain({ ...as(ALL) });
     at("/ui/schedules/watchers/new");
     expect(await screen.findByLabelText("Page address")).toBeInTheDocument();
     expect(screen.getByLabelText("Only this part (optional)")).toBeInTheDocument();
@@ -103,7 +110,7 @@ describe("making a watcher", () => {
 
   it("sends a page with its selector and a cooldown of none", async () => {
     const seen = brain({
-      ...team(ALL),
+      ...as(ALL),
       "POST /teams/{id}/watchers": { status: 201, body: watcher() },
       "GET /teams/{id}/watchers/{wid}": { body: watcher() },
       ...DETAIL,
@@ -129,7 +136,7 @@ describe("making a watcher", () => {
 
   it("shows a webhook's address and secret once, keeps the secret out of the cache, and lets it go", async () => {
     brain({
-      ...team(ALL),
+      ...as(ALL),
       "POST /teams/{id}/watchers": {
         status: 201,
         body: watcher({
@@ -177,7 +184,7 @@ describe("making a watcher", () => {
   });
 
   it("refuses an address that is not one, and sends nothing", async () => {
-    const seen = brain({ ...team(ALL) });
+    const seen = brain({ ...as(ALL) });
     at("/ui/schedules/watchers/new");
     await userEvent.type(await screen.findByLabelText("Name"), "x");
     await userEvent.type(screen.getByLabelText("What each run does"), "y");
@@ -190,7 +197,7 @@ describe("making a watcher", () => {
 
 describe("a watcher's page", () => {
   it("says what it watches, and lists each look in words", async () => {
-    brain({ ...team(ALL), "GET /teams/{id}/watchers/{wid}": { body: watcher() }, ...DETAIL });
+    brain({ ...as(ALL), "GET /teams/{id}/watchers/{wid}": { body: watcher() }, ...DETAIL });
     at("/ui/schedules/watchers/w1");
     expect(
       await screen.findByText(/watches the page example.com\/prices, every 2 h/),
@@ -202,7 +209,7 @@ describe("a watcher's page", () => {
 
   it("makes a webhook waiting for its secret one, shown here once and dropped on Done", async () => {
     const seen = brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({
           source: "webhook",
@@ -230,9 +237,88 @@ describe("a watcher's page", () => {
     await waitFor(() => expect(held(client)).not.toContain(SECRET));
   });
 
+  it("offers a manager pause and delete on another's webhook, never its secret", async () => {
+    brain({
+      ...as([...ALL, "schedule:manage"]),
+      "GET /teams/{id}/watchers/{wid}": {
+        body: watcher({
+          source: "webhook",
+          url: undefined,
+          hook_url: HOOK,
+          created_by: "someone-else",
+        }),
+      },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(await screen.findByText(/Made by someone else/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New secret" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+
+    cleanup();
+    brain({
+      ...as([...ALL, "schedule:manage"]),
+      "GET /teams/{id}/watchers/{wid}": {
+        body: watcher({
+          source: "webhook",
+          url: undefined,
+          hook_url: HOOK,
+          status: "waiting_secret",
+          created_by: "someone-else",
+        }),
+      },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(
+      await screen.findByText("It starts once its maker generates its secret."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate secret" })).not.toBeInTheDocument();
+
+    cleanup();
+    brain({
+      ...as([...ALL, "schedule:manage"]),
+      "GET /teams/{id}/watchers/{wid}": { body: watcher({ created_by: "someone-else" }) },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(await screen.findByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Look now" })).not.toBeInTheDocument();
+  });
+
+  it("says when the browser will not copy the secret, and selects it to copy by hand", async () => {
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+    });
+    brain({
+      ...as(ALL),
+      "GET /teams/{id}/watchers/{wid}": {
+        body: watcher({
+          source: "webhook",
+          url: undefined,
+          hook_url: HOOK,
+          status: "waiting_secret",
+        }),
+      },
+      "POST /teams/{id}/watchers/{wid}/secret": {
+        status: 201,
+        body: { secret: SECRET, url: HOOK },
+      },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    await userEvent.click(await screen.findByRole("button", { name: "Generate secret" }));
+    const reveal = await screen.findByRole("region", { name: "The watcher's secret" });
+    await userEvent.click(within(reveal).getByRole("button", { name: "Copy the secret" }));
+    expect(await within(reveal).findByRole("alert")).toHaveTextContent(/copy it by hand/);
+    expect(window.getSelection()?.toString()).toBe(SECRET);
+  });
+
   it("sends a cooldown of none as 0, and clears a selector", async () => {
     const seen = brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/watchers/{wid}": { body: watcher({ selector: "#t" }) },
       "PATCH /teams/{id}/watchers/{wid}": { body: watcher() },
       ...DETAIL,
@@ -257,7 +343,7 @@ describe("a watcher's page", () => {
 describe("the watchers list", () => {
   it("lists the reader's own, with what each watches", async () => {
     brain({
-      ...team(ALL),
+      ...as(ALL),
       "GET /teams/{id}/scheduled/news": { body: { items: [], count: 0, more: false } },
       "GET /teams/{id}/watchers": {
         body: {

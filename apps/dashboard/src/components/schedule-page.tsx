@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { WRITE_SCHEDULES } from "@/api/scheduled";
 import { Time } from "@/components/facts";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 
 /** The breadcrumb, title and one line every schedule and watcher page opens with. */
 export function TriggerHeader({
@@ -52,6 +54,17 @@ export function TriggerHeader({
       </div>
       {line ? <div className="text-sm text-muted-foreground">{line}</div> : null}
     </header>
+  );
+}
+
+/** A form page's place while what it needs loads. */
+export function FormLoading({ what }: { what: string }) {
+  return (
+    <div className="space-y-3" role="status" aria-label={`Loading ${what}`}>
+      <Skeleton className="h-9 w-full max-w-md" />
+      <Skeleton className="h-32 w-full max-w-2xl" />
+      <Skeleton className="h-9 w-full max-w-md" />
+    </div>
   );
 }
 
@@ -133,4 +146,24 @@ export function AskStrip({
       ) : null}
     </div>
   );
+}
+
+/**
+ * What the reader may not do here, and why: without schedule:write, nothing;
+ * on another's, only pause, resume and delete, as its runs are its maker's.
+ */
+export function RightsNote({
+  rights,
+  noun,
+}: {
+  rights: { pending: boolean; write: boolean; mine: boolean | null };
+  noun: "schedule" | "watcher";
+}) {
+  if (rights.pending) return null;
+  const says = !rights.write
+    ? `Changing a ${noun} needs ${WRITE_SCHEDULES} in the team.`
+    : rights.mine !== false
+      ? null
+      : `Made by someone else: you may pause, resume or delete it. Only its maker may ${noun === "schedule" ? "run it" : "look now"}, confirm, or change what it does.`;
+  return says ? <p className="text-xs text-muted-foreground">{says}</p> : null;
 }

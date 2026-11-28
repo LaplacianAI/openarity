@@ -4862,9 +4862,10 @@ type Session struct {
 	// its own service calls an episode.
 	ProviderRef *string `json:"provider_ref,omitempty" yaml:"provider_ref,omitempty"`
 
-	// ScheduleID The schedule whose own conversation this is: where it runs, and
-	// answers when it answers in its own conversation. Absent on any
-	// other conversation, including a chat a schedule posts in.
+	// ScheduleID The schedule whose own conversation this is. Each schedule runs in
+	// its own conversation, and answers there unless it was told to answer
+	// in a chat or channel. Absent on every other conversation, including a
+	// chat or channel a schedule answers in.
 	ScheduleID *openapi_types.UUID `json:"schedule_id,omitempty" yaml:"schedule_id,omitempty"`
 	StartedAt  time.Time           `json:"started_at" yaml:"started_at"`
 

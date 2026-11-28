@@ -8,6 +8,7 @@ import type {
   Schedule,
   ScheduledNewsItem,
   SchedulePlace,
+  ScheduleStatus,
   Watcher,
   WatcherStatus,
 } from "@/api/types";
@@ -109,11 +110,30 @@ export function watchesSays(w: Pick<Watcher, "source" | "url" | "every_seconds">
   return `${what}${at}${every}`;
 }
 
-/** The one line a schedule's page opens with: what is next, or what needs the reader. */
-export function scheduleFinding(s: Schedule, reader?: string): string | null {
-  if (s.status === "proposed") return "Waiting for your yes: an agent proposed it.";
+/** Paused because its maker is gone or may no longer run it: what a manager may take over. */
+export function isOrphaned(x: Pick<Schedule | Watcher, "status" | "paused_reason">): boolean {
+  return (
+    x.status === "paused" &&
+    (x.paused_reason === "maker_gone" || x.paused_reason === "maker_cannot_run")
+  );
+}
+
+/** Whose yes an agent's proposal or ask waits for: the reader's, or its maker's. */
+function yes(mine: boolean): { whose: string; until: string } {
+  return mine
+    ? { whose: "your yes", until: "you confirm" }
+    : { whose: "its maker's yes", until: "its maker confirms" };
+}
+
+/**
+ * The one line a schedule's page opens with: what is next, or what needs the
+ * reader. `mine` is whether the reader made it; only its maker can confirm.
+ */
+export function scheduleFinding(s: Schedule, mine = true, reader?: string): string | null {
+  const y = yes(mine);
+  if (s.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (s.waiting_change)
-    return `An agent asked ${s.waiting_change.says}. It runs as it is until you confirm.`;
+    return `An agent asked ${s.waiting_change.says}. It runs as it is until ${y.until}.`;
   if (s.status === "paused") return pausedSays(s.paused_reason);
   if (s.status === "done") return "It fired once, as it was set to, and will not fire again.";
   const [first, second] = s.upcoming;
@@ -125,15 +145,20 @@ export function scheduleFinding(s: Schedule, reader?: string): string | null {
 }
 
 /** The same for a watcher. */
-export function watcherFinding(w: Watcher): string | null {
-  if (w.status === "proposed") return "Waiting for your yes: an agent proposed it.";
+export function watcherFinding(w: Watcher, mine = true): string | null {
+  const y = yes(mine);
+  if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (w.status === "waiting_secret")
-    return "It starts once it has a secret: generate one, and give it to the sender.";
+    return mine
+      ? "It starts once it has a secret: generate one, and give it to the sender."
+      : "It starts once its maker generates its secret.";
   if (w.waiting_change)
-    return `An agent asked ${w.waiting_change.says}. It runs as it is until you confirm.`;
+    return `An agent asked ${w.waiting_change.says}. It runs as it is until ${y.until}.`;
   if (w.status === "paused")
     return pausedSays(w.paused_reason, "5 failed runs in a row, or a day of failing to read");
   return null;
 }
 
+/** What the lists show: every state but a deleted one. */
+export const SCHEDULE_STATUSES: ScheduleStatus[] = ["proposed", "active", "paused", "done"];
 export const WATCHER_STATUSES: WatcherStatus[] = ["proposed", "waiting_secret", "active", "paused"];

@@ -7,8 +7,9 @@
 import { type ReactNode, useId } from "react";
 
 import { Choice, Segments } from "@/components/choices";
+import { PlacePicker } from "@/components/place-picker";
 import { Field, TextArea } from "@/components/registry-bits";
-import { AgentField, PlacePicker, UNITS, WhenField, ZoneField } from "@/components/schedule-fields";
+import { AgentField, UNITS, WhenField, ZoneField } from "@/components/schedule-fields";
 import { Input } from "@/components/ui/input";
 import { MAX_OBJECTIVE, type ScheduleDraft, type WatcherDraft } from "@/lib/schedule-draft";
 
@@ -64,7 +65,6 @@ function NameAndObjective({
         <Input
           id={`${prefix}-name`}
           value={name}
-          maxLength={80}
           autoComplete="off"
           onChange={(e) => set({ name: e.target.value })}
         />
@@ -91,11 +91,14 @@ export function ScheduleForm({
   draft,
   set,
   editing = false,
+  once = false,
 }: {
   teamId: string;
   draft: ScheduleDraft;
   set: (patch: Partial<ScheduleDraft>) => void;
   editing?: boolean;
+  /** The schedule being edited is a once already, so an empty day keeps its time. */
+  once?: boolean;
 }) {
   const id = useId();
   return (
@@ -123,7 +126,7 @@ export function ScheduleForm({
           onChange={(zone) => set({ zone })}
           hint="A cron rule and a once are read in this zone; times are shown in yours."
         />
-        {editing && draft.mode === "once" && !draft.date ? (
+        {editing && once && draft.mode === "once" && !draft.date ? (
           <p className="text-xs text-muted-foreground">
             Leave the day empty to keep the time it has.
           </p>

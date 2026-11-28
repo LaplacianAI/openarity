@@ -166,8 +166,8 @@ export function scheduleUpdate(s: Schedule, d: ScheduleDraft): UpdateScheduleReq
   if (base.name !== s.name) out.name = base.name;
   if (base.objective !== s.objective) out.objective = base.objective;
   if (d.zone !== s.timezone) out.timezone = d.zone;
-  // A once is changed only when a new day or time was typed.
-  if (!(d.mode === "once" && !d.date)) {
+  // A once left without a day keeps the time it has; a rule made a once needs one.
+  if (!(d.mode === "once" && !d.date && s.when.kind === "at")) {
     const when = whenOf(d);
     if (typeof when === "string") return when;
     if (JSON.stringify(when) !== JSON.stringify(s.when)) out.when = when;
@@ -244,7 +244,7 @@ export function watcherRequest(d: WatcherDraft): CreateWatcherRequest | string {
   if (d.source !== "webhook") {
     const url = urlOf(d.url);
     if (!url)
-      return `Give the address of the ${d.source === "feed" ? "feed" : "page"}, starting https://.`;
+      return `Give the address of the ${d.source === "feed" ? "feed" : "page"}, starting https:// or http://.`;
     out.url = url;
   }
   if (d.source === "web_page" && d.selector.trim()) out.selector = d.selector.trim();

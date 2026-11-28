@@ -15,12 +15,12 @@ import {
   updateSchedule,
 } from "@/api";
 import { nextCursorOf } from "@/api/client";
-import { usePermissions } from "@/api/permissions";
+import { triggerKeys } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
-import type { Schedule, UpdateScheduleRequest } from "@/api/types";
+import type { Schedule } from "@/api/types";
 import { KeyValue, KeyValues, Time } from "@/components/facts";
 import { ScheduleForm } from "@/components/schedule-form";
-import { AskStrip, DeleteTrigger, TriggerHeader } from "@/components/schedule-page";
+import { AskStrip, DeleteTrigger, RightsNote, TriggerHeader } from "@/components/schedule-page";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -29,20 +29,18 @@ import { LoadMore } from "@/components/ui-bits";
 import { SaveBar } from "@/components/unsaved";
 import { type ScheduleDraft, scheduleDraftOf, scheduleUpdate } from "@/lib/schedule-draft";
 import { fireSays, scheduleFinding, statusWord } from "@/lib/schedules";
+import { useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { timeBoth, whenSays } from "@/lib/when";
 
 export const Route = createFileRoute("/ui/schedules/$scheduleId")({
   component: ScheduleScreen,
 });
 
-const WRITE = "schedule:write";
-const MANAGE = "schedule:manage";
-
 function ScheduleScreen() {
   const { scheduleId } = Route.useParams();
   const { teamId } = useCurrentTeam();
   const schedule = useQuery({
-    queryKey: ["schedules", teamId, scheduleId],
+    queryKey: triggerKeys.one("schedule", teamId, scheduleId),
     queryFn: ({ signal }) => getSchedule(teamId as string, scheduleId, signal),
     enabled: Boolean(teamId),
   });
@@ -75,51 +73,25 @@ function ScheduleScreen() {
 function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const perms = usePermissions(teamId);
-  const canWrite = !perms.isPending && perms.can(WRITE);
-  const canManage = !perms.isPending && perms.can(MANAGE);
+  const may = useTriggerRights(teamId, s);
   const [editing, setEditing] = useState<ScheduleDraft | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
   const agent = useQuery({
     queryKey: ["agents", teamId, s.agent_id],
     queryFn: () => getAgent(teamId, s.agent_id as string),
     enabled: Boolean(s.agent_id) && !s.hub,
     staleTime: 60_000,
   });
-
-  const saved = (next: Schedule, said: string) => {
-    qc.setQueryData(["schedules", teamId, s.id], next);
-    void qc.invalidateQueries({ queryKey: ["schedules", teamId, "list"] });
-    void qc.invalidateQueries({ queryKey: ["scheduled-news", teamId] });
-    toast.success(said);
-  };
-  const fail = (err: Error) => toast.error(err.message);
-
-  const patch = useMutation({
-    mutationFn: (body: UpdateScheduleRequest) => updateSchedule(teamId, s.id, body),
-    onSuccess: (next, body) => {
-      setEditing(null);
-      setProblem(null);
-      saved(
-        next,
-        body.status === "paused"
-          ? `Paused ${next.name}`
-          : body.status === "active"
-            ? `Resumed ${next.name}`
-            : `Saved ${next.name}`,
-      );
+  const { fail, problem, setProblem, patch, confirm, takeOver, remove } = useTriggerActions({
+    kind: "schedule",
+    teamId,
+    item: s,
+    api: {
+      update: updateSchedule,
+      confirm: confirmSchedule,
+      takeOver: takeOverSchedule,
+      remove: deleteSchedule,
     },
-    onError: (err: Error, body) => (body.status ? fail(err) : setProblem(err.message)),
-  });
-  const confirm = useMutation({
-    mutationFn: () => confirmSchedule(teamId, s.id),
-    onSuccess: (next) => saved(next, `Confirmed ${next.name}`),
-    onError: fail,
-  });
-  const takeOver = useMutation({
-    mutationFn: () => takeOverSchedule(teamId, s.id),
-    onSuccess: (next) => saved(next, `${next.name} is yours; it stays paused until you resume it`),
-    onError: fail,
+    onEdited: () => setEditing(null),
   });
   const run = useMutation({
     mutationFn: () => runSchedule(teamId, s.id),
@@ -131,27 +103,17 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
             void navigate({ to: "/ui/sessions/$sessionId", params: { sessionId: s.session_id } }),
         },
       });
-      void qc.invalidateQueries({ queryKey: ["schedule-fires", teamId, s.id] });
+      void qc.invalidateQueries({ queryKey: triggerKeys.history("schedule", teamId, s.id) });
     },
     onError: fail,
-  });
-  const remove = useMutation({
-    mutationFn: () => deleteSchedule(teamId, s.id),
-    onSuccess: async () => {
-      void qc.invalidateQueries({ queryKey: ["schedules", teamId, "list"] });
-      toast.success(`Deleted ${s.name}`);
-      await navigate({ to: "/ui/schedules" });
-    },
   });
 
   const proposed = s.status === "proposed";
   const paused = s.status === "paused";
-  const orphaned =
-    paused && (s.paused_reason === "maker_gone" || s.paused_reason === "maker_cannot_run");
 
-  const actions = canWrite ? (
+  const actions = may.write ? (
     <>
-      {proposed ? (
+      {proposed && may.drive ? (
         <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
           Confirm
         </Button>
@@ -167,9 +129,16 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
       ) : null}
       {s.status === "active" ? (
         <>
-          <Button size="sm" variant="outline" loading={run.isPending} onClick={() => run.mutate()}>
-            Run now
-          </Button>
+          {may.drive ? (
+            <Button
+              size="sm"
+              variant="outline"
+              loading={run.isPending}
+              onClick={() => run.mutate()}
+            >
+              Run now
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="outline"
@@ -180,7 +149,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
           </Button>
         </>
       ) : null}
-      {orphaned && canManage ? (
+      {may.takeOver ? (
         <Button
           size="sm"
           variant="outline"
@@ -190,7 +159,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
           Take over
         </Button>
       ) : null}
-      {!editing && s.status !== "done" ? (
+      {may.drive && !editing && s.status !== "done" ? (
         <Button
           size="sm"
           variant="ghost"
@@ -209,7 +178,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     </>
   ) : null;
 
-  const finding = scheduleFinding(s);
+  const finding = scheduleFinding(s, may.mine ?? true);
   return (
     <div className="space-y-6">
       <TriggerHeader
@@ -231,16 +200,12 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
         <AskStrip
           says={s.waiting_change.says}
           since={s.waiting_change.since}
-          canConfirm={canWrite}
+          canConfirm={may.drive}
           pending={confirm.isPending}
           onConfirm={() => confirm.mutate()}
         />
       ) : null}
-      {!canWrite && !perms.isPending ? (
-        <p className="text-xs text-muted-foreground">
-          Changing a schedule needs {WRITE} in the team.
-        </p>
-      ) : null}
+      <RightsNote rights={may} noun="schedule" />
 
       {editing ? (
         <form
@@ -257,6 +222,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
             draft={editing}
             set={(p) => setEditing((d) => (d ? { ...d, ...p } : d))}
             editing
+            once={s.when.kind === "at"}
           />
           <SaveBar status="Only what you changed is sent." problem={problem}>
             <Button
@@ -326,7 +292,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
 
 function Fires({ teamId, s }: { teamId: string; s: Schedule }) {
   const fires = useInfiniteQuery({
-    queryKey: ["schedule-fires", teamId, s.id],
+    queryKey: triggerKeys.history("schedule", teamId, s.id),
     queryFn: ({ pageParam, signal }) => listScheduleFires(teamId, s.id, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,

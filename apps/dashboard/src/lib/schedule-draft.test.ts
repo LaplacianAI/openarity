@@ -123,6 +123,13 @@ describe("a schedule's edit", () => {
       when: { kind: "at", at: "2026-12-02T03:30:00.000Z" },
     });
   });
+
+  it("asks for a day when a repeat is made a once", () => {
+    const d = scheduleDraftOf(schedule);
+    expect(scheduleUpdate(schedule, { ...d, mode: "once", date: "" })).toBe(
+      "Say the day and the time it runs.",
+    );
+  });
 });
 
 const wdraft = (over: Partial<ReturnType<typeof emptyWatcherDraft>> = {}) => ({
