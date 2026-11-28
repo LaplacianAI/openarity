@@ -19,7 +19,7 @@ const (
 	teamID    = "6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d"
 	watcherID = "3f9a41c2-7e58-4b0d-9a11-8d2c0e5b71c1"
 	sessionID = "7d2e8c90-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
-	secret    = "whsec_0123456789abcdef"
+	secret    = "oawh_EXAMPLEsecretNotReal0123456789abcdefghijklm"
 	hookURL   = "https://brain.example/hooks/watchers/abc"
 )
 

@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 const ALL = ["schedule:read", "schedule:write"];
-const SECRET = "whsec_0123456789abcdef";
+const SECRET = "oawh_EXAMPLEsecretNotReal0123456789abcdefghijklm";
 const HOOK = "https://brain.example/hooks/watchers/abc";
 
 function watcher(over: Partial<Watcher> = {}): Watcher {

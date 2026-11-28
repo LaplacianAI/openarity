@@ -897,7 +897,7 @@ export default function Gallery() {
           <State label="a webhook's secret, shown once">
             <SecretReveal
               url="https://brain.example/hooks/watchers/Zk3n9QpLr2vX8yTq1mWbHa"
-              secret="whsec_0123456789abcdef0123456789abcdef"
+              secret="oawh_EXAMPLEsecretNotReal0123456789abcdefghijklm"
               onDone={() => {}}
             />
           </State>
