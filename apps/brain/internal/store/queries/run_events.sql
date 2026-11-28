@@ -67,3 +67,20 @@ SELECT EXISTS (
                        THEN (payload->>'arguments')::jsonb->>'action' END, '') = ANY(sqlc.arg('actions')::text[]))
       )
 )::bool AS called;
+
+-- What a tree did lately, newest first, for a side answer to tell the person
+-- (aside.go): each run's work as it reads in a line, not its words or its
+-- results. Read a run at a time, newest first, so the key serves it.
+-- name: ListTreeEventsTail :many
+SELECT r.agent_name, (r.parent_run_id IS NOT NULL)::bool AS delegated, e.kind, e.payload, e.created_at
+FROM runs r
+CROSS JOIN LATERAL (
+    SELECT ev.kind, ev.payload, ev.created_at, ev.seq FROM run_events ev
+    WHERE ev.run_id = r.id
+      AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'asked', 'finished')
+    ORDER BY ev.seq DESC
+    LIMIT sqlc.arg('lines')::int
+) e
+WHERE r.root_run_id = sqlc.arg('root_run_id')::uuid
+ORDER BY e.created_at DESC, e.seq DESC
+LIMIT sqlc.arg('lines')::int;

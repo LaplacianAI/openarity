@@ -220,12 +220,14 @@ func (b *Builder) WithReplies(s ReplyStore) *Builder {
 // replyFor is the tool for a run, when its tree answers a person: a
 // delegate's as its root's. A replay holds a stand-in wherever a run might,
 // as it has no conversation to ask; called, it says so and sends nothing.
-func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (agent.Tool, bool) {
+// says is what it sends with, for a side answer to send with too: nil for
+// the stand-in.
+func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (t agent.Tool, ok bool, says *replying) {
 	if b.replay {
-		return (&replying{run: run}).tool(), true
+		return (&replying{run: run}).tool(), true, nil
 	}
 	if b.replies == nil || b.noteSeq == nil || !reach.Answers {
-		return agent.Tool{}, false
+		return agent.Tool{}, false, nil
 	}
 	r := &replying{
 		store: b.replies, run: run, toChannel: !reach.Streamed,
@@ -236,7 +238,7 @@ func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (ag
 	if b.kickEvent != nil {
 		r.kick = func(seq int32) { b.kickEvent(run.ID, seq) }
 	}
-	return r.tool(), true
+	return r.tool(), true, r
 }
 
 // reachOf is where a run's tree reaches its person, read once for reply

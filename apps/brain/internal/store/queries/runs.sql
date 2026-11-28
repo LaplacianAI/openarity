@@ -266,6 +266,19 @@ LIMIT 1;
 INSERT INTO agent_steers (session, text)
 SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
 
+-- The steers a run's loop has not yet taken, after the one last answered
+-- beside it (aside.go): read, not taken, so the loop still reads each.
+-- name: UnreadSteers :many
+SELECT st.id, st.text FROM agent_steers st
+WHERE st.session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
+  AND st.id > sqlc.arg('after')::bigint
+ORDER BY st.id;
+
+-- A steer answered while its run worked, said so where the loop reads it.
+-- No row: the loop took it first.
+-- name: AnnotateSteer :execrows
+UPDATE agent_steers SET text = text || sqlc.arg('suffix')::text WHERE id = sqlc.arg('id')::bigint;
+
 -- Steers written after the run's last request, which nothing will ever read.
 -- Deleted as they are returned, oldest first, so they are answered once. Only
 -- one top-level run of a session works at a time, so its transcript's steers

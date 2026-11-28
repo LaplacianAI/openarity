@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -125,6 +126,63 @@ func (q *Queries) ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([
 			&i.CreatedAt,
 			&i.SessionID,
 			&i.SessionSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTreeEventsTail = `-- name: ListTreeEventsTail :many
+SELECT r.agent_name, (r.parent_run_id IS NOT NULL)::bool AS delegated, e.kind, e.payload, e.created_at
+FROM runs r
+CROSS JOIN LATERAL (
+    SELECT ev.kind, ev.payload, ev.created_at, ev.seq FROM run_events ev
+    WHERE ev.run_id = r.id
+      AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'asked', 'finished')
+    ORDER BY ev.seq DESC
+    LIMIT $1::int
+) e
+WHERE r.root_run_id = $2::uuid
+ORDER BY e.created_at DESC, e.seq DESC
+LIMIT $1::int
+`
+
+type ListTreeEventsTailParams struct {
+	Lines     int32
+	RootRunID uuid.UUID
+}
+
+type ListTreeEventsTailRow struct {
+	AgentName string
+	Delegated bool
+	Kind      string
+	Payload   []byte
+	CreatedAt time.Time
+}
+
+// What a tree did lately, newest first, for a side answer to tell the person
+// (aside.go): each run's work as it reads in a line, not its words or its
+// results. Read a run at a time, newest first, so the key serves it.
+func (q *Queries) ListTreeEventsTail(ctx context.Context, arg ListTreeEventsTailParams) ([]ListTreeEventsTailRow, error) {
+	rows, err := q.db.Query(ctx, listTreeEventsTail, arg.Lines, arg.RootRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTreeEventsTailRow
+	for rows.Next() {
+		var i ListTreeEventsTailRow
+		if err := rows.Scan(
+			&i.AgentName,
+			&i.Delegated,
+			&i.Kind,
+			&i.Payload,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
