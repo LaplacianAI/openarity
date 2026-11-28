@@ -19,13 +19,12 @@ import (
 // questionStore is the store ask writes to: where the tree reaches its
 // person, how often the run asked, and each question kept.
 type questionStore struct {
-	reach    db.GetReplyReachRow
-	asked    int64
-	countErr error
-	askErr   error
+	reach  db.GetReplyReachRow
+	asked  int64
+	askErr error
 	// kept is what each AskQuestion returns over the question asked, as a
 	// call asked again returns the first.
-	kept *db.Question
+	kept *db.InsertQuestionRow
 
 	mu        sync.Mutex
 	questions []db.InsertQuestionParams
@@ -35,21 +34,22 @@ func (s *questionStore) GetReplyReach(context.Context, uuid.UUID) (db.GetReplyRe
 	return s.reach, nil
 }
 
-func (s *questionStore) CountRunQuestions(context.Context, uuid.UUID) (int64, error) {
-	return s.asked, s.countErr
-}
-
-func (s *questionStore) AskQuestion(_ context.Context, arg db.InsertQuestionParams) (db.Question, error) {
+func (s *questionStore) AskQuestion(_ context.Context, arg db.InsertQuestionParams, most int64) (db.InsertQuestionRow, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.askErr != nil {
-		return db.Question{}, s.askErr
+		return db.InsertQuestionRow{}, false, s.askErr
+	}
+	if s.asked >= most {
+		return db.InsertQuestionRow{}, true, nil
 	}
 	s.questions = append(s.questions, arg)
 	if s.kept != nil {
-		return *s.kept, nil
+		return *s.kept, false, nil
 	}
-	return db.Question{ID: uuid.New(), RunID: arg.RunID, CallID: arg.CallID, Question: arg.Question, Status: "pending"}, nil
+	return db.InsertQuestionRow{
+		ID: uuid.New(), RunID: arg.RunID, CallID: arg.CallID, Question: arg.Question, Status: "pending", Inserted: true,
+	}, false, nil
 }
 
 type askFixture struct {
@@ -178,7 +178,7 @@ func TestAQuestionNotKeptSaysWhy(t *testing.T) {
 		"too long":        {nil, `{"question":"` + strings.Repeat("a", maxQuestion+1) + `"}`, "at most"},
 		"not arguments":   {nil, `{`, "a question"},
 		"no longer runs":  {func(f *askFixture) { f.store.askErr = pgx.ErrNoRows }, `{"question":"x?"}`, "no longer running"},
-		"the store fails": {func(f *askFixture) { f.store.countErr = errors.New("boom") }, `{"question":"x?"}`, "nothing was asked"},
+		"the store fails": {func(f *askFixture) { f.store.askErr = errors.New("boom") }, `{"question":"x?"}`, "nothing was asked"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAskFixture(reachesOnChannel)
@@ -200,11 +200,20 @@ func TestAQuestionNotKeptSaysWhy(t *testing.T) {
 	}
 
 	f := newAskFixture(reachesOnChannel)
-	f.store.kept = &db.Question{ID: uuid.New(), Question: "the first", Status: "pending"}
+	f.store.kept = &db.InsertQuestionRow{ID: uuid.New(), Question: "the first", Status: "pending"}
 	_, err := f.ask(t, `{"question":"another"}`)
 	var told toModel
 	if !errors.As(err, &told) || string(told) != questionAskedAgain || len(f.notes) != 0 {
 		t.Errorf("the same call asked again = %v, notes %v; want it told it already asked", err, f.notes)
+	}
+
+	// The same call asked again as it was waits as it did, and is not
+	// noted twice.
+	f = newAskFixture(reachesOnChannel)
+	f.store.kept = &db.InsertQuestionRow{ID: uuid.New(), Question: "the first", Status: "pending"}
+	_, err = f.ask(t, `{"question":"the first"}`)
+	if !errors.As(err, &told) || string(told) != questionAskedTop || len(f.notes) != 0 {
+		t.Errorf("the same call asked again as it was = %v, notes %v; want it to wait, noted once", err, f.notes)
 	}
 }
 

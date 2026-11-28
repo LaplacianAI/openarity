@@ -62,7 +62,7 @@ INSERT INTO run_events (run_id, seq, kind, payload)
 SELECT q.run_id,
        coalesce((SELECT max(e.seq) FROM run_events e WHERE e.run_id = q.run_id), 0) + 1,
        'answered',
-       jsonb_build_object('question_id', q.id, 'call_id', q.call_id, 'status', q.status)
+       jsonb_build_object('question_id', q.id, 'tool_call_id', q.call_id, 'status', q.status)
          || CASE WHEN q.answered_by IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('by', q.answered_by) END
 FROM questions q
 WHERE q.id = $1
@@ -77,27 +77,48 @@ func (q *Queries) AppendAnsweredEvent(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const cancelTreeQuestions = `-- name: CancelTreeQuestions :execrows
+const cancelTreeQuestions = `-- name: CancelTreeQuestions :many
 UPDATE questions SET status = 'cancelled', ended_at = now()
 WHERE root_run_id = $1 AND status = 'pending'
+RETURNING id
 `
 
-// Every question a tree that ended still asks, ended with it.
-func (q *Queries) CancelTreeQuestions(ctx context.Context, rootRunID uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, cancelTreeQuestions, rootRunID)
+// Every question a tree that ended still asks, ended with it: each then
+// says so on the run that asked.
+func (q *Queries) CancelTreeQuestions(ctx context.Context, rootRunID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, cancelTreeQuestions, rootRunID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countRunQuestions = `-- name: CountRunQuestions :one
-SELECT count(*) FROM questions WHERE run_id = $1
+SELECT count(*) FROM questions WHERE run_id = $1::uuid AND call_id <> $2::text
 `
 
-// How often a run has asked, for ask's limit.
-func (q *Queries) CountRunQuestions(ctx context.Context, runID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countRunQuestions, runID)
+type CountRunQuestionsParams struct {
+	RunID  uuid.UUID
+	CallID string
+}
+
+// How often a run has asked besides this call, for ask's limit: read under
+// the run's session, so two calls at once never both pass it, and a call
+// asked again is never refused by its own question.
+func (q *Queries) CountRunQuestions(ctx context.Context, arg CountRunQuestionsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunQuestions, arg.RunID, arg.CallID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -124,7 +145,7 @@ FROM runs r
 JOIN runs root ON root.id = r.root_run_id
 WHERE r.id = $4::uuid AND r.status = 'running' AND root.session_id IS NOT NULL
 ON CONFLICT (run_id, call_id) DO UPDATE SET call_id = EXCLUDED.call_id
-RETURNING id, team_id, run_id, root_run_id, session_id, call_id, question, status, answer, answered_by, message_id, expires_at, created_at, ended_at, told_at
+RETURNING id, team_id, run_id, root_run_id, session_id, call_id, question, status, answer, answered_by, message_id, expires_at, created_at, ended_at, told_at, (xmax = 0)::bool AS inserted
 `
 
 type InsertQuestionParams struct {
@@ -134,17 +155,36 @@ type InsertQuestionParams struct {
 	RunID      uuid.UUID
 }
 
+type InsertQuestionRow struct {
+	ID         uuid.UUID
+	TeamID     uuid.UUID
+	RunID      uuid.UUID
+	RootRunID  uuid.UUID
+	SessionID  uuid.UUID
+	CallID     string
+	Question   string
+	Status     string
+	Answer     *string
+	AnsweredBy *uuid.UUID
+	MessageID  *uuid.UUID
+	ExpiresAt  time.Time
+	CreatedAt  time.Time
+	EndedAt    *time.Time
+	ToldAt     *time.Time
+	Inserted   bool
+}
+
 // A run's question to its person, asked by one of its calls: kept only while
 // the run runs, as a run cancelled or parked meanwhile asks nothing. The same
-// call asked again is the question already kept, unchanged.
-func (q *Queries) InsertQuestion(ctx context.Context, arg InsertQuestionParams) (Question, error) {
+// call asked again is the question already kept, unchanged, and not inserted.
+func (q *Queries) InsertQuestion(ctx context.Context, arg InsertQuestionParams) (InsertQuestionRow, error) {
 	row := q.db.QueryRow(ctx, insertQuestion,
 		arg.CallID,
 		arg.Question,
 		arg.TtlSeconds,
 		arg.RunID,
 	)
-	var i Question
+	var i InsertQuestionRow
 	err := row.Scan(
 		&i.ID,
 		&i.TeamID,
@@ -161,6 +201,7 @@ func (q *Queries) InsertQuestion(ctx context.Context, arg InsertQuestionParams) 
 		&i.CreatedAt,
 		&i.EndedAt,
 		&i.ToldAt,
+		&i.Inserted,
 	)
 	return i, err
 }
@@ -366,17 +407,27 @@ func (q *Queries) PendingAutomationQuestion(ctx context.Context, arg PendingAuto
 }
 
 const pendingSessionQuestion = `-- name: PendingSessionQuestion :one
-SELECT id, team_id, run_id, root_run_id, session_id, call_id, question, status, answer, answered_by, message_id, expires_at, created_at, ended_at, told_at FROM questions
-WHERE session_id = $1 AND status = 'pending' AND expires_at > now()
-ORDER BY created_at, id
+SELECT q.id, q.team_id, q.run_id, q.root_run_id, q.session_id, q.call_id, q.question, q.status, q.answer, q.answered_by, q.message_id, q.expires_at, q.created_at, q.ended_at, q.told_at FROM questions q
+JOIN runs r ON r.id = q.run_id
+WHERE q.session_id = $1::uuid AND r.user_id = $2::uuid
+  AND q.status = 'pending' AND q.expires_at > now()
+ORDER BY q.created_at, q.id
 LIMIT 1
 `
 
-// The oldest question still waiting in a conversation, which the next
-// message there answers. Read without a lock: it is answered under its
-// root's session, as the sweep expires it, so the two never deadlock.
-func (q *Queries) PendingSessionQuestion(ctx context.Context, sessionID uuid.UUID) (Question, error) {
-	row := q.db.QueryRow(ctx, pendingSessionQuestion, sessionID)
+type PendingSessionQuestionParams struct {
+	SessionID uuid.UUID
+	UserID    uuid.UUID
+}
+
+// The oldest question still waiting in a conversation for user, which their
+// next message there answers: a run asks the person it runs for, so in a
+// group nobody else's message answers it. A run whose person was deleted
+// asks nobody, and its question only expires. Read without a lock: it is
+// answered under its root's session, as the sweep expires it, so the two
+// never deadlock.
+func (q *Queries) PendingSessionQuestion(ctx context.Context, arg PendingSessionQuestionParams) (Question, error) {
+	row := q.db.QueryRow(ctx, pendingSessionQuestion, arg.SessionID, arg.UserID)
 	var i Question
 	err := row.Scan(
 		&i.ID,

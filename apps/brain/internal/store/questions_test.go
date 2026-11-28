@@ -10,11 +10,11 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-func ask(t *testing.T, s *Store, run uuid.UUID, call, question string) db.Question {
+func ask(t *testing.T, s *Store, run uuid.UUID, call, question string) db.InsertQuestionRow {
 	t.Helper()
-	q, err := s.AskQuestion(t.Context(), db.InsertQuestionParams{RunID: run, CallID: call, Question: question, TtlSeconds: 3600})
-	if err != nil {
-		t.Fatalf("AskQuestion: %v", err)
+	q, full, err := s.AskQuestion(t.Context(), db.InsertQuestionParams{RunID: run, CallID: call, Question: question, TtlSeconds: 3600}, 3)
+	if err != nil || full {
+		t.Fatalf("AskQuestion: full %v, %v", full, err)
 	}
 	return q
 }
@@ -38,19 +38,30 @@ func TestAQuestionIsKeptOnceWhileItsRunRuns(t *testing.T) {
 	child := delegateOf(t, s, root, "billing")
 
 	first := ask(t, s, child, "c1", "Refund in full?")
-	if first.RootRunID != root.ID || first.SessionID != c.session.ID || first.Status != "pending" || first.TeamID != c.team {
-		t.Errorf("question = %+v, want pending in the root's conversation", first)
+	if first.RootRunID != root.ID || first.SessionID != c.session.ID || first.Status != "pending" || first.TeamID != c.team || !first.Inserted {
+		t.Errorf("question = %+v, want pending in the root's conversation, inserted", first)
 	}
 	again := ask(t, s, child, "c1", "something else")
-	if again.ID != first.ID || again.Question != "Refund in full?" {
-		t.Errorf("the same call asked again = %+v, want the first, unchanged", again)
+	if again.ID != first.ID || again.Question != "Refund in full?" || again.Inserted {
+		t.Errorf("the same call asked again = %+v, want the first, unchanged and not inserted", again)
 	}
-	if n, err := s.CountRunQuestions(t.Context(), child); err != nil || n != 1 {
-		t.Errorf("CountRunQuestions = %d, %v", n, err)
+
+	// The most a run asks counts its other calls: past it nothing is kept,
+	// but a call already kept is asked again as itself.
+	ask(t, s, child, "c2", "Second?")
+	ask(t, s, child, "c3", "Third?")
+	if _, full, err := s.AskQuestion(t.Context(), db.InsertQuestionParams{RunID: child, CallID: "c4", Question: "Fourth?", TtlSeconds: 3600}, 3); err != nil || !full {
+		t.Errorf("a fourth question: full %v, %v; want full", full, err)
+	}
+	if n := scalar[int64](t, s, `SELECT count(*) FROM questions WHERE run_id = $1`, child); n != 3 {
+		t.Errorf("%d questions kept, want 3", n)
+	}
+	if third := ask(t, s, child, "c3", "Third?"); third.Inserted {
+		t.Error("the third call asked again was kept anew")
 	}
 
 	exec(t, s, `UPDATE runs SET status = 'cancelled', worker = NULL, finished_at = now() WHERE id = '`+root.ID.String()+`'`)
-	if _, err := s.AskQuestion(t.Context(), db.InsertQuestionParams{RunID: root.ID, CallID: "c9", Question: "late?", TtlSeconds: 3600}); !errors.Is(err, pgx.ErrNoRows) {
+	if _, _, err := s.AskQuestion(t.Context(), db.InsertQuestionParams{RunID: root.ID, CallID: "c9", Question: "late?", TtlSeconds: 3600}, 3); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("a run no longer running asked: %v", err)
 	}
 }
@@ -115,11 +126,19 @@ func TestWhichQuestionAMessageAnswers(t *testing.T) {
 	root := c.working(t, s, "m1")
 	older := ask(t, s, root.ID, "c1", "First?")
 	ask(t, s, root.ID, "c2", "Second?")
-	if got, err := s.PendingSessionQuestion(t.Context(), c.session.ID); err != nil || got.ID != older.ID {
+	pending := func(user uuid.UUID) (db.Question, error) {
+		return s.PendingSessionQuestion(t.Context(), db.PendingSessionQuestionParams{SessionID: c.session.ID, UserID: user})
+	}
+	if got, err := pending(c.user); err != nil || got.ID != older.ID {
 		t.Errorf("PendingSessionQuestion = %v, %v; want the oldest", got.ID, err)
 	}
+	// In a group, a run asks the person it runs for: another member's
+	// message in the same conversation answers nothing.
+	if _, err := pending(insertUser(t, s, testIssuer, "ask-which-member")); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("another member answers the run's question: %v", err)
+	}
 	exec(t, s, `UPDATE questions SET expires_at = now() - interval '1 second' WHERE id = '`+older.ID.String()+`'`)
-	if got, _ := s.PendingSessionQuestion(t.Context(), c.session.ID); got.ID == older.ID {
+	if got, _ := pending(c.user); got.ID == older.ID {
 		t.Error("a question past its time is still answered")
 	}
 	if _, err := s.AnswerQuestion(t.Context(), db.AnswerQuestionParams{ID: older.ID, Answer: "late"}); !errors.Is(err, pgx.ErrNoRows) {
@@ -200,6 +219,10 @@ func TestAQuestionExpiresAndATreeEndingCancelsIt(t *testing.T) {
 	}
 	if st := scalar[string](t, s, `SELECT status FROM questions WHERE id = $1`, pending.ID); st != "cancelled" {
 		t.Errorf("a question of a tree that ended is %s", st)
+	}
+	if n := scalar[int64](t, s, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'answered'
+		AND payload->>'status' = 'cancelled' AND payload->>'tool_call_id' = 'c1'`, ended); n != 1 {
+		t.Errorf("%d cancelled events, want 1", n)
 	}
 }
 

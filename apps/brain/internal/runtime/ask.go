@@ -39,12 +39,11 @@ const (
 	questionExpired  = "You asked: %s\nNobody answered in time. Decide for yourself, or say in your answer what you need from them."
 )
 
-// QuestionStore is what asking a person takes: the question kept, and how
-// often the run has asked.
+// QuestionStore is what asking a person takes: the question kept, unless
+// the run has asked most already (full).
 type QuestionStore interface {
 	PersonReach
-	AskQuestion(ctx context.Context, arg db.InsertQuestionParams) (db.Question, error)
-	CountRunQuestions(ctx context.Context, runID uuid.UUID) (int64, error)
+	AskQuestion(ctx context.Context, arg db.InsertQuestionParams, most int64) (q db.InsertQuestionRow, full bool, err error)
 }
 
 // askTool is the tool. With no store, as in a replay, it is a stand-in that
@@ -89,19 +88,13 @@ func (a *askTool) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("nothing was asked: %w", err)
 	}
-	asked, err := a.store.CountRunQuestions(ctx, a.run.ID)
-	if err != nil {
-		return "", fmt.Errorf("nothing was asked: %w", err)
-	}
-	if asked >= questionsPerRun {
+	q, full, err := a.store.AskQuestion(context.WithoutCancel(ctx), db.InsertQuestionParams{
+		RunID: a.run.ID, CallID: call, Question: question, TtlSeconds: a.ttl.Seconds(),
+	}, questionsPerRun)
+	switch {
+	case err == nil && full:
 		return "", fmt.Errorf("you have asked %d questions in this task, the most it asks; decide for yourself, "+
 			"or say in your answer what you need from them", questionsPerRun)
-	}
-
-	q, err := a.store.AskQuestion(context.WithoutCancel(ctx), db.InsertQuestionParams{
-		RunID: a.run.ID, CallID: call, Question: question, TtlSeconds: a.ttl.Seconds(),
-	})
-	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return "", errors.New("nothing was asked: this run is no longer running")
 	case err != nil:
@@ -111,10 +104,13 @@ func (a *askTool) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	}
 	// The question is kept, so the run waits whether or not its event is
 	// written: the event is how the dashboard shows it at once, and the
-	// waiting message carries it all the same.
-	_, _ = a.note(ctx, "asked", stream.Asked{
-		ToolCallID: call, QuestionID: q.ID.String(), Agent: a.run.AgentName, Question: question,
-	})
+	// waiting message carries it all the same. A call asked again was noted
+	// the first time.
+	if q.Inserted {
+		_, _ = a.note(ctx, "asked", stream.Asked{
+			ToolCallID: call, QuestionID: q.ID.String(), Agent: a.run.AgentName, Question: question,
+		})
+	}
 	if a.run.ParentRunID != nil {
 		return "", toModel(questionAskedDeep)
 	}

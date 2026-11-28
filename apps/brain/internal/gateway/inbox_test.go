@@ -38,6 +38,7 @@ type inboxStore struct {
 	// answer written, and answeredEvents each event; questionGone answers
 	// none, as a question ended since it was read.
 	sessionQuestion    *db.Question
+	sessionAsked       []db.PendingSessionQuestionParams
 	automationQuestion *db.Question
 	automationAsked    []db.PendingAutomationQuestionParams
 	answered           []db.AnswerQuestionParams
@@ -163,7 +164,8 @@ func (f *inboxStore) AppendDecidedEvents(_ context.Context, ids []uuid.UUID) err
 	return nil
 }
 
-func (f *inboxStore) PendingSessionQuestion(context.Context, uuid.UUID) (db.Question, error) {
+func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSessionQuestionParams) (db.Question, error) {
+	f.sessionAsked = append(f.sessionAsked, arg)
 	if f.sessionQuestion == nil {
 		return db.Question{}, pgx.ErrNoRows
 	}

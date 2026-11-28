@@ -13,7 +13,7 @@ import (
 
 // Questions is what answering a run's question takes.
 type Questions interface {
-	PendingSessionQuestion(ctx context.Context, sessionID uuid.UUID) (db.Question, error)
+	PendingSessionQuestion(ctx context.Context, arg db.PendingSessionQuestionParams) (db.Question, error)
 	PendingAutomationQuestion(ctx context.Context, arg db.PendingAutomationQuestionParams) (db.Question, error)
 	AnswerQuestion(ctx context.Context, arg db.AnswerQuestionParams) (db.Question, error)
 	AppendAnsweredEvent(ctx context.Context, id uuid.UUID) error
@@ -22,7 +22,8 @@ type Questions interface {
 }
 
 // answerQuestion is a message that answers what a run asked its person: the
-// oldest question still waiting in this conversation, or, in a person's own
+// oldest question still waiting in this conversation for its sender, as a
+// run asks the person it runs for and nobody else in a group answers it, or, in a person's own
 // chat with none, the oldest their schedules or watchers ask there, whose
 // runs are in conversations of their own. The message is the answer, not a
 // steer and not a run's input, and gives up nothing else the tree waits for.
@@ -30,7 +31,7 @@ type Questions interface {
 // conversation as what they wrote, and no run takes it. false is no question
 // it answers.
 func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID) (outcome, bool, error) {
-	asked, err := q.PendingSessionQuestion(ctx, s.ID)
+	asked, err := q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{SessionID: s.ID, UserID: m.UserID})
 	if errors.Is(err, pgx.ErrNoRows) && s.ScheduleID == nil && s.WatcherID == nil && s.ProviderRef != nil {
 		asked, err = q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
 			ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,

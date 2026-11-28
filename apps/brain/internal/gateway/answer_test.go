@@ -397,12 +397,18 @@ func TestAMessageAnswersTheQuestionARunAsked(t *testing.T) {
 	a.store.asking = []db.Approval{{ID: uuid.New(), RootRunID: waiting, RequestedFor: &other}}
 	a.store.roomWaits = 1
 
-	if err := a.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
+	answering := delivery("m-2", "v1.0.0")
+	if err := a.deliver(t, answering); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if got := a.store.answered; len(got) != 1 || got[0].ID != asked.ID || got[0].Answer != "v1.0.0" ||
 		got[0].AnsweredBy == nil || got[0].MessageID == nil {
 		t.Fatalf("answered %+v, want the question answered with the message", got)
+	}
+	// Asked for its sender's question only: in a group, nobody else's.
+	if got := a.store.sessionAsked; len(got) == 0 || got[len(got)-1].UserID != answering.UserID ||
+		*a.store.answered[0].AnsweredBy != answering.UserID {
+		t.Errorf("looked up %+v, want the sender's question", got)
 	}
 	if !slices.Equal(a.store.answeredEvents, []uuid.UUID{asked.ID}) || !slices.Equal(a.store.lockedRuns, []uuid.UUID{waiting}) {
 		t.Errorf("events %v, locked %v; want the answer recorded under the root's session", a.store.answeredEvents, a.store.lockedRuns)

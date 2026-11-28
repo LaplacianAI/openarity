@@ -14,18 +14,33 @@ import (
 // AskQuestion keeps a run's question for its person, its session held first
 // as every writer of a run takes it, so a cancel or an answer, which take the
 // same lock, either comes before (and nothing is asked, the run no longer
-// running) or after (and finds the question). pgx.ErrNoRows is nothing asked.
-func (s *Store) AskQuestion(ctx context.Context, arg db.InsertQuestionParams) (db.Question, error) {
-	var asked db.Question
-	err := s.InTx(ctx, func(q *db.Queries) error {
+// running) or after (and finds the question). Under the same lock its other
+// questions are counted, so two calls at once never both pass most: full is
+// a run that has asked most already, and nothing kept. The same call asked
+// again is its own question, never refused. pgx.ErrNoRows is nothing asked.
+func (s *Store) AskQuestion(ctx context.Context, arg db.InsertQuestionParams, most int64) (asked db.InsertQuestionRow, full bool, err error) {
+	err = s.InTx(ctx, func(q *db.Queries) error {
 		if _, err := q.LockRunSession(ctx, arg.RunID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", arg.RunID, err)
 		}
-		var err error
+		n, err := q.CountRunQuestions(ctx, db.CountRunQuestionsParams{RunID: arg.RunID, CallID: arg.CallID})
+		if err != nil {
+			return fmt.Errorf("count what run %s asked: %w", arg.RunID, err)
+		}
+		if n >= most {
+			full = true
+			return nil
+		}
 		asked, err = q.InsertQuestion(ctx, arg)
-		return err
+		if errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("keep the question of run %s: %w", arg.RunID, err)
+		}
+		return nil
 	})
-	return asked, err
+	return asked, full, err
 }
 
 // ExpireQuestionOf ends a question nobody answered in time, under its root's

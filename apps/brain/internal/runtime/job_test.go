@@ -450,7 +450,19 @@ func (f *execFixture) anotherRun(t *testing.T) uuid.UUID {
 	return r.ID
 }
 
-type sweepRows struct{ unstarted []db.ListUnstartedRunsRow }
+type sweepRows struct {
+	unstarted []db.ListUnstartedRunsRow
+	// dueQuestions, and what expiring each does, by its id.
+	dueQuestions []db.ListDueQuestionsRow
+	dueErr       error
+	expired      map[uuid.UUID]expiredQuestion
+}
+
+type expiredQuestion struct {
+	ok    bool
+	again *db.RequeueAnsweredRow
+	err   error
+}
 
 func (*sweepRows) ListDueApprovals(context.Context, int32) ([]db.ListDueApprovalsRow, error) {
 	return nil, nil
@@ -462,12 +474,13 @@ func (*sweepRows) ListDueRoomWaits(context.Context, db.ListDueRoomWaitsParams) (
 
 func (*sweepRows) PushRoomWait(context.Context, db.PushRoomWaitParams) (int64, error) { return 0, nil }
 
-func (*sweepRows) ListDueQuestions(context.Context, int32) ([]db.ListDueQuestionsRow, error) {
-	return nil, nil
+func (s *sweepRows) ListDueQuestions(context.Context, int32) ([]db.ListDueQuestionsRow, error) {
+	return s.dueQuestions, s.dueErr
 }
 
-func (*sweepRows) ExpireQuestionOf(context.Context, uuid.UUID, uuid.UUID) (bool, *db.RequeueAnsweredRow, error) {
-	return false, nil, nil
+func (s *sweepRows) ExpireQuestionOf(_ context.Context, id, _ uuid.UUID) (bool, *db.RequeueAnsweredRow, error) {
+	e := s.expired[id]
+	return e.ok, e.again, e.err
 }
 
 func (*sweepRows) InTx(context.Context, func(*db.Queries) error) error {
@@ -512,5 +525,42 @@ func TestTheSweepRestartsRunsThroughDBOS(t *testing.T) {
 	j := RunJob(nil, &sweepRows{}, quietLogger())
 	if j.restart == nil {
 		t.Fatal("RunJob left the sweep with nothing to restart runs with")
+	}
+}
+
+// The sweep expires each question past its time and resumes the root only
+// when nothing else of its tree waits; one that fails, or was answered
+// meanwhile, holds up none of the others.
+func TestTheSweepExpiresQuestionsAndResumesTheirRoots(t *testing.T) {
+	t.Parallel()
+
+	failing, answered, alone, beside := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	root := uuid.New()
+	rows := &sweepRows{
+		dueQuestions: []db.ListDueQuestionsRow{{ID: failing}, {ID: answered}, {ID: alone}, {ID: beside}},
+		expired: map[uuid.UUID]expiredQuestion{
+			failing: {err: errors.New("boom")},
+			alone:   {ok: true, again: &db.RequeueAnsweredRow{ID: root, Attempt: 2}},
+			beside:  {ok: true},
+		},
+	}
+	j := RunJob(nil, rows, quietLogger())
+	var resumed []db.RequeueAnsweredRow
+	j.resume = func(id uuid.UUID, attempt int32) error {
+		resumed = append(resumed, db.RequeueAnsweredRow{ID: id, Attempt: attempt})
+		return nil
+	}
+
+	failed := j.expireQuestions(t.Context())
+	if len(failed) != 1 || !strings.Contains(failed[0].Error(), failing.String()) {
+		t.Errorf("failed = %v, want the one question that failed", failed)
+	}
+	if len(resumed) != 1 || resumed[0].ID != root || resumed[0].Attempt != 2 {
+		t.Errorf("resumed %+v, want only the root nothing else holds", resumed)
+	}
+
+	rows.dueErr = errors.New("down")
+	if failed := j.expireQuestions(t.Context()); len(failed) != 1 {
+		t.Errorf("a list that fails = %v, want its one error", failed)
 	}
 }

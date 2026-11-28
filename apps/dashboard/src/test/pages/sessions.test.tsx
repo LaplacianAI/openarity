@@ -3377,6 +3377,35 @@ describe("writing in a conversation", () => {
     );
   });
 
+  it("says a question is no longer asked once its run ended", async () => {
+    writer({
+      [SESSION]: { body: MINE },
+      [CONVO]: () =>
+        conversation(
+          sf("run_started", { run_id: "r1", agent: "hub" }),
+          sf("asked", {
+            run_id: "r1",
+            tool_call_id: "c1",
+            question_id: "q1",
+            agent: "hub",
+            question: "Which tag?",
+          }),
+          sf("answered", {
+            run_id: "r1",
+            question_id: "q1",
+            tool_call_id: "c1",
+            status: "cancelled",
+          }),
+        ),
+    });
+    await open("?tab=messages");
+
+    const asked = await screen.findByRole("list", { name: "What hub asked" });
+    const item = within(asked).getByRole("listitem");
+    expect(item).toHaveTextContent("Which tag?No longer asked: the run ended.");
+    expect(item).toHaveAttribute("data-question", "cancelled");
+  });
+
   it("shows what a run and its delegate said while they worked, above the answer", async () => {
     writer({
       [SESSION]: { body: MINE },

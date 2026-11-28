@@ -6585,7 +6585,7 @@ components:
           format: uuid
         reason:
           type: string
-          description: "`approval` or `sandbox`"
+          description: "`approval`, `question` or `sandbox`"
         said:
           type: string
     SessionEventFileSent:

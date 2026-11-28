@@ -30,6 +30,10 @@ CREATE TABLE questions (
         FOREIGN KEY (run_id, team_id) REFERENCES runs (id, team_id) ON DELETE CASCADE,
     CONSTRAINT questions_root_in_team
         FOREIGN KEY (root_run_id, team_id) REFERENCES runs (id, team_id) ON DELETE CASCADE,
+    CONSTRAINT questions_session_in_team
+        FOREIGN KEY (session_id, team_id) REFERENCES sessions (id, team_id) ON DELETE CASCADE,
+    CONSTRAINT questions_message_fk
+        FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE SET NULL,
     CONSTRAINT questions_status_known CHECK (status IN ('pending', 'answered', 'expired', 'cancelled')),
     CONSTRAINT questions_answered_has_answer CHECK ((status = 'answered') = (answer IS NOT NULL)),
     CONSTRAINT questions_ended_when_ended CHECK ((status = 'pending') = (ended_at IS NULL)),
@@ -43,11 +47,15 @@ CREATE INDEX questions_due_idx ON questions (expires_at) WHERE status = 'pending
 -- Whole, not partial: a run or team deleted cascades here, ended ones too.
 CREATE INDEX questions_root_idx ON questions (root_run_id);
 CREATE INDEX questions_team_idx ON questions (team_id);
+-- Every message in a conversation asks what it answers, and a session
+-- deleted cascades here: whole, by when each was asked.
+CREATE INDEX questions_session_idx ON questions (session_id, created_at);
+CREATE INDEX questions_message_idx ON questions (message_id) WHERE message_id IS NOT NULL;
 CREATE INDEX questions_answered_by_idx ON questions (answered_by) WHERE answered_by IS NOT NULL;
 
 -- A run that waits only on questions waits for 'question', so its parent and
--- the stream say it waits for an answer, not an approval. NOT VALID, proven
--- in the next migration.
+-- the stream say it waits for an answer, not an approval. NOT VALID, both
+-- checks proven in the next migration.
 ALTER TABLE runs DROP CONSTRAINT runs_waiting_for_known;
 ALTER TABLE runs ADD CONSTRAINT runs_waiting_for_known CHECK (
     waiting_for IS NULL OR waiting_for IN ('approval', 'sandbox', 'question')) NOT VALID;

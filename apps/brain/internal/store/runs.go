@@ -167,8 +167,14 @@ func endApprovals(ctx context.Context, q *db.Queries, root uuid.UUID) error {
 	if _, err := q.EndTreeRoomWaits(ctx, db.EndTreeRoomWaitsParams{RootRunID: root, Ended: db.RoomWaitCancelled}); err != nil {
 		return fmt.Errorf("end what run %s waits for in the sandbox: %w", root, err)
 	}
-	if _, err := q.CancelTreeQuestions(ctx, root); err != nil {
+	cancelled, err := q.CancelTreeQuestions(ctx, root)
+	if err != nil {
 		return fmt.Errorf("end what run %s still asks its person: %w", root, err)
+	}
+	for _, id := range cancelled {
+		if err := q.AppendAnsweredEvent(ctx, id); err != nil {
+			return fmt.Errorf("record that question %s was cancelled: %w", id, err)
+		}
 	}
 	ended, err := q.CancelRunApprovals(ctx, root)
 	if err != nil {
