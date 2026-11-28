@@ -7,6 +7,9 @@ import { setToken } from "@/api/token";
 import type { Watcher } from "@/api/types";
 import { brain, ME, pageOf, type Seen, STAMP, showAt, signedIn, TEAM } from "@/test/brain";
 
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts, Toaster: () => null }));
+
 const { Route: ListRoute } = await import("@/routes/ui.schedules.index");
 const { Route: NewRoute } = await import("@/routes/ui.schedules.watchers.new");
 const { Route: DetailRoute } = await import("@/routes/ui.schedules.watchers.$watcherId");
@@ -247,6 +250,7 @@ describe("a watcher's page", () => {
     at("/ui/schedules/watchers/w1");
     expect(await screen.findByText(/Made by someone else/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New secret" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
 
@@ -312,6 +316,63 @@ describe("a watcher's page", () => {
     await userEvent.click(within(reveal).getByRole("button", { name: "Copy the secret" }));
     expect(await within(reveal).findByRole("alert")).toHaveTextContent(/copy it by hand/);
     expect(window.getSelection()?.toString()).toBe(SECRET);
+  });
+
+  it("lets a manager without schedule:write take over a webhook, shows its secret once, and lets it go", async () => {
+    toasts.success.mockClear();
+    const gone = watcher({
+      source: "webhook",
+      url: undefined,
+      hook_url: HOOK,
+      status: "paused",
+      paused_reason: "maker_gone",
+      created_by: "someone-else",
+    });
+    brain({
+      ...signedIn(["schedule:read", "schedule:manage"]),
+      "GET /teams/{id}/watchers/{wid}": { body: gone },
+      "POST /teams/{id}/watchers/{wid}/take-over": {
+        body: { ...gone, created_by: ME, secret: SECRET },
+      },
+      ...DETAIL,
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    at("/ui/schedules/watchers/w1", client);
+    expect(await screen.findByText(/You may take it over/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Take over" }));
+
+    const reveal = await screen.findByRole("region", { name: "The watcher's secret" });
+    expect(within(reveal).getByText(SECRET)).toBeInTheDocument();
+    // It does not promise a resume this reader cannot make.
+    expect(toasts.success).toHaveBeenCalledWith(
+      expect.stringMatching(/resuming it needs schedule:write/),
+    );
+    expect(
+      JSON.stringify(
+        client
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain(SECRET);
+    await userEvent.click(within(reveal).getByRole("button", { name: "I have copied it" }));
+    expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
+    await waitFor(() => expect(held(client)).not.toContain(SECRET));
+  });
+
+  it("says why its maker's actions are missing when who the reader is cannot be read", async () => {
+    brain({
+      ...signedIn(ALL),
+      "GET /whoami": { status: 500, body: { error: "down" } },
+      "GET /teams/{id}/watchers/{wid}": { body: watcher({ status: "proposed" }) },
+      ...DETAIL,
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(await screen.findByText(/Who you are could not be read/)).toBeInTheDocument();
+    expect(screen.getByText("Waiting for a yes: an agent proposed it.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
   });
 
   it("keeps no answer of a pause in the mutation cache once the page goes", async () => {

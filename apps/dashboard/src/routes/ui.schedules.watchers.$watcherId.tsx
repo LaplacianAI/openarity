@@ -20,7 +20,7 @@ import { useCurrentTeam } from "@/api/session";
 import type { Watcher } from "@/api/types";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { WatcherForm } from "@/components/schedule-form";
-import { AskStrip, DeleteTrigger, RightsNote, TriggerHeader } from "@/components/schedule-page";
+import { AskStrip, RightsNote, TriggerActions, TriggerHeader } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
@@ -90,10 +90,12 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
       takeOver: takeOverWatcher,
       remove: deleteWatcher,
     },
+    canWrite: may.write,
     onEdited: () => setEditing(null),
   });
   const look = useMutation({
     mutationFn: () => checkWatcherNow(teamId, w.id),
+    gcTime: 0,
     onSuccess: (next) => {
       saved(next, "Looking now: a change runs it");
       void qc.invalidateQueries({ queryKey: triggerKeys.history("watcher", teamId, w.id) });
@@ -112,79 +114,56 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
   });
 
   const hook = w.source === "webhook";
-  const paused = w.status === "paused";
   const shown =
     secret.data ??
     (takeOver.data?.secret ? { secret: takeOver.data.secret, url: takeOver.data.hook_url } : null);
 
   // An agent's webhook watcher waits for its secret rather than for a yes:
   // making the secret is what starts it.
-  // Take over is schedule:manage alone; everything else needs schedule:write.
-  const actions =
-    may.write || may.takeOver ? (
-      <>
-        {w.status === "proposed" && may.drive ? (
-          <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
-            Confirm
-          </Button>
-        ) : null}
-        {w.status === "waiting_secret" && may.drive ? (
-          <Button size="sm" loading={secret.isPending} onClick={() => secret.mutate()}>
-            Generate secret
-          </Button>
-        ) : null}
-        {paused && may.write ? (
-          <Button
-            size="sm"
-            loading={patch.isPending}
-            onClick={() => patch.mutate({ status: "active" })}
-          >
-            Resume
-          </Button>
-        ) : null}
-        {w.status === "active" && may.write ? (
-          <>
-            {hook || !may.drive ? null : (
-              <Button
-                size="sm"
-                variant="outline"
-                loading={look.isPending}
-                onClick={() => look.mutate()}
-              >
-                Look now
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              loading={patch.isPending}
-              onClick={() => patch.mutate({ status: "paused" })}
-            >
-              Pause
+  const actions = (
+    <TriggerActions
+      rights={may}
+      status={w.status}
+      first={
+        <>
+          {w.status === "proposed" && may.drive ? (
+            <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
+              Confirm
             </Button>
-            {hook && may.drive ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                loading={secret.isPending}
-                onClick={() => secret.mutate()}
-              >
-                New secret
-              </Button>
-            ) : null}
-          </>
-        ) : null}
-        {may.takeOver ? (
+          ) : null}
+          {w.status === "waiting_secret" && may.drive ? (
+            <Button size="sm" loading={secret.isPending} onClick={() => secret.mutate()}>
+              Generate secret
+            </Button>
+          ) : null}
+        </>
+      }
+      whileActive={
+        may.drive && !hook ? (
           <Button
             size="sm"
             variant="outline"
-            loading={takeOver.isPending}
-            onClick={() => takeOver.mutate()}
+            loading={look.isPending}
+            onClick={() => look.mutate()}
           >
-            Take over
+            Look now
           </Button>
-        ) : null}
-        {may.drive && !editing ? (
+        ) : null
+      }
+      afterPause={
+        may.drive && hook ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={secret.isPending}
+            onClick={() => secret.mutate()}
+          >
+            New secret
+          </Button>
+        ) : null
+      }
+      edit={
+        may.drive && !editing ? (
           <Button
             size="sm"
             variant="ghost"
@@ -192,24 +171,24 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
           >
             Edit
           </Button>
-        ) : null}
-        {may.write ? (
-          <DeleteTrigger
-            name={w.name}
-            kept={
-              hook
-                ? "Its address stops answering at once. Its conversation and runs are kept."
-                : "It stops looking. Its conversation and runs are kept."
-            }
-            pending={remove.isPending}
-            problem={remove.error?.message ?? null}
-            onDelete={() => remove.mutate()}
-          />
-        ) : null}
-      </>
-    ) : null;
+        ) : null
+      }
+      resume={{ pending: patch.isPending, run: () => patch.mutate({ status: "active" }) }}
+      pause={{ pending: patch.isPending, run: () => patch.mutate({ status: "paused" }) }}
+      takeOver={{ pending: takeOver.isPending, run: () => takeOver.mutate() }}
+      remove={{
+        name: w.name,
+        kept: hook
+          ? "Its address stops answering at once. Its conversation and runs are kept."
+          : "It stops looking. Its conversation and runs are kept.",
+        pending: remove.isPending,
+        problem: remove.error?.message ?? null,
+        run: () => remove.mutate(),
+      }}
+    />
+  );
 
-  const finding = watcherFinding(w, may.mine ?? true);
+  const finding = watcherFinding(w, may.mine);
   return (
     <div className="space-y-6">
       <TriggerHeader

@@ -20,7 +20,7 @@ import { useCurrentTeam } from "@/api/session";
 import type { Schedule } from "@/api/types";
 import { KeyValue, KeyValues, Time } from "@/components/facts";
 import { ScheduleForm } from "@/components/schedule-form";
-import { AskStrip, DeleteTrigger, RightsNote, TriggerHeader } from "@/components/schedule-page";
+import { AskStrip, RightsNote, TriggerActions, TriggerHeader } from "@/components/schedule-page";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -91,6 +91,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
       takeOver: takeOverSchedule,
       remove: deleteSchedule,
     },
+    canWrite: may.write,
     onEdited: () => setEditing(null),
   });
   const run = useMutation({
@@ -108,60 +109,26 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     onError: fail,
   });
 
-  const proposed = s.status === "proposed";
-  const paused = s.status === "paused";
-
-  // Take over is schedule:manage alone; everything else needs schedule:write.
-  const actions =
-    may.write || may.takeOver ? (
-      <>
-        {proposed && may.drive ? (
+  const actions = (
+    <TriggerActions
+      rights={may}
+      status={s.status}
+      first={
+        s.status === "proposed" && may.drive ? (
           <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
             Confirm
           </Button>
-        ) : null}
-        {paused && may.write ? (
-          <Button
-            size="sm"
-            loading={patch.isPending}
-            onClick={() => patch.mutate({ status: "active" })}
-          >
-            Resume
+        ) : null
+      }
+      whileActive={
+        may.drive ? (
+          <Button size="sm" variant="outline" loading={run.isPending} onClick={() => run.mutate()}>
+            Run now
           </Button>
-        ) : null}
-        {s.status === "active" && may.write ? (
-          <>
-            {may.drive ? (
-              <Button
-                size="sm"
-                variant="outline"
-                loading={run.isPending}
-                onClick={() => run.mutate()}
-              >
-                Run now
-              </Button>
-            ) : null}
-            <Button
-              size="sm"
-              variant="outline"
-              loading={patch.isPending}
-              onClick={() => patch.mutate({ status: "paused" })}
-            >
-              Pause
-            </Button>
-          </>
-        ) : null}
-        {may.takeOver ? (
-          <Button
-            size="sm"
-            variant="outline"
-            loading={takeOver.isPending}
-            onClick={() => takeOver.mutate()}
-          >
-            Take over
-          </Button>
-        ) : null}
-        {may.drive && !editing && s.status !== "done" ? (
+        ) : null
+      }
+      edit={
+        may.drive && !editing && s.status !== "done" ? (
           <Button
             size="sm"
             variant="ghost"
@@ -169,20 +136,22 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
           >
             Edit
           </Button>
-        ) : null}
-        {may.write ? (
-          <DeleteTrigger
-            name={s.name}
-            kept="It stops firing. Its conversation and its runs are kept."
-            pending={remove.isPending}
-            problem={remove.error?.message ?? null}
-            onDelete={() => remove.mutate()}
-          />
-        ) : null}
-      </>
-    ) : null;
+        ) : null
+      }
+      resume={{ pending: patch.isPending, run: () => patch.mutate({ status: "active" }) }}
+      pause={{ pending: patch.isPending, run: () => patch.mutate({ status: "paused" }) }}
+      takeOver={{ pending: takeOver.isPending, run: () => takeOver.mutate() }}
+      remove={{
+        name: s.name,
+        kept: "It stops firing. Its conversation and its runs are kept.",
+        pending: remove.isPending,
+        problem: remove.error?.message ?? null,
+        run: () => remove.mutate(),
+      }}
+    />
+  );
 
-  const finding = scheduleFinding(s, may.mine ?? true);
+  const finding = scheduleFinding(s, may.mine);
   return (
     <div className="space-y-6">
       <TriggerHeader

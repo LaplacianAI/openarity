@@ -118,8 +118,12 @@ export function isOrphaned(x: Pick<Schedule | Watcher, "status" | "paused_reason
   );
 }
 
-/** Whose yes an agent's proposal or ask waits for: the reader's, or its maker's. */
-function yes(mine: boolean): { whose: string; until: string } {
+/**
+ * Whose yes an agent's proposal or ask waits for: the reader's, its maker's,
+ * or, while who the reader is is not known, a yes.
+ */
+function yes(mine: boolean | null): { whose: string; until: string } {
+  if (mine === null) return { whose: "a yes", until: "it is confirmed" };
   return mine
     ? { whose: "your yes", until: "you confirm" }
     : { whose: "its maker's yes", until: "its maker confirms" };
@@ -129,7 +133,11 @@ function yes(mine: boolean): { whose: string; until: string } {
  * The one line a schedule's page opens with: what is next, or what needs the
  * reader. `mine` is whether the reader made it; only its maker can confirm.
  */
-export function scheduleFinding(s: Schedule, mine = true, reader?: string): string | null {
+export function scheduleFinding(
+  s: Schedule,
+  mine: boolean | null = true,
+  reader?: string,
+): string | null {
   const y = yes(mine);
   if (s.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (s.waiting_change)
@@ -145,11 +153,11 @@ export function scheduleFinding(s: Schedule, mine = true, reader?: string): stri
 }
 
 /** The same for a watcher. */
-export function watcherFinding(w: Watcher, mine = true): string | null {
+export function watcherFinding(w: Watcher, mine: boolean | null = true): string | null {
   const y = yes(mine);
   if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (w.status === "waiting_secret")
-    return mine
+    return mine !== false
       ? "It starts once it has a secret: generate one, and give it to the sender."
       : "It starts once its maker generates its secret.";
   if (w.waiting_change)

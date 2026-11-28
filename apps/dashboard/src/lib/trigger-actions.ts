@@ -57,6 +57,7 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
   teamId,
   item,
   api,
+  canWrite,
   onEdited,
 }: {
   kind: TriggerKind;
@@ -68,6 +69,8 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     takeOver: (teamId: string, id: string) => Promise<T>;
     remove: (teamId: string, id: string) => Promise<unknown>;
   };
+  /** Whether the reader may resume it, which Take over's toast must not promise otherwise. */
+  canWrite: boolean;
   /** An edit was saved: the page leaves its form. */
   onEdited: () => void;
 }) {
@@ -116,7 +119,13 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
   const takeOver = useMutation({
     mutationFn: () => api.takeOver(teamId, item.id),
     gcTime: 0,
-    onSuccess: (next) => saved(next, `${next.name} is yours; it stays paused until you resume it`),
+    onSuccess: (next) =>
+      saved(
+        next,
+        canWrite
+          ? `${next.name} is yours; it stays paused until you resume it`
+          : `${next.name} is yours; it stays paused, and resuming it needs ${WRITE_SCHEDULES}`,
+      ),
     onError: fail,
   });
   const remove = useMutation({

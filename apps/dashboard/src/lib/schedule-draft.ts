@@ -14,7 +14,7 @@ import type {
   Watcher,
   WatcherSource,
 } from "@/api/types";
-import { instantToWall, wallToInstant } from "@/lib/when";
+import { instantToWall, knownZone, wallToInstant } from "@/lib/when";
 
 /** The brain's own caps. */
 export const MAX_NAME = 80;
@@ -69,8 +69,8 @@ export function emptyScheduleDraft(zone: string): ScheduleDraft {
 /** A length a person typed: its seconds, or the sentence that says why it is not one. */
 export type Length = { seconds: number } | { error: string };
 
-/** The range a length must fall in, with each end as a person reads it. */
-type Range = { min: number; least?: string; max: number; most: string };
+/** The range a length must fall in, with each end as a person reads it; a floor above 0 says its own. */
+type Range = { max: number; most: string } & ({ min: 0 } | { min: number; least: string });
 
 const EVERY: Range = { min: MIN_EVERY, least: "a minute", max: MAX_EVERY, most: "31 days" };
 const COOLDOWN: Range = { min: 0, max: MAX_COOLDOWN, most: "7 days" };
@@ -80,7 +80,8 @@ export function lengthOf(n: string, unit: Unit, what: string, range: Range): Len
   const t = n.trim();
   if (!/^\d+$/.test(t)) return { error: `Say ${what} as a whole number.` };
   const seconds = Number(t) * UNIT_SECONDS[unit];
-  if (seconds < range.min) return { error: `${cap(what)} is at least ${range.least}.` };
+  if (seconds < range.min && "least" in range)
+    return { error: `${cap(what)} is at least ${range.least}.` };
   if (seconds > range.max) return { error: `${cap(what)} is at most ${range.most}.` };
   return { seconds };
 }
@@ -103,6 +104,7 @@ export function whenOf(d: ScheduleDraft): ScheduleWhen | string {
     }
     case "once": {
       if (!d.date || !d.time) return "Say the day and the time it runs.";
+      if (!knownZone(d.zone)) return "Pick a time zone from the list, such as Europe/London.";
       const at = wallToInstant(d.date, d.time, d.zone);
       if (!at) return `${d.date} ${d.time} does not happen in ${d.zone}: the clocks skip it.`;
       return { kind: "at", at };

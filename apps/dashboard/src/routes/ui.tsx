@@ -30,10 +30,10 @@ import {
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useCallback, useState } from "react";
-import { fetchWhoami, listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
+import { listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
 import { usePermissions } from "@/api/permissions";
 import { newsBadge, useScheduledNews } from "@/api/scheduled";
-import { useCurrentTeam, useMe, useToken } from "@/api/session";
+import { useCurrentTeam, useMe, useToken, useWhoami } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import { setToken } from "@/api/token";
 import {
@@ -590,9 +590,7 @@ function TeamSwitcher() {
 }
 
 function usePrincipal(): string {
-  const whoami = useQuery({ queryKey: ["whoami"], queryFn: ({ signal }) => fetchWhoami(signal) });
-  const p = whoami.data as { subject?: string; email?: string } | undefined;
-  return p?.email ?? p?.subject ?? "…";
+  return useWhoami().label ?? "…";
 }
 
 /** The title's count: senders and requests together, "+" when the requests ran past a page. */

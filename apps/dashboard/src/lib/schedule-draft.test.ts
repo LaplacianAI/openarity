@@ -140,6 +140,14 @@ describe("a schedule's edit", () => {
     expect(scheduleUpdate(once, d)).toEqual({});
   });
 
+  it("asks for a known zone before reading a once in it", () => {
+    expect(
+      scheduleRequest(
+        draft({ mode: "once", date: "2026-12-01", time: "09:00", zone: "Mars/Olympus" }),
+      ),
+    ).toBe("Pick a time zone from the list, such as Europe/London.");
+  });
+
   it("asks for a day when a repeat is made a once", () => {
     const d = scheduleDraftOf(schedule);
     expect(scheduleUpdate(schedule, { ...d, mode: "once", date: "" })).toBe(

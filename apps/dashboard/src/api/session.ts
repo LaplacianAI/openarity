@@ -142,19 +142,21 @@ export function useCurrentTeam() {
   return { teamId: known, teams: items, isPending: teams.isPending, choose: chooseTeam };
 }
 
-/** A user's id in /whoami's answer, if it carries one. */
-function idOf(whoami: unknown): string | null {
-  if (typeof whoami !== "object" || whoami === null || !("id" in whoami)) return null;
-  return typeof whoami.id === "string" ? whoami.id : null;
+/** One string field of /whoami's answer, if it carries it. */
+function fieldOf(whoami: unknown, name: "id" | "email" | "subject"): string | null {
+  if (typeof whoami !== "object" || whoami === null || !(name in whoami)) return null;
+  const v = (whoami as Record<string, unknown>)[name];
+  return typeof v === "string" ? v : null;
 }
 
 /**
  * The signed-in user's id, from /whoami, which the shell reads already, and
  * whether reading it failed, so a page can say why it offers less.
  */
-export function useWhoami(): { id: string | null; failed: boolean } {
+export function useWhoami(): { id: string | null; label: string | null; failed: boolean } {
   const whoami = useQuery({ queryKey: ["whoami"], queryFn: ({ signal }) => fetchWhoami(signal) });
-  return { id: idOf(whoami.data), failed: whoami.isError };
+  const label = fieldOf(whoami.data, "email") ?? fieldOf(whoami.data, "subject");
+  return { id: fieldOf(whoami.data, "id"), label, failed: whoami.isError };
 }
 
 /** The signed-in user's id, or null until it is known. */

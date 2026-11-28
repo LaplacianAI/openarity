@@ -668,6 +668,8 @@ describe("the team's schedule settings", () => {
     await act(async () => release());
     await waitFor(() => expect(screen.getByLabelText("Per team")).toHaveValue("30"));
     expect(screen.getByLabelText("Runs an hour")).toHaveValue("25");
+    // What was typed during the save is not saved yet, and the page says so.
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
   });
 
   it("refuses a team limit below one person's, and saves nothing", async () => {

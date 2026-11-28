@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { TriggerRights } from "@/lib/trigger-actions";
 
 /** The breadcrumb, title and one line every schedule and watcher page opens with. */
 export function TriggerHeader({
@@ -148,24 +149,100 @@ export function AskStrip({
   );
 }
 
+/** One action a page offers: what it does, and whether it is on its way. */
+type Act = { pending: boolean; run: () => void };
+
 /**
- * What the reader may not do here, and why: without schedule:write, nothing;
- * on another's, only pause, resume and delete, as its runs are its maker's.
+ * The actions a schedule's page and a watcher's page share, each offered to
+ * whoever the brain lets do it: Resume, Pause and Delete need schedule:write;
+ * Take over needs schedule:manage alone. A page passes its own beside them:
+ * what comes first (Confirm, a secret), what runs it while it is active (Run
+ * now, Look now), what follows Pause, and Edit.
+ */
+export function TriggerActions({
+  rights,
+  status,
+  first,
+  whileActive,
+  afterPause,
+  edit,
+  resume,
+  pause,
+  takeOver,
+  remove,
+}: {
+  rights: TriggerRights;
+  status: string;
+  first?: ReactNode;
+  whileActive?: ReactNode;
+  afterPause?: ReactNode;
+  edit?: ReactNode;
+  resume: Act;
+  pause: Act;
+  takeOver: Act;
+  remove: Act & { name: string; kept: string; problem: string | null };
+}) {
+  const write = rights.write;
+  return (
+    <>
+      {first}
+      {write && status === "paused" ? (
+        <Button size="sm" loading={resume.pending} onClick={resume.run}>
+          Resume
+        </Button>
+      ) : null}
+      {write && status === "active" ? (
+        <>
+          {whileActive}
+          <Button size="sm" variant="outline" loading={pause.pending} onClick={pause.run}>
+            Pause
+          </Button>
+          {afterPause}
+        </>
+      ) : null}
+      {rights.takeOver ? (
+        <Button size="sm" variant="outline" loading={takeOver.pending} onClick={takeOver.run}>
+          Take over
+        </Button>
+      ) : null}
+      {edit}
+      {write ? (
+        <DeleteTrigger
+          name={remove.name}
+          kept={remove.kept}
+          pending={remove.pending}
+          problem={remove.problem}
+          onDelete={remove.run}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * What the reader may not do here, and why: without schedule:write, nothing
+ * but taking over; on another's, only pause, resume and delete, as its runs
+ * are its maker's.
  */
 export function RightsNote({
   rights,
   noun,
 }: {
-  rights: { pending: boolean; write: boolean; mine: boolean | null; unknown: boolean };
+  rights: TriggerRights;
   noun: "schedule" | "watcher";
 }) {
   if (rights.pending) return null;
-  const says = !rights.write
-    ? `Changing a ${noun} needs ${WRITE_SCHEDULES} in the team.`
-    : rights.unknown
-      ? `Who you are could not be read, so what only its maker may do is not offered. Reload the page to try again.`
-      : rights.mine !== false
-        ? null
-        : `Made by someone else: you may pause, resume or delete it. Only its maker may ${noun === "schedule" ? "run it" : "look now"}, confirm, or change what it does.`;
+  const runs = noun === "schedule" ? "run it" : "look now";
+  let says: string | null = null;
+  if (!rights.write) {
+    says = rights.takeOver
+      ? `You may take it over. Anything else needs ${WRITE_SCHEDULES} in the team.`
+      : `Changing a ${noun} needs ${WRITE_SCHEDULES} in the team.`;
+  } else if (rights.unknown) {
+    says =
+      "Who you are could not be read, so what only its maker may do is not offered. Reload the page to try again.";
+  } else if (rights.mine === false) {
+    says = `Made by someone else: you may pause, resume or delete it. Only its maker may ${runs}, confirm, or change what it does.`;
+  }
   return says ? <p className="text-xs text-muted-foreground">{says}</p> : null;
 }
