@@ -43,13 +43,15 @@ LIMIT 1;
 -- The oldest question still waiting from a schedule or a watcher of user's
 -- that posts where they write: the same channel and chat as the message. Its
 -- conversation is the automation's own, so its owner's next message in the
--- chat answers it; nobody else's does.
+-- chat answers it; nobody else's does. The owner is the run's person, as in
+-- a conversation: one posting to a group has no person of its own.
 -- name: PendingAutomationQuestion :one
 SELECT q.* FROM questions q
 JOIN sessions s ON s.id = q.session_id
+JOIN runs r ON r.id = q.run_id
 WHERE s.channel_id = sqlc.arg('channel_id')::uuid AND s.provider_ref = sqlc.arg('provider_ref')::text
   AND (s.schedule_id IS NOT NULL OR s.watcher_id IS NOT NULL)
-  AND s.user_id = sqlc.arg('user_id')::uuid
+  AND r.user_id = sqlc.arg('user_id')::uuid
   AND q.status = 'pending' AND q.expires_at > now()
 ORDER BY q.created_at, q.id
 LIMIT 1;

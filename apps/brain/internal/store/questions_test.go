@@ -161,7 +161,7 @@ func TestWhichQuestionAMessageAnswers(t *testing.T) {
 	// is never an automation's.
 	exec(t, s, `UPDATE sessions SET user_id = '`+other.user.String()+`' WHERE id = '`+other.session.ID.String()+`'`)
 	ask(t, s, other.working(t, s, "m2").ID, "c1", "Mine?")
-	fired := mustInsertRun(t, s, inState(run{id: uuid.New(), team: other.team, session: trigger.ID}, "running"))
+	fired := mustInsertRun(t, s, inState(run{id: uuid.New(), team: other.team, session: trigger.ID, user: &other.user}, "running"))
 	asked := ask(t, s, fired, "c1", "Publish the notes?")
 
 	find := func(user uuid.UUID, ref string) (db.Question, error) {
@@ -178,6 +178,12 @@ func TestWhichQuestionAMessageAnswers(t *testing.T) {
 	}
 	if _, err := find(other.user, "another-chat"); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("another chat answers the schedule's question: %v", err)
+	}
+	// One that posts to a group's top level has no person of its own: its
+	// owner is the run's.
+	exec(t, s, `UPDATE sessions SET user_id = NULL WHERE id = '`+trigger.ID.String()+`'`)
+	if got, err := find(other.user, ref); err != nil || got.ID != asked.ID {
+		t.Errorf("the owner where the schedule posts to a group = %v, %v; want its question", got.ID, err)
 	}
 }
 
@@ -267,5 +273,20 @@ func TestWhatATreeAsksAndWhereItCanAsk(t *testing.T) {
 		VALUES ($1, $2, $3, $1, 'orchestrator', 'go', true, 'queued') RETURNING id`, uuid.New(), c.team, trigger.ID)
 	if r := reachOf(t, s, fired); !r.Asks || r.Answers {
 		t.Errorf("a schedule's run: %+v, want it to ask and not to reply", r)
+	}
+
+	// In a conversation of its own, where nobody writes, it asks nothing.
+	own := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, true, 'own', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, c.team, c.user)
+	ownSession, err := s.CreateTriggerSession(t.Context(), db.CreateTriggerSessionParams{
+		TeamID: c.team, ChannelID: c.channel.ID, ProviderRef: "trigger:" + own.String(), Kind: "direct", UserID: &c.user, ScheduleID: &own,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alone := scalar[uuid.UUID](t, s, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, reply_to_channel, status)
+		VALUES ($1, $2, $3, $1, 'orchestrator', 'go', true, 'queued') RETURNING id`, uuid.New(), c.team, ownSession.ID)
+	if r := reachOf(t, s, alone); r.Asks {
+		t.Errorf("a schedule's run in its own conversation: %+v, want it not to ask", r)
 	}
 }

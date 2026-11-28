@@ -365,9 +365,10 @@ func (q *Queries) MarkQuestionsTold(ctx context.Context, ids []uuid.UUID) error 
 const pendingAutomationQuestion = `-- name: PendingAutomationQuestion :one
 SELECT q.id, q.team_id, q.run_id, q.root_run_id, q.session_id, q.call_id, q.question, q.status, q.answer, q.answered_by, q.message_id, q.expires_at, q.created_at, q.ended_at, q.told_at FROM questions q
 JOIN sessions s ON s.id = q.session_id
+JOIN runs r ON r.id = q.run_id
 WHERE s.channel_id = $1::uuid AND s.provider_ref = $2::text
   AND (s.schedule_id IS NOT NULL OR s.watcher_id IS NOT NULL)
-  AND s.user_id = $3::uuid
+  AND r.user_id = $3::uuid
   AND q.status = 'pending' AND q.expires_at > now()
 ORDER BY q.created_at, q.id
 LIMIT 1
@@ -382,7 +383,8 @@ type PendingAutomationQuestionParams struct {
 // The oldest question still waiting from a schedule or a watcher of user's
 // that posts where they write: the same channel and chat as the message. Its
 // conversation is the automation's own, so its owner's next message in the
-// chat answers it; nobody else's does.
+// chat answers it; nobody else's does. The owner is the run's person, as in
+// a conversation: one posting to a group has no person of its own.
 func (q *Queries) PendingAutomationQuestion(ctx context.Context, arg PendingAutomationQuestionParams) (Question, error) {
 	row := q.db.QueryRow(ctx, pendingAutomationQuestion, arg.ChannelID, arg.ProviderRef, arg.UserID)
 	var i Question

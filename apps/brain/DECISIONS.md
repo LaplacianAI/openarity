@@ -1106,7 +1106,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   ask and answering while a run works, PR 2). Offered wherever a run's tree
   reaches its person (`GetReplyReach.asks`): a chat's and the dashboard's,
   and a schedule's and a watcher's too, whose owner is asked in their chat
-  (*user*, 2026-11-28), with delegates as their root. Not in ReWOO, which
+  (*user*, 2026-11-28), with delegates as their root. Not one in its own
+  conversation on the dashboard (`trigger:<id>`), the default for both:
+  nobody may write there and no chat shares it, so a question could only
+  expire (*user*, 2026-11-29). Not in ReWOO, which
   plans every call before making one. A question is a `questions` row, kept
   under the root's session lock, and the run parks as for an approval, its
   `waiting_for` `question` when it waits on questions alone. The question
@@ -1115,7 +1118,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   name, rather than posted by the tool: a delegate's question and its
   parent's waiting line would otherwise be two messages (*user*,
   2026-11-28). The person's next message answers the oldest question
-  still waiting, so quoting one does not pick it. In a person's own chat
+  still waiting, so quoting one does not pick it; the person is the run's
+  (`runs.user_id`), so in a group nobody else's message answers it. In a person's own chat
   with no question of its own, their message answers the oldest question a
   schedule or watcher of theirs asks there, as those runs are in
   conversations of their own (*user*, 2026-11-28); nobody else's message

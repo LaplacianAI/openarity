@@ -528,7 +528,9 @@ as an approval. With two questions waiting, each message answers the next, in
 the order they were asked. A run asks the person it runs for: in a group,
 another member's message is not an answer, and goes on as any message would.
 A schedule's or a watcher's run asks too, in the chat it posts to, and only
-its owner's message there answers it. A question nobody answers within the
+its owner's message there answers it. One that posts to its own
+conversation on the dashboard asks nothing: nobody writes there, so it
+decides for itself. A question nobody answers within the
 team's approval time (Settings → Approvals, 5 to 1440 minutes, 60 by default)
 expires on the next sweep, and the run decides for itself or says in its
 answer what it needed. A run asks three questions at most, and a run that
