@@ -15,6 +15,7 @@ import (
 type memJournal struct {
 	mu      sync.Mutex
 	entries map[int]JournalEntry
+	failEnd bool // End refuses every write
 }
 
 func (j *memJournal) Open(_ context.Context, _ string, now time.Time) (time.Time, error) {
@@ -29,17 +30,25 @@ func (j *memJournal) Lookup(_ context.Context, _ string, seq int) (JournalEntry,
 }
 
 func (j *memJournal) Begin(_ context.Context, _ string, seq int, name string, args json.RawMessage) error {
-	return j.End(context.Background(), "", seq, JournalEntry{Name: name, Args: args})
+	j.put(seq, JournalEntry{Name: name, Args: args})
+	return nil
 }
 
 func (j *memJournal) End(_ context.Context, _ string, seq int, e JournalEntry) error {
+	if j.failEnd {
+		return errors.New("the database is down")
+	}
+	j.put(seq, e)
+	return nil
+}
+
+func (j *memJournal) put(seq int, e JournalEntry) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.entries == nil {
 		j.entries = map[int]JournalEntry{}
 	}
 	j.entries[seq] = e
-	return nil
 }
 
 type funcRuntime func(ctx context.Context, c Cell, h CodeHost) (CellResult, error)
@@ -533,9 +542,10 @@ func TestACallCutShortByShutdownIsNotRecordedDone(t *testing.T) {
 				<-ctx.Done()
 				return "", ctx.Err()
 			}}
+			var seen error // what the script read
 			rt := funcRuntime(func(ctx context.Context, _ Cell, h CodeHost) (CellResult, error) {
-				_, err := h.Call(ctx, "send", json.RawMessage(`{}`))
-				return CellResult{Status: CellError}, err
+				_, seen = h.Call(ctx, "send", json.RawMessage(`{}`))
+				return CellResult{Status: CellError}, seen
 			})
 			s := Spec{Tools: []Tool{send}, Code: &CodeMode{Limits: testLimits()}}
 			s.Code.Limits.Wall = c.wall
@@ -546,7 +556,13 @@ func TestACallCutShortByShutdownIsNotRecordedDone(t *testing.T) {
 			run := out.Tools[len(out.Tools)-1]
 			j := &memJournal{}
 			args, _ := json.Marshal(map[string]string{"source": "x"})
-			_, _ = run.Invoke(WithCallJournal(WithToolCallID(ctx, "c1"), j), args)
+			_, err = run.Invoke(WithCallJournal(WithToolCallID(ctx, "c1"), j), args)
+			if c.shutdown != errors.Is(err, context.Canceled) {
+				t.Errorf("the run's error = %v, want the cancellation only on a shutdown", err)
+			}
+			if (seen == nil) != c.answer {
+				t.Errorf("the script read %v, want an error unless the tool answered", seen)
+			}
 			e, _, _ := j.Lookup(t.Context(), "", 1)
 			if e.Name != "send" || e.Done != c.done {
 				t.Fatalf("the entry = %+v, want begun, Done %v", e, c.done)
@@ -596,7 +612,7 @@ func TestACallAfterTheEndIsNotBegun(t *testing.T) {
 func TestAWaitWithNoJournalEmitsAToolResult(t *testing.T) {
 	t.Parallel()
 
-	for name, j := range map[string]CallJournal{"none": nil, "journal": &memJournal{}} {
+	for name, j := range map[string]CallJournal{"none": nil, "journal": &memJournal{}, "broken": &memJournal{failEnd: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			waits := Tool{Name: "send", Invoke: func(context.Context, json.RawMessage) (string, error) {
@@ -625,11 +641,14 @@ func TestAWaitWithNoJournalEmitsAToolResult(t *testing.T) {
 			}
 			args, _ := json.Marshal(map[string]string{"source": "x"})
 			_, _ = out.Tools[len(out.Tools)-1].Invoke(ctx, args)
-			want := 1
-			if j != nil {
+			want, says := 1, "asked to wait"
+			switch name {
+			case "journal":
 				want = 0
+			case "broken":
+				says = "could not be written"
 			}
-			if len(results) != want || (want == 1 && (results[0].ID != "c1#1" || !strings.Contains(results[0].Err, "asked to wait"))) {
+			if len(results) != want || (want == 1 && (results[0].ID != "c1#1" || !strings.Contains(results[0].Err, says))) {
 				t.Errorf("results = %+v, want %d", results, want)
 			}
 		})
@@ -673,5 +692,44 @@ func TestEveryPartOfTheResultIsHeldToOutput(t *testing.T) {
 	l.Output = minOutput - 1
 	if err := l.check(); err == nil || !strings.Contains(err.Error(), "256 at least") {
 		t.Errorf("an Output under the least = %v", err)
+	}
+}
+
+// A value the runtime broke is dropped: a script that finished is a
+// runtime error that still lists its calls, and one already stopped keeps
+// why it stopped.
+func TestAValueThatIsNotJSONKeepsTheCellsAccount(t *testing.T) {
+	t.Parallel()
+
+	ok := Tool{Name: "ok", Invoke: func(context.Context, json.RawMessage) (string, error) { return "fine", nil }}
+	for name, c := range map[string]struct {
+		calls int
+		want  []string
+		not   string
+	}{
+		"finished": {calls: 2, want: []string{`"status":"error"`, runtimeErrorName, `"completed":[{"seq":1`, `{"seq":2`}},
+		"limited":  {calls: 6, want: []string{`"status":"limit"`, limitErrorName}, not: runtimeErrorName},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rt := funcRuntime(func(ctx context.Context, _ Cell, h CodeHost) (CellResult, error) {
+				for range c.calls {
+					_, _ = h.Call(ctx, "ok", json.RawMessage(`{}`))
+				}
+				return CellResult{Status: CellOK, Value: json.RawMessage(`{bad`)}, nil
+			})
+			got, err := runCell(t, withTools(t, rt, ok), "x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%s lacks %s", got, w)
+				}
+			}
+			if c.not != "" && strings.Contains(got, c.not) {
+				t.Errorf("%s says %s", got, c.not)
+			}
+		})
 	}
 }

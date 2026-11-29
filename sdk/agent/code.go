@@ -399,6 +399,14 @@ const (
 // the head and the tail, and the value is cut further only if that is not
 // enough; then the list of finished calls goes, and the error is cut.
 func (c *coder) answer(res CellResult, h *host) string {
+	if len(res.Value) > 0 && !json.Valid(res.Value) {
+		// A value the runtime broke is dropped; a script that otherwise
+		// finished failed, and one that already failed keeps why.
+		res.Value = nil
+		if res.Status == CellOK {
+			res.Status, res.Error = CellError, &ScriptError{Name: runtimeErrorName, Message: "the script's value could not be read as JSON"}
+		}
+	}
 	out := h.report(res.Status)
 	if res.Error != nil {
 		out.Error = &ScriptError{
@@ -411,10 +419,6 @@ func (c *coder) answer(res CellResult, h *host) string {
 		out.Status = CellError
 	}
 	out.Value, out.Logs = res.Value, res.Logs
-	if len(out.Value) > 0 && !json.Valid(out.Value) {
-		out.Status, out.Value = CellError, nil
-		out.Error = &ScriptError{Name: runtimeErrorName, Message: "the script's value could not be read as JSON"}
-	}
 	if len(out.Value) > c.limits.Output/2 {
 		cut, _ := json.Marshal(clip(string(out.Value), c.limits.Output/4))
 		out.Value, out.Clipped = cut, true
