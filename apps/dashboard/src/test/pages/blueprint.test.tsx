@@ -166,6 +166,17 @@ describe("composing a draft", () => {
     expect(posted(seen, APPLY)).toHaveLength(0);
   });
 
+  it("names a command server's secrets by reference, as a draft writes none", async () => {
+    open({});
+    await userEvent.click(await screen.findByRole("button", { name: "MCP server" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("radio", { name: /a command/i }));
+    await userEvent.click(within(dialog).getByRole("button", { name: /add a variable/i }));
+    expect(within(dialog).getByRole("textbox", { name: "Variable 1 reference" })).toBeVisible();
+    expect(within(dialog).queryByLabelText("Variable 1 value")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /type a value/i })).toBeNull();
+  });
+
   it("names a grant of the team's own server by its name", async () => {
     const seen = open({ [`POST ${PLAN}`]: { body: toChange } });
 

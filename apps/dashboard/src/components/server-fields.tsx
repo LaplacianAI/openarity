@@ -1,9 +1,23 @@
+import { Plus, X } from "lucide-react";
+import { useRef } from "react";
+
 import { CopyId } from "@/components/facts";
 import { Field, TextArea } from "@/components/registry-bits";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SwitchField } from "@/components/ui/switch";
 import { Mono } from "@/components/ui-bits";
-import { missesRegistry, NPM_REGISTRY, type ServerDraft } from "@/lib/server-draft";
+import {
+  type EnvRow,
+  missesRegistry,
+  NPM_REGISTRY,
+  newEnvRow,
+  type Owner,
+  ownedEnvRow,
+  renamedEnvRow,
+  type ServerDraft,
+  toggledEnvRow,
+} from "@/lib/server-draft";
 
 /**
  * An MCP server's fields, as the Servers screen registers and edits one and
@@ -13,14 +27,17 @@ import { missesRegistry, NPM_REGISTRY, type ServerDraft } from "@/lib/server-dra
 export function ServerFields({
   draft,
   set,
-  withToken = false,
+  teamId,
+  writesSecrets = false,
   tokenSet = false,
   clientSecretSet = false,
 }: {
   draft: ServerDraft;
   set: (patch: Partial<ServerDraft>) => void;
-  /** Offer a token to write to the secret store, as the Servers screen does. */
-  withToken?: boolean;
+  /** The team the server is in, whose secrets a stored value is kept in; none in a draft. */
+  teamId?: string;
+  /** Offer a token, and environment values, to write to the secret store, as the Servers screen does. */
+  writesSecrets?: boolean;
   /** The server already names a token. */
   tokenSet?: boolean;
   /** The server already names a client secret. */
@@ -37,7 +54,12 @@ export function ServerFields({
           id="server-name"
           value={draft.name}
           autoComplete="off"
-          onChange={(e) => set({ name: e.target.value })}
+          onChange={(e) => {
+            const name = e.target.value;
+            // Renamed, a stored value is another server's secret: shown as the reference it is.
+            const owner = { teamId, server: name.trim() };
+            set({ name, env: draft.env.map((r) => ownedEnvRow(r, owner)) });
+          }}
         />
       </Field>
       <fieldset className="space-y-1.5">
@@ -68,7 +90,7 @@ export function ServerFields({
               onChange={(e) => set({ url: e.target.value })}
             />
           </Field>
-          {withToken ? (
+          {writesSecrets ? (
             <fieldset className="space-y-1.5">
               <legend className="text-sm font-medium">Signed in with</legend>
               <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
@@ -87,10 +109,10 @@ export function ServerFields({
               </div>
             </fieldset>
           ) : null}
-          {withToken && draft.auth === "oauth" ? (
+          {writesSecrets && draft.auth === "oauth" ? (
             <SignInFields draft={draft} set={set} secretSet={clientSecretSet} />
           ) : null}
-          {withToken && draft.auth === "token" ? (
+          {writesSecrets && draft.auth === "token" ? (
             <Field
               label="Token"
               htmlFor="server-token"
@@ -111,7 +133,7 @@ export function ServerFields({
               />
             </Field>
           ) : null}
-          {withToken && draft.auth === "token" ? (
+          {writesSecrets && draft.auth === "token" ? (
             <details className="text-sm">
               <summary className="cursor-pointer text-muted-foreground">
                 Use a secret you manage in the secret store yourself
@@ -120,7 +142,7 @@ export function ServerFields({
                 <AuthRef draft={draft} set={set} />
               </div>
             </details>
-          ) : withToken ? null : (
+          ) : writesSecrets ? null : (
             <AuthRef draft={draft} set={set} />
           )}
         </>
@@ -134,14 +156,12 @@ export function ServerFields({
               onChange={(e) => set({ command: e.target.value })}
             />
           </Field>
-          <Field label="Environment" htmlFor="server-env" hint="NAME=reference, one per line.">
-            <TextArea
-              id="server-env"
-              value={draft.env}
-              spellCheck={false}
-              onChange={(e) => set({ env: e.target.value })}
-            />
-          </Field>
+          <EnvFields
+            rows={draft.env}
+            set={(env) => set({ env })}
+            owner={{ teamId, server: draft.name.trim() }}
+            writesSecrets={writesSecrets}
+          />
           <Field
             label="Settings"
             htmlFor="server-vars"
@@ -194,6 +214,117 @@ export function ServerFields({
         onCheckedChange={(bare) => set({ bare })}
       />
     </>
+  );
+}
+
+/**
+ * A command server's environment, a row per variable. Where the form writes
+ * secrets, each is a value typed here and kept in the secret store, or names
+ * a secret already there; in a draft, which writes none, each names one.
+ */
+function EnvFields({
+  rows,
+  set,
+  owner,
+  writesSecrets,
+}: {
+  rows: EnvRow[];
+  set: (rows: EnvRow[]) => void;
+  /** The server the rows are in, whose own secrets a stored value is kept in. */
+  owner: Owner;
+  writesSecrets: boolean;
+}) {
+  const add = useRef<HTMLButtonElement>(null);
+  const change = (i: number, row: EnvRow) => set(rows.map((r, j) => (j === i ? row : r)));
+  return (
+    <fieldset className="space-y-1.5" aria-describedby="server-env-hint">
+      <legend className="text-sm font-medium">Environment</legend>
+      {rows.map((row, i) => {
+        // Named by place, not by what is typed, so a label holds still while the name is typed.
+        const what = `Variable ${i + 1}`;
+        const asValue = writesSecrets && row.kind === "value";
+        const switchSays = asValue ? "Use a reference instead" : "Type a value instead";
+        return (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: a row has no id of its own; every input is controlled by the draft, so a removed row's neighbours keep their own values
+            key={i}
+            className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-x-2 gap-y-1"
+          >
+            <Input
+              aria-label={`${what} name`}
+              value={row.name}
+              placeholder="NAME"
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              onChange={(e) => change(i, renamedEnvRow(row, e.target.value, owner))}
+            />
+            {row.kind === "value" && asValue ? (
+              <Input
+                aria-label={`${what} value`}
+                type="password"
+                value={row.value}
+                autoComplete="new-password"
+                spellCheck={false}
+                placeholder={row.stored ? "Stored. Type to replace it." : "Its value"}
+                onChange={(e) => change(i, { ...row, value: e.target.value })}
+              />
+            ) : (
+              <Input
+                aria-label={`${what} reference`}
+                value={row.kind === "reference" ? row.ref : (row.stored ?? "")}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="teams/<team>/mcp/<name>#<key>"
+                className="font-mono"
+                onChange={(e) =>
+                  change(i, { kind: "reference", name: row.name, ref: e.target.value })
+                }
+              />
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="shrink-0"
+              aria-label={`Remove ${what.toLowerCase()}`}
+              onClick={() => {
+                set(rows.filter((_, j) => j !== i));
+                add.current?.focus();
+              }}
+            >
+              <X aria-hidden />
+            </Button>
+            {writesSecrets ? (
+              <button
+                type="button"
+                // Its words first, then which row: each switch is told apart, and still found by what it says.
+                aria-label={`${switchSays} for ${what.toLowerCase()}`}
+                className="col-start-2 justify-self-start text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                onClick={() => change(i, toggledEnvRow(row, owner))}
+              >
+                {switchSays}
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
+      <Button
+        ref={add}
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => set([...rows, newEnvRow(writesSecrets)])}
+      >
+        <Plus aria-hidden />
+        Add a variable
+      </Button>
+      <p id="server-env-hint" className="text-xs text-muted-foreground">
+        {writesSecrets
+          ? "Secrets the command reads. A value typed here is kept in the secret store and never shown again; a reference names a secret already there. Removing a variable leaves its secret in the store."
+          : "Secrets the command reads, each a reference to the secret store: a draft writes no secret."}
+      </p>
+    </fieldset>
   );
 }
 

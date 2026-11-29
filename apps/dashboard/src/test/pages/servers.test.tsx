@@ -7,6 +7,9 @@ import type { MCPServer } from "@/api/types";
 import { discoveryOf, serverRequest } from "@/lib/server-draft";
 import { brain, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
 
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts, Toaster: () => null }));
+
 const { Route, serversFinding } = await import("@/routes/ui.servers.index");
 /** The screen under a router, since it reads what a sign-in came back with from its address. */
 function showServers(at = "/ui/servers/") {
@@ -14,6 +17,8 @@ function showServers(at = "/ui/servers/") {
 }
 
 afterEach(() => {
+  toasts.success.mockClear();
+  toasts.error.mockClear();
   vi.unstubAllGlobals();
   window.sessionStorage.clear();
   setToken(null);
@@ -55,7 +60,7 @@ const base = {
   url: "",
   authRef: "",
   command: "",
-  env: "",
+  env: [],
   vars: "",
   egress: "",
   bare: false,
@@ -66,6 +71,9 @@ const base = {
   clientSecretRef: "",
   scopes: "",
 };
+
+const ref = (name: string, r: string) => ({ kind: "reference" as const, name, ref: r });
+const val = (name: string, v: string) => ({ kind: "value" as const, name, value: v, stored: null });
 
 /** The row a server's name sits in. */
 function rowOf(name: string): HTMLElement {
@@ -106,7 +114,7 @@ describe("the register form", () => {
         ...base,
         transport: "command",
         command: "npx\n-y\n\n/srv/My Files\n",
-        env: "TOKEN=teams/t/mcp/f#k\n\nOTHER = r#k",
+        env: [ref("TOKEN", "teams/t/mcp/f#k"), val("", ""), ref(" OTHER ", " r#k ")],
         bare: true,
       }),
     ).toEqual({
@@ -122,14 +130,34 @@ describe("the register form", () => {
     ["no URL", { ...base }, /URL/],
     ["no command", { ...base, transport: "command" as const }, /command/],
     [
-      "env without =",
-      { ...base, transport: "command" as const, command: "npx", env: "TOKEN" },
-      /NAME=reference/,
+      "a reference row with no reference",
+      { ...base, transport: "command" as const, command: "npx", env: [ref("TOKEN", "")] },
+      /Give TOKEN a reference/,
     ],
     [
-      "env with no name",
-      { ...base, transport: "command" as const, command: "npx", env: "=r#k" },
-      /NAME=reference/,
+      "a value row with nothing typed or stored",
+      { ...base, transport: "command" as const, command: "npx", env: [val("TOKEN", "")] },
+      /Type TOKEN's value/,
+    ],
+    [
+      "a variable with no name",
+      { ...base, transport: "command" as const, command: "npx", env: [ref(" ", "r#k")] },
+      /Name each variable/,
+    ],
+    [
+      "a variable the brain cannot set",
+      { ...base, transport: "command" as const, command: "npx", env: [val("MY-VAR", "x")] },
+      /not a variable's name/,
+    ],
+    [
+      "a variable named twice",
+      {
+        ...base,
+        transport: "command" as const,
+        command: "npx",
+        env: [ref("TOKEN", "r#k"), val("TOKEN", "x")],
+      },
+      /twice/,
     ],
   ])("refuses %s before anything is sent", (_, draft, said) => {
     const got = serverRequest(draft);
@@ -455,13 +483,14 @@ describe("registering a server", () => {
 
     await waitFor(() => expect(seen.some((s) => s.path.endsWith("/discover"))).toBe(true));
     const writes = seen.filter((s) => s.method !== "GET");
+    // The server first, so the brain refuses a bad one before any secret is written.
     expect(writes.map((s) => `${s.method} ${s.path}`)).toEqual([
-      `PUT /teams/${TEAM}/mcp-secrets/linear`,
       `POST /teams/${TEAM}/mcp-servers`,
+      `PUT /teams/${TEAM}/mcp-secrets/linear`,
       `POST /teams/${TEAM}/mcp-servers/m9/discover`,
     ]);
-    expect(JSON.parse(String(writes[0]?.body))).toEqual({ values: { token: "lin-secret-value" } });
-    const server = String(writes[1]?.body);
+    expect(JSON.parse(String(writes[1]?.body))).toEqual({ values: { token: "lin-secret-value" } });
+    const server = String(writes[0]?.body);
     expect(JSON.parse(server)).toEqual({
       name: "linear",
       url: "https://mcp.linear.app",
@@ -470,10 +499,227 @@ describe("registering a server", () => {
     expect(server).not.toContain("lin-secret-value");
   });
 
-  it("registers nothing when the secret store does not take the token", async () => {
+  async function registerMail() {
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "mail");
+    await userEvent.click(screen.getByRole("radio", { name: /a command/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: /^command$/i }), "npx");
+    await userEvent.click(screen.getByRole("button", { name: /add a variable/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Variable 1 name" }), "IMAP_PASS");
+    await userEvent.type(screen.getByLabelText("Variable 1 value"), " hunter2");
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+  }
+
+  it("keeps a typed environment value in the secret store, and names it", async () => {
+    const mail = { ...github, id: "m8", name: "mail", url: undefined, command: ["npx"] };
     const seen = brain({
       ...team(["tool:write"]),
       ...servers,
+      "PUT /teams/{id}/mcp-secrets/{name}": { status: 204 },
+      "POST /teams/{id}/mcp-servers": { status: 201, body: mail },
+    });
+    showServers();
+    await registerMail();
+
+    await waitFor(() => expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(true));
+    const writes = seen.filter((s) => s.method !== "GET");
+    expect(writes.map((s) => `${s.method} ${s.path}`)).toEqual([
+      `POST /teams/${TEAM}/mcp-servers`,
+      `PUT /teams/${TEAM}/mcp-secrets/mail-env-IMAP_PASS`,
+    ]);
+    // A credential goes as it was typed, its space too.
+    expect(JSON.parse(String(writes[1]?.body))).toEqual({ values: { value: " hunter2" } });
+    const server = String(writes[0]?.body);
+    expect(JSON.parse(server)).toEqual({
+      name: "mail",
+      command: ["npx"],
+      env: { IMAP_PASS: `teams/${TEAM}/mcp/mail-env-IMAP_PASS#value` },
+    });
+    expect(server).not.toContain("hunter2");
+  });
+
+  it("writes no token whose secret another server's could share, and says why", async () => {
+    const seen = brain({ ...team(["tool:write"]), ...servers });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    // x-env-Y is server x's variable Y: writing it would replace x's value.
+    await userEvent.type(screen.getByLabelText(/^name$/i), "x-env-Y");
+    await userEvent.type(screen.getByRole("textbox", { name: /^url$/i }), "https://mcp.linear.app");
+    await userEvent.type(screen.getByLabelText(/^token$/i), "t");
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot keep a token or value here");
+    expect(seen.some((s) => s.method !== "GET")).toBe(false);
+  });
+
+  it("writes no value whose secret another server's could share, and says why", async () => {
+    const seen = brain({ ...team(["tool:write"]), ...servers });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "mail-env-x");
+    await userEvent.click(screen.getByRole("radio", { name: /a command/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: /^command$/i }), "npx");
+    await userEvent.click(screen.getByRole("button", { name: /add a variable/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Variable 1 name" }), "IMAP_PASS");
+    await userEvent.type(screen.getByLabelText("Variable 1 value"), "hunter2");
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot keep a token or value here");
+    expect(seen.some((s) => s.method !== "GET")).toBe(false);
+  });
+
+  it("writes no secret when the brain refuses the server", async () => {
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "POST /teams/{id}/mcp-servers": { status: 409, text: "a server named mail already exists" },
+    });
+    showServers();
+    await registerMail();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+    expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(false);
+  });
+
+  it("stays open on a server saved while its value was not, and writes it again on Save", async () => {
+    const mail = {
+      ...github,
+      id: "m8",
+      name: "mail",
+      url: undefined,
+      auth_secret_ref: undefined,
+      command: ["npx"],
+      env: { IMAP_PASS: `teams/${TEAM}/mcp/mail-env-IMAP_PASS#value` },
+    };
+    let down = true;
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "POST /teams/{id}/mcp-servers": { status: 201, body: mail },
+      "PUT /teams/{id}/mcp-servers/{sid}": { body: mail },
+      "PUT /teams/{id}/mcp-secrets/{name}": () =>
+        down ? { status: 503, text: "the secret store is unavailable." } : { status: 204 },
+    });
+    showServers();
+    await registerMail();
+
+    const dialog = await screen.findByRole("dialog", { name: /edit server/i });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Saved mail, but IMAP_PASS's value was not kept: the secret store is unavailable. Press Save to try again.",
+    );
+    // What was typed is still there to write again.
+    expect(within(dialog).getByLabelText("Variable 1 value")).toHaveValue(" hunter2");
+    expect(toasts.success).not.toHaveBeenCalled();
+
+    down = false;
+    seen.length = 0;
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("Registered mail"));
+    // The server saved stays the one saved: replaced, not registered twice.
+    const writes = seen.filter((s) => s.method !== "GET");
+    expect(writes.map((s) => `${s.method} ${s.path}`)).toEqual([
+      `PUT /teams/${TEAM}/mcp-servers/m8`,
+      `PUT /teams/${TEAM}/mcp-secrets/mail-env-IMAP_PASS`,
+    ]);
+    expect(JSON.parse(String(writes[1]?.body))).toEqual({ values: { value: " hunter2" } });
+    expect(screen.queryByRole("dialog", { name: /edit server/i })).toBeNull();
+  });
+
+  it("names every value not kept, and each reason once", async () => {
+    const mail = { ...github, id: "m8", name: "mail", url: undefined, command: ["npx"] };
+    brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "POST /teams/{id}/mcp-servers": { status: 201, body: mail },
+      "PUT /teams/{id}/mcp-secrets/{name}": (s) =>
+        s.path.endsWith("-A")
+          ? { status: 403, text: "this takes tool:write" }
+          : { status: 503, text: "the secret store is unavailable" },
+    });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "mail");
+    await userEvent.click(screen.getByRole("radio", { name: /a command/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: /^command$/i }), "npx");
+    for (const [i, v] of ["A", "B", "C"].entries()) {
+      await userEvent.click(screen.getByRole("button", { name: /add a variable/i }));
+      await userEvent.type(screen.getByRole("textbox", { name: `Variable ${i + 1} name` }), v);
+      await userEvent.type(screen.getByLabelText(`Variable ${i + 1} value`), "x");
+    }
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    const dialog = await screen.findByRole("dialog", { name: /edit server/i });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "A's value, B's value, and C's value were not kept: this takes tool:write; the secret store is unavailable.",
+    );
+  });
+
+  it("shows the server it saved once a form that kept a value back is closed, and says what it lacks", async () => {
+    const mail = { ...github, id: "m8", name: "mail", url: undefined, command: ["npx"] };
+    brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "GET /teams/{id}/mcp-servers": { body: { items: [github, mail] } },
+      "POST /teams/{id}/mcp-servers": { status: 201, body: mail },
+      "PUT /teams/{id}/mcp-secrets/{name}": {
+        status: 503,
+        text: "the secret store is unavailable",
+      },
+    });
+    showServers();
+    await registerMail();
+    const dialog = await screen.findByRole("dialog", { name: /edit server/i });
+    await userEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+    expect(await screen.findByRole("dialog", { name: /mail/ })).toBeVisible();
+    // Closed, what was typed is gone: the server names a secret that holds nothing yet.
+    expect(toasts.error).toHaveBeenCalledWith(
+      "mail is saved without IMAP_PASS's value: edit it and type it again.",
+    );
+    expect(toasts.success).not.toHaveBeenCalled();
+  });
+
+  it("says nothing more when a form with nothing kept back is closed", async () => {
+    brain({ ...team(["tool:write"]), ...servers });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
+  it("refuses a variable the brain cannot set before anything is written", async () => {
+    const seen = brain({ ...team(["tool:write"]), ...servers });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "mail");
+    await userEvent.click(screen.getByRole("radio", { name: /a command/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: /^command$/i }), "npx");
+    await userEvent.click(screen.getByRole("button", { name: /add a variable/i }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Variable 1 name" }), "1VAR");
+    await userEvent.type(screen.getByLabelText("Variable 1 value"), "x");
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("1VAR is not a variable's name");
+    expect(seen.some((s) => s.method !== "GET")).toBe(false);
+  });
+
+  it("keeps nothing typed once a registration is cancelled", async () => {
+    brain({ ...team(["tool:write"]), ...servers });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "linear");
+    await userEvent.type(screen.getByLabelText(/^token$/i), "lin-secret-value");
+    await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    await userEvent.click(screen.getByRole("button", { name: /register server/i }));
+    expect(screen.getByLabelText(/^name$/i)).toHaveValue("");
+    expect(screen.getByLabelText(/^token$/i)).toHaveValue("");
+  });
+
+  it("asks no tools of a server whose token the secret store did not take, and says so", async () => {
+    const linear = { ...github, id: "m9", name: "linear", url: "https://mcp.linear.app" };
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "POST /teams/{id}/mcp-servers": { status: 201, body: linear },
       "PUT /teams/{id}/mcp-secrets/{name}": {
         status: 503,
         text: "the secret store is unavailable",
@@ -487,12 +733,21 @@ describe("registering a server", () => {
     await userEvent.type(screen.getByLabelText(/^token$/i), "x");
     await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("secret store is unavailable");
-    expect(seen.some((s) => s.method === "POST")).toBe(false);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Saved linear, but the token was not kept",
+    );
+    expect(seen.some((s) => s.path.endsWith("/discover"))).toBe(false);
   });
 
-  it("refuses a token for a server whose name cannot name a secret", async () => {
-    const seen = brain({ ...team(["tool:write"]), ...servers });
+  it("writes no token for a server the brain refuses by its name", async () => {
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "POST /teams/{id}/mcp-servers": {
+        status: 400,
+        text: "name must be 1-64 letters, digits, hyphens or underscores",
+      },
+    });
     showServers();
 
     await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
@@ -502,7 +757,7 @@ describe("registering a server", () => {
     await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/letters, digits/);
-    expect(seen.some((s) => s.method !== "GET")).toBe(false);
+    expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(false);
   });
 
   it("refuses an incomplete form without a request", async () => {
@@ -600,8 +855,9 @@ describe("editing a server", () => {
     expect(within(dialog).getByRole("textbox", { name: /^command$/i })).toHaveValue(
       "npx\n-y\n/srv/My Files",
     );
-    expect(within(dialog).getByLabelText(/^environment$/i)).toHaveValue(
-      `TOKEN=teams/${TEAM}/mcp/files#token`,
+    expect(within(dialog).getByRole("textbox", { name: "Variable 1 name" })).toHaveValue("TOKEN");
+    expect(within(dialog).getByRole("textbox", { name: "Variable 1 reference" })).toHaveValue(
+      `teams/${TEAM}/mcp/files#token`,
     );
     expect(within(dialog).getByRole("switch", { name: /bare/i })).toBeChecked();
   });
@@ -642,6 +898,134 @@ describe("editing a server", () => {
       env: { TOKEN: `teams/${TEAM}/mcp/files#token` },
       bare: true,
     });
+  });
+
+  it("writes a stored environment value only when a new one is typed", async () => {
+    const stored = `teams/${TEAM}/mcp/files-env-TOKEN#value`;
+    const kept = { ...files, env: { TOKEN: stored } };
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "GET /teams/{id}/mcp-servers": { body: { items: [kept] } },
+      "PUT /teams/{id}/mcp-secrets/{name}": { status: 204 },
+      "PUT /teams/{id}/mcp-servers/{serverID}": { body: kept },
+    });
+    showServers();
+
+    let dialog = await editing("files");
+    expect(within(dialog).getByLabelText("Variable 1 value")).toHaveValue("");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(seen.some((s) => s.path.includes("/mcp-servers/"))).toBe(true));
+    // Untouched, it is named as it was and nothing is written to the store.
+    expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(false);
+    expect(JSON.parse(String(seen.find((s) => s.method === "PUT")?.body)).env).toEqual({
+      TOKEN: stored,
+    });
+
+    seen.length = 0;
+    dialog = await editing("files");
+    await userEvent.type(within(dialog).getByLabelText("Variable 1 value"), "new-one");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(true));
+    const writes = seen.filter((s) => s.method !== "GET");
+    expect(writes.map((s) => `${s.method} ${s.path}`)).toEqual([
+      `PUT /teams/${TEAM}/mcp-servers/m2`,
+      `PUT /teams/${TEAM}/mcp-secrets/files-env-TOKEN`,
+    ]);
+    expect(JSON.parse(String(writes[0]?.body)).env).toEqual({ TOKEN: stored });
+  });
+
+  it("stays open on an edit whose new value was not kept, and writes it again on Save", async () => {
+    const stored = `teams/${TEAM}/mcp/files-env-TOKEN#value`;
+    const kept = { ...files, env: { TOKEN: stored } };
+    let down = true;
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "GET /teams/{id}/mcp-servers": { body: { items: [kept] } },
+      "PUT /teams/{id}/mcp-secrets/{name}": () =>
+        down ? { status: 503, text: "the secret store is unavailable" } : { status: 204 },
+      "PUT /teams/{id}/mcp-servers/{serverID}": { body: kept },
+    });
+    showServers();
+
+    const dialog = await editing("files");
+    await userEvent.type(within(dialog).getByLabelText("Variable 1 value"), "new-one");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "TOKEN's value was not kept",
+    );
+    expect(within(dialog).getByLabelText("Variable 1 value")).toHaveValue("new-one");
+
+    down = false;
+    seen.length = 0;
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("Saved files"));
+    expect(seen.filter((s) => s.method !== "GET").map((s) => `${s.method} ${s.path}`)).toEqual([
+      `PUT /teams/${TEAM}/mcp-servers/m2`,
+      `PUT /teams/${TEAM}/mcp-secrets/files-env-TOKEN`,
+    ]);
+  });
+
+  it("shows a stored value as stored again once the server is renamed back", async () => {
+    const kept = { ...files, env: { TOKEN: `teams/${TEAM}/mcp/files-env-TOKEN#value` } };
+    brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "GET /teams/{id}/mcp-servers": { body: { items: [kept] } },
+    });
+    showServers();
+
+    const dialog = await editing("files");
+    const name = within(dialog).getByLabelText(/^name$/i);
+    await userEvent.type(name, "2");
+    expect(within(dialog).queryByLabelText("Variable 1 value")).toBeNull();
+    await userEvent.type(name, "{Backspace}");
+    expect(within(dialog).getByLabelText("Variable 1 value")).toHaveAttribute(
+      "placeholder",
+      "Stored. Type to replace it.",
+    );
+  });
+
+  it("names a renamed server's stored value by its reference, and writes a new one as its own", async () => {
+    const stored = `teams/${TEAM}/mcp/files-env-TOKEN#value`;
+    const kept = { ...files, env: { TOKEN: stored } };
+    const seen = brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "GET /teams/{id}/mcp-servers": { body: { items: [kept] } },
+      "PUT /teams/{id}/mcp-secrets/{name}": { status: 204 },
+      "PUT /teams/{id}/mcp-servers/{serverID}": { body: { ...kept, name: "docs" } },
+    });
+    showServers();
+
+    let dialog = await editing("files");
+    const name = within(dialog).getByLabelText(/^name$/i);
+    await userEvent.clear(name);
+    await userEvent.type(name, "docs");
+    // Not docs' own: shown as what it is, and a later server named files cannot pass for its owner here.
+    expect(within(dialog).getByRole("textbox", { name: "Variable 1 reference" })).toHaveValue(
+      stored,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(seen.some((s) => s.method === "PUT")).toBe(true));
+    expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(false);
+    expect(JSON.parse(String(seen.find((s) => s.method === "PUT")?.body)).env).toEqual({
+      TOKEN: stored,
+    });
+
+    seen.length = 0;
+    dialog = await editing("files");
+    await userEvent.clear(within(dialog).getByLabelText(/^name$/i));
+    await userEvent.type(within(dialog).getByLabelText(/^name$/i), "docs");
+    await userEvent.click(within(dialog).getByRole("button", { name: /type a value instead/i }));
+    await userEvent.type(within(dialog).getByLabelText("Variable 1 value"), "v");
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(true));
+    expect(seen.filter((s) => s.method !== "GET").map((s) => `${s.method} ${s.path}`)).toEqual([
+      `PUT /teams/${TEAM}/mcp-servers/m2`,
+      `PUT /teams/${TEAM}/mcp-secrets/docs-env-TOKEN`,
+    ]);
   });
 
   it("sends a new URL with the rest unchanged, then reads the list again", async () => {
