@@ -1,6 +1,6 @@
 ---
 name: add-a-pattern
-description: Add a reasoning pattern to sdk/agent/patterns. Use when implementing a new PatternName — code mode, ReWOO, reflexion — or when changing how an existing pattern drives the model.
+description: Add a reasoning pattern to sdk/agent/patterns. Use when implementing a new PatternName — ReWOO, reflexion — or when changing how an existing pattern drives the model. Code mode is not a pattern: it is Spec.Code, which every pattern runs with.
 ---
 
 # Add a pattern to `sdk/agent/patterns`

@@ -110,8 +110,16 @@ func Report(events <-chan agent.Event) (modelCalls, lastInput int) {
 			}
 			fmt.Print(ev.Delta)
 		case agent.ToolCallEvent:
+			// A script's own calls are told beneath it.
+			if ev.ParentID != "" {
+				fmt.Printf("\n      ↳ %s(%s)", ev.Name, ev.Arguments)
+				continue
+			}
 			fmt.Printf("\n  → %s(%s)", ev.Name, ev.Arguments)
 		case agent.ToolResultEvent:
+			if ev.ParentID != "" {
+				continue
+			}
 			if ev.Err != "" {
 				fmt.Printf("\n  ← %s failed: %s", ev.Name, ev.Err)
 				continue

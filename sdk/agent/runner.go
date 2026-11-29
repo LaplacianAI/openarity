@@ -12,6 +12,7 @@ import (
 type Runner struct {
 	clientFor ClientFactory
 	patterns  map[PatternName]Pattern
+	code      CodeRuntime
 }
 
 func New(clientFor ClientFactory, patterns ...Pattern) (*Runner, error) {
@@ -125,6 +126,11 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 		}
 	}
 	spec.Tools = refusingAfterWrapUp(spec.Tools, box)
+	spec, err = withCode(spec, search, r.code, func(e Event) { emit(ctx, events, e) },
+		func(tools []Tool) []Tool { return refusingAfterWrapUp(tools, box) })
+	if err != nil {
+		return Result{}, err
+	}
 
 	client, err := r.clientFor(endpoint)
 	if err != nil {

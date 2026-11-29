@@ -18,6 +18,7 @@ go run ./examples/sessions
 go run ./examples/compaction
 go run ./examples/discovery
 go run ./examples/approval
+go run ./examples/code
 ```
 
 Or run every one of them:
@@ -42,6 +43,7 @@ make example
 | `discovery`  | forty tools, sent whole and then found by search: what each request reads, side by side |
 | `compaction` | a review that outgrows its budget: a 280 KiB result previewed and read back in parts, old turns cleared and folded into a summary, and a wrap-up that gets an answer before the budget is gone |
 | `approval`   | a run that stops on a tool call until a person says yes, then carries on from the same transcript |
+| `code`       | code mode: one script makes three tool calls in one turn, told beneath it, and the model reads back a number |
 | `gateway`  | not an example: the stub and the printing the others share            |
 
 ## Against a real gateway

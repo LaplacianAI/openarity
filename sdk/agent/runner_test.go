@@ -136,17 +136,17 @@ func TestRunDispatchesToTheNamedLoop(t *testing.T) {
 	t.Parallel()
 
 	react := &fakePattern{name: PatternReAct}
-	code := &fakePattern{name: PatternCode}
+	code := &fakePattern{name: PatternCustom}
 	r, err := New(clients(), react, code)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 
-	got, err := r.Run(t.Context(), Spec{Pattern: PatternCode, MaxSteps: 1}, nil, Endpoint{BaseURL: "http://gateway/v1"}, nil)
+	got, err := r.Run(t.Context(), Spec{Pattern: PatternCustom, MaxSteps: 1}, nil, Endpoint{BaseURL: "http://gateway/v1"}, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if got.Output != string(PatternCode) {
+	if got.Output != string(PatternCustom) {
 		t.Errorf("Output = %q, want the code pattern to have run", got.Output)
 	}
 	if len(react.calls()) != 0 {
@@ -160,7 +160,7 @@ func TestRunDispatchesToTheNamedLoop(t *testing.T) {
 func TestAnUnregisteredLoopIsRefusedAndSaysWhatExists(t *testing.T) {
 	t.Parallel()
 
-	r, err := New(clients(), &fakePattern{name: PatternReAct}, &fakePattern{name: PatternCode})
+	r, err := New(clients(), &fakePattern{name: PatternReAct}, &fakePattern{name: PatternCustom})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestAnUnregisteredLoopIsRefusedAndSaysWhatExists(t *testing.T) {
 	if err == nil {
 		t.Fatal("Run accepted a pattern nobody registered")
 	}
-	for _, want := range []string{"reflexion", "react", "code"} {
+	for _, want := range []string{"reflexion", "react", "custom"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error does not mention %q: %v", want, err)
 		}
@@ -305,7 +305,7 @@ func TestOneRunnerServesManyAgentsAtOnce(t *testing.T) {
 	t.Parallel()
 
 	react := &fakePattern{name: PatternReAct}
-	code := &fakePattern{name: PatternCode}
+	code := &fakePattern{name: PatternCustom}
 	r, err := New(clients(), react, code)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -324,7 +324,7 @@ func TestOneRunnerServesManyAgentsAtOnce(t *testing.T) {
 			// two different agents while a third agent switches patterns.
 			pattern := PatternReAct
 			if i%3 == 0 {
-				pattern = PatternCode
+				pattern = PatternCustom
 			}
 			spec := Spec{
 				Pattern:  pattern,

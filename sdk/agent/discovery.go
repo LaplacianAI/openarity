@@ -247,7 +247,7 @@ func checkDiscovery(tools []Tool, d *Discovery) error {
 
 func reservedName(name string) bool {
 	switch name {
-	case DescribeToolsName, CallToolName, SkillToolName, SkillResourceToolName, ReadOutputToolName:
+	case DescribeToolsName, CallToolName, SkillToolName, SkillResourceToolName, ReadOutputToolName, RunCodeToolName:
 		return true
 	}
 	return false
