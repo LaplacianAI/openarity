@@ -7,7 +7,6 @@ const (
 	PatternPlan       PatternName = "plan"
 	PatternReWOO      PatternName = "rewoo"
 	PatternReflection PatternName = "reflection"
-	PatternCode       PatternName = "code"
 	PatternCustom     PatternName = "custom"
 )
 
@@ -34,6 +33,9 @@ type Spec struct {
 	// Discovery holds tools found by search rather than sent up front; nil
 	// sends every tool.
 	Discovery *Discovery
+	// Code puts the tools behind run_code, for scripts to call; nil leaves
+	// it off. Any pattern runs with it.
+	Code *CodeMode
 }
 
 func System(prompt string) []Content {
