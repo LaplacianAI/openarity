@@ -153,8 +153,10 @@ ok "pandoc"
 # recalc.py needs, and the Node and Python packages no step above loaded.
 has "$(pdftotext filled.pdf -)" "Name"
 pdfimages -list filled.pdf >/dev/null
-magick -version >/dev/null 2>&1 || convert -version >/dev/null
-convert slide-1.png -crop 50x50+0+0 +repage crop.png
+# ImageMagick 7 is magick; bookworm's 6 is convert.
+im="$(command -v magick || command -v convert)"
+"$im" -version >/dev/null
+"$im" slide-1.png -crop 50x50+0+0 +repage crop.png
 [ -s crop.png ] || { echo "smoke: ImageMagick wrote no crop" >&2; exit 1; }
 fonts="$(fc-list)"
 for f in Carlito Caladea "Liberation Sans" "Liberation Serif" "DejaVu Sans"; do has "$fonts" "$f"; done
