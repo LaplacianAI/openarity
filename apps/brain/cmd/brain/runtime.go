@@ -102,8 +102,10 @@ func newRunJob(
 	if err != nil {
 		return nil, fmt.Errorf("building the streaming agent runner: %w", err)
 	}
+	// A root busy in a long call answers what its person writes meanwhile
+	// with one request of its own, on the clients its runs use.
 	executor := runtime.NewExecutor(dbStore, builder, d.runner, d.endpoint, postgres.New(dbStore.Pool()), logger).
-		WithStreaming(streamer)
+		WithStreaming(streamer).WithAsides(d.clients)
 	// A run's schedule and watch tools keep the rules the routes keep; a
 	// schedule run now from a chat goes to the workers through this
 	// executor, and a direct conversation is opened on its platform as the
