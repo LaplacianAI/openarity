@@ -24,6 +24,10 @@ const (
 	// repliesPerTree is how often a run and its delegates together tell the
 	// person something before the answer: past it they are narrating.
 	repliesPerTree = 10
+	// keepReplies is how many of those a nudge never spends (nudge.go), and
+	// reply's description asks the model to keep: for answering a person
+	// who writes while the tree works.
+	keepReplies = 2
 	// maxReply is one message, short of every platform's limit.
 	maxReply = 4000
 )

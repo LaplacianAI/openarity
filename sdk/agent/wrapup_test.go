@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -234,5 +236,35 @@ func TestANoteWaitingWhenTheRunEndsIsDropped(t *testing.T) {
 	}
 	if err := box.note(noteText); !errors.Is(err, ErrRunFinished) {
 		t.Fatalf("note() after close = %v, want ErrRunFinished", err)
+	}
+}
+
+// Notes given from many goroutines while the loop takes them are each in
+// the conversation exactly once: carried on every request after the one
+// they arrived at, never doubled, none lost.
+func TestNotesGivenAtOnceAreEachSentOnce(t *testing.T) {
+	box := &steerBox{}
+	const n = 100
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := box.note(fmt.Sprintf("note %d", i)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	for at := range 50 {
+		box.take(at) // the loop's requests, while the notes arrive
+	}
+	wg.Wait()
+	_, carried := box.take(50)
+	seen := map[string]int{}
+	for _, s := range carried {
+		seen[s.text]++
+	}
+	if len(seen) != n || len(carried) != n {
+		t.Fatalf("%d notes carried, %d distinct, want %d each once", len(carried), len(seen), n)
 	}
 }

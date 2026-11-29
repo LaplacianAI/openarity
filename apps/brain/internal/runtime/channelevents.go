@@ -55,16 +55,12 @@ func code(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "") + "`"
 }
 
-// teller writes a run's steps to its conversation's outbox, each named by the
-// run event it came from. Best effort: a step not told is logged, and the run
-// goes on to its answer.
-func (e *Executor) teller(ctx context.Context, row db.Run) func(seq int32, text string) {
-	tell, _ := e.tellerOf(ctx, row)
-	return tell
-}
-
-// tellerOf is teller, and whether the channel's reply mode is known: false
-// when reading it failed, so nil does not mean the channel shows no steps.
+// tellerOf is what writes a run's steps to its conversation's outbox, each
+// named by the run event it came from. Best effort: a step not told is
+// logged, and the run goes on to its answer.
+//
+// known is whether the channel's reply mode was read: false when reading it
+// failed, so a nil teller does not mean the channel shows no steps.
 func (e *Executor) tellerOf(ctx context.Context, row db.Run) (tell func(seq int32, text string), known bool) {
 	// Only a top-level run answers a channel, so a delegated one tells nothing.
 	if !row.ReplyToChannel {

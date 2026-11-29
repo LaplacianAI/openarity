@@ -13,9 +13,6 @@ const (
 	// quietFor is how long a tree that holds reply may say nothing to its
 	// person before a step of it is nudged to.
 	quietFor = 3 * time.Minute
-	// keepReplies is how many of the tree's repliesPerTree a nudge never
-	// spends: kept for answering a person who writes while it works.
-	keepReplies = 2
 	// countWithin bounds the count a nudge makes, so a slow store skips a
 	// nudge rather than holding up the run's recorder.
 	countWithin = 2 * time.Second
@@ -81,18 +78,25 @@ func (b *quietBook) markHeard(root uuid.UUID) {
 	q.mu.Unlock()
 }
 
+// saidCounter is what a nudge reads of the store: how often the tree has
+// told its person something.
+type saidCounter interface {
+	CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error)
+}
+
 // nudging is a run of a tree whose root listens: as each of its steps
 // starts, due says whether the tree has been quiet long enough to be nudged.
 type nudging struct {
-	book    *quietBook
-	root    uuid.UUID
-	replies ReplyStore
+	book *quietBook
+	root uuid.UUID
+	said saidCounter
 }
 
 // due is true once per quiet stretch: the tree has said nothing for
 // quietFor, has not been nudged since it last spoke, and has more than
 // keepReplies of its replies left. True marks it nudged, and gen is the
-// stretch it was marked in. A count that fails, or is slow, nudges nothing.
+// stretch it was marked in. A count that fails, or is slow, nudges nothing,
+// and the tree is not counted again for another quietFor.
 func (n *nudging) due(ctx context.Context) (gen uint64, ok bool) {
 	q, ok := n.book.of(n.root)
 	if !ok {
@@ -110,13 +114,18 @@ func (n *nudging) due(ctx context.Context) (gen uint64, ok bool) {
 	// count must not hold up the person being told something.
 	count, cancel := context.WithTimeout(ctx, countWithin)
 	defer cancel()
-	said, err := n.replies.CountSaidInTree(count, n.root)
-	if err != nil {
-		return 0, false
-	}
+	said, err := n.said.CountSaidInTree(count, n.root)
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if err != nil {
+		// A store that cannot answer now is asked again a stretch later,
+		// not at every step.
+		if q.gen == gen {
+			q.at = n.book.now()
+		}
+		return 0, false
+	}
 	if said >= repliesPerTree-keepReplies {
 		q.spent = true
 		return 0, false

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -43,7 +44,7 @@ func quietTree(t *testing.T, said int64) (*nudging, *clock, *replyStore) {
 	root := uuid.New()
 	t.Cleanup(book.listen(root))
 	s := &replyStore{said: said}
-	return &nudging{book: book, root: root, replies: s}, c, s
+	return &nudging{book: book, root: root, said: s}, c, s
 }
 
 func isDue(t *testing.T, n *nudging) bool {
@@ -95,8 +96,12 @@ func TestATreeWithTwoRepliesLeftIsNotNudged(t *testing.T) {
 	for _, tc := range []struct {
 		said int64
 		want bool
-	}{{7, true}, {8, false}, {10, false}} {
-		t.Run("", func(t *testing.T) {
+	}{
+		{repliesPerTree - keepReplies - 1, true},
+		{repliesPerTree - keepReplies, false},
+		{repliesPerTree, false},
+	} {
+		t.Run(fmt.Sprintf("%d said", tc.said), func(t *testing.T) {
 			n, c, s := quietTree(t, tc.said)
 			counts := 0
 			s.onCount = func(context.Context) { counts++ }
@@ -116,7 +121,9 @@ func TestATreeWithTwoRepliesLeftIsNotNudged(t *testing.T) {
 	}
 }
 
-func TestACountThatFailsNudgesNothingAndIsTriedAgain(t *testing.T) {
+// A store that cannot count is asked again a stretch later, not at every
+// step.
+func TestACountThatFailsNudgesNothingAndIsAskedAgainAStretchLater(t *testing.T) {
 	n, c, s := quietTree(t, 0)
 	s.countErr = errors.New("database down")
 	c.pass(quietFor)
@@ -124,8 +131,15 @@ func TestACountThatFailsNudgesNothingAndIsTriedAgain(t *testing.T) {
 		t.Fatal("nudged without knowing how many replies are left")
 	}
 	s.countErr = nil
+	counts := 0
+	s.onCount = func(context.Context) { counts++ }
+	c.pass(quietFor - time.Second)
+	if isDue(t, n) || counts != 0 {
+		t.Fatalf("asked again %d times within a stretch of the failure", counts)
+	}
+	c.pass(time.Second)
 	if !isDue(t, n) {
-		t.Fatal("a count that failed once kept the stretch from being nudged")
+		t.Fatal("not nudged a stretch after the failure")
 	}
 }
 
@@ -136,7 +150,7 @@ func TestATreeNoRootListensForIsNeverNudged(t *testing.T) {
 	book := newQuietBook(c.now)
 	root := uuid.New()
 	book.listen(root)()
-	n := &nudging{book: book, root: root, replies: &replyStore{}}
+	n := &nudging{book: book, root: root, said: &replyStore{}}
 	c.pass(time.Hour)
 	if isDue(t, n) {
 		t.Fatal("a tree no root listens for was nudged")
@@ -179,6 +193,10 @@ func TestHearingFromTheTreeWhileItCountsCancelsTheNudge(t *testing.T) {
 func TestMarkingHeardDoesNotWaitForACount(t *testing.T) {
 	n, c, s := quietTree(t, 0)
 	counting, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	// Freed on a failure too, so the count's goroutine does not outlive it.
+	t.Cleanup(free)
 	s.onCount = func(context.Context) {
 		close(counting)
 		<-release
@@ -198,26 +216,40 @@ func TestMarkingHeardDoesNotWaitForACount(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("marking the tree heard waited for a count")
 	}
-	close(release)
+	free()
 	if <-done {
 		t.Fatal("nudged a tree that spoke while it was counted")
 	}
 }
 
-// A count that hangs gives up within countWithin, nudging nothing, so the
+// A count that hangs gives up after countWithin, nudging nothing, so the
 // recorder that asked carries on.
 func TestACountIsGivenAWhileAndNoLonger(t *testing.T) {
 	n, c, s := quietTree(t, 0)
-	var left time.Duration
-	s.onCount = func(ctx context.Context) {
-		if until, ok := ctx.Deadline(); ok {
-			left = time.Until(until)
-		}
-	}
+	s.onCount = func(ctx context.Context) { <-ctx.Done() }
 	c.pass(quietFor)
-	isDue(t, n)
-	if left <= 0 || left > countWithin {
-		t.Fatalf("the count had %v to answer, want at most %v", left, countWithin)
+	start := time.Now()
+	if isDue(t, n) {
+		t.Fatal("nudged on a count that never answered")
+	}
+	if took := time.Since(start); took < countWithin || took > countWithin+time.Second {
+		t.Fatalf("the count was given %v, want %v", took, countWithin)
+	}
+}
+
+// Each tree is its own: hearing from one starts no other's quiet again.
+func TestTreesAreQuietApart(t *testing.T) {
+	a, c, s := quietTree(t, 0)
+	other := uuid.New()
+	t.Cleanup(a.book.listen(other))
+	b := &nudging{book: a.book, root: other, said: s}
+	c.pass(quietFor)
+	a.book.markHeard(a.root)
+	if !isDue(t, b) {
+		t.Fatal("hearing from one tree started another's quiet again")
+	}
+	if isDue(t, a) {
+		t.Fatal("the tree that spoke was nudged")
 	}
 }
 
@@ -225,7 +257,7 @@ func TestACountIsGivenAWhileAndNoLonger(t *testing.T) {
 // tree, whichever of its runs takes the step.
 func TestATreesRunsShareOneNudge(t *testing.T) {
 	root, c, s := quietTree(t, 0)
-	delegate := &nudging{book: root.book, root: root.root, replies: s}
+	delegate := &nudging{book: root.book, root: root.root, said: s}
 	c.pass(quietFor)
 	if !isDue(t, delegate) {
 		t.Fatal("the delegate's step was not nudged")
@@ -300,10 +332,14 @@ func TestARunWrappingUpIsNotNudged(t *testing.T) {
 // A run that finished before taking the note, or ended on the step it was
 // nudged at, never carried it: the tree's next step may be nudged instead.
 func TestANudgeTheRunNeverCarriedIsTakenBack(t *testing.T) {
-	for name, end := range map[string]func(*softLines, *fakeRun){
-		"finished":  func(_ *softLines, run *fakeRun) { run.noteErr = agent.ErrRunFinished },
-		"last step": func(*softLines, *fakeRun) {},
+	for _, tc := range []struct {
+		name string
+		end  func(*softLines, *fakeRun)
+	}{
+		{"finished", func(_ *softLines, run *fakeRun) { run.noteErr = agent.ErrRunFinished }},
+		{"last step", func(*softLines, *fakeRun) {}},
 	} {
+		name, end := tc.name, tc.end
 		t.Run(name, func(t *testing.T) {
 			n, c, _ := quietTree(t, 0)
 			lines, run := lined(n)
@@ -324,7 +360,7 @@ func TestReplyAsksForAFirstLineAndKeepsTwoForThePerson(t *testing.T) {
 	for _, want := range []string{
 		"Before work that will take more than a moment (several tool calls, a delegate, a long command), " +
 			"say first, in a line, what you are about to do.",
-		"keep the last 2 for answering what they write while you work.",
+		fmt.Sprintf("keep the last %d for answering what they write while you work.", keepReplies),
 	} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("reply's description is %q, want it to contain %q", desc, want)
@@ -341,7 +377,7 @@ func heardReply(t *testing.T, reach db.GetReplyReachRow) (*replyFixture, *nudgin
 	f.builder.quiet = newQuietBook(c.now)
 	t.Cleanup(f.builder.quiet.listen(f.run.RootRunID))
 	c.pass(quietFor)
-	return f, &nudging{book: f.builder.quiet, root: f.run.RootRunID, replies: f.store}
+	return f, &nudging{book: f.builder.quiet, root: f.run.RootRunID, said: f.store}
 }
 
 func TestWhatReplySaysIsHeard(t *testing.T) {
@@ -367,11 +403,12 @@ func TestAReplyThatDidNotReachThePersonIsNotHeard(t *testing.T) {
 }
 
 func TestASideAnswerIsHeardOnceItIsPosted(t *testing.T) {
-	for name, tc := range map[string]struct {
+	for _, tc := range []struct {
+		name    string
 		postErr error
 		heard   bool
-	}{"posted": {nil, true}, "not posted": {errors.New("down"), false}} {
-		t.Run(name, func(t *testing.T) {
+	}{{"posted", nil, true}, {"not posted", errors.New("down"), false}} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
 			f.rows.postErr = tc.postErr
 			c := newClock()
@@ -382,7 +419,7 @@ func TestASideAnswerIsHeardOnceItIsPosted(t *testing.T) {
 			c.pass(quietFor)
 
 			_ = f.a.tick(t.Context())
-			n := &nudging{book: book, root: root, replies: &replyStore{}}
+			n := &nudging{book: book, root: root, said: &replyStore{}}
 			if got := !isDue(t, n); got != tc.heard {
 				t.Fatalf("heard = %v, want %v", got, tc.heard)
 			}
@@ -435,7 +472,11 @@ func TestWhichRunsAreNudged(t *testing.T) {
 // moves only as the run's graph searches run, which the recorder has always
 // finished the step's nudge by.
 func TestAQuietChannelRunIsNudgedOnceUnlessItsChannelShowsEachStep(t *testing.T) {
-	for mode, want := range map[string]int{"final": 1, "events": 0} {
+	for _, tc := range []struct {
+		mode string
+		want int
+	}{{"final", 1}, {"events", 0}} {
+		mode, want := tc.mode, tc.want
 		t.Run(mode, func(t *testing.T) {
 			f := newExecFixture(t, nil)
 			var session, channel uuid.UUID
@@ -450,7 +491,7 @@ func TestAQuietChannelRunIsNudgedOnceUnlessItsChannelShowsEachStep(t *testing.T)
 			f.exec.builder.WithReplies(f.store)
 			f.exec.kickEvent = (&stepKicks{}).kick
 			c := newClock()
-			f.exec.quiet.now = c.now
+			f.exec.WithClock(c.now)
 			// Step 1 is not quiet; its search passes four minutes, so step 2 is.
 			f.graph.onSearch = func() { c.pass(4 * time.Minute) }
 			f.answersAChannel(t)
@@ -469,6 +510,12 @@ func TestAQuietChannelRunIsNudgedOnceUnlessItsChannelShowsEachStep(t *testing.T)
 			if _, ok := f.exec.quiet.of(f.run); ok {
 				t.Error("the root still listens after it ended")
 			}
+			// The nudge is the run's own: it tells the person nothing itself.
+			var said int
+			f.mustScan(t, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &said)
+			if said != 0 {
+				t.Errorf("%d said events from a run that never replied", said)
+			}
 		})
 	}
 }
@@ -482,7 +529,7 @@ func TestANudgeAtARunsLastStepIsTakenBack(t *testing.T) {
 		agent.Endpoint{BaseURL: "http://model.test"})
 	f.exec.builder.WithReplies(f.store)
 	c := newClock()
-	f.exec.quiet.now = c.now
+	f.exec.WithClock(c.now)
 	var tree *quiet
 	f.graph.onSearch = func() {
 		tree, _ = f.exec.quiet.of(f.run)
@@ -503,5 +550,37 @@ func TestANudgeAtARunsLastStepIsTakenBack(t *testing.T) {
 	}
 	if n := strings.Count(textOf(f.model.requests()[1].Messages), nudgeText); n != 0 {
 		t.Errorf("the last request holds the nudge %d times; it was given after that request left", n)
+	}
+}
+
+// End to end: a resumed root carries on the delegate its worker left before
+// it takes a step of its own, and that delegate, quiet for three minutes, is
+// nudged within the root's tree.
+func TestADelegateCarriedOnAtAResumeIsNudged(t *testing.T) {
+	look := func(id string) turn { return callTool(id, GraphToolName, `{"query":"lease"}`) }
+	f := newExecFixture(t, newScripted(look("x2"), look("x3"),
+		answer("the bug is on line 412", 1, 1), answer("carried on", 1, 1)))
+	f.resumes(t, []agent.Message{userSaid(runInput), delegated("call_1")})
+	f.orphan(t, f.run, f.agent, "call_1", 120, userSaid("find the bug in send.go"))
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+	f.exec.builder.WithReplies(f.store)
+	c := newClock()
+	f.exec.WithClock(c.now)
+	f.graph.onSearch = func() { c.pass(4 * time.Minute) }
+	f.answersAChannel(t)
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	reqs := f.model.requests()
+	if len(reqs) != 4 {
+		t.Fatalf("the model was asked %d times, want the delegate's three and the root's one", len(reqs))
+	}
+	if got := strings.Count(textOf(reqs[2].Messages), nudgeText); got != 1 {
+		t.Errorf("the delegate's last request holds the nudge %d times, want 1", got)
+	}
+	if strings.Contains(textOf(reqs[3].Messages), nudgeText) {
+		t.Error("the root was nudged in the stretch its delegate already was")
 	}
 }

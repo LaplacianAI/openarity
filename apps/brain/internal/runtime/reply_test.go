@@ -47,6 +47,9 @@ func (s *replyStore) GetReplyReach(context.Context, uuid.UUID) (db.GetReplyReach
 func (s *replyStore) CountSaidInTree(ctx context.Context, _ uuid.UUID) (int64, error) {
 	if s.onCount != nil {
 		s.onCount(ctx)
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 	}
 	if s.spoken != nil {
 		return s.said + s.spoken(), s.countErr

@@ -148,11 +148,11 @@ type softLines struct {
 	// nudger is the run's tree's nudge, for a run of a tree whose root
 	// listens (nudge.go); nil nudges nothing. Set before it starts.
 	nudger *nudging
-	// step is the run's latest, and nudged the step it was nudged at with
+	// step is the run's latest, and nudgedAt the step it was nudged at with
 	// the stretch it was marked in: touched only by the recorder, and read
 	// by ended once the recorder is done.
 	step     int
-	nudged   int
+	nudgedAt int
 	nudgeGen uint64
 }
 
@@ -237,14 +237,14 @@ func (l *softLines) nudge(ctx context.Context) {
 		l.nudger.unnudge(gen)
 		return
 	}
-	l.nudged, l.nudgeGen = l.step, gen
+	l.nudgedAt, l.nudgeGen = l.step, gen
 }
 
 // ended takes back a nudge the run ended before carrying: given at its last
 // step, its note had no request left to ride, and the tree's other runs may
 // still be nudged in this stretch. Called once the recorder is done.
 func (l *softLines) ended() {
-	if l.nudger != nil && l.nudged > 0 && l.nudged == l.step {
+	if l.nudger != nil && l.nudgedAt > 0 && l.nudgedAt == l.step {
 		l.nudger.unnudge(l.nudgeGen)
 	}
 }
