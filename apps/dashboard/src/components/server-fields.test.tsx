@@ -65,6 +65,7 @@ describe("a command server's environment", () => {
       <ServerFields
         draft={d}
         set={(p) => setD((x) => ({ ...x, ...p }))}
+        teamId={writesSecrets ? "t1" : undefined}
         writesSecrets={writesSecrets}
       />
     );

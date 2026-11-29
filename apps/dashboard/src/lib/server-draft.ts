@@ -24,6 +24,12 @@ export function newEnvRow(writesSecrets: boolean): EnvRow {
 }
 
 /**
+ * The server a row is in: its team and its name. With no team, as in a
+ * draft that writes no secret, no secret is a row's own.
+ */
+export type Owner = { teamId: string | undefined; server: string };
+
+/**
  * A row as the server it is in names it. A stored value is the one the form
  * keeps for this server and this variable; any other secret, after the server
  * or the variable is renamed, is shown as the reference it is, so nothing
@@ -31,29 +37,29 @@ export function newEnvRow(writesSecrets: boolean): EnvRow {
  * over. A reference to this one's own reads as stored again, so renaming back
  * restores it.
  */
-export function ownedEnvRow(row: EnvRow, serverName: string): EnvRow {
+export function ownedEnvRow(row: EnvRow, owner: Owner): EnvRow {
   if (row.kind === "reference") {
     const ref = row.ref.trim();
-    return isOwnEnvRef(ref, serverName, row.name.trim())
+    return isOwnEnvRef(ref, owner, row.name.trim())
       ? { kind: "value", name: row.name, value: "", stored: ref }
       : row;
   }
-  if (!row.stored || isOwnEnvRef(row.stored, serverName, row.name.trim())) return row;
+  if (!row.stored || isOwnEnvRef(row.stored, owner, row.name.trim())) return row;
   // A value typed is written as this one's own; the other secret is not named.
   return row.value
     ? { ...row, stored: null }
     : { kind: "reference", name: row.name, ref: row.stored };
 }
 
-/** A row renamed, in the server of that name. */
-export function renamedEnvRow(row: EnvRow, name: string, serverName: string): EnvRow {
-  return ownedEnvRow({ ...row, name }, serverName);
+/** A row renamed, in the server it is in. */
+export function renamedEnvRow(row: EnvRow, name: string, owner: Owner): EnvRow {
+  return ownedEnvRow({ ...row, name }, owner);
 }
 
 /** A row switched between a value and a reference, keeping the secret it names. */
-export function toggledEnvRow(row: EnvRow, serverName: string): EnvRow {
+export function toggledEnvRow(row: EnvRow, owner: Owner): EnvRow {
   if (row.kind === "value") return { kind: "reference", name: row.name, ref: row.stored ?? "" };
-  const owned = ownedEnvRow(row, serverName);
+  const owned = ownedEnvRow(row, owner);
   return owned.kind === "value"
     ? owned
     : { kind: "value", name: row.name, value: "", stored: null };
@@ -240,7 +246,7 @@ export function draftOf(s: MCPServer): ServerDraft {
     authRef: s.auth_secret_ref ?? "",
     command: (s.command ?? []).join("\n"),
     env: Object.entries(s.env ?? {}).map(([k, v]) =>
-      ownedEnvRow({ kind: "reference", name: k, ref: v }, s.name),
+      ownedEnvRow({ kind: "reference", name: k, ref: v }, { teamId: s.team_id, server: s.name }),
     ),
     vars: Object.entries(s.vars ?? {})
       .map(([k, v]) => `${k}=${v}`)
@@ -294,10 +300,13 @@ export function envRef(teamId: string, serverName: string, variable: string): st
   return mcpRef(teamId, envSecretName(serverName, variable), ENV_KEY);
 }
 
-/** Whether a reference is to the secret this server's form keeps this variable's value in. */
-function isOwnEnvRef(ref: string, serverName: string, variable: string): boolean {
-  const team = /^teams\/([^/]+)\/mcp\//.exec(ref)?.[1];
-  return team !== undefined && ref === envRef(team, serverName, variable);
+/**
+ * Whether a reference is to the secret this server's form keeps this
+ * variable's value in: in this team, so one shaped like it in another is a
+ * reference, not this server's stored value.
+ */
+function isOwnEnvRef(ref: string, owner: Owner, variable: string): boolean {
+  return owner.teamId !== undefined && ref === envRef(owner.teamId, owner.server, variable);
 }
 
 /**

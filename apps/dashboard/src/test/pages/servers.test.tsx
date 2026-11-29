@@ -654,7 +654,7 @@ describe("registering a server", () => {
     );
   });
 
-  it("shows the server it saved once a form that kept a value back is closed", async () => {
+  it("shows the server it saved once a form that kept a value back is closed, and says what it lacks", async () => {
     const mail = { ...github, id: "m8", name: "mail", url: undefined, command: ["npx"] };
     brain({
       ...team(["tool:write"]),
@@ -671,6 +671,19 @@ describe("registering a server", () => {
     const dialog = await screen.findByRole("dialog", { name: /edit server/i });
     await userEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
     expect(await screen.findByRole("dialog", { name: /mail/ })).toBeVisible();
+    // Closed, what was typed is gone: the server names a secret that holds nothing yet.
+    expect(toasts.error).toHaveBeenCalledWith(
+      "mail is saved without IMAP_PASS's value: edit it and type it again.",
+    );
+    expect(toasts.success).not.toHaveBeenCalled();
+  });
+
+  it("says nothing more when a form with nothing kept back is closed", async () => {
+    brain({ ...team(["tool:write"]), ...servers });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 
   it("refuses a variable the brain cannot set before anything is written", async () => {
@@ -952,6 +965,26 @@ describe("editing a server", () => {
       `PUT /teams/${TEAM}/mcp-servers/m2`,
       `PUT /teams/${TEAM}/mcp-secrets/files-env-TOKEN`,
     ]);
+  });
+
+  it("shows a stored value as stored again once the server is renamed back", async () => {
+    const kept = { ...files, env: { TOKEN: `teams/${TEAM}/mcp/files-env-TOKEN#value` } };
+    brain({
+      ...team(["tool:write"]),
+      ...servers,
+      "GET /teams/{id}/mcp-servers": { body: { items: [kept] } },
+    });
+    showServers();
+
+    const dialog = await editing("files");
+    const name = within(dialog).getByLabelText(/^name$/i);
+    await userEvent.type(name, "2");
+    expect(within(dialog).queryByLabelText("Variable 1 value")).toBeNull();
+    await userEvent.type(name, "{Backspace}");
+    expect(within(dialog).getByLabelText("Variable 1 value")).toHaveAttribute(
+      "placeholder",
+      "Stored. Type to replace it.",
+    );
   });
 
   it("names a renamed server's stored value by its reference, and writes a new one as its own", async () => {

@@ -1018,8 +1018,8 @@ function ServerDialog({
   });
   const [problem, setProblem] = useState<string | null>(null);
   // A server saved while a secret was not: the form stays open on it, and Save tries again.
-  const [saved, setSaved] = useState<MCPServer | null>(null);
-  const target = saved ?? server;
+  const [saved, setSaved] = useState<{ server: MCPServer; unkept: string[] } | null>(null);
+  const target = saved?.server ?? server;
   const set = (patch: Partial<ServerDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
   const qc = useQueryClient();
@@ -1031,11 +1031,17 @@ function ServerDialog({
     save.reset();
     onClose();
   };
-  // Closed after a save that kept a secret back, the server it saved is still the caller's to show.
+  // Closed after a save that kept a secret back, the server it saved is still
+  // the caller's to show, and what it names but does not hold is said once more.
   const close = () => {
     const s = saved;
     finish();
-    if (s) onSaved(s);
+    if (!s) return;
+    onSaved(s.server);
+    const them = s.unkept.length > 1;
+    toast.error(
+      `${s.server.name} is saved without ${listed(s.unkept)}: edit it and type ${them ? "them" : "it"} again.`,
+    );
   };
   const save = useMutation({
     // Its variables hold what was typed: none of it is kept once the dialog is done.
@@ -1069,7 +1075,7 @@ function ServerDialog({
       if (failed.length > 0) {
         // The server stands, naming a secret that was not written: the form
         // keeps what was typed, so Save writes it again.
-        setSaved(s);
+        setSaved({ server: s, unkept: failed.map((w) => w.what) });
         const them = failed.length > 1;
         setProblem(
           `Saved ${s.name}, but ${listed(failed.map((w) => w.what))} ${them ? "were" : "was"} not kept: ${why}. Press Save to try again.`,
@@ -1119,6 +1125,7 @@ function ServerDialog({
           <ServerFields
             draft={draft}
             set={set}
+            teamId={teamId}
             writesSecrets
             tokenSet={Boolean(target?.auth_secret_ref)}
             clientSecretSet={Boolean(target?.oauth_client_secret_ref)}

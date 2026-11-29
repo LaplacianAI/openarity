@@ -39,14 +39,15 @@ written to the secret store, and the server names it:
 - **Names no other server's secret could have.** A server whose name holds
   `-env-`, or ends in `-env` or `-oauth`, names its secrets by reference only,
   since a secret written for it could be another server's (`x-env-Y` is
-  server `x`'s variable `Y`). A stored value belongs to its server and its
-  variable: rename either, and the row shows the secret as a reference, until
-  it is renamed back or a new value is typed.
+  server `x`'s variable `Y`). A stored value belongs to its team, its server
+  and its variable: rename either, and the row shows the secret as a
+  reference, until it is renamed back or a new value is typed. A reference
+  into another team's secrets is always shown as a reference.
 - **If a write fails.** The form saves the server first, so a server the
   brain refuses writes no secret. When the server saves and a secret does
   not, the form stays open, says which one, and **Save** writes it again;
-  closed instead, the server names a secret that holds nothing, or still the
-  old value, until it is typed again.
+  closed instead, the dashboard says what the server lacks: it names a
+  secret that holds nothing, or still the old value, until it is typed again.
 
 `oa mcp-servers secret <team> <name> <key>` writes one from stdin, and a
 builder proposal's card offers **Set** for each secret it needs. All of these

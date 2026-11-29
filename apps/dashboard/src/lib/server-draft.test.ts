@@ -110,6 +110,9 @@ describe("the npm registry hint", () => {
   });
 });
 
+/** A server named so, in team t1. */
+const at = (server: string) => ({ teamId: "t1", server });
+
 describe("a command server's environment", () => {
   const typed = {
     ...mail,
@@ -167,11 +170,11 @@ describe("a command server's environment", () => {
 
   it("shows a stored value as a reference once its row is renamed, and stored again renamed back", () => {
     const row = { kind: "value" as const, name: "IMAP_PASS", value: "", stored: STORED };
-    const renamed = renamedEnvRow(row, "IMAP_PASSWORD", "mail");
+    const renamed = renamedEnvRow(row, "IMAP_PASSWORD", at("mail"));
     expect(renamed).toEqual({ kind: "reference", name: "IMAP_PASSWORD", ref: STORED });
-    expect(renamedEnvRow(renamed, "IMAP_PASS", "mail")).toEqual(row);
+    expect(renamedEnvRow(renamed, "IMAP_PASS", at("mail"))).toEqual(row);
     // A value typed is written as the new name's own, and the old secret is not named.
-    expect(renamedEnvRow({ ...row, value: "x" }, "B", "mail")).toEqual({
+    expect(renamedEnvRow({ ...row, value: "x" }, "B", at("mail"))).toEqual({
       kind: "value",
       name: "B",
       value: "x",
@@ -181,16 +184,16 @@ describe("a command server's environment", () => {
 
   it("keeps a stored value across a switch, and takes no other secret for one", () => {
     const row = { kind: "value" as const, name: "IMAP_PASS", value: "", stored: STORED };
-    const asRef = toggledEnvRow(row, "mail");
+    const asRef = toggledEnvRow(row, at("mail"));
     expect(asRef).toEqual({ kind: "reference", name: "IMAP_PASS", ref: STORED });
-    expect(toggledEnvRow(asRef, "mail")).toEqual(row);
+    expect(toggledEnvRow(asRef, at("mail"))).toEqual(row);
     // Another server's secret, or some other one, is no stored value of this one.
     for (const [ref, server] of [
       [STORED, "other"],
       ["teams/t1/mcp/x#y", "mail"],
     ] as const) {
       expect(
-        toggledEnvRow({ kind: "reference", name: "IMAP_PASS", ref }, server),
+        toggledEnvRow({ kind: "reference", name: "IMAP_PASS", ref }, at(server)),
         `${ref} in ${server}`,
       ).toEqual({ kind: "value", name: "IMAP_PASS", value: "", stored: null });
     }
@@ -203,12 +206,26 @@ describe("a command server's environment", () => {
       { kind: "reference", name: "IMAP_PASS", ref: old },
     ]);
     const row = { kind: "value" as const, name: "IMAP_PASS", value: "", stored: STORED };
-    expect(ownedEnvRow(row, "mail2")).toEqual({
+    expect(ownedEnvRow(row, at("mail2"))).toEqual({
       kind: "reference",
       name: "IMAP_PASS",
       ref: STORED,
     });
-    expect(ownedEnvRow(row, "mail")).toEqual(row);
+    expect(ownedEnvRow(row, at("mail"))).toEqual(row);
+  });
+
+  it("takes no secret of another team for a stored value, even one named like this server's", () => {
+    const elsewhere = "teams/t2/mcp/mail-env-IMAP_PASS#value";
+    expect(draftOf({ ...stored, env: { IMAP_PASS: elsewhere } }).env).toEqual([
+      { kind: "reference", name: "IMAP_PASS", ref: elsewhere },
+    ]);
+    const ref = { kind: "reference" as const, name: "IMAP_PASS", ref: elsewhere };
+    expect(toggledEnvRow(ref, at("mail"))).toMatchObject({ kind: "value", stored: null });
+    // A draft has no team: nothing in it is a server's own stored value.
+    expect(ownedEnvRow(ref, { teamId: undefined, server: "mail" })).toEqual(ref);
+    expect(
+      ownedEnvRow({ ...ref, ref: STORED }, { teamId: undefined, server: "mail" }),
+    ).toMatchObject({ kind: "reference" });
   });
 });
 

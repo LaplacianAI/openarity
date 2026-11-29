@@ -12,6 +12,7 @@ import {
   missesRegistry,
   NPM_REGISTRY,
   newEnvRow,
+  type Owner,
   ownedEnvRow,
   renamedEnvRow,
   type ServerDraft,
@@ -26,12 +27,15 @@ import {
 export function ServerFields({
   draft,
   set,
+  teamId,
   writesSecrets = false,
   tokenSet = false,
   clientSecretSet = false,
 }: {
   draft: ServerDraft;
   set: (patch: Partial<ServerDraft>) => void;
+  /** The team the server is in, whose secrets a stored value is kept in; none in a draft. */
+  teamId?: string;
   /** Offer a token, and environment values, to write to the secret store, as the Servers screen does. */
   writesSecrets?: boolean;
   /** The server already names a token. */
@@ -53,7 +57,8 @@ export function ServerFields({
           onChange={(e) => {
             const name = e.target.value;
             // Renamed, a stored value is another server's secret: shown as the reference it is.
-            set({ name, env: draft.env.map((r) => ownedEnvRow(r, name.trim())) });
+            const owner = { teamId, server: name.trim() };
+            set({ name, env: draft.env.map((r) => ownedEnvRow(r, owner)) });
           }}
         />
       </Field>
@@ -154,7 +159,7 @@ export function ServerFields({
           <EnvFields
             rows={draft.env}
             set={(env) => set({ env })}
-            server={draft.name.trim()}
+            owner={{ teamId, server: draft.name.trim() }}
             writesSecrets={writesSecrets}
           />
           <Field
@@ -220,13 +225,13 @@ export function ServerFields({
 function EnvFields({
   rows,
   set,
-  server,
+  owner,
   writesSecrets,
 }: {
   rows: EnvRow[];
   set: (rows: EnvRow[]) => void;
-  /** The server's name, whose own secrets a stored value is kept in. */
-  server: string;
+  /** The server the rows are in, whose own secrets a stored value is kept in. */
+  owner: Owner;
   writesSecrets: boolean;
 }) {
   const add = useRef<HTMLButtonElement>(null);
@@ -252,7 +257,7 @@ function EnvFields({
               autoComplete="off"
               spellCheck={false}
               className="font-mono"
-              onChange={(e) => change(i, renamedEnvRow(row, e.target.value, server))}
+              onChange={(e) => change(i, renamedEnvRow(row, e.target.value, owner))}
             />
             {row.kind === "value" && asValue ? (
               <Input
@@ -296,7 +301,7 @@ function EnvFields({
                 // Its words first, then which row: each switch is told apart, and still found by what it says.
                 aria-label={`${switchSays} for ${what.toLowerCase()}`}
                 className="col-start-2 justify-self-start text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                onClick={() => change(i, toggledEnvRow(row, server))}
+                onClick={() => change(i, toggledEnvRow(row, owner))}
               >
                 {switchSays}
               </button>
