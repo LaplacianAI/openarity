@@ -17,9 +17,9 @@ func (SteerEvent) event() {}
 type steer struct {
 	text string
 	at   int
-	// wrap is the caller's words, a wrap-up or a note, rather than
-	// something the user said.
-	wrap bool
+	// verbatim is the caller's words, a wrap-up or a note, sent as they
+	// are rather than as something the user said.
+	verbatim bool
 }
 
 type steerBox struct {
@@ -39,6 +39,8 @@ type steerBox struct {
 	notes []string
 }
 
+// note queues text for the next request, as the caller's words. A run that
+// has finished takes none.
 func (b *steerBox) note(text string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -104,11 +106,11 @@ func (b *steerBox) take(at int) (fresh []string, carried []steer) {
 		b.carried = append(b.carried, steer{text: text, at: at})
 	}
 	for _, text := range b.notes {
-		b.carried = append(b.carried, steer{text: text, at: at, wrap: true})
+		b.carried = append(b.carried, steer{text: text, at: at, verbatim: true})
 	}
 	b.notes = nil
 	if b.wrapUp != "" {
-		b.carried = append(b.carried, steer{text: b.wrapUp, at: at, wrap: true})
+		b.carried = append(b.carried, steer{text: b.wrapUp, at: at, verbatim: true})
 		b.wrapUp = ""
 	}
 	return fresh, slices.Clone(b.carried)
@@ -189,7 +191,7 @@ func (c *steeringClient) apply(ctx context.Context, msgs []Message) ([]Message, 
 
 func steerMessage(s steer) Message {
 	text := "The user sent this while you were working:\n" + s.text
-	if s.wrap {
+	if s.verbatim {
 		text = s.text
 	}
 	return Message{Role: RoleUser, Content: []Content{{Type: ContentText, Text: text}}}

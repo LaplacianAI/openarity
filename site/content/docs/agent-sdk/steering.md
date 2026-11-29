@@ -170,11 +170,13 @@ finished run returns `ErrRunFinished`. A budget is where it is for: see
 
 ## Handing a run a line of your own
 
-`run.Note(text)` is a wrap-up that refuses nothing: its text reaches the model
-on its next request as the caller's words, is not announced as a
-`SteerEvent`, and the run carries on. Openarity's brain uses it to remind a
-quiet run to tell its person what it is doing. Each note is sent once, and a
-finished run returns `ErrRunFinished`.
+`run.Note(text)` sends text with the next request, word for word, as your
+words and not the user's. It is not announced as a `SteerEvent`, and unlike a
+wrap-up every tool still works, so the run carries on. Use it for what the
+code running the loop knows and the model does not: time or steps running
+out, a build that finished, a reminder to tell the user what it is doing.
+Each note is sent once and then stays in the run's messages, so a resumed
+conversation shows it as history. A finished run returns `ErrRunFinished`.
 
 ## Carrying on for a steer that arrived too late
 

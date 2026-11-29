@@ -143,7 +143,7 @@ func TestAToolWithFilesRefusesOnceAWrapUpIsAsked(t *testing.T) {
 	}
 }
 
-const noteText = "Your person has heard nothing from you for 3 minutes."
+const noteText = "The build you started has finished; its log is in build.log."
 
 func TestANoteReachesTheModelAsTheCallersWordsAndRefusesNothing(t *testing.T) {
 	box := &steerBox{}
@@ -191,5 +191,48 @@ func TestANoteToAFinishedRunSaysSo(t *testing.T) {
 	}
 	if err := run.Note(noteText); !errors.Is(err, ErrRunFinished) {
 		t.Fatalf("Note() = %v, want ErrRunFinished", err)
+	}
+}
+
+// What the user said, the caller's notes and a wrap-up reach the model in the
+// order they were given, and only the user's words are announced.
+func TestNotesKeepTheirOrderAmongSteersAndAWrapUp(t *testing.T) {
+	box := &steerBox{}
+	var announced []Event
+	client, inner := steering(box, func(e Event) { announced = append(announced, e) })
+
+	for _, err := range []error{box.add("check the docs too"), box.note("first note"), box.note("second note"), box.wrap(wrapText)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.Complete(t.Context(), Request{Messages: []Message{say(RoleUser, "review it")}}); err != nil {
+		t.Fatal(err)
+	}
+	sent := inner.requests()[0].Messages
+	var got []string
+	for _, m := range sent[1:] {
+		got = append(got, text(m))
+	}
+	want := []string{"The user sent this while you were working:\ncheck the docs too", "first note", "second note", wrapText}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("sent %q, want %q", got, want)
+	}
+	if len(announced) != 1 {
+		t.Fatalf("announced %+v, want the user's words alone", announced)
+	}
+}
+
+// A note still waiting when the run ends is dropped with it, as a wrap-up is.
+func TestANoteWaitingWhenTheRunEndsIsDropped(t *testing.T) {
+	box := &steerBox{}
+	if err := box.note(noteText); err != nil {
+		t.Fatal(err)
+	}
+	if left := box.close(); len(left) != 0 {
+		t.Fatalf("close() handed back %q; a note is not the user's to carry on for", left)
+	}
+	if err := box.note(noteText); !errors.Is(err, ErrRunFinished) {
+		t.Fatalf("note() after close = %v, want ErrRunFinished", err)
 	}
 }

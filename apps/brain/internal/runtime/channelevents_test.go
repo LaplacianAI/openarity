@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -263,5 +264,22 @@ func TestNoTellerWhereNoStepIsSent(t *testing.T) {
 	row.ReplyToChannel = false
 	if e.teller(t.Context(), row) != nil {
 		t.Error("a teller for a run answering no channel")
+	}
+}
+
+// A reply mode that could not be read is said so, as the nudge must not take
+// such a channel for one that shows no steps.
+func TestATellerSaysWhenItCouldNotReadTheReplyMode(t *testing.T) {
+	t.Parallel()
+
+	s, row := channelRun(t, "final")
+	e := &Executor{store: s, logger: quietLogger()}
+	if _, known := e.tellerOf(t.Context(), row); !known {
+		t.Error("a reply mode read was said unknown")
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if tell, known := e.tellerOf(gone, row); tell != nil || known {
+		t.Error("a reply mode that could not be read was said known")
 	}
 }

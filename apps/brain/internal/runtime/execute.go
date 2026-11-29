@@ -126,10 +126,9 @@ type Executor struct {
 	asides agent.ClientFactory
 	// asideEvery and asideAfter are aside's timings, shorter in a test.
 	asideEvery, asideAfter time.Duration
-	// quietFor is how long a tree that holds reply goes unheard before it is
-	// nudged, and quietNow its clock (nudge.go), both a test's to set.
-	quietFor time.Duration
-	quietNow func() time.Time
+	// quiet is when each tree rooted here last spoke to its person, which
+	// nudges a quiet one (nudge.go); its clock a test's to set.
+	quiet *quietBook
 }
 
 func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
@@ -140,9 +139,10 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		sessions: sessions, logger: logger, every: heartbeatEvery,
 		lostAfter: heartbeatLostAfter, now: time.Now,
 		asideEvery: asideEvery, asideAfter: asideAfter,
-		quietFor: quietFor, quietNow: time.Now,
+		quiet: newQuietBook(time.Now),
 	}
 	b.delegates = &DelegateDeps{Store: s, Run: e}
+	b.quiet = e.quiet
 	b.note = e.note
 	b.noteSeq = e.noteSeq
 	// Read when a reply is sent, as the kicks are set once the job registers.
@@ -457,15 +457,10 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	}
 	lines := newSoftLines(harness.BudgetOf(row.TokenBudget), int64(built.Spec.Model.MaxTokens))
 	lines.steps = built.Spec.MaxSteps
-	tell := e.teller(context.WithoutCancel(ctx), row)
-	if built.replier != nil {
-		// The root listens for its tree, unless its channel already shows the
-		// person every step; a delegate is nudged within its root's tree.
-		if row.ParentRunID == nil && tell == nil {
-			defer listening(row.RootRunID, e.quietNow)()
-		}
-		lines.quiet = &nudging{root: row.RootRunID, replies: built.replier.store, after: e.quietFor}
-	}
+	tell, known := e.tellerOf(context.WithoutCancel(ctx), row)
+	nudger, leave := e.nudgerFor(row, built, tell != nil, known)
+	defer leave()
+	lines.nudger = nudger
 	calls := newBusyCalls(time.Now)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
 		streams, tell, events, notes, stop, calls)
@@ -486,8 +481,30 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	stopAside()
 	close(events)
 	<-recorded
+	lines.ended()
 
 	return result.Output, run.Summary(), err
+}
+
+// nudgerFor is the run's nudge, and what leaves its tree's book once the run
+// ends. A root that holds reply listens for its tree, unless its channel
+// already shows the person every step (stepsShown), or might: one whose reply
+// mode could not be read (modeKnown false). A delegate is nudged within its
+// root's tree, when the root listens.
+func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool) (*nudging, func()) {
+	leave := func() {}
+	if e.quiet == nil || built.saying == nil {
+		return nil, leave
+	}
+	if row.ParentRunID == nil {
+		if stepsShown || !modeKnown {
+			return nil, leave
+		}
+		leave = e.quiet.listen(row.RootRunID)
+	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
+		return nil, leave
+	}
+	return &nudging{book: e.quiet, root: row.RootRunID, replies: built.saying.store}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its

@@ -145,9 +145,15 @@ type softLines struct {
 	// answer, which spends only within it.
 	left atomic.Int64
 
-	// quiet is the run's tree's nudge, for a run that holds reply; nil
-	// nudges nothing. Set before it starts.
-	quiet *nudging
+	// nudger is the run's tree's nudge, for a run of a tree whose root
+	// listens (nudge.go); nil nudges nothing. Set before it starts.
+	nudger *nudging
+	// step is the run's latest, and nudged the step it was nudged at with
+	// the stretch it was marked in: touched only by the recorder, and read
+	// by ended once the recorder is done.
+	step     int
+	nudged   int
+	nudgeGen uint64
 }
 
 func newSoftLines(budget, maxOut int64) *softLines {
@@ -200,6 +206,7 @@ func (l *softLines) spent(spent int64, e agent.UsageEvent) *wrapUpPayload {
 // when this step is stepsLeft from the run's last. A run of so few steps that
 // the ask would refuse its tools almost at once is never asked.
 func (l *softLines) stepped(step int) *wrapUpPayload {
+	l.step = step
 	if l.steps <= 2*stepsLeft-1 || step < l.steps-stepsLeft {
 		return nil
 	}
@@ -210,18 +217,36 @@ func (l *softLines) stepped(step int) *wrapUpPayload {
 }
 
 // nudge hands the run nudgeText as a step starts, when its tree has been
-// quiet for too long (nudge.go). Never once it is wrapping up: every tool,
+// quiet for too long (nudge.go). The step's request is already on its way,
+// so the note rides the next one. Never once it is wrapping up: every tool,
 // reply among them, refuses from then on.
 func (l *softLines) nudge(ctx context.Context) {
-	if l.quiet == nil || l.wrapped.Load() {
+	if l.nudger == nil || l.wrapped.Load() {
 		return
 	}
 	run := l.held()
-	if run == nil || !l.quiet.due(ctx) {
+	if run == nil {
 		return
 	}
-	// A run that has just finished has no request left to carry it.
-	_ = run.Note(nudgeText)
+	gen, ok := l.nudger.due(ctx)
+	if !ok {
+		return
+	}
+	if err := run.Note(nudgeText); err != nil {
+		// The run has finished: nobody was nudged.
+		l.nudger.unnudge(gen)
+		return
+	}
+	l.nudged, l.nudgeGen = l.step, gen
+}
+
+// ended takes back a nudge the run ended before carrying: given at its last
+// step, its note had no request left to ride, and the tree's other runs may
+// still be nudged in this stretch. Called once the recorder is done.
+func (l *softLines) ended() {
+	if l.nudger != nil && l.nudged > 0 && l.nudged == l.step {
+		l.nudger.unnudge(l.nudgeGen)
+	}
 }
 
 // costOf is what a call's input cost the budget, as harness.Spent counts
