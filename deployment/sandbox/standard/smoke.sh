@@ -2,17 +2,23 @@
 # The standard room image's smoke test: each vendored skill's scripts run on a
 # file made the way the skill makes one, with the libraries it says are
 # preinstalled, and the browser opens a page. The image build runs it as the
-# room's user, so a missing library fails the build, not an agent's run.
-# measure.sh runs it again under a room's limits.
+# image's own user (10001) on a writable root, so a missing library fails the
+# build, not an agent's run; measure.sh runs it again as a room runs, as
+# 65534 on a read-only root with a tmpfs home.
 #
 #   smoke.sh [work directory]    # default: a new one under $TMPDIR
 set -euo pipefail
+trap 'echo "smoke: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 skills=/opt/openarity/skills
 work="${1:-$(mktemp -d)}"
 mkdir -p "$work"
+work="$(cd "$work" && pwd)"
 cd "$work"
 ok() { printf 'ok   %s\n' "$1"; }
+# has says whether text holds what is wanted. The text is read whole first, so
+# a reader stopping early (grep -q) cannot fail its writer under pipefail.
+has() { grep -qF -- "$2" <<<"$1" || { echo "smoke: wanted \"$2\" in: ${1:0:300}" >&2; return 1; }; }
 
 # docx: docx-js from any directory, then the skill's validator, then text.
 cat > make.js <<'JS'
@@ -26,7 +32,7 @@ Packer.toBuffer(doc).then((b) => fs.writeFileSync("smoke.docx", b));
 JS
 node make.js
 (cd "$skills/docx" && python scripts/office/validate.py "$work/smoke.docx" >/dev/null)
-markitdown smoke.docx | grep -q "Room smoke test"
+has "$(markitdown smoke.docx)" "Room smoke test"
 ok "docx: docx-js, validate.py, markitdown"
 
 # xlsx: openpyxl writes formulas, the skill's recalc.py has LibreOffice
@@ -76,8 +82,10 @@ node deck.js
 (cd "$skills/pptx" && python scripts/office/validate.py "$work/smoke.pptx" >/dev/null)
 (cd "$skills/pptx" && python scripts/office/soffice.py --headless --convert-to pdf --outdir "$work" "$work/smoke.pptx" >/dev/null)
 pdftoppm -png -r 50 smoke.pdf slide
-[ -s slide-1.png ] && [ -s slide-2.png ]
-(cd "$skills/pptx" && python scripts/slide_text.py "$work/smoke.pptx") | grep -q "Two"
+for s in slide-1.png slide-2.png; do
+  [ -s "$s" ] || { echo "smoke: $s is missing or empty" >&2; exit 1; }
+done
+has "$(cd "$skills/pptx" && python scripts/slide_text.py "$work/smoke.pptx")" "Two"
 ok "pptx: pptxgenjs, react-icons, sharp, validate.py, LibreOffice, pdftoppm"
 
 # pdf: a fillable form made with reportlab, read and filled with the skill's
@@ -91,7 +99,7 @@ c.acroForm.textfield(name="name", x=120, y=705, width=200, height=20)
 c.save()
 PY
 (cd "$skills/pdf" && python scripts/extract_form_field_info.py "$work/form.pdf" "$work/fields.json" >/dev/null)
-grep -q '"name"' fields.json
+has "$(cat fields.json)" '"name"'
 echo '[{"field_id": "name", "page": 1, "value": "Ada"}]' > values.json
 (cd "$skills/pdf" && python scripts/fill_fillable_fields.py "$work/form.pdf" "$work/values.json" "$work/filled.pdf" >/dev/null)
 python - <<'PY'
@@ -137,8 +145,30 @@ const { chromium } = require("playwright");
 ok "browser: Chromium from Python and Node Playwright"
 
 # pandoc, for the docx skill's reading of a document as text.
-pandoc smoke.docx -t plain | grep -q "Room smoke test"
+has "$(pandoc smoke.docx -t plain)" "Room smoke test"
 ok "pandoc"
+
+# The rest of what the skills name: poppler's text and image tools,
+# ImageMagick's crop, the fonts that keep a layout, the LibreOffice release
+# recalc.py needs, and the Node and Python packages no step above loaded.
+has "$(pdftotext filled.pdf -)" "Name"
+pdfimages -list filled.pdf >/dev/null
+magick -version >/dev/null 2>&1 || convert -version >/dev/null
+convert slide-1.png -crop 50x50+0+0 +repage crop.png
+[ -s crop.png ] || { echo "smoke: ImageMagick wrote no crop" >&2; exit 1; }
+fonts="$(fc-list)"
+for f in Carlito Caladea "Liberation Sans" "Liberation Serif" "DejaVu Sans"; do has "$fonts" "$f"; done
+has "$(soffice --version)" "LibreOffice 25."
+python -c 'import pandas, markitdown, pptx, defusedxml, lxml'
+cat > libs.mjs <<'JS'
+import JSZip from "jszip";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+const zip = await JSZip.loadAsync((await import("fs")).readFileSync("smoke.docx"));
+if (!zip.file("word/document.xml")) throw new Error("jszip read no document.xml");
+if (typeof pdfjs.getDocument !== "function") throw new Error("pdfjs-dist has no getDocument");
+JS
+node libs.mjs
+ok "poppler, ImageMagick, fonts, LibreOffice 25, pandas, jszip, pdfjs-dist"
 
 # The rest of the document libraries, and ffmpeg.
 python - <<'PY'

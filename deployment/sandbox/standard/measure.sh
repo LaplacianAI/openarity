@@ -29,10 +29,13 @@ echo "peak_bytes $(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo unknown)"'
 measure() {
   local name="$1" script="$2" start end out
   start=$(date +%s)
+  local peak mib
   if out=$(room "$script" 2>&1); then
     end=$(date +%s)
     peak=$(sed -n 's/^peak_bytes //p' <<<"$out")
-    printf '%-10s %6s MiB  %4ss\n' "$name" "$(( ${peak:-0} / 1048576 ))" "$(( end - start ))"
+    # A daemon without cgroup v2's memory.peak says unknown, not 0.
+    if [[ "$peak" =~ ^[0-9]+$ ]]; then mib="$(( peak / 1048576 ))"; else mib="n/a"; fi
+    printf '%-10s %6s MiB  %4ss\n' "$name" "$mib" "$(( end - start ))"
   else
     printf '%-10s failed at %s (exit %s)\n%s\n' "$name" "$memory" "$?" "$(tail -5 <<<"$out")"
   fi
@@ -85,7 +88,7 @@ for i in range(1, 10001):
     ws.cell(row=i, column=3, value=f"=SUM(B1:B{i})")
 wb.save("big.xlsx")
 PY
-cd /opt/openarity/skills/xlsx && python scripts/recalc.py /workspace/big.xlsx 120 | grep -q "\"success\""'
+cd /opt/openarity/skills/xlsx && out=$(python scripts/recalc.py /workspace/big.xlsx 120) && grep -qF "\"success\"" <<<"$out"'
 
 # Fifty pages of text: written, read back page by page, drawn as images.
 measure pdf 'python - <<PY

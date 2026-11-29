@@ -57,8 +57,8 @@
 #   SANDBOXD_WORKSPACE_BYTES=536870912       # bytes, the most disk a workspace may have; default 512 MiB
 #   # A new workspace that does not fit deletes the stopped one stopped longest, of any team; running rooms never.
 #   SANDBOXD_DISK_BUDGET=8589934592          # bytes, every workspace's disk, stopped ones too; default 8 GiB
-#   SANDBOXD_IMAGES=ghcr.io/laplacianai/openarity-sandbox   # optional, the default
-#   SANDBOXD_PULL=ghcr.io/laplacianai/openarity-sandbox:latest   # optional
+#   SANDBOXD_IMAGES=ghcr.io/laplacianai/openarity-sandbox   # optional, the default; allows :*-standard too
+#   SANDBOXD_PULL=ghcr.io/laplacianai/openarity-sandbox:latest   # optional; :latest-standard is about 4 GB unpacked
 #
 # SANDBOXD_IMAGES is the only place a room's image may come from: a comma
 # separated list of repository prefixes, with no tag. A create for any other

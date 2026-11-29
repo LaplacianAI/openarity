@@ -7,9 +7,8 @@
 #   deployment/sandbox/vendor-skills <commit>   # move to another commit
 #
 # The skills are Apache 2.0 (anthropics/skills#2146). Each keeps its
-# LICENSE.txt, and skills/NOTICE says where they came from. The brain's copy
-# of each SKILL.md, when it ships them as built-in skills, is updated from
-# here, so the text and the scripts it runs come from one commit.
+# LICENSE.txt, and skills/NOTICE says where they came from. A commit whose
+# skill is not under the Apache License, Version 2.0, is refused.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,7 +26,10 @@ git -C "$work" fetch -q --depth 1 "$repo" "$commit"
 git -C "$work" checkout -q FETCH_HEAD
 
 for name in "${names[@]}"; do
-  [ -f "$work/skills/$name/LICENSE.txt" ] || { echo "$name has no LICENSE.txt at $commit" >&2; exit 1; }
+  license="$work/skills/$name/LICENSE.txt"
+  [ -f "$license" ] || { echo "$name has no LICENSE.txt at $commit" >&2; exit 1; }
+  grep -q 'Apache License' "$license" && grep -q 'Version 2.0' "$license" ||
+    { echo "$name is not under the Apache License, Version 2.0, at $commit" >&2; exit 1; }
   rm -rf "${dest:?}/$name"
   cp -R "$work/skills/$name" "$dest/$name"
 done

@@ -96,7 +96,7 @@ ENV PATH=/opt/openarity/office/bin:$PATH \
 # LibreOffice comes from bookworm-backports (25.2): bookworm's own 7.4 aborts
 # running the macro the xlsx skill's recalc.py recalculates a workbook with,
 # headless (found by smoke.sh).
-RUN echo "deb http://deb.debian.org/debian bookworm-backports main" \
+RUN echo "deb https://deb.debian.org/debian bookworm-backports main" \
       > /etc/apt/sources.list.d/bookworm-backports.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends -t bookworm-backports \
@@ -111,21 +111,27 @@ RUN echo "deb http://deb.debian.org/debian bookworm-backports main" \
 # What the skills say is preinstalled, and what their scripts import: locked
 # with hashes in standard/requirements.txt.
 COPY deployment/sandbox/standard/requirements.txt /opt/openarity/requirements.txt
+# Compiled here: the root is read-only, so a room could not write them, and
+# would compile every import again on each start. A wheel as large as
+# Playwright's outlasts uv's default 30 s on a slow link.
 RUN uv venv --python /usr/local/bin/python3.12 /opt/openarity/office \
- && VIRTUAL_ENV=/opt/openarity/office uv pip install --no-cache --require-hashes \
-      -r /opt/openarity/requirements.txt
+ && VIRTUAL_ENV=/opt/openarity/office UV_HTTP_TIMEOUT=300 uv pip install --no-cache --require-hashes \
+      --compile-bytecode -r /opt/openarity/requirements.txt
 
 # The Node packages the skills require, linked at /node_modules: Node looks
 # for a package in every parent of a script's directory, ending at /, so
 # require() and import both find them from any directory, as the skills expect.
+# Every Node process in the room resolves them, an npx server's too, after its
+# own node_modules. Install scripts run: sharp and Playwright need theirs.
 COPY deployment/sandbox/standard/package.json deployment/sandbox/standard/package-lock.json /opt/openarity/node/
 RUN cd /opt/openarity/node \
  && npm ci --omit=dev --no-audit --no-fund \
  && npm cache clean --force \
  && ln -s /opt/openarity/node/node_modules /node_modules
 
-# Chromium and its system libraries, from the Playwright release both the Node
-# and the Python package are pinned to, so either launches it.
+# Chromium and its system libraries, from the Node package's Playwright
+# (1.65.1). The Python package is 1.65.2, which wants the same Chromium
+# (revision 1255), so either launches it.
 RUN /opt/openarity/node/node_modules/.bin/playwright install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/* /tmp/*
 
@@ -134,8 +140,10 @@ COPY deployment/sandbox/standard/smoke.sh /opt/openarity/smoke.sh
 
 USER sandbox
 
-# A missing library fails this build, not an agent's run.
-RUN /opt/openarity/smoke.sh /tmp/smoke && rm -rf /tmp/smoke
+# A missing library fails this build, not an agent's run. Its own home, so
+# what LibreOffice, fontconfig and Matplotlib cache there stays out of the
+# image: a room starts with an empty home on every provider.
+RUN HOME=/tmp/smoke-home /opt/openarity/smoke.sh /tmp/smoke && rm -rf /tmp/smoke /tmp/smoke-home
 
 # The last stage is what a build without --target gets: lite, as before.
 FROM lite

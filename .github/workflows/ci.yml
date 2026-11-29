@@ -59,10 +59,14 @@ jobs:
               - 'go.work'
               - 'go.work.sum'
               - '.github/workflows/ci.yml'
-            # The room images copy apps/sandbox, so a change there builds them
-            # too.
+            # What publish-image.yml builds the room images from: the
+            # Dockerfile, its context and apps/sandbox, which it copies. Not a
+            # README or e2b/, which change no image.
             room-images:
-              - 'deployment/sandbox/**'
+              - 'deployment/sandbox/Dockerfile'
+              - 'deployment/sandbox/Dockerfile.dockerignore'
+              - 'deployment/sandbox/standard/**'
+              - 'deployment/sandbox/skills/**'
               - 'apps/sandbox/**'
               - '.github/workflows/ci.yml'
             cli:
@@ -517,16 +521,23 @@ jobs:
   # Both room images, built as publish-image.yml builds them but not pushed:
   # the standard image's last step is its smoke test, which runs each vendored
   # skill's scripts and opens Chromium, so a library missing on amd64 fails
-  # here rather than on main.
+  # here rather than on main. amd64 only: arm64 is first built, under
+  # emulation, by publish-image.yml on main.
   room-images:
     needs: changes
     if: needs.changes.outputs.room-images == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     strategy:
       fail-fast: false
+      # The same targets and cache scopes as publish-image.yml's sandbox job.
       matrix:
-        target: [lite, standard]
+        include:
+          - target: lite
+            suffix: ''
+          - target: standard
+            suffix: -standard
 
     steps:
       - uses: actions/checkout@v7
@@ -541,7 +552,7 @@ jobs:
           platforms: linux/amd64
           push: false
           # Reads main's cache; a pull request's build does not write it.
-          cache-from: type=gha,scope=sandbox${{ matrix.target == 'standard' && '-standard' || '' }}
+          cache-from: type=gha,scope=sandbox${{ matrix.suffix }}
 
   # The agent loop, as a library. It needs three databases because five session
   # stores ship with it and each one is only proved against the real server:

@@ -244,7 +244,9 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
    it, and only from `SANDBOXD_IMAGES` (default
    `ghcr.io/laplacianai/openarity-sandbox`). To have it ready before that,
    set `SANDBOXD_PULL=ghcr.io/laplacianai/openarity-sandbox:latest` in the
-   same `.env`: it is pulled in the background at start.
+   same `.env`: it is pulled in the background at start. The standard room
+   image is the same repository's `:latest-standard` (about 4 GB unpacked),
+   which the default `SANDBOXD_IMAGES` allows too.
 
 3. As `openarity`, let the brain dial that one address, beside SearXNG's if
    it is there, in its `deployment/.env`:
