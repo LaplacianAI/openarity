@@ -1141,11 +1141,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   lines, never a call's arguments or result. The answer is an ordinary
   `said` (`tool_call_id` `aside:<steer>`), within reply's ten a tree, with no
   flag on the wire; its tokens are counted through the recorder as the loop's
-  are. The steer is not taken: it is marked "already answered" for the loop
-  to read when the call returns, and one the loop took first is left as it
-  was. Five side requests a run, none once it wraps up; one that fails is
-  dropped and the loop answers as before. Never a delegate's, which answers
-  nobody, nor a parked run's, which has no worker (*user*, 2026-11-29).
+  are, but never end the run: only a lost run stops on a side note, and the
+  loop's own next usage enforces the budget. The steer is not taken: before
+  the answer is sent, every steer it answers is marked "already answered",
+  the answer quoted, in one statement; fewer rows than steers is the loop
+  having taken one while the model wrote, and the answer is dropped and the
+  marks undone, as they are when saying or posting fails. Left open: the loop
+  taking a marked steer just before a send that then fails. Asked only with
+  the tree's ten not used up, and the budget's room for one request
+  (`softLines.left`, set by the recorder) beside the answer's reserve; five a
+  run each time it executes (a resumed run starts again, the ten still
+  holding), none once it wraps up; a request that fails, or comes back cut
+  off or empty, is dropped and its steers left to the loop. Never a
+  delegate's, which answers nobody, nor a parked run's, which has no worker
+  (*user*, 2026-11-29).
 - **A run hands its person a file with `send_file` (F3).** Any file of the
   conversation, a person's or a tool's, by its id, looked up within the
   session so another conversation's is a missing row, and again by the

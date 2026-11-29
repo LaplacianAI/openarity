@@ -72,15 +72,16 @@ SELECT EXISTS (
 -- (aside.go): each run's work as it reads in a line, not its words or its
 -- results. Read a run at a time, newest first, so the key serves it.
 -- name: ListTreeEventsTail :many
-SELECT r.agent_name, (r.parent_run_id IS NOT NULL)::bool AS delegated, e.kind, e.payload, e.created_at
+SELECT r.agent_name, e.kind, e.payload, e.created_at
 FROM runs r
 CROSS JOIN LATERAL (
-    SELECT ev.kind, ev.payload, ev.created_at, ev.seq FROM run_events ev
+    -- A call's arguments are never read: the work, not news of it.
+    SELECT ev.kind, (ev.payload - 'arguments'::text)::jsonb AS payload, ev.created_at, ev.seq FROM run_events ev
     WHERE ev.run_id = r.id
       AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'asked', 'finished')
     ORDER BY ev.seq DESC
     LIMIT sqlc.arg('lines')::int
 ) e
 WHERE r.root_run_id = sqlc.arg('root_run_id')::uuid
-ORDER BY e.created_at DESC, e.seq DESC
+ORDER BY e.created_at DESC, r.id, e.seq DESC
 LIMIT sqlc.arg('lines')::int;

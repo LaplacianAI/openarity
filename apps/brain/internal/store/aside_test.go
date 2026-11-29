@@ -1,14 +1,18 @@
 package store
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // A run's steers are read beside its loop without being taken, after the
-// last one answered and only its own; one marked answered is read so by the
-// loop, and one the loop took first is marked nowhere.
+// last one answered and only its own; marked answered together, they are
+// read so by the loop, and marked or unmarked only in the run's own
+// transcript. One the loop took first is marked nowhere, and counted out.
 func TestSteersAreReadBesideTheLoopAndMarked(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
@@ -50,15 +54,45 @@ func TestSteersAreReadBesideTheLoopAndMarked(t *testing.T) {
 		t.Errorf("after the first = %+v, want [second]", after)
 	}
 
-	if n, err := s.AnnotateSteer(t.Context(), db.AnnotateSteerParams{ID: got[0].ID, Suffix: " [answered]"}); err != nil || n != 1 {
-		t.Fatalf("AnnotateSteer = %d, %v", n, err)
+	ids := []int64{got[0].ID, got[1].ID}
+	mark := func(run uuid.UUID, ids []int64) int64 {
+		t.Helper()
+		n, err := s.AnnotateSteers(t.Context(), db.AnnotateSteersParams{RunID: run, Ids: ids, Suffix: " [answered]"})
+		if err != nil {
+			t.Fatalf("AnnotateSteers: %v", err)
+		}
+		return n
 	}
+	unmark := func(run uuid.UUID, ids []int64) int64 {
+		t.Helper()
+		n, err := s.UnannotateSteers(t.Context(), db.UnannotateSteersParams{RunID: run, Ids: ids, Suffix: " [answered]"})
+		if err != nil {
+			t.Fatalf("UnannotateSteers: %v", err)
+		}
+		return n
+	}
+	if n := mark(other.ID, ids); n != 0 {
+		t.Errorf("another run marked %d of this run's steers", n)
+	}
+	if n := mark(r.ID, ids); n != 2 {
+		t.Fatalf("marked %d, want both", n)
+	}
+	if n := unmark(other.ID, ids); n != 0 {
+		t.Errorf("another run unmarked %d", n)
+	}
+	if n := unmark(r.ID, ids[1:]); n != 1 {
+		t.Errorf("unmarked %d, want the second", n)
+	}
+	if n := unmark(r.ID, ids[1:]); n != 0 {
+		t.Errorf("unmarked %d again: a steer without the mark was cut", n)
+	}
+
 	taken, err := s.TakeLeftoverSteers(t.Context(), r.ID)
 	if err != nil || len(taken) != 2 || taken[0].Text != "first [answered]" || taken[1].Text != "second" {
 		t.Fatalf("the loop took %+v, %v; want the first marked", taken, err)
 	}
-	if n, err := s.AnnotateSteer(t.Context(), db.AnnotateSteerParams{ID: got[1].ID, Suffix: " [answered]"}); err != nil || n != 0 {
-		t.Errorf("marking a steer the loop took = %d, %v; want nothing", n, err)
+	if n := mark(r.ID, ids); n != 0 {
+		t.Errorf("marked %d steers the loop took; want none", n)
 	}
 }
 
@@ -82,15 +116,17 @@ func TestATreesLatestWorkIsReadAcrossItsRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(childRun, "tool_result", `{"name":"stripe__refund","output":"secret"}`)
-	write(childRun, "tool_call", `{"name":"stripe__refund"}`)
+	write(childRun, "tool_call", `{"name":"stripe__refund","arguments":"{\"card\":\"4242\"}"}`)
 
 	got, err := s.ListTreeEventsTail(t.Context(), db.ListTreeEventsTailParams{RootRunID: root.ID, Lines: 30})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Kind != "tool_call" || got[0].AgentName != "billing" || !got[0].Delegated ||
-		got[1].Kind != "delegated" || got[1].Delegated {
+	if len(got) != 2 || got[0].Kind != "tool_call" || got[0].AgentName != "billing" || got[1].Kind != "delegated" {
 		t.Fatalf("ListTreeEventsTail = %+v, want the call then the delegation, and no result", got)
+	}
+	if strings.Contains(string(got[0].Payload), "4242") || !strings.Contains(string(got[0].Payload), "stripe__refund") {
+		t.Errorf("the call reads %s: want its name, never its arguments", got[0].Payload)
 	}
 	if one, err := s.ListTreeEventsTail(t.Context(), db.ListTreeEventsTailParams{RootRunID: root.ID, Lines: 1}); err != nil ||
 		len(one) != 1 || one[0].Kind != "tool_call" {

@@ -507,12 +507,15 @@ things at most before the answer. A schedule's or a watcher's run has no
 
 A run busy in one long step, such as waiting on a delegate, reaches no next
 step until it returns. When you write to it then, and the step has run for
-ten seconds, it answers you beside the step instead: one short answer, from
-your task and what it and its delegates have done so far, sent as `reply`
-sends one. The step goes on, and when it returns the run reads your message
-marked as already answered, so it does not answer twice. A run answers this
-way five times at most, each answer counted in its token budget and among the
-ten things it says.
+at least ten seconds, it answers you beside the step instead: one short
+answer, from your task and the latest of what it and its delegates have
+done, sent as `reply` sends one. The step goes on, and when it returns the
+run reads your message marked as already answered, so it does not answer
+twice; if the run reads your message first, it answers it itself and the
+side answer is dropped. A run makes five side requests at most each time it
+works, answered or not, and only while its token budget has room for one
+beside its own answer; each is counted in the budget and among the ten
+things it says.
 
 ### Asking you something
 

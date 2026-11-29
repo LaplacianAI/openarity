@@ -138,17 +138,18 @@ func (q *Queries) ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([
 }
 
 const listTreeEventsTail = `-- name: ListTreeEventsTail :many
-SELECT r.agent_name, (r.parent_run_id IS NOT NULL)::bool AS delegated, e.kind, e.payload, e.created_at
+SELECT r.agent_name, e.kind, e.payload, e.created_at
 FROM runs r
 CROSS JOIN LATERAL (
-    SELECT ev.kind, ev.payload, ev.created_at, ev.seq FROM run_events ev
+    -- A call's arguments are never read: the work, not news of it.
+    SELECT ev.kind, (ev.payload - 'arguments'::text)::jsonb AS payload, ev.created_at, ev.seq FROM run_events ev
     WHERE ev.run_id = r.id
       AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'asked', 'finished')
     ORDER BY ev.seq DESC
     LIMIT $1::int
 ) e
 WHERE r.root_run_id = $2::uuid
-ORDER BY e.created_at DESC, e.seq DESC
+ORDER BY e.created_at DESC, r.id, e.seq DESC
 LIMIT $1::int
 `
 
@@ -159,7 +160,6 @@ type ListTreeEventsTailParams struct {
 
 type ListTreeEventsTailRow struct {
 	AgentName string
-	Delegated bool
 	Kind      string
 	Payload   []byte
 	CreatedAt time.Time
@@ -179,7 +179,6 @@ func (q *Queries) ListTreeEventsTail(ctx context.Context, arg ListTreeEventsTail
 		var i ListTreeEventsTailRow
 		if err := rows.Scan(
 			&i.AgentName,
-			&i.Delegated,
 			&i.Kind,
 			&i.Payload,
 			&i.CreatedAt,

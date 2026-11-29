@@ -212,19 +212,23 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 	return i, err
 }
 
-const annotateSteer = `-- name: AnnotateSteer :execrows
-UPDATE agent_steers SET text = text || $1::text WHERE id = $2::bigint
+const annotateSteers = `-- name: AnnotateSteers :execrows
+UPDATE agent_steers SET text = text || $1::text
+WHERE id = ANY($2::bigint[])
+  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
 `
 
-type AnnotateSteerParams struct {
+type AnnotateSteersParams struct {
 	Suffix string
-	ID     int64
+	Ids    []int64
+	RunID  uuid.UUID
 }
 
-// A steer answered while its run worked, said so where the loop reads it.
-// No row: the loop took it first.
-func (q *Queries) AnnotateSteer(ctx context.Context, arg AnnotateSteerParams) (int64, error) {
-	result, err := q.db.Exec(ctx, annotateSteer, arg.Suffix, arg.ID)
+// Steers about to be answered while their run works, said so where the loop
+// reads them, in one statement before the answer is sent: fewer rows than
+// ids is the loop having taken one meanwhile, which then answers them all.
+func (q *Queries) AnnotateSteers(ctx context.Context, arg AnnotateSteersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, annotateSteers, arg.Suffix, arg.Ids, arg.RunID)
 	if err != nil {
 		return 0, err
 	}
@@ -1820,6 +1824,29 @@ func (q *Queries) TreeUsage(ctx context.Context, rootID uuid.UUID) (TreeUsageRow
 	var i TreeUsageRow
 	err := row.Scan(&i.Runs, &i.ElapsedSeconds)
 	return i, err
+}
+
+const unannotateSteers = `-- name: UnannotateSteers :execrows
+UPDATE agent_steers SET text = left(text, length(text) - length($1::text))
+WHERE id = ANY($2::bigint[])
+  AND right(text, length($1::text)) = $1::text
+  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
+`
+
+type UnannotateSteersParams struct {
+	Suffix string
+	Ids    []int64
+	RunID  uuid.UUID
+}
+
+// AnnotateSteers undone, for an answer not sent: only where the text still
+// ends with the suffix.
+func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unannotateSteers, arg.Suffix, arg.Ids, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const unreadSteers = `-- name: UnreadSteers :many

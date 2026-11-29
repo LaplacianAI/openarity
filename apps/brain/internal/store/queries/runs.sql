@@ -274,10 +274,21 @@ WHERE st.session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE 
   AND st.id > sqlc.arg('after')::bigint
 ORDER BY st.id;
 
--- A steer answered while its run worked, said so where the loop reads it.
--- No row: the loop took it first.
--- name: AnnotateSteer :execrows
-UPDATE agent_steers SET text = text || sqlc.arg('suffix')::text WHERE id = sqlc.arg('id')::bigint;
+-- Steers about to be answered while their run works, said so where the loop
+-- reads them, in one statement before the answer is sent: fewer rows than
+-- ids is the loop having taken one meanwhile, which then answers them all.
+-- name: AnnotateSteers :execrows
+UPDATE agent_steers SET text = text || sqlc.arg('suffix')::text
+WHERE id = ANY(sqlc.arg('ids')::bigint[])
+  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid);
+
+-- AnnotateSteers undone, for an answer not sent: only where the text still
+-- ends with the suffix.
+-- name: UnannotateSteers :execrows
+UPDATE agent_steers SET text = left(text, length(text) - length(sqlc.arg('suffix')::text))
+WHERE id = ANY(sqlc.arg('ids')::bigint[])
+  AND right(text, length(sqlc.arg('suffix')::text)) = sqlc.arg('suffix')::text
+  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid);
 
 -- Steers written after the run's last request, which nothing will ever read.
 -- Deleted as they are returned, oldest first, so they are answered once. Only

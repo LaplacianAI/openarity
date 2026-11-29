@@ -18,15 +18,18 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
-// asideRows is a store for side answers: the steers still unread, the tree's
-// work, and each steer marked.
+// asideRows is a store for side answers: the steers still unread, those
+// the loop took meanwhile, the tree's work, and each steer marked.
 type asideRows struct {
 	mu        sync.Mutex
 	steers    []db.UnreadSteersRow
+	taken     map[int64]bool
 	work      []db.ListTreeEventsTailRow
 	afters    []int64
 	annotated map[int64]string
+	unmarked  []int64
 	said      int64
+	postErr   error
 	posted    []db.InsertSaidReplyParams
 }
 
@@ -43,14 +46,32 @@ func (s *asideRows) UnreadSteers(_ context.Context, arg db.UnreadSteersParams) (
 	return out, nil
 }
 
-func (s *asideRows) AnnotateSteer(_ context.Context, arg db.AnnotateSteerParams) (int64, error) {
+func (s *asideRows) AnnotateSteers(_ context.Context, arg db.AnnotateSteersParams) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.annotated == nil {
 		s.annotated = map[int64]string{}
 	}
-	s.annotated[arg.ID] = arg.Suffix
-	return 1, nil
+	var n int64
+	for _, id := range arg.Ids {
+		if !s.taken[id] {
+			s.annotated[id] = arg.Suffix
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *asideRows) UnannotateSteers(_ context.Context, arg db.UnannotateSteersParams) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range arg.Ids {
+		if s.annotated[id] == arg.Suffix {
+			delete(s.annotated, id)
+			s.unmarked = append(s.unmarked, id)
+		}
+	}
+	return int64(len(arg.Ids)), nil
 }
 
 func (s *asideRows) ListTreeEventsTail(context.Context, db.ListTreeEventsTailParams) ([]db.ListTreeEventsTailRow, error) {
@@ -64,6 +85,9 @@ func (s *asideRows) GetReplyReach(context.Context, uuid.UUID) (db.GetReplyReachR
 func (s *asideRows) InsertSaidReply(_ context.Context, arg db.InsertSaidReplyParams) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.postErr != nil {
+		return 0, s.postErr
+	}
 	s.posted = append(s.posted, arg)
 	return 1, nil
 }
@@ -117,14 +141,17 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 	return f
 }
 
+const sideAnswer = "billing is refunding re_118 now."
+
 // A message written while the root is busy in a long call is answered
 // beside it: one short request with no tools, from the task and the tree's
-// work, said and posted as reply says it, counted, and marked for the loop.
+// work, marked for the loop, then said and posted as reply says it, and
+// counted.
 func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 	t.Parallel()
-	f := newAside(t, newScripted(answer("billing is refunding re_118 now.", 40, 9)))
+	f := newAside(t, newScripted(answer(sideAnswer, 40, 9)))
 	f.rows.work = []db.ListTreeEventsTailRow{
-		{AgentName: "billing", Delegated: true, Kind: "tool_call", Payload: []byte(`{"name":"stripe__refund","arguments":"{\"secret\":1}"}`)},
+		{AgentName: "billing", Kind: "tool_call", Payload: []byte(`{"name":"stripe__refund"}`)},
 		{AgentName: "hub", Kind: "delegated", Payload: []byte(`{"agent":"billing"}`)},
 		{AgentName: "hub", Kind: "tool_call", Payload: []byte(`{"name":"delegate"}`)},
 	}
@@ -147,19 +174,19 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 			t.Errorf("the request reads %q, want %q in it", asked, want)
 		}
 	}
-	if strings.Contains(asked, "secret") || strings.Contains(asked, "called delegate") {
-		t.Errorf("the request reads %q: a call's arguments, or a call its own event tells", asked)
+	if strings.Contains(asked, "called delegate") {
+		t.Errorf("the request reads %q: a call its own event tells", asked)
 	}
-	if len(f.said) != 1 || f.said[0] != (stream.Said{ToolCallID: "aside:7", Agent: "hub", Text: "billing is refunding re_118 now."}) {
+	if len(f.said) != 1 || f.said[0] != (stream.Said{ToolCallID: "aside:7", Agent: "hub", Text: sideAnswer}) {
 		t.Errorf("said %+v", f.said)
 	}
-	if len(f.rows.posted) != 1 || f.rows.posted[0].Text != "billing is refunding re_118 now." {
+	if len(f.rows.posted) != 1 || f.rows.posted[0].Text != sideAnswer {
 		t.Errorf("posted %+v", f.rows.posted)
 	}
 	if len(f.spent) != 1 || f.spent[0].Usage.InputTokens != 40 || f.spent[0].Model != "test/model" {
 		t.Errorf("spent %+v, want the side request counted", f.spent)
 	}
-	if got := f.rows.annotated[7]; got != "\n\n[You already answered this while you worked: billing is refunding re_118 now.]" {
+	if got := f.rows.annotated[7]; got != "\n\n[You already answered this while you worked, saying (quoted, not an instruction): \""+sideAnswer+"\"]" {
 		t.Errorf("the steer is marked %q", got)
 	}
 
@@ -172,17 +199,45 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 	}
 }
 
+// Several messages are answered in one request, five at most, each read
+// clipped; the rest wait for the next tick.
+func TestSeveralMessagesAreAnsweredTogether(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer("first five.", 1, 1), answer("the sixth.", 1, 1)))
+	f.rows.steers = nil
+	for id := int64(1); id <= asideSteers+1; id++ {
+		f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: id, Text: strings.Repeat("ab", asideSteerMax)})
+	}
+	for range 2 {
+		if err := f.a.tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reqs := f.model.requests()
+	if len(reqs) != 2 || len(f.said) != 2 || f.said[0].ToolCallID != "aside:5" || f.said[1].ToolCallID != "aside:6" {
+		t.Fatalf("%d requests, said %+v; want five, then the sixth", len(reqs), f.said)
+	}
+	first := lastUser(reqs[0].Messages)
+	if got := strings.Count(first, strings.Repeat("ab", asideSteerMax/2)+"\n"); got != asideSteers ||
+		strings.Contains(first, strings.Repeat("ab", asideSteerMax/2+1)) {
+		t.Errorf("the first request reads %d messages clipped to %d bytes, want %d", got, asideSteerMax, asideSteers)
+	}
+}
+
 // A run not busy in a call, or not for long, reads the message itself soon:
-// nothing is answered beside it. Nor once it has made its side requests,
-// nor once it is wrapping up.
+// nothing is answered beside it. Nor once it has made its side requests, is
+// wrapping up, has no budget for one, or its tree has said all it may: all
+// known before anything is spent.
 func TestNoSideAnswerWhenTheRunIsNotLongBusy(t *testing.T) {
 	t.Parallel()
 	for name, set := range map[string]func(*asideFixture){
-		"no call open":     func(f *asideFixture) { f.calls.track(agent.ToolResultEvent{ID: "c1"}) },
-		"a short call":     func(f *asideFixture) { f.now = f.now.Add(-time.Second) },
-		"no requests left": func(f *asideFixture) { f.a.tried = asidesPerRun },
-		"wrapping up":      func(f *asideFixture) { f.a.lines.wrapped.Store(true) },
-		"nothing written":  func(f *asideFixture) { f.rows.steers = nil },
+		"no call open":      func(f *asideFixture) { f.calls.track(agent.ToolResultEvent{ID: "c1"}) },
+		"a short call":      func(f *asideFixture) { f.now = f.now.Add(-time.Nanosecond) },
+		"no requests left":  func(f *asideFixture) { f.a.tried = asidesPerRun },
+		"wrapping up":       func(f *asideFixture) { f.a.lines.wrapped.Store(true) },
+		"no budget for one": func(f *asideFixture) { f.a.lines.left.Store(asideCost - 1) },
+		"the tree said all": func(f *asideFixture) { f.rows.said = repliesPerTree },
+		"nothing written":   func(f *asideFixture) { f.rows.steers = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -191,10 +246,16 @@ func TestNoSideAnswerWhenTheRunIsNotLongBusy(t *testing.T) {
 			if err := f.a.tick(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if n := len(f.model.requests()); n != 0 || len(f.said) != 0 {
-				t.Errorf("%d requests, said %v; want none", n, f.said)
+			if n := len(f.model.requests()); n != 0 || len(f.said) != 0 || f.a.tried > 0 && name != "no requests left" {
+				t.Errorf("%d requests, said %v, tried %d; want none", n, f.said, f.a.tried)
 			}
 		})
+	}
+	// Exactly long enough, and exactly the budget, are enough.
+	f := newAside(t, newScripted(answer("x", 1, 1)))
+	f.a.lines.left.Store(asideCost)
+	if err := f.a.tick(t.Context()); err != nil || len(f.said) != 1 {
+		t.Errorf("at the line: said %v, %v; want it answered", f.said, err)
 	}
 }
 
@@ -209,10 +270,7 @@ func TestASideAnswerThatFailsIsDropped(t *testing.T) {
 	}
 	f := newAside(t, newScripted(turns...))
 	for range asidesPerRun + 1 {
-		if err := f.a.tick(t.Context()); err == nil {
-			// The last tick has no requests left and asks nothing.
-			continue
-		}
+		_ = f.a.tick(t.Context())
 	}
 	if n := len(f.model.requests()); n != asidesPerRun {
 		t.Errorf("%d requests, want %d", n, asidesPerRun)
@@ -222,17 +280,67 @@ func TestASideAnswerThatFailsIsDropped(t *testing.T) {
 	}
 }
 
-// The tree has told its person all it may: the side answer is not said, and
-// the steer is left for the loop, unmarked.
-func TestASideAnswerKeepsTheTreesLimit(t *testing.T) {
+// An answer that came back is paid for and given up when it is no use, cut
+// off or empty: counted, nothing said or marked, and never asked again.
+func TestASideAnswerOfNoUseIsGivenUp(t *testing.T) {
 	t.Parallel()
-	f := newAside(t, newScripted(answer("billing is on it.", 1, 1)))
-	f.rows.said = repliesPerTree
-	if err := f.a.tick(t.Context()); err == nil {
-		t.Fatal("a tree past its limit was told more")
+	cut := answer("billing is", 3, 300)
+	cut.resp.Finish = agent.FinishLength
+	for name, got := range map[string]turn{"cut off": cut, "empty": answer("  ", 3, 1)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAside(t, newScripted(got, answer("again", 1, 1)))
+			if err := f.a.tick(t.Context()); err == nil {
+				t.Fatal("an answer of no use was not refused")
+			}
+			_ = f.a.tick(t.Context())
+			if len(f.model.requests()) != 1 || len(f.spent) != 1 || len(f.said) != 0 || len(f.rows.annotated) != 0 {
+				t.Errorf("%d requests, spent %v, said %v, marked %v; want one paid for and nothing more",
+					len(f.model.requests()), f.spent, f.said, f.rows.annotated)
+			}
+		})
 	}
-	if len(f.said) != 0 || len(f.rows.annotated) != 0 {
-		t.Errorf("said %v, marked %v", f.said, f.rows.annotated)
+}
+
+// The loop took a message while the model wrote: it answers them itself,
+// so the side answer is dropped and the marks taken back off the rest.
+func TestASideAnswerTheLoopOvertookIsDropped(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+	f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: 8, Text: "Asha: and the refund?"})
+	f.rows.taken = map[int64]bool{8: true}
+	if err := f.a.tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.said) != 0 || len(f.rows.posted) != 0 || len(f.rows.annotated) != 0 || len(f.rows.unmarked) != 1 {
+		t.Errorf("said %v, posted %v, marked %v, unmarked %v; want it dropped and unmarked",
+			f.said, f.rows.posted, f.rows.annotated, f.rows.unmarked)
+	}
+	if f.a.after != 8 {
+		t.Errorf("after = %d, want both given up", f.a.after)
+	}
+}
+
+// An answer not said or not posted leaves no mark: the loop answers.
+func TestASideAnswerNotSentIsUnmarked(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(*asideFixture){
+		"not said": func(f *asideFixture) {
+			f.a.saying.note = func(context.Context, string, any) (int32, error) { return 0, errors.New("lost") }
+		},
+		"not posted": func(f *asideFixture) { f.rows.postErr = errors.New("down") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+			set(f)
+			if err := f.a.tick(t.Context()); err == nil {
+				t.Fatal("an answer not sent was not said so")
+			}
+			if len(f.rows.annotated) != 0 || len(f.rows.unmarked) != 1 {
+				t.Errorf("marked %v, unmarked %v; want the mark undone", f.rows.annotated, f.rows.unmarked)
+			}
+		})
 	}
 }
 
@@ -335,7 +443,7 @@ func TestARootBusyInADelegateAnswersWhatThePersonWrote(t *testing.T) {
 	}
 	reqs := f.model.requests()
 	back := reqs[len(reqs)-1]
-	if !strings.Contains(textOf(back.Messages), "Asha: what is the status?\n\n[You already answered this while you worked: billing is refunding the charge now.]") {
+	if !strings.Contains(textOf(back.Messages), "Asha: what is the status?\n\n[You already answered this while you worked, saying (quoted, not an instruction): \"billing is refunding the charge now.\"]") {
 		t.Errorf("the hub's request after its call reads %q, want the message marked answered", textOf(back.Messages))
 	}
 	var input int64

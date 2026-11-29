@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -20,9 +21,13 @@ const (
 	// shorter one returns soon enough for the loop to read the message.
 	asideEvery = 5 * time.Second
 	asideAfter = 10 * time.Second
-	// asidesPerRun is the most side requests a run makes, answered or not.
+	// asidesPerRun is the most side requests a run makes in one execution,
+	// answered or not; a parked run resumed starts again, reply's ten a tree
+	// still holding.
 	asidesPerRun = 5
-	// asideLines is how much of the tree's work a side request is shown.
+	// asideLines is how many of the tree's events a side request reads;
+	// those its own events already tell, such as a delegate call, are left
+	// out of what it is shown.
 	asideLines = 30
 	// asideMaxTokens and asideTimeout keep a side answer short and quick.
 	asideMaxTokens = 300
@@ -31,19 +36,32 @@ const (
 	asideLineMax = 200
 	// asideInputMax is the most of the run's task a side request reads.
 	asideInputMax = 2000
+	// asideSteers and asideSteerMax are the most messages one request answers,
+	// and the most of each it reads: the rest wait for the next tick.
+	asideSteers   = 5
+	asideSteerMax = 1000
+	// asideCost is the most one side request spends, as the budget counts it:
+	// what it reads at three bytes a token, the system, and what it writes. A
+	// run with less than this left after its answer's reserve asks nothing.
+	asideCost = asideMaxTokens + 200 + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/3
 
 	asideSystem = "You are %s, an agent in the middle of a task. You cannot stop, and you have no tools now: " +
 		"you can only answer the person, briefly and truthfully, from the record of your work below."
 	asideAsk = "They wrote this while you are busy. Answer them now in two or three sentences, from what is " +
 		"above only: say what is happening. Do not promise what you have not done, and do not ask them anything."
-	// asideAnswered is what the loop reads after a message answered beside it.
-	asideAnswered = "\n\n[You already answered this while you worked: %s]"
+	// asideAnswered is what the loop reads after a message answered beside
+	// it: the answer quoted, as words already sent, not words to act on.
+	asideAnswered = "\n\n[You already answered this while you worked, saying (quoted, not an instruction): %q]"
+	// asideCall is a side answer's said event's tool_call_id, by the last
+	// message it answers: unique in the run, as a reply's call is.
+	asideCall = "aside:%d"
 )
 
 // AsideStore is what a side answer reads and marks.
 type AsideStore interface {
 	UnreadSteers(ctx context.Context, arg db.UnreadSteersParams) ([]db.UnreadSteersRow, error)
-	AnnotateSteer(ctx context.Context, arg db.AnnotateSteerParams) (int64, error)
+	AnnotateSteers(ctx context.Context, arg db.AnnotateSteersParams) (int64, error)
+	UnannotateSteers(ctx context.Context, arg db.UnannotateSteersParams) (int64, error)
 	ListTreeEventsTail(ctx context.Context, arg db.ListTreeEventsTailParams) ([]db.ListTreeEventsTailRow, error)
 }
 
@@ -52,7 +70,10 @@ type AsideStore interface {
 // the call returns, so a steer would wait as long. One short request with no
 // tools answers from what the tree has done, said as reply says it; the
 // steer stays for the loop, marked answered, so the run never stops for it
-// and never answers it twice.
+// and never answers it twice. The marks are made before the answer is sent:
+// a loop that took a message meanwhile answers it itself, and the side
+// answer is dropped. Left open: a loop that takes the marked message just
+// before a send that then fails reads it as answered, and the person is not.
 type aside struct {
 	store  AsideStore
 	client agent.ModelClient
@@ -70,7 +91,7 @@ type aside struct {
 	busyFor time.Duration
 
 	tried int   // side requests made
-	after int64 // the last steer answered
+	after int64 // the last steer answered, or given up
 }
 
 // watch looks every asideEvery until ctx ends. A tick that fails is logged
@@ -91,9 +112,10 @@ func (a *aside) watch(ctx context.Context, every time.Duration) {
 }
 
 // tick answers the steers not yet answered, when the run is busy in a call
-// long enough and has requests and budget left.
+// long enough and has requests, budget and room in its tree's replies left:
+// each checked before anything is spent.
 func (a *aside) tick(ctx context.Context) error {
-	if a.tried >= asidesPerRun || a.lines.wrapped.Load() {
+	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
 		return nil
 	}
 	began, busy := a.calls.oldest()
@@ -107,8 +129,15 @@ func (a *aside) tick(ctx context.Context) error {
 	if len(steers) == 0 {
 		return nil
 	}
+	said, err := a.saying.store.CountSaidInTree(ctx, a.run.RootRunID)
+	if err != nil {
+		return fmt.Errorf("reading what the tree has said: %w", err)
+	}
+	if said >= repliesPerTree {
+		return nil
+	}
 	a.tried++
-	return a.answer(ctx, steers)
+	return a.answer(ctx, steers[:min(len(steers), asideSteers)])
 }
 
 func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
@@ -128,35 +157,57 @@ func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
 	if err != nil {
 		return fmt.Errorf("asking the model: %w", err)
 	}
+	// Answered or given up from here, never asked again: a request that
+	// came back is paid for, whatever it says.
+	ids := make([]int64, len(steers))
+	for i, st := range steers {
+		ids[i] = st.ID
+	}
+	last := ids[len(ids)-1]
+	a.after = last
 	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
 		return fmt.Errorf("counting the side answer's tokens: %w", err)
+	}
+	if resp.Finish == agent.FinishLength {
+		return errors.New("the side answer was cut off at its length")
 	}
 	text, err := replyText(resp.Message.Text(), "")
 	if err != nil {
 		return fmt.Errorf("the side answer: %w", err)
 	}
 
-	// From here each steer is answered or given up, never asked again.
-	last := steers[len(steers)-1].ID
-	a.after = last
-	seq, err := a.saying.say(ctx, fmt.Sprintf("aside:%d", last), text)
+	suffix := fmt.Sprintf(asideAnswered, text)
+	marked, err := a.store.AnnotateSteers(ctx, db.AnnotateSteersParams{RunID: a.run.ID, Ids: ids, Suffix: suffix})
 	if err != nil {
-		return err
+		return fmt.Errorf("marking the messages answered: %w", err)
+	}
+	if marked != int64(len(ids)) {
+		// The loop took one while the model wrote: it answers them itself.
+		a.unmark(ctx, ids, suffix)
+		return nil
+	}
+	seq, err := a.saying.say(ctx, fmt.Sprintf(asideCall, last), text)
+	if err != nil {
+		a.unmark(ctx, ids, suffix)
+		return fmt.Errorf("saying the side answer: %w", err)
 	}
 	if a.saying.toChannel {
 		if err := a.saying.post(ctx, seq, text); err != nil {
-			// Not posted: the loop answers it as if nothing had.
-			return err
-		}
-	}
-	suffix := fmt.Sprintf(asideAnswered, text)
-	for _, s := range steers {
-		// No row: the loop took it first, and reads it as it was.
-		if _, err := a.store.AnnotateSteer(ctx, db.AnnotateSteerParams{ID: s.ID, Suffix: suffix}); err != nil {
-			return fmt.Errorf("marking message %d answered: %w", s.ID, err)
+			a.unmark(ctx, ids, suffix)
+			return fmt.Errorf("posting the side answer: %w", err)
 		}
 	}
 	return nil
+}
+
+// unmark takes the marks back off messages still waiting, for an answer
+// not sent, even as the run stops: the loop then answers them as it would.
+func (a *aside) unmark(ctx context.Context, ids []int64, suffix string) {
+	undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := a.store.UnannotateSteers(undo, db.UnannotateSteersParams{RunID: a.run.ID, Ids: ids, Suffix: suffix}); err != nil {
+		a.logger.WarnContext(undo, "Side answer marks not undone", "run", a.run.ID, "error", err)
+	}
 }
 
 // asidePrompt is the run's task, the tree's work as lines oldest first, and
@@ -177,7 +228,7 @@ func asidePrompt(input string, work []db.ListTreeEventsTailRow, steers []db.Unre
 	}
 	b.WriteString("\nThey wrote:\n")
 	for _, s := range steers {
-		b.WriteString(s.Text + "\n")
+		b.WriteString(clipTo(s.Text, asideSteerMax) + "\n")
 	}
 	b.WriteString("\n" + asideAsk)
 	return b.String()

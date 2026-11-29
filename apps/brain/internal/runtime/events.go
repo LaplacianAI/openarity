@@ -195,9 +195,13 @@ func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, l
 			case n := <-notes:
 				r.flush()
 				if n.usage != nil {
-					// Spent as the loop spends: over the budget stops the run.
+					// Counted as the loop's, but a side answer never ends the
+					// run: only a run this worker lost stops here. Over the
+					// budget, the loop's own next usage ends it.
 					err := recordUsage(ctx, s, runID, worker, lines, *n.usage)
-					r.failed(err)
+					if errors.Is(err, ErrLostRun) {
+						r.failed(err)
+					}
 					n.done <- noteWritten{err: err}
 					continue
 				}
@@ -345,6 +349,7 @@ func recordUsage(ctx context.Context, s EventStore, runID uuid.UUID, worker stri
 	if err != nil {
 		return fmt.Errorf("counting the run's tokens: %w", err)
 	}
+	lines.left.Store(lines.budget - spent - lines.reserve())
 
 	if err := appendEvent(ctx, s, runID, worker, "usage", usagePayload{
 		Model: e.Model, InputTokens: e.Usage.InputTokens, OutputTokens: e.Usage.OutputTokens,

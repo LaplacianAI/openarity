@@ -480,6 +480,58 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 // only writer while it runs: two writers would race for the next seq, and a
 // delegated event could land before the call it belongs to. A run not
 // executing here has no recorder, and is written to directly.
+func (e *Executor) note(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) error {
+	_, err := e.noteSeq(ctx, runID, worker, kind, payload)
+	return err
+}
+
+// noteSeq is note, returning the seq the event was written at, which a reply
+// sent for it is named by.
+func (e *Executor) noteSeq(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) (int32, error) {
+	notes, ok := e.recorderOf(runID)
+	if !ok {
+		return appendEventSeq(ctx, e.store, runID, worker, kind, payload)
+	}
+	d, err := send(ctx, notes, note{kind: kind, payload: payload})
+	if err != nil {
+		return 0, err
+	}
+	return d.seq, d.err
+}
+
+// noteUsage counts tokens spent beside a run's loop as the loop's are,
+// through its recorder: only a run executing here has one.
+func (e *Executor) noteUsage(ctx context.Context, runID uuid.UUID, u agent.UsageEvent) error {
+	notes, ok := e.recorderOf(runID)
+	if !ok {
+		return fmt.Errorf("run %s is not executing here", runID)
+	}
+	d, err := send(ctx, notes, note{usage: &u})
+	if err != nil {
+		return err
+	}
+	return d.err
+}
+
+// recorderOf is where a run executing here takes the brain's own events.
+func (e *Executor) recorderOf(runID uuid.UUID) (chan note, bool) {
+	v, _ := e.notes.Load(runID)
+	notes, ok := v.(chan note)
+	return notes, ok
+}
+
+// send hands the recorder a note and waits for its write; an error is ctx
+// ending first.
+func send(ctx context.Context, notes chan note, n note) (noteWritten, error) {
+	n.done = make(chan noteWritten, 1)
+	select {
+	case notes <- n:
+	case <-ctx.Done():
+		return noteWritten{}, context.Cause(ctx)
+	}
+	return <-n.done, nil
+}
+
 // startAside starts a root's side answers, when it answers a person and
 // there is a client to ask with, and returns what stops them and waits.
 func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, calls *busyCalls, lines *softLines) func() {
@@ -506,46 +558,6 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, call
 		stop()
 		<-done
 	}
-}
-
-// noteUsage counts tokens spent beside a run's loop as the loop's are,
-// through its recorder; with none, as no run is executing here, nothing.
-func (e *Executor) noteUsage(ctx context.Context, runID uuid.UUID, u agent.UsageEvent) error {
-	v, _ := e.notes.Load(runID)
-	notes, ok := v.(chan note)
-	if !ok {
-		return fmt.Errorf("run %s is not executing here", runID)
-	}
-	n := note{usage: &u, done: make(chan noteWritten, 1)}
-	select {
-	case notes <- n:
-	case <-ctx.Done():
-		return context.Cause(ctx)
-	}
-	return (<-n.done).err
-}
-
-func (e *Executor) note(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) error {
-	_, err := e.noteSeq(ctx, runID, worker, kind, payload)
-	return err
-}
-
-// noteSeq is note, returning the seq the event was written at, which a reply
-// sent for it is named by.
-func (e *Executor) noteSeq(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) (int32, error) {
-	v, _ := e.notes.Load(runID)
-	notes, ok := v.(chan note)
-	if !ok {
-		return appendEventSeq(ctx, e.store, runID, worker, kind, payload)
-	}
-	n := note{kind: kind, payload: payload, done: make(chan noteWritten, 1)}
-	select {
-	case notes <- n:
-	case <-ctx.Done():
-		return 0, context.Cause(ctx)
-	}
-	d := <-n.done
-	return d.seq, d.err
 }
 
 func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string, stop context.CancelCauseFunc) {
