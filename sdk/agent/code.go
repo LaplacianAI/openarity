@@ -35,7 +35,7 @@ type CodeLimits struct {
 	Compute time.Duration // the script's own time, paused while a call runs: the runtime's to hold it to
 	Memory  int64         // bytes: the runtime's to hold it to
 	Source  int           // bytes of script
-	Output  int           // bytes of the whole result the model reads
+	Output  int           // bytes of the whole result the model reads: 256 at least
 	Bridge  int           // bytes of one call's arguments, and of its result
 	// CallsPerCell is the most calls one script makes, and CallsPerRun the
 	// most this run's scripts make between them. A run resumed after a wait
@@ -114,6 +114,11 @@ const (
 // wait returns what its finished calls returned instead of making them twice.
 // It travels in the context, as a run's session does. Without one, a script
 // cannot wait: a call that asks to fails the script instead.
+//
+// A journal is one run's, and its cells are keyed by CellKey, so a run's
+// call ids must be unique, as a gate's approval already needs: two run_code
+// calls with one id and one script would share a record.
+// Begin writes over an entry that asked to wait, and End over its Begin.
 type CallJournal interface {
 	// Open is when the cell first started, recording now if it never did.
 	Open(ctx context.Context, cell string, now time.Time) (time.Time, error)
@@ -157,6 +162,10 @@ func (r *Runner) WithCode(rt CodeRuntime) *Runner {
 	return r
 }
 
+// minOutput is the least Output a result fits in once everything that can
+// be cut is: its status, its counts and an error's empty fields.
+const minOutput = 256
+
 func (l CodeLimits) check() error {
 	var zero []string
 	for _, f := range []struct {
@@ -178,6 +187,9 @@ func (l CodeLimits) check() error {
 	}
 	if len(zero) > 0 {
 		return fmt.Errorf("code mode is on, but its limits set no %s above zero; none has a default", strings.Join(zero, ", "))
+	}
+	if l.Output < minOutput {
+		return fmt.Errorf("code mode's Output is %d bytes; a result needs %d at least", l.Output, minOutput)
 	}
 	return nil
 }
@@ -385,7 +397,7 @@ const (
 // answer is the cell's result as the model reads it, the whole of it held to
 // Output: a value is given half of it at most, the logs what is left, cut at
 // the head and the tail, and the value is cut further only if that is not
-// enough.
+// enough; then the list of finished calls goes, and the error is cut.
 func (c *coder) answer(res CellResult, h *host) string {
 	out := h.report(res.Status)
 	if res.Error != nil {
@@ -399,17 +411,22 @@ func (c *coder) answer(res CellResult, h *host) string {
 		out.Status = CellError
 	}
 	out.Value, out.Logs = res.Value, res.Logs
+	if len(out.Value) > 0 && !json.Valid(out.Value) {
+		out.Status, out.Value = CellError, nil
+		out.Error = &ScriptError{Name: runtimeErrorName, Message: "the script's value could not be read as JSON"}
+	}
 	if len(out.Value) > c.limits.Output/2 {
 		cut, _ := json.Marshal(clip(string(out.Value), c.limits.Output/4))
 		out.Value, out.Clipped = cut, true
 	}
 
 	b, _ := json.Marshal(out)
-	for len(b) > c.limits.Output && (out.Logs != "" || len(out.Value) > 0) {
+	for len(b) > c.limits.Output {
 		over := len(b) - c.limits.Output
-		if out.Logs != "" {
+		switch e := out.Error; {
+		case out.Logs != "":
 			out.Logs = headTail(out.Logs, max(len(out.Logs)-over, 0))
-		} else {
+		case len(out.Value) > 0:
 			text := string(out.Value)
 			if out.Clipped {
 				_ = json.Unmarshal(out.Value, &text)
@@ -419,6 +436,16 @@ func (c *coder) answer(res CellResult, h *host) string {
 			if cut != "" {
 				out.Value, _ = json.Marshal(cut)
 			}
+		case out.Completed != nil:
+			out.Completed = nil
+		case e != nil && e.Frame != "":
+			e.Frame = clip(e.Frame, max(len(e.Frame)-over, 0))
+		case e != nil && e.Message != "":
+			e.Message = clip(e.Message, max(len(e.Message)-over, 0))
+		case e != nil && e.Name != "":
+			e.Name = clip(e.Name, max(len(e.Name)-over, 0))
+		default:
+			return string(b) // what is left is under minOutput
 		}
 		b, _ = json.Marshal(out)
 	}

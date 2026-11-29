@@ -499,3 +499,179 @@ func TestAScriptsCallsAreMadeOneAtATime(t *testing.T) {
 		t.Errorf("%d calls were made at once, want 1", most)
 	}
 }
+
+// A call a shutdown cut may or may not have run, so it stays begun and the
+// cell run again stops at it; a call the clock cut, or one that answered as
+// the shutdown came, is recorded as it ended.
+func TestACallCutShortByShutdownIsNotRecordedDone(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		wall     time.Duration
+		shutdown bool // the run is cancelled mid-call
+		answer   bool // and the tool answers as it is
+		done     bool
+	}{
+		"shutdown": {wall: time.Second, shutdown: true},
+		"answered": {wall: time.Second, shutdown: true, answer: true, done: true},
+		"clock":    {wall: 10 * time.Millisecond, done: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			made := 0
+			send := Tool{Name: "send", Invoke: func(ctx context.Context, _ json.RawMessage) (string, error) {
+				made++
+				if c.answer {
+					cancel()
+					return "sent", nil
+				}
+				if c.shutdown {
+					cancel()
+				}
+				<-ctx.Done()
+				return "", ctx.Err()
+			}}
+			rt := funcRuntime(func(ctx context.Context, _ Cell, h CodeHost) (CellResult, error) {
+				_, err := h.Call(ctx, "send", json.RawMessage(`{}`))
+				return CellResult{Status: CellError}, err
+			})
+			s := Spec{Tools: []Tool{send}, Code: &CodeMode{Limits: testLimits()}}
+			s.Code.Limits.Wall = c.wall
+			out, err := withCode(s, "", rt, func(Event) {}, func(ts []Tool) []Tool { return ts })
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := out.Tools[len(out.Tools)-1]
+			j := &memJournal{}
+			args, _ := json.Marshal(map[string]string{"source": "x"})
+			_, _ = run.Invoke(WithCallJournal(WithToolCallID(ctx, "c1"), j), args)
+			e, _, _ := j.Lookup(t.Context(), "", 1)
+			if e.Name != "send" || e.Done != c.done {
+				t.Fatalf("the entry = %+v, want begun, Done %v", e, c.done)
+			}
+			if c.answer && e.Output != "sent" {
+				t.Errorf("the answer recorded = %q", e.Output)
+			}
+			if c.done {
+				return
+			}
+			got, err := run.Invoke(WithCallJournal(WithToolCallID(t.Context(), "c1"), j), args)
+			if err != nil || !strings.Contains(got, "may or may not have happened") || made != 1 {
+				t.Errorf("run again = %s, %v, made %d times; want it stopped at the call, made once", got, err, made)
+			}
+		})
+	}
+}
+
+// A call that waited behind one the run's end cut is never begun, and the
+// next call is the script's first.
+func TestACallAfterTheEndIsNotBegun(t *testing.T) {
+	t.Parallel()
+
+	ok := Tool{Name: "ok", Invoke: func(context.Context, json.RawMessage) (string, error) { return "fine", nil }}
+	var late error
+	rt := funcRuntime(func(ctx context.Context, _ Cell, h CodeHost) (CellResult, error) {
+		dead, cancel := context.WithCancel(ctx)
+		cancel()
+		_, late = h.Call(dead, "ok", json.RawMessage(`{"late":true}`))
+		_, _ = h.Call(ctx, "ok", json.RawMessage(`{}`))
+		return CellResult{Status: CellOK}, nil
+	})
+	_, run := coded(t, rt, "", ok)
+	j := &memJournal{}
+	args, _ := json.Marshal(map[string]string{"source": "x"})
+	got, err := run.Invoke(WithCallJournal(WithToolCallID(t.Context(), "c1"), j), args)
+	if err != nil || !errors.Is(late, context.Canceled) {
+		t.Fatalf("got %s, %v; the late call = %v", got, err, late)
+	}
+	if e, _, _ := j.Lookup(t.Context(), "", 1); string(e.Args) != `{}` || len(j.entries) != 1 || !strings.Contains(got, `"calls":1`) {
+		t.Errorf("entries %+v, result %s; want only the live call, as call 1", j.entries, got)
+	}
+}
+
+// A call that asked to wait in a script that cannot is over, and its event
+// says so; one that waits with a record stays open.
+func TestAWaitWithNoJournalEmitsAToolResult(t *testing.T) {
+	t.Parallel()
+
+	for name, j := range map[string]CallJournal{"none": nil, "journal": &memJournal{}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			waits := Tool{Name: "send", Invoke: func(context.Context, json.RawMessage) (string, error) {
+				return "", Suspend("a person decides")
+			}}
+			rt := funcRuntime(func(ctx context.Context, _ Cell, h CodeHost) (CellResult, error) {
+				_, err := h.Call(ctx, "send", json.RawMessage(`{}`))
+				return CellResult{Status: CellError}, err
+			})
+			var mu sync.Mutex
+			var results []ToolResultEvent
+			emit := func(e Event) {
+				if r, ok := e.(ToolResultEvent); ok {
+					mu.Lock()
+					results = append(results, r)
+					mu.Unlock()
+				}
+			}
+			out, err := withCode(Spec{Tools: []Tool{waits}, Code: &CodeMode{Limits: testLimits()}}, "", rt, emit, func(ts []Tool) []Tool { return ts })
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := WithToolCallID(t.Context(), "c1")
+			if j != nil {
+				ctx = WithCallJournal(ctx, j)
+			}
+			args, _ := json.Marshal(map[string]string{"source": "x"})
+			_, _ = out.Tools[len(out.Tools)-1].Invoke(ctx, args)
+			want := 1
+			if j != nil {
+				want = 0
+			}
+			if len(results) != want || (want == 1 && (results[0].ID != "c1#1" || !strings.Contains(results[0].Err, "asked to wait"))) {
+				t.Errorf("results = %+v, want %d", results, want)
+			}
+		})
+	}
+}
+
+// The whole result fits Output whatever is in it: a long error and a list
+// of calls are cut too; a value that is not JSON is the runtime's error.
+func TestEveryPartOfTheResultIsHeldToOutput(t *testing.T) {
+	t.Parallel()
+
+	ok := Tool{Name: "ok", Invoke: func(context.Context, json.RawMessage) (string, error) { return "fine", nil }}
+	for name, res := range map[string]CellResult{
+		"error":   {Status: CellError, Error: &ScriptError{Name: strings.Repeat("\x01", 64), Message: strings.Repeat(`"`, 1000), Frame: strings.Repeat("\x01", 200)}},
+		"notJSON": {Status: CellOK, Value: json.RawMessage(`{"a":`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rt := funcRuntime(func(ctx context.Context, _ Cell, h CodeHost) (CellResult, error) {
+				for range 10 {
+					_, _ = h.Call(ctx, "ok", json.RawMessage(`{}`))
+				}
+				return res, nil
+			})
+			s := Spec{Tools: []Tool{ok}, Code: &CodeMode{Limits: testLimits()}}
+			s.Code.Limits.Output, s.Code.Limits.CallsPerCell = minOutput, 10
+			out, err := withCode(s, "", rt, func(Event) {}, func(ts []Tool) []Tool { return ts })
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := runCell(t, out.Tools[len(out.Tools)-1], "x")
+			if err != nil || len(got) > minOutput || !json.Valid([]byte(got)) {
+				t.Fatalf("%d bytes, %v: %s", len(got), err, got)
+			}
+			if name == "notJSON" && !strings.Contains(got, runtimeErrorName) {
+				t.Errorf("a value that is not JSON = %s", got)
+			}
+		})
+	}
+	l := testLimits()
+	l.Output = minOutput - 1
+	if err := l.check(); err == nil || !strings.Contains(err.Error(), "256 at least") {
+		t.Errorf("an Output under the least = %v", err)
+	}
+}

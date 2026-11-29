@@ -59,6 +59,11 @@ func (h *host) Call(ctx context.Context, name string, args json.RawMessage) (str
 		h.mu.Unlock()
 		return "", over
 	}
+	if err := ctx.Err(); err != nil {
+		// It waited behind a call the clock or a shutdown cut: nothing is begun.
+		h.mu.Unlock()
+		return "", err
+	}
 	h.seq++
 	seq := h.seq
 	h.mu.Unlock()
@@ -92,13 +97,23 @@ func (h *host) Call(ctx context.Context, name string, args json.RawMessage) (str
 	started := time.Now()
 	o := h.invoke(ctx, call)
 	if o.suspended != nil {
-		return "", h.suspend(ctx, seq, call, o.suspended)
+		err := h.suspend(ctx, seq, call, o.suspended)
+		if !errors.Is(err, ErrSuspended) {
+			// The call is over, not waiting: its event is closed.
+			h.c.emit(ToolResultEvent{ID: call.ID, Name: shown.Name, Err: err.Error(), Duration: time.Since(started), ParentID: h.cell})
+		}
+		return "", err
 	}
 	h.c.emit(ToolResultEvent{
 		ID: call.ID, Name: shown.Name, Output: o.output, Err: o.failure,
 		Duration: time.Since(started), ParentID: h.cell,
 	})
 	if h.journal != nil {
+		if o.failure != "" && errors.Is(ctx.Err(), context.Canceled) {
+			// A shutdown, not the clock, cut the call, which may or may not have
+			// run: it stays begun, so the cell run again stops at it.
+			return "", ctx.Err()
+		}
 		e := JournalEntry{Name: name, Args: args, Done: true, Output: o.output, Failure: o.failure, Files: o.files}
 		if err := h.record(ctx, func(ctx context.Context) error { return h.journal.End(ctx, h.key, seq, e) }); err != nil {
 			return "", h.halt(recordErrorName, fmt.Errorf("call %d was made, but its record could not be written: %w", seq, err))

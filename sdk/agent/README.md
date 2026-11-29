@@ -449,7 +449,8 @@ whose call suspended the run is run again on resume, and the calls it already
 made return what they returned without running. `Skill`, `SkillResource`,
 `read_output` and the tools named in `CodeMode.Direct` stay beside `run_code`.
 Without a journal a script cannot wait: a call that asks to fails the script
-rather than being made twice on a resume. The JavaScript that defines `tools`
+rather than being made twice on a resume, so a gated tool parks the run from a
+script only when there is one; name it in `Direct` otherwise. The JavaScript that defines `tools`
 is the SDK's, the same for every engine; `codetest.Runtime` runs Go in its
 place, so the prelude itself is tested by a JavaScript engine's own tests.
 
