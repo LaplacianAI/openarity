@@ -139,10 +139,16 @@ type softLines struct {
 
 	compacted bool // touched only by the recorder
 	wrapped   atomic.Bool
+	// left is the budget less what the run has spent and the reserve for
+	// its answer, as of its last usage: set by the recorder, read by a side
+	// answer, which spends only within it.
+	left atomic.Int64
 }
 
 func newSoftLines(budget, maxOut int64) *softLines {
-	return &softLines{budget: budget, maxOut: maxOut}
+	l := &softLines{budget: budget, maxOut: maxOut}
+	l.left.Store(budget)
+	return l
 }
 
 func (l *softLines) hold(run handle) {

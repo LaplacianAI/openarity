@@ -505,6 +505,18 @@ already said, so that is not said again. A run and its delegates say ten
 things at most before the answer. A schedule's or a watcher's run has no
 `reply`: nobody is waiting, and its answer is its one message.
 
+A run busy in one long step, such as waiting on a delegate, reaches no next
+step until it returns. When you write to it then, and the step has run for
+at least ten seconds, it answers you beside the step instead: one short
+answer, from your task and the latest of what it and its delegates have
+done, sent as `reply` sends one. The step goes on, and when it returns the
+run reads your message marked as already answered, so it does not answer
+twice; if the run reads your message first, it answers it itself and the
+side answer is dropped. A run makes five side requests at most each time it
+works, answered or not, and only while its token budget has room for one
+beside its own answer; each is counted in the budget and among the ten
+things it says.
+
 ### Asking you something
 
 A run that needs something only you can give (a choice that is yours, or

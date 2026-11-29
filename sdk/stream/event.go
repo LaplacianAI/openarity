@@ -246,7 +246,9 @@ type FileSent struct {
 
 // Said is a run telling its person something while it works, by the call
 // that said it: progress, or an answer to what they wrote meanwhile. Agent is
-// the run's agent, which for a delegate is not the one answering.
+// the run's agent, which for a delegate is not the one answering. A run busy
+// in a long call that answers beside it has no call to name: its
+// ToolCallID is "aside:" and the number of the last message it answers.
 type Said struct {
 	ToolCallID string `json:"tool_call_id"`
 	Agent      string `json:"agent"`

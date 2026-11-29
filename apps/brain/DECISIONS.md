@@ -1130,6 +1130,31 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   told to decide for itself. Three a run. A team that never saved settings
   waits the column's default, 60 minutes, which `defaultTeamSettings` now
   carries.
+- **A root busy in a long call answers its person beside it** (design:
+  reply, ask and answering while a run works, PR 3). A steer is read only
+  before the loop's next model request, so while a root waits on a delegate,
+  or any call, "what is the status?" waits as long. A root that holds `reply`
+  watches every 5 s: once a call has been open 10 s and a steer is unread, it
+  makes one request of its own with no tools and a short fixed prompt rather
+  than the agent's (cheaper, and the agent's is about doing the work, not
+  reporting on it), reading the run's task and the tree's last 30 events as
+  lines, never a call's arguments or result. The answer is an ordinary
+  `said` (`tool_call_id` `aside:<steer>`), within reply's ten a tree, with no
+  flag on the wire; its tokens are counted through the recorder as the loop's
+  are, but never end the run: only a lost run stops on a side note, and the
+  loop's own next usage enforces the budget. The steer is not taken: before
+  the answer is sent, every steer it answers is marked "already answered",
+  the answer quoted, in one statement; fewer rows than steers is the loop
+  having taken one while the model wrote, and the answer is dropped and the
+  marks undone, as they are when saying or posting fails. Left open: the loop
+  taking a marked steer just before a send that then fails. Asked only with
+  the tree's ten not used up, and the budget's room for one request
+  (`softLines.left`, set by the recorder) beside the answer's reserve; five a
+  run each time it executes (a resumed run starts again, the ten still
+  holding), none once it wraps up; a request that fails, or comes back cut
+  off or empty, is dropped and its steers left to the loop. Never a
+  delegate's, which answers nobody, nor a parked run's, which has no worker
+  (*user*, 2026-11-29).
 - **A run hands its person a file with `send_file` (F3).** Any file of the
   conversation, a person's or a tool's, by its id, looked up within the
   session so another conversation's is a missing row, and again by the

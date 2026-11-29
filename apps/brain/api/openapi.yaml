@@ -6632,6 +6632,7 @@ components:
           format: uuid
         tool_call_id:
           type: string
+          description: The call that said it; for an answer given beside a long call, `aside:` and the number of the last message it answers, as no call said it.
         agent:
           type: string
         text:

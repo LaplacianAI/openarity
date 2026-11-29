@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -68,11 +69,53 @@ type usagePayload struct {
 }
 
 // note is one of the brain's own events, written in turn with the agent's;
-// done gets what the write returned.
+// done gets what the write returned. usage, when set, is tokens spent beside
+// the run's loop (aside.go), counted as the loop's are, and kind is unused.
 type note struct {
 	kind    string
 	payload any
+	usage   *agent.UsageEvent
 	done    chan noteWritten
+}
+
+// busyCalls is when each tool call the run is making began, for a side
+// answer to know the run is busy in one: set as the recorder holds a call,
+// before its tool runs, and cleared at its result.
+type busyCalls struct {
+	mu    sync.Mutex
+	began map[string]time.Time
+	now   func() time.Time
+}
+
+func newBusyCalls(now func() time.Time) *busyCalls {
+	return &busyCalls{began: map[string]time.Time{}, now: now}
+}
+
+func (o *busyCalls) track(e agent.Event) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch e := e.(type) {
+	case agent.ToolCallEvent:
+		o.began[e.ID] = o.now()
+	case agent.ToolResultEvent:
+		delete(o.began, e.ID)
+	}
+}
+
+// oldest is when the longest-running call still open began; false is none.
+func (o *busyCalls) oldest() (time.Time, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var first time.Time
+	for _, at := range o.began {
+		if first.IsZero() || at.Before(first) {
+			first = at
+		}
+	}
+	return first, !first.IsZero()
 }
 
 // noteWritten is where a note was written: its seq, or why it was not.
@@ -109,9 +152,10 @@ const (
 // and before the other kind, so the two never share a row and each stays in
 // order with the call it led to. When tell is set, the steps a person would
 // follow are told to the run's conversation, each after the event it comes
-// from is written.
+// from is written. calls, when set, is told of each call and its result.
 func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, lines *softLines, streams bool,
 	tell func(seq int32, text string), events <-chan agent.Event, notes <-chan note, stop context.CancelCauseFunc,
+	calls *busyCalls,
 ) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -137,6 +181,7 @@ func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, l
 					continue
 				}
 				r.flush()
+				calls.track(e)
 				if s, isStep := e.(agent.StepEvent); isStep {
 					r.step = s.Step
 				}
@@ -149,6 +194,17 @@ func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, l
 				}
 			case n := <-notes:
 				r.flush()
+				if n.usage != nil {
+					// Counted as the loop's, but a side answer never ends the
+					// run: only a run this worker lost stops here. Over the
+					// budget, the loop's own next usage ends it.
+					err := recordUsage(ctx, s, runID, worker, lines, *n.usage)
+					if errors.Is(err, ErrLostRun) {
+						r.failed(err)
+					}
+					n.done <- noteWritten{err: err}
+					continue
+				}
 				// A run this worker lost refuses the write itself, with ErrLostRun.
 				seq, err := appendEventSeq(ctx, s, runID, worker, n.kind, n.payload)
 				n.done <- noteWritten{seq, err}
@@ -293,6 +349,7 @@ func recordUsage(ctx context.Context, s EventStore, runID uuid.UUID, worker stri
 	if err != nil {
 		return fmt.Errorf("counting the run's tokens: %w", err)
 	}
+	lines.left.Store(lines.budget - spent - lines.reserve())
 
 	if err := appendEvent(ctx, s, runID, worker, "usage", usagePayload{
 		Model: e.Model, InputTokens: e.Usage.InputTokens, OutputTokens: e.Usage.OutputTokens,

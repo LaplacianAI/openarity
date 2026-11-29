@@ -212,6 +212,29 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 	return i, err
 }
 
+const annotateSteers = `-- name: AnnotateSteers :execrows
+UPDATE agent_steers SET text = text || $1::text
+WHERE id = ANY($2::bigint[])
+  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
+`
+
+type AnnotateSteersParams struct {
+	Suffix string
+	Ids    []int64
+	RunID  uuid.UUID
+}
+
+// Steers about to be answered while their run works, said so where the loop
+// reads them, in one statement before the answer is sent: fewer rows than
+// ids is the loop having taken one meanwhile, which then answers them all.
+func (q *Queries) AnnotateSteers(ctx context.Context, arg AnnotateSteersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, annotateSteers, arg.Suffix, arg.Ids, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const builderCanRun = `-- name: BuilderCanRun :one
 SELECT EXISTS (
     SELECT 1 FROM team_settings s WHERE s.team_id = $1 AND s.model_name IS NOT NULL
@@ -1801,4 +1824,66 @@ func (q *Queries) TreeUsage(ctx context.Context, rootID uuid.UUID) (TreeUsageRow
 	var i TreeUsageRow
 	err := row.Scan(&i.Runs, &i.ElapsedSeconds)
 	return i, err
+}
+
+const unannotateSteers = `-- name: UnannotateSteers :execrows
+UPDATE agent_steers SET text = left(text, length(text) - length($1::text))
+WHERE id = ANY($2::bigint[])
+  AND right(text, length($1::text)) = $1::text
+  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
+`
+
+type UnannotateSteersParams struct {
+	Suffix string
+	Ids    []int64
+	RunID  uuid.UUID
+}
+
+// AnnotateSteers undone, for an answer not sent: only where the text still
+// ends with the suffix.
+func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unannotateSteers, arg.Suffix, arg.Ids, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const unreadSteers = `-- name: UnreadSteers :many
+SELECT st.id, st.text FROM agent_steers st
+WHERE st.session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $1::uuid)
+  AND st.id > $2::bigint
+ORDER BY st.id
+`
+
+type UnreadSteersParams struct {
+	RunID uuid.UUID
+	After int64
+}
+
+type UnreadSteersRow struct {
+	ID   int64
+	Text string
+}
+
+// The steers a run's loop has not yet taken, after the one last answered
+// beside it (aside.go): read, not taken, so the loop still reads each.
+func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]UnreadSteersRow, error) {
+	rows, err := q.db.Query(ctx, unreadSteers, arg.RunID, arg.After)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnreadSteersRow
+	for rows.Next() {
+		var i UnreadSteersRow
+		if err := rows.Scan(&i.ID, &i.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

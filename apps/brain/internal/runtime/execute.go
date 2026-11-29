@@ -53,6 +53,7 @@ type Store interface {
 	MarkRoomWaitsTold(ctx context.Context, ids []uuid.UUID) error
 	ListUntoldQuestions(ctx context.Context, runID uuid.UUID) ([]db.Question, error)
 	MarkQuestionsTold(ctx context.Context, ids []uuid.UUID) error
+	AsideStore
 }
 
 const (
@@ -119,6 +120,12 @@ type Executor struct {
 	// notes holds, for each run executing here, the channel its recorder takes
 	// the brain's own events on, so they are written in order with the agent's.
 	notes sync.Map
+
+	// asides makes the client a side answer asks with (aside.go). Nil, and
+	// a busy run answers nothing until its call returns.
+	asides agent.ClientFactory
+	// asideEvery and asideAfter are aside's timings, shorter in a test.
+	asideEvery, asideAfter time.Duration
 }
 
 func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
@@ -128,6 +135,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		store: s, builder: b, runner: r, endpoint: endpoint,
 		sessions: sessions, logger: logger, every: heartbeatEvery,
 		lostAfter: heartbeatLostAfter, now: time.Now,
+		asideEvery: asideEvery, asideAfter: asideAfter,
 	}
 	b.delegates = &DelegateDeps{Store: s, Run: e}
 	b.note = e.note
@@ -156,6 +164,13 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 // WithClock sets what a run is told today is.
 func (e *Executor) WithClock(now func() time.Time) *Executor {
 	e.now = now
+	return e
+}
+
+// WithAsides has a root busy in a long call answer what its person writes
+// meanwhile, with a request of its own through clients (aside.go).
+func (e *Executor) WithAsides(clients agent.ClientFactory) *Executor {
+	e.asides = clients
 	return e
 }
 
@@ -437,11 +452,14 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	}
 	lines := newSoftLines(harness.BudgetOf(row.TokenBudget), int64(built.Spec.Model.MaxTokens))
 	lines.steps = built.Spec.MaxSteps
+	calls := newBusyCalls(time.Now)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
-		streams, e.teller(context.WithoutCancel(ctx), row), events, notes, stop)
+		streams, e.teller(context.WithoutCancel(ctx), row), events, notes, stop, calls)
 	// The model client reads the conversation's files for each request.
 	run := runner.Start(withSession(ctx, row.SessionID), built.Spec, msgs, e.endpoint, events)
 	lines.hold(run)
+	// Stopped, and waited for, before the recorder is: it notes through it.
+	stopAside := e.startAside(withSession(ctx, row.SessionID), row, built, calls, lines)
 	if until, ok := ctx.Deadline(); ok {
 		clock := time.AfterFunc(time.Until(until)-timeWrapBefore, func() {
 			if lines.wrap(timeWrapUp) {
@@ -451,6 +469,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		defer clock.Stop()
 	}
 	result, err := run.Wait()
+	stopAside()
 	close(events)
 	<-recorded
 
@@ -469,19 +488,76 @@ func (e *Executor) note(ctx context.Context, runID uuid.UUID, worker, kind strin
 // noteSeq is note, returning the seq the event was written at, which a reply
 // sent for it is named by.
 func (e *Executor) noteSeq(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) (int32, error) {
-	v, _ := e.notes.Load(runID)
-	notes, ok := v.(chan note)
+	notes, ok := e.recorderOf(runID)
 	if !ok {
 		return appendEventSeq(ctx, e.store, runID, worker, kind, payload)
 	}
-	n := note{kind: kind, payload: payload, done: make(chan noteWritten, 1)}
+	d, err := send(ctx, notes, note{kind: kind, payload: payload})
+	if err != nil {
+		return 0, err
+	}
+	return d.seq, d.err
+}
+
+// noteUsage counts tokens spent beside a run's loop as the loop's are,
+// through its recorder: only a run executing here has one.
+func (e *Executor) noteUsage(ctx context.Context, runID uuid.UUID, u agent.UsageEvent) error {
+	notes, ok := e.recorderOf(runID)
+	if !ok {
+		return fmt.Errorf("run %s is not executing here", runID)
+	}
+	d, err := send(ctx, notes, note{usage: &u})
+	if err != nil {
+		return err
+	}
+	return d.err
+}
+
+// recorderOf is where a run executing here takes the brain's own events.
+func (e *Executor) recorderOf(runID uuid.UUID) (chan note, bool) {
+	v, _ := e.notes.Load(runID)
+	notes, ok := v.(chan note)
+	return notes, ok
+}
+
+// send hands the recorder a note and waits for its write; an error is ctx
+// ending first.
+func send(ctx context.Context, notes chan note, n note) (noteWritten, error) {
+	n.done = make(chan noteWritten, 1)
 	select {
 	case notes <- n:
 	case <-ctx.Done():
-		return 0, context.Cause(ctx)
+		return noteWritten{}, context.Cause(ctx)
 	}
-	d := <-n.done
-	return d.seq, d.err
+	return <-n.done, nil
+}
+
+// startAside starts a root's side answers, when it answers a person and
+// there is a client to ask with, and returns what stops them and waits.
+func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, calls *busyCalls, lines *softLines) func() {
+	if e.asides == nil || built.saying == nil || row.ParentRunID != nil {
+		return func() {}
+	}
+	client, err := e.asides(e.endpoint)
+	if err != nil {
+		e.logger.WarnContext(ctx, "Side answers off for the run", "run", row.ID, "error", err)
+		return func() {}
+	}
+	a := &aside{
+		store: e.store, client: client, model: built.Spec.Model, run: row, saying: built.saying,
+		calls: calls, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
+		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, row.ID, u) },
+	}
+	watching, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.watch(watching, e.asideEvery)
+	}()
+	return func() {
+		stop()
+		<-done
+	}
 }
 
 func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string, stop context.CancelCauseFunc) {
