@@ -22,23 +22,37 @@ oa mcp-servers tools platform github
 `teams/<team_id>/mcp/<name>#<key>`. The brain reads it when it connects, so a
 credential is never in a row or a log, and never comes back out of the API.
 
-**Writing one.** In the dashboard, a server's form has a **Token** field: what
-you type is written to the secret store as `<name>#token`, the server names it,
-and it is asked for its tools at once. A command server's **Environment** has a
-row per variable: a value typed there is written as `<name>-env-<VARIABLE>#value`,
-a secret of its own so that changing one leaves the others, and the server
-names it; **Use a reference instead** names a secret already in the store. A
-value is never shown again: the row says it is stored, and a new one replaces
-it. A variable's name is letters, digits and `_`, not starting with a digit,
-and a server's name is at most 64 characters; a server whose name holds `-env-`
-names secrets only by reference. The form saves the server first and then
-writes what was typed, so a server the brain refuses writes no secret; one that
-saved while a secret did not says which, to be typed again. `oa mcp-servers secret <team> <name>
-<key>` writes one from stdin, and a builder proposal's card offers **Set** for
-each secret it needs. All three use `PUT /teams/{id}/mcp-secrets/{name}`, which
-needs `tool:write` and writes every key of that secret together, because a
-write replaces the keys it held. A secret you keep in OpenBao yourself still
-works: name it in the reference.
+**Writing one.** In the dashboard, what is typed into a server's form is
+written to the secret store, and the server names it:
+
+- **Token.** A url server's token is written as `<name>#token`, and the
+  server is asked for its tools at once.
+- **Client secret.** A sign-in with a client you registered yourself writes
+  its secret as `<name>-oauth#client_secret`.
+- **Environment.** A command server has a row per variable. A value typed
+  there is written as `<name>-env-<VARIABLE>#value`, a secret of its own, so
+  changing one leaves the others; **Use a reference instead** names a secret
+  already in the store. A value is never shown again: the row says it is
+  stored, and a new one replaces it. A variable's name is letters, digits and
+  `_`, not starting with a digit, and the secret's whole name is at most 128
+  characters, so with a 64-character server name a variable has 59.
+- **Names no other server's secret could have.** A server whose name holds
+  `-env-`, or ends in `-env` or `-oauth`, names its secrets by reference only,
+  since a secret written for it could be another server's (`x-env-Y` is
+  server `x`'s variable `Y`). A stored value belongs to its server and its
+  variable: rename either, and the row shows the secret as a reference, until
+  it is renamed back or a new value is typed.
+- **If a write fails.** The form saves the server first, so a server the
+  brain refuses writes no secret. When the server saves and a secret does
+  not, the form stays open, says which one, and **Save** writes it again;
+  closed instead, the server names a secret that holds nothing, or still the
+  old value, until it is typed again.
+
+`oa mcp-servers secret <team> <name> <key>` writes one from stdin, and a
+builder proposal's card offers **Set** for each secret it needs. All of these
+use `PUT /teams/{id}/mcp-secrets/{name}`, which needs `tool:write` and writes
+every key of that secret together, because a write replaces the keys it held.
+A secret you keep in OpenBao yourself still works: name it in the reference.
 
 **Discovery connects from the brain**, and only to a public address or a range
 its operator allowed with `OPENARITY_MCP_PRIVATE_NETWORKS`. A command server is
@@ -125,8 +139,7 @@ Seeing a team's servers and their tools needs only to be in the team;
 registering, replacing, discovering or deleting one needs `tool:write`. A
 server an agent is granted is not deleted: revoke the grant first. The secrets
 it referred to stay in the secret store; they are the team's to remove. So does
-the secret of a variable removed from a server's environment, or of a server
-renamed after a value was typed.
+the secret of a variable removed from a server's environment.
 
 ## Not built
 

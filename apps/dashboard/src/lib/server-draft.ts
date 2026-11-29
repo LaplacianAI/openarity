@@ -23,16 +23,40 @@ export function newEnvRow(writesSecrets: boolean): EnvRow {
     : { kind: "reference", name: "", ref: "" };
 }
 
-/** A row renamed: a stored value was this name's, so another name has none until one is typed. */
-export function renamedEnvRow(row: EnvRow, name: string): EnvRow {
-  return row.kind === "value" ? { ...row, name, stored: null } : { ...row, name };
+/**
+ * A row as the server it is in names it. A stored value is the one the form
+ * keeps for this server and this variable; any other secret, after the server
+ * or the variable is renamed, is shown as the reference it is, so nothing
+ * passes for this server's own secret that another server's form could write
+ * over. A reference to this one's own reads as stored again, so renaming back
+ * restores it.
+ */
+export function ownedEnvRow(row: EnvRow, serverName: string): EnvRow {
+  if (row.kind === "reference") {
+    const ref = row.ref.trim();
+    return isOwnEnvRef(ref, serverName, row.name.trim())
+      ? { kind: "value", name: row.name, value: "", stored: ref }
+      : row;
+  }
+  if (!row.stored || isOwnEnvRef(row.stored, serverName, row.name.trim())) return row;
+  // A value typed is written as this one's own; the other secret is not named.
+  return row.value
+    ? { ...row, stored: null }
+    : { kind: "reference", name: row.name, ref: row.stored };
+}
+
+/** A row renamed, in the server of that name. */
+export function renamedEnvRow(row: EnvRow, name: string, serverName: string): EnvRow {
+  return ownedEnvRow({ ...row, name }, serverName);
 }
 
 /** A row switched between a value and a reference, keeping the secret it names. */
-export function toggledEnvRow(row: EnvRow): EnvRow {
+export function toggledEnvRow(row: EnvRow, serverName: string): EnvRow {
   if (row.kind === "value") return { kind: "reference", name: row.name, ref: row.stored ?? "" };
-  const ref = row.ref.trim();
-  return { kind: "value", name: row.name, value: "", stored: isEnvRef(ref, row.name) ? ref : null };
+  const owned = ownedEnvRow(row, serverName);
+  return owned.kind === "value"
+    ? owned
+    : { kind: "value", name: row.name, value: "", stored: null };
 }
 
 export type ServerDraft = {
@@ -89,8 +113,8 @@ export function scopesOf(typed: string): string[] {
 /**
  * The form as the API takes it. A command is one argument per line, because
  * splitting a line on spaces breaks every argument that has one. A value
- * typed into the environment is not in it: the form writes it to the secret
- * store first and then names it (see envValues). What the brain refuses, it
+ * typed into the environment is not in it: saveOf names its secret, and the
+ * form writes the secret once the server is saved. What the brain refuses, it
  * explains.
  */
 export function serverRequest(d: ServerDraft): MCPServerRequest | string {
@@ -216,9 +240,7 @@ export function draftOf(s: MCPServer): ServerDraft {
     authRef: s.auth_secret_ref ?? "",
     command: (s.command ?? []).join("\n"),
     env: Object.entries(s.env ?? {}).map(([k, v]) =>
-      isEnvRef(v, k)
-        ? { kind: "value", name: k, value: "", stored: v }
-        : { kind: "reference", name: k, ref: v },
+      ownedEnvRow({ kind: "reference", name: k, ref: v }, s.name),
     ),
     vars: Object.entries(s.vars ?? {})
       .map(([k, v]) => `${k}=${v}`)
@@ -241,10 +263,16 @@ export function draftOf(s: MCPServer): ServerDraft {
 export const TOKEN_KEY = "token";
 
 /** A secret's name: letters, digits, _ and -, as the brain takes one. */
-export const SECRET_NAME = /^[A-Za-z0-9_-]{1,128}$/;
+const SECRET_MAX = 128;
+export const SECRET_NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SECRET_MAX}}$`);
+
+/** A reference to one key of one of a team's MCP secrets. */
+function mcpRef(teamId: string, secret: string, key: string): string {
+  return `teams/${teamId}/mcp/${secret}#${key}`;
+}
 
 export function tokenRef(teamId: string, serverName: string): string {
-  return `teams/${teamId}/mcp/${serverName}#${TOKEN_KEY}`;
+  return mcpRef(teamId, serverName, TOKEN_KEY);
 }
 
 /**
@@ -263,14 +291,27 @@ export function envSecretName(serverName: string, variable: string): string {
 }
 
 export function envRef(teamId: string, serverName: string, variable: string): string {
-  return `teams/${teamId}/mcp/${envSecretName(serverName, variable)}#${ENV_KEY}`;
+  return mcpRef(teamId, envSecretName(serverName, variable), ENV_KEY);
 }
 
-/** A reference the form wrote for this variable's typed value: it reads back as a value that is stored. */
-function isEnvRef(ref: string, variable: string): boolean {
-  const tail = `${ENV_INFIX}${variable}#${ENV_KEY}`;
+/** Whether a reference is to the secret this server's form keeps this variable's value in. */
+function isOwnEnvRef(ref: string, serverName: string, variable: string): boolean {
+  const team = /^teams\/([^/]+)\/mcp\//.exec(ref)?.[1];
+  return team !== undefined && ref === envRef(team, serverName, variable);
+}
+
+/**
+ * Whether the secrets a server's form writes, <name>, <name>-oauth and
+ * <name>-env-<variable>, are named so no other server's could be. A name that
+ * holds -env- is another server's variable (x-env-Y is x's Y), one ending -env
+ * makes its client secret one (mail-env-oauth is mail's oauth), and one ending
+ * -oauth makes its token another server's client secret.
+ */
+function namesOwnSecrets(serverName: string): boolean {
   return (
-    ref.endsWith(tail) && /^teams\/[^/]+\/mcp\/[A-Za-z0-9_-]+$/.test(ref.slice(0, -tail.length))
+    !serverName.includes(ENV_INFIX) &&
+    !serverName.endsWith(ENV_INFIX.slice(0, -1)) &&
+    !serverName.endsWith(OAUTH_SUFFIX)
   );
 }
 
@@ -301,6 +342,8 @@ export function saveOf(
   const body: MCPServerRequest = { ...request };
   const writes: SecretWrite[] = [];
   const name = body.name;
+  // A token or client secret is one word in a header, so a pasted newline is
+  // not part of it; an environment value may be anything, and goes as typed.
   const token = d.transport === "url" && d.auth === "token" ? d.token.trim() : "";
   if (token) {
     writes.push({ secret: name, key: TOKEN_KEY, value: token, what: "the token" });
@@ -319,19 +362,19 @@ export function saveOf(
   }
   const env = envValues(d);
   if (env.length > 0) {
-    // Another server's own secret is named <server>-env-<variable> too.
-    if (name.includes(ENV_INFIX)) {
-      return `A server whose name holds "${ENV_INFIX}" cannot keep a value here: rename it, or name a secret you keep yourself.`;
-    }
     body.env = { ...body.env };
     for (const v of env) {
       const secret = envSecretName(name, v.name);
       if (!SECRET_NAME.test(secret)) {
-        return `To keep ${v.name}'s value here, its name and the server's are 123 characters together at most.`;
+        const most = SECRET_MAX - name.length - ENV_INFIX.length;
+        return `${v.name} is too long to keep its value here: in a server named ${name}, a variable's name is ${most} characters at most.`;
       }
       writes.push({ secret, key: ENV_KEY, value: v.value, what: `${v.name}'s value` });
       body.env[v.name] = envRef(teamId, name, v.name);
     }
+  }
+  if (writes.length > 0 && !namesOwnSecrets(name)) {
+    return `A server named ${name} cannot keep a token or value here, since another server's secret could have the same name: rename it so it does not hold "-env-" or end in "-env" or "-oauth", or name a secret you keep yourself.`;
   }
   return { body, writes };
 }
@@ -339,12 +382,14 @@ export function saveOf(
 /** Where a client secret typed into a server's form is written: a secret of its own, beside a token's. */
 export const CLIENT_SECRET_KEY = "client_secret";
 
+const OAUTH_SUFFIX = "-oauth";
+
 export function clientSecretName(serverName: string): string {
-  return `${serverName}-oauth`;
+  return `${serverName}${OAUTH_SUFFIX}`;
 }
 
 export function clientSecretRef(teamId: string, serverName: string): string {
-  return `teams/${teamId}/mcp/${clientSecretName(serverName)}#${CLIENT_SECRET_KEY}`;
+  return mcpRef(teamId, clientSecretName(serverName), CLIENT_SECRET_KEY);
 }
 
 /**

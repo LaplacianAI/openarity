@@ -12,6 +12,7 @@ import {
   missesRegistry,
   NPM_REGISTRY,
   newEnvRow,
+  ownedEnvRow,
   renamedEnvRow,
   type ServerDraft,
   toggledEnvRow,
@@ -49,7 +50,11 @@ export function ServerFields({
           id="server-name"
           value={draft.name}
           autoComplete="off"
-          onChange={(e) => set({ name: e.target.value })}
+          onChange={(e) => {
+            const name = e.target.value;
+            // Renamed, a stored value is another server's secret: shown as the reference it is.
+            set({ name, env: draft.env.map((r) => ownedEnvRow(r, name.trim())) });
+          }}
         />
       </Field>
       <fieldset className="space-y-1.5">
@@ -146,7 +151,12 @@ export function ServerFields({
               onChange={(e) => set({ command: e.target.value })}
             />
           </Field>
-          <EnvFields rows={draft.env} set={(env) => set({ env })} writesSecrets={writesSecrets} />
+          <EnvFields
+            rows={draft.env}
+            set={(env) => set({ env })}
+            server={draft.name.trim()}
+            writesSecrets={writesSecrets}
+          />
           <Field
             label="Settings"
             htmlFor="server-vars"
@@ -210,10 +220,13 @@ export function ServerFields({
 function EnvFields({
   rows,
   set,
+  server,
   writesSecrets,
 }: {
   rows: EnvRow[];
   set: (rows: EnvRow[]) => void;
+  /** The server's name, whose own secrets a stored value is kept in. */
+  server: string;
   writesSecrets: boolean;
 }) {
   const add = useRef<HTMLButtonElement>(null);
@@ -239,7 +252,7 @@ function EnvFields({
               autoComplete="off"
               spellCheck={false}
               className="font-mono"
-              onChange={(e) => change(i, renamedEnvRow(row, e.target.value))}
+              onChange={(e) => change(i, renamedEnvRow(row, e.target.value, server))}
             />
             {row.kind === "value" && asValue ? (
               <Input
@@ -283,7 +296,7 @@ function EnvFields({
                 // Its words first, then which row: each switch is told apart, and still found by what it says.
                 aria-label={`${switchSays} for ${what.toLowerCase()}`}
                 className="col-start-2 justify-self-start text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                onClick={() => change(i, toggledEnvRow(row))}
+                onClick={() => change(i, toggledEnvRow(row, server))}
               >
                 {switchSays}
               </button>

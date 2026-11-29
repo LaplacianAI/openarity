@@ -6,15 +6,17 @@ import { describe, expect, it } from "vitest";
 import { ServerFields } from "@/components/server-fields";
 import { EMPTY_SERVER, type ServerDraft } from "@/lib/server-draft";
 
+const STORED = "teams/t1/mcp/files-env-TOKEN#value";
 const stored = {
   ...EMPTY_SERVER,
+  name: "files",
   transport: "command" as const,
   env: [
     {
       kind: "value" as const,
       name: "TOKEN",
       value: "",
-      stored: "teams/t1/mcp/files-env-TOKEN#value",
+      stored: STORED,
     },
   ],
 };
@@ -57,13 +59,44 @@ describe("a command server's environment", () => {
     expect(screen.getByRole("button", { name: "Add a variable" })).toHaveFocus();
   });
 
-  it("asks for a value again once a stored row is renamed", async () => {
-    function Form() {
-      const [d, setD] = useState<ServerDraft>(stored);
-      return <ServerFields draft={d} set={(p) => setD((x) => ({ ...x, ...p }))} writesSecrets />;
-    }
+  function Form({ writesSecrets = true }: { writesSecrets?: boolean }) {
+    const [d, setD] = useState<ServerDraft>(stored);
+    return (
+      <ServerFields
+        draft={d}
+        set={(p) => setD((x) => ({ ...x, ...p }))}
+        writesSecrets={writesSecrets}
+      />
+    );
+  }
+
+  it("shows a stored row renamed as the reference it is, and stored again renamed back", async () => {
     render(<Form />);
+    const name = screen.getByRole("textbox", { name: "Variable 1 name" });
+    await userEvent.type(name, "2");
+    expect(screen.getByRole("textbox", { name: "Variable 1 reference" })).toHaveValue(STORED);
+    await userEvent.type(name, "{Backspace}");
+    expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute(
+      "placeholder",
+      "Stored. Type to replace it.",
+    );
+  });
+
+  it("shows a stored value as a reference once the server is renamed, and stored again renamed back", async () => {
+    render(<Form />);
+    const server = screen.getByLabelText(/^name$/i);
+    await userEvent.type(server, "2");
+    expect(screen.getByRole("textbox", { name: "Variable 1 reference" })).toHaveValue(STORED);
+    await userEvent.type(server, "{Backspace}");
+    expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute(
+      "placeholder",
+      "Stored. Type to replace it.",
+    );
+  });
+
+  it("keeps a draft's reference as it is when a variable is renamed", async () => {
+    render(<Form writesSecrets={false} />);
     await userEvent.type(screen.getByRole("textbox", { name: "Variable 1 name" }), "2");
-    expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "Its value");
+    expect(screen.getByRole("textbox", { name: "Variable 1 reference" })).toHaveValue(STORED);
   });
 });

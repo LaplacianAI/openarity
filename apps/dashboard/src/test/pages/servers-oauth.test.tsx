@@ -277,6 +277,36 @@ describe("signing in from the servers screen", () => {
     });
     expect(body).not.toContain("the-client-secret");
   });
+
+  it("says a client secret was not kept, and keeps the form open to write it again", async () => {
+    brain({
+      ...team(["tool:write"]),
+      ...serving(),
+      "PUT /teams/{id}/mcp-secrets/{name}": {
+        status: 503,
+        text: "the secret store is unavailable",
+      },
+      "POST /teams/{id}/mcp-servers": { status: 201, body: gmail(null) },
+    });
+    showServers();
+
+    await userEvent.click(await screen.findByRole("button", { name: /register server/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "gmail");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: /^url$/i }),
+      "https://gmailmcp.example/mcp/v1",
+    );
+    await userEvent.click(screen.getByRole("radio", { name: /oauth/i }));
+    await userEvent.click(screen.getByRole("radio", { name: /use a client you registered/i }));
+    await userEvent.type(screen.getByLabelText(/^client id$/i), "client-1");
+    await userEvent.type(screen.getByLabelText(/^client secret$/i), "the-client-secret");
+    await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Saved gmail, but the client secret was not kept",
+    );
+    expect(screen.getByLabelText(/^client secret$/i)).toHaveValue("the-client-secret");
+  });
 });
 
 /** A server that signs in with no client of its own: openarity registers one. */

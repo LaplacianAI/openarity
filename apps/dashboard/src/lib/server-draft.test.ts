@@ -8,6 +8,7 @@ import {
   egressOf,
   envValues,
   missesRegistry,
+  ownedEnvRow,
   renamedEnvRow,
   saveOf,
   serverRequest,
@@ -164,17 +165,50 @@ describe("a command server's environment", () => {
     ).not.toBeTypeOf("string");
   });
 
-  it("forgets a stored value once its row is renamed, and keeps it across a switch", () => {
+  it("shows a stored value as a reference once its row is renamed, and stored again renamed back", () => {
     const row = { kind: "value" as const, name: "IMAP_PASS", value: "", stored: STORED };
-    expect(renamedEnvRow(row, "IMAP_PASSWORD")).toMatchObject({ stored: null });
-    const asRef = toggledEnvRow(row);
-    expect(asRef).toEqual({ kind: "reference", name: "IMAP_PASS", ref: STORED });
-    expect(toggledEnvRow(asRef)).toEqual(row);
-    // A reference to some other secret is no stored value of this one.
-    expect(toggledEnvRow({ kind: "reference", name: "K", ref: "teams/t1/mcp/x#y" })).toMatchObject({
+    const renamed = renamedEnvRow(row, "IMAP_PASSWORD", "mail");
+    expect(renamed).toEqual({ kind: "reference", name: "IMAP_PASSWORD", ref: STORED });
+    expect(renamedEnvRow(renamed, "IMAP_PASS", "mail")).toEqual(row);
+    // A value typed is written as the new name's own, and the old secret is not named.
+    expect(renamedEnvRow({ ...row, value: "x" }, "B", "mail")).toEqual({
       kind: "value",
+      name: "B",
+      value: "x",
       stored: null,
     });
+  });
+
+  it("keeps a stored value across a switch, and takes no other secret for one", () => {
+    const row = { kind: "value" as const, name: "IMAP_PASS", value: "", stored: STORED };
+    const asRef = toggledEnvRow(row, "mail");
+    expect(asRef).toEqual({ kind: "reference", name: "IMAP_PASS", ref: STORED });
+    expect(toggledEnvRow(asRef, "mail")).toEqual(row);
+    // Another server's secret, or some other one, is no stored value of this one.
+    for (const [ref, server] of [
+      [STORED, "other"],
+      ["teams/t1/mcp/x#y", "mail"],
+    ] as const) {
+      expect(
+        toggledEnvRow({ kind: "reference", name: "IMAP_PASS", ref }, server),
+        `${ref} in ${server}`,
+      ).toEqual({ kind: "value", name: "IMAP_PASS", value: "", stored: null });
+    }
+  });
+
+  it("reads a value stored for a server of another name as the reference it is", () => {
+    // Renamed from old to mail: mail's form writing IMAP_PASS would not write old's.
+    const old = "teams/t1/mcp/old-env-IMAP_PASS#value";
+    expect(draftOf({ ...stored, env: { IMAP_PASS: old } }).env).toEqual([
+      { kind: "reference", name: "IMAP_PASS", ref: old },
+    ]);
+    const row = { kind: "value" as const, name: "IMAP_PASS", value: "", stored: STORED };
+    expect(ownedEnvRow(row, "mail2")).toEqual({
+      kind: "reference",
+      name: "IMAP_PASS",
+      ref: STORED,
+    });
+    expect(ownedEnvRow(row, "mail")).toEqual(row);
   });
 });
 
@@ -211,12 +245,37 @@ describe("what saving a server writes", () => {
   });
 
   it("refuses a value it could not keep apart from another server's secrets", () => {
-    const req = { name: "mail-env-x", command: ["npx"], env: {} };
-    expect(saveOf("t1", req, { ...command, name: "mail-env-x" })).toMatch(
-      /cannot keep a value here/,
-    );
-    // Naming only references, such a server writes nothing and is not refused.
-    expect(saveOf("t1", req, { ...command, env: [] })).toEqual({ body: req, writes: [] });
+    // x-env-Y is x's variable Y; mail-env-oauth is mail's variable oauth; a-oauth is a's client secret.
+    const url = { ...EMPTY_SERVER, url: "https://l.example" };
+    const cases = [
+      ["mail-env-x", { ...command, name: "mail-env-x" }],
+      ["x-env-Y", { ...url, name: "x-env-Y", token: "t" }],
+      ["a-oauth", { ...url, name: "a-oauth", token: "t" }],
+      [
+        "mail-env",
+        {
+          ...url,
+          name: "mail-env",
+          auth: "oauth",
+          client: "own",
+          clientId: "c",
+          clientSecret: "s",
+        },
+      ],
+    ] as const;
+    for (const [name, d] of cases) {
+      const req = { name, command: ["npx"], env: {} };
+      expect(saveOf("t1", req, d), name).toMatch(/cannot keep a token or value here/);
+      // Naming only references, such a server writes nothing and is not refused.
+      expect(saveOf("t1", req, { ...command, name, env: [] }), name).toEqual({
+        body: req,
+        writes: [],
+      });
+    }
+    // Only those: -env and -oauth inside a name are another word.
+    expect(
+      saveOf("t1", { name: "x-envoy" }, { ...url, name: "x-envoy", token: "t" }),
+    ).not.toBeTypeOf("string");
   });
 
   it("keeps a value whose secret's name is 128 characters, and refuses 129", () => {
@@ -232,6 +291,6 @@ describe("what saving a server writes", () => {
         },
       );
     expect(fits(59)).not.toBeTypeOf("string");
-    expect(fits(60)).toMatch(/123 characters together at most/);
+    expect(fits(60)).toMatch(/a variable's name is 59 characters at most/);
   });
 });

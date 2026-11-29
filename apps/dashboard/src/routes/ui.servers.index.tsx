@@ -972,11 +972,29 @@ function DeleteServer({
   );
 }
 
-/** Registers a server, or, given one, edits it. */
-/** "a, b and c", as a sentence names them. */
+/** "a, b, and c", as a sentence names them. */
 const listed = (items: string[]) =>
   new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(items);
 
+/** Writes each secret, and says which were not written and why. */
+async function writeSecrets(
+  teamId: string,
+  writes: SecretWrite[],
+): Promise<{ failed: SecretWrite[]; why: string }> {
+  const failed: SecretWrite[] = [];
+  const whys = new Set<string>();
+  for (const w of writes) {
+    try {
+      await putMCPSecret(teamId, w.secret, { [w.key]: w.value });
+    } catch (err) {
+      failed.push(w);
+      whys.add((err instanceof Error ? err.message : String(err)).replace(/\.$/, ""));
+    }
+  }
+  return { failed, why: [...whys].join("; ") };
+}
+
+/** Registers a server, or, given one, edits it. */
 function ServerDialog({
   teamId,
   server,
@@ -999,55 +1017,67 @@ function ServerDialog({
     return ownClient ? { ...d, client: "own" } : d;
   });
   const [problem, setProblem] = useState<string | null>(null);
+  // A server saved while a secret was not: the form stays open on it, and Save tries again.
+  const [saved, setSaved] = useState<MCPServer | null>(null);
+  const target = saved ?? server;
   const set = (patch: Partial<ServerDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
   const qc = useQueryClient();
   // What was typed goes with the dialog: a registration cancelled keeps no token or value.
-  const close = () => {
+  const finish = () => {
     if (!server) setDraft(EMPTY_SERVER);
+    setSaved(null);
     setProblem(null);
+    save.reset();
     onClose();
   };
+  // Closed after a save that kept a secret back, the server it saved is still the caller's to show.
+  const close = () => {
+    const s = saved;
+    finish();
+    if (s) onSaved(s);
+  };
   const save = useMutation({
+    // Its variables hold what was typed: none of it is kept once the dialog is done.
+    gcTime: 0,
     // The server is saved first, naming its secrets, so the brain refuses a
-    // bad one before any is written; then each secret is written. One that is
-    // not written is said, and the server, saved, stands.
-    mutationFn: async ({ body, writes }: { body: MCPServerRequest; writes: SecretWrite[] }) => {
-      const s = server
-        ? await replaceMCPServer(teamId, server.id, body)
+    // bad one before any is written; then each secret is written.
+    mutationFn: async ({
+      target,
+      body,
+      writes,
+    }: {
+      target: MCPServer | undefined;
+      body: MCPServerRequest;
+      writes: SecretWrite[];
+    }) => {
+      const s = target
+        ? await replaceMCPServer(teamId, target.id, body)
         : await createMCPServer(teamId, body);
-      const unkept: string[] = [];
-      let why = "";
-      for (const w of writes) {
-        try {
-          await putMCPSecret(teamId, w.secret, { [w.key]: w.value });
-        } catch (err) {
-          unkept.push(w.what);
-          why ||= (err as Error).message;
-        }
-      }
+      const { failed, why } = await writeSecrets(teamId, writes);
       // With a new token, or a new server, its tools are asked for at once,
       // unless its token was not kept: asked without it, it can only fail. A
       // server that signs in has none to give until someone connects it.
       const token = writes.find((w) => w.key === TOKEN_KEY);
-      const kept = token !== undefined && !unkept.includes(token.what);
-      if (s.url && s.auth_kind !== "oauth" && (kept || (!server && !token))) {
+      if (s.url && s.auth_kind !== "oauth" && (token ? !failed.includes(token) : !target)) {
         await discoverMCPServer(teamId, s.id).catch(() => undefined);
         void qc.invalidateQueries({ queryKey: ["tools", teamId, s.id] });
       }
-      return { s, unkept, why };
+      return { s, failed, why };
     },
-    onSuccess: ({ s, unkept, why }) => {
-      setDraft(EMPTY_SERVER);
-      onSaved(s);
-      close();
-      if (unkept.length > 0) {
-        const them = unkept.length > 1;
-        toast.error(
-          `Saved ${s.name}, but ${listed(unkept)} ${them ? "were" : "was"} not kept: ${why}. Edit it and type ${them ? "them" : "it"} again.`,
+    onSuccess: ({ s, failed, why }) => {
+      if (failed.length > 0) {
+        // The server stands, naming a secret that was not written: the form
+        // keeps what was typed, so Save writes it again.
+        setSaved(s);
+        const them = failed.length > 1;
+        setProblem(
+          `Saved ${s.name}, but ${listed(failed.map((w) => w.what))} ${them ? "were" : "was"} not kept: ${why}. Press Save to try again.`,
         );
         return;
       }
+      onSaved(s);
+      finish();
       toast.success(
         server
           ? `Saved ${s.name}`
@@ -1063,7 +1093,7 @@ function ServerDialog({
     <Dialog open={open} onOpenChange={(o) => (o ? null : close())}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{server ? "Edit server" : "Register an MCP server"}</DialogTitle>
+          <DialogTitle>{target ? "Edit server" : "Register an MCP server"}</DialogTitle>
           <DialogDescription>
             A token or value typed here goes to the secret store and is never shown again.
           </DialogDescription>
@@ -1072,7 +1102,7 @@ function ServerDialog({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            const body = server ? editRequest(server, draft) : serverRequest(draft);
+            const body = target ? editRequest(target, draft) : serverRequest(draft);
             if (typeof body === "string") {
               setProblem(body);
               return;
@@ -1083,15 +1113,15 @@ function ServerDialog({
               return;
             }
             setProblem(null);
-            save.mutate(plan);
+            save.mutate({ ...plan, target });
           }}
         >
           <ServerFields
             draft={draft}
             set={set}
             writesSecrets
-            tokenSet={Boolean(server?.auth_secret_ref)}
-            clientSecretSet={Boolean(server?.oauth_client_secret_ref)}
+            tokenSet={Boolean(target?.auth_secret_ref)}
+            clientSecretSet={Boolean(target?.oauth_client_secret_ref)}
           />
           {problem ? (
             <p role="alert" className="text-sm text-destructive">
@@ -1103,7 +1133,7 @@ function ServerDialog({
               Cancel
             </Button>
             <Button type="submit" loading={save.isPending}>
-              {server ? "Save" : "Register"}
+              {target ? "Save" : "Register"}
             </Button>
           </DialogFooter>
         </form>
