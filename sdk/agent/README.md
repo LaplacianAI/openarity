@@ -426,6 +426,29 @@ Without `Select`, or when it fails or names none of the tools, ReWOO is sent
 every one, so a broken index costs tokens rather than tools. Other patterns
 never call it.
 
+### Tools called from a script
+
+`Spec.Code` puts a run's tools behind one tool, `run_code`: the model writes a
+JavaScript script that calls them as `tools.<name>(args)`, filters and
+combines what they return, and reads back only what the script returns. Any
+pattern runs with it. The engine is given to the runner once; the limits have
+no defaults:
+
+```go
+runner = runner.WithCode(engine) // codetest.Runtime in tests; a sandbox in production
+spec.Code = &agent.CodeMode{Limits: agent.CodeLimits{
+	Wall: time.Minute, Compute: 10 * time.Second, Memory: 64 << 20,
+	Source: 32 << 10, Output: 16 << 10, Bridge: 1 << 20, CallsPerCell: 50, CallsPerRun: 500,
+}}
+```
+
+Each call a script makes reaches the same wrapped tool the model's would, is
+told as a `ToolCallEvent` whose `ParentID` is the script's call, and, with a
+`CallJournal` in the context (`agent.WithCallJournal`), is recorded: a script
+whose call suspended the run is run again on resume, and the calls it already
+made return what they returned without running. `Skill`, `SkillResource`,
+`read_output` and the tools named in `CodeMode.Direct` stay beside `run_code`.
+
 ### Tools that return files
 
 A tool that hands the model a file, such as an image it read, sets `Result`
