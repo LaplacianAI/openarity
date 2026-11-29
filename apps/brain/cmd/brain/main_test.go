@@ -3,13 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/codebox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
+	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
 // freeAddr returns an address nothing is listening on. Config rejects port 0,
@@ -170,5 +175,27 @@ func TestMainExitsNonZeroOnBadConfig(t *testing.T) {
 	}
 }
 
-// TestMain drops the migrated template the database tests copied.
-func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
+// The code sandbox's role is dispatched before config: started with no
+// environment at all, as the pool starts it, it still answers a cell. Were
+// config loaded first, the child would refuse to start, or hold a DSN.
+func TestTheCodeboxRoleNeedsNothingFromTheEnvironment(t *testing.T) {
+	p, err := codebox.New(codebox.Config{Path: os.Args[0], Children: 1, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = p.Close() }()
+	res, err := p.Run(t.Context(), agent.Cell{ID: "c", Source: "return 6 * 7", Compute: time.Second}, nil)
+	if err != nil || res.Status != agent.CellOK || string(res.Value) != "42" {
+		t.Errorf("got %+v, %v", res, err)
+	}
+}
+
+// TestMain drops the migrated template the database tests copied, and runs
+// main when the binary is started as a code sandbox child, as the pool does.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == codebox.Role {
+		main()
+		return
+	}
+	os.Exit(storetest.Main(m))
+}
