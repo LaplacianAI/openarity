@@ -126,6 +126,10 @@ type Executor struct {
 	asides agent.ClientFactory
 	// asideEvery and asideAfter are aside's timings, shorter in a test.
 	asideEvery, asideAfter time.Duration
+	// quietFor is how long a tree that holds reply goes unheard before it is
+	// nudged, and quietNow its clock (nudge.go), both a test's to set.
+	quietFor time.Duration
+	quietNow func() time.Time
 }
 
 func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
@@ -136,6 +140,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		sessions: sessions, logger: logger, every: heartbeatEvery,
 		lostAfter: heartbeatLostAfter, now: time.Now,
 		asideEvery: asideEvery, asideAfter: asideAfter,
+		quietFor: quietFor, quietNow: time.Now,
 	}
 	b.delegates = &DelegateDeps{Store: s, Run: e}
 	b.note = e.note
@@ -452,9 +457,18 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	}
 	lines := newSoftLines(harness.BudgetOf(row.TokenBudget), int64(built.Spec.Model.MaxTokens))
 	lines.steps = built.Spec.MaxSteps
+	tell := e.teller(context.WithoutCancel(ctx), row)
+	if built.replier != nil {
+		// The root listens for its tree, unless its channel already shows the
+		// person every step; a delegate is nudged within its root's tree.
+		if row.ParentRunID == nil && tell == nil {
+			defer listening(row.RootRunID, e.quietNow)()
+		}
+		lines.quiet = &nudging{root: row.RootRunID, replies: built.replier.store, after: e.quietFor}
+	}
 	calls := newBusyCalls(time.Now)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
-		streams, e.teller(context.WithoutCancel(ctx), row), events, notes, stop, calls)
+		streams, tell, events, notes, stop, calls)
 	// The model client reads the conversation's files for each request.
 	run := runner.Start(withSession(ctx, row.SessionID), built.Spec, msgs, e.endpoint, events)
 	lines.hold(run)

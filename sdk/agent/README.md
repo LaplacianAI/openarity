@@ -269,7 +269,9 @@ shortens most going first (a `read_output` result or a skill never is).
 tool's own `Preview` sets its.
 
 `run.WrapUp` asks a run to finish, and every tool refuses from then on;
-`run.CompactNow` compacts before the next request; `run.Summary` is the latest
+`run.Note` hands the model a line of yours on its next request, as a wrap-up
+does, and refuses nothing, so the run carries on (unlike `run.Steer`, it is
+not the user's words); `run.CompactNow` compacts before the next request; `run.Summary` is the latest
 summary. [`compaction`](examples/compaction) runs all of it.
 
 ## Structured output

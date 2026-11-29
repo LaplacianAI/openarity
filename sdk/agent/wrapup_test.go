@@ -142,3 +142,54 @@ func TestAToolWithFilesRefusesOnceAWrapUpIsAsked(t *testing.T) {
 		t.Fatalf("the tool ran %d times; after a wrap-up it must not run", ran)
 	}
 }
+
+const noteText = "Your person has heard nothing from you for 3 minutes."
+
+func TestANoteReachesTheModelAsTheCallersWordsAndRefusesNothing(t *testing.T) {
+	box := &steerBox{}
+	var announced []Event
+	client, inner := steering(box, func(e Event) { announced = append(announced, e) })
+	ran := 0
+	tools := refusingAfterWrapUp([]Tool{{Name: "get_diff", Invoke: func(context.Context, json.RawMessage) (string, error) {
+		ran++
+		return "the diff", nil
+	}}}, box)
+
+	if err := box.note(noteText); err != nil {
+		t.Fatalf("note() = %v", err)
+	}
+	msgs := []Message{say(RoleUser, "review it")}
+	if _, err := client.Complete(t.Context(), Request{Messages: msgs}); err != nil {
+		t.Fatal(err)
+	}
+	sent := inner.requests()[0].Messages
+	if len(sent) != 2 || text(sent[1]) != noteText {
+		t.Fatalf("sent %d messages ending %q; the note must arrive word for word", len(sent), text(sent[len(sent)-1]))
+	}
+	if len(announced) != 0 {
+		t.Fatalf("the note was announced as a steer: %+v", announced)
+	}
+	if out, err := tools[0].Invoke(t.Context(), nil); err != nil || out != "the diff" || ran != 1 {
+		t.Fatalf("after a note the tool returned %q, %v; a note must refuse nothing", out, err)
+	}
+
+	// Sent once: it stays where it arrived, and is not added again.
+	msgs = append(msgs, say(RoleAssistant, "still reviewing"))
+	if _, err := client.Complete(t.Context(), Request{Messages: msgs}); err != nil {
+		t.Fatal(err)
+	}
+	if got := inner.requests()[1].Messages; len(got) != 3 || text(got[1]) != noteText {
+		t.Fatalf("the note moved, vanished or doubled on the next request")
+	}
+}
+
+func TestANoteToAFinishedRunSaysSo(t *testing.T) {
+	runner, _ := New(func(Endpoint) (ModelClient, error) { return &scripted{}, nil }, &callingPattern{})
+	run := runner.Start(t.Context(), Spec{Pattern: "calling", MaxSteps: 1}, nil, Endpoint{}, nil)
+	if _, err := run.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Note(noteText); !errors.Is(err, ErrRunFinished) {
+		t.Fatalf("Note() = %v, want ErrRunFinished", err)
+	}
+}

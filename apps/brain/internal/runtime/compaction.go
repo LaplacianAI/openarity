@@ -118,6 +118,7 @@ func compactionFor(s db.TeamSetting, budget int64) *agent.Compaction {
 type handle interface {
 	CompactNow()
 	WrapUp(text string) error
+	Note(text string) error
 }
 
 // softLines asks a run to compact, and then to finish, before its budget is
@@ -143,6 +144,10 @@ type softLines struct {
 	// its answer, as of its last usage: set by the recorder, read by a side
 	// answer, which spends only within it.
 	left atomic.Int64
+
+	// quiet is the run's tree's nudge, for a run that holds reply; nil
+	// nudges nothing. Set before it starts.
+	quiet *nudging
 }
 
 func newSoftLines(budget, maxOut int64) *softLines {
@@ -202,6 +207,21 @@ func (l *softLines) stepped(step int) *wrapUpPayload {
 		return nil
 	}
 	return &wrapUpPayload{Reason: "steps"}
+}
+
+// nudge hands the run nudgeText as a step starts, when its tree has been
+// quiet for too long (nudge.go). Never once it is wrapping up: every tool,
+// reply among them, refuses from then on.
+func (l *softLines) nudge(ctx context.Context) {
+	if l.quiet == nil || l.wrapped.Load() {
+		return
+	}
+	run := l.held()
+	if run == nil || !l.quiet.due(ctx) {
+		return
+	}
+	// A run that has just finished has no request left to carry it.
+	_ = run.Note(nudgeText)
 }
 
 // costOf is what a call's input cost the budget, as harness.Spent counts

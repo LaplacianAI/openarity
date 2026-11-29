@@ -168,6 +168,14 @@ is not announced as a `SteerEvent`. Asking twice keeps the first, and asking a
 finished run returns `ErrRunFinished`. A budget is where it is for: see
 [Compaction](compaction.md#finishing-before-the-budget-is-gone).
 
+## Handing a run a line of your own
+
+`run.Note(text)` is a wrap-up that refuses nothing: its text reaches the model
+on its next request as the caller's words, is not announced as a
+`SteerEvent`, and the run carries on. Openarity's brain uses it to remind a
+quiet run to tell its person what it is doing. Each note is sent once, and a
+finished run returns `ErrRunFinished`.
+
 ## Carrying on for a steer that arrived too late
 
 A run that ends while somebody is still talking to it can take their line as the

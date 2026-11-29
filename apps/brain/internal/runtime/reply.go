@@ -68,8 +68,10 @@ func (r *replying) tool() agent.Tool {
 		Name: ReplyToolName,
 		Description: fmt.Sprintf("Tell the person something now, without ending your work: what you have done "+
 			"so far, or an answer to something they wrote while you worked, which reaches you labelled "+
-			"\"The user sent this while you were working\". Then carry on. Your answer still comes at the "+
-			"end; do not repeat in it what you sent here. At most %d for the whole task, your delegates' included.",
+			"\"The user sent this while you were working\". Then carry on. Before work that will take more "+
+			"than a moment (several tool calls, a delegate, a long command), say first, in a line, what you are "+
+			"about to do. Your answer still comes at the end; do not repeat in it what you sent here. At most %d "+
+			"for the whole task, your delegates' included.",
 			repliesPerTree),
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
 			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"}},`+
@@ -127,6 +129,7 @@ func (r *replying) say(ctx context.Context, call, text string) (int32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("nothing was sent: %w", err)
 	}
+	heard(r.run.RootRunID)
 	return seq, nil
 }
 

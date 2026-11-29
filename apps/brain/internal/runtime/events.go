@@ -310,6 +310,7 @@ func recordOther(ctx context.Context, s EventStore, runID uuid.UUID, worker stri
 		if wrap := lines.stepped(e.Step); wrap != nil {
 			return appendEvent(ctx, s, runID, worker, "wrap_up", wrap)
 		}
+		lines.nudge(ctx)
 		return nil
 	case agent.ToolResultEvent:
 		output, cutOutput := clip(e.Output)

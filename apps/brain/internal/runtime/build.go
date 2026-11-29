@@ -173,6 +173,10 @@ type Built struct {
 	// a side answer while it works (aside.go): nil for a delegate, a replay,
 	// and a run that answers nobody.
 	saying *replying
+	// replier is how the run tells its person something, root or delegate,
+	// which its tree's nudge counts by (nudge.go): nil for a replay and a
+	// run that answers nobody.
+	replier *replying
 }
 
 // Close ends the sessions the run's calls opened. Safe to call twice, and on
@@ -251,6 +255,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 	say, says, saying := b.replyFor(run, l, reach)
+	built.replier = saying
 	if run.ParentRunID == nil {
 		built.saying = saying
 	}

@@ -17,7 +17,8 @@ func (SteerEvent) event() {}
 type steer struct {
 	text string
 	at   int
-	// wrap is the caller's wrap-up rather than something the user said.
+	// wrap is the caller's words, a wrap-up or a note, rather than
+	// something the user said.
 	wrap bool
 }
 
@@ -32,6 +33,21 @@ type steerBox struct {
 	wrapUp   string
 	wrapped  bool
 	wrapText string
+
+	// notes wait for the next request, as a wrap-up does, and refuse
+	// nothing.
+	notes []string
+}
+
+func (b *steerBox) note(text string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.finished {
+		return ErrRunFinished
+	}
+	b.notes = append(b.notes, text)
+	return nil
 }
 
 func (b *steerBox) wrap(text string) error {
@@ -87,6 +103,10 @@ func (b *steerBox) take(at int) (fresh []string, carried []steer) {
 	for _, text := range fresh {
 		b.carried = append(b.carried, steer{text: text, at: at})
 	}
+	for _, text := range b.notes {
+		b.carried = append(b.carried, steer{text: text, at: at, wrap: true})
+	}
+	b.notes = nil
 	if b.wrapUp != "" {
 		b.carried = append(b.carried, steer{text: b.wrapUp, at: at, wrap: true})
 		b.wrapUp = ""
@@ -117,6 +137,7 @@ func (b *steerBox) close() []string {
 
 	b.finished = true
 	b.wrapUp = ""
+	b.notes = nil
 	out := b.pending
 	b.pending = nil
 	return out
