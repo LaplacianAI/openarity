@@ -257,16 +257,16 @@ describe("signing in from the servers screen", () => {
     await userEvent.type(screen.getByLabelText(/^scopes$/i), "gmail.readonly");
     await userEvent.click(screen.getByRole("button", { name: /^register$/i }));
 
-    await waitFor(() => expect(seen.some((s) => s.method === "POST")).toBe(true));
+    await waitFor(() => expect(seen.some((s) => s.path.includes("/mcp-secrets/"))).toBe(true));
     const writes = seen.filter((s) => s.method !== "GET");
     expect(writes.map((s) => `${s.method} ${s.path}`)).toEqual([
-      `PUT /teams/${TEAM}/mcp-secrets/gmail-oauth`,
       `POST /teams/${TEAM}/mcp-servers`,
+      `PUT /teams/${TEAM}/mcp-secrets/gmail-oauth`,
     ]);
-    expect(JSON.parse(String(writes[0]?.body))).toEqual({
+    expect(JSON.parse(String(writes[1]?.body))).toEqual({
       values: { client_secret: "the-client-secret" },
     });
-    const body = String(writes[1]?.body);
+    const body = String(writes[0]?.body);
     expect(JSON.parse(body)).toEqual({
       name: "gmail",
       url: "https://gmailmcp.example/mcp/v1",

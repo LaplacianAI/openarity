@@ -172,9 +172,9 @@ describe("composing a draft", () => {
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByRole("radio", { name: /a command/i }));
     await userEvent.click(within(dialog).getByRole("button", { name: /add a variable/i }));
-    expect(within(dialog).getByRole("textbox", { name: "Variable 1's reference" })).toBeVisible();
-    expect(within(dialog).queryByLabelText("Variable 1's value")).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: "Type a value instead" })).toBeNull();
+    expect(within(dialog).getByRole("textbox", { name: "Variable 1 reference" })).toBeVisible();
+    expect(within(dialog).queryByLabelText("Variable 1 value")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /type a value/i })).toBeNull();
   });
 
   it("names a grant of the team's own server by its name", async () => {

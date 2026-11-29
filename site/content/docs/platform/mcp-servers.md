@@ -29,7 +29,11 @@ row per variable: a value typed there is written as `<name>-env-<VARIABLE>#value
 a secret of its own so that changing one leaves the others, and the server
 names it; **Use a reference instead** names a secret already in the store. A
 value is never shown again: the row says it is stored, and a new one replaces
-it. `oa mcp-servers secret <team> <name>
+it. A variable's name is letters, digits and `_`, not starting with a digit,
+and a server's name is at most 64 characters; a server whose name holds `-env-`
+names secrets only by reference. The form saves the server first and then
+writes what was typed, so a server the brain refuses writes no secret; one that
+saved while a secret did not says which, to be typed again. `oa mcp-servers secret <team> <name>
 <key>` writes one from stdin, and a builder proposal's card offers **Set** for
 each secret it needs. All three use `PUT /teams/{id}/mcp-secrets/{name}`, which
 needs `tool:write` and writes every key of that secret together, because a

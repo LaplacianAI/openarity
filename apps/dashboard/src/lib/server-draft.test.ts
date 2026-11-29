@@ -8,7 +8,10 @@ import {
   egressOf,
   envValues,
   missesRegistry,
+  renamedEnvRow,
+  saveOf,
   serverRequest,
+  toggledEnvRow,
 } from "@/lib/server-draft";
 
 const mail = {
@@ -61,7 +64,7 @@ describe("a command server's settings and network", () => {
     [
       "a name in both lists",
       {
-        env: [{ name: "A", mode: "reference" as const, value: "", ref: "teams/t/mcp/x#k" }],
+        env: [{ kind: "reference" as const, name: "A", ref: "teams/t/mcp/x#k" }],
         vars: "A=1",
       },
       /both/,
@@ -110,15 +113,16 @@ describe("a command server's environment", () => {
   const typed = {
     ...mail,
     env: [
-      { name: "IMAP_PASS", mode: "value" as const, value: " hunter2 ", ref: "" },
-      { name: "API_KEY", mode: "reference" as const, value: "", ref: "teams/t1/mcp/keys#api" },
+      { kind: "value" as const, name: "IMAP_PASS", value: " hunter2 ", stored: null },
+      { kind: "reference" as const, name: "API_KEY", ref: "teams/t1/mcp/keys#api" },
     ],
   };
+  const STORED = "teams/t1/mcp/mail-env-IMAP_PASS#value";
 
-  it("leaves a typed value out of the request, for the form to write and name", () => {
+  it("leaves a typed value out of the request, and keeps it as typed for the save", () => {
     expect(serverRequest(typed)).toMatchObject({ env: { API_KEY: "teams/t1/mcp/keys#api" } });
     expect(JSON.stringify(serverRequest(typed))).not.toContain("hunter2");
-    expect(envValues(typed)).toEqual([{ name: "IMAP_PASS", value: "hunter2" }]);
+    expect(envValues(typed)).toEqual([{ name: "IMAP_PASS", value: " hunter2 " }]);
     // A url server writes none, whatever a hidden row still holds.
     expect(envValues({ ...typed, transport: "url" })).toEqual([]);
   });
@@ -127,23 +131,107 @@ describe("a command server's environment", () => {
     const d = draftOf({
       ...stored,
       env: {
-        IMAP_PASS: "teams/t1/mcp/mail-env-IMAP_PASS#value",
+        IMAP_PASS: STORED,
         API_KEY: "teams/t1/mcp/keys#api",
         // Another variable's secret is a reference, not this one's value.
-        OTHER: "teams/t1/mcp/mail-env-IMAP_PASS#value",
+        OTHER: STORED,
       },
     });
-    expect(d.env.map((r) => [r.name, r.mode])).toEqual([
+    expect(d.env.map((r) => [r.name, r.kind])).toEqual([
       ["IMAP_PASS", "value"],
       ["API_KEY", "reference"],
       ["OTHER", "reference"],
     ]);
     expect(envValues(d)).toEqual([]);
     expect(serverRequest(d)).toMatchObject({
-      env: {
-        IMAP_PASS: "teams/t1/mcp/mail-env-IMAP_PASS#value",
-        API_KEY: "teams/t1/mcp/keys#api",
-      },
+      env: { IMAP_PASS: STORED, API_KEY: "teams/t1/mcp/keys#api" },
     });
+  });
+
+  it("refuses a variable's name the brain does not take", () => {
+    for (const name of ["MY-VAR", "1VAR", "A B", "A.B"]) {
+      for (const row of [
+        { kind: "value" as const, name, value: "x", stored: null },
+        { kind: "reference" as const, name, ref: "teams/t1/mcp/k#v" },
+      ]) {
+        expect(serverRequest({ ...mail, env: [row] }), `${row.kind} ${name}`).toBe(
+          `${name} is not a variable's name: letters, digits and _ only, not starting with a digit.`,
+        );
+      }
+    }
+    expect(
+      serverRequest({ ...mail, env: [{ kind: "value", name: "_A1", value: "x", stored: null }] }),
+    ).not.toBeTypeOf("string");
+  });
+
+  it("forgets a stored value once its row is renamed, and keeps it across a switch", () => {
+    const row = { kind: "value" as const, name: "IMAP_PASS", value: "", stored: STORED };
+    expect(renamedEnvRow(row, "IMAP_PASSWORD")).toMatchObject({ stored: null });
+    const asRef = toggledEnvRow(row);
+    expect(asRef).toEqual({ kind: "reference", name: "IMAP_PASS", ref: STORED });
+    expect(toggledEnvRow(asRef)).toEqual(row);
+    // A reference to some other secret is no stored value of this one.
+    expect(toggledEnvRow({ kind: "reference", name: "K", ref: "teams/t1/mcp/x#y" })).toMatchObject({
+      kind: "value",
+      stored: null,
+    });
+  });
+});
+
+describe("what saving a server writes", () => {
+  const command = {
+    ...mail,
+    env: [{ kind: "value" as const, name: "IMAP_PASS", value: "hunter2", stored: null }],
+  };
+
+  it("names each secret in the server, and writes each after it", () => {
+    const req = serverRequest(command);
+    if (typeof req === "string") throw new Error(req);
+    const plan = saveOf("t1", req, command);
+    expect(plan).toEqual({
+      body: { ...req, env: { IMAP_PASS: "teams/t1/mcp/mail-env-IMAP_PASS#value" } },
+      writes: [
+        { secret: "mail-env-IMAP_PASS", key: "value", value: "hunter2", what: "IMAP_PASS's value" },
+      ],
+    });
+    // What it was given is left as it was.
+    expect(req.env).toEqual({});
+  });
+
+  it("writes a token the same way", () => {
+    const url = { ...EMPTY_SERVER, name: "linear", url: "https://l.example", token: " t " };
+    expect(saveOf("t1", { name: "linear", url: "https://l.example" }, url)).toEqual({
+      body: {
+        name: "linear",
+        url: "https://l.example",
+        auth_secret_ref: "teams/t1/mcp/linear#token",
+      },
+      writes: [{ secret: "linear", key: "token", value: "t", what: "the token" }],
+    });
+  });
+
+  it("refuses a value it could not keep apart from another server's secrets", () => {
+    const req = { name: "mail-env-x", command: ["npx"], env: {} };
+    expect(saveOf("t1", req, { ...command, name: "mail-env-x" })).toMatch(
+      /cannot keep a value here/,
+    );
+    // Naming only references, such a server writes nothing and is not refused.
+    expect(saveOf("t1", req, { ...command, env: [] })).toEqual({ body: req, writes: [] });
+  });
+
+  it("keeps a value whose secret's name is 128 characters, and refuses 129", () => {
+    const server = "s".repeat(64);
+    const fits = (n: number) =>
+      saveOf(
+        "t1",
+        { name: server, command: ["npx"], env: {} },
+        {
+          ...command,
+          name: server,
+          env: [{ kind: "value", name: "V".repeat(n), value: "x", stored: null }],
+        },
+      );
+    expect(fits(59)).not.toBeTypeOf("string");
+    expect(fits(60)).toMatch(/123 characters together at most/);
   });
 });

@@ -1,4 +1,5 @@
 import { Plus, X } from "lucide-react";
+import { useRef } from "react";
 
 import { CopyId } from "@/components/facts";
 import { Field, TextArea } from "@/components/registry-bits";
@@ -7,11 +8,13 @@ import { Input } from "@/components/ui/input";
 import { SwitchField } from "@/components/ui/switch";
 import { Mono } from "@/components/ui-bits";
 import {
-  EMPTY_ENV_ROW,
   type EnvRow,
   missesRegistry,
   NPM_REGISTRY,
+  newEnvRow,
+  renamedEnvRow,
   type ServerDraft,
+  toggledEnvRow,
 } from "@/lib/server-draft";
 
 /**
@@ -22,14 +25,14 @@ import {
 export function ServerFields({
   draft,
   set,
-  withToken = false,
+  writesSecrets = false,
   tokenSet = false,
   clientSecretSet = false,
 }: {
   draft: ServerDraft;
   set: (patch: Partial<ServerDraft>) => void;
   /** Offer a token, and environment values, to write to the secret store, as the Servers screen does. */
-  withToken?: boolean;
+  writesSecrets?: boolean;
   /** The server already names a token. */
   tokenSet?: boolean;
   /** The server already names a client secret. */
@@ -77,7 +80,7 @@ export function ServerFields({
               onChange={(e) => set({ url: e.target.value })}
             />
           </Field>
-          {withToken ? (
+          {writesSecrets ? (
             <fieldset className="space-y-1.5">
               <legend className="text-sm font-medium">Signed in with</legend>
               <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
@@ -96,10 +99,10 @@ export function ServerFields({
               </div>
             </fieldset>
           ) : null}
-          {withToken && draft.auth === "oauth" ? (
+          {writesSecrets && draft.auth === "oauth" ? (
             <SignInFields draft={draft} set={set} secretSet={clientSecretSet} />
           ) : null}
-          {withToken && draft.auth === "token" ? (
+          {writesSecrets && draft.auth === "token" ? (
             <Field
               label="Token"
               htmlFor="server-token"
@@ -120,7 +123,7 @@ export function ServerFields({
               />
             </Field>
           ) : null}
-          {withToken && draft.auth === "token" ? (
+          {writesSecrets && draft.auth === "token" ? (
             <details className="text-sm">
               <summary className="cursor-pointer text-muted-foreground">
                 Use a secret you manage in the secret store yourself
@@ -129,7 +132,7 @@ export function ServerFields({
                 <AuthRef draft={draft} set={set} />
               </div>
             </details>
-          ) : withToken ? null : (
+          ) : writesSecrets ? null : (
             <AuthRef draft={draft} set={set} />
           )}
         </>
@@ -143,7 +146,7 @@ export function ServerFields({
               onChange={(e) => set({ command: e.target.value })}
             />
           </Field>
-          <EnvFields rows={draft.env} set={(env) => set({ env })} withValues={withToken} />
+          <EnvFields rows={draft.env} set={(env) => set({ env })} writesSecrets={writesSecrets} />
           <Field
             label="Settings"
             htmlFor="server-vars"
@@ -200,27 +203,29 @@ export function ServerFields({
 }
 
 /**
- * A command server's environment, a row per variable. With values, each is
- * typed here and kept in the secret store, or names a secret already there;
- * without, as a draft writes no secret, each names one.
+ * A command server's environment, a row per variable. Where the form writes
+ * secrets, each is a value typed here and kept in the secret store, or names
+ * a secret already there; in a draft, which writes none, each names one.
  */
 function EnvFields({
   rows,
   set,
-  withValues,
+  writesSecrets,
 }: {
   rows: EnvRow[];
   set: (rows: EnvRow[]) => void;
-  withValues: boolean;
+  writesSecrets: boolean;
 }) {
-  const change = (i: number, patch: Partial<EnvRow>) =>
-    set(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const add = useRef<HTMLButtonElement>(null);
+  const change = (i: number, row: EnvRow) => set(rows.map((r, j) => (j === i ? row : r)));
   return (
     <fieldset className="space-y-1.5" aria-describedby="server-env-hint">
       <legend className="text-sm font-medium">Environment</legend>
       {rows.map((row, i) => {
-        const what = row.name.trim() || `Variable ${i + 1}`;
-        const asValue = withValues && row.mode === "value";
+        // Named by place, not by what is typed, so a label holds still while the name is typed.
+        const what = `Variable ${i + 1}`;
+        const asValue = writesSecrets && row.kind === "value";
+        const switchSays = asValue ? "Use a reference instead" : "Type a value instead";
         return (
           <div
             // biome-ignore lint/suspicious/noArrayIndexKey: a row has no id of its own; every input is controlled by the draft, so a removed row's neighbours keep their own values
@@ -228,34 +233,35 @@ function EnvFields({
             className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-x-2 gap-y-1"
           >
             <Input
-              aria-label={`${what}'s name`}
+              aria-label={`${what} name`}
               value={row.name}
               placeholder="NAME"
               autoComplete="off"
               spellCheck={false}
-              title={row.name}
               className="font-mono"
-              onChange={(e) => change(i, { name: e.target.value })}
+              onChange={(e) => change(i, renamedEnvRow(row, e.target.value))}
             />
-            {asValue ? (
+            {row.kind === "value" && asValue ? (
               <Input
-                aria-label={`${what}'s value`}
+                aria-label={`${what} value`}
                 type="password"
                 value={row.value}
-                autoComplete="off"
+                autoComplete="new-password"
                 spellCheck={false}
-                placeholder={row.ref ? "Stored. Type to replace it." : "Its value"}
-                onChange={(e) => change(i, { value: e.target.value })}
+                placeholder={row.stored ? "Stored. Type to replace it." : "Its value"}
+                onChange={(e) => change(i, { ...row, value: e.target.value })}
               />
             ) : (
               <Input
-                aria-label={`${what}'s reference`}
-                value={row.ref}
+                aria-label={`${what} reference`}
+                value={row.kind === "reference" ? row.ref : (row.stored ?? "")}
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="teams/<team>/mcp/<name>#<key>"
                 className="font-mono"
-                onChange={(e) => change(i, { mode: "reference", ref: e.target.value })}
+                onChange={(e) =>
+                  change(i, { kind: "reference", name: row.name, ref: e.target.value })
+                }
               />
             )}
             <Button
@@ -263,44 +269,41 @@ function EnvFields({
               variant="ghost"
               size="icon-sm"
               className="shrink-0"
-              aria-label={`Remove ${what}`}
-              onClick={() => set(rows.filter((_, j) => j !== i))}
+              aria-label={`Remove ${what.toLowerCase()}`}
+              onClick={() => {
+                set(rows.filter((_, j) => j !== i));
+                add.current?.focus();
+              }}
             >
               <X aria-hidden />
             </Button>
-            {withValues ? (
+            {writesSecrets ? (
               <button
                 type="button"
+                // Its words first, then which row: each switch is told apart, and still found by what it says.
+                aria-label={`${switchSays} for ${what.toLowerCase()}`}
                 className="col-start-2 justify-self-start text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                onClick={() =>
-                  change(
-                    i,
-                    asValue
-                      ? { mode: "reference", value: "" }
-                      : { mode: "value", value: "", ref: "" },
-                  )
-                }
+                onClick={() => change(i, toggledEnvRow(row))}
               >
-                {asValue ? "Use a reference instead" : "Type a value instead"}
+                {switchSays}
               </button>
             ) : null}
           </div>
         );
       })}
       <Button
+        ref={add}
         type="button"
         variant="ghost"
         size="sm"
-        onClick={() =>
-          set([...rows, withValues ? EMPTY_ENV_ROW : { ...EMPTY_ENV_ROW, mode: "reference" }])
-        }
+        onClick={() => set([...rows, newEnvRow(writesSecrets)])}
       >
         <Plus aria-hidden />
         Add a variable
       </Button>
       <p id="server-env-hint" className="text-xs text-muted-foreground">
-        {withValues
-          ? "Secrets the command reads. A value typed here is kept in the secret store and never shown again; a reference names a secret already there."
+        {writesSecrets
+          ? "Secrets the command reads. A value typed here is kept in the secret store and never shown again; a reference names a secret already there. Removing a variable leaves its secret in the store."
           : "Secrets the command reads, each a reference to the secret store: a draft writes no secret."}
       </p>
     </fieldset>
