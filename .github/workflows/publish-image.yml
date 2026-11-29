@@ -21,6 +21,8 @@ on:
       - 'apps/sandbox/**'
       - 'deployment/sandbox/Dockerfile'
       - 'deployment/sandbox/Dockerfile.dockerignore'
+      - 'deployment/sandbox/standard/**'
+      - 'deployment/sandbox/skills/**'
       - '.github/workflows/publish-image.yml'
   workflow_dispatch:
 
@@ -108,10 +110,25 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Every commit that has a brain image has a sandbox image, even when nothing
-  # in the sandbox changed: the brain names the sandbox image by its own sha.
+  # Every commit that has a brain image has its sandbox images, even when
+  # nothing in the sandbox changed: the brain names them by its own sha. Each
+  # room image is a target of the one Dockerfile, published to the same
+  # repository with its name as a tag suffix (lite has none), because
+  # sandboxd's allow-list is a repository prefix: a second repository would be
+  # refused on every install until its operator listed it.
   sandbox:
     runs-on: ubuntu-latest
+
+    strategy:
+      # One image failing does not stop the other: lite is what every team
+      # runs today.
+      fail-fast: false
+      matrix:
+        include:
+          - target: lite
+            suffix: ''
+          - target: standard
+            suffix: -standard
 
     steps:
       - uses: actions/checkout@v7
@@ -131,20 +148,25 @@ jobs:
           tags: |
             type=raw,value=latest
             type=sha,format=long
+          # :latest-standard and :sha-<commit>-standard for standard.
+          flavor: |
+            suffix=${{ matrix.suffix }},onlatest=true
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           # The repository root: the Dockerfile copies apps/sandbox.
           context: .
           file: deployment/sandbox/Dockerfile
+          target: ${{ matrix.target }}
           # Daytona and sandboxd run it on whatever host a team has, ARM too.
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # Unchanged sandbox sources rebuild from the cache in seconds.
-          cache-from: type=gha,scope=sandbox
-          cache-to: type=gha,mode=max,scope=sandbox
+          # lite keeps the scope it had, so its cache survives this change.
+          cache-from: type=gha,scope=sandbox${{ matrix.suffix }}
+          cache-to: type=gha,mode=max,scope=sandbox${{ matrix.suffix }}
 
       - name: Summary
         run: |

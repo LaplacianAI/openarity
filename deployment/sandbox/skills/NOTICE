@@ -1,0 +1,8 @@
+The skills in this directory, docx, xlsx, pptx and pdf, are copied unchanged
+from Anthropic's skills repository, https://github.com/anthropics/skills, at
+the commit named in UPSTREAM. They are licensed under the Apache License,
+Version 2.0; each skill's LICENSE.txt holds the licence.
+
+Copyright Anthropic, PBC. openarity redistributes them in its standard room
+image, at /opt/openarity/skills/<name>, so an agent can run their scripts.
+deployment/sandbox/vendor-skills copies them; nothing in them is modified.

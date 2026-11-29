@@ -1,0 +1,26 @@
+# What the standard room image's office venv holds: what Anthropic's docx,
+# xlsx, pptx and pdf skills say is preinstalled, what their scripts import,
+# and the document libraries Anthropic's own cloud sandbox lists (NumPy,
+# Matplotlib, python-docx).
+# Locked in requirements.txt: uv pip compile --universal --generate-hashes.
+defusedxml
+# Below 6.2: with lxml 6.2.0, BeautifulSoup's XML parser drops a document's
+# namespace prefixes, so markitdown's docx preprocessing writes a document.xml
+# with no w:body and every docx fails to convert (found by smoke.sh).
+lxml<6.2
+openpyxl
+pandas
+markitdown[docx,pptx,xlsx,pdf]
+python-pptx
+pillow
+pypdf
+pdfplumber
+pdf2image
+pytesseract
+reportlab
+numpy
+matplotlib
+python-docx
+# The release whose Chromium is the Node package's (revision 1255), so both
+# launch the one Chromium the image installs. Python 1.65.1 wants 1254.
+playwright==1.65.2

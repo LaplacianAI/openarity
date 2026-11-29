@@ -5,3 +5,6 @@
 **/bin
 **/*.test
 **/coverage.out
+# The standard image's locked packages, smoke test and vendored skills.
+!deployment/sandbox/standard
+!deployment/sandbox/skills

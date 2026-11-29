@@ -1,11 +1,19 @@
-# The room image: what a command MCP server, or an agent's workspace, runs in.
-# Every sandbox provider starts its rooms from it, and the provider runs
+# The room images: what a command MCP server, or an agent's workspace, runs in.
+# Every sandbox provider starts its rooms from one, and the provider runs
 # `sandbox shim -- <command>` or `sandbox workspace` itself, so there is no
 # ENTRYPOINT here to hide the command.
+#
+# Two targets, a team's room image:
+#   lite      Node, Python and uv. The default, and the last stage, so a build
+#             that names no target gets it.
+#   standard  lite, plus Chromium and the office tools that Anthropic's docx,
+#             xlsx, pptx and pdf skills run, with those skills at
+#             /opt/openarity/skills.
 #
 # Build context is the repository root, so this file can see apps/sandbox.
 #
 #   docker build -f deployment/sandbox/Dockerfile -t openarity/sandbox .
+#   docker build -f deployment/sandbox/Dockerfile --target standard -t openarity/sandbox:standard .
 
 # Pinned to the build machine, never the machine built for: see
 # deployment/Dockerfile, which says why in full. Go cross-compiles natively.
@@ -37,7 +45,7 @@ FROM ghcr.io/astral-sh/uv:0.9.9 AS uv
 # MCP servers are published as npm packages (npx) and Python packages (uvx);
 # this is the smallest base that runs both. E2B needs a Debian, Ubuntu, Fedora,
 # Arch or Alpine image with /etc/os-release, and bash for its login shell.
-FROM python:3.12.12-slim-bookworm
+FROM python:3.12.12-slim-bookworm AS lite
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -63,3 +71,71 @@ RUN useradd --uid 10001 --create-home --home-dir /home/sandbox --shell /bin/bash
 USER sandbox
 ENV HOME=/home/sandbox
 WORKDIR /home/sandbox
+
+# The standard image: lite, plus what a browser server and an agent's office
+# work need. It is installed as root at build time because a room cannot
+# install anything: it runs unprivileged, on a read-only root.
+FROM lite AS standard
+
+USER root
+
+# The office venv comes first on PATH, so `python` and `markitdown` are the
+# ones the skills expect. Chromium is shared and read-only; a server whose
+# Playwright wants another revision sets PLAYWRIGHT_BROWSERS_PATH to a path in
+# its home in its own settings, and downloads it there.
+ENV PATH=/opt/openarity/office/bin:$PATH \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+
+# LibreOffice without its GUI, poppler (pdftoppm, pdftotext, pdfimages), qpdf,
+# pandoc and ImageMagick, which the skills call by name, and ffmpeg and
+# Tesseract (English), as Anthropic's cloud sandbox has them. The fonts keep a
+# document's layout: Carlito and Caladea have Calibri's and Cambria's metrics,
+# Liberation has Arial's and Times New Roman's. libatomic1 is for the Node
+# binary Python's Playwright runs as its driver, which needs it on arm64.
+#
+# LibreOffice comes from bookworm-backports (25.2): bookworm's own 7.4 aborts
+# running the macro the xlsx skill's recalc.py recalculates a workbook with,
+# headless (found by smoke.sh).
+RUN echo "deb http://deb.debian.org/debian bookworm-backports main" \
+      > /etc/apt/sources.list.d/bookworm-backports.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends -t bookworm-backports \
+      libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+ && apt-get install -y --no-install-recommends \
+      poppler-utils qpdf pandoc imagemagick ffmpeg tesseract-ocr tesseract-ocr-eng \
+      libatomic1 \
+      fonts-liberation2 fonts-dejavu-core fonts-noto-core \
+      fonts-crosextra-carlito fonts-crosextra-caladea \
+ && rm -rf /var/lib/apt/lists/*
+
+# What the skills say is preinstalled, and what their scripts import: locked
+# with hashes in standard/requirements.txt.
+COPY deployment/sandbox/standard/requirements.txt /opt/openarity/requirements.txt
+RUN uv venv --python /usr/local/bin/python3.12 /opt/openarity/office \
+ && VIRTUAL_ENV=/opt/openarity/office uv pip install --no-cache --require-hashes \
+      -r /opt/openarity/requirements.txt
+
+# The Node packages the skills require, linked at /node_modules: Node looks
+# for a package in every parent of a script's directory, ending at /, so
+# require() and import both find them from any directory, as the skills expect.
+COPY deployment/sandbox/standard/package.json deployment/sandbox/standard/package-lock.json /opt/openarity/node/
+RUN cd /opt/openarity/node \
+ && npm ci --omit=dev --no-audit --no-fund \
+ && npm cache clean --force \
+ && ln -s /opt/openarity/node/node_modules /node_modules
+
+# Chromium and its system libraries, from the Playwright release both the Node
+# and the Python package are pinned to, so either launches it.
+RUN /opt/openarity/node/node_modules/.bin/playwright install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /tmp/*
+
+COPY deployment/sandbox/skills/ /opt/openarity/skills/
+COPY deployment/sandbox/standard/smoke.sh /opt/openarity/smoke.sh
+
+USER sandbox
+
+# A missing library fails this build, not an agent's run.
+RUN /opt/openarity/smoke.sh /tmp/smoke && rm -rf /tmp/smoke
+
+# The last stage is what a build without --target gets: lite, as before.
+FROM lite

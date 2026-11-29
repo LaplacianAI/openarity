@@ -24,6 +24,7 @@ jobs:
       brain: ${{ steps.filter.outputs.brain }}
       cli: ${{ steps.filter.outputs.cli }}
       sandbox: ${{ steps.filter.outputs.sandbox }}
+      room-images: ${{ steps.filter.outputs.room-images }}
       dashboard: ${{ steps.filter.outputs.dashboard }}
       sdk: ${{ steps.filter.outputs.sdk }}
 
@@ -57,6 +58,12 @@ jobs:
               - 'apps/sandbox/**'
               - 'go.work'
               - 'go.work.sum'
+              - '.github/workflows/ci.yml'
+            # The room images copy apps/sandbox, so a change there builds them
+            # too.
+            room-images:
+              - 'deployment/sandbox/**'
+              - 'apps/sandbox/**'
               - '.github/workflows/ci.yml'
             cli:
               - 'apps/cli/**'
@@ -506,6 +513,35 @@ jobs:
 
       - name: Known vulnerabilities
         run: make vuln
+
+  # Both room images, built as publish-image.yml builds them but not pushed:
+  # the standard image's last step is its smoke test, which runs each vendored
+  # skill's scripts and opens Chromium, so a library missing on amd64 fails
+  # here rather than on main.
+  room-images:
+    needs: changes
+    if: needs.changes.outputs.room-images == 'true'
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [lite, standard]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deployment/sandbox/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: false
+          # Reads main's cache; a pull request's build does not write it.
+          cache-from: type=gha,scope=sandbox${{ matrix.target == 'standard' && '-standard' || '' }}
 
   # The agent loop, as a library. It needs three databases because five session
   # stores ship with it and each one is only proved against the real server:
