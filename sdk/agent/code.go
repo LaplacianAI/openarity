@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,30 +23,37 @@ const RunCodeToolName = "run_code"
 type CodeMode struct {
 	Limits CodeLimits
 	// Direct are tools kept beside run_code rather than in scripts, besides
-	// Skill, SkillResource and read_output, which always are.
+	// Skill, SkillResource and read_output, which always are. A name no tool
+	// of the run has is passed over, so one list serves every run.
 	Direct []string
 }
 
-// CodeLimits has no defaults, as MaxSteps has none: a zero refuses the run.
+// CodeLimits has no defaults, as MaxSteps has none: a zero or a negative
+// refuses the run.
 type CodeLimits struct {
-	Wall         time.Duration // a cell start to end, its waits included
-	Compute      time.Duration // the script's own time, paused while a call runs
-	Memory       int64         // bytes, the runtime's to hold the cell to
-	Source       int           // bytes of script
-	Output       int           // bytes of value and logs in the result
-	Bridge       int           // bytes of one call's arguments, and of its result
+	Wall    time.Duration // a script start to end, its calls' waits included: the context's deadline
+	Compute time.Duration // the script's own time, paused while a call runs: the runtime's to hold it to
+	Memory  int64         // bytes: the runtime's to hold it to
+	Source  int           // bytes of script
+	Output  int           // bytes of the whole result the model reads
+	Bridge  int           // bytes of one call's arguments, and of its result
+	// CallsPerCell is the most calls one script makes, and CallsPerRun the
+	// most this run's scripts make between them. A run resumed after a wait
+	// starts its count again; a call replayed from the record is not counted.
 	CallsPerCell int
 	CallsPerRun  int
 }
 
-// CodeRuntime runs one cell. Its error is a suspension, wrapping
-// ErrSuspended, or the runtime itself failing; a script's own failure is a
-// CellResult.
+// CodeRuntime runs one cell. A script's own failure is a CellResult; the
+// error is the runtime failing, or the cell ended because a call asked to
+// wait, which the SDK knows from the host and needs no error for.
 //
 // The runtime defines one global function before it runs c.Prelude and then
 // c.Source: __call(name, args), which sends args as JSON to h.Call and returns
-// {ok: true, text} or {ok: false, error}. A suspension ends the cell instead.
-// Date is frozen at c.Start and Math.random seeded from c.Seed.
+// {ok: true, text} or {ok: false, error}. Once a call has asked to wait, the
+// script should end; every later call fails. It calls h.Call one call at a
+// time, in the order the script makes them, and freezes Date at c.Start and
+// seeds Math.random from c.Seed, so the same script runs the same way again.
 type CodeRuntime interface {
 	Run(ctx context.Context, c Cell, h CodeHost) (CellResult, error)
 }
@@ -52,29 +61,32 @@ type CodeRuntime interface {
 // CodeHost is the guest's only door out.
 type CodeHost interface {
 	// Call runs a tool by name. Its error is a failure the script sees as a
-	// ToolError, or a suspension, which ends the cell.
+	// ToolError.
 	Call(ctx context.Context, name string, args json.RawMessage) (string, error)
 }
 
+// Cell is one script to run: the run_code call's.
 type Cell struct {
 	ID      string // the run_code call's id
 	Source  string // the model's script: the body of an async function
 	Prelude string // the SDK's JavaScript that defines tools and ToolError
 	Start   time.Time
 	Seed    int64
-	Compute time.Duration
-	Memory  int64
+	Compute time.Duration // CodeLimits.Compute
+	Memory  int64         // CodeLimits.Memory
 }
 
+// CellStatus is how a script ended.
 type CellStatus string
 
 const (
-	CellOK      CellStatus = "ok"
-	CellError   CellStatus = "error"
-	CellTimeout CellStatus = "timeout"
-	CellLimit   CellStatus = "limit"
+	CellOK      CellStatus = "ok"      // it returned
+	CellError   CellStatus = "error"   // it threw, did not parse, or could not run
+	CellTimeout CellStatus = "timeout" // it ran past Wall or Compute
+	CellLimit   CellStatus = "limit"   // it passed a cap on memory, calls or bytes
 )
 
+// CellResult is a script's outcome, as a runtime reports it.
 type CellResult struct {
 	Status CellStatus
 	Value  json.RawMessage // what the script returned, as JSON; empty for nothing
@@ -82,15 +94,26 @@ type CellResult struct {
 	Error  *ScriptError
 }
 
+// ScriptError is a script's error as the model reads it.
 type ScriptError struct {
 	Name    string `json:"name"`
 	Message string `json:"message"`
 	Frame   string `json:"frame,omitempty"`
 }
 
-// CallJournal keeps a cell's calls, so a cell run again after a suspension
-// returns what its finished calls returned instead of calling them twice.
-// It travels in the context; absent, cells are not durable.
+// The names of the errors the SDK gives a script, beside its own.
+const (
+	recordErrorName  = "RecordError"
+	timeoutErrorName = "TimeoutError"
+	runtimeErrorName = "RuntimeError"
+	limitErrorName   = "LimitError"
+	waitErrorName    = "WaitError"
+)
+
+// CallJournal keeps a cell's calls, so a cell run again after a call asked to
+// wait returns what its finished calls returned instead of making them twice.
+// It travels in the context, as a run's session does. Without one, a script
+// cannot wait: a call that asks to fails the script instead.
 type CallJournal interface {
 	// Open is when the cell first started, recording now if it never did.
 	Open(ctx context.Context, cell string, now time.Time) (time.Time, error)
@@ -110,21 +133,25 @@ type JournalEntry struct {
 	Suspended bool
 	Output    string
 	Failure   string
+	Files     int // files the tool returned, which a script is not passed
 }
 
 type callJournalKey struct{}
 
+// WithCallJournal is ctx carrying the journal its scripts' calls are kept in.
 func WithCallJournal(ctx context.Context, j CallJournal) context.Context {
 	return context.WithValue(ctx, callJournalKey{}, j)
 }
 
+// CallJournalFrom is the journal ctx carries, or nil.
 func CallJournalFrom(ctx context.Context) CallJournal {
 	j, _ := ctx.Value(callJournalKey{}).(CallJournal)
 	return j
 }
 
-// WithCode gives the runner the engine its runs' scripts run in. A run with
-// Spec.Code and no engine is refused.
+// WithCode gives the runner the engine its runs' scripts run in, as part of
+// wiring it: call it before the runner serves a run, not beside one. A run
+// with Spec.Code and no engine is refused.
 func (r *Runner) WithCode(rt CodeRuntime) *Runner {
 	r.code = rt
 	return r
@@ -150,7 +177,7 @@ func (l CodeLimits) check() error {
 		}
 	}
 	if len(zero) > 0 {
-		return fmt.Errorf("code mode is on, but its limits set no %s; none has a default", strings.Join(zero, ", "))
+		return fmt.Errorf("code mode is on, but its limits set no %s above zero; none has a default", strings.Join(zero, ", "))
 	}
 	return nil
 }
@@ -162,8 +189,10 @@ var alwaysDirect = []string{SkillToolName, SkillResourceToolName, ReadOutputTool
 // withCode puts the run's tools behind run_code, keeping the direct ones
 // beside it. It runs last, so the tools a script reaches are the ones every
 // other step already wrapped.
+//
 // search is the tool the run finds deferred tools with, empty when it sends
-// them all.
+// them all; emit tells the script's calls; wrap is what every other tool of
+// the run went through, for run_code itself.
 func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap func([]Tool) []Tool) (Spec, error) {
 	if spec.Code == nil {
 		return spec, nil
@@ -188,13 +217,15 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 		}
 	}
 	for _, t := range guest {
-		if clashes(t.Name, search) {
+		switch {
+		case t.Name == "__proto__":
+			return Spec{}, fmt.Errorf("a tool is named %q, which a script cannot be given: it would replace the tools object's prototype", t.Name)
+		case slices.Contains(helperNames(search), t.Name) && t.Name != search:
 			return Spec{}, fmt.Errorf("a tool named %q clashes with tools.%s, which a script finds tools with", t.Name, t.Name)
 		}
 	}
 
-	c := &coder{rt: rt, limits: spec.Code.Limits, guest: guest, search: search, emit: emit}
-	c.byName = make(map[string]Tool, len(guest))
+	c := &coder{rt: rt, limits: spec.Code.Limits, search: search, emit: emit, byName: make(map[string]Tool, len(guest))}
 	for _, t := range guest {
 		c.byName[t.Name] = t
 	}
@@ -205,38 +236,42 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 	return spec, nil
 }
 
-// clashes is whether a tool's name is one of the script's own helpers,
-// which exist only when the run finds tools by search.
-func clashes(name, search string) bool {
+// helperNames are the script's own names for the tools that find tools,
+// which it has only when the run finds them by search.
+func helperNames(search string) []string {
 	if search == "" {
-		return false
+		return nil
 	}
-	switch name {
-	case "call", "describe":
-		return true
-	case "search":
-		return search != "search"
-	}
-	return false
+	return []string{"search", "describe", "call"}
 }
 
 // coder is code mode for one run: its engine, its limits and its guest tools.
 type coder struct {
 	rt      CodeRuntime
 	limits  CodeLimits
-	guest   []Tool
 	byName  map[string]Tool
 	search  string
 	prelude string
 	emit    func(Event)
 
 	mu    sync.Mutex
-	calls int // across the run's cells
+	calls int // made by this run's scripts, replays not counted
 }
 
-var runCodeSchema = `{"type":"object","properties":{` +
-	`"source":{"type":"string","maxLength":%d,"description":"the script: the body of an async function; await each tools call; return its value"}},` +
-	`"required":["source"],"additionalProperties":false}`
+// spend takes one call from the run's budget, for a call about to be made.
+func (c *coder) spend() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.calls >= c.limits.CallsPerRun {
+		return fmt.Errorf("this run's scripts make %d calls at most between them", c.limits.CallsPerRun)
+	}
+	c.calls++
+	return nil
+}
+
+const runCodeSchemaFmt = `{"type":"object","properties":{` +
+	`"source":{"type":"string","description":"the script, %d bytes at most: the body of an async function; ` +
+	`await each tools call; return its value"}},"required":["source"],"additionalProperties":false}`
 
 func (c *coder) tool() Tool {
 	return Tool{
@@ -244,7 +279,7 @@ func (c *coder) tool() Tool {
 		Description: "Run a JavaScript script that calls your tools, as tools.<name>(args), and returns what you need. " +
 			"Use it to make several calls, or to filter or combine results, in one step: only what the script " +
 			"returns or logs comes back to you.",
-		Schema: json.RawMessage(fmt.Sprintf(runCodeSchema, c.limits.Source)),
+		Schema: json.RawMessage(fmt.Sprintf(runCodeSchemaFmt, c.limits.Source)),
 		Invoke: c.run,
 	}
 }
@@ -282,18 +317,19 @@ func (c *coder) run(ctx context.Context, raw json.RawMessage) (string, error) {
 	}
 
 	id := ToolCallID(ctx)
+	key := CellKey(id, a.Source)
 	journal := CallJournalFrom(ctx)
 	start := time.Now()
 	if journal != nil {
 		var err error
-		if start, err = journal.Open(ctx, id, start); err != nil {
+		if start, err = journal.Open(ctx, key, start); err != nil {
 			return "", fmt.Errorf("the script did not run: its record could not be opened: %w", err)
 		}
 	}
 
-	h := &host{c: c, cell: id, journal: journal}
+	h := &host{c: c, cell: id, key: key, journal: journal}
 	cell := Cell{
-		ID: id, Source: a.Source, Prelude: c.prelude, Start: start, Seed: seedOf(id),
+		ID: id, Source: a.Source, Prelude: c.prelude, Start: start, Seed: seedOf(key),
 		Compute: c.limits.Compute, Memory: c.limits.Memory,
 	}
 	wall, cancel := context.WithTimeout(ctx, c.limits.Wall)
@@ -301,53 +337,91 @@ func (c *coder) run(ctx context.Context, raw json.RawMessage) (string, error) {
 	res, err := c.rt.Run(wall, cell, h)
 
 	stop := h.stopped()
+	var named *stopError
 	switch {
 	case ctx.Err() != nil:
 		return "", ctx.Err()
 	case errors.Is(stop, ErrSuspended):
 		return "", stop
-	case stop != nil:
-		res = CellResult{Status: CellError, Logs: res.Logs, Error: &ScriptError{Name: "RecordError", Message: stop.Error()}}
-	case wall.Err() != nil:
-		res = CellResult{
-			Status: CellTimeout, Logs: res.Logs,
-			Error: &ScriptError{Name: "TimeoutError", Message: fmt.Sprintf("the script ran past %s", c.limits.Wall)},
-		}
+	case wall.Err() != nil && (err != nil || res.Status == ""):
+		res = CellResult{Status: CellTimeout, Logs: res.Logs, Error: &ScriptError{
+			Name: timeoutErrorName, Message: fmt.Sprintf("the script ran past %s", c.limits.Wall),
+		}}
+	case errors.As(stop, &named):
+		res = CellResult{Status: CellError, Logs: res.Logs, Error: &ScriptError{Name: named.name, Message: named.Error()}}
 	case err != nil:
-		res = CellResult{Status: CellError, Logs: res.Logs, Error: &ScriptError{Name: "RuntimeError", Message: err.Error()}}
+		res = CellResult{Status: CellError, Logs: res.Logs, Error: &ScriptError{Name: runtimeErrorName, Message: err.Error()}}
 	}
-	if why := h.limited(); why != "" {
+	if why := h.limited(); why != nil {
 		res.Status = CellLimit
-		res.Error = &ScriptError{Name: "LimitError", Message: why}
+		res.Error = &ScriptError{Name: limitErrorName, Message: why.Error()}
 	}
 	return c.answer(res, h), nil
 }
 
-// answer is the cell's result as the model reads it, held to Output.
+// CellKey is the key a cell's calls are recorded under: its run_code call's
+// id and its script, so a provider that reuses an id for another script
+// starts another cell. A caller reads the record of an open run_code call by
+// it, as when telling the model what a stopped worker's script had done.
+func CellKey(id, source string) string {
+	sum := sha256.Sum256([]byte(source))
+	return id + "@" + hex.EncodeToString(sum[:8])
+}
+
+// seedOf is a cell's Math.random seed: the same on every run of the cell.
+func seedOf(key string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(key))
+	return int64(h.Sum64() >> 1)
+}
+
+// The most of a script's error the model reads, field by field.
+const (
+	errorNameMax    = 64
+	errorMessageMax = 1000
+	errorFrameMax   = 200
+)
+
+// answer is the cell's result as the model reads it, the whole of it held to
+// Output: a value is given half of it at most, the logs what is left, cut at
+// the head and the tail, and the value is cut further only if that is not
+// enough.
 func (c *coder) answer(res CellResult, h *host) string {
-	h.mu.Lock()
-	out := cellOut{Status: res.Status, Error: res.Error, Calls: h.seq, Dropped: h.dropped}
-	if res.Status != CellOK {
-		out.Completed = slices.Clone(h.completed)
+	out := h.report(res.Status)
+	if res.Error != nil {
+		out.Error = &ScriptError{
+			Name:    clip(res.Error.Name, errorNameMax),
+			Message: clip(res.Error.Message, errorMessageMax),
+			Frame:   clip(res.Error.Frame, errorFrameMax),
+		}
 	}
-	h.mu.Unlock()
 	if out.Status == "" {
 		out.Status = CellError
 	}
+	out.Value, out.Logs = res.Value, res.Logs
+	if len(out.Value) > c.limits.Output/2 {
+		cut, _ := json.Marshal(clip(string(out.Value), c.limits.Output/4))
+		out.Value, out.Clipped = cut, true
+	}
 
-	room := c.limits.Output
-	value := res.Value
-	if len(value) > room {
-		out.Clipped = true
-		cut, _ := json.Marshal(clip(string(value), room/2))
-		value = cut
-	}
-	if len(value) > 0 {
-		out.Value = value
-		room -= len(value)
-	}
-	out.Logs = headTail(res.Logs, max(room, 0))
 	b, _ := json.Marshal(out)
+	for len(b) > c.limits.Output && (out.Logs != "" || len(out.Value) > 0) {
+		over := len(b) - c.limits.Output
+		if out.Logs != "" {
+			out.Logs = headTail(out.Logs, max(len(out.Logs)-over, 0))
+		} else {
+			text := string(out.Value)
+			if out.Clipped {
+				_ = json.Unmarshal(out.Value, &text)
+			}
+			cut := clip(text, max(len(text)-over-1, 0))
+			out.Value, out.Clipped = nil, true
+			if cut != "" {
+				out.Value, _ = json.Marshal(cut)
+			}
+		}
+		b, _ = json.Marshal(out)
+	}
 	return string(b)
 }
 
@@ -366,179 +440,4 @@ func headTail(s string, n int) string {
 		tail = tail[1:]
 	}
 	return clip(s, half) + gap + tail
-}
-
-// seedOf is a cell's Math.random seed: the same on every run of the cell.
-func seedOf(id string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(id))
-	return int64(h.Sum64() >> 1)
-}
-
-// host is one cell's door to the run's tools.
-type host struct {
-	c       *coder
-	cell    string
-	journal CallJournal
-
-	mu        sync.Mutex
-	seq       int
-	completed []completedCall
-	dropped   int
-	limit     string
-	stop      error // a suspension, or a broken record: the cell ends
-}
-
-func (h *host) stopped() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.stop
-}
-
-func (h *host) limited() string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.limit
-}
-
-func (h *host) Call(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	h.mu.Lock()
-	if h.stop != nil {
-		h.mu.Unlock()
-		return "", h.stop
-	}
-	if h.limit != "" {
-		h.mu.Unlock()
-		return "", errors.New(h.limit)
-	}
-	h.seq++
-	seq := h.seq
-	h.mu.Unlock()
-
-	if why := h.capped(seq, args); why != "" {
-		h.mu.Lock()
-		h.limit = why
-		h.mu.Unlock()
-		return "", errors.New(why)
-	}
-
-	call := ToolCall{ID: fmt.Sprintf("%s#%d", h.cell, seq), Name: name, Arguments: args}
-	shown := Inner(call)
-
-	if h.journal != nil {
-		e, found, err := h.journal.Lookup(ctx, h.cell, seq)
-		if err != nil {
-			return "", h.halt(fmt.Errorf("the script's record could not be read at call %d: %w", seq, err))
-		}
-		switch {
-		case found && e.Done:
-			if e.Name != name || !sameJSON(e.Args, args) {
-				return "", h.halt(fmt.Errorf("call %d is %s, but this script's record says %s: the script did not do the same thing again",
-					seq, Inner(ToolCall{Name: name, Arguments: args}).Name, Inner(ToolCall{Name: e.Name, Arguments: e.Args}).Name))
-			}
-			h.done(seq, shown.Name, e.Failure == "")
-			if e.Failure != "" {
-				return "", errors.New(e.Failure)
-			}
-			return e.Output, nil
-		case found && !e.Suspended:
-			return "", h.halt(fmt.Errorf("call %d (%s) may or may not have happened: the worker stopped during it", seq, Inner(ToolCall{Name: e.Name, Arguments: e.Args}).Name))
-		}
-		if err := h.journal.Begin(ctx, h.cell, seq, name, args); err != nil {
-			return "", h.halt(fmt.Errorf("call %d was not made: its record could not be written: %w", seq, err))
-		}
-	}
-
-	h.c.emit(ToolCallEvent{ID: call.ID, Name: shown.Name, Arguments: shown.Arguments, ParentID: h.cell})
-	started := time.Now()
-	out, failure, files, suspended := h.invoke(ctx, call)
-	if suspended != nil {
-		if h.journal != nil {
-			if err := h.journal.End(ctx, h.cell, seq, JournalEntry{Name: name, Args: args, Suspended: true}); err != nil {
-				return "", h.halt(fmt.Errorf("call %d asked to wait, and its record could not be written: %w", seq, err))
-			}
-		}
-		return "", h.halt(suspended)
-	}
-	h.c.emit(ToolResultEvent{ID: call.ID, Name: shown.Name, Output: out, Err: failure, Duration: time.Since(started), ParentID: h.cell})
-	if h.journal != nil {
-		e := JournalEntry{Name: name, Args: args, Done: true, Output: out, Failure: failure}
-		if err := h.journal.End(ctx, h.cell, seq, e); err != nil {
-			return "", h.halt(fmt.Errorf("call %d was made, but its record could not be written: %w", seq, err))
-		}
-	}
-	h.mu.Lock()
-	h.dropped += files
-	h.mu.Unlock()
-	h.done(seq, shown.Name, failure == "")
-	if failure != "" {
-		return "", errors.New(failure)
-	}
-	return out, nil
-}
-
-// capped is why a call may not be made, or empty.
-func (h *host) capped(seq int, args json.RawMessage) string {
-	l := h.c.limits
-	h.c.mu.Lock()
-	h.c.calls++
-	run := h.c.calls
-	h.c.mu.Unlock()
-	switch {
-	case seq > l.CallsPerCell:
-		return fmt.Sprintf("a script makes %d calls at most", l.CallsPerCell)
-	case run > l.CallsPerRun:
-		return fmt.Sprintf("this task's scripts make %d calls at most between them", l.CallsPerRun)
-	case len(args) > l.Bridge:
-		return fmt.Sprintf("a call's arguments were %d bytes; a script sends %d at most", len(args), l.Bridge)
-	}
-	return ""
-}
-
-func (h *host) halt(err error) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.stop = err
-	return err
-}
-
-func (h *host) done(seq int, name string, ok bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.completed = append(h.completed, completedCall{Seq: seq, Tool: name, OK: ok})
-}
-
-// invoke makes one of the script's calls, as a pattern makes the model's.
-func (h *host) invoke(ctx context.Context, call ToolCall) (out, failure string, files int, suspended error) {
-	t, ok := h.c.byName[call.Name]
-	if !ok {
-		return "", fmt.Sprintf("there is no tool named %q a script can call", call.Name), 0, nil
-	}
-	r, callable, err := t.Call(WithToolCallID(ctx, call.ID), call.Arguments)
-	switch {
-	case !callable:
-		return "", fmt.Sprintf("the tool %q cannot be called here", call.Name), 0, nil
-	case errors.Is(err, ErrSuspended):
-		return "", "", 0, err
-	case err != nil:
-		if s := err.Error(); s != "" {
-			return "", s, 0, nil
-		}
-		return "", "the tool failed and said nothing about it", 0, nil
-	case len(r.Output) > h.c.limits.Bridge:
-		return "", fmt.Sprintf("the result was %d bytes; a script reads %d at most", len(r.Output), h.c.limits.Bridge), 0, nil
-	}
-	return r.Output, "", len(r.Attach), nil
-}
-
-// sameJSON is whether two arguments say the same, whatever their spacing or
-// key order.
-func sameJSON(a, b json.RawMessage) bool {
-	var x, y any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return string(a) == string(b)
-	}
-	xa, _ := json.Marshal(x)
-	yb, _ := json.Marshal(y)
-	return string(xa) == string(yb)
 }

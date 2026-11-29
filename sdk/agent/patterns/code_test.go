@@ -15,17 +15,10 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent/codetest"
 )
 
-func codeLimits() agent.CodeLimits {
-	return agent.CodeLimits{
-		Wall: 5 * time.Second, Compute: time.Second, Memory: 64 << 20,
-		Source: 4096, Output: 4096, Bridge: 1 << 16, CallsPerCell: 10, CallsPerRun: 20,
-	}
-}
-
 func codeSpec(p agent.PatternName, tools ...agent.Tool) agent.Spec {
 	s := spec(tools...)
 	s.Pattern = p
-	s.Code = &agent.CodeMode{Limits: codeLimits()}
+	s.Code = &agent.CodeMode{Limits: codetest.Limits()}
 	return s
 }
 
@@ -35,70 +28,6 @@ func cell(id, source string) agent.Message {
 	return agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{
 		{ID: id, Name: agent.RunCodeToolName, Arguments: args},
 	}}
-}
-
-// journal is a CallJournal in memory.
-type journal struct {
-	mu      sync.Mutex
-	started map[string]time.Time
-	calls   map[string]map[int]agent.JournalEntry
-	fail    string // "open", "lookup", "begin" or "end"
-}
-
-func newJournal() *journal {
-	return &journal{started: map[string]time.Time{}, calls: map[string]map[int]agent.JournalEntry{}}
-}
-
-var errJournal = errors.New("the database is down")
-
-func (j *journal) Open(_ context.Context, c string, now time.Time) (time.Time, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.fail == "open" {
-		return time.Time{}, errJournal
-	}
-	if t, ok := j.started[c]; ok {
-		return t, nil
-	}
-	j.started[c] = now
-	return now, nil
-}
-
-func (j *journal) Lookup(_ context.Context, c string, seq int) (agent.JournalEntry, bool, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.fail == "lookup" {
-		return agent.JournalEntry{}, false, errJournal
-	}
-	e, ok := j.calls[c][seq]
-	return e, ok, nil
-}
-
-func (j *journal) Begin(_ context.Context, c string, seq int, name string, args json.RawMessage) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.fail == "begin" {
-		return errJournal
-	}
-	j.put(c, seq, agent.JournalEntry{Name: name, Args: args})
-	return nil
-}
-
-func (j *journal) End(_ context.Context, c string, seq int, e agent.JournalEntry) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.fail == "end" {
-		return errJournal
-	}
-	j.put(c, seq, e)
-	return nil
-}
-
-func (j *journal) put(c string, seq int, e agent.JournalEntry) {
-	if j.calls[c] == nil {
-		j.calls[c] = map[int]agent.JournalEntry{}
-	}
-	j.calls[c][seq] = e
 }
 
 // counted is a tool that answers out and counts its calls, with the call id
@@ -368,7 +297,7 @@ func TestAScriptThatWaitsIsReplayedNotRepeated(t *testing.T) {
 				return "sent", nil
 			}
 			rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": script}}
-			j := newJournal()
+			j := &codetest.Journal{}
 			ctx := agent.WithCallJournal(t.Context(), j)
 			s := codeSpec(p, list.tool("list", "[]"), post.tool("post", "ok"), gate.tool("send"))
 
@@ -384,7 +313,7 @@ func TestAScriptThatWaitsIsReplayedNotRepeated(t *testing.T) {
 			if list.n() != 1 || post.n() != 1 {
 				t.Fatalf("before the wait: list %d, post %d", list.n(), post.n())
 			}
-			if e := j.calls["c1"][3]; !e.Suspended || e.Done {
+			if e, _ := j.Entry(agent.CellKey("c1", "go"), 3); !e.Suspended || e.Done {
 				t.Errorf("the waiting call is recorded %+v", e)
 			}
 
@@ -415,7 +344,8 @@ func TestAScriptThatWaitsIsReplayedNotRepeated(t *testing.T) {
 	}
 }
 
-// ReWOO cannot resume a turn, so a script that waits ends its run.
+// ReWOO cannot resume a turn, so a script that waits, with a record to wait
+// with, ends its run.
 func TestReWOOCannotWaitOnAScript(t *testing.T) {
 	t.Parallel()
 
@@ -426,7 +356,8 @@ func TestReWOOCannotWaitOnAScript(t *testing.T) {
 	plan, _ := json.Marshal(map[string]any{"steps": []map[string]any{
 		{"id": "E1", "tool": agent.RunCodeToolName, "args": map[string]string{"source": "go"}},
 	}})
-	run := runCode(t, rt, codeSpec(agent.PatternReWOO, gate.tool("send")), ask("send"),
+	ctx := agent.WithCallJournal(t.Context(), &codetest.Journal{})
+	run := runCodeCtx(ctx, t, rt, codeSpec(agent.PatternReWOO, gate.tool("send")), ask("send"),
 		answered(calling(PlanToolName, string(plan))))
 	if !errors.Is(run.err, ErrCannotWait) || errors.Is(run.err, agent.ErrSuspended) {
 		t.Errorf("err = %v, want ErrCannotWait only", run.err)
@@ -446,8 +377,8 @@ func TestABrokenRecordEndsTheScript(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var list, post counted
-			j := newJournal()
-			j.put("c1", 1, e)
+			j := &codetest.Journal{}
+			j.Put(agent.CellKey("c1", "go"), 1, e)
 			rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": listThenPost(1)}}
 			s := codeSpec(agent.PatternReAct, list.tool("list", "[]"), post.tool("post", "ok"))
 			run := runCodeCtx(agent.WithCallJournal(t.Context(), j), t, rt, s, ask("go"),
@@ -476,9 +407,9 @@ func TestAFullRecordReplaysWithoutCalling(t *testing.T) {
 	t.Parallel()
 
 	var list, post counted
-	j := newJournal()
-	j.put("c1", 1, agent.JournalEntry{Name: "list", Args: json.RawMessage(`{ "repo" : "openarity" }`), Done: true, Output: `[{"n":1}]`})
-	j.put("c1", 2, agent.JournalEntry{Name: "post", Args: json.RawMessage(`{"i":0}`), Done: true, Failure: "rate limited"})
+	j := &codetest.Journal{}
+	j.Put(agent.CellKey("c1", "go"), 1, agent.JournalEntry{Name: "list", Args: json.RawMessage(`{ "repo" : "openarity" }`), Done: true, Output: `[{"n":1}]`})
+	j.Put(agent.CellKey("c1", "go"), 2, agent.JournalEntry{Name: "post", Args: json.RawMessage(`{"i":0}`), Done: true, Failure: "rate limited"})
 	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": listThenPost(1)}}
 	s := codeSpec(agent.PatternReAct, list.tool("list", "[]"), post.tool("post", "ok"))
 	run := runCodeCtx(agent.WithCallJournal(t.Context(), j), t, rt, s, ask("go"),
@@ -520,8 +451,9 @@ func TestEachCapIsHeld(t *testing.T) {
 		limits func(*agent.CodeLimits)
 		script codetest.Script
 		want   string
+		made   int // calls the tool saw
 	}{
-		"calls per cell": {func(l *agent.CodeLimits) { l.CallsPerCell = 2 }, loop(3), "2 calls at most"},
+		"calls per cell": {func(l *agent.CodeLimits) { l.CallsPerCell = 2 }, loop(3), "2 calls at most", 2},
 		"bridge out": {func(l *agent.CodeLimits) { l.Bridge = 8 }, func(_ context.Context, g codetest.Guest) (any, error) {
 			_, err := g.Call("list", map[string]any{"repo": "a long name"})
 			// Caught, and tried again small: a cap once hit holds for the cell.
@@ -529,7 +461,7 @@ func TestEachCapIsHeld(t *testing.T) {
 				return "made after the cap", nil
 			}
 			return fmt.Sprint(err), nil
-		}, "a script sends 8 at most"},
+		}, "a script sends 8 at most", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -542,8 +474,8 @@ func TestEachCapIsHeld(t *testing.T) {
 			if got["status"] != "limit" || !strings.Contains(fmt.Sprint(got["error"]), c.want) {
 				t.Errorf("result = %v, want a limit saying %q", got, c.want)
 			}
-			if name == "bridge out" && list.n() != 0 {
-				t.Errorf("a call was made after the cap: %d", list.n())
+			if list.n() != c.made {
+				t.Errorf("the tool was called %d times, want %d", list.n(), c.made)
 			}
 		})
 	}
@@ -803,8 +735,8 @@ func TestARecordThatFailsStopsTheScript(t *testing.T) {
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()
 			var list counted
-			j := newJournal()
-			j.fail = step
+			j := &codetest.Journal{}
+			j.Fail = step
 			rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": listThenPost(0)}}
 			run := runCodeCtx(agent.WithCallJournal(t.Context(), j), t, rt, codeSpec(agent.PatternReAct, list.tool("list", "[]")),
 				ask("go"), answered(cell("c1", "go")), answered(text("done")))
@@ -815,5 +747,133 @@ func TestARecordThatFailsStopsTheScript(t *testing.T) {
 				t.Errorf("result = %s", got)
 			}
 		})
+	}
+}
+
+// A provider that gives two scripts the same call id gets two cells: the
+// second neither replays the first's calls nor takes its clock.
+func TestAReusedCallIDIsAnotherCell(t *testing.T) {
+	t.Parallel()
+
+	var list counted
+	j := &codetest.Journal{}
+	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"one": listThenPost(0), "two": listThenPost(0)}}
+	ctx := agent.WithCallJournal(t.Context(), j)
+	s := codeSpec(agent.PatternReAct, list.tool("list", "[]"))
+	first := runCodeCtx(ctx, t, rt, s, ask("go"), answered(cell("call_0", "one")), answered(text("done")))
+	second := runCodeCtx(ctx, t, rt, s, ask("go"), answered(cell("call_0", "two")), answered(text("done")))
+	if first.err != nil || second.err != nil {
+		t.Fatalf("Run: %v, %v", first.err, second.err)
+	}
+	if list.n() != 2 {
+		t.Errorf("the tool was called %d times; the second script replayed the first's call", list.n())
+	}
+	if len(j.Cells()) != 2 {
+		t.Errorf("the record holds %d cells, want 2", len(j.Cells()))
+	}
+}
+
+// A call that asked to wait is made on the resume only if the script asks
+// for the same call again: another tool, or other arguments, at its place
+// ends the script, so an approval is never spent on a call nobody approved.
+func TestAWaitingCallIsMadeOnlyAsItWasAsked(t *testing.T) {
+	t.Parallel()
+
+	gate := &gated{through: true}
+	var other counted
+	j := &codetest.Journal{}
+	key := agent.CellKey("c1", "go")
+	j.Put(key, 1, agent.JournalEntry{Name: "send", Args: json.RawMessage(`{"to":"sam"}`), Suspended: true})
+	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": func(_ context.Context, g codetest.Guest) (any, error) {
+		return g.Call("send", map[string]any{"to": "everyone"})
+	}}}
+	run := runCodeCtx(agent.WithCallJournal(t.Context(), j), t, rt, codeSpec(agent.PatternReAct, gate.tool("send"), other.tool("post", "x")),
+		ask("go"), answered(cell("c1", "go")), answered(text("stopped")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	got := cellResult(t, run.result.Messages, "c1")
+	if got["status"] != "error" || !strings.Contains(fmt.Sprint(got["error"]), "did not do the same thing again") || gate.made != 0 {
+		t.Errorf("result = %v, made %d", got, gate.made)
+	}
+}
+
+// A call replayed from the record is not counted against the run's calls,
+// and it answers with the files count it had.
+func TestAReplayedCallIsNotCountedAgain(t *testing.T) {
+	t.Parallel()
+
+	var list counted
+	j := &codetest.Journal{}
+	key := agent.CellKey("c1", "go")
+	for i := 1; i <= 2; i++ {
+		j.Put(key, i, agent.JournalEntry{Name: "list", Args: json.RawMessage(fmt.Sprintf(`{"i":%d}`, i-1)), Done: true, Output: "[]", Files: 1})
+	}
+	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": func(_ context.Context, g codetest.Guest) (any, error) {
+		for i := range 3 {
+			if _, err := g.Call("list", map[string]any{"i": i}); err != nil {
+				return nil, err
+			}
+		}
+		return "done", nil
+	}}}
+	s := codeSpec(agent.PatternReAct, list.tool("list", "[]"))
+	s.Code.Limits.CallsPerRun = 1
+	run := runCodeCtx(agent.WithCallJournal(t.Context(), j), t, rt, s, ask("go"), answered(cell("c1", "go")), answered(text("done")))
+	got := cellResult(t, run.result.Messages, "c1")
+	if got["status"] != "ok" || list.n() != 1 {
+		t.Errorf("result = %v after %d real calls; want ok after 1", got, list.n())
+	}
+	if got["files_dropped"] != float64(2) {
+		t.Errorf("files_dropped = %v, want the two the record kept", got["files_dropped"])
+	}
+}
+
+// A call made as the script's time ran out is still written down, so the
+// next run of the cell knows it happened.
+func TestACallMadeAsTimeRunsOutIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	slow := agent.Tool{Name: "slow", Invoke: func(context.Context, json.RawMessage) (string, error) {
+		time.Sleep(60 * time.Millisecond)
+		return "done", nil
+	}}
+	j := &codetest.Journal{}
+	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": func(_ context.Context, g codetest.Guest) (any, error) {
+		return g.Call("slow", nil)
+	}}}
+	s := codeSpec(agent.PatternReAct, slow)
+	s.Code.Limits.Wall = 20 * time.Millisecond
+	run := runCodeCtx(agent.WithCallJournal(t.Context(), j), t, rt, s, ask("go"), answered(cell("c1", "go")), answered(text("done")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	if e, ok := j.Entry(agent.CellKey("c1", "go"), 1); !ok || !e.Done {
+		t.Errorf("the call is recorded %+v, %v; want done", e, ok)
+	}
+}
+
+// With no record to replay from, a script cannot wait: a call that asks to
+// fails the script, which is not run again with its calls made twice.
+func TestAScriptWithNoRecordCannotWait(t *testing.T) {
+	t.Parallel()
+
+	gate := &gated{}
+	var list counted
+	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": func(_ context.Context, g codetest.Guest) (any, error) {
+		if _, err := g.Call("list", nil); err != nil {
+			return nil, err
+		}
+		return g.Call("send", nil)
+	}}}
+	run := runCode(t, rt, codeSpec(agent.PatternReAct, list.tool("list", "[]"), gate.tool("send")), ask("go"),
+		answered(cell("c1", "go")), answered(text("could not send")))
+	if run.err != nil {
+		t.Fatalf("Run: %v, want the run to go on", run.err)
+	}
+	got := cellResult(t, run.result.Messages, "c1")
+	if got["status"] != "error" || !strings.Contains(fmt.Sprint(got["error"]), "WaitError") ||
+		!strings.Contains(fmt.Sprint(got["error"]), "a script here cannot") {
+		t.Errorf("result = %v", got)
 	}
 }

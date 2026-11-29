@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 //go:embed code_prelude.js
@@ -13,7 +14,8 @@ var preludeBase string
 
 // prelude is the JavaScript that defines a cell's tools: one binding a guest
 // tool, and, when the run finds tools by search, the helpers that find,
-// describe and call them.
+// describe and call them. No SDK test runs it, as the SDK's runtime runs Go:
+// the tests of a JavaScript engine's runtime do.
 func prelude(guest []Tool, search string) string {
 	var b strings.Builder
 	b.WriteString(preludeBase)
@@ -47,7 +49,7 @@ func codeBlock(guest []Tool, search string, l CodeLimits) Content {
 	var lines strings.Builder
 	for _, t := range guest {
 		line := "- " + jsAccess(t.Name) + "(" + argNames(t.Schema) + ")"
-		if d := firstLine(t.Description); d != "" {
+		if d := summaryOf(t.Description); d != "" {
 			line += ": " + d
 		}
 		if lines.Len()+len(line)+1 > codeListMax {
@@ -122,15 +124,36 @@ func argNames(schema json.RawMessage) string {
 		}
 		return strings.Compare(a, b)
 	})
+	shown := make([]string, len(names))
 	for i, n := range names {
+		shown[i] = propName(n)
 		if !slices.Contains(s.Required, n) {
-			names[i] = n + "?"
+			shown[i] += "?"
 		}
 	}
-	return "{" + strings.Join(names, ", ") + "}"
+	return "{" + strings.Join(shown, ", ") + "}"
 }
 
-func firstLine(s string) string {
+// propName is a property as the prompt names it. A schema is a server's
+// words, so a name that is not an identifier is quoted, and a long one cut:
+// nothing in it reads as a line of the prompt.
+func propName(n string) string {
+	n = clip(n, 64)
+	if isIdentifier(n) {
+		return n
+	}
+	q, _ := json.Marshal(n)
+	return string(q)
+}
+
+// summaryOf is a description's first line, with no control character in it,
+// as the prompt lists a tool.
+func summaryOf(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	return clip(s, 160)
+	return clip(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s), 160)
 }
