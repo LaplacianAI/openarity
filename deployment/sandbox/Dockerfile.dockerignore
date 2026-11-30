@@ -5,3 +5,10 @@
 **/bin
 **/*.test
 **/coverage.out
+# The standard image's locked packages, smoke test and vendored skills,
+# without anything a local run left beside them.
+!deployment/sandbox/standard
+!deployment/sandbox/skills
+**/node_modules
+**/__pycache__
+**/*.pyc

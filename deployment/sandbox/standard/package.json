@@ -1,0 +1,18 @@
+{
+  "name": "openarity-room-standard",
+  "private": true,
+  "description": "What the standard room image installs for Node, on NODE_PATH: what Anthropic's docx, pptx and pdf skills say is preinstalled, and Playwright, the release that installs the image's Chromium.",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "docx": "9.16.2",
+    "jszip": "3.10.2",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.5.438",
+    "playwright": "1.65.1",
+    "pptxgenjs": "4.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-icons": "5.7.0",
+    "sharp": "0.35.6"
+  }
+}

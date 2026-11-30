@@ -15,6 +15,8 @@ func TestAllowedMatchesOnABoundaryOfTheReference(t *testing.T) {
 	const p = "ghcr.io/laplacianai/openarity-sandbox"
 	allowed := []string{
 		p, p + ":sha-abc", p + ":latest", p + "@sha256:0123abcd", p + ":1@sha256:0123abcd", p + "/sub:1",
+		// The standard room image is a tag of the same repository.
+		p + ":latest-standard", p + ":sha-abc-standard",
 	}
 	for _, img := range allowed {
 		if !Allowed(img, []string{p}) {
@@ -23,6 +25,7 @@ func TestAllowedMatchesOnABoundaryOfTheReference(t *testing.T) {
 	}
 	refused := []string{
 		p + "-evil:1", p + "x", p + "-evil", p + "_x@sha256:ab", "ghcr.io/laplacianai/openarity-sandbo", "evil/" + p,
+		p + "-standard:latest",
 		"", "docker.io/library/alpine:3",
 	}
 	for _, img := range refused {

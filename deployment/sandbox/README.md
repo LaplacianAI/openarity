@@ -1,20 +1,137 @@
-# The room image
+# The room images
 
 A command MCP server (one started with `npx`, `uvx` or any other command) runs
-in a room: a sandbox the brain makes for it. Every sandbox provider starts its
-rooms from this image, which holds the `sandbox` binary (the shim), Node 22
-with npm and npx, Python 3.12 with `uv` and `uvx`, and a non-root user. It has
-no entrypoint. The brain runs `sandbox shim --listen :8080 -- <command>` itself.
+in a room: a sandbox the brain makes for it. An agent's workspace is a room
+too. Every sandbox provider starts its rooms from one of two images, built
+from the one Dockerfile as targets:
+
+- **lite**, the default: the `sandbox` binary (the shim), Node 22 with npm and
+  npx, Python 3.12 with `uv` and `uvx`, git, curl and a non-root user.
+- **standard**: lite, plus a browser and office tools. See
+  [The standard image](#the-standard-image).
+
+Neither has an entrypoint. The brain runs `sandbox shim --listen :8080 --
+<command>` or `sandbox workspace` itself.
 
 ```sh
 # from the repository root
 docker build -f deployment/sandbox/Dockerfile -t openarity/sandbox .
+docker build -f deployment/sandbox/Dockerfile --target standard -t openarity/sandbox:standard .
 ```
 
-CI publishes `ghcr.io/laplacianai/openarity-sandbox:latest` and `:sha-<commit>`
-beside the brain's image, in the same workflow
+CI publishes both beside the brain's image, in the same workflow
 (`.github/workflows/publish-image.yml`), for every commit of `main` that has a
-brain image. A brain starts rooms from the sandbox image of its own commit.
+brain image, to one repository:
+
+- lite: `ghcr.io/laplacianai/openarity-sandbox:latest` and `:sha-<commit>`
+- standard: `:latest-standard` and `:sha-<commit>-standard`
+
+A brain starts rooms from the sandbox image of its own commit. One repository,
+with the image as a tag suffix, is what lets sandboxd's default
+`SANDBOXD_IMAGES` allow both. A brain does not start standard rooms yet; the
+team setting that chooses one comes later.
+
+## The standard image
+
+What a server that drives a browser, or an agent making documents, needs,
+installed as root when the image is built: a room cannot install anything,
+since it runs unprivileged on a read-only root.
+
+- **A browser.** Chromium and its system libraries, from Playwright
+  1.65.1, at `/opt/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`). The Node
+  package is 1.65.1 and the Python one 1.65.2; both use that Chromium
+  (revision 1255), so either launches it. A
+  server that brings a Playwright of another release, or Patchright, needs its
+  own revision: give it `PLAYWRIGHT_BROWSERS_PATH=/home/sandbox/.cache/ms-playwright`
+  and `TMPDIR=/home/sandbox` in its settings, and it downloads one into its
+  home, which then has to fit that room's size (see What it needs below).
+- **Office tools.** LibreOffice 25 (Writer, Calc and Impress, without
+  their GUI, from bookworm-backports; 25.2 when this was written), poppler (`pdftoppm`, `pdftotext`,
+  `pdfimages`), `qpdf`, `pandoc`, ImageMagick, `ffmpeg` and Tesseract with
+  English, with fonts that keep a document's layout: Liberation, DejaVu,
+  Noto, and Carlito and Caladea, which have Calibri's and Cambria's metrics.
+- **Python libraries,** in a venv at `/opt/openarity/office`, first on `PATH`:
+  `openpyxl`, `pandas`, `markitdown`, `python-pptx`, `pypdf`, `pdfplumber`,
+  `pdf2image`, `pytesseract`, `reportlab`, `python-docx`, NumPy, Matplotlib,
+  `lxml`, `defusedxml`, Pillow and Playwright,
+  locked with hashes in `standard/requirements.txt`. The venv is read-only, as
+  the root is.
+- **Node packages,** locked in `standard/package-lock.json` and linked at
+  `/node_modules`, so `require('docx')` and `import ... from 'pdf-lib'` work
+  from any directory: `docx`, `pptxgenjs`, `pdf-lib`, `pdfjs-dist`, `jszip`,
+  `react`, `react-dom`, `react-icons`, `sharp` and Playwright. Every Node
+  process in a room resolves them, an `npx` server's too, after its own
+  `node_modules`.
+- **Anthropic's `docx`, `xlsx`, `pptx` and `pdf` skills,** at
+  `/opt/openarity/skills/<name>`, each with its `LICENSE.txt` (Apache 2.0).
+  Each skill runs its scripts from its own directory. `skills/` holds them
+  unchanged, at the commit in `skills/UPSTREAM`; `vendor-skills` copies them
+  again, at that commit or another one.
+
+  One tool the pdf skill mentions is left out: `pdftk`, which it uses only if
+  available and which needs Java.
+
+The document side follows Anthropic's own cloud sandbox
+([its reference](https://platform.claude.com/docs/en/managed-agents/cloud-sandboxes-reference)):
+the same tools and Python libraries, and Playwright for Python and Node with
+one Chromium at `PLAYWRIGHT_BROWSERS_PATH`. Its TeX Live, other languages and
+databases are not here: they are a heavier image's, which a team can choose
+when one exists.
+
+**Checked when built.** `standard/smoke.sh` runs at the end of the build, as
+the image's own user on a writable root. It makes a docx, an xlsx, a pptx and
+a fillable PDF the way each skill makes one, and runs the skill's main
+scripts on each: the validators, `recalc.py`, the LibreOffice render, the
+form extract and fill. It reads a scanned page by OCR, opens a page in
+Chromium from Python and from Node, and checks the rest by name: poppler's
+tools, ImageMagick, the fonts, LibreOffice 25, and the Node and Python
+packages. A missing library fails the build, not an agent's run. Not every
+helper script of every skill is run.
+
+**What it is built from.** The Python and Node packages are locked with
+hashes, and the base images by tag. Debian's packages, LibreOffice among
+them, are what the archive has on the day of the build; the smoke test is
+what keeps a change there from shipping unnoticed.
+
+**What it needs.** `standard/measure.sh <image> [memory] [cpus]` runs each
+load in a room of its own, made as sandboxd makes one, and prints the room's
+peak memory and the time. Measured on arm64, 2026-11-29:
+
+| Load | Peak memory | 4 GiB, 2 CPUs | 768 MiB, 1 CPU | 768 MiB, 0.5 CPU |
+|---|---|---|---|---|
+| A cold Chromium, a 1,000-row page laid out and captured | 552 MiB | 4 s | 9 s | 9 s |
+| 20 slides with a picture each, to PDF, to images | 171 MiB | 5 s | 6 s | 5 s |
+| 10,000 rows of formulas recalculated by LibreOffice | 175 MiB | 5 s | 11 s | 9 s |
+| 50 pages of PDF written, read back, drawn | 334 MiB | 10 s | 23 s | 14 s |
+| The whole smoke test | 265 MiB | 47 s | 56 s | 57 s |
+
+Peak memory is the highest of the three runs. Every load fits today's server
+room, 768 MiB and half a CPU, with room to spare. The browser is the largest,
+and a real site's page is heavier than this one. The times vary from run to
+run by more than the CPU limit moves them, so read them as a rough guide.
+
+**A server that brings its own browser** is the expensive case. Patchright
+1.64.4, which a LinkedIn server runs, wants Chromium 1248, not the image's
+1255, so its `patchright install chromium` downloads one. In a room with
+`PLAYWRIGHT_BROWSERS_PATH` and `TMPDIR` both in its home, the install takes
+50 s, the home grows to 822 MB, and the room peaks at 1,193 MiB, since the
+home is a tmpfs charged to memory. `TMPDIR` matters: the download is written
+to `/tmp` first, and a room's 64 MiB `/tmp` is out of space before it ends.
+Such a server needs a room sized for it.
+
+## Updating the pins
+
+From `deployment/sandbox/standard`, after editing `requirements.in` or
+`package.json`:
+
+```sh
+uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes -o requirements.txt
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+```
+
+Python's and Node's Playwright must use the same Chromium revision (each
+lists it in its `browsers.json`), or the smoke test fails on the one whose
+browser is missing. `../vendor-skills <commit>` moves the skills.
 
 ## Which image a room starts from
 
