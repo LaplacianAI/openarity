@@ -4,8 +4,11 @@
 # sandbox image of its own commit, so the two are published together. It
 # builds and pushes; it deploys nothing and knows about no environment.
 #
-# staging-deploy.yml runs when this workflow completes, so by then both
-# images of the commit it deploys exist.
+# staging-deploy.yml runs when this workflow completes successfully, so by
+# then the brain and lite images of the commit it deploys exist. The standard
+# room image is best effort until a brain starts standard rooms: its failure
+# shows on its own job and does not fail this workflow, so it never holds a
+# deploy back. Remove its continue-on-error then.
 name: image
 
 on:
@@ -21,6 +24,8 @@ on:
       - 'apps/sandbox/**'
       - 'deployment/sandbox/Dockerfile'
       - 'deployment/sandbox/Dockerfile.dockerignore'
+      - 'deployment/sandbox/standard/**'
+      - 'deployment/sandbox/skills/**'
       - '.github/workflows/publish-image.yml'
   workflow_dispatch:
 
@@ -71,11 +76,13 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/openarity-brain
-          # `latest` is the newest build of main. The sha tag is what makes a
-          # deployment reproducible and a rollback possible, since latest will
-          # have moved on. Which of them anything follows is not decided here.
+          # `latest` is the newest build of main, and only main moves it: a
+          # dispatch from another branch publishes its sha tag alone. The sha
+          # tag is what makes a deployment reproducible and a rollback
+          # possible, since latest will have moved on. Which of them anything
+          # follows is not decided here.
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -108,10 +115,30 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Every commit that has a brain image has a sandbox image, even when nothing
-  # in the sandbox changed: the brain names the sandbox image by its own sha.
+  # Every commit that has a brain image has its sandbox images, even when
+  # nothing in the sandbox changed: the brain names them by its own sha. Each
+  # room image is a target of the one Dockerfile, published to the same
+  # repository with its name as a tag suffix (lite has none), because
+  # sandboxd's allow-list is a repository prefix: a second repository would be
+  # refused on every install until its operator listed it.
   sandbox:
     runs-on: ubuntu-latest
+    # standard is optional for now (see the top of this file); lite stays
+    # required. Both build arm64 under emulation, and standard's arm64 is
+    # first built here, not in pull request CI, so the timeout bounds it.
+    continue-on-error: ${{ matrix.target == 'standard' }}
+    timeout-minutes: 90
+
+    strategy:
+      # One image failing does not stop the other: lite is what every team
+      # runs today.
+      fail-fast: false
+      matrix:
+        include:
+          - target: lite
+            suffix: ''
+          - target: standard
+            suffix: -standard
 
     steps:
       - uses: actions/checkout@v7
@@ -129,22 +156,30 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/openarity-sandbox
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long
+          # :latest-standard and :sha-<commit>-standard for standard.
+          flavor: |
+            suffix=${{ matrix.suffix }},onlatest=true
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           # The repository root: the Dockerfile copies apps/sandbox.
           context: .
           file: deployment/sandbox/Dockerfile
+          target: ${{ matrix.target }}
           # Daytona and sandboxd run it on whatever host a team has, ARM too.
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # Unchanged sandbox sources rebuild from the cache in seconds.
-          cache-from: type=gha,scope=sandbox
-          cache-to: type=gha,mode=max,scope=sandbox
+          # lite keeps the scope it had, so its cache survives this change.
+          # standard keeps only its final layers (mode=min): two architectures
+          # of every intermediate layer of it would crowd the brain's out of
+          # the repository's cache. ci.yml's room-images reads these scopes.
+          cache-from: type=gha,scope=sandbox${{ matrix.suffix }}
+          cache-to: type=gha,mode=${{ matrix.target == 'standard' && 'min' || 'max' }},scope=sandbox${{ matrix.suffix }}
 
       - name: Summary
         run: |

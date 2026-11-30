@@ -60,7 +60,9 @@ arrangement sandboxd runs in.
 - **sandboxd pulls its rooms' images from a registry**, only from
   `SANDBOXD_IMAGES` (default `ghcr.io/laplacianai/openarity-sandbox`). The
   daemon has to reach the registry, and the first start of an image is slow:
-  list it in `SANDBOXD_PULL` to have it pulled at start. `npx -y
+  list it in `SANDBOXD_PULL` to have it pulled at start. The standard room
+  image, `:latest-standard` and `:sha-<commit>-standard` of the same
+  repository, is about 4 GB unpacked, and the default allows it. `npx -y
   pkg@version` inside a room needs the room's egress list to reach npm.
 
 ## How it is put together
