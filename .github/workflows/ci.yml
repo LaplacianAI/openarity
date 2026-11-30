@@ -521,8 +521,8 @@ jobs:
   # Both room images, built as publish-image.yml builds them but not pushed:
   # the standard image's last step is its smoke test, which runs each vendored
   # skill's scripts and opens Chromium, so a library missing on amd64 fails
-  # here rather than on main. amd64 only: arm64 is first built, under
-  # emulation, by publish-image.yml on main.
+  # here rather than on main. amd64 only: arm64 is first built, on an arm64
+  # runner, by publish-image.yml on main.
   room-images:
     needs: changes
     if: needs.changes.outputs.room-images == 'true'

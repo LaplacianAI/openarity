@@ -121,17 +121,106 @@ jobs:
   # repository with its name as a tag suffix (lite has none), because
   # sandboxd's allow-list is a repository prefix: a second repository would be
   # refused on every install until its operator listed it.
+  #
+  # Each architecture builds on a runner of its own kind and pushes by digest
+  # alone; sandbox-manifest then puts both under the tags. arm64 is not built
+  # under emulation: Chromium's GPU process crashes under QEMU, so the
+  # standard image's smoke test failed there although the image is sound, and
+  # emulating its package installs took most of the build.
   sandbox:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     # standard is optional for now (see the top of this file); lite stays
-    # required. Both build arm64 under emulation, and standard's arm64 is
-    # first built here, not in pull request CI, so the timeout bounds it.
+    # required. standard's arm64 is first built here, not in pull request
+    # CI, so the timeout bounds it.
     continue-on-error: ${{ matrix.target == 'standard' }}
-    timeout-minutes: 90
+    timeout-minutes: 60
 
     strategy:
       # One image failing does not stop the other: lite is what every team
       # runs today.
+      fail-fast: false
+      matrix:
+        target: [lite, standard]
+        platform: [amd64, arm64]
+        include:
+          - target: lite
+            suffix: ''
+          - target: standard
+            suffix: -standard
+          - platform: amd64
+            runner: ubuntu-latest
+          # Free for public repositories.
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The registry wants the owner in lower case; metadata-action lowers it
+      # for tags, but a push by digest names the image itself.
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/openarity-sandbox" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Labels only: the tags are given in sandbox-manifest, once both
+      # architectures exist.
+      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        id: meta
+        with:
+          images: ${{ env.IMAGE }}
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        with:
+          # The repository root: the Dockerfile copies apps/sandbox.
+          context: .
+          file: deployment/sandbox/Dockerfile
+          target: ${{ matrix.target }}
+          # Daytona and sandboxd run it on whatever host a team has, ARM too.
+          platforms: linux/${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          # Unchanged sandbox sources rebuild from the cache in seconds. Each
+          # architecture has a scope of its own, so neither evicts the other;
+          # amd64 keeps the scope it had, which ci.yml's room-images reads.
+          # standard keeps only its final layers (mode=min): every
+          # intermediate layer of it would crowd the brain's out of the
+          # repository's cache.
+          cache-from: type=gha,scope=sandbox${{ matrix.suffix }}${{ matrix.platform == 'arm64' && '-arm64' || '' }}
+          cache-to: type=gha,mode=${{ matrix.target == 'standard' && 'min' || 'max' }},scope=sandbox${{ matrix.suffix }}${{ matrix.platform == 'arm64' && '-arm64' || '' }}
+
+      - name: Keep the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.target }}-${{ matrix.platform }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # One image under its tags, from both architectures' digests. It runs when
+  # either image failed, so lite is still tagged when standard is not, and it
+  # refuses to tag an image one of whose architectures is missing.
+  sandbox-manifest:
+    needs: sandbox
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.target == 'standard' }}
+    timeout-minutes: 10
+
+    strategy:
       fail-fast: false
       matrix:
         include:
@@ -141,7 +230,21 @@ jobs:
             suffix: -standard
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digests-${{ matrix.target }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Both architectures built
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          n=$(find "$RUNNER_TEMP/digests" -type f | wc -l)
+          if [ "$n" -ne 2 ]; then
+            echo "::error::${{ matrix.target }}: $n of 2 architectures built, so nothing is tagged"
+            exit 1
+          fi
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/openarity-sandbox" >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -154,7 +257,7 @@ jobs:
       - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         id: meta
         with:
-          images: ghcr.io/${{ github.repository_owner }}/openarity-sandbox
+          images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long
@@ -162,24 +265,19 @@ jobs:
           flavor: |
             suffix=${{ matrix.suffix }},onlatest=true
 
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          # The repository root: the Dockerfile copies apps/sandbox.
-          context: .
-          file: deployment/sandbox/Dockerfile
-          target: ${{ matrix.target }}
-          # Daytona and sandboxd run it on whatever host a team has, ARM too.
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # Unchanged sandbox sources rebuild from the cache in seconds.
-          # lite keeps the scope it had, so its cache survives this change.
-          # standard keeps only its final layers (mode=min): two architectures
-          # of every intermediate layer of it would crowd the brain's out of
-          # the repository's cache. ci.yml's room-images reads these scopes.
-          cache-from: type=gha,scope=sandbox${{ matrix.suffix }}
-          cache-to: type=gha,mode=${{ matrix.target == 'standard' && 'min' || 'max' }},scope=sandbox${{ matrix.suffix }}
+      - name: Tag both architectures
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          tags=()
+          while IFS= read -r t; do
+            [ -n "$t" ] && tags+=(-t "$t")
+          done <<< "$TAGS"
+          sources=()
+          for d in *; do sources+=("$IMAGE@sha256:$d"); done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "${tags[1]}"
 
       - name: Summary
         run: |
