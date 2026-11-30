@@ -24,6 +24,10 @@ const (
 	// repliesPerTree is how often a run and its delegates together tell the
 	// person something before the answer: past it they are narrating.
 	repliesPerTree = 10
+	// keepReplies is how many of those a nudge never spends (nudge.go), and
+	// reply's description asks the model to keep: for answering a person
+	// who writes while the tree works.
+	keepReplies = 2
 	// maxReply is one message, short of every platform's limit.
 	maxReply = 4000
 )
@@ -61,6 +65,9 @@ type replying struct {
 	toChannel bool
 	note      func(ctx context.Context, kind string, payload any) (int32, error)
 	kick      func(seq int32)
+	// heard marks the tree's person as told something (nudge.go); nil
+	// where nothing is nudged.
+	heard func()
 }
 
 func (r *replying) tool() agent.Tool {
@@ -68,9 +75,12 @@ func (r *replying) tool() agent.Tool {
 		Name: ReplyToolName,
 		Description: fmt.Sprintf("Tell the person something now, without ending your work: what you have done "+
 			"so far, or an answer to something they wrote while you worked, which reaches you labelled "+
-			"\"The user sent this while you were working\". Then carry on. Your answer still comes at the "+
-			"end; do not repeat in it what you sent here. At most %d for the whole task, your delegates' included.",
-			repliesPerTree),
+			"\"The user sent this while you were working\". Then carry on. Before work that will take more "+
+			"than a moment (several tool calls, a delegate, a long command), say first, in a line, what you are "+
+			"about to do. Your answer still comes at the end; do not repeat in it what you sent here. At most %d "+
+			"for the whole task, your delegates' included; keep the last %d for answering what they write while "+
+			"you work.",
+			repliesPerTree, keepReplies),
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
 			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"}},`+
 			`"required":["text"],"additionalProperties":false}`, maxReply)),
@@ -100,10 +110,8 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
-	if r.toChannel {
-		if err := r.post(ctx, seq, text); err != nil {
-			return "", err
-		}
+	if err := r.told(ctx, seq, text); err != nil {
+		return "", err
 	}
 	return "Sent. Carry on; your answer still comes at the end, without repeating this.", nil
 }
@@ -128,6 +136,20 @@ func (r *replying) say(ctx context.Context, call, text string) (int32, error) {
 		return 0, fmt.Errorf("nothing was sent: %w", err)
 	}
 	return seq, nil
+}
+
+// told delivers what say wrote, posting it where the tree answers a
+// channel, and only once it reached the person marks them as having heard.
+func (r *replying) told(ctx context.Context, seq int32, text string) error {
+	if r.toChannel {
+		if err := r.post(ctx, seq, text); err != nil {
+			return err
+		}
+	}
+	if r.heard != nil {
+		r.heard()
+	}
+	return nil
 }
 
 // prefix is what a delegate's words carry on a channel: its agent's name, as
@@ -237,6 +259,9 @@ func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (t 
 	}
 	if b.kickEvent != nil {
 		r.kick = func(seq int32) { b.kickEvent(run.ID, seq) }
+	}
+	if b.quiet != nil {
+		r.heard = func() { b.quiet.markHeard(run.RootRunID) }
 	}
 	return r.tool(), true, r
 }

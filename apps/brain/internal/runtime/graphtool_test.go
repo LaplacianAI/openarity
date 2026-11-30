@@ -22,6 +22,8 @@ type fakeSearcher struct {
 	teams []uuid.UUID
 	hits  []graph.Hit
 	err   error
+	// onSearch, when set, is called with each search.
+	onSearch func()
 }
 
 func (f *fakeSearcher) Search(_ context.Context, team uuid.UUID, s graph.Search) ([]graph.Hit, error) {
@@ -29,6 +31,9 @@ func (f *fakeSearcher) Search(_ context.Context, team uuid.UUID, s graph.Search)
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, s)
 	f.teams = append(f.teams, team)
+	if f.onSearch != nil {
+		f.onSearch()
+	}
 	return f.hits, f.err
 }
 

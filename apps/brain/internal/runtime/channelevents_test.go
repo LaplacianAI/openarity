@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -211,7 +212,7 @@ func TestATellerWritesAStepAndKicksIt(t *testing.T) {
 	s, row := channelRun(t, "events")
 	k := &stepKicks{}
 	e := &Executor{store: s, logger: quietLogger(), kickEvent: k.kick}
-	tell := e.teller(t.Context(), row)
+	tell, _ := e.tellerOf(t.Context(), row)
 	if tell == nil {
 		t.Fatal("no teller for a channel sending each step")
 	}
@@ -239,7 +240,8 @@ func TestATellerWhoseKickFailsStillWritesTheStep(t *testing.T) {
 	s, row := channelRun(t, "events")
 	log := &bytes.Buffer{}
 	e := &Executor{store: s, logger: slog.New(slog.NewTextHandler(log, nil)), kickEvent: (&stepKicks{err: errors.New("queue down")}).kick}
-	e.teller(t.Context(), row)(3, "Asking `billing`…")
+	tell, _ := e.tellerOf(t.Context(), row)
+	tell(3, "Asking `billing`…")
 
 	var n int
 	if err := s.Pool().QueryRow(t.Context(), `SELECT count(*) FROM replies WHERE run_id = $1`, row.ID).Scan(&n); err != nil {
@@ -257,11 +259,28 @@ func TestNoTellerWhereNoStepIsSent(t *testing.T) {
 
 	s, row := channelRun(t, "final")
 	e := &Executor{store: s, logger: quietLogger()}
-	if e.teller(t.Context(), row) != nil {
+	if tell, _ := e.tellerOf(t.Context(), row); tell != nil {
 		t.Error("a teller for a channel sending its answer alone")
 	}
 	row.ReplyToChannel = false
-	if e.teller(t.Context(), row) != nil {
+	if tell, _ := e.tellerOf(t.Context(), row); tell != nil {
 		t.Error("a teller for a run answering no channel")
+	}
+}
+
+// A reply mode that could not be read is said so, as the nudge must not take
+// such a channel for one that shows no steps.
+func TestATellerSaysWhenItCouldNotReadTheReplyMode(t *testing.T) {
+	t.Parallel()
+
+	s, row := channelRun(t, "final")
+	e := &Executor{store: s, logger: quietLogger()}
+	if _, known := e.tellerOf(t.Context(), row); !known {
+		t.Error("a reply mode read was said unknown")
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if tell, known := e.tellerOf(gone, row); tell != nil || known {
+		t.Error("a reply mode that could not be read was said known")
 	}
 }

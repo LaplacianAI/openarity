@@ -191,11 +191,9 @@ func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
 		a.unmark(ctx, ids, suffix)
 		return fmt.Errorf("saying the side answer: %w", err)
 	}
-	if a.saying.toChannel {
-		if err := a.saying.post(ctx, seq, text); err != nil {
-			a.unmark(ctx, ids, suffix)
-			return fmt.Errorf("posting the side answer: %w", err)
-		}
+	if err := a.saying.told(ctx, seq, text); err != nil {
+		a.unmark(ctx, ids, suffix)
+		return fmt.Errorf("posting the side answer: %w", err)
 	}
 	return nil
 }

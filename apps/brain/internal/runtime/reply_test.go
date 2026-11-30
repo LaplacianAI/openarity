@@ -28,6 +28,8 @@ type replyStore struct {
 	countErr error
 	// spoken, when set, adds what the run has said so far to said.
 	spoken func() int64
+	// onCount, when set, is called with each count before it is answered.
+	onCount func(ctx context.Context)
 	// block, when set, is called with each insert before it is answered.
 	block func(db.InsertSaidReplyParams)
 	// inserted answers each insert: 1 a reply written, 0 none.
@@ -42,7 +44,13 @@ func (s *replyStore) GetReplyReach(context.Context, uuid.UUID) (db.GetReplyReach
 	return s.reach, s.reachErr
 }
 
-func (s *replyStore) CountSaidInTree(context.Context, uuid.UUID) (int64, error) {
+func (s *replyStore) CountSaidInTree(ctx context.Context, _ uuid.UUID) (int64, error) {
+	if s.onCount != nil {
+		s.onCount(ctx)
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
 	if s.spoken != nil {
 		return s.said + s.spoken(), s.countErr
 	}
