@@ -1,7 +1,11 @@
 package codebox
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -48,11 +52,42 @@ const (
 	kindDone   kind = "done"   // child: the script ended
 )
 
-// The sizes the wire carries. A line past maxMessage is a broken child; the
-// child keeps what it sends under it.
+// The sizes the wire carries. Each side refuses to write a line past
+// maxMessage, so a line past it read is a broken peer.
 const (
 	maxMessage = 8 << 20
 	maxArgs    = 4 << 20 // a call's arguments, refused in the child
 	maxValue   = 1 << 20 // a script's returned value
 	maxLogs    = 64 << 10
+	maxTool    = 256     // a tool's name, as a script gives it
+	maxText    = 4 << 10 // an error's message
+	maxName    = 256     // an error's name, and its frame
 )
+
+// writeWithin is how long one line may take to write: a peer that reads
+// nothing for that long is wedged.
+const writeWithin = 2 * time.Second
+
+var errTooLong = errors.New("the message is too large to send")
+
+// encode is m as one line, without the HTML escaping json.Marshal adds,
+// which would make a call's 4 MiB of "<" into 24 MiB.
+func encode(m message) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(m); err != nil {
+		return nil, err
+	}
+	if b.Len() > maxMessage {
+		return nil, errTooLong
+	}
+	return b.Bytes(), nil // Encode ends it with the newline
+}
+
+// newScanner reads lines up to maxMessage.
+func newScanner(r io.Reader) *bufio.Scanner {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), maxMessage+1)
+	return sc
+}

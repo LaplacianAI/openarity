@@ -1,12 +1,15 @@
 package codebox
 
 import (
-	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"sync"
+	"time"
+
+	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
 // Role is the argument the brain's binary is started with to be a child.
@@ -15,7 +18,7 @@ const Role = "codebox"
 // How a child ends.
 const (
 	exitOK     = 0
-	exitUsage  = 2
+	exitUsage  = 2 // a bad flag, or limits that could not be set: its stderr says which
 	exitMemory = 3 // past its memory cap: the brain tells every cell in it
 )
 
@@ -40,9 +43,13 @@ func Main(args []string, in io.Reader, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "codebox: %v\n", err)
 		return exitUsage
 	}
+	// The collector works harder as the cap nears, so garbage is freed
+	// before the watch counts it as the script's.
+	debug.SetMemoryLimit(*memory * 9 / 10)
+
 	served := make(chan struct{})
 	go func() {
-		serve(in, out)
+		serve(in, out, errOut, runCell)
 		close(served)
 	}()
 	select {
@@ -63,25 +70,31 @@ type cellIO struct {
 
 func (c *cellIO) halt() { c.stopOnce.Do(func() { close(c.stop) }) }
 
+// cellRunner runs one cell: runCell, or a test's.
+type cellRunner func(m message, call caller, stop <-chan struct{}) message
+
 // serve reads messages until in closes: a cell starts its own goroutine, a
 // result or a stop goes to its cell. Every line written goes out whole.
-func serve(in io.Reader, out io.Writer) {
+func serve(in io.Reader, out, errOut io.Writer, run cellRunner) {
 	var wmu sync.Mutex
-	send := func(m message) {
-		b, _ := json.Marshal(m)
+	send := func(m message) error {
+		b, err := encode(m)
+		if err != nil {
+			return err
+		}
 		wmu.Lock()
 		defer wmu.Unlock()
-		_, _ = out.Write(append(b, '\n'))
+		_, err = out.Write(b)
+		return err
 	}
-	send(message{Kind: kindReady})
+	_ = send(message{Kind: kindReady})
 
 	var (
 		mu    sync.Mutex
 		cells = map[uint64]*cellIO{}
 		wg    sync.WaitGroup
 	)
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64<<10), maxMessage)
+	sc := newScanner(in)
 	for sc.Scan() {
 		var m message
 		if json.Unmarshal(sc.Bytes(), &m) != nil {
@@ -100,8 +113,22 @@ func serve(in io.Reader, out io.Writer) {
 			cells[m.Cell] = c
 			mu.Unlock()
 			wg.Go(func() {
-				done := runCell(m, func(tool string, args json.RawMessage) (message, bool) {
-					send(message{Kind: kindCall, Cell: m.Cell, Tool: tool, Args: args})
+				done := message{Kind: kindDone, Cell: m.Cell}
+				defer func() {
+					if r := recover(); r != nil {
+						// Only this cell: its neighbours in the process go on.
+						fmt.Fprintf(errOut, "codebox: a cell panicked: %T\n%s\n", r, debug.Stack())
+						done = faulted(m.Cell)
+					}
+					mu.Lock()
+					delete(cells, m.Cell)
+					mu.Unlock()
+					_ = send(done) // its value, logs and error are each capped well under a line
+				}()
+				done = run(m, func(tool string, args json.RawMessage) (message, bool) {
+					if err := send(message{Kind: kindCall, Cell: m.Cell, Tool: tool, Args: args}); err != nil {
+						return message{Err: "the call could not be sent: " + err.Error()}, true
+					}
 					select {
 					case r := <-c.results:
 						return r, true
@@ -109,10 +136,6 @@ func serve(in io.Reader, out io.Writer) {
 						return message{}, false
 					}
 				}, c.stop)
-				mu.Lock()
-				delete(cells, m.Cell)
-				mu.Unlock()
-				send(done)
 			})
 		case kindResult:
 			if c != nil {
@@ -135,5 +158,22 @@ func serve(in io.Reader, out io.Writer) {
 		c.halt()
 	}
 	mu.Unlock()
-	wg.Wait()
+	// A cell the stop cannot reach (a regular expression mid-match) is not
+	// waited for: with the brain gone, the process ends anyway.
+	drained := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(drained)
+	}()
+	t := time.NewTimer(hardGrace)
+	defer t.Stop()
+	select {
+	case <-drained:
+	case <-t.C:
+	}
+}
+
+// faulted is what a cell that broke the sandbox itself is told.
+func faulted(cell uint64) message {
+	return message{Kind: kindDone, Cell: cell, Status: agent.CellError, Error: &agent.ScriptError{Name: sandboxErrorName, Message: "the sandbox failed while running the script"}}
 }

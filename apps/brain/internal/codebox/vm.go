@@ -65,6 +65,9 @@ func runCell(m message, call caller, stop <-chan struct{}) message {
 
 	_ = vm.Set("__call", func(c goja.FunctionCall) goja.Value {
 		tool := c.Argument(0).String()
+		if len(tool) > maxTool {
+			return answer(vm, message{Err: fmt.Sprintf("a tool's name was %d bytes; a name is %d at most", len(tool), maxTool)})
+		}
 		args, err := jsonOf(stringify, c.Argument(1))
 		switch {
 		case err != nil:
@@ -84,7 +87,7 @@ func runCell(m message, call caller, stop <-chan struct{}) message {
 		return answer(vm, r)
 	})
 	console := vm.NewObject()
-	print := func(c goja.FunctionCall) goja.Value {
+	logLine := func(c goja.FunctionCall) goja.Value {
 		parts := make([]string, len(c.Arguments))
 		for i, a := range c.Arguments {
 			parts[i] = textOf(stringify, a)
@@ -92,11 +95,17 @@ func runCell(m message, call caller, stop <-chan struct{}) message {
 		logs.write(strings.Join(parts, " ") + "\n")
 		return goja.Undefined()
 	}
-	_ = console.Set("log", print)
+	// The ones models write; each is a line in the logs, as log is.
+	for _, name := range []string{"log", "info", "warn", "error", "debug"} {
+		_ = console.Set(name, logLine)
+	}
 	_ = vm.Set("console", console)
-	_ = vm.Set("print", print)
+	_ = vm.Set("print", logLine)
 
 	finish := func(status agent.CellStatus, e *agent.ScriptError) message {
+		if e != nil {
+			e.Name, e.Message, e.Frame = clipText(e.Name, maxName), clipText(e.Message, maxText), clipText(e.Frame, maxName)
+		}
 		done.Status, done.Error, done.Logs = status, e, logs.String()
 		return done
 	}
@@ -207,23 +216,49 @@ func uncaught(err error, compute time.Duration) (agent.CellStatus, *agent.Script
 }
 
 // thrown is what the script threw: an error's name, message and frame, or
-// any other value as text.
+// any other value as text. Each read can run the script's own code (a
+// getter, a Proxy, a toString) outside the VM's try, where a throw is a Go
+// panic, so each is attempted alone.
 func thrown(v goja.Value) *agent.ScriptError {
+	e := &agent.ScriptError{Name: "Error", Message: "the script threw something that cannot be read"}
+	attempt(func() { e.Message = v.String() })
 	o, ok := v.(*goja.Object)
 	if !ok {
-		return &agent.ScriptError{Name: "Error", Message: v.String()}
+		return e
 	}
-	e := &agent.ScriptError{Name: "Error", Message: v.String()}
-	if n := o.Get("name"); n != nil && !goja.IsUndefined(n) {
-		e.Name = n.String()
-	}
-	if msg := o.Get("message"); msg != nil && !goja.IsUndefined(msg) {
-		e.Message = msg.String()
-	}
-	if s := o.Get("stack"); s != nil && !goja.IsUndefined(s) {
-		e.Frame = topFrame(s.String())
-	}
+	attempt(func() {
+		if n := o.Get("name"); n != nil && !goja.IsUndefined(n) {
+			e.Name = n.String()
+		}
+	})
+	attempt(func() {
+		if msg := o.Get("message"); msg != nil && !goja.IsUndefined(msg) {
+			e.Message = msg.String()
+		}
+	})
+	attempt(func() {
+		if s := o.Get("stack"); s != nil && !goja.IsUndefined(s) {
+			e.Frame = topFrame(clipText(s.String(), 8<<10))
+		}
+	})
 	return e
+}
+
+// attempt runs f, and a panic in it is as if it had not run.
+func attempt(f func()) {
+	defer func() { _ = recover() }()
+	f()
+}
+
+// clipText keeps s to n bytes, at a rune.
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // cellPos is a position in the script as goja writes it in a stack.

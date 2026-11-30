@@ -36,9 +36,3 @@ func protect(memory int64) (<-chan struct{}, error) {
 		return n * page, err == nil
 	}), nil
 }
-
-// sysProcAttr kills a child with the brain, should the brain be killed
-// outright and never close its stdin.
-func sysProcAttr() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-}

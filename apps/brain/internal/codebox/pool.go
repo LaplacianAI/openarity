@@ -1,20 +1,13 @@
 package codebox
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
-	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -28,18 +21,33 @@ const hardGrace = 2 * time.Second
 // readyWithin is how long a new child has to say it holds its limits.
 const readyWithin = 10 * time.Second
 
+// respawnBackoff is how long a slot whose child would not start waits
+// before it is tried again, so a binary that cannot start is not forked in
+// a loop.
+const respawnBackoff = time.Second
+
 // ErrClosed is a pool's Run after Close.
 var ErrClosed = errors.New("the code sandbox is closed")
 
 // Pool runs cells in a few children of the brain's own binary, many at once
 // in each, every cell in a fresh VM. It is an agent.CodeRuntime.
 type Pool struct {
-	c      Config
-	next   atomic.Uint64
-	mu     sync.Mutex
-	kids   []*child
-	freed  chan struct{} // closed, and replaced, whenever a slot frees
-	closed bool
+	c    Config
+	next atomic.Uint64
+
+	mu      sync.Mutex
+	slots   []*slot
+	freed   chan struct{} // closed, and replaced, whenever a cell ends or a child starts
+	closed  bool
+	lastErr error // why the last child would not start, until one does
+	starts  sync.WaitGroup
+}
+
+// slot is one child's place in the pool, and whether a new child is being
+// started for it.
+type slot struct {
+	k         *child
+	replacing bool
 }
 
 var _ agent.CodeRuntime = (*Pool)(nil)
@@ -62,7 +70,7 @@ func New(c Config) (*Pool, error) {
 			_ = p.Close()
 			return nil, err
 		}
-		p.kids = append(p.kids, k)
+		p.slots = append(p.slots, &slot{k: k})
 	}
 	return p, nil
 }
@@ -71,12 +79,16 @@ func New(c Config) (*Pool, error) {
 // cell's memory is its child's.
 func (p *Pool) Memory() int64 { return p.c.Memory }
 
-// Close kills every child and waits for them.
+// Close kills every child, and any being started, and waits for them.
 func (p *Pool) Close() error {
 	p.mu.Lock()
 	p.closed = true
-	kids := p.kids
+	var kids []*child
+	for _, s := range p.slots {
+		kids = append(kids, s.k)
+	}
 	p.mu.Unlock()
+	p.starts.Wait() // a start that finishes now kills its own child
 	for _, k := range kids {
 		k.kill("the code sandbox closed")
 		<-k.exited
@@ -86,6 +98,12 @@ func (p *Pool) Close() error {
 
 // Run runs one cell in a child with room and makes its calls through h.
 func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.CellResult, error) {
+	switch {
+	case c.Compute <= 0:
+		return agent.CellResult{}, errors.New("a cell needs some compute")
+	case c.Memory > p.c.Memory:
+		return agent.CellResult{}, fmt.Errorf("a cell asks for %d MiB; a child holds %d MiB", c.Memory>>20, p.c.Memory>>20)
+	}
 	k, err := p.take(ctx)
 	if err != nil {
 		return agent.CellResult{}, err
@@ -95,20 +113,23 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 	id := p.next.Add(1)
 	inbox, ok := k.open(id)
 	if !ok {
-		return k.death(false, p.c.Memory), nil
+		return k.death(false), nil
 	}
 	defer k.close(id)
-	if !k.send(message{
+	if err := k.send(message{
 		Kind: kindCell, Cell: id, Source: c.Source, Prelude: c.Prelude,
 		Start: c.Start.UnixMilli(), Seed: c.Seed, Compute: c.Compute,
-	}) {
+	}); err != nil {
+		if errors.Is(err, errTooLong) {
+			return agent.CellResult{Status: agent.CellLimit, Error: &agent.ScriptError{Name: limitErrorName, Message: "the script is too large to send"}}, nil
+		}
 		<-k.exited
-		return k.death(false, p.c.Memory), nil
+		return k.death(false), nil
 	}
 
-	var ran atomic.Bool // this cell's own script time ran out
+	var overran atomic.Bool // this cell's own script time ran out
 	hard := newBudget(c.Compute+hardGrace, func() {
-		ran.Store(true)
+		overran.Store(true)
 		k.kill("a script beside it ran past its compute")
 	})
 	defer hard.stop()
@@ -123,11 +144,16 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 				hard.pause()
 				out, err := h.Call(ctx, m.Tool, m.Args)
 				hard.resume()
+				if ctx.Err() != nil {
+					continue // the run is over: the stop goes, not this result
+				}
 				r := message{Kind: kindResult, Cell: id, OK: err == nil, Text: out}
 				if err != nil {
-					r.Err = err.Error()
+					r.Text, r.Err = "", err.Error()
 				}
-				k.send(r)
+				if errors.Is(k.send(r), errTooLong) {
+					_ = k.send(message{Kind: kindResult, Cell: id, Err: "the result was too large to send to the script"})
+				}
 			case kindDone:
 				return resultOf(m), ctx.Err()
 			case kindReady, kindCell, kindResult, kindStop:
@@ -135,11 +161,11 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 			default:
 			}
 		case <-k.exited:
-			return k.death(ran.Load(), p.c.Memory), ctx.Err()
+			return k.ended(inbox, overran.Load()), ctx.Err()
 		case <-cancelled:
 			cancelled = nil
+			_ = k.send(message{Kind: kindStop, Cell: id}) // under the hard stop still, should the write wedge
 			hard.stop()
-			k.send(message{Kind: kindStop, Cell: id})
 			grace = time.After(hardGrace)
 		case <-grace:
 			k.kill("a script beside it would not stop")
@@ -155,8 +181,9 @@ func resultOf(m message) agent.CellResult {
 	return agent.CellResult{Status: m.Status, Value: m.Value, Logs: m.Logs, Error: m.Error}
 }
 
-// take is the least busy live child with room, a dead one replaced first;
-// with every child full it waits for room, or for ctx.
+// take is the least busy live child with room. A dead child is replaced
+// off the lock; while every child is full or starting it waits for room,
+// or for ctx; with none alive and the last start failed, it says why.
 func (p *Pool) take(ctx context.Context) (*child, error) {
 	for {
 		p.mu.Lock()
@@ -165,23 +192,30 @@ func (p *Pool) take(ctx context.Context) (*child, error) {
 			return nil, ErrClosed
 		}
 		var best *child
-		for i, k := range p.kids {
-			if k.isDead() {
-				fresh, err := p.spawn()
-				if err != nil {
-					p.mu.Unlock()
-					return nil, err
+		alive := false
+		for _, s := range p.slots {
+			if s.k.isDead() {
+				if !s.replacing {
+					s.replacing = true
+					p.starts.Add(1)
+					go p.replace(s)
 				}
-				p.kids[i], k = fresh, fresh
+				continue
 			}
-			if n := k.busy(); n < p.c.CellsPerChild && (best == nil || n < best.busy()) {
-				best = k
+			alive = true
+			if n := s.k.busy(); n < p.c.CellsPerChild && (best == nil || n < best.busy()) {
+				best = s.k
 			}
 		}
 		if best != nil {
 			best.active.Add(1)
 			p.mu.Unlock()
 			return best, nil
+		}
+		if !alive && p.lastErr != nil {
+			err := p.lastErr
+			p.mu.Unlock()
+			return nil, err
 		}
 		freed := p.freed
 		p.mu.Unlock()
@@ -193,20 +227,54 @@ func (p *Pool) take(ctx context.Context) (*child, error) {
 	}
 }
 
+// replace starts a child for a slot whose child died. A child that will not
+// start leaves the slot empty a while, its error for take to give.
+func (p *Pool) replace(s *slot) {
+	defer p.starts.Done()
+	k, err := p.spawn()
+	if err != nil {
+		p.mu.Lock()
+		p.lastErr = err
+		p.wake()
+		p.mu.Unlock()
+		time.Sleep(respawnBackoff)
+		p.mu.Lock()
+		s.replacing = false
+		p.wake()
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		k.kill("the code sandbox closed")
+		<-k.exited
+		return
+	}
+	s.k, s.replacing, p.lastErr = k, false, nil
+	p.wake()
+}
+
 func (p *Pool) release(k *child) {
 	k.active.Add(-1)
 	p.mu.Lock()
+	p.wake()
+	p.mu.Unlock()
+}
+
+// wake tells every waiting take to look again; p.mu is held.
+func (p *Pool) wake() {
 	close(p.freed)
 	p.freed = make(chan struct{})
-	p.mu.Unlock()
 }
 
 // spawn starts a child with an empty environment and waits for it to say
 // it holds its limits.
 func (p *Pool) spawn() (*child, error) {
 	cmd := exec.Command(p.c.Path, Role, "--memory", strconv.FormatInt(p.c.Memory, 10)) //nolint:gosec,noctx // the brain's own binary; a child outlives any one request, and Close ends it
-	cmd.Env = []string{}
-	cmd.SysProcAttr = sysProcAttr()
+	// Nothing of the brain's, and UTC, so a script's Date is the same on
+	// every worker whatever its zone: goja reads time.Local.
+	cmd.Env = []string{"TZ=UTC"}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -215,209 +283,25 @@ func (p *Pool) spawn() (*child, error) {
 	if err != nil {
 		return nil, err
 	}
-	k := &child{cmd: cmd, in: stdin, cells: map[uint64]chan message{}, exited: make(chan struct{}), stderr: &tailBuffer{}}
+	k := &child{cmd: cmd, in: stdin, memory: p.c.Memory, cells: map[uint64]chan message{}, exited: make(chan struct{}), stderr: &tailBuffer{}}
 	cmd.Stderr = k.stderr
+	// A process that left something holding its pipes is not waited on.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("the code sandbox could not start: %w", err)
 	}
 	ready := make(chan struct{})
 	go k.read(stdout, ready, p.c.Logger)
+	t := time.NewTimer(readyWithin)
+	defer t.Stop()
 	select {
 	case <-ready:
 		return k, nil
 	case <-k.exited:
 		return nil, fmt.Errorf("the code sandbox stopped as it started: %s", k.why)
-	case <-time.After(readyWithin):
+	case <-t.C:
 		k.kill("")
 		<-k.exited
 		return nil, fmt.Errorf("the code sandbox did not start within %s", readyWithin)
 	}
-}
-
-// child is one process of the pool, and the cells it runs.
-type child struct {
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	active atomic.Int32
-	stderr *tailBuffer
-
-	wmu sync.Mutex // one line written at a time
-
-	mu       sync.Mutex
-	cells    map[uint64]chan message
-	dead     bool
-	killedBy string // why the brain killed it, when it did
-	why      string // how it died
-	memory   bool   // it died of memory
-	exited   chan struct{}
-}
-
-func (k *child) busy() int { return int(k.active.Load()) }
-
-func (k *child) isDead() bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.dead
-}
-
-func (k *child) open(id uint64) (chan message, bool) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.dead {
-		return nil, false
-	}
-	ch := make(chan message, 2)
-	k.cells[id] = ch
-	return ch, true
-}
-
-func (k *child) close(id uint64) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	delete(k.cells, id)
-}
-
-func (k *child) send(m message) bool {
-	b, err := json.Marshal(m)
-	if err != nil {
-		return false
-	}
-	k.wmu.Lock()
-	defer k.wmu.Unlock()
-	_, err = k.in.Write(append(b, '\n'))
-	return err == nil
-}
-
-// kill ends the child; why, when given, is what its other cells are told.
-func (k *child) kill(why string) {
-	k.mu.Lock()
-	if k.killedBy == "" {
-		k.killedBy = why
-	}
-	k.mu.Unlock()
-	_ = k.cmd.Process.Kill()
-}
-
-// read routes the child's lines to their cells until it ends, then says
-// how it died.
-func (k *child) read(stdout io.Reader, ready chan struct{}, log *slog.Logger) {
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64<<10), maxMessage)
-	for sc.Scan() {
-		var m message
-		if json.Unmarshal(sc.Bytes(), &m) != nil {
-			continue
-		}
-		if m.Kind == kindReady {
-			close(ready)
-			continue
-		}
-		k.mu.Lock()
-		ch := k.cells[m.Cell]
-		k.mu.Unlock()
-		if ch != nil {
-			ch <- m
-		}
-	}
-	if sc.Err() != nil {
-		// A line past the limit: the child broke the wire, so it goes.
-		_ = k.cmd.Process.Kill()
-	}
-	_ = k.cmd.Wait()
-	why, memory := deathOf(k.cmd.ProcessState, k.stderr.String())
-	k.mu.Lock()
-	k.dead, k.why, k.memory = true, why, memory
-	cells := len(k.cells)
-	killedBy := k.killedBy
-	k.mu.Unlock()
-	if cells > 0 {
-		log.Warn("code sandbox stopped", "why", why, "killed_for", killedBy, "cells", cells, "stderr", k.stderr.String())
-	}
-	close(k.exited)
-}
-
-// death is what a cell of a dead child is told: its own runaway, its
-// child's memory, or a neighbour's fault.
-func (k *child) death(own bool, memory int64) agent.CellResult {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	switch {
-	case own:
-		return agent.CellResult{Status: agent.CellTimeout, Error: &agent.ScriptError{
-			Name: timeoutErrorName, Message: fmt.Sprintf("the script ran %s past its compute and was stopped", hardGrace),
-		}}
-	case k.killedBy != "":
-		return agent.CellResult{Status: agent.CellError, Error: &agent.ScriptError{
-			Name: sandboxErrorName, Message: "the script was stopped because " + k.killedBy + "; it did nothing wrong itself",
-		}}
-	case k.memory:
-		return agent.CellResult{Status: agent.CellLimit, Error: &agent.ScriptError{
-			Name: limitErrorName, Message: fmt.Sprintf("the process running the script passed its %d MiB of memory, from this script or one beside it", memory>>20),
-		}}
-	}
-	return agent.CellResult{Status: agent.CellError, Error: &agent.ScriptError{
-		Name: sandboxErrorName, Message: "the process running the script stopped: " + k.why,
-	}}
-}
-
-// deathOf says how a child ended, and whether it was its memory: its own
-// watch, or a SIGKILL nobody in the brain sent, which is the kernel's.
-func deathOf(st *os.ProcessState, stderr string) (string, bool) {
-	ws, _ := st.Sys().(syscall.WaitStatus)
-	switch {
-	case ws.Exited() && ws.ExitStatus() == exitMemory:
-		return pastMemory, true
-	case ws.Signaled() && ws.Signal() == syscall.SIGKILL:
-		return "killed", true
-	case ws.Signaled():
-		return "signal " + ws.Signal().String(), false
-	case strings.Contains(stderr, "out of memory"), strings.Contains(stderr, "cannot allocate memory"):
-		// RLIMIT_DATA refused an allocation the watch was too slow to see.
-		return "the Go runtime ran out of memory under its limit", true
-	}
-	return fmt.Sprintf("exit %d: %s", ws.ExitStatus(), firstLine(stderr)), false
-}
-
-// firstLine is what a dying process said first, which for a Go panic is
-// what went wrong; the rest is its goroutines.
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	if len(line) > 200 {
-		line = line[:200]
-	}
-	return line
-}
-
-// tailBuffer keeps what a child wrote to stderr: the first KiB, where a
-// Go runtime says what killed it, and the last 3 KiB.
-type tailBuffer struct {
-	mu         sync.Mutex
-	head, tail []byte
-}
-
-const (
-	stderrHead = 1 << 10
-	stderrTail = 3 << 10
-)
-
-func (t *tailBuffer) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	n := len(p)
-	if room := stderrHead - len(t.head); room > 0 {
-		k := min(room, len(p))
-		t.head = append(t.head, p[:k]...)
-		p = p[k:]
-	}
-	t.tail = append(t.tail, p...)
-	if len(t.tail) > stderrTail {
-		t.tail = append(t.tail[:0], t.tail[len(t.tail)-stderrTail:]...)
-	}
-	return n, nil
-}
-
-func (t *tailBuffer) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return string(t.head) + string(t.tail)
 }

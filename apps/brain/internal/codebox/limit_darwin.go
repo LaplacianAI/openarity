@@ -14,5 +14,3 @@ func protect(memory int64) (<-chan struct{}, error) {
 		return ru.Maxrss, true // bytes on macOS
 	}), nil
 }
-
-func sysProcAttr() *syscall.SysProcAttr { return nil }

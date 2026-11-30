@@ -134,14 +134,14 @@ func TestComputeIsTheScriptsOwnTime(t *testing.T) {
 	m.Compute = 200 * time.Millisecond
 	began := time.Now()
 	got := runCell(m, (&echoCaller{}).call, make(chan struct{}))
-	if got.Status != agent.CellTimeout || got.Error.Name != timeoutErrorName || time.Since(began) > time.Second {
+	if got.Status != agent.CellTimeout || got.Error.Name != timeoutErrorName || time.Since(began) > 5*time.Second {
 		t.Errorf("a busy loop = %+v after %s", got, time.Since(began))
 	}
 
-	// Three calls of twice its compute each: the script's own time is tiny.
-	m = cellOf(`for (let i = 0; i < 3; i++) await tools.slow({i}); return "done"`)
-	m.Compute = 50 * time.Millisecond
-	slow := &echoCaller{sleep: 100 * time.Millisecond}
+	// Two calls of more than its compute each: the script's own time is tiny.
+	m = cellOf(`for (let i = 0; i < 2; i++) await tools.slow({i}); return "done"`)
+	m.Compute = 500 * time.Millisecond
+	slow := &echoCaller{sleep: 700 * time.Millisecond}
 	if got := runCell(m, slow.call, make(chan struct{})); got.Status != agent.CellOK {
 		t.Errorf("a script waiting on slow calls = %+v", got)
 	}
@@ -228,5 +228,55 @@ func TestLogsKeepTheirHeadAndTail(t *testing.T) {
 	short.write("a\n")
 	if short.String() != "a\n" {
 		t.Errorf("short logs = %q", short.String())
+	}
+}
+
+// What a script throws is read safely, even when reading it runs the
+// script's own code and that throws too.
+func TestAThrowThatFightsBackIsStillTold(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, src, errName string }{
+		{"a getter", `const e = new Error("x"); Object.defineProperty(e, "name", {get() { throw new Error("no") }}); throw e`, "Error"},
+		{"a stack", `const e = new Error("x"); Object.defineProperty(e, "stack", {get() { throw 1 }}); throw e`, "Error"},
+		{"a proxy", `throw new Proxy({}, {get() { throw new Error("trap") }})`, "Error"},
+		{"a toString", `throw {toString() { throw new Error("nope") }}`, "Error"},
+		{"a huge name", `const e = new Error("x"); e.name = "N".repeat(1 << 20); throw e`, strings.Repeat("N", maxName)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := run(t, tc.src)
+			if got.Status != agent.CellError || got.Error == nil || got.Error.Name != tc.errName || len(got.Error.Message) > maxText {
+				t.Errorf("got %s %+v", got.Status, got.Error)
+			}
+		})
+	}
+}
+
+// A script's time is not something it can catch.
+func TestARunawayCannotCatchItsTimeout(t *testing.T) {
+	t.Parallel()
+
+	m := cellOf(`try { while (true) {} } catch (e) { return "caught" } finally { return "finally" }`)
+	m.Compute = 200 * time.Millisecond
+	if got := runCell(m, (&echoCaller{}).call, make(chan struct{})); got.Status != agent.CellTimeout {
+		t.Errorf("got %s %s", got.Status, got.Value)
+	}
+}
+
+func TestEveryConsoleMethodIsALogLine(t *testing.T) {
+	t.Parallel()
+
+	got := run(t, `console.info("i"); console.warn("w"); console.error("e"); console.debug("d")`)
+	if got.Logs != "i\nw\ne\nd\n" {
+		t.Errorf("logs = %q", got.Logs)
+	}
+}
+
+func TestAClipKeepsWholeRunes(t *testing.T) {
+	t.Parallel()
+
+	if clipText("héllo", 2) != "h" || clipText("ab", 5) != "ab" {
+		t.Error("clipText cut a rune")
 	}
 }

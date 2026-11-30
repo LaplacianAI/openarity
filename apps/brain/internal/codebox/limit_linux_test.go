@@ -5,6 +5,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
 // A child is the kernel's first choice when memory runs out, and holds
@@ -35,4 +38,31 @@ func TestAChildHoldsItsLinuxLimits(t *testing.T) {
 		}
 	}
 	t.Error("no data size limit")
+}
+
+// What the kernel says the child was started with is its zone and nothing
+// of the brain's.
+func TestAChildsEnvironmentIsEmptyToTheKernel(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	env, err := os.ReadFile("/proc/" + strconv.Itoa(pidOf(p)) + "/environ")
+	if err != nil || string(env) != "TZ=UTC\x00" {
+		t.Errorf("environ = %q, %v", env, err)
+	}
+}
+
+// One allocation too large and too quick for the watch meets RLIMIT_DATA,
+// and is told as memory.
+func TestOneHugeAllocationIsAMemoryLimit(t *testing.T) {
+	t.Parallel()
+	if raceBuild {
+		t.Skip("-race runs without RLIMIT_DATA")
+	}
+
+	p := newPool(t, Config{Memory: 256 << 20})
+	res, err := p.Run(t.Context(), cell(`return "x".repeat(1 << 30).length`, 30*time.Second), echo)
+	if err != nil || res.Status != agent.CellLimit {
+		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
+	}
 }

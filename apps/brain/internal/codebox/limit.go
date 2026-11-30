@@ -2,8 +2,9 @@ package codebox
 
 import "time"
 
-// watchEvery is how often a child reads its memory. C0 measured the
-// overshoot at this pace: 9 MiB at most past a 256 MiB cap.
+// watchEvery is how often a child reads its memory. At this pace a child
+// stopped within 9 MiB past a 256 MiB cap in the probe (2026-11-29); an
+// allocation faster than that meets RLIMIT_DATA instead.
 const watchEvery = 5 * time.Millisecond
 
 // watch closes over once rss reads past limit.

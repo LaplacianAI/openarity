@@ -9,12 +9,16 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
+	"github.com/LaplacianAI/openarity/sdk/agent/patterns"
 )
 
 // TestMain makes the test binary a child when it is started as one, as the
@@ -62,7 +66,7 @@ func cell(src string, compute time.Duration) agent.Cell {
 func pidOf(p *Pool) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.kids[0].cmd.Process.Pid
+	return p.slots[0].k.cmd.Process.Pid
 }
 
 // Many cells at once in one child each get their own calls' results back.
@@ -184,12 +188,14 @@ func TestASlowToolIsNotTheScriptsTime(t *testing.T) {
 	t.Parallel()
 
 	p := newPool(t, Config{})
+	// Each call takes longer than the script's compute and the brain's
+	// grace together; the script's own time is a fraction of either.
 	slow := hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(time.Second + hardGrace)
 		return "{}", nil
 	})
-	src := `for (let i = 0; i < 10; i++) await tools.slow({}); return "ok"`
-	if res, err := p.Run(t.Context(), cell(src, 100*time.Millisecond), slow); err != nil || res.Status != agent.CellOK {
+	src := `for (let i = 0; i < 2; i++) await tools.slow({}); return "ok"`
+	if res, err := p.Run(t.Context(), cell(src, time.Second), slow); err != nil || res.Status != agent.CellOK {
 		t.Errorf("got %+v, %v", res, err)
 	}
 }
@@ -200,20 +206,31 @@ func TestACellWaitsForRoom(t *testing.T) {
 
 	p := newPool(t, Config{CellsPerChild: 1})
 	held, release := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
 	go func() {
-		_, _ = p.Run(t.Context(), cell(`await tools.slow({})`, time.Second), hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
+		_, err := p.Run(t.Context(), cell(`await tools.slow({})`, time.Second), hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
 			close(held)
 			<-release
 			return "{}", nil
 		}))
+		first <- err
 	}()
-	<-held
+	select {
+	case <-held:
+	case err := <-first:
+		t.Fatalf("the first cell ended before its call: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first cell never called")
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := p.Run(ctx, cell(`return 1`, time.Second), echo); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a cell with no room = %v", err)
 	}
 	close(release)
+	if err := <-first; err != nil {
+		t.Errorf("the first cell: %v", err)
+	}
 	if res, err := p.Run(t.Context(), cell(`return 1`, time.Second), echo); err != nil || res.Status != agent.CellOK {
 		t.Errorf("once there was room = %+v, %v", res, err)
 	}
@@ -224,10 +241,10 @@ func TestAChildHasNoEnvironment(t *testing.T) {
 
 	p := newPool(t, Config{})
 	p.mu.Lock()
-	env := p.kids[0].cmd.Env
+	env := p.slots[0].k.cmd.Env
 	p.mu.Unlock()
-	if env == nil || len(env) != 0 {
-		t.Errorf("the child's environment = %#v, want empty and not nil", env)
+	if !slices.Equal(env, []string{"TZ=UTC"}) {
+		t.Errorf("the child's environment = %#v, want only its zone", env)
 	}
 }
 
@@ -254,37 +271,39 @@ func TestAChildThatCannotStartIsRefused(t *testing.T) {
 func TestHowAChildDiedIsTold(t *testing.T) {
 	t.Parallel()
 
-	for name, c := range map[string]struct {
-		script string
-		why    string
-		memory bool
-		status agent.CellStatus
+	for _, c := range []struct {
+		name, script, why string
+		memory            bool
+		status            agent.CellStatus
 	}{
-		"its watch":  {script: "exit 3", why: pastMemory, memory: true, status: agent.CellLimit},
-		"the kernel": {script: "kill -KILL $$", why: "killed", memory: true, status: agent.CellLimit},
-		"a signal":   {script: "kill -TERM $$", why: "signal terminated", status: agent.CellError},
-		"an exit":    {script: "echo it broke >&2; echo goroutine 1 >&2; exit 5", why: "exit 5: it broke", status: agent.CellError},
-		"the rlimit": {script: "echo 'fatal error: runtime: cannot allocate memory' >&2; exit 2", why: "the Go runtime ran out of memory", memory: true, status: agent.CellLimit},
-		"its heap":   {script: "echo 'fatal error: runtime: out of memory' >&2; exit 2", why: "the Go runtime ran out of memory", memory: true, status: agent.CellLimit},
+		{"its watch", "exit 3", "stopped itself", true, agent.CellLimit},
+		{"the kernel", "kill -KILL $$", "was killed by the system", true, agent.CellLimit},
+		{"a signal", "kill -TERM $$", "signal terminated", false, agent.CellError},
+		{"an exit", "echo it broke >&2; echo goroutine 1 >&2; exit 5", "exit 5: it broke", false, agent.CellError},
+		{"the rlimit", "echo 'fatal error: runtime: cannot allocate memory' >&2; exit 2", "was refused memory", true, agent.CellLimit},
+		{"its heap", "echo 'fatal error: runtime: out of memory' >&2; exit 2", "was refused memory", true, agent.CellLimit},
 	} {
-		cmd := exec.CommandContext(t.Context(), "sh", "-c", c.script)
-		var stderr tailBuffer
-		cmd.Stderr = &stderr
-		_ = cmd.Run()
-		why, memory := deathOf(cmd.ProcessState, stderr.String())
-		if !strings.HasPrefix(why, c.why) || memory != c.memory {
-			t.Errorf("%s: %q, memory %v", name, why, memory)
-		}
-		k := &child{why: why, memory: memory}
-		if got := k.death(false, 256<<20); got.Status != c.status {
-			t.Errorf("%s: a cell is told %+v", name, got)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", c.script)
+			var stderr tailBuffer
+			cmd.Stderr = &stderr
+			_ = cmd.Run()
+			why, memory := deathOf(cmd.ProcessState, stderr.String())
+			if !strings.HasPrefix(why, c.why) || memory != c.memory {
+				t.Errorf("%q, memory %v", why, memory)
+			}
+			k := &child{why: why, ofMemory: memory, memory: 256 << 20}
+			if got := k.death(false); got.Status != c.status || (memory && !strings.Contains(got.Error.Message, "256 MiB")) {
+				t.Errorf("a cell is told %s %+v", got.Status, got.Error)
+			}
+		})
 	}
-	k := &child{why: "killed", memory: true, killedBy: "a script beside it ran past its compute"}
-	if got := k.death(false, 256<<20); got.Error.Name != sandboxErrorName {
+	k := &child{why: "killed", ofMemory: true, killedBy: "a script beside it ran past its compute"}
+	if got := k.death(false); got.Error.Name != sandboxErrorName {
 		t.Errorf("a neighbour of a runaway is told %+v", got.Error)
 	}
-	if got := k.death(true, 256<<20); got.Status != agent.CellTimeout {
+	if got := k.death(true); got.Status != agent.CellTimeout {
 		t.Errorf("the runaway itself is told %+v", got)
 	}
 }
@@ -311,5 +330,414 @@ func TestAChildThatDiesAtStartIsRefused(t *testing.T) {
 	_, err := New(Config{Path: "/usr/bin/false", Children: 1, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err == nil || !strings.Contains(err.Error(), "stopped as it started") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A script cannot flood the wire: a name past its limit is refused in the
+// child, and a result too large to send is that cell's error alone.
+func TestAScriptCannotFloodTheWire(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	pid := pidOf(p)
+	res, err := p.Run(t.Context(), cell(`try { __call("x".repeat(9 << 20), {}) } catch (e) {}; return __call("x".repeat(300), {}).error`, 30*time.Second), echo)
+	if err != nil || !strings.Contains(string(res.Value), "a name is 256 at most") {
+		t.Errorf("a long name = %+v, %v", res, err)
+	}
+	flood := hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
+		return strings.Repeat("\x00", 2<<20), nil // 12 MiB once escaped
+	})
+	res, err = p.Run(t.Context(), cell(`try { await tools.echo({}) } catch (e) { return e.message }`, 30*time.Second), flood)
+	if err != nil || !strings.Contains(string(res.Value), "too large to send to the script") {
+		t.Errorf("a flood of a result = %+v, %v", res, err)
+	}
+	if pidOf(p) != pid {
+		t.Error("the child was lost to a script's flood")
+	}
+}
+
+// One cell's globals are not the next one's, though they share a child.
+func TestCellsShareNothing(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	if _, err := p.Run(t.Context(), cell(`globalThis.secret = "a"; Object.prototype.leak = 1; return 1`, time.Second), echo); err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.Run(t.Context(), cell(`return [typeof secret, ({}).leak === undefined]`, time.Second), echo)
+	if err != nil || string(res.Value) != `["undefined",true]` {
+		t.Errorf("the next cell saw %s, %v", res.Value, err)
+	}
+}
+
+// A run that ends while its script waits on a call stops the script.
+func TestACancelMidCallStopsTheScript(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	ctx, cancel := context.WithCancel(t.Context())
+	blocked := hostFunc(func(ctx context.Context, _ string, _ json.RawMessage) (string, error) {
+		cancel()
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	res, err := p.Run(ctx, cell(`await tools.echo({}); while (true) {}`, 30*time.Second), blocked)
+	if !errors.Is(err, context.Canceled) || res.Status != agent.CellTimeout {
+		t.Errorf("got %+v, %v", res, err)
+	}
+}
+
+// A child killed from outside the brain is told as memory: the kernel's
+// OOM killer takes a child first.
+func TestAKillFromOutsideIsToldAsMemory(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	var once sync.Once
+	killer := hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
+		once.Do(func() { _ = syscall.Kill(pidOf(p), syscall.SIGKILL) })
+		return "{}", nil
+	})
+	res, err := p.Run(t.Context(), cell(`await tools.echo({}); while (true) {}`, 30*time.Second), killer)
+	if err != nil || res.Status != agent.CellLimit || !strings.Contains(res.Error.Message, "killed by the system") {
+		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
+	}
+}
+
+// A child that will not start again is said so, not waited on forever, and
+// no start is tried twice at once.
+func TestAChildThatWillNotRestartIsSaidSo(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	p.mu.Lock()
+	p.c.Path = "/nonexistent/brain"
+	k := p.slots[0].k
+	p.mu.Unlock()
+	k.kill("")
+	<-k.exited
+	_, err := p.Run(t.Context(), cell(`return 1`, time.Second), echo)
+	if err == nil || !strings.Contains(err.Error(), "could not start") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestACellAskingTooMuchIsRefused(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	if _, err := p.Run(t.Context(), cell(`return 1`, 0), echo); err == nil {
+		t.Error("a cell with no compute ran")
+	}
+	c := cell(`return 1`, time.Second)
+	c.Memory = p.Memory() + 1
+	if _, err := p.Run(t.Context(), c, echo); err == nil || !strings.Contains(err.Error(), "a child holds 256 MiB") {
+		t.Errorf("a cell asking for more memory = %v", err)
+	}
+}
+
+// fakeChild is a child written in shell, to say what a real one never would.
+func fakeChild(t *testing.T, script string) *Pool {
+	t.Helper()
+	path := t.TempDir() + "/child"
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(Config{Path: path, Children: 1, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	return p
+}
+
+// A cell whose done came just before its child ended has its done: twice
+// ready is once, and the end of the process is not the cell's.
+func TestADoneBeforeTheChildEndsIsTheCellsEnd(t *testing.T) {
+	t.Parallel()
+
+	for range 20 {
+		p := fakeChild(t, `echo '{"k":"ready"}'; echo '{"k":"ready"}'; read line; echo '{"k":"done","i":1,"st":"ok","v":7}'; exit 0`)
+		res, err := p.Run(t.Context(), cell(`return 7`, time.Second), echo)
+		if err != nil || res.Status != agent.CellOK || string(res.Value) != "7" {
+			t.Fatalf("got %s %+v, %v", res.Status, res.Error, err)
+		}
+	}
+}
+
+// A child that writes what is not a message has broken the wire: it goes,
+// and its cells are told so, not that it ran out of memory.
+func TestAChildThatBreaksTheWireIsDropped(t *testing.T) {
+	t.Parallel()
+
+	// The sleep left in the background holds the child's pipes: the brain
+	// does not wait on it.
+	p := fakeChild(t, `echo '{"k":"ready"}'; read line; sleep 30 & echo 'not a message'; exec sleep 30`)
+	began := time.Now()
+	res, err := p.Run(t.Context(), cell(`return 1`, time.Second), echo)
+	if err != nil || res.Error == nil || res.Error.Name != sandboxErrorName || !strings.Contains(res.Error.Message, "broke the wire") {
+		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("the brain waited %s on what the child left behind", took)
+	}
+}
+
+// turns is a model that answers with the next turn each time it is asked.
+type turns struct {
+	mu   sync.Mutex
+	next []agent.Message
+	seen []agent.Request
+}
+
+func (m *turns) Complete(_ context.Context, req agent.Request) (agent.Response, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.seen = append(m.seen, req)
+	if len(m.next) == 0 {
+		return agent.Response{}, errors.New("no more turns")
+	}
+	t := m.next[0]
+	m.next = m.next[1:]
+	return agent.Response{Message: t, Finish: agent.FinishStop}, nil
+}
+
+func (m *turns) Stream(context.Context, agent.Request) (agent.Stream, error) {
+	return nil, errors.New("this model does not stream")
+}
+
+func script(id, source string) agent.Message {
+	args, _ := json.Marshal(map[string]string{"source": source})
+	return agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{{ID: id, Name: agent.RunCodeToolName, Arguments: args}}}
+}
+
+// runScripts runs scripts through a runner with code mode on and the pool,
+// then ends; it returns each run_code result the model read and the events.
+func runScripts(t *testing.T, tools []agent.Tool, sources ...string) ([]map[string]any, []agent.Event) {
+	t.Helper()
+	p := newPool(t, Config{})
+	model := &turns{}
+	for i, s := range sources {
+		model.next = append(model.next, script("call_"+string(rune('a'+i)), s))
+	}
+	model.next = append(model.next, agent.Message{Role: agent.RoleAssistant, Content: []agent.Content{{Type: agent.ContentText, Text: "done"}}})
+	r, err := agent.New(func(agent.Endpoint) (agent.ModelClient, error) { return model, nil }, patterns.ReAct())
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := agent.CodeLimits{
+		Wall: 30 * time.Second, Compute: 5 * time.Second, Memory: p.Memory(),
+		Source: 32 << 10, Output: 16 << 10, Bridge: 1 << 20, CallsPerCell: 50, CallsPerRun: 500,
+	}
+	spec := agent.Spec{Model: agent.ModelRef{Name: "m"}, Pattern: agent.PatternReAct, MaxSteps: 10, Tools: tools, Code: &agent.CodeMode{Limits: limits}}
+	events := make(chan agent.Event, 1024)
+	msgs := []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: "go"}}}}
+	res, err := r.WithCode(p).Run(t.Context(), spec, msgs, agent.Endpoint{BaseURL: "http://model"}, events)
+	close(events)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	var out []map[string]any
+	for _, m := range res.Messages {
+		if m.Role == agent.RoleTool {
+			var v map[string]any
+			if err := json.Unmarshal([]byte(m.Text()), &v); err != nil {
+				t.Fatalf("a run_code result is not JSON: %q", m.Text())
+			}
+			out = append(out, v)
+		}
+	}
+	var evs []agent.Event
+	for e := range events {
+		evs = append(evs, e)
+	}
+	return out, evs
+}
+
+func TestARunCallsItsToolsFromAScript(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var sent []string
+	tools := []agent.Tool{
+		{
+			Name: "issues", Description: "Lists a repo's open issues.", Schema: json.RawMessage(`{"type":"object","properties":{"repo":{"type":"string"}}}`),
+			Invoke: func(context.Context, json.RawMessage) (string, error) {
+				return `[{"n":1,"title":"crash"},{"n":2,"title":"typo"},{"n":3,"title":"crash again"}]`, nil
+			},
+		},
+		{
+			Name: "label", Description: "Labels an issue.", Schema: json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`),
+			Invoke: func(_ context.Context, args json.RawMessage) (string, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				sent = append(sent, string(args))
+				return "ok", nil
+			},
+		},
+	}
+	results, events := runScripts(t, tools, `
+const open = await tools.issues({repo: "a/b"});
+const crashes = open.filter(i => i.title.includes("crash"));
+for (const i of crashes) await tools.label({n: i.n, label: "bug"});
+console.log("labelled", crashes.length);
+return crashes.map(i => i.n);`)
+
+	value, _ := results[0]["value"].([]any)
+	if len(results) != 1 || results[0]["status"] != "ok" || !slices.Equal(value, []any{1.0, 3.0}) || results[0]["logs"] != "labelled 2\n" {
+		t.Fatalf("the cell = %v", results)
+	}
+	if !slices.Equal(sent, []string{`{"n":1,"label":"bug"}`, `{"n":3,"label":"bug"}`}) {
+		t.Errorf("labels sent = %v", sent)
+	}
+	var nested []string
+	for _, e := range events {
+		if c, ok := e.(agent.ToolCallEvent); ok && c.ParentID == "call_a" {
+			nested = append(nested, c.ID+" "+c.Name)
+		}
+	}
+	if !slices.Equal(nested, []string{"call_a#1 issues", "call_a#2 label", "call_a#3 label"}) {
+		t.Errorf("nested calls = %v", nested)
+	}
+}
+
+// What a script sees is JavaScript's own and the SDK's guest API, nothing
+// of the brain's.
+func TestAScriptSeesOnlyTheBridge(t *testing.T) {
+	t.Parallel()
+
+	results, _ := runScripts(t, nil, `return Object.getOwnPropertyNames(globalThis).sort()`)
+	got, _ := results[0]["value"].([]any)
+	var names []string
+	for _, n := range got {
+		s, _ := n.(string)
+		names = append(names, s)
+	}
+	ours := []string{"__call", "console", "print"}
+	builtins := strings.Split("AggregateError,Array,ArrayBuffer,BigInt,BigInt64Array,BigUint64Array,Boolean,DataView,Date,Error,EvalError,Float16Array,Float32Array,Float64Array,Function,GoError,Infinity,Int16Array,Int32Array,Int8Array,Iterator,JSON,Map,Math,NaN,Number,Object,Promise,Proxy,RangeError,ReferenceError,Reflect,RegExp,Set,String,Symbol,SyntaxError,TypeError,URIError,Uint16Array,Uint32Array,Uint8Array,Uint8ClampedArray,WeakMap,WeakSet,decodeURI,decodeURIComponent,encodeURI,encodeURIComponent,escape,eval,globalThis,isFinite,isNaN,parseFloat,parseInt,undefined,unescape", ",")
+	want := append(slices.Clone(builtins), ours...)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Errorf("globalThis has %v\nwant %v", names, want)
+	}
+}
+
+// A done that came just before its child went is the cell's end, not the
+// child's death.
+func TestADoneReadBeforeTheExitWins(t *testing.T) {
+	t.Parallel()
+
+	inbox := make(chan message, inboxSize)
+	inbox <- message{Kind: kindDone, Status: agent.CellOK, Value: json.RawMessage("7")}
+	k := &child{why: "exit 0: ", exited: make(chan struct{})}
+	if got := k.ended(inbox, false); got.Status != agent.CellOK || string(got.Value) != "7" {
+		t.Errorf("got %+v", got)
+	}
+	if got := k.ended(inbox, false); got.Status != agent.CellError {
+		t.Errorf("with no done, got %+v", got)
+	}
+}
+
+// A child that sends a cell more than it can have unread has broken the
+// wire, and goes.
+func TestAChildThatFloodsACellIsDropped(t *testing.T) {
+	t.Parallel()
+
+	call := `{"k":"call","i":1,"t":"echo","a":{}}`
+	p := fakeChild(t, `echo '{"k":"ready"}'; read line; for i in 1 2 3 4 5 6; do echo '`+call+`'; done; exec sleep 30`)
+	slow := hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
+		time.Sleep(200 * time.Millisecond) // the reader meets a full inbox meanwhile
+		return "{}", nil
+	})
+	res, err := p.Run(t.Context(), cell(`return 1`, 30*time.Second), slow)
+	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, "broke the wire") {
+		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
+	}
+}
+
+// A child that stops reading is killed once a write to it stalls, rather
+// than holding the cell forever.
+func TestAChildThatStopsReadingIsKilled(t *testing.T) {
+	t.Parallel()
+
+	p := fakeChild(t, `echo '{"k":"ready"}'; exec sleep 60`)
+	began := time.Now()
+	res, err := p.Run(t.Context(), cell(strings.Repeat("// fill the pipe\n", 1<<16), 30*time.Second), echo)
+	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, "stopped reading") {
+		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
+	}
+	if took := time.Since(began); took > writeWithin+5*time.Second {
+		t.Errorf("held %s", took)
+	}
+}
+
+// Once the run is over, a call's result is not sent: the stop is.
+func TestACancelledRunSendsTheStopNotTheResult(t *testing.T) {
+	t.Parallel()
+
+	got := t.TempDir() + "/got"
+	p := fakeChild(t, `echo '{"k":"ready"}'; read line; echo '{"k":"call","i":1,"t":"echo","a":{}}'; read next; echo "$next" > `+got+`; exec sleep 30`)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancelling := hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
+		cancel()
+		return "a result", nil
+	})
+	_, _ = p.Run(ctx, cell(`return 1`, 30*time.Second), cancelling)
+	b, _ := os.ReadFile(got)
+	if !strings.Contains(string(b), `"k":"stop"`) {
+		t.Errorf("after the cancel the child was sent %s", b)
+	}
+}
+
+// A dead child is replaced once, however many cells wait for it.
+func TestADeadChildIsReplacedOnce(t *testing.T) {
+	t.Parallel()
+
+	starts := t.TempDir() + "/starts"
+	p := fakeChild(t, `echo started >> `+starts+`; echo '{"k":"ready"}'; exec cat > /dev/null`)
+	p.mu.Lock()
+	k := p.slots[0].k
+	p.mu.Unlock()
+	k.kill("")
+	<-k.exited
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			_, _ = p.Run(ctx, cell(`return 1`, time.Second), echo) // the fake never answers
+		})
+	}
+	wg.Wait()
+	b, _ := os.ReadFile(starts)
+	if n := strings.Count(string(b), "started"); n != 2 {
+		t.Errorf("%d children started, want the first and one replacement", n)
+	}
+}
+
+// A child that finishes starting after the pool closed is not left running.
+func TestAStartAfterCloseIsKilled(t *testing.T) {
+	t.Parallel()
+
+	pids := t.TempDir() + "/pids"
+	p := fakeChild(t, `echo $$ >> `+pids+`; [ -e `+pids+`.first ] && sleep 1; touch `+pids+`.first; echo '{"k":"ready"}'; exec cat > /dev/null`)
+	p.mu.Lock()
+	k := p.slots[0].k
+	p.mu.Unlock()
+	k.kill("")
+	<-k.exited
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, _ = p.Run(ctx, cell(`return 1`, time.Second), echo) // starts the slow replacement
+	_ = p.Close()
+	b, _ := os.ReadFile(pids)
+	lines := strings.Fields(string(b))
+	if len(lines) != 2 {
+		t.Fatalf("pids = %q", b)
+	}
+	pid, _ := strconv.Atoi(lines[1])
+	if err := syscall.Kill(pid, 0); err == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("the replacement outlived the pool")
 	}
 }

@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// The pool's defaults (decision 19), and the least a child may be given.
+// The pool's defaults, and the least a child may be given: 256 MiB a child
+// held the probe's attacks with room, and 4 children of 32 cells served 128
+// cells at once in about 100 MiB (2026-11-29).
 const (
 	defaultMemory        = 256 << 20
 	defaultCellsPerChild = 32
@@ -21,7 +25,7 @@ const (
 // is the brain's, its runs' and their model streams'.
 const poolShare = 2
 
-// Config sizes a pool. Its zero values are decision 19's.
+// Config sizes a pool. Its zero values are the defaults above.
 type Config struct {
 	Memory        int64  // the most one child holds, in bytes; 0 is 256 MiB
 	Children      int    // 0 is as many as fit, at most 4
@@ -83,12 +87,20 @@ func size(c Config, available int64) (int, error) {
 	return c.Children, nil
 }
 
-// limitOf is what a worker may use: its cgroup's memory.max, unless that
-// says "max" or is missing, then the machine's memory.
-func limitOf(cgroupMax, meminfo []byte) int64 {
-	if v, err := strconv.ParseInt(strings.TrimSpace(string(cgroupMax)), 10, 64); err == nil {
-		return v
+// limitOf is what a worker may use: the tightest of the cgroup limits that
+// hold it and the machine's memory. A limit reading "max", or v1's
+// unlimited, is no limit.
+func limitOf(cgroupLimits [][]byte, meminfo []byte) int64 {
+	limit := memTotal(meminfo)
+	for _, b := range cgroupLimits {
+		if v, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && v > 0 && (limit == 0 || v < limit) {
+			limit = v
+		}
 	}
+	return limit
+}
+
+func memTotal(meminfo []byte) int64 {
 	for line := range strings.SplitSeq(string(meminfo), "\n") {
 		if rest, ok := strings.CutPrefix(line, "MemTotal:"); ok {
 			f := strings.Fields(rest)
@@ -100,4 +112,36 @@ func limitOf(cgroupMax, meminfo []byte) int64 {
 		}
 	}
 	return 0
+}
+
+// cgroupLimitFiles are the files that may limit this process's memory, read
+// from /proc/self/cgroup: its own cgroup's and every ancestor's, in v2
+// (memory.max) and in v1 (memory.limit_in_bytes), since a limit on a parent
+// holds its children.
+func cgroupLimitFiles(selfCgroup []byte) []string {
+	var files []string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(selfCgroup)), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		var root, file string
+		switch {
+		case parts[0] == "0" && parts[1] == "":
+			root, file = "/sys/fs/cgroup", "memory.max"
+		case slices.Contains(strings.Split(parts[1], ","), "memory"):
+			root, file = "/sys/fs/cgroup/memory", "memory.limit_in_bytes"
+		default:
+			continue
+		}
+		dir := path.Clean("/" + parts[2])
+		for {
+			files = append(files, path.Join(root, dir, file))
+			if dir == "/" {
+				break
+			}
+			dir = path.Dir(dir)
+		}
+	}
+	return files
 }

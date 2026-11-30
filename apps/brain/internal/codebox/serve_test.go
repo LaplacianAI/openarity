@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ func TestAChildServesUntilItsInputCloses(t *testing.T) {
 	outR, outW := io.Pipe()
 	served := make(chan struct{})
 	go func() {
-		serve(inR, outW)
+		serve(inR, outW, io.Discard, runCell)
 		_ = outW.Close()
 		close(served)
 	}()
@@ -85,7 +86,7 @@ func TestAStopReachesItsCell(t *testing.T) {
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	go serve(inR, outW)
+	go serve(inR, outW, io.Discard, runCell)
 	lines := bufio.NewScanner(outR)
 	lines.Scan() // ready
 	loop := cellOf(`while (true) {}`)
@@ -106,18 +107,98 @@ func TestAStopReachesItsCell(t *testing.T) {
 func TestMainRefusesWhatCannotWork(t *testing.T) {
 	t.Parallel()
 
-	for name, args := range map[string][]string{
-		"no memory":  nil,
-		"too little": {"--memory", "1024"},
-		"bad flag":   {"--nope"},
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"no memory", nil},
+		{"too little", []string{"--memory", "1024"}},
+		{"bad flag", []string{"--nope"}},
 	} {
 		var errOut bytes.Buffer
-		if code := Main(args, strings.NewReader(""), io.Discard, &errOut); code != exitUsage {
-			t.Errorf("%s: exit %d, %s", name, code, errOut.String())
+		if code := Main(tc.args, strings.NewReader(""), io.Discard, &errOut); code != exitUsage {
+			t.Errorf("%s: exit %d, %s", tc.name, code, errOut.String())
 		}
 	}
 	var out bytes.Buffer
 	if code := Main([]string{"--memory", "268435456"}, strings.NewReader(""), &out, io.Discard); code != exitOK || !strings.Contains(out.String(), `"k":"ready"`) {
 		t.Errorf("a child whose input is empty: exit %d, %q", code, out.String())
 	}
+}
+
+// A script the stop cannot reach is not waited for once the brain is gone:
+// the child ends within the grace.
+func TestAChildDoesNotWaitOnARunawayOnceItsInputCloses(t *testing.T) {
+	t.Parallel()
+
+	inR, inW := io.Pipe()
+	served := make(chan struct{})
+	go func() {
+		serve(inR, io.Discard, io.Discard, runCell)
+		close(served)
+	}()
+	regex := cellOf(`/(a+)+$/.test("a".repeat(40) + "b")`)
+	regex.Compute = time.Minute
+	b, _ := encode(regex)
+	_, _ = inW.Write(b)
+	time.Sleep(50 * time.Millisecond) // the cell is in its regular expression
+	_ = inW.Close()
+	select {
+	case <-served:
+	case <-time.After(hardGrace + 5*time.Second):
+		t.Fatal("the child waited on its runaway")
+	}
+}
+
+// A line too large for the wire is never written: a done becomes a short
+// limit, and a call the script's own error.
+func TestNothingTooLargeForTheWireIsWritten(t *testing.T) {
+	t.Parallel()
+
+	if _, err := encode(message{Kind: kindDone, Logs: strings.Repeat("x", maxMessage)}); !errors.Is(err, errTooLong) {
+		t.Errorf("a done past the limit = %v", err)
+	}
+	// No HTML escaping: 4 MiB of "<" stays 4 MiB.
+	b, err := encode(message{Kind: kindCall, Args: json.RawMessage(`"` + strings.Repeat("<", maxArgs-2) + `"`)})
+	if err != nil || len(b) > maxArgs+64 {
+		t.Errorf("4 MiB of < = %d bytes, %v", len(b), err)
+	}
+	if m := faulted(6); m.Cell != 6 || m.Error.Name != sandboxErrorName {
+		t.Errorf("faulted = %+v", m)
+	}
+}
+
+// A cell that panics the sandbox ends alone: its neighbour goes on.
+func TestACellThatPanicsEndsAlone(t *testing.T) {
+	t.Parallel()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	run := func(m message, call caller, stop <-chan struct{}) message {
+		if m.Source == "panic" {
+			panic("a bug in the sandbox")
+		}
+		return runCell(m, call, stop)
+	}
+	go serve(inR, outW, io.Discard, run)
+	lines := bufio.NewScanner(outR)
+	lines.Scan() // ready
+	bad := cellOf("panic")
+	bad.Cell = 1
+	good := cellOf("return 2")
+	good.Cell = 2
+	for _, m := range []message{bad, good} {
+		b, _ := encode(m)
+		_, _ = inW.Write(b)
+	}
+	got := map[uint64]message{}
+	for len(got) < 2 && lines.Scan() {
+		var m message
+		_ = json.Unmarshal(lines.Bytes(), &m)
+		got[m.Cell] = m
+	}
+	if got[1].Error == nil || got[1].Error.Name != sandboxErrorName || got[2].Status != agent.CellOK {
+		t.Errorf("the panicking cell = %+v, its neighbour = %+v", got[1], got[2])
+	}
+	_ = inW.Close()
 }
