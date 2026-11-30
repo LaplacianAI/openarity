@@ -16,10 +16,14 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
-// Why the brain kills a child, as its other cells are told.
+// Why the brain kills a child: each is what its other cells are told, after
+// "the script was stopped because".
 const (
-	wireReason   = "the process running it broke the wire"
-	closedReason = "the code sandbox closed"
+	wireReason        = "the process running it broke the wire"
+	readingReason     = "the process running it stopped reading"
+	closedReason      = "the code sandbox closed"
+	runawayReason     = "a script beside it ran past its compute"
+	unstoppableReason = "a script beside it would not stop"
 )
 
 // inboxSize is what a cell's inbox holds. A cell has at most one message
@@ -85,7 +89,7 @@ func (k *child) send(m message) error {
 		_ = d.SetWriteDeadline(time.Now().Add(writeWithin))
 	}
 	if _, err := k.in.Write(b); err != nil {
-		k.kill("the process running it stopped reading")
+		k.kill(readingReason)
 		return err
 	}
 	return nil

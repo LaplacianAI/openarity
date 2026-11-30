@@ -137,27 +137,27 @@ func TestAChildDoesNotWaitOnARunawayOnceItsInputCloses(t *testing.T) {
 	t.Parallel()
 
 	inR, inW := io.Pipe()
-	started := make(chan struct{})
+	started, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
 	var once sync.Once
-	run := func(m message, _ caller, stop <-chan struct{}) message {
-		return runCell(m, func(string, json.RawMessage) (message, bool) {
-			once.Do(func() { close(started) })
-			return message{OK: true, Text: "{}"}, true
-		}, stop)
+	// A cell that ignores its stop, as a regular expression mid-match does,
+	// without burning a core for the rest of the package's tests.
+	run := func(m message, _ caller, _ <-chan struct{}) message {
+		once.Do(func() { close(started) })
+		<-release
+		return message{Kind: kindDone, Cell: m.Cell}
 	}
 	served := make(chan struct{})
 	go func() {
 		serve(inR, io.Discard, io.Discard, run)
 		close(served)
 	}()
-	regex := cellOf(`await tools.echo({}); /(a+)+$/.test("a".repeat(40) + "b")`)
-	regex.Compute = time.Minute
-	b, _ := encode(regex)
+	b, _ := encode(cellOf(`return 1`))
 	_, _ = inW.Write(b)
 	select {
-	case <-started: // the next thing the cell does is its regular expression
+	case <-started:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the cell never reached its call")
+		t.Fatal("the cell never started")
 	}
 	_ = inW.Close()
 	select {

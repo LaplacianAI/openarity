@@ -100,7 +100,10 @@ const (
 	// fSchedule is in no kind either: an agent may not propose itself runs of
 	// its own. A person grants it.
 	fSchedule = "schedule"
-	fNotes    = "notes"
+	// fCode is in no kind either: an agent may not propose itself code mode,
+	// an experiment a person turns on.
+	fCode  = "code"
+	fNotes = "notes"
 	// Any field of the agent this list does not name, which no kind may change.
 	fOther = "other"
 )
@@ -154,6 +157,7 @@ func agentDiff(a, b AgentState) []string {
 	add(fBrowser, flag(x.Browser) == flag(y.Browser))
 	add(fWorkspace, flag(x.Workspace) == flag(y.Workspace))
 	add(fSchedule, flag(x.Schedule) == flag(y.Schedule))
+	add(fCode, flag(x.Code) == flag(y.Code))
 	add(fNotes, jsonEqual(a.Notes, b.Notes))
 	// Every field named above blanked, what is left must match: a field added
 	// to the agent later is refused by every kind until a kind names it.
@@ -168,7 +172,7 @@ func unnamed(r harness.Request) harness.Request {
 	r.Pattern, r.MaxSteps, r.SteerContinuations = "", 0, 0
 	r.OutputSchema, r.Parser, r.ParserModel = nil, false, nil
 	r.MCPServers, r.Skills, r.TokenBudget = nil, nil, nil
-	r.Delegation, r.Delegates, r.Web, r.Browser, r.Workspace, r.Schedule = nil, nil, nil, nil, nil, nil
+	r.Delegation, r.Delegates, r.Web, r.Browser, r.Workspace, r.Schedule, r.Code = nil, nil, nil, nil, nil, nil, nil
 	return r
 }
 

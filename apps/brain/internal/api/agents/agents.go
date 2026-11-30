@@ -376,6 +376,7 @@ func view(row db.Agent, g grants) (detail, error) {
 		Browser:            row.Browser,
 		Workspace:          row.Workspace,
 		Schedule:           row.Schedule,
+		Code:               row.Code,
 		ToolNotes:          g.notes,
 	}
 	if d.ToolNotes == nil {
@@ -422,6 +423,7 @@ func viewListed(row db.ListAgentsByTeamRow) listed {
 		Delegation: row.Agent.Delegation, Web: row.Agent.Web, Browser: row.Agent.Browser,
 		Workspace:   row.Agent.Workspace,
 		Schedule:    row.Agent.Schedule,
+		Code:        row.Agent.Code,
 		ServerCount: row.ServerCount, SkillCount: row.SkillCount, DelegateCount: row.DelegateCount,
 	}
 }

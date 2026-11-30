@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -225,4 +227,22 @@ func dbosVersion(ctx context.Context, dsn string) (int64, error) {
 		return 0, nil
 	}
 	return version, err
+}
+
+// A worker starts a code sandbox, whose children are this binary in the
+// codebox role, and hands its runs the sandbox's memory.
+func TestAWorkerStartsItsCodeSandbox(t *testing.T) {
+	pool, err := newCodeSandbox(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil || pool == nil {
+		t.Fatalf("newCodeSandbox = %v, %v", pool, err)
+	}
+	d := &runDeps{code: pool}
+	defer d.close()
+	if d.codeMemory() != 256<<20 {
+		t.Errorf("codeMemory = %d", d.codeMemory())
+	}
+	if (&runDeps{}).codeMemory() != 0 {
+		t.Error("a worker with no sandbox has memory for one")
+	}
+	(&runDeps{}).close() // with none, nothing to close
 }

@@ -38,14 +38,19 @@ func TestACandidateTriesGrantsAndNotes(t *testing.T) {
 	w.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $3, 'lookup'), ($1, $3, 'cancel'), ($2, $3, 'send')`, crm, mail, w.team)
 	w.exec(t, `INSERT INTO agent_mcp_servers (agent_id, mcp_server_id, team_id) VALUES ($1, $2, $3)`, w.agent, crm, w.team)
 
+	code := true
 	c := w.candidateFor(t, proposals.Snapshot{Agent: &proposals.AgentState{
 		Agent: harness.Request{
 			Name: "support-bot", Kind: harness.KindCustom, Model: harness.ModelRef{Name: "test/model", MaxTokens: 1024},
-			Pattern: "react", MaxSteps: 5,
+			Pattern: "react", MaxSteps: 5, Code: &code,
 			MCPServers: []harness.ServerGrant{{ID: crm, Allow: []string{"lookup"}}, {ID: mail}},
 		},
 		Notes: []proposals.ToolNote{{Server: crm, Tool: "lookup", Note: "One lookup is enough."}},
 	}}, nil)
+	// The tried agent is the snapshot's, its code mode included.
+	if row, err := c.GetAgent(t.Context(), w.agent); err != nil || !row.Code {
+		t.Errorf("the tried agent's code mode = %v, %v", row.Code, err)
+	}
 
 	servers, err := c.ListGrantedMCPServers(t.Context(), w.agent)
 	if err != nil || len(servers) != 2 || servers[0].McpServer.Name != "crm" || !slices.Equal(servers[0].Allow, []string{"lookup"}) {
@@ -150,7 +155,7 @@ func TestEveryTriedColumnIsCopied(t *testing.T) {
 		"Temperature": true, "Pattern": true, "MaxSteps": true, "SteerContinuations": true,
 		"OutputSchema": true, "Parser": true, "ParserModelName": true, "ParserMaxTokens": true,
 		"ParserTemperature": true, "TokenBudget": true, "Delegation": true, "Web": true,
-		"Browser": true, "Workspace": true, "Schedule": true,
+		"Browser": true, "Workspace": true, "Schedule": true, "Code": true,
 		// Not moved by a change.
 		"TeamID": true, "Kind": true,
 	}

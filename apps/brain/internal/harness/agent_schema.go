@@ -67,4 +67,7 @@ type Request struct {
 	// Schedule is the schedule and watch tools: the agent may propose runs of
 	// its own at a time or on a change, each confirmed by the person.
 	Schedule *bool `json:"schedule"`
+	// Code is code mode: the agent's runs offer run_code and a few tools beside
+	// it, and reach the rest from a script it writes. A person grants it.
+	Code *bool `json:"code"`
 }
