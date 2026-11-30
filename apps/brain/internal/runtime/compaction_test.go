@@ -54,6 +54,8 @@ type fakeRun struct {
 	compacted int
 	wrapped   []string
 	wrapErr   error
+	noted     []string
+	noteErr   error
 }
 
 func (f *fakeRun) CompactNow() { f.compacted++ }
@@ -61,6 +63,11 @@ func (f *fakeRun) CompactNow() { f.compacted++ }
 func (f *fakeRun) WrapUp(text string) error {
 	f.wrapped = append(f.wrapped, text)
 	return f.wrapErr
+}
+
+func (f *fakeRun) Note(text string) error {
+	f.noted = append(f.noted, text)
+	return f.noteErr
 }
 
 func used(input int) agent.UsageEvent {

@@ -268,9 +268,12 @@ shortens most going first (a `read_output` result or a skill never is).
 `Compaction.Preview` and `Compaction.TurnResults` set the run's sizes, and a
 tool's own `Preview` sets its.
 
-`run.WrapUp` asks a run to finish, and every tool refuses from then on;
-`run.CompactNow` compacts before the next request; `run.Summary` is the latest
-summary. [`compaction`](examples/compaction) runs all of it.
+`run.WrapUp` asks a run to finish, and every tool refuses from then on.
+`run.Note` sends a line of yours with the next request, word for word: not
+the user's words, as `run.Steer`'s are, with no `SteerEvent`, and every tool
+still works; a finished run returns `ErrRunFinished`. `run.CompactNow`
+compacts before the next request; `run.Summary` is the latest summary.
+[`compaction`](examples/compaction) runs all of it.
 
 ## Structured output
 

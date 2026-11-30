@@ -72,6 +72,13 @@ func (run *Run) Steer(text string) error { return run.box.add(text) }
 // refuses with it. Asking twice keeps the first.
 func (run *Run) WrapUp(text string) error { return run.box.wrap(text) }
 
+// Note sends text to the model with its next request, word for word, as the
+// caller's own and not the user's. Unlike WrapUp, every tool still works.
+// No SteerEvent announces it. It stays in the run's messages, as a steer
+// does, so a resumed conversation shows it as history. A finished run
+// returns ErrRunFinished.
+func (run *Run) Note(text string) error { return run.box.note(text) }
+
 // CompactNow asks a compacting run to compact before its next request,
 // whatever its thresholds. Without Spec.Compaction it does nothing.
 func (run *Run) CompactNow() { run.compact.force.Store(true) }

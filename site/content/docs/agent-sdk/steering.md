@@ -168,6 +168,16 @@ is not announced as a `SteerEvent`. Asking twice keeps the first, and asking a
 finished run returns `ErrRunFinished`. A budget is where it is for: see
 [Compaction](compaction.md#finishing-before-the-budget-is-gone).
 
+## Handing a run a line of your own
+
+`run.Note(text)` sends text with the next request, word for word, as your
+words and not the user's. It is not announced as a `SteerEvent`, and unlike a
+wrap-up every tool still works, so the run carries on. Use it for what the
+code running the loop knows and the model does not: time or steps running
+out, a build that finished, a reminder to tell the user what it is doing.
+Each note is sent once and then stays in the run's messages, so a resumed
+conversation shows it as history. A finished run returns `ErrRunFinished`.
+
 ## Carrying on for a steer that arrived too late
 
 A run that ends while somebody is still talking to it can take their line as the
