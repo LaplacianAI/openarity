@@ -370,7 +370,9 @@ func (c *compactingClient) Complete(ctx context.Context, req Request) (Response,
 func (c *compactingClient) Stream(ctx context.Context, req Request) (Stream, error) {
 	sent := c.prepare(ctx, req)
 	s, err := c.inner.Stream(ctx, sent)
+	tried := false
 	if overflowed(err) {
+		tried = true
 		c.compact(ctx, req, "overflow")
 		sent.Messages = c.view(req.Messages)
 		s, err = c.inner.Stream(ctx, sent)
@@ -378,9 +380,62 @@ func (c *compactingClient) Stream(ctx context.Context, req Request) (Stream, err
 	if err != nil {
 		return nil, err
 	}
-	n := len(sent.Messages)
-	return &countingStream{inner: s, count: func(u Usage) { c.base, c.baseLen = u.InputTokens, n }}, nil
+	o := &overflowStream{c: c, ctx: ctx, req: req, sent: sent, inner: s, tried: tried, n: len(sent.Messages)}
+	return &countingStream{inner: o, count: func(u Usage) { c.base, c.baseLen = u.InputTokens, o.n }}, nil
 }
+
+// overflowStream asks again, once, when a stream's first read says the request
+// was too long. A client that opens a stream without a round trip reports the
+// provider's refusal there, not from Stream, so the check in Stream never sees
+// it. Once an event has been read the answer has begun and is never asked again.
+type overflowStream struct {
+	c     *compactingClient
+	ctx   context.Context
+	req   Request // as the run sent it, whole
+	sent  Request // as it went to the model
+	inner Stream
+	n     int // messages in the view the current stream was asked with
+	seen  bool
+	tried bool
+	err   error // the retry could not be opened
+}
+
+func (s *overflowStream) Next() bool {
+	if s.err != nil {
+		return false
+	}
+	if s.inner.Next() {
+		s.seen = true
+		return true
+	}
+	if s.seen || s.tried || !overflowed(s.inner.Err()) {
+		return false
+	}
+	s.tried = true
+	_ = s.inner.Close()
+	s.c.compact(s.ctx, s.req, "overflow")
+	s.sent.Messages = s.c.view(s.req.Messages)
+	next, err := s.c.inner.Stream(s.ctx, s.sent)
+	if err != nil {
+		s.err = err
+		return false
+	}
+	s.inner, s.n = next, len(s.sent.Messages)
+	return s.Next()
+}
+
+func (s *overflowStream) Event() StreamEvent { return s.inner.Event() }
+
+func (s *overflowStream) Err() error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.inner.Err()
+}
+
+func (s *overflowStream) Close() error { return s.inner.Close() }
+
+var _ Stream = (*overflowStream)(nil)
 
 // overflowed is a gateway refusing a request as longer than the model takes.
 func overflowed(err error) bool {
