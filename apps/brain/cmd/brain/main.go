@@ -12,11 +12,17 @@ import (
 	// image with no zone files still knows them.
 	_ "time/tzdata"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/codebox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 )
 
 func main() {
+	// A code sandbox child is dispatched before anything else: it has no
+	// environment, so it loads no config, opens no store and holds no secret.
+	if len(os.Args) > 1 && os.Args[1] == codebox.Role {
+		os.Exit(codebox.Main(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if err := run(context.Background(), os.Stdout, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "brain:", err)
 		os.Exit(1)
