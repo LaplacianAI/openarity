@@ -32,15 +32,16 @@ var ErrClosed = errors.New("the code sandbox is closed")
 // Pool runs cells in a few children of the brain's own binary, many at once
 // in each, every cell in a fresh VM. It is an agent.CodeRuntime.
 type Pool struct {
-	c    Config
-	next atomic.Uint64
+	c      Config
+	next   atomic.Uint64
+	done   chan struct{} // closed by Close: ends a start and a backoff
+	starts sync.WaitGroup
 
-	mu      sync.Mutex
+	mu      sync.Mutex // guards the fields below
 	slots   []*slot
 	freed   chan struct{} // closed, and replaced, whenever a cell ends or a child starts
 	closed  bool
 	lastErr error // why the last child would not start, until one does
-	starts  sync.WaitGroup
 }
 
 // slot is one child's place in the pool, and whether a new child is being
@@ -63,7 +64,7 @@ func New(c Config) (*Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Pool{c: c, freed: make(chan struct{})}
+	p := &Pool{c: c, freed: make(chan struct{}), done: make(chan struct{})}
 	for range n {
 		k, err := p.spawn()
 		if err != nil {
@@ -82,7 +83,11 @@ func (p *Pool) Memory() int64 { return p.c.Memory }
 // Close kills every child, and any being started, and waits for them.
 func (p *Pool) Close() error {
 	p.mu.Lock()
-	p.closed = true
+	if !p.closed {
+		p.closed = true
+		close(p.done)
+		p.wake() // a take that waits looks again, and finds the pool closed
+	}
 	var kids []*child
 	for _, s := range p.slots {
 		kids = append(kids, s.k)
@@ -90,7 +95,7 @@ func (p *Pool) Close() error {
 	p.mu.Unlock()
 	p.starts.Wait() // a start that finishes now kills its own child
 	for _, k := range kids {
-		k.kill("the code sandbox closed")
+		k.kill(closedReason)
 		<-k.exited
 	}
 	return nil
@@ -142,23 +147,17 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 			switch m.Kind {
 			case kindCall:
 				hard.pause()
-				out, err := h.Call(ctx, m.Tool, m.Args)
+				p.serveCall(ctx, k, id, m, h)
 				hard.resume()
-				if ctx.Err() != nil {
-					continue // the run is over: the stop goes, not this result
-				}
-				r := message{Kind: kindResult, Cell: id, OK: err == nil, Text: out}
-				if err != nil {
-					r.Text, r.Err = "", err.Error()
-				}
-				if errors.Is(k.send(r), errTooLong) {
-					_ = k.send(message{Kind: kindResult, Cell: id, Err: "the result was too large to send to the script"})
-				}
 			case kindDone:
+				if m.Error != nil && m.Error.Name == sandboxErrorName {
+					p.c.Logger.Warn("code sandbox cell failed", "why", m.Error.Message)
+				}
 				return resultOf(m), ctx.Err()
 			case kindReady, kindCell, kindResult, kindStop:
-				// never routed to a cell
+				k.kill(wireReason) // a child never sends these for a cell
 			default:
+				k.kill(wireReason)
 			}
 		case <-k.exited:
 			return k.ended(inbox, overran.Load()), ctx.Err()
@@ -166,7 +165,9 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 			cancelled = nil
 			_ = k.send(message{Kind: kindStop, Cell: id}) // under the hard stop still, should the write wedge
 			hard.stop()
-			grace = time.After(hardGrace)
+			t := time.NewTimer(hardGrace)
+			defer t.Stop()
+			grace = t.C
 		case <-grace:
 			k.kill("a script beside it would not stop")
 			<-k.exited
@@ -174,6 +175,22 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 				Name: timeoutErrorName, Message: "the script was stopped",
 			}}, ctx.Err()
 		}
+	}
+}
+
+// serveCall makes a script's call through h and answers the child; once
+// the run is over, the stop goes instead of the result.
+func (p *Pool) serveCall(ctx context.Context, k *child, id uint64, m message, h agent.CodeHost) {
+	out, err := h.Call(ctx, m.Tool, m.Args)
+	if ctx.Err() != nil {
+		return
+	}
+	r := message{Kind: kindResult, Cell: id, OK: err == nil, Text: out}
+	if err != nil {
+		r.Text, r.Err = "", err.Error()
+	}
+	if errors.Is(k.send(r), errTooLong) {
+		_ = k.send(message{Kind: kindResult, Cell: id, Err: "the result was too large to send to the script"})
 	}
 }
 
@@ -192,7 +209,7 @@ func (p *Pool) take(ctx context.Context) (*child, error) {
 			return nil, ErrClosed
 		}
 		var best *child
-		alive := false
+		most, alive := 0, false
 		for _, s := range p.slots {
 			if s.k.isDead() {
 				if !s.replacing {
@@ -203,8 +220,8 @@ func (p *Pool) take(ctx context.Context) (*child, error) {
 				continue
 			}
 			alive = true
-			if n := s.k.busy(); n < p.c.CellsPerChild && (best == nil || n < best.busy()) {
-				best = s.k
+			if n := s.k.busy(); n < p.c.CellsPerChild && (best == nil || n < most) {
+				best, most = s.k, n
 			}
 		}
 		if best != nil {
@@ -232,12 +249,20 @@ func (p *Pool) take(ctx context.Context) (*child, error) {
 func (p *Pool) replace(s *slot) {
 	defer p.starts.Done()
 	k, err := p.spawn()
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrClosed):
+		return
+	case err != nil:
 		p.mu.Lock()
 		p.lastErr = err
 		p.wake()
 		p.mu.Unlock()
-		time.Sleep(respawnBackoff)
+		t := time.NewTimer(respawnBackoff)
+		select {
+		case <-t.C:
+		case <-p.done:
+		}
+		t.Stop()
 		p.mu.Lock()
 		s.replacing = false
 		p.wake()
@@ -245,14 +270,15 @@ func (p *Pool) replace(s *slot) {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
-		k.kill("the code sandbox closed")
+		p.mu.Unlock() // not held while the child is killed and waited for
+		k.kill(closedReason)
 		<-k.exited
 		return
 	}
 	s.k, s.replacing, p.lastErr = k, false, nil
 	p.wake()
+	p.mu.Unlock()
 }
 
 func (p *Pool) release(k *child) {
@@ -268,8 +294,8 @@ func (p *Pool) wake() {
 	p.freed = make(chan struct{})
 }
 
-// spawn starts a child with an empty environment and waits for it to say
-// it holds its limits.
+// spawn starts a child with nothing of the brain's in its environment and
+// waits for it to say it holds its limits, or for the pool to close.
 func (p *Pool) spawn() (*child, error) {
 	cmd := exec.Command(p.c.Path, Role, "--memory", strconv.FormatInt(p.c.Memory, 10)) //nolint:gosec,noctx // the brain's own binary; a child outlives any one request, and Close ends it
 	// Nothing of the brain's, and UTC, so a script's Date is the same on
@@ -281,6 +307,7 @@ func (p *Pool) spawn() (*child, error) {
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
 	k := &child{cmd: cmd, in: stdin, memory: p.c.Memory, cells: map[uint64]chan message{}, exited: make(chan struct{}), stderr: &tailBuffer{}}
@@ -303,5 +330,9 @@ func (p *Pool) spawn() (*child, error) {
 		k.kill("")
 		<-k.exited
 		return nil, fmt.Errorf("the code sandbox did not start within %s", readyWithin)
+	case <-p.done:
+		k.kill(closedReason)
+		<-k.exited
+		return nil, ErrClosed
 	}
 }

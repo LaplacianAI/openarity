@@ -157,7 +157,7 @@ func TestACancelledRunStopsItsScript(t *testing.T) {
 	defer cancel()
 	began := time.Now()
 	res, err := p.Run(ctx, cell(`while (true) {}`, 30*time.Second), echo)
-	if !errors.Is(err, context.DeadlineExceeded) || res.Status != agent.CellTimeout || time.Since(began) > time.Second {
+	if !errors.Is(err, context.DeadlineExceeded) || res.Status != agent.CellTimeout || time.Since(began) >= hardGrace { // a stop is well under the grace; a kill lands past it
 		t.Fatalf("got %+v, %v after %s", res, err, time.Since(began))
 	}
 	if res, _ := p.Run(t.Context(), cell(`return 4`, time.Second), echo); res.Status != agent.CellOK || pidOf(p) != pid {
@@ -236,7 +236,7 @@ func TestACellWaitsForRoom(t *testing.T) {
 	}
 }
 
-func TestAChildHasNoEnvironment(t *testing.T) {
+func TestAChildHasOnlyItsZoneInItsEnvironment(t *testing.T) {
 	t.Parallel()
 
 	p := newPool(t, Config{})
@@ -645,8 +645,15 @@ func TestAChildThatFloodsACellIsDropped(t *testing.T) {
 
 	call := `{"k":"call","i":1,"t":"echo","a":{}}`
 	p := fakeChild(t, `echo '{"k":"ready"}'; read line; for i in 1 2 3 4 5 6; do echo '`+call+`'; done; exec sleep 30`)
-	slow := hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
-		time.Sleep(200 * time.Millisecond) // the reader meets a full inbox meanwhile
+	p.mu.Lock()
+	k := p.slots[0].k
+	p.mu.Unlock()
+	slow := hostFunc(func(ctx context.Context, _ string, _ json.RawMessage) (string, error) {
+		select { // held until the reader meets the full inbox and kills the child
+		case <-k.exited:
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+		}
 		return "{}", nil
 	})
 	res, err := p.Run(t.Context(), cell(`return 1`, 30*time.Second), slow)
@@ -720,7 +727,7 @@ func TestAStartAfterCloseIsKilled(t *testing.T) {
 	t.Parallel()
 
 	pids := t.TempDir() + "/pids"
-	p := fakeChild(t, `echo $$ >> `+pids+`; [ -e `+pids+`.first ] && sleep 1; touch `+pids+`.first; echo '{"k":"ready"}'; exec cat > /dev/null`)
+	p := fakeChild(t, `echo $$ >> `+pids+`; [ -e `+pids+`.first ] && sleep 3 >/dev/null 2>&1 </dev/null; touch `+pids+`.first; echo '{"k":"ready"}'; exec cat > /dev/null`)
 	p.mu.Lock()
 	k := p.slots[0].k
 	p.mu.Unlock()
@@ -729,7 +736,16 @@ func TestAStartAfterCloseIsKilled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	_, _ = p.Run(ctx, cell(`return 1`, time.Second), echo) // starts the slow replacement
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if b, _ := os.ReadFile(pids); len(strings.Fields(string(b))) == 2 {
+			break
+		}
+	}
+	began := time.Now()
 	_ = p.Close()
+	if took := time.Since(began); took >= time.Second {
+		t.Errorf("Close waited %s for a start it could end", took)
+	}
 	b, _ := os.ReadFile(pids)
 	lines := strings.Fields(string(b))
 	if len(lines) != 2 {
@@ -739,5 +755,93 @@ func TestAStartAfterCloseIsKilled(t *testing.T) {
 	if err := syscall.Kill(pid, 0); err == nil {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 		t.Error("the replacement outlived the pool")
+	}
+}
+
+// Close wakes a cell waiting for room, which then finds the pool closed.
+func TestCloseWakesACellWaitingForRoom(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{CellsPerChild: 1})
+	held, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go func() {
+		_, _ = p.Run(t.Context(), cell(`await tools.slow({})`, time.Second), hostFunc(func(context.Context, string, json.RawMessage) (string, error) {
+			close(held)
+			<-release
+			return "{}", nil
+		}))
+	}()
+	<-held
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := p.Run(t.Context(), cell(`return 1`, time.Second), echo) // no deadline of its own
+		waiting <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // it is waiting for room
+	go func() { _ = p.Close() }()
+	select {
+	case err := <-waiting:
+		if !errors.Is(err, ErrClosed) {
+			t.Errorf("err = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close left the waiting cell waiting")
+	}
+}
+
+// Close does not wait out the backoff after a child would not start.
+func TestCloseEndsABackoff(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, Config{})
+	p.mu.Lock()
+	p.c.Path = "/nonexistent/brain"
+	k := p.slots[0].k
+	p.mu.Unlock()
+	k.kill("")
+	<-k.exited
+	_, _ = p.Run(t.Context(), cell(`return 1`, time.Second), echo) // the start fails, the backoff begins
+	began := time.Now()
+	_ = p.Close()
+	if took := time.Since(began); took >= respawnBackoff {
+		t.Errorf("Close waited %s", took)
+	}
+}
+
+// A child that already died keeps the reason it died for, whatever kills it
+// after.
+func TestAKillAfterDeathKeepsTheReason(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.CommandContext(t.Context(), "true")
+	_ = cmd.Run()
+	k := &child{cmd: cmd, dead: true, why: "stopped itself", ofMemory: true, memory: 256 << 20}
+	k.kill("the process running it stopped reading")
+	if got := k.death(false); got.Status != agent.CellLimit {
+		t.Errorf("got %s %+v", got.Status, got.Error)
+	}
+}
+
+// A done behind a call still in the inbox is the cell's end.
+func TestADoneBehindACallIsFound(t *testing.T) {
+	t.Parallel()
+
+	inbox := make(chan message, inboxSize)
+	inbox <- message{Kind: kindCall}
+	inbox <- message{Kind: kindDone, Status: agent.CellOK}
+	if got := (&child{}).ended(inbox, false); got.Status != agent.CellOK {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// A child that sends a cell what only the brain sends has broken the wire.
+func TestAChildSendingTheBrainsWordsIsDropped(t *testing.T) {
+	t.Parallel()
+
+	p := fakeChild(t, `echo '{"k":"ready"}'; read line; echo '{"k":"result","i":1,"ok":true}'; exec sleep 30`)
+	res, err := p.Run(t.Context(), cell(`return 1`, 30*time.Second), echo)
+	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, "broke the wire") {
+		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
 	}
 }

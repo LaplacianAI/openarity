@@ -16,6 +16,12 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
+// Why the brain kills a child, as its other cells are told.
+const (
+	wireReason   = "the process running it broke the wire"
+	closedReason = "the code sandbox closed"
+)
+
 // inboxSize is what a cell's inbox holds. A cell has at most one message
 // unread: it sends a call and waits for its result, and its done is last.
 // A child that fills an inbox has broken that, and is killed.
@@ -31,13 +37,14 @@ type child struct {
 
 	wmu sync.Mutex // one line written at a time
 
-	mu       sync.Mutex
+	exited chan struct{} // closed once it has died and why is known
+
+	mu       sync.Mutex // guards the fields below
 	cells    map[uint64]chan message
 	dead     bool
 	killedBy string // why the brain killed it, when it did
 	why      string // how it died
 	ofMemory bool   // it died of memory
-	exited   chan struct{}
 }
 
 func (k *child) busy() int { return int(k.active.Load()) }
@@ -84,10 +91,11 @@ func (k *child) send(m message) error {
 	return nil
 }
 
-// kill ends the child; why, when given, is what its other cells are told.
+// kill ends the child; why, when given, is what its other cells are told,
+// unless it had already died of something else.
 func (k *child) kill(why string) {
 	k.mu.Lock()
-	if k.killedBy == "" {
+	if k.killedBy == "" && !k.dead {
 		k.killedBy = why
 	}
 	k.mu.Unlock()
@@ -102,7 +110,7 @@ func (k *child) read(stdout io.Reader, ready chan struct{}, log *slog.Logger) {
 	for sc.Scan() {
 		var m message
 		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
-			k.kill("the process running it broke the wire")
+			k.kill(wireReason)
 			break
 		}
 		if m.Kind == kindReady {
@@ -121,11 +129,11 @@ func (k *child) read(stdout io.Reader, ready chan struct{}, log *slog.Logger) {
 		select {
 		case ch <- m:
 		default:
-			k.kill("the process running it broke the wire")
+			k.kill(wireReason)
 		}
 	}
 	if sc.Err() != nil {
-		k.kill("the process running it broke the wire")
+		k.kill(wireReason)
 	}
 	_ = k.cmd.Wait()
 	why, ofMemory := deathOf(k.cmd.ProcessState, k.stderr.String())
@@ -143,14 +151,16 @@ func (k *child) read(stdout io.Reader, ready chan struct{}, log *slog.Logger) {
 // ended is a cell's end once its child has gone: its own done, when that
 // came just before, else what its child's death says.
 func (k *child) ended(inbox <-chan message, overran bool) agent.CellResult {
-	select {
-	case m := <-inbox:
-		if m.Kind == kindDone {
-			return resultOf(m)
+	for {
+		select {
+		case m := <-inbox:
+			if m.Kind == kindDone {
+				return resultOf(m)
+			}
+		default:
+			return k.death(overran)
 		}
-	default:
 	}
-	return k.death(overran)
 }
 
 // death is what a cell of a dead child is told: its own runaway, the

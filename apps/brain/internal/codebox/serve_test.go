@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,9 +123,11 @@ func TestMainRefusesWhatCannotWork(t *testing.T) {
 			t.Errorf("%s: exit %d, %s", tc.name, code, errOut.String())
 		}
 	}
-	var out bytes.Buffer
-	if code := Main([]string{"--memory", "268435456"}, strings.NewReader(""), &out, io.Discard); code != exitOK || !strings.Contains(out.String(), `"k":"ready"`) {
-		t.Errorf("a child whose input is empty: exit %d, %q", code, out.String())
+	// Past its flags Main limits its whole process, so it runs as the
+	// child it is, never in the test binary.
+	out, err := exec.CommandContext(t.Context(), os.Args[0], Role, "--memory", "268435456").Output()
+	if err != nil || !strings.Contains(string(out), `"k":"ready"`) {
+		t.Errorf("a child whose input is empty: %v, %q", err, out)
 	}
 }
 
@@ -132,16 +137,28 @@ func TestAChildDoesNotWaitOnARunawayOnceItsInputCloses(t *testing.T) {
 	t.Parallel()
 
 	inR, inW := io.Pipe()
+	started := make(chan struct{})
+	var once sync.Once
+	run := func(m message, _ caller, stop <-chan struct{}) message {
+		return runCell(m, func(string, json.RawMessage) (message, bool) {
+			once.Do(func() { close(started) })
+			return message{OK: true, Text: "{}"}, true
+		}, stop)
+	}
 	served := make(chan struct{})
 	go func() {
-		serve(inR, io.Discard, io.Discard, runCell)
+		serve(inR, io.Discard, io.Discard, run)
 		close(served)
 	}()
-	regex := cellOf(`/(a+)+$/.test("a".repeat(40) + "b")`)
+	regex := cellOf(`await tools.echo({}); /(a+)+$/.test("a".repeat(40) + "b")`)
 	regex.Compute = time.Minute
 	b, _ := encode(regex)
 	_, _ = inW.Write(b)
-	time.Sleep(50 * time.Millisecond) // the cell is in its regular expression
+	select {
+	case <-started: // the next thing the cell does is its regular expression
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cell never reached its call")
+	}
 	_ = inW.Close()
 	select {
 	case <-served:

@@ -1,7 +1,8 @@
 // Package codebox is code mode's sandbox: the agent.CodeRuntime that runs a
 // model's script. A Pool keeps a few children of the brain's own binary,
-// each started as `brain codebox` with an empty environment and running
-// many cells at once, every cell in a fresh goja VM.
+// each started as `brain codebox` with nothing of the brain's in its
+// environment (only TZ=UTC) and running many cells at once, every cell in a
+// fresh goja VM.
 //
 // What holds a script in, and what does not:
 //
@@ -17,6 +18,7 @@
 //     compute, and it holds itself to its memory (an OOM score of 1000,
 //     RLIMIT_DATA a quarter above its cap, its resident memory read every
 //     5 ms). A child that dies takes every cell in it, and each is told why.
+//     That is on Linux; on a developer's Mac only the 5 ms watch holds.
 //   - A child runs as the brain's user, with no seccomp filter and no
 //     network namespace of its own. A bug in goja that let a script out of
 //     its VM would reach what that user can: the other cells' scripts and

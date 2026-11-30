@@ -97,7 +97,8 @@ func serve(in io.Reader, out, errOut io.Writer, run cellRunner) {
 	sc := newScanner(in)
 	for sc.Scan() {
 		var m message
-		if json.Unmarshal(sc.Bytes(), &m) != nil {
+		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+			fmt.Fprintf(errOut, "codebox: a line from the brain is not a message: %v\n", err)
 			continue
 		}
 		mu.Lock()
@@ -106,6 +107,7 @@ func serve(in io.Reader, out, errOut io.Writer, run cellRunner) {
 		switch m.Kind {
 		case kindCell:
 			if c != nil {
+				fmt.Fprintf(errOut, "codebox: cell %d was sent twice\n", m.Cell)
 				continue
 			}
 			c = &cellIO{results: make(chan message, 1), stop: make(chan struct{})}
@@ -115,14 +117,14 @@ func serve(in io.Reader, out, errOut io.Writer, run cellRunner) {
 			wg.Go(func() {
 				done := message{Kind: kindDone, Cell: m.Cell}
 				defer func() {
+					mu.Lock()
+					delete(cells, m.Cell)
+					mu.Unlock()
 					if r := recover(); r != nil {
 						// Only this cell: its neighbours in the process go on.
 						fmt.Fprintf(errOut, "codebox: a cell panicked: %T\n%s\n", r, debug.Stack())
 						done = faulted(m.Cell)
 					}
-					mu.Lock()
-					delete(cells, m.Cell)
-					mu.Unlock()
 					_ = send(done) // its value, logs and error are each capped well under a line
 				}()
 				done = run(m, func(tool string, args json.RawMessage) (message, bool) {
@@ -149,8 +151,9 @@ func serve(in io.Reader, out, errOut io.Writer, run cellRunner) {
 				c.halt()
 			}
 		case kindReady, kindCall, kindDone:
-			// a child's own words, never sent to it
+			fmt.Fprintf(errOut, "codebox: the brain sent a %s, which only a child sends\n", m.Kind)
 		default:
+			fmt.Fprintf(errOut, "codebox: the brain sent a %q, which is no kind of message\n", m.Kind)
 		}
 	}
 	mu.Lock()

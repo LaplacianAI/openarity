@@ -42,7 +42,7 @@ func TestAChildHoldsItsLinuxLimits(t *testing.T) {
 
 // What the kernel says the child was started with is its zone and nothing
 // of the brain's.
-func TestAChildsEnvironmentIsEmptyToTheKernel(t *testing.T) {
+func TestAChildsEnvironmentHoldsOnlyItsZone(t *testing.T) {
 	t.Parallel()
 
 	p := newPool(t, Config{})

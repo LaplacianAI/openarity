@@ -23,7 +23,7 @@ type message struct {
 	Prelude string        `json:"pre,omitempty"`
 	Start   int64         `json:"start,omitempty"` // Unix ms: the script's Date
 	Seed    int64         `json:"seed,omitempty"`
-	Compute time.Duration `json:"cpu,omitempty"`
+	Compute time.Duration `json:"compute,omitempty"`
 
 	// call
 	Tool string          `json:"t,omitempty"`
