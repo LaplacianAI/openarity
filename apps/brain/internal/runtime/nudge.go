@@ -1,0 +1,155 @@
+package runtime
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	// quietFor is how long a tree that holds reply may say nothing to its
+	// person before a step of it is nudged to.
+	quietFor = 3 * time.Minute
+	// countWithin bounds the count a nudge makes, so a slow store skips a
+	// nudge rather than holding up the run's recorder.
+	countWithin = 2 * time.Second
+)
+
+var nudgeText = fmt.Sprintf("Your person has heard nothing from you for %d minutes. With reply, say in a few words "+
+	"what you are doing now, then carry on.", int(quietFor/time.Minute))
+
+// quietBook is, for each tree whose root runs on this executor, when its
+// person last heard from it. A tree runs in one process (a delegate on its
+// parent's tool call, a resumed one adopted by its root), as reply.go's lock
+// relies on, so the executor's book is the tree's. A tree with no entry is
+// never nudged: a replay, a run that answers nobody, a channel that already
+// shows its person every step.
+type quietBook struct {
+	now   func() time.Time
+	trees sync.Map // root run id → *quiet
+}
+
+// quiet is one tree's entry. gen moves each time the person hears from the
+// tree, so a nudge decided across a count is dropped if they heard meanwhile.
+type quiet struct {
+	mu     sync.Mutex
+	at     time.Time
+	gen    uint64
+	nudged bool
+	// spent is a tree with too few replies left to be nudged again: what it
+	// has said only grows.
+	spent bool
+}
+
+func newQuietBook(now func() time.Time) *quietBook { return &quietBook{now: now} }
+
+// listen enters a root's tree: its person has just heard from it, by asking
+// or by an answer that resumed it. The func it returns leaves it, unless a
+// newer entry for the same root replaced it.
+func (b *quietBook) listen(root uuid.UUID) (leave func()) {
+	q := &quiet{at: b.now()}
+	b.trees.Store(root, q)
+	return func() { b.trees.CompareAndDelete(root, q) }
+}
+
+// of is the tree's entry, when its root listens.
+func (b *quietBook) of(root uuid.UUID) (*quiet, bool) {
+	v, ok := b.trees.Load(root)
+	if !ok {
+		return nil, false
+	}
+	q, ok := v.(*quiet)
+	return q, ok
+}
+
+// markHeard marks the tree's person as just told something: a reply, or a
+// side answer, once it reached them.
+func (b *quietBook) markHeard(root uuid.UUID) {
+	q, ok := b.of(root)
+	if !ok {
+		return
+	}
+	q.mu.Lock()
+	q.at, q.nudged = b.now(), false
+	q.gen++
+	q.mu.Unlock()
+}
+
+// saidCounter is what a nudge reads of the store: how often the tree has
+// told its person something.
+type saidCounter interface {
+	CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error)
+}
+
+// nudging is a run of a tree whose root listens: as each of its steps
+// starts, due says whether the tree has been quiet long enough to be nudged.
+type nudging struct {
+	book *quietBook
+	root uuid.UUID
+	said saidCounter
+}
+
+// due is true once per quiet stretch: the tree has said nothing for
+// quietFor, has not been nudged since it last spoke, and has more than
+// keepReplies of its replies left. True marks it nudged, and gen is the
+// stretch it was marked in. A count that fails, or is slow, nudges nothing,
+// and the tree is not counted again for another quietFor.
+func (n *nudging) due(ctx context.Context) (gen uint64, ok bool) {
+	q, ok := n.book.of(n.root)
+	if !ok {
+		return 0, false
+	}
+	q.mu.Lock()
+	if q.spent || q.nudged || n.book.now().Sub(q.at) < quietFor {
+		q.mu.Unlock()
+		return 0, false
+	}
+	gen = q.gen
+	q.mu.Unlock()
+
+	// Not under q.mu: markHeard takes it as a reply is sent, and a slow
+	// count must not hold up the person being told something.
+	count, cancel := context.WithTimeout(ctx, countWithin)
+	defer cancel()
+	said, err := n.said.CountSaidInTree(count, n.root)
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err != nil {
+		// A store that cannot answer now is asked again a stretch later,
+		// not at every step.
+		if q.gen == gen {
+			q.at = n.book.now()
+		}
+		return 0, false
+	}
+	if said >= repliesPerTree-keepReplies {
+		q.spent = true
+		return 0, false
+	}
+	if q.nudged || q.gen != gen {
+		// Another of the tree's runs was nudged, or the person heard from
+		// it, while this one counted.
+		return 0, false
+	}
+	q.nudged = true
+	return gen, true
+}
+
+// unnudge takes back a nudge that never reached the model, so a later step
+// of the same stretch may be nudged instead. A stretch that has ended since
+// is left as it is.
+func (n *nudging) unnudge(gen uint64) {
+	q, ok := n.book.of(n.root)
+	if !ok {
+		return
+	}
+	q.mu.Lock()
+	if q.gen == gen {
+		q.nudged = false
+	}
+	q.mu.Unlock()
+}

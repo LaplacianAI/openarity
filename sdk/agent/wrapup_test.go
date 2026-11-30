@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -140,5 +142,129 @@ func TestAToolWithFilesRefusesOnceAWrapUpIsAsked(t *testing.T) {
 	}
 	if ran != 1 {
 		t.Fatalf("the tool ran %d times; after a wrap-up it must not run", ran)
+	}
+}
+
+const noteText = "The build you started has finished; its log is in build.log."
+
+func TestANoteReachesTheModelAsTheCallersWordsAndRefusesNothing(t *testing.T) {
+	box := &steerBox{}
+	var announced []Event
+	client, inner := steering(box, func(e Event) { announced = append(announced, e) })
+	ran := 0
+	tools := refusingAfterWrapUp([]Tool{{Name: "get_diff", Invoke: func(context.Context, json.RawMessage) (string, error) {
+		ran++
+		return "the diff", nil
+	}}}, box)
+
+	if err := box.note(noteText); err != nil {
+		t.Fatalf("note() = %v", err)
+	}
+	msgs := []Message{say(RoleUser, "review it")}
+	if _, err := client.Complete(t.Context(), Request{Messages: msgs}); err != nil {
+		t.Fatal(err)
+	}
+	sent := inner.requests()[0].Messages
+	if len(sent) != 2 || text(sent[1]) != noteText {
+		t.Fatalf("sent %d messages ending %q; the note must arrive word for word", len(sent), text(sent[len(sent)-1]))
+	}
+	if len(announced) != 0 {
+		t.Fatalf("the note was announced as a steer: %+v", announced)
+	}
+	if out, err := tools[0].Invoke(t.Context(), nil); err != nil || out != "the diff" || ran != 1 {
+		t.Fatalf("after a note the tool returned %q, %v; a note must refuse nothing", out, err)
+	}
+
+	// Sent once: it stays where it arrived, and is not added again.
+	msgs = append(msgs, say(RoleAssistant, "still reviewing"))
+	if _, err := client.Complete(t.Context(), Request{Messages: msgs}); err != nil {
+		t.Fatal(err)
+	}
+	if got := inner.requests()[1].Messages; len(got) != 3 || text(got[1]) != noteText {
+		t.Fatalf("the note moved, vanished or doubled on the next request")
+	}
+}
+
+func TestANoteToAFinishedRunSaysSo(t *testing.T) {
+	runner, _ := New(func(Endpoint) (ModelClient, error) { return &scripted{}, nil }, &callingPattern{})
+	run := runner.Start(t.Context(), Spec{Pattern: "calling", MaxSteps: 1}, nil, Endpoint{}, nil)
+	if _, err := run.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Note(noteText); !errors.Is(err, ErrRunFinished) {
+		t.Fatalf("Note() = %v, want ErrRunFinished", err)
+	}
+}
+
+// What the user said, the caller's notes and a wrap-up reach the model in the
+// order they were given, and only the user's words are announced.
+func TestNotesKeepTheirOrderAmongSteersAndAWrapUp(t *testing.T) {
+	box := &steerBox{}
+	var announced []Event
+	client, inner := steering(box, func(e Event) { announced = append(announced, e) })
+
+	for _, err := range []error{box.add("check the docs too"), box.note("first note"), box.note("second note"), box.wrap(wrapText)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.Complete(t.Context(), Request{Messages: []Message{say(RoleUser, "review it")}}); err != nil {
+		t.Fatal(err)
+	}
+	sent := inner.requests()[0].Messages
+	var got []string
+	for _, m := range sent[1:] {
+		got = append(got, text(m))
+	}
+	want := []string{"The user sent this while you were working:\ncheck the docs too", "first note", "second note", wrapText}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("sent %q, want %q", got, want)
+	}
+	if len(announced) != 1 {
+		t.Fatalf("announced %+v, want the user's words alone", announced)
+	}
+}
+
+// A note still waiting when the run ends is dropped with it, as a wrap-up is.
+func TestANoteWaitingWhenTheRunEndsIsDropped(t *testing.T) {
+	box := &steerBox{}
+	if err := box.note(noteText); err != nil {
+		t.Fatal(err)
+	}
+	if left := box.close(); len(left) != 0 {
+		t.Fatalf("close() handed back %q; a note is not the user's to carry on for", left)
+	}
+	if err := box.note(noteText); !errors.Is(err, ErrRunFinished) {
+		t.Fatalf("note() after close = %v, want ErrRunFinished", err)
+	}
+}
+
+// Notes given from many goroutines while the loop takes them are each in
+// the conversation exactly once: carried on every request after the one
+// they arrived at, never doubled, none lost.
+func TestNotesGivenAtOnceAreEachSentOnce(t *testing.T) {
+	box := &steerBox{}
+	const n = 100
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := box.note(fmt.Sprintf("note %d", i)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	for at := range 50 {
+		box.take(at) // the loop's requests, while the notes arrive
+	}
+	wg.Wait()
+	_, carried := box.take(50)
+	seen := map[string]int{}
+	for _, s := range carried {
+		seen[s.text]++
+	}
+	if len(seen) != n || len(carried) != n {
+		t.Fatalf("%d notes carried, %d distinct, want %d each once", len(carried), len(seen), n)
 	}
 }

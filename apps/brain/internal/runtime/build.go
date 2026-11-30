@@ -83,6 +83,9 @@ type Builder struct {
 	// is given send_file. kickFile has a channel's file reply sent now.
 	sends    *FileSends
 	kickFile func(runID uuid.UUID, callID string)
+	// quiet is when each tree's person last heard from it, which a reply
+	// marks (nudge.go); without it nothing is nudged.
+	quiet *quietBook
 	// replies is how a run tells its person something mid-run (reply.go);
 	// without it no run is given reply. noteSeq writes what it said, as
 	// note does, and kickEvent has a channel's reply sent now.
@@ -169,9 +172,10 @@ type Built struct {
 	// store cuts to before the past run began. A replay runs these live and
 	// no other.
 	reads map[string]bool
-	// saying is how a root that answers a person tells them something, for
-	// a side answer while it works (aside.go): nil for a delegate, a replay,
-	// and a run that answers nobody.
+	// saying is how the run tells its person something, root or delegate:
+	// what a root's side answer says with (aside.go), and what a tree's
+	// nudge counts by (nudge.go). Nil for a replay and a run that answers
+	// nobody.
 	saying *replying
 }
 
@@ -251,9 +255,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 	say, says, saying := b.replyFor(run, l, reach)
-	if run.ParentRunID == nil {
-		built.saying = saying
-	}
+	built.saying = saying
 	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern)
 	if cannotAsk != nil {
 		built.Unavailable = append(built.Unavailable, *cannotAsk)
