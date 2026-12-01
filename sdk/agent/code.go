@@ -110,15 +110,21 @@ const (
 	waitErrorName    = "WaitError"
 )
 
-// CallJournal keeps a cell's calls, so a cell run again after a call asked to
-// wait returns what its finished calls returned instead of making them twice.
-// It travels in the context, as a run's session does. Without one, a script
-// cannot wait: a call that asks to fails the script instead.
+// CallJournal keeps a cell's calls as each begins and ends. It travels in the
+// context, as a run's session does. Without one, a script cannot wait: a call
+// that asks to fails the script instead.
+//
+// What a journal keeps, and whether a cell may run again from it, is the
+// journal's to choose. One that keeps results lets a cell run again after a
+// call asked to wait return what its finished calls returned instead of
+// making them twice: Begin writes over an entry that asked to wait, and End
+// over its Begin. One that keeps less, say only enough to tell what a stopped
+// script did, refuses: Lookup returns an error for any call it holds, and the
+// script stops there with nothing made again.
 //
 // A journal is one run's, and its cells are keyed by CellKey, so a run's
 // call ids must be unique, as a gate's approval already needs: two run_code
 // calls with one id and one script would share a record.
-// Begin writes over an entry that asked to wait, and End over its Begin.
 type CallJournal interface {
 	// Open is when the cell first started, recording now if it never did.
 	Open(ctx context.Context, cell string, now time.Time) (time.Time, error)

@@ -477,3 +477,13 @@ WHERE r.id = $1
 -- name: SessionIsIdle :one
 SELECT NOT EXISTS (
     SELECT 1 FROM runs WHERE session_id = sqlc.arg('session_id')::uuid AND status IN ('queued', 'running')) AS idle;
+
+-- The run that wrote what a conversation's transcript holds at position: the
+-- latest to take its place there at or before it. A run that never started
+-- has no place, and one that started after it is past it.
+-- name: TranscriptRunAt :one
+SELECT id FROM runs
+WHERE transcript = sqlc.arg('transcript')::text
+  AND transcript_from <= sqlc.arg('position')::int
+ORDER BY transcript_from DESC, created_at DESC, id DESC
+LIMIT 1;

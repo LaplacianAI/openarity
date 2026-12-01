@@ -1803,6 +1803,29 @@ func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) (
 	return items, nil
 }
 
+const transcriptRunAt = `-- name: TranscriptRunAt :one
+SELECT id FROM runs
+WHERE transcript = $1::text
+  AND transcript_from <= $2::int
+ORDER BY transcript_from DESC, created_at DESC, id DESC
+LIMIT 1
+`
+
+type TranscriptRunAtParams struct {
+	Transcript string
+	Position   int32
+}
+
+// The run that wrote what a conversation's transcript holds at position: the
+// latest to take its place there at or before it. A run that never started
+// has no place, and one that started after it is past it.
+func (q *Queries) TranscriptRunAt(ctx context.Context, arg TranscriptRunAtParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, transcriptRunAt, arg.Transcript, arg.Position)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const treeUsage = `-- name: TreeUsage :one
 SELECT count(*)::bigint AS runs,
        coalesce((SELECT extract(epoch FROM now() - root.started_at) - root.waited_seconds
