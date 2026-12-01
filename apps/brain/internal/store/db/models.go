@@ -156,9 +156,7 @@ type CodeCall struct {
 	CellKey string
 	Seq     int64
 	Tool    string
-	Args    []byte
 	State   string
-	Output  string
 	Failure string
 	Files   int64
 }

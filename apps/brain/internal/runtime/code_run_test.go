@@ -111,6 +111,7 @@ func TestARunInCodeModeCallsItsToolsFromAScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var k string
 		if err := rows.Scan(&k); err != nil {

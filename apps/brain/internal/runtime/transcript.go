@@ -2,9 +2,13 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -35,8 +39,8 @@ func transcriptOf(row db.Run) string {
 func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) (bool, []agent.Message, error) {
 	if row.Transcript == nil { // a delegate, or a run from before shared transcripts
 		if len(msgs) > 0 {
-			msgs, err := e.closeCalls(ctx, row, msgs)
-			return true, msgs, err
+			closed, err := e.closeCalls(ctx, row.ID, msgs)
+			return true, closed, err
 		}
 		first, err := e.firstMessage(ctx, row)
 		return false, []agent.Message{first}, err
@@ -44,12 +48,12 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 
 	if row.TranscriptFrom != nil {
 		from := int(*row.TranscriptFrom)
-		msgs, err := e.closeCalls(ctx, row, msgs)
+		closed, err := e.closeCalls(ctx, row.ID, msgs)
 		if err != nil || len(msgs) > from {
-			return true, msgs, err
+			return true, closed, err
 		}
 		first, err := e.firstMessage(ctx, row)
-		return true, append(msgs, first), err
+		return true, append(closed, first), err
 	}
 
 	first, err := e.firstMessage(ctx, row)
@@ -58,7 +62,11 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 	}
 	// What an earlier run left open is closed: its requests are its own.
 	stored := len(msgs)
-	if msgs, err = e.closeCalls(ctx, row, msgs); err != nil {
+	prev, err := e.leftOpenBy(ctx, row)
+	if err != nil {
+		return false, nil, err
+	}
+	if msgs, err = e.closeCalls(ctx, prev, msgs); err != nil {
 		return false, nil, err
 	}
 	// The earlier runs' tool results are theirs too: sent as handles, which
@@ -123,13 +131,27 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message,
 	return msg, nil
 }
 
-// closeCalls closes the transcript's open calls, a script's with what its
-// record says it did.
-func (e *Executor) closeCalls(ctx context.Context, row db.Run, msgs []agent.Message) ([]agent.Message, error) {
-	transcript := transcriptOf(row)
+// closeCalls closes the transcript's open calls, a script's with what run's
+// record says it did. A read that fails fails the close: telling the model
+// nothing is known of a script that sent half its emails is worse than a run
+// that starts again.
+func (e *Executor) closeCalls(ctx context.Context, run uuid.UUID, msgs []agent.Message) ([]agent.Message, error) {
 	return closeCallsWith(msgs, func(call agent.ToolCall) (string, error) {
-		return scriptAccount(ctx, e.store, transcript, call)
+		return scriptAccount(ctx, e.store, run, call)
 	})
+}
+
+// leftOpenBy is the run whose record closes what row finds open in its
+// transcript as it starts: the run before it, or none.
+func (e *Executor) leftOpenBy(ctx context.Context, row db.Run) (uuid.UUID, error) {
+	prev, err := e.store.PreviousTranscriptRun(ctx, row.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("finding the run before %s: %w", row.ID, err)
+	}
+	return prev, nil
 }
 
 // closeCallsWith gives a result to every call of the transcript's last turn

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,74 +16,165 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
-// Open keeps a script's first start; Begin writes over a call that asked to
-// wait and never over one that ended; End writes over its Begin or alone;
-// the record goes with its run.
-func TestTheJournalKeepsAScriptsCalls(t *testing.T) {
+func TestTheJournal(t *testing.T) {
 	f := newExecFixture(t, newScripted())
-	j := journal{store: f.store, run: f.run}
-	ctx := t.Context()
 	first := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-
-	if got, err := j.Open(ctx, "c1@ab", first); err != nil || !got.Equal(first) {
-		t.Fatalf("Open = %v, %v; want %v", got, err, first)
-	}
-	if got, err := j.Open(ctx, "c1@ab", first.Add(time.Hour)); err != nil || !got.Equal(first) {
-		t.Errorf("Open again = %v, %v; want the first start kept", got, err)
-	}
-
-	if _, found, err := j.Lookup(ctx, "c1@ab", 1); err != nil || found {
-		t.Fatalf("Lookup before a call = %v, %v", found, err)
-	}
 	args := json.RawMessage(`{"q": "acme"}`)
-	if err := j.Begin(ctx, "c1@ab", 1, "crm__search", args); err != nil {
-		t.Fatal(err)
+	// Each subtest has a cell of its own.
+	open := func(t *testing.T) (journal, string) {
+		t.Helper()
+		j, cell := journal{store: f.store, run: f.run}, t.Name()
+		if _, err := j.Open(t.Context(), cell, first); err != nil {
+			t.Fatal(err)
+		}
+		return j, cell
 	}
-	if e, found, err := j.Lookup(ctx, "c1@ab", 1); err != nil || !found || e.Done || e.Suspended || e.Name != "crm__search" {
-		t.Errorf("a begun call reads %+v, %v, %v; want neither done nor suspended", e, found, err)
-	}
-	done := agent.JournalEntry{Name: "crm__search", Args: args, Done: true, Output: "3 rows", Failure: "", Files: 2}
-	if err := j.End(ctx, "c1@ab", 1, done); err != nil {
-		t.Fatal(err)
-	}
-	if err := j.Begin(ctx, "c1@ab", 1, "crm__search", args); err != nil {
-		t.Fatal(err)
-	}
-	e, _, err := j.Lookup(ctx, "c1@ab", 1)
-	if err != nil || !e.Done || e.Output != "3 rows" || e.Files != 2 || !sameArgs(e.Args, args) {
-		t.Errorf("an ended call begun again reads %+v, %v; want it kept as it ended", e, err)
-	}
-
-	if err := j.End(ctx, "c1@ab", 2, agent.JournalEntry{Name: "mail__send", Args: args, Suspended: true}); err != nil {
-		t.Fatal(err)
-	}
-	if e, _, _ := j.Lookup(ctx, "c1@ab", 2); !e.Suspended || e.Done {
-		t.Errorf("a call that asked to wait reads %+v", e)
-	}
-	if err := j.Begin(ctx, "c1@ab", 2, "mail__send", args); err != nil {
-		t.Fatal(err)
-	}
-	if e, _, _ := j.Lookup(ctx, "c1@ab", 2); e.Suspended || e.Done {
-		t.Errorf("a waiting call begun reads %+v; want begun", e)
+	stateOf := func(t *testing.T, cell string, seq int64) db.CodeCall {
+		t.Helper()
+		row, err := f.store.GetCodeCall(t.Context(), db.GetCodeCallParams{RunID: f.run, CellKey: cell, Seq: seq})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
 	}
 
-	f.mustExec(t, `DELETE FROM runs WHERE id = $1`, f.run)
-	var left int
-	f.mustScan(t, `SELECT (SELECT count(*) FROM code_cells) + (SELECT count(*) FROM code_calls)`, nil, &left)
-	if left != 0 {
-		t.Errorf("%d rows of the record outlived the run", left)
-	}
-}
+	t.Run("open keeps the first start", func(t *testing.T) {
+		j, cell := open(t)
+		if got, err := j.Open(t.Context(), cell, first.Add(time.Hour)); err != nil || !got.Equal(first) {
+			t.Errorf("Open again = %v, %v; want %v", got, err, first)
+		}
+	})
 
-func sameArgs(a, b json.RawMessage) bool {
-	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && jsonEqual(x, y)
-}
+	t.Run("open at once opens one cell", func(t *testing.T) {
+		j, cell := journal{store: f.store, run: f.run}, t.Name()
+		var wg sync.WaitGroup
+		got := make([]time.Time, 4)
+		errs := make([]error, 4)
+		for i := range got {
+			wg.Go(func() { got[i], errs[i] = j.Open(t.Context(), cell, first.Add(time.Duration(i)*time.Minute)) })
+		}
+		wg.Wait()
+		for i := range got {
+			if errs[i] != nil || !got[i].Equal(got[0]) {
+				t.Errorf("Open %d = %v, %v; want every one %v", i, got[i], errs[i], got[0])
+			}
+		}
+	})
 
-func jsonEqual(x, y any) bool {
-	a, _ := json.Marshal(x)
-	b, _ := json.Marshal(y)
-	return string(a) == string(b)
+	t.Run("a call is not found before it begins", func(t *testing.T) {
+		j, cell := open(t)
+		if _, found, err := j.Lookup(t.Context(), cell, 1); err != nil || found {
+			t.Errorf("Lookup = %v, %v; want not found", found, err)
+		}
+	})
+
+	t.Run("a call ends with only what the account needs", func(t *testing.T) {
+		j, cell := open(t)
+		if err := j.Begin(t.Context(), cell, 1, agent.CallToolName, json.RawMessage(`{"name":"crm__search","arguments":{}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if row := stateOf(t, cell, 1); row.State != "started" || row.Tool != "crm__search" {
+			t.Errorf("begun: %+v; want started, under the tool call reached", row)
+		}
+		long := strings.Repeat("bounced ", 100)
+		if err := j.End(t.Context(), cell, 1, agent.JournalEntry{Name: "crm__search", Args: args, Done: true, Output: "rows", Failure: "the\naddress " + long, Files: 2}); err != nil {
+			t.Fatal(err)
+		}
+		row := stateOf(t, cell, 1)
+		if row.State != "done" || row.Files != 2 || !strings.HasPrefix(row.Failure, "the address bounced") || len(row.Failure) > failureKeptAt {
+			t.Errorf("ended: %+v; want done, the failure on one line within %d bytes", row, failureKeptAt)
+		}
+	})
+
+	t.Run("a call begun twice is refused", func(t *testing.T) {
+		j, cell := open(t)
+		if err := j.Begin(t.Context(), cell, 1, "crm__search", args); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Begin(t.Context(), cell, 1, "mail__send", args); !errors.Is(err, errCallBegun) {
+			t.Errorf("Begin over a begun call = %v, want errCallBegun", err)
+		}
+		if err := j.End(t.Context(), cell, 1, agent.JournalEntry{Name: "crm__search", Done: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Begin(t.Context(), cell, 1, "mail__send", args); !errors.Is(err, errCallBegun) {
+			t.Errorf("Begin over an ended call = %v, want errCallBegun", err)
+		}
+		if row := stateOf(t, cell, 1); row.State != "done" || row.Tool != "crm__search" {
+			t.Errorf("after the refusals: %+v; want it as it ended", row)
+		}
+	})
+
+	t.Run("an ended call is not wound back", func(t *testing.T) {
+		j, cell := open(t)
+		if err := j.End(t.Context(), cell, 1, agent.JournalEntry{Name: "a", Done: true, Failure: "first"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.End(t.Context(), cell, 1, agent.JournalEntry{Name: "a", Suspended: true}); err != nil {
+			t.Fatal(err)
+		}
+		if row := stateOf(t, cell, 1); row.State != "done" || row.Failure != "first" {
+			t.Errorf("a late End wrote over: %+v", row)
+		}
+	})
+
+	t.Run("a call that asked to wait is found, and begun over", func(t *testing.T) {
+		j, cell := open(t)
+		if err := j.End(t.Context(), cell, 1, agent.JournalEntry{Name: "mail__send", Args: args, Suspended: true}); err != nil {
+			t.Fatal(err)
+		}
+		e, found, err := j.Lookup(t.Context(), cell, 1)
+		if err != nil || !found || !e.Suspended || e.Done || e.Name != "mail__send" {
+			t.Errorf("Lookup = %+v, %v, %v; want the waiting call", e, found, err)
+		}
+		if err := j.Begin(t.Context(), cell, 1, "mail__send", args); err != nil {
+			t.Fatal(err)
+		}
+		if row := stateOf(t, cell, 1); row.State != "started" {
+			t.Errorf("begun over a wait: %+v", row)
+		}
+	})
+
+	t.Run("a begun or ended call stops a script run again", func(t *testing.T) {
+		j, cell := open(t)
+		if err := j.Begin(t.Context(), cell, 1, "a", args); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.End(t.Context(), cell, 2, agent.JournalEntry{Name: "a", Done: true}); err != nil {
+			t.Fatal(err)
+		}
+		for _, seq := range []int{1, 2} {
+			if _, _, err := j.Lookup(t.Context(), cell, seq); !errors.Is(err, errNoReplay) {
+				t.Errorf("Lookup %d = %v, want errNoReplay", seq, err)
+			}
+		}
+	})
+
+	t.Run("text Postgres refuses is kept as it can be", func(t *testing.T) {
+		j, cell := open(t)
+		if err := j.Begin(t.Context(), cell, 1, "a\x00b", args); err != nil {
+			t.Fatalf("Begin with a NUL in the name: %v", err)
+		}
+		if err := j.End(t.Context(), cell, 1, agent.JournalEntry{Name: "a\x00b", Done: true, Failure: "bad\x00 \xff byte"}); err != nil {
+			t.Fatalf("End with a NUL and invalid UTF-8: %v", err)
+		}
+		if row := stateOf(t, cell, 1); row.Tool != "ab" || row.Failure != "bad \uFFFD byte" {
+			t.Errorf("kept %+v", row)
+		}
+	})
+
+	t.Run("the record goes with its run", func(t *testing.T) {
+		j, cell := open(t)
+		if err := j.Begin(t.Context(), cell, 1, "a", args); err != nil {
+			t.Fatal(err)
+		}
+		f.mustExec(t, `DELETE FROM runs WHERE id = $1`, f.run)
+		var left int
+		f.mustScan(t, `SELECT (SELECT count(*) FROM code_cells) + (SELECT count(*) FROM code_calls)`, nil, &left)
+		if left != 0 {
+			t.Errorf("%d rows of the record outlived the run", left)
+		}
+	})
 }
 
 const stoppedSource = `const c = await tools.crm__search({q: "acme"}); await tools.mail__send({to: c}); return await tools.mail__send({to: "again"})`
@@ -94,15 +187,14 @@ func codeCall(id string) agent.Message {
 
 // recordStopped is the record a worker leaves when it stops during
 // stoppedSource's third call: one finished, one failed, one begun.
-func (f *execFixture) recordStopped(t *testing.T, run any, id string) {
+func (f *execFixture) recordStopped(t *testing.T, run uuid.UUID, id string) {
 	t.Helper()
 	key := agent.CellKey(id, stoppedSource)
 	f.mustExec(t, `INSERT INTO code_cells (run_id, cell_key, started_at) VALUES ($1, $2, now())`, run, key)
-	f.mustExec(t, `INSERT INTO code_calls (run_id, cell_key, seq, tool, args, state, output, failure) VALUES
-		($1, $2, 1, 'crm__search', '{}', 'done', 'billing@acme.example', ''),
-		($1, $2, 2, 'mail__send', '{}', 'done', '', 'the address
-		bounced'),
-		($1, $2, 3, 'mail__send', '{}', 'started', '', '')`, run, key)
+	f.mustExec(t, `INSERT INTO code_calls (run_id, cell_key, seq, tool, state, failure) VALUES
+		($1, $2, 1, 'crm__search', 'done', ''),
+		($1, $2, 2, 'mail__send', 'done', 'the address bounced'),
+		($1, $2, 3, 'mail__send', 'started', '')`, run, key)
 }
 
 const stoppedAccount = "The worker stopped during this script. These calls finished:\n" +
@@ -126,41 +218,78 @@ func TestAResumedRunIsToldWhatItsStoppedScriptDid(t *testing.T) {
 	wantStatus(t, f.row(t), "succeeded", "")
 }
 
-// A new run in the conversation closes the script an earlier run's worker
-// stopped during with that run's record.
-func TestANewRunIsToldWhatAnEarlierRunsStoppedScriptDid(t *testing.T) {
+// A delegate resumed after its worker stopped during a script reads its own
+// record, as a top-level run does.
+func TestAResumedDelegateIsToldWhatItsStoppedScriptDid(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("noted", 1, 1)))
-	earlier := f.run
-	if err := f.sessions.Save(t.Context(), transcriptOf(f.row(t)), []agent.Message{userSaid("send it"), codeCall("c1")}); err != nil {
+	f.mustExec(t, `UPDATE runs SET transcript = NULL WHERE id = $1`, f.run)
+	if err := f.sessions.Save(t.Context(), f.run.String(), []agent.Message{userSaid(runInput), codeCall("c1")}); err != nil {
 		t.Fatal(err)
 	}
-	f.recordStopped(t, earlier, "c1")
-	f.mustExec(t, `UPDATE runs SET status = 'failed', error = 'the worker stopped', finished_at = now() WHERE id = $1`, earlier)
-	// An older run of the transcript whose call had the same id and script:
-	// the latest run's record is the one read.
-	older, err := f.store.CreateRun(t.Context(), db.CreateRunParams{
-		ID: uuid.New(), TeamID: f.team, SessionID: f.row(t).SessionID, AgentID: f.agent, Input: runInput,
-	})
-	if err != nil {
-		t.Fatal(err)
+	f.recordStopped(t, f.run, "c1")
+
+	f.mustExecute(t)
+
+	if said := resultOf(f.model.requests()[0].Messages, "c1"); said != stoppedAccount {
+		t.Errorf("run_code reads %q, want the account", said)
 	}
-	f.mustExec(t, `INSERT INTO code_cells (run_id, cell_key, started_at) VALUES ($1, $2, now() - interval '1 day')`,
-		older.ID, agent.CellKey("c1", stoppedSource))
-	f.mustExec(t, `INSERT INTO code_calls (run_id, cell_key, seq, tool, args, state) VALUES ($1, $2, 1, 'old__tool', '{}', 'started')`,
-		older.ID, agent.CellKey("c1", stoppedSource))
-	f.mustExec(t, `UPDATE runs SET status = 'failed', error = 'the worker stopped', finished_at = now() WHERE id = $1`, older.ID)
+}
+
+// nextRun ends the fixture's run as its worker's stop leaves it, and queues
+// the next in its conversation, which the fixture then runs.
+func (f *execFixture) nextRun(t *testing.T) uuid.UUID {
+	t.Helper()
+	f.mustExec(t, `UPDATE runs SET status = 'failed', error = 'the worker stopped', finished_at = now() WHERE id = $1`, f.run)
 	next, err := f.store.CreateRun(t.Context(), db.CreateRunParams{
 		ID: uuid.New(), TeamID: f.team, SessionID: f.row(t).SessionID, AgentID: f.agent, Input: runInput,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	earlier := f.run
 	f.run = next.ID
+	return earlier
+}
+
+// A new run in the conversation closes the script the run before it left
+// open with that run's record, never an older run's that shares the call's
+// id and script.
+func TestANewRunIsToldWhatTheRunBeforeItsStoppedScriptDid(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("noted", 1, 1)))
+	older := f.run
+	f.recordStopped(t, older, "c1")
+	f.mustExec(t, `UPDATE code_calls SET state = 'done' WHERE run_id = $1`, older)
+	f.nextRun(t)
+	if err := f.sessions.Save(t.Context(), transcriptOf(f.row(t)), []agent.Message{userSaid("send it"), codeCall("c1")}); err != nil {
+		t.Fatal(err)
+	}
+	f.recordStopped(t, f.run, "c1")
+	f.nextRun(t)
 
 	f.mustExecute(t)
 
 	if said := resultOf(f.model.requests()[0].Messages, "c1"); said != stoppedAccount {
-		t.Errorf("run_code reads %q, want the earlier run's record", said)
+		t.Errorf("run_code reads %q, want the record of the run before", said)
+	}
+}
+
+// A provider that gives two runs' calls one id: the run before, stopped
+// before its script opened, has no record, and an older run's complete one
+// is not told as if it were.
+func TestARunWithNoRecordIsNotToldAnOlderRunsScript(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("noted", 1, 1)))
+	f.recordStopped(t, f.run, "c1")
+	f.mustExec(t, `UPDATE code_calls SET state = 'done' WHERE run_id = $1`, f.run)
+	f.nextRun(t)
+	if err := f.sessions.Save(t.Context(), transcriptOf(f.row(t)), []agent.Message{userSaid("send it"), codeCall("c1")}); err != nil {
+		t.Fatal(err)
+	}
+	f.nextRun(t)
+
+	f.mustExecute(t)
+
+	if said := resultOf(f.model.requests()[0].Messages, "c1"); said != endedMidCall {
+		t.Errorf("run_code reads %q, want nothing known of it", said)
 	}
 }
 
@@ -179,54 +308,88 @@ func (s codeCalls) ListCodeCellCalls(_ context.Context, arg db.ListCodeCellCalls
 	return s.rows, s.err
 }
 
+func row(seq int64, tool, state, failure string) db.ListCodeCellCallsRow {
+	return db.ListCodeCellCallsRow{Seq: seq, Tool: tool, State: state, Failure: failure}
+}
+
 func TestAScriptsAccount(t *testing.T) {
 	t.Parallel()
 	call := codeCall("c1").ToolCalls[0]
 	key := agent.CellKey("c1", stoppedSource)
-	row := func(seq int64, tool, state, failure string) db.ListCodeCellCallsRow {
-		return db.ListCodeCellCallsRow{Seq: seq, Tool: tool, Args: []byte(`{}`), State: state, Failure: failure}
-	}
+	one := []db.ListCodeCellCallsRow{row(1, "a", "done", "")}
 
 	for name, tc := range map[string]struct {
 		call agent.ToolCall
 		rows []db.ListCodeCellCallsRow
 		want string
 	}{
-		"not a script":     {call: agent.ToolCall{ID: "c1", Name: GraphToolName, Arguments: call.Arguments}, rows: []db.ListCodeCellCallsRow{row(1, "a", "done", "")}},
-		"no source":        {call: agent.ToolCall{ID: "c1", Name: agent.RunCodeToolName, Arguments: []byte(`{`)}, rows: []db.ListCodeCellCallsRow{row(1, "a", "done", "")}},
-		"no calls":         {call: call},
-		"only finished":    {call: call, rows: []db.ListCodeCellCallsRow{row(1, "a", "done", "")}, want: "The worker stopped during this script. These calls finished:\n  1 a ok\nDecide what is left; nothing was made again."},
-		"only unknown":     {call: call, rows: []db.ListCodeCellCallsRow{row(1, "a", "started", "")}, want: "The worker stopped during this script.\nThese may or may not have happened: 1 a\nDecide what is left; nothing was made again."},
-		"asked to wait":    {call: call, rows: []db.ListCodeCellCallsRow{row(1, "a", "suspended", "")}, want: "The worker stopped during this script. These calls finished:\n  1 a asked to wait, and was not made\nDecide what is left; nothing was made again."},
-		"through the call": {call: call, rows: []db.ListCodeCellCallsRow{{Seq: 1, Tool: agent.CallToolName, Args: []byte(`{"name":"crm__search","arguments":{}}`), State: "done"}}, want: "The worker stopped during this script. These calls finished:\n  1 crm__search ok\nDecide what is left; nothing was made again."},
+		"not a script":      {call: agent.ToolCall{ID: "c1", Name: GraphToolName, Arguments: call.Arguments}, rows: one},
+		"no source":         {call: agent.ToolCall{ID: "c1", Name: agent.RunCodeToolName, Arguments: []byte(`{`)}, rows: one},
+		"no calls":          {call: call},
+		"only finished":     {call: call, rows: one, want: "The worker stopped during this script. These calls finished:\n  1 a ok\nDecide what is left; nothing was made again."},
+		"only unknown":      {call: call, rows: []db.ListCodeCellCallsRow{row(1, "a", "started", "")}, want: "The worker stopped during this script.\nThese may or may not have happened: 1 a\nDecide what is left; nothing was made again."},
+		"a state not known": {call: call, rows: []db.ListCodeCellCallsRow{row(1, "a", "lost", "")}, want: "The worker stopped during this script.\nThese may or may not have happened: 1 a\nDecide what is left; nothing was made again."},
+		"asked to wait":     {call: call, rows: []db.ListCodeCellCallsRow{row(1, "a", "done", ""), row(2, "b", "suspended", "")}, want: "The worker stopped during this script. These calls finished:\n  1 a ok\nThese asked to wait, and were not made: 2 b\nDecide what is left; nothing was made again."},
 	} {
-		got, err := scriptAccount(t.Context(), codeCalls{key: key, rows: tc.rows}, "t", tc.call)
-		if err != nil || got != tc.want {
-			t.Errorf("%s: account = %q, %v; want %q", name, got, err, tc.want)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := scriptAccount(t.Context(), codeCalls{key: key, rows: tc.rows}, uuid.Nil, tc.call)
+			if err != nil || got != tc.want {
+				t.Errorf("account = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+
+	t.Run("a failed read is returned", func(t *testing.T) {
+		t.Parallel()
+		broken := errors.New("the database is down")
+		if _, err := scriptAccount(t.Context(), codeCalls{key: key, err: broken}, uuid.Nil, call); !errors.Is(err, broken) {
+			t.Errorf("a failed read = %v, want it returned", err)
+		}
+	})
+}
+
+// A long account gives up its earliest finished calls, never its end: the
+// calls that may or may not have happened are what keep one from being made
+// twice.
+func TestALongAccountKeepsItsEnd(t *testing.T) {
+	t.Parallel()
+	var rows []db.ListCodeCellCallsRow
+	for i := range int64(50) {
+		rows = append(rows, row(i+1, "mail__send", "done", strings.Repeat("é", failureKeptAt/2)))
+	}
+	for i := range int64(12) {
+		rows = append(rows, row(51+i, "crm__update", "started", ""))
+	}
+	got := renderAccount(rows)
+
+	if len(got) > accountMax {
+		t.Errorf("the account is %d bytes, want at most %d", len(got), accountMax)
+	}
+	for _, want := range []string{
+		"These may or may not have happened: 51 crm__update, ",
+		"60 crm__update, and 2 more\n",
+		"earlier calls not shown",
+		"\n  50 mail__send failed: ",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the account lacks %q:\n%s", want, got)
 		}
 	}
-
-	long := strings.Repeat("é", 300)
-	var many []db.ListCodeCellCallsRow
-	for i := range int64(200) {
-		many = append(many, row(i+1, "mail__send", "done", long))
+	if !strings.HasSuffix(got, "Decide what is left; nothing was made again.") || strings.Contains(got, "\n  1 mail__send") {
+		t.Errorf("the account's end or its cut is wrong:\n%s", got)
 	}
-	got, err := scriptAccount(t.Context(), codeCalls{key: key, rows: many}, "t", call)
-	if err != nil || len(got) > accountMax || !strings.HasPrefix(got, "The worker stopped") {
-		t.Errorf("a long account is %d bytes, %v; want at most %d", len(got), err, accountMax)
-	}
-	if line := strings.Split(got, "\n")[1]; len(line) > accountFailureMax+len("  1 mail__send failed: ") {
-		t.Errorf("one failure reads %d bytes", len(line))
-	}
-
-	broken := errors.New("the database is down")
-	if _, err := scriptAccount(t.Context(), codeCalls{key: key, err: broken}, "t", call); !errors.Is(err, broken) {
-		t.Errorf("a failed read = %v, want it returned", err)
+	var dropped int
+	_, cut, _ := strings.Cut(got, "…")
+	if _, err := fmt.Sscanf(cut, " %d earlier calls not shown", &dropped); err != nil ||
+		strings.Count(got, "mail__send failed")+dropped != 50 {
+		t.Errorf("shown %d and dropped %d of 50 finished calls (%v)", strings.Count(got, "mail__send failed"), dropped, err)
 	}
 }
 
-// A call whose account cannot be read leaves the transcript as it was.
-func TestAnAccountThatCannotBeReadFailsTheClose(t *testing.T) {
+// A call whose account cannot be read fails the close, and one that can is
+// the call's result.
+func TestClosingAScriptsCallTellsItsAccount(t *testing.T) {
 	t.Parallel()
 	broken := errors.New("the database is down")
 	got, err := closeCallsWith([]agent.Message{userSaid("go"), codeCall("c1")}, func(agent.ToolCall) (string, error) { return "", broken })
@@ -236,5 +399,22 @@ func TestAnAccountThatCannotBeReadFailsTheClose(t *testing.T) {
 	got, err = closeCallsWith([]agent.Message{userSaid("go"), codeCall("c1")}, func(agent.ToolCall) (string, error) { return "it ran", nil })
 	if err != nil || len(got) != 3 || got[2].Text() != "it ran" {
 		t.Errorf("closeCallsWith = %+v, %v; want the account as c1's result", got, err)
+	}
+}
+
+// A resumed run that lost its first message, whose place is the end of its
+// transcript, still gets it once the call it finds open is closed.
+func TestAResumedRunThatLostItsMessageGetsItAfterTheClose(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("noted", 1, 1)))
+	if err := f.sessions.Save(t.Context(), transcriptOf(f.row(t)), []agent.Message{userSaid("send it"), codeCall("c1")}); err != nil {
+		t.Fatal(err)
+	}
+	f.mustExec(t, `UPDATE runs SET transcript_from = 2 WHERE id = $1`, f.run)
+
+	f.mustExecute(t)
+
+	sent := f.model.requests()[0].Messages
+	if len(sent) != 4 || sent[2].Text() != endedMidCall || !strings.Contains(sent[3].Text(), runInput) {
+		t.Errorf("sent %d messages; want the call closed, then the run's own message:\n%+v", len(sent), sent)
 	}
 }

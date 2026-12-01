@@ -19,20 +19,32 @@ import (
 type CodeStore interface {
 	OpenCodeCell(ctx context.Context, arg db.OpenCodeCellParams) (time.Time, error)
 	GetCodeCall(ctx context.Context, arg db.GetCodeCallParams) (db.CodeCall, error)
-	BeginCodeCall(ctx context.Context, arg db.BeginCodeCallParams) error
+	BeginCodeCall(ctx context.Context, arg db.BeginCodeCallParams) (int64, error)
 	EndCodeCall(ctx context.Context, arg db.EndCodeCallParams) error
 	ListCodeCellCalls(ctx context.Context, arg db.ListCodeCellCallsParams) ([]db.ListCodeCellCallsRow, error)
+	PreviousTranscriptRun(ctx context.Context, runID uuid.UUID) (uuid.UUID, error)
 }
 
-// The states a script's call is kept in.
+// The states a script's call ends in; begun, it is "started".
 const (
-	codeCallStarted   = "started"
 	codeCallDone      = "done"
 	codeCallSuspended = "suspended"
 )
 
-// journal is one run's agent.CallJournal: each write its own statement, so
-// nothing is held open across a tool.
+// The most of a tool's name and of a failure the record keeps.
+const (
+	toolNameMax   = 64
+	failureKeptAt = 200
+)
+
+var (
+	errCallBegun = errors.New("the call was begun already")
+	errNoReplay  = errors.New("a script's record keeps no results, so it is not run again from it")
+)
+
+// journal is one run's agent.CallJournal, keeping only what the account of a
+// stopped script needs: no call's arguments or result. Each write is its own
+// statement, so nothing is held open across a tool.
 type journal struct {
 	store CodeStore
 	run   uuid.UUID
@@ -42,25 +54,31 @@ func (j journal) Open(ctx context.Context, cell string, now time.Time) (time.Tim
 	return j.store.OpenCodeCell(ctx, db.OpenCodeCellParams{RunID: j.run, CellKey: cell, StartedAt: now})
 }
 
+// Lookup finds a call that asked to wait, which is made when its cell runs
+// again. Any other call recorded stops the script rather than be answered
+// with a result the record never kept; under the brain's gate no cell runs
+// again, so this is a guard, not a path.
 func (j journal) Lookup(ctx context.Context, cell string, seq int) (agent.JournalEntry, bool, error) {
 	row, err := j.store.GetCodeCall(ctx, db.GetCodeCallParams{RunID: j.run, CellKey: cell, Seq: int64(seq)})
-	if errors.Is(err, pgx.ErrNoRows) {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return agent.JournalEntry{}, false, nil
-	}
-	if err != nil {
+	case err != nil:
 		return agent.JournalEntry{}, false, err
+	case row.State != codeCallSuspended:
+		return agent.JournalEntry{}, false, errNoReplay
 	}
-	return agent.JournalEntry{
-		Name: row.Tool, Args: json.RawMessage(row.Args),
-		Done: row.State == codeCallDone, Suspended: row.State == codeCallSuspended,
-		Output: row.Output, Failure: row.Failure, Files: int(row.Files),
-	}, true, nil
+	return agent.JournalEntry{Name: row.Tool, Suspended: true}, true, nil
 }
 
 func (j journal) Begin(ctx context.Context, cell string, seq int, name string, args json.RawMessage) error {
-	return j.store.BeginCodeCall(ctx, db.BeginCodeCallParams{
-		RunID: j.run, CellKey: cell, Seq: int64(seq), Tool: name, Args: args,
+	n, err := j.store.BeginCodeCall(ctx, db.BeginCodeCallParams{
+		RunID: j.run, CellKey: cell, Seq: int64(seq), Tool: toolName(name, args),
 	})
+	if err == nil && n == 0 {
+		return fmt.Errorf("call %d: %w", seq, errCallBegun)
+	}
+	return err
 }
 
 func (j journal) End(ctx context.Context, cell string, seq int, e agent.JournalEntry) error {
@@ -69,65 +87,113 @@ func (j journal) End(ctx context.Context, cell string, seq int, e agent.JournalE
 		state = codeCallSuspended
 	}
 	return j.store.EndCodeCall(ctx, db.EndCodeCallParams{
-		RunID: j.run, CellKey: cell, Seq: int64(seq), Tool: e.Name, Args: e.Args,
-		State: state, Output: e.Output, Failure: e.Failure, Files: int64(e.Files),
+		RunID: j.run, CellKey: cell, Seq: int64(seq), Tool: toolName(e.Name, e.Args),
+		State: state, Failure: clipTo(storable(oneLine(e.Failure)), failureKeptAt), Files: int64(e.Files),
 	})
 }
 
-// The most of a stopped script's account the model reads, and of one
-// call's failure in it.
-const (
-	accountMax        = 4 << 10
-	accountFailureMax = 200
-)
+// toolName is the tool a call reached, through call as well, as a text
+// column holds it.
+func toolName(name string, args json.RawMessage) string {
+	inner := agent.Inner(agent.ToolCall{Name: name, Arguments: args}).Name
+	return clipTo(storable(inner), toolNameMax)
+}
 
-// scriptAccount is what the model is told of a script its worker stopped
+// storable is s as a Postgres text column takes it: valid UTF-8, no NUL.
+func storable(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
+}
+
+// scriptAccount is what the model is told of a script run's worker stopped
 // during: which calls finished, and which may or may not have happened. ""
-// when the script is not a run_code call's, or made no call.
-func scriptAccount(ctx context.Context, s CodeStore, transcript string, call agent.ToolCall) (string, error) {
+// when the call is not a script, or its script made no call.
+func scriptAccount(ctx context.Context, s CodeStore, run uuid.UUID, call agent.ToolCall) (string, error) {
 	if call.Name != agent.RunCodeToolName {
 		return "", nil
 	}
 	var a struct {
 		Source string `json:"source"`
 	}
-	// Arguments run_code refused leave nothing recorded.
+	// Arguments run_code refused never ran, and left no record to read.
 	if err := json.Unmarshal(call.Arguments, &a); err != nil || a.Source == "" {
-		return "", nil //nolint:nilerr // a script that never ran has no record
+		return "", nil //nolint:nilerr // a script that never ran has nothing to tell
 	}
-	rows, err := s.ListCodeCellCalls(ctx, db.ListCodeCellCallsParams{
-		Transcript: transcript, CellKey: agent.CellKey(call.ID, a.Source),
-	})
+	rows, err := s.ListCodeCellCalls(ctx, db.ListCodeCellCallsParams{RunID: run, CellKey: agent.CellKey(call.ID, a.Source)})
 	if err != nil {
 		return "", fmt.Errorf("reading what script %s did: %w", call.ID, err)
 	}
+	return renderAccount(rows), nil
+}
+
+// The most of a stopped script's account the model reads, and of the calls
+// each closing list names.
+const (
+	accountMax  = 4 << 10
+	listedAtMax = 10
+)
+
+// renderAccount is the account of a script's calls, within accountMax. Its
+// end, the calls that may or may not have happened, is the part that keeps a
+// call from being made twice, so it is never cut: each list names at most
+// listedAtMax calls of at most toolNameMax bytes, and the finished calls give
+// way to it, the earliest dropped first.
+func renderAccount(rows []db.ListCodeCellCallsRow) string {
 	if len(rows) == 0 {
-		return "", nil
+		return ""
 	}
-	var finished, unknown []string
+	var finished, waiting, unknown []string
 	for _, r := range rows {
-		name := agent.Inner(agent.ToolCall{Name: r.Tool, Arguments: json.RawMessage(r.Args)}).Name
 		switch r.State {
 		case codeCallDone:
-			line := fmt.Sprintf("  %d %s ok", r.Seq, name)
+			line := fmt.Sprintf("  %d %s ok", r.Seq, r.Tool)
 			if r.Failure != "" {
-				line = fmt.Sprintf("  %d %s failed: %s", r.Seq, name, clipTo(oneLine(r.Failure), accountFailureMax))
+				line = fmt.Sprintf("  %d %s failed: %s", r.Seq, r.Tool, r.Failure)
 			}
 			finished = append(finished, line)
 		case codeCallSuspended:
-			finished = append(finished, fmt.Sprintf("  %d %s asked to wait, and was not made", r.Seq, name))
-		default:
-			unknown = append(unknown, fmt.Sprintf("%d %s", r.Seq, name))
+			waiting = append(waiting, fmt.Sprintf("%d %s", r.Seq, r.Tool))
+		default: // started, or a state the record does not know: never claimed finished
+			unknown = append(unknown, fmt.Sprintf("%d %s", r.Seq, r.Tool))
 		}
 	}
-	var b strings.Builder
-	b.WriteString("The worker stopped during this script.")
-	if len(finished) > 0 {
-		b.WriteString(" These calls finished:\n" + strings.Join(finished, "\n"))
+
+	const head = "The worker stopped during this script."
+	var tail strings.Builder
+	if len(waiting) > 0 {
+		tail.WriteString("\nThese asked to wait, and were not made: " + listed(waiting))
 	}
 	if len(unknown) > 0 {
-		b.WriteString("\nThese may or may not have happened: " + strings.Join(unknown, ", "))
+		tail.WriteString("\nThese may or may not have happened: " + listed(unknown))
 	}
-	b.WriteString("\nDecide what is left; nothing was made again.")
-	return clipTo(b.String(), accountMax), nil
+	tail.WriteString("\nDecide what is left; nothing was made again.")
+
+	const intro, dropped = " These calls finished:", "\n  … %d earlier calls not shown"
+	room := accountMax - len(head) - tail.Len() - len(intro) - len(fmt.Sprintf(dropped, len(finished)))
+	first, used := len(finished), 0
+	for first > 0 && used+len(finished[first-1])+1 <= room {
+		used += len(finished[first-1]) + 1
+		first--
+	}
+
+	var b strings.Builder
+	b.WriteString(head)
+	if len(finished) > 0 {
+		b.WriteString(intro)
+		if first > 0 {
+			fmt.Fprintf(&b, dropped, first)
+		}
+		for _, line := range finished[first:] {
+			b.WriteString("\n" + line)
+		}
+	}
+	b.WriteString(tail.String())
+	return b.String()
+}
+
+// listed is the first listedAtMax items, and how many more there are.
+func listed(items []string) string {
+	if len(items) <= listedAtMax {
+		return strings.Join(items, ", ")
+	}
+	return fmt.Sprintf("%s, and %d more", strings.Join(items[:listedAtMax], ", "), len(items)-listedAtMax)
 }
