@@ -106,6 +106,7 @@ x-brain-env: &brain-env
   # operator chooses it rather than the brain.
   OPENARITY_SANDBOX_IDLE: ${OPENARITY_SANDBOX_IDLE-30m}
   OPENARITY_SANDBOX_IMAGE: ${OPENARITY_SANDBOX_IMAGE-}
+  OPENARITY_SANDBOX_IMAGE_STANDARD: ${OPENARITY_SANDBOX_IMAGE_STANDARD-}
 
 services:
   # The three data stores restart with everything else. Without a policy,

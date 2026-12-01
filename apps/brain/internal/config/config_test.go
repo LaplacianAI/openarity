@@ -61,6 +61,7 @@ func TestLoadDefaults(t *testing.T) {
 		"EmbeddingDimensions":    "0",
 		"TeamPurgeAfter":         "168h0m0s",
 		"SandboxImage":           "",
+		"SandboxImageStandard":   "",
 		"SandboxIdle":            "30m0s",
 		"BrowserProxyBind":       "",
 	}
@@ -104,6 +105,7 @@ func TestLoadDefaults(t *testing.T) {
 		"EmbeddingDimensions":    strconv.Itoa(cfg.EmbeddingDimensions),
 		"TeamPurgeAfter":         cfg.TeamPurgeAfter.String(),
 		"SandboxImage":           cfg.SandboxImage,
+		"SandboxImageStandard":   cfg.SandboxImageStandard,
 		"SandboxIdle":            cfg.SandboxIdle.String(),
 		"BrowserProxyBind":       cfg.BrowserProxyBind,
 	}

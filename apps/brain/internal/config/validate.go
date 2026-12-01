@@ -280,8 +280,12 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("SANDBOX_IDLE is %s, and must be longer than zero", c.SandboxIdle))
 	}
 
-	if c.SandboxImage != "" && strings.ContainsAny(c.SandboxImage, " \t\r\n") {
-		errs = append(errs, errors.New("SANDBOX_IMAGE must be an image reference, with no whitespace"))
+	for _, image := range []struct{ name, ref string }{
+		{"SANDBOX_IMAGE", c.SandboxImage}, {"SANDBOX_IMAGE_STANDARD", c.SandboxImageStandard},
+	} {
+		if strings.ContainsAny(image.ref, " \t\r\n") {
+			errs = append(errs, fmt.Errorf("%s must be an image reference, with no whitespace", image.name))
+		}
 	}
 
 	if c.DevToken != "" && c.Environment != EnvironmentDevelopment {

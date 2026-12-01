@@ -39,26 +39,33 @@ func TestTheRoomIdleWindowMustBePositive(t *testing.T) {
 	}
 }
 
-func TestTheRoomImageOverrideHoldsNoWhitespace(t *testing.T) {
+func TestTheRoomImageOverridesHoldNoWhitespace(t *testing.T) {
 	t.Parallel()
 
-	if _, err := load(map[string]string{"OPENARITY_SANDBOX_IMAGE": "registry.example/room:1"}); err != nil {
-		t.Errorf("a plain reference: %v", err)
-	}
-	_, err := load(map[string]string{"OPENARITY_SANDBOX_IMAGE": "room image"})
-	if err == nil || !strings.Contains(err.Error(), "SANDBOX_IMAGE") {
-		t.Errorf("err = %v, want one naming SANDBOX_IMAGE", err)
+	for _, name := range []string{"SANDBOX_IMAGE", "SANDBOX_IMAGE_STANDARD"} {
+		if _, err := load(map[string]string{"OPENARITY_" + name: "registry.example/room:1"}); err != nil {
+			t.Errorf("%s, a plain reference: %v", name, err)
+		}
+		_, err := load(map[string]string{"OPENARITY_" + name: "room image"})
+		if err == nil || !strings.Contains(err.Error(), name+" must be") {
+			t.Errorf("%s: err = %v, want one naming it", name, err)
+		}
 	}
 }
 
 func TestStringShowsTheSandboxSettings(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := load(map[string]string{"OPENARITY_SANDBOX_IDLE": "10m", "OPENARITY_SANDBOX_IMAGE": "registry.example/room:1"})
+	cfg, err := load(map[string]string{
+		"OPENARITY_SANDBOX_IDLE": "10m", "OPENARITY_SANDBOX_IMAGE": "registry.example/room:1",
+		"OPENARITY_SANDBOX_IMAGE_STANDARD": "registry.example/room:1-standard",
+	})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	for _, want := range []string{"SandboxImage:registry.example/room:1", "SandboxIdle:10m0s"} {
+	for _, want := range []string{
+		"SandboxImage:registry.example/room:1", "SandboxImageStandard:registry.example/room:1-standard", "SandboxIdle:10m0s",
+	} {
 		if !strings.Contains(cfg.String(), want) {
 			t.Errorf("String() lacks %q: %s", want, cfg)
 		}

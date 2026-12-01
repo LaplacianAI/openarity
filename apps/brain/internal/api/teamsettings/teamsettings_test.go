@@ -119,7 +119,14 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 		SandboxWorkspaceCpus:     p.SandboxWorkspaceCpus,
 		SandboxWorkspaceDiskMb:   p.SandboxWorkspaceDiskMb,
 	}
-	// The table's default, as the upsert's COALESCE has it.
+	// The tables' defaults, as the upsert's COALESCEs have them.
+	row.SandboxRoomImage = "lite"
+	if f.row != nil && f.row.SandboxRoomImage != "" {
+		row.SandboxRoomImage = f.row.SandboxRoomImage
+	}
+	if p.SandboxRoomImage != nil {
+		row.SandboxRoomImage = *p.SandboxRoomImage
+	}
 	row.SandboxKeepHours = 24
 	if p.SandboxKeepHours != nil {
 		row.SandboxKeepHours = *p.SandboxKeepHours
@@ -317,6 +324,7 @@ type wire struct {
 			CPUs     int32 `json:"cpus"`
 			DiskMB   int32 `json:"disk_mb"`
 		} `json:"workspace_size"`
+		RoomImage string `json:"room_image"`
 		// A pointer, so a null is told from an object.
 		TemplateBuild *struct {
 			Name      string    `json:"name"`
