@@ -4186,9 +4186,13 @@ type Reply struct {
 
 // RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
 // every team's default. `standard` is lite with a browser (Chromium)
-// and the office and PDF tools, and needs a room of at least 768 MB.
-// A change gives the team's rooms new ones on their next use, without
-// the files of the old ones.
+// and the office and PDF tools. A change gives the team's rooms new
+// ones on their next use, without the files of the old ones.
+//
+// In a save, leave it out to keep the stored image. `standard` is
+// refused with a `template` of the team's own, and with a workspace
+// size under 768 MB of memory, whether that size is sent or stored; a
+// save that crosses another save doing the other is a 409.
 type RoomImage string
 
 // Run defines model for Run.
@@ -4430,9 +4434,13 @@ type SandboxSettings struct {
 
 	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
 	// every team's default. `standard` is lite with a browser (Chromium)
-	// and the office and PDF tools, and needs a room of at least 768 MB.
-	// A change gives the team's rooms new ones on their next use, without
-	// the files of the old ones.
+	// and the office and PDF tools. A change gives the team's rooms new
+	// ones on their next use, without the files of the old ones.
+	//
+	// In a save, leave it out to keep the stored image. `standard` is
+	// refused with a `template` of the team's own, and with a workspace
+	// size under 768 MB of memory, whether that size is sent or stored; a
+	// save that crosses another save doing the other is a 409.
 	RoomImage RoomImage `json:"room_image" yaml:"room_image"`
 
 	// Template E2B only: a template of the team's own that rooms start from,
@@ -4474,9 +4482,15 @@ type SandboxSettingsRequest struct {
 	// self-hosted and takes a url and its token as the key.
 	Provider SandboxProvider `json:"provider" yaml:"provider"`
 
-	// RoomImage Omit it to keep the stored image. `standard` is refused with a
-	// `template` of the team's own, and with a workspace size under
-	// 768 MB of memory, whether that size is sent or stored.
+	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
+	// every team's default. `standard` is lite with a browser (Chromium)
+	// and the office and PDF tools. A change gives the team's rooms new
+	// ones on their next use, without the files of the old ones.
+	//
+	// In a save, leave it out to keep the stored image. `standard` is
+	// refused with a `template` of the team's own, and with a workspace
+	// size under 768 MB of memory, whether that size is sent or stored; a
+	// save that crosses another save doing the other is a 409.
 	RoomImage *RoomImage `json:"room_image,omitempty" yaml:"room_image,omitempty"`
 
 	// Template E2B only, optional; a template name, or owner/name for another team's public one
