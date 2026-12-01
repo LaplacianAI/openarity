@@ -22,10 +22,10 @@ type CodeStore interface {
 	BeginCodeCall(ctx context.Context, arg db.BeginCodeCallParams) (int64, error)
 	EndCodeCall(ctx context.Context, arg db.EndCodeCallParams) error
 	ListCodeCellCalls(ctx context.Context, arg db.ListCodeCellCallsParams) ([]db.ListCodeCellCallsRow, error)
-	PreviousTranscriptRun(ctx context.Context, runID uuid.UUID) (uuid.UUID, error)
+	TranscriptRunAt(ctx context.Context, arg db.TranscriptRunAtParams) (uuid.UUID, error)
 }
 
-// The states a script's call ends in; begun, it is "started".
+// The states a script's call ends in; begun, it is started (the query's).
 const (
 	codeCallDone      = "done"
 	codeCallSuspended = "suspended"
@@ -44,7 +44,8 @@ var (
 
 // journal is one run's agent.CallJournal, keeping only what the account of a
 // stopped script needs: no call's arguments or result. Each write is its own
-// statement, so nothing is held open across a tool.
+// statement, so nothing is held open across a tool. A run's call ids are
+// unique, as its gate's approvals already need, so no cell runs twice.
 type journal struct {
 	store CodeStore
 	run   uuid.UUID
@@ -54,21 +55,19 @@ func (j journal) Open(ctx context.Context, cell string, now time.Time) (time.Tim
 	return j.store.OpenCodeCell(ctx, db.OpenCodeCellParams{RunID: j.run, CellKey: cell, StartedAt: now})
 }
 
-// Lookup finds a call that asked to wait, which is made when its cell runs
-// again. Any other call recorded stops the script rather than be answered
-// with a result the record never kept; under the brain's gate no cell runs
-// again, so this is a guard, not a path.
+// Lookup refuses any call recorded: the record keeps no result to answer it
+// with, and nothing in the brain runs a cell again, its gate never
+// suspending a call. A cell run again stops there rather than make the call
+// twice.
 func (j journal) Lookup(ctx context.Context, cell string, seq int) (agent.JournalEntry, bool, error) {
-	row, err := j.store.GetCodeCall(ctx, db.GetCodeCallParams{RunID: j.run, CellKey: cell, Seq: int64(seq)})
+	_, err := j.store.GetCodeCall(ctx, db.GetCodeCallParams{RunID: j.run, CellKey: cell, Seq: int64(seq)})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return agent.JournalEntry{}, false, nil
 	case err != nil:
 		return agent.JournalEntry{}, false, err
-	case row.State != codeCallSuspended:
-		return agent.JournalEntry{}, false, errNoReplay
 	}
-	return agent.JournalEntry{Name: row.Tool, Suspended: true}, true, nil
+	return agent.JournalEntry{}, false, errNoReplay
 }
 
 func (j journal) Begin(ctx context.Context, cell string, seq int, name string, args json.RawMessage) error {
@@ -88,15 +87,16 @@ func (j journal) End(ctx context.Context, cell string, seq int, e agent.JournalE
 	}
 	return j.store.EndCodeCall(ctx, db.EndCodeCallParams{
 		RunID: j.run, CellKey: cell, Seq: int64(seq), Tool: toolName(e.Name, e.Args),
-		State: state, Failure: clipTo(storable(oneLine(e.Failure)), failureKeptAt), Files: int64(e.Files),
+		State: state, Failure: clipTo(storable(oneLine(e.Failure)), failureKeptAt),
 	})
 }
 
-// toolName is the tool a call reached, through call as well, as a text
-// column holds it.
+// toolName is the tool a call reached, through call as well, on one line as
+// a text column holds it: the script names it, and a newline in it would
+// forge a line of the account.
 func toolName(name string, args json.RawMessage) string {
 	inner := agent.Inner(agent.ToolCall{Name: name, Arguments: args}).Name
-	return clipTo(storable(inner), toolNameMax)
+	return clipTo(storable(oneLine(inner)), toolNameMax)
 }
 
 // storable is s as a Postgres text column takes it: valid UTF-8, no NUL.
@@ -104,19 +104,25 @@ func storable(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
 }
 
-// scriptAccount is what the model is told of a script run's worker stopped
+// scriptAccount is what the model is told of a script its worker stopped
 // during: which calls finished, and which may or may not have happened. ""
-// when the call is not a script, or its script made no call.
-func scriptAccount(ctx context.Context, s CodeStore, run uuid.UUID, call agent.ToolCall) (string, error) {
+// when the call is not a script, or no record of it is found. runOf is the
+// run whose record it is, asked only of a script: false when none.
+func scriptAccount(ctx context.Context, s CodeStore, call agent.ToolCall, runOf func() (uuid.UUID, bool, error)) (string, error) {
 	if call.Name != agent.RunCodeToolName {
 		return "", nil
 	}
 	var a struct {
 		Source string `json:"source"`
 	}
-	// Arguments run_code refused never ran, and left no record to read.
-	if err := json.Unmarshal(call.Arguments, &a); err != nil || a.Source == "" {
-		return "", nil //nolint:nilerr // a script that never ran has nothing to tell
+	// Arguments run_code refused never ran: no source, or none recorded under it.
+	_ = json.Unmarshal(call.Arguments, &a)
+	if a.Source == "" {
+		return "", nil
+	}
+	run, found, err := runOf()
+	if err != nil || !found {
+		return "", err
 	}
 	rows, err := s.ListCodeCellCalls(ctx, db.ListCodeCellCallsParams{RunID: run, CellKey: agent.CellKey(call.ID, a.Source)})
 	if err != nil {

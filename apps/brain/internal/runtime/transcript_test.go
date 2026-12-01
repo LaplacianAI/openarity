@@ -32,7 +32,7 @@ func answered(id string) agent.Message {
 
 // closeCalls closes with nothing known of every call.
 func closeCalls(msgs []agent.Message) []agent.Message {
-	got, err := closeCallsWith(msgs, func(agent.ToolCall) (string, error) { return "", nil })
+	got, err := closeCallsWith(msgs, func(agent.ToolCall, int) (string, error) { return "", nil })
 	if err != nil {
 		panic(err)
 	}

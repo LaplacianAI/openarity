@@ -15,7 +15,8 @@ CREATE TABLE code_cells (
 
 -- Only what the account needs: the tool, how far the call got, and a short
 -- failure. No arguments and no result are kept, so a tool's data is not held
--- a second time; nothing runs a script again from its record.
+-- a second time; nothing runs a script again from its record, and a cell run
+-- again is refused at its first recorded call.
 -- A call begun is 'started' until it ends: 'done', or 'suspended' when it
 -- asked to wait and was not made. A 'started' row a run left is a call the
 -- worker stopped during.
@@ -26,13 +27,11 @@ CREATE TABLE code_calls (
     tool     text   NOT NULL,
     state    text   NOT NULL,
     failure  text   NOT NULL DEFAULT '',
-    files    bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (run_id, cell_key, seq),
     CONSTRAINT code_calls_cell_fk
         FOREIGN KEY (run_id, cell_key) REFERENCES code_cells (run_id, cell_key) ON DELETE CASCADE,
     CONSTRAINT code_calls_seq_positive CHECK (seq > 0),
-    CONSTRAINT code_calls_state_known CHECK (state IN ('started', 'done', 'suspended')),
-    CONSTRAINT code_calls_files_counted CHECK (files >= 0)
+    CONSTRAINT code_calls_state_known CHECK (state IN ('started', 'done', 'suspended'))
 );
 
 -- +goose Down

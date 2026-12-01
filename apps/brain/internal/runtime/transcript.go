@@ -39,7 +39,7 @@ func transcriptOf(row db.Run) string {
 func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) (bool, []agent.Message, error) {
 	if row.Transcript == nil { // a delegate, or a run from before shared transcripts
 		if len(msgs) > 0 {
-			closed, err := e.closeCalls(ctx, row.ID, msgs)
+			closed, err := e.closeCalls(ctx, row, msgs)
 			return true, closed, err
 		}
 		first, err := e.firstMessage(ctx, row)
@@ -48,7 +48,7 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 
 	if row.TranscriptFrom != nil {
 		from := int(*row.TranscriptFrom)
-		closed, err := e.closeCalls(ctx, row.ID, msgs)
+		closed, err := e.closeCalls(ctx, row, msgs)
 		if err != nil || len(msgs) > from {
 			return true, closed, err
 		}
@@ -62,11 +62,7 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 	}
 	// What an earlier run left open is closed: its requests are its own.
 	stored := len(msgs)
-	prev, err := e.leftOpenBy(ctx, row)
-	if err != nil {
-		return false, nil, err
-	}
-	if msgs, err = e.closeCalls(ctx, prev, msgs); err != nil {
+	if msgs, err = e.closeCalls(ctx, row, msgs); err != nil {
 		return false, nil, err
 	}
 	// The earlier runs' tool results are theirs too: sent as handles, which
@@ -131,34 +127,38 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message,
 	return msg, nil
 }
 
-// closeCalls closes the transcript's open calls, a script's with what run's
-// record says it did. A read that fails fails the close: telling the model
-// nothing is known of a script that sent half its emails is worse than a run
-// that starts again.
-func (e *Executor) closeCalls(ctx context.Context, run uuid.UUID, msgs []agent.Message) ([]agent.Message, error) {
-	return closeCallsWith(msgs, func(call agent.ToolCall) (string, error) {
-		return scriptAccount(ctx, e.store, run, call)
+// closeCalls closes the transcript's open calls, a script's with what the
+// record of the run that called it says it did: the run's own, for a
+// delegate, whose transcript is its own; otherwise the run whose place in the
+// conversation's transcript comes at or before the call. A read that fails
+// fails the close: telling the model nothing is known of a script that sent
+// half its emails is worse than a run that starts again.
+func (e *Executor) closeCalls(ctx context.Context, row db.Run, msgs []agent.Message) ([]agent.Message, error) {
+	return closeCallsWith(msgs, func(call agent.ToolCall, at int) (string, error) {
+		return scriptAccount(ctx, e.store, call, func() (uuid.UUID, bool, error) {
+			if row.Transcript == nil {
+				return row.ID, true, nil
+			}
+			run, err := e.store.TranscriptRunAt(ctx, db.TranscriptRunAtParams{
+				Transcript: *row.Transcript, Position: int32(at), //nolint:gosec // a transcript is never 2^31 messages
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return uuid.Nil, false, nil
+			}
+			if err != nil {
+				return uuid.Nil, false, fmt.Errorf("finding the run that called %s: %w", call.ID, err)
+			}
+			return run, true, nil
+		})
 	})
-}
-
-// leftOpenBy is the run whose record closes what row finds open in its
-// transcript as it starts: the run before it, or none.
-func (e *Executor) leftOpenBy(ctx context.Context, row db.Run) (uuid.UUID, error) {
-	prev, err := e.store.PreviousTranscriptRun(ctx, row.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, nil
-	}
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("finding the run before %s: %w", row.ID, err)
-	}
-	return prev, nil
 }
 
 // closeCallsWith gives a result to every call of the transcript's last turn
 // that has none: a run stopped while a tool ran leaves its call open, and the
 // next request would be refused for it. The result is what account says of
-// the call, or that nothing is known of it. A turn's files message stays last.
-func closeCallsWith(msgs []agent.Message, account func(agent.ToolCall) (string, error)) ([]agent.Message, error) {
+// the call, at the transcript's position of the message that made it, or that
+// nothing is known of it. A turn's files message stays last.
+func closeCallsWith(msgs []agent.Message, account func(call agent.ToolCall, at int) (string, error)) ([]agent.Message, error) {
 	end := len(msgs)
 	if end > 0 && msgs[end-1].Role == agent.RoleUser && msgs[end-1].Attached {
 		end--
@@ -185,7 +185,7 @@ func closeCallsWith(msgs []agent.Message, account func(agent.ToolCall) (string, 
 		if answered[call.ID] {
 			continue
 		}
-		said, err := account(call)
+		said, err := account(call, last)
 		if err != nil {
 			return nil, err
 		}

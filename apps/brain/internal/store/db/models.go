@@ -158,7 +158,6 @@ type CodeCall struct {
 	Tool    string
 	State   string
 	Failure string
-	Files   int64
 }
 
 type CodeCell struct {

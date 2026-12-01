@@ -15,9 +15,7 @@ import (
 const beginCodeCall = `-- name: BeginCodeCall :execrows
 INSERT INTO code_calls (run_id, cell_key, seq, tool, state)
 VALUES ($1, $2, $3, $4, 'started')
-ON CONFLICT (run_id, cell_key, seq) DO UPDATE
-SET tool = EXCLUDED.tool, state = 'started', failure = '', files = 0
-WHERE code_calls.state = 'suspended'
+ON CONFLICT (run_id, cell_key, seq) DO NOTHING
 `
 
 type BeginCodeCallParams struct {
@@ -27,8 +25,8 @@ type BeginCodeCallParams struct {
 	Tool    string
 }
 
-// A call begun: a new row, or over one that asked to wait. Over a call begun
-// or ended it writes nothing, and the caller is told by the count.
+// A call begun. Over a call already recorded it writes nothing, and the
+// caller is told by the count.
 func (q *Queries) BeginCodeCall(ctx context.Context, arg BeginCodeCallParams) (int64, error) {
 	result, err := q.db.Exec(ctx, beginCodeCall,
 		arg.RunID,
@@ -43,10 +41,10 @@ func (q *Queries) BeginCodeCall(ctx context.Context, arg BeginCodeCallParams) (i
 }
 
 const endCodeCall = `-- name: EndCodeCall :exec
-INSERT INTO code_calls (run_id, cell_key, seq, tool, state, failure, files)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO code_calls (run_id, cell_key, seq, tool, state, failure)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (run_id, cell_key, seq) DO UPDATE
-SET tool = EXCLUDED.tool, state = EXCLUDED.state, failure = EXCLUDED.failure, files = EXCLUDED.files
+SET tool = EXCLUDED.tool, state = EXCLUDED.state, failure = EXCLUDED.failure
 WHERE code_calls.state <> 'done'
 `
 
@@ -57,7 +55,6 @@ type EndCodeCallParams struct {
 	Tool    string
 	State   string
 	Failure string
-	Files   int64
 }
 
 // A call ended, done or asking to wait, over its begun row or without one;
@@ -70,13 +67,12 @@ func (q *Queries) EndCodeCall(ctx context.Context, arg EndCodeCallParams) error 
 		arg.Tool,
 		arg.State,
 		arg.Failure,
-		arg.Files,
 	)
 	return err
 }
 
 const getCodeCall = `-- name: GetCodeCall :one
-SELECT run_id, cell_key, seq, tool, state, failure, files FROM code_calls
+SELECT run_id, cell_key, seq, tool, state, failure FROM code_calls
 WHERE run_id = $1 AND cell_key = $2 AND seq = $3
 `
 
@@ -96,7 +92,6 @@ func (q *Queries) GetCodeCall(ctx context.Context, arg GetCodeCallParams) (CodeC
 		&i.Tool,
 		&i.State,
 		&i.Failure,
-		&i.Files,
 	)
 	return i, err
 }
@@ -168,25 +163,4 @@ func (q *Queries) OpenCodeCell(ctx context.Context, arg OpenCodeCellParams) (tim
 	var started_at time.Time
 	err := row.Scan(&started_at)
 	return started_at, err
-}
-
-const previousTranscriptRun = `-- name: PreviousTranscriptRun :one
-SELECT r.id
-FROM runs r
-JOIN runs cur ON cur.id = $1::uuid
-WHERE r.session_id = cur.session_id
-  AND r.transcript = cur.transcript
-  AND r.id <> cur.id
-  AND (r.created_at, r.id) < (cur.created_at, cur.id)
-ORDER BY r.created_at DESC, r.id DESC
-LIMIT 1
-`
-
-// The run before this one in its conversation's transcript: the one that
-// left whatever this one finds open. None for the first.
-func (q *Queries) PreviousTranscriptRun(ctx context.Context, runID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, previousTranscriptRun, runID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }

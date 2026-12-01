@@ -11,22 +11,20 @@ RETURNING started_at;
 SELECT * FROM code_calls
 WHERE run_id = $1 AND cell_key = $2 AND seq = $3;
 
--- A call begun: a new row, or over one that asked to wait. Over a call begun
--- or ended it writes nothing, and the caller is told by the count.
+-- A call begun. Over a call already recorded it writes nothing, and the
+-- caller is told by the count.
 -- name: BeginCodeCall :execrows
 INSERT INTO code_calls (run_id, cell_key, seq, tool, state)
 VALUES ($1, $2, $3, $4, 'started')
-ON CONFLICT (run_id, cell_key, seq) DO UPDATE
-SET tool = EXCLUDED.tool, state = 'started', failure = '', files = 0
-WHERE code_calls.state = 'suspended';
+ON CONFLICT (run_id, cell_key, seq) DO NOTHING;
 
 -- A call ended, done or asking to wait, over its begun row or without one;
 -- never over a call already done, so a record is not wound back.
 -- name: EndCodeCall :exec
-INSERT INTO code_calls (run_id, cell_key, seq, tool, state, failure, files)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO code_calls (run_id, cell_key, seq, tool, state, failure)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (run_id, cell_key, seq) DO UPDATE
-SET tool = EXCLUDED.tool, state = EXCLUDED.state, failure = EXCLUDED.failure, files = EXCLUDED.files
+SET tool = EXCLUDED.tool, state = EXCLUDED.state, failure = EXCLUDED.failure
 WHERE code_calls.state <> 'done';
 
 -- A run's script's calls, in order, for the account a run gives the model of
@@ -36,16 +34,3 @@ SELECT seq, tool, state, failure
 FROM code_calls
 WHERE run_id = $1 AND cell_key = $2
 ORDER BY seq;
-
--- The run before this one in its conversation's transcript: the one that
--- left whatever this one finds open. None for the first.
--- name: PreviousTranscriptRun :one
-SELECT r.id
-FROM runs r
-JOIN runs cur ON cur.id = sqlc.arg('run_id')::uuid
-WHERE r.session_id = cur.session_id
-  AND r.transcript = cur.transcript
-  AND r.id <> cur.id
-  AND (r.created_at, r.id) < (cur.created_at, cur.id)
-ORDER BY r.created_at DESC, r.id DESC
-LIMIT 1;
