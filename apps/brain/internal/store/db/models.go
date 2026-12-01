@@ -208,6 +208,7 @@ type E2BTemplate struct {
 	StartedAt       time.Time
 	UpdatedAt       time.Time
 	Size            string
+	RoomImage       string
 }
 
 type GraphOutbox struct {
@@ -823,6 +824,7 @@ type TeamSetting struct {
 	SchedulesPerMember            int32
 	SchedulesPerTeam              int32
 	FiresPerHour                  int32
+	SandboxRoomImage              string
 }
 
 type User struct {

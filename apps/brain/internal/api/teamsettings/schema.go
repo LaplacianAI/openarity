@@ -33,6 +33,8 @@ type sandbox struct {
 	// WorkspaceSize is the team's size for its workspace rooms; null is the
 	// provider's own.
 	WorkspaceSize *size `json:"workspace_size"`
+	// RoomImage is the image the team's rooms start from: lite or standard.
+	RoomImage string `json:"room_image"`
 	// TemplateBuild is the room template the brain builds in an E2B team's
 	// account, when the team names none of its own; null otherwise, or when
 	// none has been asked for yet.
@@ -118,6 +120,8 @@ type sandboxRequest struct {
 	KeepHours     *int32       `json:"keep_hours"`
 	IdleMinutes   maybe[int32] `json:"idle_minutes"`
 	WorkspaceSize maybe[size]  `json:"workspace_size"`
+	// RoomImage is lite or standard; left out, the stored one stays.
+	RoomImage *string `json:"room_image"`
 }
 
 // size is a workspace room's memory, CPUs and disk.

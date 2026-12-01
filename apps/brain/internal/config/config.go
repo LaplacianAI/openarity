@@ -87,11 +87,15 @@ type Config struct {
 	BrowserProxyBind string `env:"BROWSER_PROXY_BIND" envDefault:""`
 
 	/* Sandbox Configuration */
-	// SandboxImage overrides the image a team's command MCP server's room
-	// starts from on sandboxd and Daytona. Empty means the brain's own choice:
-	// the room image built with this very brain, or latest when it does not
-	// know which commit it is. E2B starts rooms from the team's template.
+	// SandboxImage overrides the lite room image, which a team's rooms start
+	// from unless it chose standard. Empty means the brain's own choice: the
+	// room image built with this very brain, or latest when it does not know
+	// which commit it is. An E2B team's template is built from it.
 	SandboxImage string `env:"SANDBOX_IMAGE" envDefault:""`
+	// SandboxImageStandard overrides the standard room image, for the teams
+	// that chose it, as SandboxImage does lite. An operator who mirrors the
+	// images sets both.
+	SandboxImageStandard string `env:"SANDBOX_IMAGE_STANDARD" envDefault:""`
 	// SandboxIdle is how long a room may go unused before the reaper deletes
 	// it; the next call to its server starts a fresh one.
 	SandboxIdle time.Duration `env:"SANDBOX_IDLE" envDefault:"30m"`
@@ -116,7 +120,7 @@ func (c *Config) String() string {
 			"SecretsBackend:%s SecretsAddr:%s "+
 			"ObjectsBackend:%s ObjectsPath:%s ObjectsEndpoint:%s ObjectsBucket:%s "+
 			"LLMBaseURL:%s SkillImportHosts:%v MCPPrivateNetworks:%v MCPRegistryURL:%s BrowserProxyBind:%s "+
-			"EmbeddingBaseURL:%s EmbeddingModel:%s EmbeddingDimensions:%d TeamPurgeAfter:%s SandboxImage:%s SandboxIdle:%s}",
+			"EmbeddingBaseURL:%s EmbeddingModel:%s EmbeddingDimensions:%d TeamPurgeAfter:%s SandboxImage:%s SandboxImageStandard:%s SandboxIdle:%s}",
 		c.Environment,
 		c.LogLevel,
 		c.APIBind,
@@ -142,6 +146,7 @@ func (c *Config) String() string {
 		c.EmbeddingDimensions,
 		c.TeamPurgeAfter,
 		c.SandboxImage,
+		c.SandboxImageStandard,
 		c.SandboxIdle,
 	)
 }

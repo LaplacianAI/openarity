@@ -65,8 +65,8 @@ type Secrets interface {
 
 // Templates builds the room template in an E2B team's account.
 type Templates interface {
-	Want(ctx context.Context, team, key uuid.UUID, size *sandboxpkg.Size, retry time.Duration) (db.E2BTemplate, error)
-	Current(ctx context.Context, team, key uuid.UUID, size *sandboxpkg.Size) (db.E2BTemplate, bool, error)
+	Want(ctx context.Context, team, key uuid.UUID, shape sandboxpkg.Shape, retry time.Duration) (db.E2BTemplate, error)
+	Current(ctx context.Context, team, key uuid.UUID, shape sandboxpkg.Shape) (db.E2BTemplate, bool, error)
 }
 
 type handler struct {
@@ -202,8 +202,12 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 				h.forget(r.Context(), teamID, path)
 			}
 		}
-		if raced(err) {
+		if violates(err, "team_settings_compaction_tokens_order") {
 			http.Error(w, "the team's compaction settings changed while saving; read them again and retry", http.StatusConflict)
+			return
+		}
+		if violates(err, "team_settings_sandbox_room_image_memory") {
+			http.Error(w, "the team's room image or workspace size changed while saving; read them again and retry", http.StatusConflict)
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to save team settings", err)
@@ -239,19 +243,19 @@ func (h *handler) build(ctx context.Context, row db.TeamSetting, req buildReques
 		row.SandboxTemplate != nil || row.SandboxSecretID == nil {
 		return nil
 	}
-	size := roomSize(row)
+	size, image := roomSize(row), sandboxpkg.Image(row.SandboxRoomImage)
 	var b db.E2BTemplate
 	var err error
 	found := true
 	if req == askForBuild {
 		if size != nil {
-			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, nil, 0); err != nil {
+			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image}, 0); err != nil {
 				h.logger.WarnContext(ctx, "the team's default room template was not asked for", "team_id", row.TeamID, "error", err)
 			}
 		}
-		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, size, 0)
+		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, Size: size}, 0)
 	} else {
-		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, size)
+		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, Size: size})
 	}
 	if err != nil {
 		h.logger.WarnContext(ctx, "the team's room template was not read or asked for", "team_id", row.TeamID, "error", err)
@@ -263,14 +267,15 @@ func (h *handler) build(ctx context.Context, row db.TeamSetting, req buildReques
 	return &templateBuild{Name: b.Name, Status: b.Status, Error: b.Error, UpdatedAt: b.UpdatedAt}
 }
 
-// raced is a save whose token lines were checked against settings another
-// save changed before this one wrote: one sent only the lowest, the other
-// only the highest, and together they cross. The table refuses the pair, so
-// nothing is wrong in it; the caller reads the settings again and retries.
-func raced(err error) bool {
+// violates is a save refused by one of the table's checks that holds two
+// columns together, which validate checked against settings another save
+// changed before this one wrote: one sent the lowest tokens and the other the
+// highest, or one chose standard and the other shrank the workspace, and
+// together they cross. Nothing is wrong in the table; the caller reads the
+// settings again and retries.
+func violates(err error, constraint string) bool {
 	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23514" &&
-		pg.ConstraintName == "team_settings_compaction_tokens_order"
+	return errors.As(err, &pg) && pg.Code == "23514" && pg.ConstraintName == constraint
 }
 
 func (h *handler) stored(ctx context.Context, teamID uuid.UUID) (db.TeamSetting, bool, error) {
@@ -418,6 +423,7 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 			KeepHours:     row.SandboxKeepHours,
 			IdleMinutes:   row.SandboxIdleMinutes,
 			WorkspaceSize: sizeOf(row),
+			RoomImage:     row.SandboxRoomImage,
 		},
 		Browser:                browserView(row),
 		Improvement:            row.Improvement,
@@ -458,7 +464,7 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 func defaults() settings {
 	return settings{
 		Search:                 search{Provider: providerNone},
-		Sandbox:                sandbox{Provider: string(sandboxpkg.None), KeepHours: defaultKeepHours},
+		Sandbox:                sandbox{Provider: string(sandboxpkg.None), KeepHours: defaultKeepHours, RoomImage: string(sandboxpkg.Lite)},
 		Browser:                browser{Provider: string(browserpkg.None)},
 		ImprovementSampleShare: defaultSampleShare,
 		ImprovementDailyPasses: defaultDailyPasses,
@@ -481,9 +487,12 @@ func defaults() settings {
 	}
 }
 
-// lifecycle is the stop and keep times and the size to save: what the
-// request sends, and what is stored for what it leaves out. A save of the
-// model or anything else that sends no sandbox keeps all of them.
+// lifecycle is the stop and keep times, the size and the room image to save:
+// what the request sends, and what is stored for what it leaves out. A save
+// of the model or anything else that sends no sandbox keeps all of them. The
+// times and the size are copied from what is stored, since their null means
+// the provider's or the deployment's; the image has no such null, so a
+// request that leaves it out sends null and the query's COALESCE keeps it.
 func lifecycle(p *db.UpsertTeamSettingsParams, s *sandboxRequest, stored *db.TeamSetting) {
 	if stored != nil {
 		p.SandboxKeepHours = &stored.SandboxKeepHours
@@ -500,6 +509,9 @@ func lifecycle(p *db.UpsertTeamSettingsParams, s *sandboxRequest, stored *db.Tea
 	if s.IdleMinutes.Set {
 		p.SandboxIdleMinutes = s.IdleMinutes.Value
 	}
+	// Null keeps the stored image (the query's COALESCE), so a save that
+	// leaves it out never resets it.
+	p.SandboxRoomImage = s.RoomImage
 	if s.WorkspaceSize.Set {
 		p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb = nil, nil, nil
 		if z := s.WorkspaceSize.Value; z != nil {

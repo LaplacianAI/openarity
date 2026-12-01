@@ -8223,10 +8223,12 @@ components:
 
     SandboxSettings:
       type: object
-      required: [provider, key_set]
+      required: [provider, key_set, room_image]
       description: |
-        Where the team's command MCP servers run. What a room starts from is
-        the brain's choice, but for an E2B team's template.
+        Where the team's rooms run: its command MCP servers' and its agents'
+        workspaces. What a room starts from is the team's `room_image`, which
+        the brain resolves for the provider, unless an E2B team names a
+        template of its own.
       properties:
         provider:
           $ref: "#/components/schemas/SandboxProvider"
@@ -8239,10 +8241,10 @@ components:
           type: string
           nullable: true
           description: |
-            E2B only: a template of the team's own that rooms start from;
-            null for the one the brain builds of its room image in the team's
-            E2B account (see `template_build`). Every other provider is given
-            the brain's own image.
+            E2B only: a template of the team's own that rooms start from,
+            whatever the `room_image`; null for the one the brain builds of the
+            team's room image in its E2B account (see `template_build`). Every
+            other provider is given the brain's image.
         key_set:
           type: boolean
           description: Whether a key is stored. The key itself is never returned.
@@ -8268,6 +8270,8 @@ components:
           $ref: "#/components/schemas/WorkspaceSize"
           nullable: true
           description: The size of the team's workspace rooms; null is the provider's own.
+        room_image:
+          $ref: "#/components/schemas/RoomImage"
         template_build:
           $ref: "#/components/schemas/SandboxTemplateBuild"
           nullable: true
@@ -8276,6 +8280,20 @@ components:
             room image in the team's account, at the team's workspace size when
             it has one, asked for when the sandbox is saved. Null for every
             other sandbox, and before one is asked for.
+
+    RoomImage:
+      type: string
+      enum: [lite, standard]
+      description: |
+        What the team's rooms start from. `lite` is Node, Python and uv, and
+        every team's default. `standard` is lite with a browser (Chromium)
+        and the office and PDF tools. A change gives the team's rooms new
+        ones on their next use, without the files of the old ones.
+
+        In a save, leave it out to keep the stored image. `standard` is
+        refused with a `template` of the team's own, and with a workspace
+        size under 768 MB of memory, whether that size is sent or stored; a
+        save that crosses another save doing the other is a 409.
 
     WorkspaceSize:
       type: object
@@ -8573,6 +8591,8 @@ components:
           $ref: "#/components/schemas/WorkspaceSize"
           nullable: true
           description: Omit it to keep the stored size; null is the provider's.
+        room_image:
+          $ref: "#/components/schemas/RoomImage"
 
     BrowserSettingsRequest:
       type: object

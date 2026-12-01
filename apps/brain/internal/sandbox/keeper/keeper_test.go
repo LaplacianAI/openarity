@@ -685,32 +685,45 @@ func TestARoomAtAnotherProviderIsNotReused(t *testing.T) {
 	}
 }
 
-// Images: the brain chooses, and a team names one only to E2B.
+// Images: the brain resolves the team's choice for its provider, and a team
+// names one of its own only to E2B.
 func TestTheBrainChoosesTheRoomImage(t *testing.T) {
 	t.Parallel()
 
 	commit := keeper.Images{Commit: "abc1234"}
 	latest := keeper.Images{}
 	override := keeper.Images{Override: "registry.example/room:7", Commit: "abc1234"}
+	both := keeper.Images{Override: "registry.example/room:7", OverrideStandard: "registry.example/room:7-standard", Commit: "abc1234"}
+	lite, standard := sandbox.Lite, sandbox.Standard
 
 	for name, tc := range map[string]struct {
 		images   keeper.Images
 		provider sandbox.Provider
 		template string
+		image    sandbox.Image
 		want     string
 	}{
-		"sandboxd, built from a commit": {commit, sandbox.Sandboxd, "", "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234"},
-		"sandboxd, no commit":           {latest, sandbox.Sandboxd, "", "ghcr.io/laplacianai/openarity-sandbox:latest"},
-		"daytona says it is an image":   {commit, sandbox.Daytona, "", "image:ghcr.io/laplacianai/openarity-sandbox:sha-abc1234"},
-		"the operator's override":       {override, sandbox.Sandboxd, "", "registry.example/room:7"},
-		"the override on daytona":       {override, sandbox.Daytona, "", "image:registry.example/room:7"},
-		"e2b's built template":          {commit, sandbox.E2B, "", "openarity-sandbox-abc1234"},
-		"e2b's template cut to 12":      {keeper.Images{Commit: "0123456789abcdef"}, sandbox.E2B, "", "openarity-sandbox-0123456789ab"},
-		"e2b, no commit":                {latest, sandbox.E2B, "", "openarity-sandbox-latest"},
-		"e2b's own template":            {commit, sandbox.E2B, "ours", "ours"},
-		"e2b built from the override":   {override, sandbox.E2B, "", "openarity-sandbox-dcca0994017d"},
+		"sandboxd, built from a commit": {commit, sandbox.Sandboxd, "", lite, "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234"},
+		"sandboxd, no commit":           {latest, sandbox.Sandboxd, "", lite, "ghcr.io/laplacianai/openarity-sandbox:latest"},
+		"daytona says it is an image":   {commit, sandbox.Daytona, "", lite, "image:ghcr.io/laplacianai/openarity-sandbox:sha-abc1234"},
+		"the operator's override":       {override, sandbox.Sandboxd, "", lite, "registry.example/room:7"},
+		"the override on daytona":       {override, sandbox.Daytona, "", lite, "image:registry.example/room:7"},
+		"e2b's built template":          {commit, sandbox.E2B, "", lite, "openarity-sandbox-abc1234"},
+		"e2b's template cut to 12":      {keeper.Images{Commit: "0123456789abcdef"}, sandbox.E2B, "", lite, "openarity-sandbox-0123456789ab"},
+		"e2b, no commit":                {latest, sandbox.E2B, "", lite, "openarity-sandbox-latest"},
+		"e2b's own template":            {commit, sandbox.E2B, "ours", lite, "ours"},
+		"e2b built from the override":   {override, sandbox.E2B, "", lite, "openarity-sandbox-dcca0994017d"},
+
+		"standard on sandboxd":             {commit, sandbox.Sandboxd, "", standard, "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234-standard"},
+		"standard, no commit":              {latest, sandbox.Sandboxd, "", standard, "ghcr.io/laplacianai/openarity-sandbox:latest-standard"},
+		"standard on daytona":              {commit, sandbox.Daytona, "", standard, "image:ghcr.io/laplacianai/openarity-sandbox:sha-abc1234-standard"},
+		"standard ignores lite's override": {override, sandbox.Sandboxd, "", standard, "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234-standard"},
+		"standard's own override":          {both, sandbox.Sandboxd, "", standard, "registry.example/room:7-standard"},
+		"standard's e2b template":          {commit, sandbox.E2B, "", standard, "openarity-sandbox-standard-abc1234"},
+		"standard's e2b, no commit":        {latest, sandbox.E2B, "", standard, "openarity-sandbox-standard-latest"},
+		"e2b's own template still wins":    {commit, sandbox.E2B, "ours", standard, "ours"},
 	} {
-		if got := tc.images.For(tc.provider, tc.template); got != tc.want {
+		if got := tc.images.For(tc.provider, tc.template, tc.image); got != tc.want {
 			t.Errorf("%s: image = %q, want %q", name, got, tc.want)
 		}
 	}
@@ -729,6 +742,43 @@ func TestARoomStartsFromTheChosenImage(t *testing.T) {
 
 	if got := w.rooms.Created()[0].Image; got != "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234" {
 		t.Errorf("image = %q", got)
+	}
+}
+
+// A team that chooses standard has its rooms start from the standard image,
+// a room made from lite is replaced on its next use, and going back to lite
+// replaces it again. The room is a command server's, which is given no size.
+func TestATeamsRoomImageIsWhatItsRoomsStartFrom(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	k := keeper.New(w.store, w.secrets, func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil },
+		http.DefaultClient, keeper.Images{Commit: "abc1234"}, logger)
+
+	w.ensure(k, want())
+	if _, err := w.store.Pool().Exec(t.Context(),
+		`UPDATE team_settings SET sandbox_room_image = 'standard' WHERE team_id = $1`, w.team); err != nil {
+		t.Fatal(err)
+	}
+	w.ensure(k, want())
+
+	made := w.rooms.Created()
+	if len(made) != 2 {
+		t.Fatalf("%d rooms made, want the lite one replaced", len(made))
+	}
+	if got := made[1].Image; got != "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234-standard" {
+		t.Errorf("image = %q, want the standard one", got)
+	}
+
+	// And back: lite again is another new room, from lite.
+	if _, err := w.store.Pool().Exec(t.Context(),
+		`UPDATE team_settings SET sandbox_room_image = 'lite' WHERE team_id = $1`, w.team); err != nil {
+		t.Fatal(err)
+	}
+	w.ensure(k, want())
+	if made = w.rooms.Created(); len(made) != 3 || made[2].Image != "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234" {
+		t.Fatalf("%d rooms made, the last from %q; want a third, from lite", len(made), made[len(made)-1].Image)
 	}
 }
 
