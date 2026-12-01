@@ -53,7 +53,7 @@ function gbOf(mb: number): string {
 }
 
 /** GB as typed, in MB; null when it is not a number. */
-function mbOf(raw: string): number | null {
+export function mbOf(raw: string): number | null {
   const t = raw.trim();
   return /^\d+(\.\d+)?$/.test(t) || /^\.\d+$/.test(t) ? Math.round(Number(t) * 1024) : null;
 }

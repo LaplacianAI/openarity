@@ -903,6 +903,12 @@ export type BrowserProvider =
  * `updated_at` null. The search key is never returned; `key_set` says
  * whether there is one.
  */
+/**
+ * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
+ * adds a browser and the office and PDF tools.
+ */
+export type RoomImage = "lite" | "standard";
+
 /** The room template the brain builds in an E2B team's account. */
 export type SandboxTemplateBuild = {
   name: string;
@@ -928,6 +934,8 @@ export type TeamSettings = {
     idle_minutes?: number | null;
     /** The team's workspace size; null is the provider's own. */
     workspace_size?: WorkspaceSize | null;
+    /** What the team's rooms start from. Absent from a brain that predates the choice: lite. */
+    room_image?: RoomImage;
     /**
      * E2B with no template of the team's own: the brain's build of its room
      * image in the team's account. Null before one is asked for, and absent
@@ -1005,6 +1013,11 @@ export type TeamSettingsRequest = {
     idle_minutes?: number | null;
     /** Left out, the stored size stays; null is the provider's. Not for E2B yet. */
     workspace_size?: WorkspaceSize | null;
+    /**
+     * Left out, the stored image stays. `standard` is refused with a template
+     * of the team's own, and with a workspace size under 768 MB.
+     */
+    room_image?: RoomImage;
   };
   /**
    * Left out, the stored browser stays. `api_key` left out keeps the stored

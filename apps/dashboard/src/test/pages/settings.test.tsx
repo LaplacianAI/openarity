@@ -1173,3 +1173,106 @@ describe("its pages", () => {
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
   });
 });
+
+describe("a team's room image", () => {
+  const STANDARD: TeamSettings = {
+    ...SANDBOXD,
+    sandbox: { ...SANDBOXD.sandbox, room_image: "standard" },
+  };
+  const OWN_E2B: TeamSettings = {
+    ...STANDARD,
+    sandbox: { ...STANDARD.sandbox, provider: "e2b", url: null, template: "acme/ours" },
+  };
+  const ask = (patch: Partial<ReturnType<typeof draftOf>>, stored: TeamSettings = SANDBOXD) =>
+    settingsRequest({ ...draftOf(stored), ...patch }, stored);
+  const sandboxOf = (body: unknown) => (body as { sandbox: Record<string, unknown> }).sandbox;
+
+  // A brain from before the choice sends none, and runs lite.
+  it("reads a brain that predates the choice as lite, and no change", () => {
+    expect(draftOf(SANDBOXD).roomImage).toBe("lite");
+    expect(isDirty("sandbox", draftOf(SANDBOXD), SANDBOXD)).toBe(false);
+  });
+
+  // Left out, the brain keeps it: a tab opened before another's change never undoes it.
+  it("sends the image only when it changed", () => {
+    expect(sandboxOf(ask({ keepHours: "48" }, STANDARD))).not.toHaveProperty("room_image");
+    expect(sandboxOf(ask({ roomImage: "standard" }))).toMatchObject({ room_image: "standard" });
+    expect(sandboxOf(ask({ roomImage: "lite" }, STANDARD))).toMatchObject({ room_image: "lite" });
+  });
+
+  it("refuses Standard on a workspace under 0.75 GB, in the page's units", () => {
+    expect(ask({ roomImage: "standard", sizeCustom: true, sizeMemory: "0.5" })).toMatch(
+      /at least 0.75 GB/,
+    );
+    expect(
+      sandboxOf(ask({ roomImage: "standard", sizeCustom: true, sizeMemory: "0.75" })),
+    ).toMatchObject({ room_image: "standard", workspace_size: { memory_mb: 768 } });
+    // The provider's own size is the provider's to give.
+    expect(sandboxOf(ask({ roomImage: "standard", sizeCustom: false }))).toMatchObject({
+      room_image: "standard",
+    });
+  });
+
+  // An own template is its rooms' image: naming one moves a standard team to lite.
+  it("sends lite when a standard team names its own E2B template", () => {
+    expect(
+      sandboxOf(
+        ask(
+          { sandbox: "e2b", sandboxURL: "", sandboxTemplate: "acme/ours", sandboxKey: "k" },
+          STANDARD,
+        ),
+      ),
+    ).toMatchObject({ template: "acme/ours", room_image: "lite" });
+  });
+
+  it("sends nothing about the image when the sandbox is off", () => {
+    expect(sandboxOf(ask({ sandbox: "none", roomImage: "standard" }))).toEqual({
+      provider: "none",
+    });
+  });
+
+  it("shows the stored image, and warns that every room is replaced when it changes", async () => {
+    const seen = brain({
+      ...team(["team:settings"]),
+      "GET /teams/{id}/settings": { body: SANDBOXD },
+      "PUT /teams/{id}/settings": { body: saved(STANDARD) },
+    });
+    at("tools");
+    const sandbox = await screen.findByRole("region", { name: "Sandbox" });
+    const image = within(sandbox).getByRole("radiogroup", { name: "Room image" });
+    expect(within(image).getByRole("radio", { name: "Lite" })).toBeChecked();
+    expect(within(sandbox).getByText(/Node, Python and uv/)).toBeInTheDocument();
+    expect(within(sandbox).queryByText(/each command server a new room/)).toBeNull();
+
+    await userEvent.click(within(image).getByRole("radio", { name: "Standard" }));
+    expect(
+      within(sandbox).getByText(/a browser \(Chromium\) and office tools/),
+    ).toBeInTheDocument();
+    expect(within(sandbox).getByRole("status")).toHaveTextContent("Saving replaces every room");
+
+    await saveIn("Sandbox");
+    await waitFor(() => expect(put(seen)).toBeDefined());
+    expect(put(seen).sandbox).toEqual({
+      provider: "sandboxd",
+      url: "http://sandboxd:8080",
+      room_image: "standard",
+    });
+  });
+
+  it("switches the choice off for a team naming its own E2B template, and says why", async () => {
+    brain({ ...team(["team:settings"]), "GET /teams/{id}/settings": { body: OWN_E2B } });
+    at("tools");
+    const sandbox = await screen.findByRole("region", { name: "Sandbox" });
+    const image = within(sandbox).getByRole("radiogroup", { name: "Room image" });
+    expect(within(image).getByRole("radio", { name: "Lite" })).toBeChecked();
+    expect(within(image).getByRole("radio", { name: "Standard" })).toBeDisabled();
+    expect(within(sandbox).getByText(/Your template is your rooms' image/)).toBeInTheDocument();
+  });
+
+  it("says no room image while the team has no sandbox", async () => {
+    brain({ ...team(["team:settings"]), "GET /teams/{id}/settings": { body: NEVER } });
+    at("tools");
+    const sandbox = await screen.findByRole("region", { name: "Sandbox" });
+    expect(within(sandbox).queryByRole("radiogroup", { name: "Room image" })).toBeNull();
+  });
+});

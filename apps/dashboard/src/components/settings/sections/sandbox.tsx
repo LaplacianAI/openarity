@@ -6,6 +6,13 @@ import { Input } from "@/components/ui/input";
 import { Unit } from "@/components/unit-input";
 import { SANDBOXES } from "@/lib/team-settings/catalogue";
 import type { SettingsDraft } from "@/lib/team-settings/draft";
+import {
+  effectiveImage,
+  imageChanged,
+  ownTemplate as namesOwnTemplate,
+  ROOM_IMAGE_ABOUT,
+  ROOM_IMAGES,
+} from "@/lib/team-settings/room-image";
 import { keepLowered, providerChanged, sizeChanged } from "@/lib/team-settings/workspace";
 
 const SIZES = [
@@ -160,6 +167,54 @@ function Workspaces({
   );
 }
 
+/**
+ * What every room of the team starts from: its conversations' workspaces and
+ * its command servers' rooms alike. A template of the team's own is its
+ * image, so the choice is switched off while one is named.
+ */
+function RoomImageChoice({
+  draft,
+  changed,
+  providerChanged,
+  onChange,
+}: {
+  draft: SettingsDraft;
+  /** Whether saving would start the team's rooms from another image. */
+  changed: boolean;
+  /** Whether saving would move to another sandbox, whose notice says the same. */
+  providerChanged: boolean;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
+  const own = namesOwnTemplate(draft);
+  const image = effectiveImage(draft);
+  return (
+    <div className="space-y-4 border-t border-rule pt-4">
+      <h3 className="text-sm font-medium">Rooms</h3>
+      <fieldset className="space-y-2" aria-describedby="settings-room-image-hint">
+        <legend className="mb-1.5 text-sm font-medium">Image</legend>
+        <Segments
+          label="Room image"
+          value={image}
+          options={ROOM_IMAGES}
+          disabled={own}
+          onChange={(roomImage) => onChange({ roomImage })}
+        />
+        <p id="settings-room-image-hint" className="text-xs text-muted-foreground">
+          {own
+            ? "Your template is your rooms' image. Clear it to choose one here."
+            : `${ROOM_IMAGE_ABOUT[image]} Workspaces and command servers both start from it.`}
+        </p>
+        {changed && !providerChanged ? (
+          <Notice>
+            Saving replaces every room: each conversation gets a new workspace, without the files in
+            its old one, and each command server a new room.
+          </Notice>
+        ) : null}
+      </fieldset>
+    </div>
+  );
+}
+
 /** How far the brain's build of the room template in the team's E2B account is. */
 function TemplateBuildStatus({ build }: { build: SandboxTemplateBuild | null }) {
   if (build === null) {
@@ -278,6 +333,14 @@ export function SandboxSection({
             onChange={(e) => set({ sandboxKey: e.target.value })}
           />
         </Field>
+      ) : null}
+      {draft.sandbox !== "none" ? (
+        <RoomImageChoice
+          draft={draft}
+          changed={imageChanged(draft, stored)}
+          providerChanged={providerChanged(draft, stored)}
+          onChange={(patch) => set(patch)}
+        />
       ) : null}
       {draft.sandbox !== "none" ? (
         <Workspaces

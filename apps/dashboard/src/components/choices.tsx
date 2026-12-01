@@ -158,7 +158,7 @@ export function Segments<T extends string>({
           <RadioGroup.Item
             key={o.value}
             value={o.value}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm text-muted-foreground transition-[color,background-color] duration-(--dur-press) ease-out outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-surface data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-[inset_0_0_0_1px_var(--sheet-edge)] motion-reduce:active:scale-100"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm text-muted-foreground transition-[color,background-color,scale] duration-(--dur-press) ease-out outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-surface data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-[inset_0_0_0_1px_var(--sheet-edge)] motion-reduce:active:scale-100"
           >
             {Icon ? <Icon aria-hidden className={cn("size-3.5", o.tone)} /> : null}
             {o.label}

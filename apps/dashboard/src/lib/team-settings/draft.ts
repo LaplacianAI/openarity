@@ -1,4 +1,10 @@
-import type { BrowserProvider, SandboxProvider, SearchProvider, TeamSettings } from "@/api/types";
+import type {
+  BrowserProvider,
+  RoomImage,
+  SandboxProvider,
+  SearchProvider,
+  TeamSettings,
+} from "@/api/types";
 import type { Picked } from "@/components/picker";
 import { type CompactionDraft, grouped, parseWhole } from "@/lib/compaction";
 import { type EfficiencyDraft, efficiencyDraftOf, spreadOf } from "@/lib/efficiency-settings";
@@ -27,6 +33,8 @@ type DraftFields = EfficiencyDraft &
     sandboxTemplate: string;
     /** Typed only; the stored key is never read back. */
     sandboxKey: string;
+    /** What the team's rooms start from. */
+    roomImage: RoomImage;
     browser: BrowserProvider;
     browserURL: string;
     /** Typed only; the stored key is never read back. */
@@ -73,6 +81,8 @@ export function draftOf(s: TeamSettings): SettingsDraft {
     sandboxURL: s.sandbox?.url ?? "",
     sandboxTemplate: s.sandbox?.template ?? "",
     sandboxKey: "",
+    // A brain from before the choice runs lite.
+    roomImage: s.sandbox?.room_image ?? "lite",
     ...workspaceOf(s.sandbox),
     // A brain from before browsers sends none: the team has none.
     browser: s.browser?.provider ?? "none",
@@ -115,7 +125,14 @@ export const FIELDS: Record<Group, (keyof SettingsDraft)[]> = {
   hub: ["hub"],
   compaction: ["compaction", "tokensMin", "tokensMax"],
   search: ["provider", "url", "key", "dropKey"],
-  sandbox: ["sandbox", "sandboxURL", "sandboxTemplate", "sandboxKey", ...WORKSPACE_FIELDS],
+  sandbox: [
+    "sandbox",
+    "sandboxURL",
+    "sandboxTemplate",
+    "sandboxKey",
+    "roomImage",
+    ...WORKSPACE_FIELDS,
+  ],
   browser: ["browser", "browserURL", "browserKey", "dropBrowserKey"],
   improvement: [
     "improvement",
