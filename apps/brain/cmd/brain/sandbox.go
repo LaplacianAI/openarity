@@ -58,7 +58,7 @@ func buildRevision() string {
 
 // roomImages is the room image the brain chooses for each provider.
 func roomImages(cfg *config.Config) keeper.Images {
-	return keeper.Images{Override: cfg.SandboxImage, Commit: buildRevision()}
+	return keeper.Images{Override: cfg.SandboxImage, OverrideStandard: cfg.SandboxImageStandard, Commit: buildRevision()}
 }
 
 // newSandboxConnect is a client for a team's sandbox provider, opened with

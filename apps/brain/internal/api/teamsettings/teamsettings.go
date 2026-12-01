@@ -65,8 +65,8 @@ type Secrets interface {
 
 // Templates builds the room template in an E2B team's account.
 type Templates interface {
-	Want(ctx context.Context, team, key uuid.UUID, size *sandboxpkg.Size, retry time.Duration) (db.E2BTemplate, error)
-	Current(ctx context.Context, team, key uuid.UUID, size *sandboxpkg.Size) (db.E2BTemplate, bool, error)
+	Want(ctx context.Context, team, key uuid.UUID, image sandboxpkg.Image, size *sandboxpkg.Size, retry time.Duration) (db.E2BTemplate, error)
+	Current(ctx context.Context, team, key uuid.UUID, image sandboxpkg.Image, size *sandboxpkg.Size) (db.E2BTemplate, bool, error)
 }
 
 type handler struct {
@@ -239,19 +239,19 @@ func (h *handler) build(ctx context.Context, row db.TeamSetting, req buildReques
 		row.SandboxTemplate != nil || row.SandboxSecretID == nil {
 		return nil
 	}
-	size := roomSize(row)
+	size, image := roomSize(row), sandboxpkg.Image(row.SandboxRoomImage)
 	var b db.E2BTemplate
 	var err error
 	found := true
 	if req == askForBuild {
 		if size != nil {
-			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, nil, 0); err != nil {
+			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, image, nil, 0); err != nil {
 				h.logger.WarnContext(ctx, "the team's default room template was not asked for", "team_id", row.TeamID, "error", err)
 			}
 		}
-		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, size, 0)
+		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, image, size, 0)
 	} else {
-		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, size)
+		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, image, size)
 	}
 	if err != nil {
 		h.logger.WarnContext(ctx, "the team's room template was not read or asked for", "team_id", row.TeamID, "error", err)
@@ -418,6 +418,7 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 			KeepHours:     row.SandboxKeepHours,
 			IdleMinutes:   row.SandboxIdleMinutes,
 			WorkspaceSize: sizeOf(row),
+			RoomImage:     row.SandboxRoomImage,
 		},
 		Browser:                browserView(row),
 		Improvement:            row.Improvement,
@@ -458,7 +459,7 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 func defaults() settings {
 	return settings{
 		Search:                 search{Provider: providerNone},
-		Sandbox:                sandbox{Provider: string(sandboxpkg.None), KeepHours: defaultKeepHours},
+		Sandbox:                sandbox{Provider: string(sandboxpkg.None), KeepHours: defaultKeepHours, RoomImage: string(sandboxpkg.Lite)},
 		Browser:                browser{Provider: string(browserpkg.None)},
 		ImprovementSampleShare: defaultSampleShare,
 		ImprovementDailyPasses: defaultDailyPasses,
@@ -500,6 +501,9 @@ func lifecycle(p *db.UpsertTeamSettingsParams, s *sandboxRequest, stored *db.Tea
 	if s.IdleMinutes.Set {
 		p.SandboxIdleMinutes = s.IdleMinutes.Value
 	}
+	// Null keeps the stored image (the query's COALESCE), so a save that
+	// leaves it out never resets it.
+	p.SandboxRoomImage = s.RoomImage
 	if s.WorkspaceSize.Set {
 		p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb = nil, nil, nil
 		if z := s.WorkspaceSize.Value; z != nil {

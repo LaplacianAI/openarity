@@ -25,6 +25,32 @@ const (
 	Sandboxd Provider = "sandboxd"
 )
 
+// An Image is which of the brain's room images a team's rooms start from.
+// The team chooses it beside its provider; the brain resolves it to a
+// reference each provider takes.
+type Image string
+
+const (
+	// Lite is Node, Python and uv: the image every room started from before
+	// a team could choose.
+	Lite Image = "lite"
+	// Standard is Lite with a browser and the office and PDF tools.
+	Standard Image = "standard"
+)
+
+// Valid is whether i names one of the images.
+func (i Image) Valid() bool { return i == Lite || i == Standard }
+
+// MinMemoryMB is the least memory a room of the image is sized at: what its
+// heaviest load (a cold browser page, a 20-slide render) was measured to fit,
+// rounded up. Lite has no floor of its own.
+func (i Image) MinMemoryMB() int {
+	if i == Standard {
+		return 768
+	}
+	return 0
+}
+
 // ShimPort is where the shim listens in every room.
 const ShimPort = 8080
 

@@ -1500,13 +1500,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   would be left at a provider nothing can authenticate to. A room's token is
   `teams/<team>/sandbox/rooms/<row id>`: the row id is new for every room, so
   a tombstoned token can never be a live room's.
-- **The brain chooses a room's image, a team never names one.** sandboxd and
-  Daytona start from `openarity-sandbox:sha-<the brain's commit>` (the image
-  build passes it as `REVISION`, since its context has no `.git`), or `:latest`
-  when the commit is unknown; `OPENARITY_SANDBOX_IMAGE` overrides it. E2B alone
-  starts from a template in the team's account, so the brain builds the same
-  image there as `openarity-sandbox-<commit12>` (the keeper's `Templates`),
-  and a team names a template only to replace it. A row per (team, sandbox
+- **A team chooses which of the brain's room images its rooms start from,
+  never a reference.** `team_settings.sandbox_room_image` is `lite` or
+  `standard`, beside the provider, and covers every room of the team, its
+  workspaces and its command servers alike: a per-server image was designed
+  and dropped (2026-12-01), since teams, not servers, differ in what they run.
+  sandboxd and Daytona start from `openarity-sandbox:sha-<the brain's commit>`
+  (the image build passes it as `REVISION`, since its context has no `.git`),
+  with `-standard` added for standard, or `:latest[-standard]` when the commit
+  is unknown; `OPENARITY_SANDBOX_IMAGE` and `OPENARITY_SANDBOX_IMAGE_STANDARD`
+  override them. The resolved reference is in the `Want` that `specHash`
+  digests, so a change of image replaces the team's rooms with nothing more.
+  E2B alone starts from a template in the team's account, so the brain builds
+  the same image there as `openarity-sandbox[-standard]-<commit12>` (the
+  keeper's `Templates`; lite's names are the ones from before the choice, so
+  its templates still match), and a team names a template only to replace
+  it, which keeps it on lite. A row per (team, sandbox
   key, name): a template lives in the account the key belongs to. A room's
   start waits for no build: while one runs the caller gets
   `sandbox.ErrPreparing` and tries again; the worker reads builds back every

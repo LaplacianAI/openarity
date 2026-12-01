@@ -15,20 +15,24 @@ import (
 
 type wanted struct {
 	team, key uuid.UUID
+	image     sandboxpkg.Image
 	size      *sandboxpkg.Size
 	retry     time.Duration
 }
 
 type fakeTemplates struct {
-	row       *db.E2BTemplate
-	err       error
-	wants     []wanted
-	reads     int
-	readSizes []*sandboxpkg.Size
+	row        *db.E2BTemplate
+	err        error
+	wants      []wanted
+	reads      int
+	readSizes  []*sandboxpkg.Size
+	readImages []sandboxpkg.Image
 }
 
-func (f *fakeTemplates) Want(_ context.Context, team, key uuid.UUID, size *sandboxpkg.Size, retry time.Duration) (db.E2BTemplate, error) {
-	f.wants = append(f.wants, wanted{team, key, size, retry})
+func (f *fakeTemplates) Want(
+	_ context.Context, team, key uuid.UUID, image sandboxpkg.Image, size *sandboxpkg.Size, retry time.Duration,
+) (db.E2BTemplate, error) {
+	f.wants = append(f.wants, wanted{team, key, image, size, retry})
 	if f.err != nil {
 		return db.E2BTemplate{}, f.err
 	}
@@ -38,9 +42,10 @@ func (f *fakeTemplates) Want(_ context.Context, team, key uuid.UUID, size *sandb
 	return *f.row, nil
 }
 
-func (f *fakeTemplates) Current(_ context.Context, _, _ uuid.UUID, size *sandboxpkg.Size) (db.E2BTemplate, bool, error) {
+func (f *fakeTemplates) Current(_ context.Context, _, _ uuid.UUID, image sandboxpkg.Image, size *sandboxpkg.Size) (db.E2BTemplate, bool, error) {
 	f.reads++
 	f.readSizes = append(f.readSizes, size)
+	f.readImages = append(f.readImages, image)
 	if f.err != nil {
 		return db.E2BTemplate{}, false, f.err
 	}

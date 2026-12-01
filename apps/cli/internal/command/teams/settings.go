@@ -32,6 +32,7 @@ var settingFlags = []string{
 	"compaction-messages", "compaction-tokens-min", "compaction-tokens-max", "hub", "no-hub",
 	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
+	"room-image",
 	"browser", "browser-url", "browser-key-stdin", "no-browser-key",
 }
 
@@ -40,6 +41,7 @@ var settingFlags = []string{
 var sandboxFlags = []string{
 	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
+	"room-image",
 }
 
 // sizeFlags set a workspace's size, which is sent whole.
@@ -134,6 +136,7 @@ type settingsFlags struct {
 	cpus          int32
 	diskMB        int32
 	noSize        bool
+	roomImage     string
 
 	browser         string
 	browserURL      string
@@ -258,6 +261,8 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().Int32Var(&f.cpus, "workspace-cpus", 0, "a workspace room's CPUs, 1 to 16")
 	cmd.Flags().Int32Var(&f.diskMB, "workspace-disk-mb", 0, "a workspace room's disk, 256 to 262144")
 	cmd.Flags().BoolVar(&f.noSize, "no-workspace-size", false, "return to the provider's own size, which also gives each conversation a new workspace")
+	cmd.Flags().StringVar(&f.roomImage, "room-image", "",
+		"what the team's rooms start from: lite, or standard (a browser and office tools, at least 768 MB). A change gives each room a new one, without its files")
 	cmd.Flags().StringVar(&f.browser, "browser", "",
 		"what runs drive pages in: none, browserless, steel, lightpanda, cdp, browserbase, hyperbrowser, anchor, kernel or brightdata")
 	cmd.Flags().StringVar(&f.browserURL, "browser-url", "",
@@ -378,6 +383,8 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 		return fmt.Errorf("--keep-stopped-hours is a count of hours, 1 to 720, not %d", f.keepHours)
 	case changed("stop-idle-minutes") && (f.idleMinutes < 1 || f.idleMinutes > 1440):
 		return fmt.Errorf("--stop-idle-minutes is a count of minutes, 1 to 1440, not %d", f.idleMinutes)
+	case changed("room-image") && !client.RoomImage(f.roomImage).Valid():
+		return fmt.Errorf("--room-image is lite or standard, not %q", f.roomImage)
 	case changed("workspace-memory-mb") && (f.memoryMB < 256 || f.memoryMB > 65536):
 		return fmt.Errorf("--workspace-memory-mb is 256 to 65536, not %d", f.memoryMB)
 	case changed("workspace-cpus") && (f.cpus < 1 || f.cpus > 16):
@@ -630,6 +637,10 @@ func (f *settingsFlags) applySandbox(
 	if changed("workspace-memory-mb") {
 		s.WorkspaceSize = &client.WorkspaceSize{MemoryMb: f.memoryMB, Cpus: f.cpus, DiskMb: f.diskMB}
 	}
+	if changed("room-image") {
+		img := client.RoomImage(f.roomImage)
+		s.RoomImage = &img
+	}
 	return &s
 }
 
@@ -876,6 +887,7 @@ func printSandbox(table *printer.Table, opts *cli.Options, s client.SandboxSetti
 			key = "set"
 		}
 		table.Row(label("sandbox key"), value(key))
+		table.Row(label("room image"), value(string(s.RoomImage)))
 		printWorkspaceLife(table, opts, s)
 	}
 }

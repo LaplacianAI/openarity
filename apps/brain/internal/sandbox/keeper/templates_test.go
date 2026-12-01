@@ -196,16 +196,16 @@ func TestASaveRetriesAFailedBuildAtOnce(t *testing.T) {
 	w, e, tpl, _ := e2bWorld(t)
 	e.refuse = errors.New("e2b: POST /v3/templates: 403: the plan has no templates")
 
-	row, err := tpl.Want(t.Context(), w.team, w.keyID, nil, keeper.RetryFailedAfter)
+	row, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, keeper.RetryFailedAfter)
 	if err != nil || row.Status != keeper.TemplateFailed || !strings.Contains(*row.Error, "403") || row.BuildID != nil {
 		t.Fatalf("a refused build: %+v, %v", row, err)
 	}
-	if _, err := tpl.Want(t.Context(), w.team, w.keyID, nil, keeper.RetryFailedAfter); err != nil || e.builds() != 1 {
+	if _, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, keeper.RetryFailedAfter); err != nil || e.builds() != 1 {
 		t.Fatalf("a refused build was retried before its wait: %d builds, %v", e.builds(), err)
 	}
 
 	e.refuse = nil
-	row, err = tpl.Want(t.Context(), w.team, w.keyID, nil, 0)
+	row, err = tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0)
 	if err != nil || row.Status != keeper.TemplateBuilding || e.builds() != 2 {
 		t.Fatalf("a save did not retry: %+v, %d builds, %v", row, e.builds(), err)
 	}
@@ -218,7 +218,7 @@ func TestCallersAtOnceStartOneBuild(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			if _, err := tpl.Want(t.Context(), w.team, w.keyID, nil, 0); err != nil {
+			if _, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
 				t.Error(err)
 			}
 		})
@@ -232,11 +232,11 @@ func TestCallersAtOnceStartOneBuild(t *testing.T) {
 func TestAKeyFromAnotherAccountBuildsItsOwn(t *testing.T) {
 	t.Parallel()
 	w, e, tpl, _ := e2bWorld(t)
-	if _, err := tpl.Want(t.Context(), w.team, w.keyID, nil, 0); err != nil {
+	if _, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	w.useSandbox("e2b", "")
-	if _, err := tpl.Want(t.Context(), w.team, w.keyID, nil, 0); err != nil {
+	if _, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	if e.builds() != 2 {
@@ -307,7 +307,7 @@ func TestTheSweepRecordsWhatE2BSays(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w, e, tpl, c := e2bWorld(t)
-			if _, err := tpl.Want(t.Context(), w.team, w.keyID, nil, 0); err != nil {
+			if _, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
 				t.Fatal(err)
 			}
 			e.state, e.readErr = tc.state, tc.readErr
@@ -332,14 +332,14 @@ func TestTheSweepRecordsWhatE2BSays(t *testing.T) {
 func TestAFinishedBuildDoesNotFinishTheOneThatReplacedIt(t *testing.T) {
 	t.Parallel()
 	w, _, tpl, _ := e2bWorld(t)
-	first, err := tpl.Want(t.Context(), w.team, w.keyID, nil, 0)
+	first, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.store.FinishE2BTemplate(t.Context(), db.FinishE2BTemplateParams{ID: first.ID, BuildID: first.BuildID, Status: keeper.TemplateFailed, Error: &[]string{"x"}[0]}); err != nil {
 		t.Fatal(err)
 	}
-	second, err := tpl.Want(t.Context(), w.team, w.keyID, nil, 0)
+	second, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestAFinishedBuildDoesNotFinishTheOneThatReplacedIt(t *testing.T) {
 func TestAnUpgradeKeepsRoomsOnTheLastBuiltTemplateWhileItBuilds(t *testing.T) {
 	t.Parallel()
 	w, e, old, _ := e2bWorld(t)
-	if _, err := old.Want(t.Context(), w.team, w.keyID, nil, 0); err != nil {
+	if _, err := old.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	e.state = sandbox.BuildReady
@@ -371,7 +371,7 @@ func TestAnUpgradeKeepsRoomsOnTheLastBuiltTemplateWhileItBuilds(t *testing.T) {
 	upgraded := keeper.NewTemplates(w.store, w.secrets, func(string) keeper.TemplateClient { return e },
 		keeper.Images{Commit: "def5678"}, logger)
 
-	got, err := upgraded.Image(t.Context(), w.team, w.keyID, nil)
+	got, err := upgraded.Image(t.Context(), w.team, w.keyID, sandbox.Lite, nil)
 	if err != nil || got != builtName {
 		t.Fatalf("during the upgrade's build: %q, %v; want the last built, %q", got, err, builtName)
 	}
@@ -383,7 +383,7 @@ func TestAnUpgradeKeepsRoomsOnTheLastBuiltTemplateWhileItBuilds(t *testing.T) {
 	if err := upgraded.Sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, nil); err != nil || got != "openarity-sandbox-def5678" {
+	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, sandbox.Lite, nil); err != nil || got != "openarity-sandbox-def5678" {
 		t.Fatalf("after the upgrade's build: %q, %v", got, err)
 	}
 }
@@ -392,7 +392,7 @@ func TestAnUpgradeKeepsRoomsOnTheLastBuiltTemplateWhileItBuilds(t *testing.T) {
 func TestAFailedUpgradeKeepsTheLastBuiltTemplate(t *testing.T) {
 	t.Parallel()
 	w, e, old, _ := e2bWorld(t)
-	if _, err := old.Want(t.Context(), w.team, w.keyID, nil, 0); err != nil {
+	if _, err := old.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	e.state = sandbox.BuildReady
@@ -404,7 +404,7 @@ func TestAFailedUpgradeKeepsTheLastBuiltTemplate(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	upgraded := keeper.NewTemplates(w.store, w.secrets, func(string) keeper.TemplateClient { return e },
 		keeper.Images{Commit: "def5678"}, logger)
-	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, nil); err != nil || got != builtName {
+	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, sandbox.Lite, nil); err != nil || got != builtName {
 		t.Fatalf("%q, %v; want the last built", got, err)
 	}
 }
@@ -413,7 +413,7 @@ func TestAFailedUpgradeKeepsTheLastBuiltTemplate(t *testing.T) {
 func TestAFailedUpgradeIsLoggedOnce(t *testing.T) {
 	t.Parallel()
 	w, e, old, _ := e2bWorld(t)
-	if _, err := old.Want(t.Context(), w.team, w.keyID, nil, 0); err != nil {
+	if _, err := old.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	e.state = sandbox.BuildReady
@@ -426,7 +426,7 @@ func TestAFailedUpgradeIsLoggedOnce(t *testing.T) {
 	upgraded := keeper.NewTemplates(w.store, w.secrets, func(string) keeper.TemplateClient { return e },
 		keeper.Images{Commit: "def5678"}, slog.New(slog.NewTextHandler(&logs, nil)))
 	for range 3 {
-		if _, err := upgraded.Image(t.Context(), w.team, w.keyID, nil); err != nil {
+		if _, err := upgraded.Image(t.Context(), w.team, w.keyID, sandbox.Lite, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -461,11 +461,14 @@ const sizedName = builtName + "-4c-8192m-20480d"
 func TestASizedTemplateIsNamedForItsSize(t *testing.T) {
 	t.Parallel()
 	i := keeper.Images{Commit: "abc1234"}
-	if got := i.E2BName(nil); got != builtName {
+	if got := i.E2BName(sandbox.Lite, nil); got != builtName {
 		t.Fatalf("default = %q, want %q", got, builtName)
 	}
-	if got := i.E2BName(&teamSize); got != sizedName {
+	if got := i.E2BName(sandbox.Lite, &teamSize); got != sizedName {
 		t.Fatalf("sized = %q, want %q", got, sizedName)
+	}
+	if got, want := i.E2BName(sandbox.Standard, &teamSize), "openarity-sandbox-standard-abc1234-4c-8192m-20480d"; got != want {
+		t.Fatalf("standard, sized = %q, want %q", got, want)
 	}
 }
 
@@ -504,7 +507,7 @@ func TestAnUpgradeFallsBackOnlyToATemplateOfTheSameSize(t *testing.T) {
 	t.Parallel()
 	w, e, old, _ := e2bWorld(t)
 	for _, size := range []*sandbox.Size{nil, &teamSize} {
-		if _, err := old.Want(t.Context(), w.team, w.keyID, size, 0); err != nil {
+		if _, err := old.Want(t.Context(), w.team, w.keyID, sandbox.Lite, size, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -517,12 +520,44 @@ func TestAnUpgradeFallsBackOnlyToATemplateOfTheSameSize(t *testing.T) {
 	upgraded := keeper.NewTemplates(w.store, w.secrets, func(string) keeper.TemplateClient { return e },
 		keeper.Images{Commit: "def5678"}, logger)
 
-	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, &teamSize); err != nil || got != sizedName {
+	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, sandbox.Lite, &teamSize); err != nil || got != sizedName {
 		t.Fatalf("Image = %q, %v; want the older template of the same size, %q", got, err, sizedName)
 	}
 	// A size with nothing of its own built waits, though a default is ready.
 	other := sandbox.Size{MemoryMB: 1024, CPUs: 1, DiskMB: 2048}
-	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, &other); !errors.Is(err, sandbox.ErrPreparing) {
+	if got, err := upgraded.Image(t.Context(), w.team, w.keyID, sandbox.Lite, &other); !errors.Is(err, sandbox.ErrPreparing) {
 		t.Fatalf("Image at a size never built = %q, %v; want ErrPreparing, not another size's template", got, err)
+	}
+}
+
+// A standard team's template is built of the standard image under a name of
+// its own, and while it builds its rooms wait: a lite template already built
+// is never handed to a room that wants standard.
+func TestAStandardTemplateIsBuiltOfItsImageAndNeverFallsBackToLite(t *testing.T) {
+	t.Parallel()
+	w, e, tpl, _ := e2bWorld(t)
+	if _, err := tpl.Want(t.Context(), w.team, w.keyID, sandbox.Lite, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.state = sandbox.BuildReady
+	if err := tpl.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	e.state = sandbox.BuildRunning
+	if got, err := tpl.Image(t.Context(), w.team, w.keyID, sandbox.Standard, nil); !errors.Is(err, sandbox.ErrPreparing) {
+		t.Fatalf("Image = %q, %v; want ErrPreparing, not the lite template", got, err)
+	}
+	want := "openarity-sandbox-standard-abc1234 ghcr.io/laplacianai/openarity-sandbox:sha-abc1234-standard"
+	if e.builds() != 2 || e.asked[1] != want {
+		t.Fatalf("builds asked = %v, want %q", e.asked, want)
+	}
+
+	e.state = sandbox.BuildReady
+	if err := tpl.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := tpl.Image(t.Context(), w.team, w.keyID, sandbox.Standard, nil); err != nil || got != "openarity-sandbox-standard-abc1234" {
+		t.Fatalf("once built: %q, %v", got, err)
 	}
 }

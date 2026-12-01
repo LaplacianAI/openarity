@@ -294,6 +294,9 @@ func checkSandbox(s sandboxRequest, stored *db.TeamSetting, allow func(netip.Add
 	if err := checkLifecycle(s); err != nil {
 		return err
 	}
+	if err := checkRoomImage(s, stored); err != nil {
+		return err
+	}
 	switch s.Provider {
 	case string(sandboxpkg.None):
 		if s.URL != nil || s.APIKey != nil || s.Template != nil {
@@ -347,6 +350,42 @@ func checkLifecycle(s sandboxRequest) error {
 		return errors.New("sandbox.workspace_size.cpus must be between 1 and 16")
 	case z.DiskMB < 256 || z.DiskMB > 262144:
 		return errors.New("sandbox.workspace_size.disk_mb must be between 256 and 262144")
+	}
+	return nil
+}
+
+// checkRoomImage holds the image a save leaves to what it fits: the one it
+// sends or the one stored, with the size it sends or the one stored, so a
+// save of either alone cannot leave a standard team with too small a
+// workspace. A team's own E2B template is its image, so it stays on lite.
+func checkRoomImage(s sandboxRequest, stored *db.TeamSetting) error {
+	var image sandboxpkg.Image
+	if stored != nil {
+		image = sandboxpkg.Image(stored.SandboxRoomImage) // held to the two by the table's CHECK
+	}
+	if s.RoomImage != nil {
+		image = sandboxpkg.Image(*s.RoomImage)
+		if !image.Valid() {
+			return errors.New("sandbox.room_image must be lite or standard")
+		}
+	}
+	if image != sandboxpkg.Standard {
+		return nil
+	}
+	if s.Template != nil {
+		return errors.New("sandbox.room_image standard cannot be used with sandbox.template: " +
+			"the team's own E2B template is its rooms' image")
+	}
+	memory := 0
+	switch {
+	case s.WorkspaceSize.Set && s.WorkspaceSize.Value != nil:
+		memory = int(s.WorkspaceSize.Value.MemoryMB)
+	case !s.WorkspaceSize.Set && stored != nil && stored.SandboxWorkspaceMemoryMb != nil:
+		memory = int(*stored.SandboxWorkspaceMemoryMb)
+	}
+	if minimum := sandboxpkg.Standard.MinMemoryMB(); memory != 0 && memory < minimum {
+		return fmt.Errorf("the standard room image needs a workspace of at least %d MB of memory; "+
+			"sandbox.workspace_size.memory_mb is %d", minimum, memory)
 	}
 	return nil
 }

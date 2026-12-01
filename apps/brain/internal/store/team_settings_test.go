@@ -200,6 +200,29 @@ func TestUpsertingTwiceKeepsOneRow(t *testing.T) {
 	}
 }
 
+// A team starts on lite; a save that names an image sets it, and one that
+// names none keeps what is stored, so a client that predates the image
+// cannot reset a team to lite.
+func TestTheRoomImageIsLiteUntilChosenAndKeptWhenLeftOut(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "images")
+
+	if got := mustUpsertSettings(t, s, settings(team.ID)).SandboxRoomImage; got != "lite" {
+		t.Fatalf("first save = %q, want lite", got)
+	}
+	standard := "standard"
+	chosen := settings(team.ID)
+	chosen.SandboxRoomImage = &standard
+	if got := mustUpsertSettings(t, s, chosen).SandboxRoomImage; got != "standard" {
+		t.Fatalf("choosing = %q, want standard", got)
+	}
+	if got := mustUpsertSettings(t, s, settings(team.ID)).SandboxRoomImage; got != "standard" {
+		t.Fatalf("a save naming none = %q, want the stored standard", got)
+	}
+}
+
 // The API validates all of this first. The database refuses it as well, so a
 // row written by anything else — a migration, psql, a future handler — cannot
 // hold a state the brain would then have to interpret.
@@ -307,6 +330,10 @@ func TestTeamSettingsRefuseWhatTheAPIWould(t *testing.T) {
 		"least tokens above most": {
 			func(p *db.UpsertTeamSettingsParams) { p.CompactionTokensMin, p.CompactionTokensMax = 70_000, 60_000 },
 			"team_settings_compaction_tokens_order",
+		},
+		"a room image there is not": {
+			func(p *db.UpsertTeamSettingsParams) { gpu := "gpu"; p.SandboxRoomImage = &gpu },
+			"team_settings_sandbox_room_image",
 		},
 	} {
 		t.Run(label, func(t *testing.T) {

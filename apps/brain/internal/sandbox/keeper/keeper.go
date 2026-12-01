@@ -55,7 +55,8 @@ const (
 	// added to it.
 	RoomImage = "ghcr.io/laplacianai/openarity-sandbox"
 	// E2BTemplate is the stem of the template the room image is built as in
-	// an E2B team's account (Images.E2BName).
+	// an E2B team's account (Images.E2BName). Standard's is this stem with
+	// "-standard" added.
 	E2BTemplate = "openarity-sandbox"
 )
 
@@ -122,28 +123,32 @@ type Secrets interface {
 // Connect makes the client for one provider, as a team's key opens it.
 type Connect func(p sandbox.Provider, url, key string) (sandbox.Rooms, error)
 
-// Images is the room image the brain chooses for each provider. A team
-// never names one; E2B alone starts from a template of the team's own.
+// Images are the room images the brain resolves a team's choice to, for each
+// provider. E2B alone may start from a template of the team's own instead.
 type Images struct {
-	// Override is the operator's own image, for sandboxd and Daytona.
+	// Override is the operator's own lite image, for sandboxd and Daytona.
 	Override string
+	// OverrideStandard is the operator's own standard image. An operator who
+	// mirrors the images sets both.
+	OverrideStandard string
 	// Commit is the commit the brain was built from, which names the room
-	// image published with it. Empty is not known, and the latest is used.
+	// images published with it. Empty is not known, and the latest is used.
 	Commit string
 }
 
-// For is the image a room starts from at a provider; template is the team's
-// E2B template, if it named one. With none, an E2B room starts from the
-// template the brain builds of the room image (Templates).
-func (i Images) For(p sandbox.Provider, template string) string {
+// For is what a room of image starts from at a provider; template is the
+// team's E2B template, if it named one, which is its image whatever the team
+// chose. With none, an E2B room starts from the template the brain builds of
+// the image (Templates).
+func (i Images) For(p sandbox.Provider, template string, image sandbox.Image) string {
 	if p == sandbox.E2B {
 		if template != "" {
 			return template
 		}
-		return i.E2BName(nil)
+		return i.E2BName(image, nil)
 	}
 
-	ref := i.Ref()
+	ref := i.Ref(image)
 	if p == sandbox.Daytona {
 		// Daytona reads a bare name as a snapshot; this prefix says it is an
 		// image to build from.
@@ -153,16 +158,26 @@ func (i Images) For(p sandbox.Provider, template string) string {
 }
 
 // Ref is the room image itself: the operator's, or the one published with
-// the brain's commit.
-func (i Images) Ref() string {
-	if i.Override != "" {
-		return i.Override
+// the brain's commit, standard's tag carrying the image's name as a suffix.
+func (i Images) Ref(image sandbox.Image) string {
+	if o := i.override(image); o != "" {
+		return o
 	}
 	tag := "latest"
 	if i.Commit != "" {
 		tag = "sha-" + i.Commit
 	}
+	if image == sandbox.Standard {
+		tag += "-standard"
+	}
 	return RoomImage + ":" + tag
+}
+
+func (i Images) override(image sandbox.Image) string {
+	if image == sandbox.Standard {
+		return i.OverrideStandard
+	}
+	return i.Override
 }
 
 // Keeper keeps rooms.
@@ -659,6 +674,8 @@ type teamSandbox struct {
 	keyID    uuid.UUID
 	// size is the team's workspace size, or nil for the provider's.
 	size *sandbox.Size
+	// image is the room image the team chose.
+	image sandbox.Image
 }
 
 func (k *Keeper) settings(ctx context.Context, team uuid.UUID) (teamSandbox, error) {
@@ -676,7 +693,9 @@ func (k *Keeper) settings(ctx context.Context, team uuid.UUID) (teamSandbox, err
 		return teamSandbox{}, sandbox.ErrNoProvider
 	}
 
-	cfg := teamSandbox{provider: sandbox.Provider(s.SandboxProvider), keyID: *s.SandboxSecretID}
+	cfg := teamSandbox{
+		provider: sandbox.Provider(s.SandboxProvider), keyID: *s.SandboxSecretID, image: sandbox.Image(s.SandboxRoomImage),
+	}
 	if s.SandboxUrl != nil {
 		cfg.url = *s.SandboxUrl
 	}
@@ -720,9 +739,9 @@ func (k *Keeper) image(ctx context.Context, team uuid.UUID, w Want, cfg teamSand
 		if w.Workspace {
 			size = cfg.size
 		}
-		return k.templates.Image(ctx, team, cfg.keyID, size)
+		return k.templates.Image(ctx, team, cfg.keyID, cfg.image, size)
 	}
-	return k.images.For(cfg.provider, cfg.template), nil
+	return k.images.For(cfg.provider, cfg.template, cfg.image), nil
 }
 
 // rooms is the client for a provider, with the key a team saved under keyID.

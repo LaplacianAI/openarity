@@ -283,6 +283,9 @@ func (c *Config) Validate() error {
 	if c.SandboxImage != "" && strings.ContainsAny(c.SandboxImage, " \t\r\n") {
 		errs = append(errs, errors.New("SANDBOX_IMAGE must be an image reference, with no whitespace"))
 	}
+	if c.SandboxImageStandard != "" && strings.ContainsAny(c.SandboxImageStandard, " \t\r\n") {
+		errs = append(errs, errors.New("SANDBOX_IMAGE_STANDARD must be an image reference, with no whitespace"))
+	}
 
 	if c.DevToken != "" && c.Environment != EnvironmentDevelopment {
 		errs = append(errs, fmt.Errorf("DEV_TOKEN must not be set outside development, got ENVIRONMENT=%s", c.Environment))
