@@ -30,6 +30,15 @@ func answered(id string) agent.Message {
 	return agent.Message{Role: agent.RoleTool, ToolCallID: id, Content: []agent.Content{{Type: agent.ContentText, Text: "ok"}}}
 }
 
+// closeCalls closes with nothing known of every call.
+func closeCalls(msgs []agent.Message) []agent.Message {
+	got, err := closeCallsWith(msgs, func(agent.ToolCall) (string, error) { return "", nil })
+	if err != nil {
+		panic(err)
+	}
+	return got
+}
+
 func TestACallLeftWithoutAResultIsClosed(t *testing.T) {
 	t.Parallel()
 

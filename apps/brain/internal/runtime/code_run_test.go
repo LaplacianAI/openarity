@@ -106,6 +106,21 @@ func TestARunInCodeModeCallsItsToolsFromAScript(t *testing.T) {
 		!slices.Equal(cell.Value, []string{"fetch ran", "fetch ran"}) {
 		t.Errorf("run_code's result = %q (%v)", result.Output, err)
 	}
+	var kept []string
+	rows, err := f.raw.Query(t.Context(), `SELECT seq || ' ' || tool || ' ' || state FROM code_calls WHERE run_id = $1 ORDER BY seq`, f.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, k)
+	}
+	if !slices.Equal(kept, []string{"1 fetch done", "2 fetch done"}) {
+		t.Errorf("the script's record = %v, want both calls done", kept)
+	}
 	server.waitClosed(t, 1)
 }
 

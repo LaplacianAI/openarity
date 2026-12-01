@@ -35,7 +35,8 @@ func transcriptOf(row db.Run) string {
 func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) (bool, []agent.Message, error) {
 	if row.Transcript == nil { // a delegate, or a run from before shared transcripts
 		if len(msgs) > 0 {
-			return true, closeCalls(msgs), nil
+			msgs, err := e.closeCalls(ctx, row, msgs)
+			return true, msgs, err
 		}
 		first, err := e.firstMessage(ctx, row)
 		return false, []agent.Message{first}, err
@@ -43,11 +44,12 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 
 	if row.TranscriptFrom != nil {
 		from := int(*row.TranscriptFrom)
-		if len(msgs) > from {
-			return true, closeCalls(msgs), nil
+		msgs, err := e.closeCalls(ctx, row, msgs)
+		if err != nil || len(msgs) > from {
+			return true, msgs, err
 		}
 		first, err := e.firstMessage(ctx, row)
-		return true, append(closeCalls(msgs), first), err
+		return true, append(msgs, first), err
 	}
 
 	first, err := e.firstMessage(ctx, row)
@@ -56,7 +58,9 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 	}
 	// What an earlier run left open is closed: its requests are its own.
 	stored := len(msgs)
-	msgs = closeCalls(msgs)
+	if msgs, err = e.closeCalls(ctx, row, msgs); err != nil {
+		return false, nil, err
+	}
 	// The earlier runs' tool results are theirs too: sent as handles, which
 	// read_output reads back whole, rather than whole on every request. The
 	// mark is written before the run's place, so a run that stops before its
@@ -119,10 +123,20 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message,
 	return msg, nil
 }
 
-// closeCalls gives a result to every call of the transcript's last turn that
-// has none: a run stopped while a tool ran leaves its call open, and the next
-// request would be refused for it. A turn's files message stays last.
-func closeCalls(msgs []agent.Message) []agent.Message {
+// closeCalls closes the transcript's open calls, a script's with what its
+// record says it did.
+func (e *Executor) closeCalls(ctx context.Context, row db.Run, msgs []agent.Message) ([]agent.Message, error) {
+	transcript := transcriptOf(row)
+	return closeCallsWith(msgs, func(call agent.ToolCall) (string, error) {
+		return scriptAccount(ctx, e.store, transcript, call)
+	})
+}
+
+// closeCallsWith gives a result to every call of the transcript's last turn
+// that has none: a run stopped while a tool ran leaves its call open, and the
+// next request would be refused for it. The result is what account says of
+// the call, or that nothing is known of it. A turn's files message stays last.
+func closeCallsWith(msgs []agent.Message, account func(agent.ToolCall) (string, error)) ([]agent.Message, error) {
 	end := len(msgs)
 	if end > 0 && msgs[end-1].Role == agent.RoleUser && msgs[end-1].Attached {
 		end--
@@ -134,11 +148,11 @@ func closeCalls(msgs []agent.Message) []agent.Message {
 			break
 		}
 		if msgs[i].Role != agent.RoleTool {
-			return msgs
+			return msgs, nil
 		}
 	}
 	if last < 0 {
-		return msgs
+		return msgs, nil
 	}
 	answered := map[string]bool{}
 	for _, m := range msgs[last+1 : end] {
@@ -146,18 +160,26 @@ func closeCalls(msgs []agent.Message) []agent.Message {
 	}
 	var closing []agent.Message
 	for _, call := range msgs[last].ToolCalls {
-		if !answered[call.ID] {
-			closing = append(closing, agent.Message{
-				Role: agent.RoleTool, ToolCallID: call.ID,
-				Content: []agent.Content{{Type: agent.ContentText, Text: endedMidCall}},
-			})
+		if answered[call.ID] {
+			continue
 		}
+		said, err := account(call)
+		if err != nil {
+			return nil, err
+		}
+		if said == "" {
+			said = endedMidCall
+		}
+		closing = append(closing, agent.Message{
+			Role: agent.RoleTool, ToolCallID: call.ID,
+			Content: []agent.Content{{Type: agent.ContentText, Text: said}},
+		})
 	}
 	if len(closing) == 0 {
-		return msgs
+		return msgs, nil
 	}
 	// msgs[end:] is the files message, when there is one.
-	return slices.Concat(msgs[:end], closing, msgs[end:])
+	return slices.Concat(msgs[:end], closing, msgs[end:]), nil
 }
 
 func today(now time.Time) string {

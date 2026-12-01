@@ -151,6 +151,24 @@ type ChannelSender struct {
 	CreatedAt time.Time
 }
 
+type CodeCall struct {
+	RunID   uuid.UUID
+	CellKey string
+	Seq     int64
+	Tool    string
+	Args    []byte
+	State   string
+	Output  string
+	Failure string
+	Files   int64
+}
+
+type CodeCell struct {
+	RunID     uuid.UUID
+	CellKey   string
+	StartedAt time.Time
+}
+
 type DeletedObject struct {
 	ObjectKey      string
 	TeamID         uuid.UUID

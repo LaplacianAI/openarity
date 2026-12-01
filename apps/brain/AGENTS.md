@@ -156,7 +156,7 @@ apps/brain/
     delegate.go        delegate(agent, objective, output, boundaries): the checks, then a child run; one that waits reported as waiting
     events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered
     execute.go         one run: claim, heartbeat, run to the end, finish
-    transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed
+    transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed, a script's with its record
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
@@ -169,6 +169,7 @@ apps/brain/
     browser.go         browser_open, _snapshot, _click, _type, _screenshot: one page a run, opened by its first call
     workspace.go       Bash, Read, Write, Edit, Glob, Grep in the session's room: started by the first call, never retried when gone
     code.go            code mode for an agent with code on: its limits, the tools kept beside run_code, refused on a worker with no code sandbox
+    journal.go         a run's scripts and their calls, kept as each call begins and ends; what the model is told of a script its worker stopped during
   internal/codebox/    code mode's sandbox, an agent.CodeRuntime: a few children of this binary (`brain codebox`, only TZ=UTC in its environment), many cells each, every cell a fresh goja VM; doc.go says what holds a script in and what does not
     pool.go            the pool: Run, a slot's child replaced off the lock with a backoff, a runaway's child killed 2 s past its compute
     process.go         one child as the brain sees it: its lines read and routed, its writes bounded, how it died told to each of its cells
