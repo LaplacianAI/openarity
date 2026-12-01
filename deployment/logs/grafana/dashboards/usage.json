@@ -601,7 +601,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "Run duration",
-      "description": "How long runs that finished in each interval took, start to finish.",
+      "description": "How long top-level runs that finished in each interval took, from a worker starting them to their end: the mean, the median (p50, the same number), p90 and p95.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "${datasource}"
@@ -622,7 +622,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT $__timeGroupAlias(finished_at, $__interval), percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p50\", percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p95\" FROM runs WHERE $__timeFilter(finished_at) AND team_id IN ($team) AND agent_name IN ($agent) AND parent_run_id IS NULL AND started_at IS NOT NULL GROUP BY 1 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(finished_at, $__interval), avg(extract(epoch FROM finished_at - started_at)) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p95\" FROM runs WHERE $__timeFilter(finished_at) AND team_id IN ($team) AND agent_name IN ($agent) AND parent_run_id IS NULL AND started_at IS NOT NULL GROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -706,6 +706,129 @@
       }
     },
     {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Time to first token",
+      "description": "From a worker starting a top-level run to the model's first output: its first streamed text or reasoning (written within a quarter second of the first token), or, unstreamed, its first response. Includes building the run (tools, skills, the transcript); excludes the queue wait. The mean, the median (p50), p90 and p95.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH firsts AS (SELECT r.started_at, extract(epoch FROM min(e.created_at) - r.started_at) AS ttft FROM runs r JOIN run_events e ON e.run_id = r.id AND e.kind IN ('text', 'reasoning', 'tool_call', 'usage', 'said') WHERE $__timeFilter(r.started_at) AND r.team_id IN ($team) AND r.agent_name IN ($agent) AND r.parent_run_id IS NULL AND r.started_at IS NOT NULL GROUP BY r.id, r.started_at) SELECT $__timeGroupAlias(started_at, $__interval), avg(ttft) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY ttft) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft) AS \"p95\" FROM firsts GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "table",
+      "title": "Latency over the range",
+      "description": "Run duration and time to first token over the whole range, for the top-level runs the filters select. The median is p50.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH firsts AS (SELECT r.started_at, extract(epoch FROM min(e.created_at) - r.started_at) AS ttft FROM runs r JOIN run_events e ON e.run_id = r.id AND e.kind IN ('text', 'reasoning', 'tool_call', 'usage', 'said') WHERE $__timeFilter(r.started_at) AND r.team_id IN ($team) AND r.agent_name IN ($agent) AND r.parent_run_id IS NULL AND r.started_at IS NOT NULL GROUP BY r.id, r.started_at) SELECT 'Run duration' AS \"Latency\", count(*) AS \"Runs\", avg(extract(epoch FROM finished_at - started_at)) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p95\" FROM runs WHERE $__timeFilter(finished_at) AND team_id IN ($team) AND agent_name IN ($agent) AND parent_run_id IS NULL AND started_at IS NOT NULL UNION ALL SELECT 'Time to first token', count(*), avg(ttft) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY ttft) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft) AS \"p95\" FROM firsts"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Runs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Latency"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      }
+    },
+    {
       "id": 13,
       "type": "row",
       "title": "Agents and teams",
@@ -714,7 +837,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 30
       },
       "panels": []
     },
@@ -731,7 +854,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 23
+        "y": 31
       },
       "targets": [
         {
@@ -774,7 +897,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 23
+        "y": 31
       },
       "targets": [
         {
@@ -817,7 +940,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 40
       },
       "targets": [
         {
@@ -854,7 +977,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 41
+        "y": 49
       },
       "targets": [
         {
@@ -893,7 +1016,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 49
+        "y": 57
       },
       "panels": []
     },
@@ -910,7 +1033,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -952,7 +1075,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -1011,7 +1134,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -1070,7 +1193,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -1129,7 +1252,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 62
       },
       "targets": [
         {
