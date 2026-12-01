@@ -135,7 +135,7 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 	var overran atomic.Bool // this cell's own script time ran out
 	hard := newBudget(c.Compute+hardGrace, func() {
 		overran.Store(true)
-		k.kill("a script beside it ran past its compute")
+		k.kill(runawayReason)
 	})
 	defer hard.stop()
 
@@ -150,17 +150,14 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 				p.serveCall(ctx, k, id, m, h)
 				hard.resume()
 			case kindDone:
-				if m.Error != nil && m.Error.Name == sandboxErrorName {
-					p.c.Logger.Warn("code sandbox cell failed", "why", m.Error.Message)
-				}
-				return resultOf(m), ctx.Err()
+				return p.told(resultOf(m)), ctx.Err()
 			case kindReady, kindCell, kindResult, kindStop:
 				k.kill(wireReason) // a child never sends these for a cell
 			default:
 				k.kill(wireReason)
 			}
 		case <-k.exited:
-			return k.ended(inbox, overran.Load()), ctx.Err()
+			return p.told(k.ended(inbox, overran.Load())), ctx.Err()
 		case <-cancelled:
 			cancelled = nil
 			_ = k.send(message{Kind: kindStop, Cell: id}) // under the hard stop still, should the write wedge
@@ -169,13 +166,21 @@ func (p *Pool) Run(ctx context.Context, c agent.Cell, h agent.CodeHost) (agent.C
 			defer t.Stop()
 			grace = t.C
 		case <-grace:
-			k.kill("a script beside it would not stop")
+			k.kill(unstoppableReason)
 			<-k.exited
 			return agent.CellResult{Status: agent.CellTimeout, Error: &agent.ScriptError{
 				Name: timeoutErrorName, Message: "the script was stopped",
 			}}, ctx.Err()
 		}
 	}
+}
+
+// told is a cell's result, a fault in the sandbox itself logged on its way.
+func (p *Pool) told(r agent.CellResult) agent.CellResult {
+	if r.Error != nil && r.Error.Name == sandboxErrorName && r.Error.Message == faultMessage {
+		p.c.Logger.Warn("code sandbox cell failed", "why", r.Error.Message)
+	}
+	return r
 }
 
 // serveCall makes a script's call through h and answers the child; once

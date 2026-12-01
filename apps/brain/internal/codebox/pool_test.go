@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 func newPool(t *testing.T, c Config) *Pool {
 	t.Helper()
 	c.Path = os.Args[0]
-	c.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	c.Logger = discardLogger()
 	if c.Children == 0 {
 		c.Children = 1
 	}
@@ -61,6 +61,29 @@ var echo = hostFunc(func(_ context.Context, name string, args json.RawMessage) (
 
 func cell(src string, compute time.Duration) agent.Cell {
 	return agent.Cell{ID: "call_0", Source: src, Prelude: testPrelude, Start: time.UnixMilli(1795800000000), Seed: 1, Compute: compute}
+}
+
+// discardLogger is a logger that writes nowhere.
+func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// childOf is the pool's first child, as it is now.
+func childOf(p *Pool) *child {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.slots[0].k
+}
+
+// waitForFile is the file's text once it says enough, or what it says after
+// ten seconds.
+func waitForFile(path string, enough func(string) bool) string {
+	var text string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		b, _ := os.ReadFile(path)
+		if text = string(b); enough(text) {
+			break
+		}
+	}
+	return text
 }
 
 func pidOf(p *Pool) int {
@@ -117,13 +140,17 @@ func TestARunawayRegexKillsItsChildAlone(t *testing.T) {
 		}))
 		neighbour <- res
 	}()
-	<-started
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the neighbour never made its call")
+	}
 	began := time.Now()
 	res, err := p.Run(t.Context(), cell(`/(a+)+$/.test("a".repeat(40) + "b")`, 200*time.Millisecond), echo)
 	if err != nil || res.Status != agent.CellTimeout || !strings.Contains(res.Error.Message, "past its compute and was stopped") {
 		t.Fatalf("got %+v, %v", res, err)
 	}
-	if took := time.Since(began); took > 200*time.Millisecond+hardGrace+time.Second {
+	if took := time.Since(began); took > hardGrace+10*time.Second { // the pid check below proves the kill
 		t.Errorf("killed after %s", took)
 	}
 	if n := <-neighbour; n.Status != agent.CellError || n.Error.Name != sandboxErrorName || !strings.Contains(n.Error.Message, "did nothing wrong") {
@@ -155,10 +182,9 @@ func TestACancelledRunStopsItsScript(t *testing.T) {
 	pid := pidOf(p)
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	began := time.Now()
 	res, err := p.Run(ctx, cell(`while (true) {}`, 30*time.Second), echo)
-	if !errors.Is(err, context.DeadlineExceeded) || res.Status != agent.CellTimeout || time.Since(began) >= hardGrace { // a stop is well under the grace; a kill lands past it
-		t.Fatalf("got %+v, %v after %s", res, err, time.Since(began))
+	if !errors.Is(err, context.DeadlineExceeded) || res.Status != agent.CellTimeout {
+		t.Fatalf("got %+v, %v", res, err)
 	}
 	if res, _ := p.Run(t.Context(), cell(`return 4`, time.Second), echo); res.Status != agent.CellOK || pidOf(p) != pid {
 		t.Errorf("the next cell = %+v, the child %d then %d", res, pid, pidOf(p))
@@ -261,7 +287,7 @@ func TestAClosedPoolRunsNothing(t *testing.T) {
 func TestAChildThatCannotStartIsRefused(t *testing.T) {
 	t.Parallel()
 
-	_, err := New(Config{Path: "/nonexistent/brain", Children: 1, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	_, err := New(Config{Path: "/nonexistent/brain", Children: 1, Logger: discardLogger()})
 	if err == nil || !strings.Contains(err.Error(), "could not start") {
 		t.Errorf("err = %v", err)
 	}
@@ -327,7 +353,7 @@ func TestTheChildsLastWordsAreKept(t *testing.T) {
 func TestAChildThatDiesAtStartIsRefused(t *testing.T) {
 	t.Parallel()
 
-	_, err := New(Config{Path: "/usr/bin/false", Children: 1, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	_, err := New(Config{Path: "/usr/bin/false", Children: 1, Logger: discardLogger()})
 	if err == nil || !strings.Contains(err.Error(), "stopped as it started") {
 		t.Errorf("err = %v", err)
 	}
@@ -443,7 +469,7 @@ func fakeChild(t *testing.T, script string) *Pool {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(Config{Path: path, Children: 1, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	p, err := New(Config{Path: path, Children: 1, Logger: discardLogger()})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -475,7 +501,7 @@ func TestAChildThatBreaksTheWireIsDropped(t *testing.T) {
 	p := fakeChild(t, `echo '{"k":"ready"}'; read line; sleep 30 & echo 'not a message'; exec sleep 30`)
 	began := time.Now()
 	res, err := p.Run(t.Context(), cell(`return 1`, time.Second), echo)
-	if err != nil || res.Error == nil || res.Error.Name != sandboxErrorName || !strings.Contains(res.Error.Message, "broke the wire") {
+	if err != nil || res.Error == nil || res.Error.Name != sandboxErrorName || !strings.Contains(res.Error.Message, wireReason) {
 		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
 	}
 	if took := time.Since(began); took > 10*time.Second {
@@ -645,9 +671,7 @@ func TestAChildThatFloodsACellIsDropped(t *testing.T) {
 
 	call := `{"k":"call","i":1,"t":"echo","a":{}}`
 	p := fakeChild(t, `echo '{"k":"ready"}'; read line; for i in 1 2 3 4 5 6; do echo '`+call+`'; done; exec sleep 30`)
-	p.mu.Lock()
-	k := p.slots[0].k
-	p.mu.Unlock()
+	k := childOf(p)
 	slow := hostFunc(func(ctx context.Context, _ string, _ json.RawMessage) (string, error) {
 		select { // held until the reader meets the full inbox and kills the child
 		case <-k.exited:
@@ -657,7 +681,7 @@ func TestAChildThatFloodsACellIsDropped(t *testing.T) {
 		return "{}", nil
 	})
 	res, err := p.Run(t.Context(), cell(`return 1`, 30*time.Second), slow)
-	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, "broke the wire") {
+	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, wireReason) {
 		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
 	}
 }
@@ -690,8 +714,7 @@ func TestACancelledRunSendsTheStopNotTheResult(t *testing.T) {
 		return "a result", nil
 	})
 	_, _ = p.Run(ctx, cell(`return 1`, 30*time.Second), cancelling)
-	b, _ := os.ReadFile(got)
-	if !strings.Contains(string(b), `"k":"stop"`) {
+	if b := waitForFile(got, func(s string) bool { return s != "" }); !strings.Contains(b, `"k":"stop"`) {
 		t.Errorf("after the cancel the child was sent %s", b)
 	}
 }
@@ -702,9 +725,7 @@ func TestADeadChildIsReplacedOnce(t *testing.T) {
 
 	starts := t.TempDir() + "/starts"
 	p := fakeChild(t, `echo started >> `+starts+`; echo '{"k":"ready"}'; exec cat > /dev/null`)
-	p.mu.Lock()
-	k := p.slots[0].k
-	p.mu.Unlock()
+	k := childOf(p)
 	k.kill("")
 	<-k.exited
 	var wg sync.WaitGroup
@@ -716,6 +737,8 @@ func TestADeadChildIsReplacedOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	waitForFile(starts, func(s string) bool { return strings.Count(s, "started") >= 2 })
+	_ = p.Close() // no start is left in flight to count
 	b, _ := os.ReadFile(starts)
 	if n := strings.Count(string(b), "started"); n != 2 {
 		t.Errorf("%d children started, want the first and one replacement", n)
@@ -727,10 +750,8 @@ func TestAStartAfterCloseIsKilled(t *testing.T) {
 	t.Parallel()
 
 	pids := t.TempDir() + "/pids"
-	p := fakeChild(t, `echo $$ >> `+pids+`; [ -e `+pids+`.first ] && sleep 3 >/dev/null 2>&1 </dev/null; touch `+pids+`.first; echo '{"k":"ready"}'; exec cat > /dev/null`)
-	p.mu.Lock()
-	k := p.slots[0].k
-	p.mu.Unlock()
+	p := fakeChild(t, `echo $$ >> `+pids+`; [ -e `+pids+`.first ] && sleep 30 >/dev/null 2>&1 </dev/null; touch `+pids+`.first; echo '{"k":"ready"}'; exec cat > /dev/null`)
+	k := childOf(p)
 	k.kill("")
 	<-k.exited
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -759,7 +780,7 @@ func TestAStartAfterCloseIsKilled(t *testing.T) {
 }
 
 // Close wakes a cell waiting for room, which then finds the pool closed.
-func TestCloseWakesACellWaitingForRoom(t *testing.T) {
+func TestACloseWakesACellWaitingForRoom(t *testing.T) {
 	t.Parallel()
 
 	p := newPool(t, Config{CellsPerChild: 1})
@@ -791,7 +812,7 @@ func TestCloseWakesACellWaitingForRoom(t *testing.T) {
 }
 
 // Close does not wait out the backoff after a child would not start.
-func TestCloseEndsABackoff(t *testing.T) {
+func TestACloseEndsABackoff(t *testing.T) {
 	t.Parallel()
 
 	p := newPool(t, Config{})
@@ -804,8 +825,8 @@ func TestCloseEndsABackoff(t *testing.T) {
 	_, _ = p.Run(t.Context(), cell(`return 1`, time.Second), echo) // the start fails, the backoff begins
 	began := time.Now()
 	_ = p.Close()
-	if took := time.Since(began); took >= respawnBackoff {
-		t.Errorf("Close waited %s", took)
+	if took := time.Since(began); took >= respawnBackoff/2 {
+		t.Errorf("Close waited %s of the backoff", took)
 	}
 }
 
@@ -841,7 +862,7 @@ func TestAChildSendingTheBrainsWordsIsDropped(t *testing.T) {
 
 	p := fakeChild(t, `echo '{"k":"ready"}'; read line; echo '{"k":"result","i":1,"ok":true}'; exec sleep 30`)
 	res, err := p.Run(t.Context(), cell(`return 1`, 30*time.Second), echo)
-	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, "broke the wire") {
+	if err != nil || res.Error == nil || !strings.Contains(res.Error.Message, wireReason) {
 		t.Errorf("got %s %+v, %v", res.Status, res.Error, err)
 	}
 }

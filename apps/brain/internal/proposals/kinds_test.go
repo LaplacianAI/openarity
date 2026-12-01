@@ -52,6 +52,10 @@ func TestCheckPerKind(t *testing.T) {
 		{"builtin schedule", KindBuiltinTool, func(s *AgentState) { s.Agent.Schedule = ptr(true) }, false},
 		{"instructions with schedule", KindInstructions, func(s *AgentState) { s.Agent.Instructions = "j"; s.Agent.Schedule = ptr(true) }, false},
 		{"instructions from before schedule", KindInstructions, func(s *AgentState) { s.Agent.Instructions = "j"; s.Agent.Schedule = ptr(false) }, true},
+		// Code mode is an experiment a person turns on: no kind of proposal does.
+		{"builtin code", KindBuiltinTool, func(s *AgentState) { s.Agent.Code = ptr(true) }, false},
+		{"pattern with code", KindPattern, func(s *AgentState) { s.Agent.Pattern = "plan"; s.Agent.Code = ptr(true) }, false},
+		{"instructions from before code", KindInstructions, func(s *AgentState) { s.Agent.Instructions = "j"; s.Agent.Code = ptr(false) }, true},
 		{"instructions with a workspace", KindInstructions, func(s *AgentState) { s.Agent.Instructions = "j"; s.Agent.Workspace = ptr(true) }, false},
 		// A snapshot from before the field existed has none: that is off.
 		{"instructions from before workspaces", KindInstructions, func(s *AgentState) { s.Agent.Instructions = "j"; s.Agent.Workspace = ptr(false) }, true},

@@ -101,6 +101,9 @@ type Builder struct {
 	// replay builds a past run again for a replay (replay.go): the tools a
 	// run of the agent would hold, those that reach live state as stand-ins.
 	replay bool
+	// codeMemory is what a code sandbox child holds, the cap of a script's
+	// memory: zero when the worker has no sandbox (code.go).
+	codeMemory int64
 }
 
 func NewBuilder(s BuildStore, o Objects, m MCPClients, g *GraphDeps, search *SearchDeps, fetch *FetchDeps) *Builder {
@@ -495,6 +498,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			built.Close()
 			return Built{}, err
 		}
+	}
+	if built.Spec.Code, err = b.codeFor(a); err != nil {
+		built.Close()
+		return Built{}, err
 	}
 	built.noteReads()
 	return built, nil

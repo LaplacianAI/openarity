@@ -18,7 +18,8 @@ import (
 func newReplayJob(logger *slog.Logger, dbStore *store.Store, graphDeps *runtime.GraphDeps, d *runDeps) *replay.Job {
 	replayer := runtime.NewReplayer(d.discoverer, dbStore, graphDeps, d.search, d.fetch, d.runner, d.endpoint).
 		// The tools' names and descriptions only: a replay never calls them.
-		WithScheduling(scheduling{service: triggers.NewService(dbStore, nil, logger)})
+		WithScheduling(scheduling{service: triggers.NewService(dbStore, nil, logger)}).
+		WithCode(d.codeMemory())
 	judge := improve.NewChecker(dbStore, improve.NewJudge(openaicompat.Factory(), d.endpoint), logger)
 	return replay.NewJob(replay.New(dbStore, d.attachments, postgres.New(dbStore.Pool()), replayer, judge))
 }

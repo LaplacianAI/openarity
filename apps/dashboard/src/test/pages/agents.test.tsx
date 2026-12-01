@@ -159,6 +159,7 @@ const draft = {
   browser: false,
   workspace: false,
   schedule: false,
+  code: false,
 };
 
 describe("the draft as the API takes it", () => {
@@ -177,6 +178,7 @@ describe("the draft as the API takes it", () => {
       browser: false,
       workspace: false,
       schedule: false,
+      code: false,
     });
   });
 
@@ -268,6 +270,7 @@ describe("the PUT for an edit", () => {
       browser: false,
       workspace: false,
       schedule: false,
+      code: false,
     });
   });
 });
@@ -483,6 +486,7 @@ describe("defining an agent", () => {
       "The web",
       "Workspace",
       "Schedules",
+      "Code mode",
       "Limits",
     ]);
   });
@@ -521,6 +525,24 @@ describe("defining an agent", () => {
     expect(grant).not.toBeChecked();
     await userEvent.click(grant);
     expect(await define(seen)).toMatchObject({ schedule: true });
+  });
+
+  it("keeps code mode through an edit, and turns it on when switched on", async () => {
+    expect(agentRequest(draftOf({ ...stored, code: true } as Agent))).toMatchObject({ code: true });
+    expect(agentRequest(draftOf(stored as Agent))).toMatchObject({ code: false });
+    const seen = brain({
+      ...team(["agent:write"]),
+      ...registry,
+      "GET /teams/{id}/agents": { body: { items: [listed] } },
+      "POST /teams/{id}/agents": { status: 201, body: { ...stored, id: "a9", name: "reviewer" } },
+      "GET /teams/{id}/agents/{agentID}": { body: { ...stored, id: "a9", name: "reviewer" } },
+    });
+    at("/ui/agents/new");
+    await named();
+    const mode = screen.getByRole("switch", { name: "Writes scripts that call its tools" });
+    expect(mode).not.toBeChecked();
+    await userEvent.click(mode);
+    expect(await define(seen)).toMatchObject({ code: true });
   });
 
   it("grants the workspace when it is switched on", async () => {
@@ -739,6 +761,7 @@ describe("editing an agent", () => {
     browser: false,
     workspace: false,
     schedule: false,
+    code: false,
   };
 
   function editing(

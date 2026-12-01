@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/blueprints"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/codebox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -42,6 +43,24 @@ type runDeps struct {
 	discoverer  *discovery.Discoverer
 	rooms       *keeper.Keeper
 	endpoint    agent.Endpoint
+	// code is the worker's code sandbox: nil when the worker has too little
+	// memory for one, and its agents in code mode fail at their start.
+	code *codebox.Pool
+}
+
+// codeMemory is what a code sandbox child holds, or zero with none.
+func (d *runDeps) codeMemory() int64 {
+	if d.code == nil {
+		return 0
+	}
+	return d.code.Memory()
+}
+
+// close stops what the deps started: the code sandbox's children.
+func (d *runDeps) close() {
+	if d.code != nil {
+		_ = d.code.Close()
+	}
 }
 
 func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, secretStore secrets.Store) (*runDeps, error) {
@@ -57,6 +76,15 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 	}
 	searchClient := websearch.NewClient(reachable(cfg.MCPPrivateNetworks))
 	discoverer := newDiscoverer(cfg, secretStore, dbStore)
+	// The sandbox starts last: its children outlive this function, so
+	// nothing that can fail may come after it.
+	code, err := newCodeSandbox(logger)
+	if err != nil {
+		return nil, err
+	}
+	if code != nil {
+		runner.WithCode(code)
+	}
 	return &runDeps{
 		attachments: attachments, clients: clients, runner: runner,
 		search:     &runtime.SearchDeps{Secrets: secretStore, New: newSearchers(searchClient)},
@@ -64,7 +92,30 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 		searchHTTP: searchClient, discoverer: discoverer,
 		rooms:    runCommandsInRooms(discoverer, cfg, logger, dbStore, secretStore),
 		endpoint: agent.Endpoint{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey},
+		code:     code,
 	}, nil
+}
+
+// newCodeSandbox starts the worker's code sandbox: children of this binary,
+// sized to half of what the worker may use. A worker with too little memory,
+// or whose memory cannot be read, runs without one and says so once: most of
+// its agents never use code mode. Any other failure stops the worker.
+func newCodeSandbox(logger *slog.Logger) (*codebox.Pool, error) {
+	pool, err := codebox.New(codebox.Config{Logger: logger})
+	switch {
+	case runsWithoutSandbox(err):
+		logger.Warn("this worker runs no agent in code mode", "why", err.Error())
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("starting the code sandbox: %w", err)
+	}
+	return pool, nil
+}
+
+// runsWithoutSandbox is whether the worker starts anyway when its sandbox
+// could not: it could not be sized, not that it broke.
+func runsWithoutSandbox(err error) bool {
+	return errors.Is(err, codebox.ErrTooSmall) || errors.Is(err, codebox.ErrUnknownMemory)
 }
 
 func newRunJob(
@@ -89,7 +140,8 @@ func newRunJob(
 		// Any run that reaches its person, an automation's too, asks them.
 		WithReplies(dbStore).
 		WithQuestions(dbStore).
-		WithBrowsers(newBrowsers(secretStore, d.searchHTTP, reachable(cfg.MCPPrivateNetworks), net.DefaultResolver))
+		WithBrowsers(newBrowsers(secretStore, d.searchHTTP, reachable(cfg.MCPPrivateNetworks), net.DefaultResolver)).
+		WithCode(d.codeMemory())
 	if reg := newMCPRegistry(cfg); reg != nil {
 		builder.WithRegistry(reg)
 	}
@@ -101,6 +153,9 @@ func newRunJob(
 	streamer, err := agent.New(d.clients, runtime.StreamingPatterns()...)
 	if err != nil {
 		return nil, fmt.Errorf("building the streaming agent runner: %w", err)
+	}
+	if d.code != nil {
+		streamer.WithCode(d.code)
 	}
 	// A root busy in a long call answers what its person writes meanwhile
 	// with one request of its own, on the clients its runs use.

@@ -685,3 +685,27 @@ func TestASteerThatCannotBeRecordedStopsTheRun(t *testing.T) {
 		t.Fatalf("stops = %v, want the failure", got)
 	}
 }
+
+// A script's calls are stored with the run_code call that made them.
+func TestAScriptsCallsAreStoredWithTheirParent(t *testing.T) {
+	t.Parallel()
+
+	h := newHeldRun(t)
+	st := feed(t, h.store, h.id,
+		agent.ToolCallEvent{ID: "c1", Name: agent.RunCodeToolName, Arguments: json.RawMessage(`{"source":"x"}`)},
+		agent.ToolCallEvent{ID: "c1#1", Name: "crm", Arguments: json.RawMessage(`{}`), ParentID: "c1"},
+		agent.ToolResultEvent{ID: "c1#1", Name: "crm", Output: "ok", ParentID: "c1"},
+		agent.ToolResultEvent{ID: "c1", Name: agent.RunCodeToolName, Output: `{"status":"ok"}`},
+	)
+	wantNoStop(t, st)
+	got := h.events(t)
+	if len(got) != 4 {
+		t.Fatalf("%d events", len(got))
+	}
+	for i, want := range []string{"", "c1", "c1", ""} {
+		p := payload[map[string]any](t, got[i])
+		if parent, _ := p["parent"].(string); parent != want {
+			t.Errorf("event %d parent = %q, want %q: %s", i, parent, want, got[i].Payload)
+		}
+	}
+}

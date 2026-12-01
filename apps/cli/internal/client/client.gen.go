@@ -1920,7 +1920,11 @@ type AddMemberRequest struct {
 type Agent struct {
 	// Browser Whether the agent may drive the team's browser when it runs as
 	// itself. The team's hub may whatever this says.
-	Browser   bool      `json:"browser" yaml:"browser"`
+	Browser bool `json:"browser" yaml:"browser"`
+
+	// Code Whether the agent's runs are in code mode: run_code and a few
+	// tools beside it, the rest reached from a script it writes.
+	Code      bool      `json:"code" yaml:"code"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
 	// Delegates The agents it may delegate to when delegation is listed. Ordered by id
@@ -1997,6 +2001,19 @@ type AgentRequest struct {
 	// page's scripts and acts on it. Left out, it is false, and a PUT
 	// that leaves it out takes the grant away.
 	Browser *bool `json:"browser,omitempty" yaml:"browser,omitempty"`
+
+	// Code Code mode, an experiment: the agent's runs offer `run_code` and the
+	// tools kept beside it (delegate, reply, ask, send_file, history,
+	// attachments, read_attachment, plan, browser_screenshot, and its
+	// skills), and reach every other tool from a JavaScript script the
+	// agent writes, which the worker's code sandbox runs. Each call a
+	// script makes is the agent's own, through the same grants and the
+	// team's approval policy. A worker with too little memory for the
+	// sandbox fails a run of such an agent with a message. An agent's own
+	// improvement proposals cannot grant it; a builder blueprint can,
+	// for a person to apply. Left out, it is false, and a PUT that leaves
+	// it out takes the grant away.
+	Code *bool `json:"code,omitempty" yaml:"code,omitempty"`
 
 	// Delegates Read only when delegation is listed, and refused otherwise. Agents
 	// of this team, by id, each once; never the agent itself.
@@ -2334,6 +2351,7 @@ type Blueprint struct {
 // its default, so leaving out skills takes its skills away.
 type BlueprintAgent struct {
 	Browser *bool `json:"browser,omitempty" yaml:"browser,omitempty"`
+	Code    *bool `json:"code,omitempty" yaml:"code,omitempty"`
 
 	// Delegates Agents by name, in this blueprint or already in the team
 	Delegates *[]string `json:"delegates,omitempty" yaml:"delegates,omitempty"`
@@ -3459,7 +3477,10 @@ type ImproverPassPage struct {
 // grants themselves are read from the agent.
 type ListedAgent struct {
 	// Browser Whether it may drive the team's browser by its own grant
-	Browser   bool      `json:"browser" yaml:"browser"`
+	Browser bool `json:"browser" yaml:"browser"`
+
+	// Code Whether its runs are in code mode
+	Code      bool      `json:"code" yaml:"code"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
 	// DelegateCount The agents it lists as delegates; read only when delegation is listed

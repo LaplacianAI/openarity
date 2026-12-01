@@ -44,6 +44,9 @@ type toolCallPayload struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 	Truncated bool   `json:"truncated"`
+	// Parent is the run_code call whose script made this call; empty for
+	// the model's own.
+	Parent string `json:"parent,omitempty"`
 }
 
 type toolResultPayload struct {
@@ -53,6 +56,7 @@ type toolResultPayload struct {
 	Error      string `json:"error,omitempty"`
 	Truncated  bool   `json:"truncated"`
 	DurationMS int64  `json:"duration_ms"`
+	Parent     string `json:"parent,omitempty"`
 }
 
 type usagePayload struct {
@@ -97,9 +101,13 @@ func (o *busyCalls) track(e agent.Event) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	// A script's calls are inside its own run_code call, which is the one
+	// that is busy.
 	switch e := e.(type) {
 	case agent.ToolCallEvent:
-		o.began[e.ID] = o.now()
+		if e.ParentID == "" {
+			o.began[e.ID] = o.now()
+		}
 	case agent.ToolResultEvent:
 		delete(o.began, e.ID)
 	}
@@ -295,7 +303,7 @@ func recordOne(ctx context.Context, s EventStore, runID uuid.UUID, worker string
 	if call, ok := e.(agent.ToolCallEvent); ok {
 		args, cut := clip(string(call.Arguments))
 		return appendEventSeq(ctx, s, runID, worker, "tool_call", toolCallPayload{
-			ID: call.ID, Name: call.Name, Arguments: args, Truncated: cut,
+			ID: call.ID, Name: call.Name, Arguments: args, Truncated: cut, Parent: call.ParentID,
 		})
 	}
 	return 0, recordOther(ctx, s, runID, worker, lines, e)
@@ -317,7 +325,7 @@ func recordOther(ctx context.Context, s EventStore, runID uuid.UUID, worker stri
 		failure, cutError := clip(e.Err)
 		return appendEvent(ctx, s, runID, worker, "tool_result", toolResultPayload{
 			ID: e.ID, Name: e.Name, Output: output, Error: failure,
-			Truncated: cutOutput || cutError, DurationMS: e.Duration.Milliseconds(),
+			Truncated: cutOutput || cutError, DurationMS: e.Duration.Milliseconds(), Parent: e.ParentID,
 		})
 	case agent.UsageEvent:
 		return recordUsage(ctx, s, runID, worker, lines, e)

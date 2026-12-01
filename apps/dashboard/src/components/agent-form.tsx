@@ -414,6 +414,18 @@ export function AgentForm({
       </Section>
 
       <Section
+        title="Code mode"
+        about="An experiment: the agent reaches its tools from a script it writes, rather than one call at a time."
+      >
+        <SwitchField
+          label="Writes scripts that call its tools"
+          description="Its runs offer run_code: the agent writes a short JavaScript script that calls its tools in loops and filters their results, and only what the script returns comes back to it. Replying, asking, sending files, delegating and its skills stay as they are. Each call a script makes is the agent's own, through the same grants and approvals. Experimental: the worker needs enough memory for the code sandbox."
+          checked={draft.code}
+          onCheckedChange={(code) => set({ code })}
+        />
+      </Section>
+
+      <Section
         title="Limits"
         about="How long one answer may be, and how many steps and tokens one run may take."
       >

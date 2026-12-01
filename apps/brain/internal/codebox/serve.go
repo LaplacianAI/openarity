@@ -143,7 +143,8 @@ func serve(in io.Reader, out, errOut io.Writer, run cellRunner) {
 			if c != nil {
 				select {
 				case c.results <- m:
-				default: // a result nobody asked for
+				default:
+					fmt.Fprintf(errOut, "codebox: cell %d was sent a result it did not ask for\n", m.Cell)
 				}
 			}
 		case kindStop:
@@ -176,7 +177,11 @@ func serve(in io.Reader, out, errOut io.Writer, run cellRunner) {
 	}
 }
 
+// faultMessage is what a cell that broke the sandbox itself is told, and
+// what the brain logs it by.
+const faultMessage = "the sandbox failed while running the script"
+
 // faulted is what a cell that broke the sandbox itself is told.
 func faulted(cell uint64) message {
-	return message{Kind: kindDone, Cell: cell, Status: agent.CellError, Error: &agent.ScriptError{Name: sandboxErrorName, Message: "the sandbox failed while running the script"}}
+	return message{Kind: kindDone, Cell: cell, Status: agent.CellError, Error: &agent.ScriptError{Name: sandboxErrorName, Message: faultMessage}}
 }
