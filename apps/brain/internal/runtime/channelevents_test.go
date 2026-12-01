@@ -44,6 +44,9 @@ func TestWhatAToolCallSaysInTheConversation(t *testing.T) {
 		{"reading a file", call(ReadAttachmentToolName, `{}`), ""},
 		{"searching for tools", call(agent.DescribeToolsName, `{}`), ""},
 		{"opening a skill", call(agent.SkillToolName, `{}`), ""},
+		{"a script says it once", call(agent.RunCodeToolName, `{"source":"return 1"}`), "Working it out in code…"},
+		{"a script's own calls say nothing", agent.ToolCallEvent{ID: "c1#1", Name: "read_logs", ParentID: "c1"}, ""},
+		{"nor a script's delegation", agent.ToolCallEvent{ID: "c1#2", Name: DelegateToolName, Arguments: json.RawMessage(`{"agent":"billing"}`), ParentID: "c1"}, ""},
 	} {
 		got, ok := spoken(c.call)
 		if c.want == "" && ok {

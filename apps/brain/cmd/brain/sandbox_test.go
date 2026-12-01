@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +60,31 @@ func TestTheRoomImageIsChosenFromTheCommitAndTheOverride(t *testing.T) {
 	}
 	if got := images.For(sandbox.Sandboxd, "", sandbox.Standard); got != "registry.example/room:7-standard" {
 		t.Errorf("standard image = %q, want the operator's standard", got)
+	}
+}
+
+// A deployment that replaces one room image and not the other hears so once,
+// naming both; one that replaces both, or neither, hears nothing.
+func TestReplacingOneRoomImageAloneIsWarnedOf(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		cfg  config.Config
+		warn string
+	}{
+		"neither":        {cfg: config.Config{}},
+		"both":           {cfg: config.Config{SandboxImage: "r/room:1", SandboxImageStandard: "r/room:1-standard"}},
+		"lite alone":     {cfg: config.Config{SandboxImage: "r/room:1"}, warn: "unset=OPENARITY_SANDBOX_IMAGE_STANDARD"},
+		"standard alone": {cfg: config.Config{SandboxImageStandard: "r/room:1-standard"}, warn: "unset=OPENARITY_SANDBOX_IMAGE\n"},
+	} {
+		var logs bytes.Buffer
+		warnHalfMirrored(&tc.cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+		switch {
+		case tc.warn == "" && logs.Len() != 0:
+			t.Errorf("%s: warned %q", name, logs.String())
+		case tc.warn != "" && !strings.Contains(logs.String(), tc.warn):
+			t.Errorf("%s: logged %q, want %q", name, logs.String(), tc.warn)
+		}
 	}
 }
 

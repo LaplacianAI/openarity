@@ -121,6 +121,16 @@ type Replayer struct {
 	// scheduling names the schedule and watch tools a run held, for their
 	// stand-ins.
 	scheduling Scheduling
+	// codeMemory is the code sandbox's, for a replay of an agent in code mode.
+	codeMemory int64
+}
+
+// WithCode replays an agent in code mode as its runs are: its scripts run in
+// the worker's code sandbox, whose children each hold memory bytes, and call
+// the replay's stand-ins.
+func (p *Replayer) WithCode(memory int64) *Replayer {
+	p.codeMemory = memory
+	return p
 }
 
 // WithScheduling has a replay hold the schedule and watch tools, as
@@ -160,6 +170,7 @@ func (p *Replayer) Replay(ctx context.Context, in ReplayInput) (Replayed, error)
 		store: in.Store, objects: in.Objects, rules: p.rules,
 		mcp: p.mcp, graph: p.graph, search: p.search, fetch: p.fetch,
 		connectTimeout: connectTimeout, replay: true, scheduling: p.scheduling,
+		codeMemory: p.codeMemory,
 	}
 	// Built as the past run was, under an id of its own that names no row.
 	run.ID = uuid.New()

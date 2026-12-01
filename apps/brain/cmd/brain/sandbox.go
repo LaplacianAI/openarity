@@ -61,6 +61,21 @@ func roomImages(cfg *config.Config) keeper.Images {
 	return keeper.Images{Override: cfg.SandboxImage, OverrideStandard: cfg.SandboxImageStandard, Commit: buildRevision()}
 }
 
+// warnHalfMirrored says so when the operator replaced one room image and not
+// the other: the teams on the other still pull it from the public
+// repository, which a deployment mirroring its images likely did not mean.
+func warnHalfMirrored(cfg *config.Config, logger *slog.Logger) {
+	if (cfg.SandboxImage == "") == (cfg.SandboxImageStandard == "") {
+		return
+	}
+	set, unset := "OPENARITY_SANDBOX_IMAGE", "OPENARITY_SANDBOX_IMAGE_STANDARD"
+	if cfg.SandboxImage == "" {
+		set, unset = unset, set
+	}
+	logger.Warn("one room image is replaced and the other is not: teams on the other start from the image published with this brain",
+		"set", set, "unset", unset)
+}
+
 // newSandboxConnect is a client for a team's sandbox provider, opened with
 // the team's key. client decides what the provider may be dialled at: sandboxd
 // is the operator's own, on an address MCP_PRIVATE_NETWORKS allows.
@@ -137,6 +152,7 @@ func newKeeper(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, se
 	if !ok || dbStore == nil {
 		return nil
 	}
+	warnHalfMirrored(cfg, logger)
 	client := discovery.PlainClient(discovery.Policy{Allow: reachable(cfg.MCPPrivateNetworks)})
 	return keeper.New(dbStore, roomSecrets{secretStore, w}, newSandboxConnect(client), client, roomImages(cfg), logger).
 		Building(newTemplates(cfg, logger, dbStore, secretStore))

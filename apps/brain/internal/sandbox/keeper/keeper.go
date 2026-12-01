@@ -51,9 +51,9 @@ const (
 	// KeyField is the key of a team's sandbox key in its secret.
 	KeyField = "api_key"
 
-	// RoomImage is the repository the room image is published to; a tag is
-	// added to it.
-	RoomImage = "ghcr.io/laplacianai/openarity-sandbox"
+	// ImageRepository is the repository the room images are published to; a
+	// tag is added to it.
+	ImageRepository = "ghcr.io/laplacianai/openarity-sandbox"
 	// E2BTemplate is the stem of the template the room image is built as in
 	// an E2B team's account (Images.E2BName). Standard's is this stem with
 	// "-standard" added.
@@ -145,10 +145,10 @@ func (i Images) For(p sandbox.Provider, template string, image sandbox.Image) st
 		if template != "" {
 			return template
 		}
-		return i.E2BName(image, nil)
+		return i.E2BName(sandbox.Shape{Image: image})
 	}
 
-	ref := i.Ref(image)
+	ref := i.ref(image)
 	if p == sandbox.Daytona {
 		// Daytona reads a bare name as a snapshot; this prefix says it is an
 		// image to build from.
@@ -157,9 +157,9 @@ func (i Images) For(p sandbox.Provider, template string, image sandbox.Image) st
 	return ref
 }
 
-// Ref is the room image itself: the operator's, or the one published with
-// the brain's commit, standard's tag carrying the image's name as a suffix.
-func (i Images) Ref(image sandbox.Image) string {
+// ref is the room image itself: the operator's, or the one published with
+// the brain's commit, its tag carrying the image's suffix.
+func (i Images) ref(image sandbox.Image) string {
 	if o := i.override(image); o != "" {
 		return o
 	}
@@ -167,10 +167,7 @@ func (i Images) Ref(image sandbox.Image) string {
 	if i.Commit != "" {
 		tag = "sha-" + i.Commit
 	}
-	if image == sandbox.Standard {
-		tag += "-standard"
-	}
-	return RoomImage + ":" + tag
+	return ImageRepository + ":" + tag + image.Suffix()
 }
 
 func (i Images) override(image sandbox.Image) string {
@@ -694,7 +691,9 @@ func (k *Keeper) settings(ctx context.Context, team uuid.UUID) (teamSandbox, err
 	}
 
 	cfg := teamSandbox{
-		provider: sandbox.Provider(s.SandboxProvider), keyID: *s.SandboxSecretID, image: sandbox.Image(s.SandboxRoomImage),
+		provider: sandbox.Provider(s.SandboxProvider),
+		keyID:    *s.SandboxSecretID,
+		image:    sandbox.Image(s.SandboxRoomImage),
 	}
 	if s.SandboxUrl != nil {
 		cfg.url = *s.SandboxUrl
@@ -739,7 +738,7 @@ func (k *Keeper) image(ctx context.Context, team uuid.UUID, w Want, cfg teamSand
 		if w.Workspace {
 			size = cfg.size
 		}
-		return k.templates.Image(ctx, team, cfg.keyID, cfg.image, size)
+		return k.templates.Image(ctx, team, cfg.keyID, sandbox.Shape{Image: cfg.image, Size: size})
 	}
 	return k.images.For(cfg.provider, cfg.template, cfg.image), nil
 }

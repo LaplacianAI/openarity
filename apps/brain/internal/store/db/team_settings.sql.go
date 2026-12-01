@@ -370,7 +370,8 @@ ON CONFLICT (team_id) DO UPDATE SET
     sandbox_workspace_memory_mb = EXCLUDED.sandbox_workspace_memory_mb,
     sandbox_workspace_cpus      = EXCLUDED.sandbox_workspace_cpus,
     sandbox_workspace_disk_mb   = EXCLUDED.sandbox_workspace_disk_mb,
-    sandbox_room_image = COALESCE($44::text, team_settings.sandbox_room_image),
+    -- Null keeps the stored image, as the improvement settings below do.
+    sandbox_room_image          = COALESCE($44::text, team_settings.sandbox_room_image),
     improvement_daily_passes = COALESCE($24::smallint, team_settings.improvement_daily_passes),
     improvement_pass_tokens  = COALESCE($25::integer, team_settings.improvement_pass_tokens),
     improvement_pass_minutes = COALESCE($26::smallint, team_settings.improvement_pass_minutes),

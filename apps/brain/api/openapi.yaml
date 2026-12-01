@@ -7324,7 +7324,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/AgentSummary"
         - type: object
-          required: [instructions, max_steps, steer_continuations, parser, mcp_servers, skills, delegation, delegates, web, browser, workspace, schedule, tool_notes]
+          required: [instructions, max_steps, steer_continuations, parser, mcp_servers, skills, delegation, delegates, web, browser, workspace, schedule, code, tool_notes]
           properties:
             instructions:
               type: string
@@ -7386,6 +7386,11 @@ components:
                 Whether the agent may propose schedules and watchers from a
                 chat, each confirmed by the person. The team's hub may whatever
                 this says.
+            code:
+              type: boolean
+              description: |
+                Whether the agent's runs are in code mode: run_code and a few
+                tools beside it, the rest reached from a script it writes.
             tool_notes:
               type: array
               description: |
@@ -7525,6 +7530,21 @@ components:
             `schedule:write`. An agent's own improvement proposals cannot grant
             it; a builder blueprint can, for a person to apply. Left out, it is
             false, and a PUT that leaves it out takes the grant away.
+        code:
+          type: boolean
+          default: false
+          description: |
+            Code mode, an experiment: the agent's runs offer `run_code` and the
+            tools kept beside it (delegate, reply, ask, send_file, history,
+            attachments, read_attachment, plan, browser_screenshot, and its
+            skills), and reach every other tool from a JavaScript script the
+            agent writes, which the worker's code sandbox runs. Each call a
+            script makes is the agent's own, through the same grants and the
+            team's approval policy. A worker with too little memory for the
+            sandbox fails a run of such an agent with a message. An agent's own
+            improvement proposals cannot grant it; a builder blueprint can,
+            for a person to apply. Left out, it is false, and a PUT that leaves
+            it out takes the grant away.
 
     Delegation:
       type: string
@@ -7544,7 +7564,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/AgentSummary"
         - type: object
-          required: [delegation, web, browser, workspace, schedule, mcp_server_count, skill_count, delegate_count]
+          required: [delegation, web, browser, workspace, schedule, code, mcp_server_count, skill_count, delegate_count]
           properties:
             delegation:
               $ref: "#/components/schemas/Delegation"
@@ -7560,6 +7580,9 @@ components:
             schedule:
               type: boolean
               description: Whether it may propose schedules and watchers by its own grant
+            code:
+              type: boolean
+              description: Whether its runs are in code mode
             mcp_server_count:
               type: integer
               format: int64
@@ -7753,6 +7776,8 @@ components:
         workspace:
           type: boolean
         schedule:
+          type: boolean
+        code:
           type: boolean
 
     BlueprintServerGrant:
@@ -8262,9 +8287,13 @@ components:
       description: |
         What the team's rooms start from. `lite` is Node, Python and uv, and
         every team's default. `standard` is lite with a browser (Chromium)
-        and the office and PDF tools, and needs a room of at least 768 MB.
-        A change gives the team's rooms new ones on their next use, without
-        the files of the old ones.
+        and the office and PDF tools. A change gives the team's rooms new
+        ones on their next use, without the files of the old ones.
+
+        In a save, leave it out to keep the stored image. `standard` is
+        refused with a `template` of the team's own, and with a workspace
+        size under 768 MB of memory, whether that size is sent or stored; a
+        save that crosses another save doing the other is a 409.
 
     WorkspaceSize:
       type: object
@@ -8564,10 +8593,6 @@ components:
           description: Omit it to keep the stored size; null is the provider's.
         room_image:
           $ref: "#/components/schemas/RoomImage"
-          description: |
-            Omit it to keep the stored image. `standard` is refused with a
-            `template` of the team's own, and with a workspace size under
-            768 MB of memory, whether that size is sent or stored.
 
     BrowserSettingsRequest:
       type: object

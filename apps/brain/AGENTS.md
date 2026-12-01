@@ -168,6 +168,7 @@ apps/brain/
     webfetch.go        web_fetch(url), the page in an envelope, kept whole and previewed like any result
     browser.go         browser_open, _snapshot, _click, _type, _screenshot: one page a run, opened by its first call
     workspace.go       Bash, Read, Write, Edit, Glob, Grep in the session's room: started by the first call, never retried when gone
+    code.go            code mode for an agent with code on: its limits, the tools kept beside run_code, refused on a worker with no code sandbox
   internal/codebox/    code mode's sandbox, an agent.CodeRuntime: a few children of this binary (`brain codebox`, only TZ=UTC in its environment), many cells each, every cell a fresh goja VM; doc.go says what holds a script in and what does not
     pool.go            the pool: Run, a slot's child replaced off the lock with a backoff, a runaway's child killed 2 s past its compute
     process.go         one child as the brain sees it: its lines read and routed, its writes bounded, how it died told to each of its cells

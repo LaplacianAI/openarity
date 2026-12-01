@@ -39,27 +39,17 @@ func TestTheRoomIdleWindowMustBePositive(t *testing.T) {
 	}
 }
 
-func TestTheRoomImageOverrideHoldsNoWhitespace(t *testing.T) {
+func TestTheRoomImageOverridesHoldNoWhitespace(t *testing.T) {
 	t.Parallel()
 
-	if _, err := load(map[string]string{"OPENARITY_SANDBOX_IMAGE": "registry.example/room:1"}); err != nil {
-		t.Errorf("a plain reference: %v", err)
-	}
-	_, err := load(map[string]string{"OPENARITY_SANDBOX_IMAGE": "room image"})
-	if err == nil || !strings.Contains(err.Error(), "SANDBOX_IMAGE") {
-		t.Errorf("err = %v, want one naming SANDBOX_IMAGE", err)
-	}
-}
-
-func TestTheStandardRoomImageOverrideHoldsNoWhitespace(t *testing.T) {
-	t.Parallel()
-
-	if _, err := load(map[string]string{"OPENARITY_SANDBOX_IMAGE_STANDARD": "registry.example/room:1-standard"}); err != nil {
-		t.Errorf("a plain reference: %v", err)
-	}
-	_, err := load(map[string]string{"OPENARITY_SANDBOX_IMAGE_STANDARD": "room image"})
-	if err == nil || !strings.Contains(err.Error(), "SANDBOX_IMAGE_STANDARD") {
-		t.Errorf("err = %v, want one naming SANDBOX_IMAGE_STANDARD", err)
+	for _, name := range []string{"SANDBOX_IMAGE", "SANDBOX_IMAGE_STANDARD"} {
+		if _, err := load(map[string]string{"OPENARITY_" + name: "registry.example/room:1"}); err != nil {
+			t.Errorf("%s, a plain reference: %v", name, err)
+		}
+		_, err := load(map[string]string{"OPENARITY_" + name: "room image"})
+		if err == nil || !strings.Contains(err.Error(), name+" must be") {
+			t.Errorf("%s: err = %v, want one naming it", name, err)
+		}
 	}
 }
 

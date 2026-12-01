@@ -135,7 +135,9 @@ func runCell(m message, call caller, stop <-chan struct{}) message {
 	case goja.PromiseStateRejected:
 		return finish(agent.CellError, thrown(p.Result()))
 	case goja.PromiseStateFulfilled:
+		// its value, below
 	default:
+		// goja has no other state
 	}
 	value, err := jsonOf(stringify, p.Result())
 	switch {

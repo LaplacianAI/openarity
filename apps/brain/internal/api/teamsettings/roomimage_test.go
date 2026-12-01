@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	sandboxpkg "github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 )
@@ -24,6 +25,16 @@ func TestTheRoomImageIsSavedAndShown(t *testing.T) {
 	}
 	if got.Sandbox.RoomImage != "standard" {
 		t.Fatalf("room_image = %q, want standard", got.Sandbox.RoomImage)
+	}
+}
+
+// A team with no provider may keep an image, which its rooms use once it
+// has one.
+func TestATeamWithNoProviderKeepsTheImageItChose(t *testing.T) {
+	e := newEnv()
+	got := decode(t, e.save(t, withSandbox(`{"provider":"none","room_image":"standard"}`)))
+	if got.Sandbox.Provider != "none" || got.Sandbox.RoomImage != "standard" {
+		t.Fatalf("sandbox = %+v, want none, keeping standard", got.Sandbox)
 	}
 }
 
@@ -51,43 +62,67 @@ func TestASaveThatLeavesTheRoomImageOutKeepsIt(t *testing.T) {
 	}
 }
 
+func setStoredSize(e *env, memory int32) {
+	cpus, disk := int32(1), int32(1024)
+	e.store.row.SandboxWorkspaceMemoryMb, e.store.row.SandboxWorkspaceCpus, e.store.row.SandboxWorkspaceDiskMb = &memory, &cpus, &disk
+}
+
 func TestABadRoomImageIsRefusedAndNothingIsSaved(t *testing.T) {
-	for name, c := range map[string]struct {
+	for name, tc := range map[string]struct {
 		stored func(*env)
 		body   string
 		says   string
 	}{
-		"not an image": {nil, `{` + sbx + `,"room_image":"gpu"}`, "lite or standard"},
-		"standard on too small a workspace": {
-			nil, `{` + sbx + `,"room_image":"standard","workspace_size":{"memory_mb":512,"cpus":1,"disk_mb":1024}}`, "at least 768 MB",
+		"not an image": {
+			body: `{` + sbx + `,"room_image":"gpu"}`,
+			says: "sandbox.room_image must be lite or standard",
+		},
+		"standard just under its floor": {
+			body: `{` + sbx + `,"room_image":"standard","workspace_size":{"memory_mb":767,"cpus":1,"disk_mb":1024}}`,
+			says: "at least 768 MB of memory; sandbox.workspace_size.memory_mb is 767",
 		},
 		"standard with an own e2b template": {
-			nil, `{"provider":"e2b","api_key":"k","template":"ours","room_image":"standard"}`, "own E2B template",
+			body: `{"provider":"e2b","api_key":"k","template":"ours","room_image":"standard"}`,
+			says: "own E2B template",
+		},
+		"an own e2b template given to a standard team": {
+			stored: func(e *env) { e.store.row.SandboxRoomImage = "standard" },
+			body:   `{"provider":"e2b","api_key":"k","template":"ours"}`,
+			says:   "send room_image lite, or no template",
 		},
 		"a standard team's workspace made too small": {
-			func(e *env) { e.store.row.SandboxRoomImage = "standard" },
-			`{"provider":"sandboxd","url":"https://sbx.example","workspace_size":{"memory_mb":512,"cpus":1,"disk_mb":1024}}`,
-			"at least 768 MB",
+			stored: func(e *env) { e.store.row.SandboxRoomImage = "standard" },
+			body:   `{"provider":"sandboxd","url":"https://sbx.example","workspace_size":{"memory_mb":512,"cpus":1,"disk_mb":1024}}`,
+			says:   "at least 768 MB",
 		},
 		"standard chosen for a workspace already too small": {
-			func(e *env) {
-				m, c, d := int32(512), int32(1), int32(1024)
-				e.store.row.SandboxWorkspaceMemoryMb, e.store.row.SandboxWorkspaceCpus, e.store.row.SandboxWorkspaceDiskMb = &m, &c, &d
-			},
-			`{"provider":"sandboxd","url":"https://sbx.example","room_image":"standard"}`,
-			"at least 768 MB",
+			stored: func(e *env) { setStoredSize(e, 512) },
+			body:   `{"provider":"sandboxd","url":"https://sbx.example","room_image":"standard"}`,
+			says:   "at least 768 MB",
+		},
+		"not an image, with no provider": {
+			body: `{"provider":"none","room_image":"gpu"}`,
+			says: "sandbox.room_image must be lite or standard",
+		},
+		"standard with no provider and a template": {
+			body: `{"provider":"none","template":"ours","room_image":"standard"}`,
+			says: "none takes none",
+		},
+		"a misspelt field": {
+			body: `{` + sbx + `,"roomimage":"standard"}`,
+			says: "invalid request body",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv()
 			id := uuid.New()
 			e.storedSandbox("sandboxd", &id, ptr("https://sbx.example"))
-			if c.stored != nil {
-				c.stored(e)
+			if tc.stored != nil {
+				tc.stored(e)
 			}
-			rec := e.save(t, withSandbox(c.body))
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.says) {
-				t.Fatalf("%d %s", rec.Code, rec.Body)
+			rec := e.save(t, withSandbox(tc.body))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.says) {
+				t.Fatalf("got %d %q, want 400 saying %q", rec.Code, rec.Body, tc.says)
 			}
 			if len(e.store.upserts) != 0 || len(e.secrets.puts) != 0 {
 				t.Fatal("a refused save wrote something")
@@ -96,23 +131,58 @@ func TestABadRoomImageIsRefusedAndNothingIsSaved(t *testing.T) {
 	}
 }
 
-// The floor is the image's: standard at exactly its minimum, and standard
-// with the provider's own size, are both saved.
-func TestStandardFitsAtItsFloorAndOnTheProvidersSize(t *testing.T) {
-	for name, body := range map[string]string{
-		"at 768 MB":          `{` + sbx + `,"room_image":"standard","workspace_size":{"memory_mb":768,"cpus":1,"disk_mb":1024}}`,
-		"the provider's own": `{` + sbx + `,"room_image":"standard","workspace_size":null}`,
+// The floor is the image's: standard at exactly its minimum, standard with
+// the provider's own size, and a standard team leaving its own template
+// behind for lite, are all saved.
+func TestWhatStandardFitsIsSaved(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stored func(*env)
+		body   string
+		image  string
+	}{
+		"at 768 MB": {
+			body:  `{` + sbx + `,"room_image":"standard","workspace_size":{"memory_mb":768,"cpus":1,"disk_mb":1024}}`,
+			image: "standard",
+		},
+		"the provider's own size": {
+			stored: func(e *env) { setStoredSize(e, 512) },
+			body:   `{"provider":"sandboxd","url":"https://sbx.example","room_image":"standard","workspace_size":null}`,
+			image:  "standard",
+		},
+		"an own template, back on lite": {
+			stored: func(e *env) { e.store.row.SandboxRoomImage = "standard" },
+			body:   `{"provider":"e2b","api_key":"k","template":"ours","room_image":"lite"}`,
+			image:  "lite",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := decode(t, newEnv().save(t, withSandbox(body))); got.Sandbox.RoomImage != "standard" {
-				t.Fatalf("room_image = %q", got.Sandbox.RoomImage)
+			e := newEnv()
+			id := uuid.New()
+			e.storedSandbox("sandboxd", &id, ptr("https://sbx.example"))
+			if tc.stored != nil {
+				tc.stored(e)
+			}
+			if got := decode(t, e.save(t, withSandbox(tc.body))); got.Sandbox.RoomImage != tc.image {
+				t.Fatalf("room_image = %q, want %q", got.Sandbox.RoomImage, tc.image)
 			}
 		})
 	}
 }
 
-// An E2B team on standard has its standard templates asked for, and read.
-func TestAStandardE2BTeamAsksForItsStandardTemplate(t *testing.T) {
+// Two saves that cross, one choosing standard and one shrinking the size,
+// are refused by the table; the caller hears to read again and retry.
+func TestASaveTheTableRefusesForACrossedImageIsAConflict(t *testing.T) {
+	e := newEnv()
+	e.store.upsertErr = &pgconn.PgError{Code: "23514", ConstraintName: "team_settings_sandbox_room_image_memory"}
+	rec := e.save(t, withSandbox(`{`+sbx+`,"room_image":"standard"}`))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "room image or workspace size changed while saving") {
+		t.Fatalf("got %d %q, want 409", rec.Code, rec.Body)
+	}
+}
+
+// An E2B team's templates follow its image: standard's are asked for and
+// read, and going back to lite asks for lite's.
+func TestAnE2BTeamsTemplatesFollowItsImage(t *testing.T) {
 	e := newEnv()
 	tpl := &fakeTemplates{}
 	e.templates = tpl
@@ -124,5 +194,10 @@ func TestAStandardE2BTeamAsksForItsStandardTemplate(t *testing.T) {
 	decode(t, e.get(t))
 	if len(tpl.readImages) != 1 || tpl.readImages[0] != sandboxpkg.Standard {
 		t.Fatalf("read %v, want the standard template", tpl.readImages)
+	}
+
+	decode(t, e.save(t, withSandbox(`{"provider":"e2b","room_image":"lite"}`)))
+	if len(tpl.wants) != 2 || tpl.wants[1].image != sandboxpkg.Lite {
+		t.Fatalf("asked %+v, want lite's after going back", tpl.wants)
 	}
 }

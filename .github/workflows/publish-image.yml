@@ -5,10 +5,9 @@
 # builds and pushes; it deploys nothing and knows about no environment.
 #
 # staging-deploy.yml runs when this workflow completes successfully, so by
-# then the brain and lite images of the commit it deploys exist. The standard
-# room image is best effort until a brain starts standard rooms: its failure
-# shows on its own job and does not fail this workflow, so it never holds a
-# deploy back. Remove its continue-on-error then.
+# then the brain, lite and standard images of the commit it deploys exist: a
+# team may choose either room image, so a failed build of either fails this
+# workflow and holds the deploy back.
 name: image
 
 on:
@@ -129,15 +128,13 @@ jobs:
   # emulating its package installs took most of the build.
   sandbox:
     runs-on: ${{ matrix.runner }}
-    # standard is optional for now (see the top of this file); lite stays
-    # required. standard's arm64 is first built here, not in pull request
-    # CI, so the timeout bounds it.
-    continue-on-error: ${{ matrix.target == 'standard' }}
+    # Both images are required (see the top of this file). standard's arm64
+    # is first built here, not in pull request CI, so the timeout bounds it.
     timeout-minutes: 60
 
     strategy:
-      # One image failing does not stop the other: lite is what every team
-      # runs today.
+      # One build failing does not stop the others: each image and
+      # architecture says on its own job whether it built.
       fail-fast: false
       matrix:
         target: [lite, standard]
@@ -211,13 +208,13 @@ jobs:
           retention-days: 1
 
   # One image under its tags, from both architectures' digests. It runs when
-  # either image failed, so lite is still tagged when standard is not, and it
-  # refuses to tag an image one of whose architectures is missing.
+  # a build failed, so the image that did build is still tagged, though the
+  # workflow fails; it refuses to tag an image one of whose architectures is
+  # missing.
   sandbox-manifest:
     needs: sandbox
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.target == 'standard' }}
     timeout-minutes: 10
 
     strategy:

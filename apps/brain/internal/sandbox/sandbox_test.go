@@ -78,3 +78,30 @@ func TestDownIsAGatewaysStatus(t *testing.T) {
 		}
 	}
 }
+
+// The images, and what each adds: Lite nothing, so names from before the
+// choice still match; Standard its suffix and its floor.
+func TestEachImageSaysWhatItAdds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		image  sandbox.Image
+		valid  bool
+		floor  int
+		suffix string
+	}{
+		{image: sandbox.Lite, valid: true, floor: 0, suffix: ""},
+		{image: sandbox.Standard, valid: true, floor: 768, suffix: "-standard"},
+		{image: "gpu", valid: false, floor: 0, suffix: ""},
+		{image: "", valid: false, floor: 0, suffix: ""},
+	} {
+		if got := tc.image.Valid(); got != tc.valid {
+			t.Errorf("%q.Valid() = %v, want %v", tc.image, got, tc.valid)
+		}
+		if got := tc.image.MinMemoryMB(); got != tc.floor {
+			t.Errorf("%q.MinMemoryMB() = %d, want %d", tc.image, got, tc.floor)
+		}
+		if got := tc.image.Suffix(); got != tc.suffix {
+			t.Errorf("%q.Suffix() = %q, want %q", tc.image, got, tc.suffix)
+		}
+	}
+}

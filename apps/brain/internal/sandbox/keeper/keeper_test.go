@@ -746,7 +746,8 @@ func TestARoomStartsFromTheChosenImage(t *testing.T) {
 }
 
 // A team that chooses standard has its rooms start from the standard image,
-// and a room made from lite is replaced on its next use.
+// a room made from lite is replaced on its next use, and going back to lite
+// replaces it again. The room is a command server's, which is given no size.
 func TestATeamsRoomImageIsWhatItsRoomsStartFrom(t *testing.T) {
 	t.Parallel()
 
@@ -768,6 +769,16 @@ func TestATeamsRoomImageIsWhatItsRoomsStartFrom(t *testing.T) {
 	}
 	if got := made[1].Image; got != "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234-standard" {
 		t.Errorf("image = %q, want the standard one", got)
+	}
+
+	// And back: lite again is another new room, from lite.
+	if _, err := w.store.Pool().Exec(t.Context(),
+		`UPDATE team_settings SET sandbox_room_image = 'lite' WHERE team_id = $1`, w.team); err != nil {
+		t.Fatal(err)
+	}
+	w.ensure(k, want())
+	if made = w.rooms.Created(); len(made) != 3 || made[2].Image != "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234" {
+		t.Fatalf("%d rooms made, the last from %q; want a third, from lite", len(made), made[len(made)-1].Image)
 	}
 }
 

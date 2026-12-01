@@ -36,6 +36,7 @@ type Agent struct {
 	Browser            bool
 	Workspace          bool
 	Schedule           bool
+	Code               bool
 }
 
 type AgentDelegate struct {

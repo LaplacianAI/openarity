@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/codebox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
@@ -225,4 +229,40 @@ func dbosVersion(ctx context.Context, dsn string) (int64, error) {
 		return 0, nil
 	}
 	return version, err
+}
+
+// A worker starts a code sandbox, whose children are this binary in the
+// codebox role, and hands its runs the sandbox's memory.
+func TestAWorkerStartsItsCodeSandbox(t *testing.T) {
+	pool, err := newCodeSandbox(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("newCodeSandbox = %v", err)
+	}
+	if pool == nil {
+		t.Skip("this machine has too little memory for a code sandbox")
+	}
+	d := &runDeps{code: pool}
+	defer d.close()
+	if d.codeMemory() != pool.Memory() || d.codeMemory() == 0 {
+		t.Errorf("codeMemory = %d, the sandbox's is %d", d.codeMemory(), pool.Memory())
+	}
+	if (&runDeps{}).codeMemory() != 0 {
+		t.Error("a worker with no sandbox has memory for one")
+	}
+	(&runDeps{}).close() // with none, nothing to close
+}
+
+// A worker whose memory is too small, or cannot be read, starts without a
+// sandbox; one whose sandbox broke does not start.
+func TestAWorkerRunsWithoutASandboxOnlyWhenItCannotBeSized(t *testing.T) {
+	t.Parallel()
+	for err, want := range map[error]bool{
+		fmt.Errorf("%w: 300 MiB", codebox.ErrTooSmall): true,
+		codebox.ErrUnknownMemory:                       true,
+		errors.New("the code sandbox could not start"): false,
+	} {
+		if got := runsWithoutSandbox(err); got != want {
+			t.Errorf("runsWithoutSandbox(%v) = %v, want %v", err, got, want)
+		}
+	}
 }

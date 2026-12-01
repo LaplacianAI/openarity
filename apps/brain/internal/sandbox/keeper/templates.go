@@ -84,8 +84,8 @@ func (t *Templates) At(now func() time.Time) *Templates {
 	return t
 }
 
-// E2BName is the template the brain's room image is built as at size, nil
-// for the default: named for the image, for the release's commit, so an
+// E2BName is the template the brain's room image is built as at a shape, its
+// size nil for the default: named for the image, for the release's commit, so an
 // upgrade builds a new one, which rooms move to once it is built, and for the
 // size, so a team's workspaces get a template of their own beside its command
 // servers'. Lite's names carry no image, as before there was a choice, so its
@@ -93,13 +93,9 @@ func (t *Templates) At(now func() time.Time) *Templates {
 // builds -latest once, and an override is named for its reference: neither
 // notices when a mutable tag moves, so a new image under the same tag needs
 // the row deleted to rebuild.
-func (i Images) E2BName(image sandbox.Image, size *sandbox.Size) string {
-	name := E2BTemplate
-	if image == sandbox.Standard {
-		name += "-standard"
-	}
-	name += "-" + i.e2bRelease(image)
-	if k := sizeKey(size); k != "" {
+func (i Images) E2BName(shape sandbox.Shape) string {
+	name := E2BTemplate + shape.Image.Suffix() + "-" + i.e2bRelease(shape.Image)
+	if k := sizeKey(shape.Size); k != "" {
 		name += "-" + k
 	}
 	return name
@@ -130,14 +126,12 @@ func sizeKey(size *sandbox.Size) string {
 	return fmt.Sprintf("%dc-%dm-%dd", size.CPUs, size.MemoryMB, size.DiskMB)
 }
 
-// Want is the team's build of the template of image under key at size (nil
+// Want is the team's build of the template under key at shape (its size nil
 // for the default): the one there is, or one asked for now when there is none or the
 // last failed retry or more ago; a retry of 0 asks again for any failed build.
 // A build E2B refused to start is saved as failed and returned without error.
-func (t *Templates) Want(
-	ctx context.Context, team, key uuid.UUID, image sandbox.Image, size *sandbox.Size, retry time.Duration,
-) (db.E2BTemplate, error) {
-	name := t.images.E2BName(image, size)
+func (t *Templates) Want(ctx context.Context, team, key uuid.UUID, shape sandbox.Shape, retry time.Duration) (db.E2BTemplate, error) {
+	name := t.images.E2BName(shape)
 	var row db.E2BTemplate
 	err := t.store.WithE2BTemplateLock(ctx, team, key, name, func(ctx context.Context) error {
 		got, err := t.store.GetE2BTemplate(ctx, db.GetE2BTemplateParams{TeamID: team, SandboxSecretID: key, Name: name})
@@ -148,16 +142,16 @@ func (t *Templates) Want(
 		case err != nil && !errors.Is(err, pgx.ErrNoRows):
 			return fmt.Errorf("reading the team's room template: %w", err)
 		}
-		row, err = t.start(ctx, team, key, name, image, size)
+		row, err = t.start(ctx, team, key, name, shape)
 		return err
 	})
 	return row, err
 }
 
-// Current is the team's build of the template of image under key at size, if
-// one was ever asked for; it asks for none.
-func (t *Templates) Current(ctx context.Context, team, key uuid.UUID, image sandbox.Image, size *sandbox.Size) (db.E2BTemplate, bool, error) {
-	row, err := t.store.GetE2BTemplate(ctx, db.GetE2BTemplateParams{TeamID: team, SandboxSecretID: key, Name: t.images.E2BName(image, size)})
+// Current is the team's build of the template under key at shape, if one was
+// ever asked for; it asks for none.
+func (t *Templates) Current(ctx context.Context, team, key uuid.UUID, shape sandbox.Shape) (db.E2BTemplate, bool, error) {
+	row, err := t.store.GetE2BTemplate(ctx, db.GetE2BTemplateParams{TeamID: team, SandboxSecretID: key, Name: t.images.E2BName(shape)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return db.E2BTemplate{}, false, nil
 	}
@@ -167,19 +161,19 @@ func (t *Templates) Current(ctx context.Context, team, key uuid.UUID, image sand
 	return row, true, nil
 }
 
-// Image is the template a room of the team's starts from under key, of image
-// at size (nil for the default), once it is built. While it is building, or
-// after it failed, rooms start from the newest template of that image and
-// size already built under the key, so an upgrade does not stop a team's rooms; a team with
+// Image is the template a room of the team's starts from under key at shape
+// (its size nil for the default), once it is built. While it is building, or
+// after it failed, rooms start from the newest template of that shape already
+// built under the key, so an upgrade does not stop a team's rooms; a team with
 // none built yet gets sandbox.ErrPreparing while it builds and
 // sandbox.ErrRefused, with E2B's reason, when it failed.
-func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, image sandbox.Image, size *sandbox.Size) (string, error) {
-	name := t.images.E2BName(image, size)
+func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, shape sandbox.Shape) (string, error) {
+	name := t.images.E2BName(shape)
 	cached := key.String() + ":" + name
 	if _, ok := t.ready.Load(cached); ok {
 		return name, nil
 	}
-	row, err := t.Want(ctx, team, key, image, size, RetryFailedAfter)
+	row, err := t.Want(ctx, team, key, shape, RetryFailedAfter)
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +181,7 @@ func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, image sandbo
 		t.ready.Store(cached, struct{}{})
 		return name, nil
 	}
-	prev, found, err := t.lastReady(ctx, team, key, image, size)
+	prev, found, err := t.lastReady(ctx, team, key, shape)
 	if err != nil {
 		return "", err
 	}
@@ -212,11 +206,11 @@ func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, image sandbo
 	}
 }
 
-// lastReady is the newest template already built under key of image at
-// size, of any release.
-func (t *Templates) lastReady(ctx context.Context, team, key uuid.UUID, image sandbox.Image, size *sandbox.Size) (string, bool, error) {
+// lastReady is the newest template already built under key at shape, of any
+// release.
+func (t *Templates) lastReady(ctx context.Context, team, key uuid.UUID, shape sandbox.Shape) (string, bool, error) {
 	prev, err := t.store.GetReadyE2BTemplate(ctx, db.GetReadyE2BTemplateParams{
-		TeamID: team, SandboxSecretID: key, Size: sizeKey(size), RoomImage: string(image),
+		TeamID: team, SandboxSecretID: key, Size: sizeKey(shape.Size), RoomImage: string(shape.Image),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
@@ -227,19 +221,18 @@ func (t *Templates) lastReady(ctx context.Context, team, key uuid.UUID, image sa
 	return prev.Name, true, nil
 }
 
-func (t *Templates) start(
-	ctx context.Context, team, key uuid.UUID, name string, image sandbox.Image, size *sandbox.Size,
-) (db.E2BTemplate, error) {
+func (t *Templates) start(ctx context.Context, team, key uuid.UUID, name string, shape sandbox.Shape) (db.E2BTemplate, error) {
 	client, err := t.client(ctx, team, key)
 	if err != nil {
 		return db.E2BTemplate{}, err
 	}
-	b, err := client.BuildTemplate(ctx, name, t.images.Ref(image), size)
+	b, err := client.BuildTemplate(ctx, name, t.images.ref(shape.Image), shape.Size)
 	if err != nil && ctx.Err() != nil {
 		return db.E2BTemplate{}, err
 	}
 	arg := db.SaveE2BTemplateParams{
-		TeamID: team, SandboxSecretID: key, Name: name, Size: sizeKey(size), RoomImage: string(image), Status: TemplateBuilding,
+		TeamID: team, SandboxSecretID: key, Name: name, Size: sizeKey(shape.Size), RoomImage: string(shape.Image),
+		Status:     TemplateBuilding,
 		TemplateID: nonEmpty(b.TemplateID), BuildID: nonEmpty(b.BuildID),
 	}
 	if err != nil {

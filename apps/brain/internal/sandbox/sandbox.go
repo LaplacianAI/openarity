@@ -27,7 +27,8 @@ const (
 
 // An Image is which of the brain's room images a team's rooms start from.
 // The team chooses it beside its provider; the brain resolves it to a
-// reference each provider takes.
+// reference each provider takes. What differs between the images is said
+// here, by its methods, and nowhere else.
 type Image string
 
 const (
@@ -38,17 +39,35 @@ const (
 	Standard Image = "standard"
 )
 
+// MinMemoryMBStandard is the least memory a standard room is sized at: what
+// its heaviest load (a cold browser page, a 20-slide render) was measured to
+// fit, rounded up. The team_settings_sandbox_room_image_memory CHECK holds
+// the same number.
+const MinMemoryMBStandard = 768
+
+// ImageChoices names the images as an error message lists them.
+var ImageChoices = string(Lite) + " or " + string(Standard)
+
 // Valid is whether i names one of the images.
 func (i Image) Valid() bool { return i == Lite || i == Standard }
 
-// MinMemoryMB is the least memory a room of the image is sized at: what its
-// heaviest load (a cold browser page, a 20-slide render) was measured to fit,
-// rounded up. Lite has no floor of its own.
+// MinMemoryMB is the least memory a room of the image is sized at; Lite has
+// no floor of its own.
 func (i Image) MinMemoryMB() int {
 	if i == Standard {
-		return 768
+		return MinMemoryMBStandard
 	}
 	return 0
+}
+
+// Suffix is what the image adds to the names it is published and built
+// under: nothing for Lite, whose names are the ones from before a team could
+// choose, so what was published and built then still matches.
+func (i Image) Suffix() string {
+	if i == Standard {
+		return "-standard"
+	}
+	return ""
 }
 
 // ShimPort is where the shim listens in every room.
@@ -95,6 +114,13 @@ type Size struct {
 	MemoryMB int `json:"memory_mb"`
 	CPUs     int `json:"cpus"`
 	DiskMB   int `json:"disk_mb"`
+}
+
+// A Shape is what a room is made of: the image it starts from and its size,
+// nil for the provider's own. An E2B template is built at one shape.
+type Shape struct {
+	Image Image
+	Size  *Size
 }
 
 // A Network is what a room may reach.

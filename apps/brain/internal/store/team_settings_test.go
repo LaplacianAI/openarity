@@ -223,6 +223,54 @@ func TestTheRoomImageIsLiteUntilChosenAndKeptWhenLeftOut(t *testing.T) {
 	}
 }
 
+// The table holds standard to its floor only where a size is set: at the
+// floor, on the provider's own size, and lite under it are all kept.
+func TestTheTableKeepsWhatStandardFits(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	for name, tc := range map[string]struct {
+		image  string
+		memory *int32
+	}{
+		"standard at 768":          {image: "standard", memory: ptrInt32(768)},
+		"standard, provider's own": {image: "standard"},
+		"lite at 512":              {image: "lite", memory: ptrInt32(512)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := settings(mustCreate(t, s, "fits-"+strings.ReplaceAll(name, " ", "-")).ID)
+			image := tc.image
+			p.SandboxRoomImage = &image
+			if tc.memory != nil {
+				cpus, disk := int32(1), int32(1024)
+				p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb = tc.memory, &cpus, &disk
+			}
+			if got := mustUpsertSettings(t, s, p).SandboxRoomImage; got != tc.image {
+				t.Fatalf("room image = %q, want %q", got, tc.image)
+			}
+		})
+	}
+}
+
+func ptrInt32(n int32) *int32 { return &n }
+
+// An E2B template is of one of the two images, as the table holds it.
+func TestAnE2BTemplateIsOfAnImageThereIs(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "templates")
+	reason := "refused"
+	_, err := s.SaveE2BTemplate(t.Context(), db.SaveE2BTemplateParams{
+		TeamID: team.ID, SandboxSecretID: uuid.New(), Name: "openarity-sandbox-gpu-abc", RoomImage: "gpu",
+		Status: "failed", Error: &reason,
+	})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "e2b_templates_room_image" {
+		t.Fatalf("SaveE2BTemplate = %v, want e2b_templates_room_image to refuse it", err)
+	}
+}
+
 // The API validates all of this first. The database refuses it as well, so a
 // row written by anything else — a migration, psql, a future handler — cannot
 // hold a state the brain would then have to interpret.
@@ -334,6 +382,14 @@ func TestTeamSettingsRefuseWhatTheAPIWould(t *testing.T) {
 		"a room image there is not": {
 			func(p *db.UpsertTeamSettingsParams) { gpu := "gpu"; p.SandboxRoomImage = &gpu },
 			"team_settings_sandbox_room_image",
+		},
+		"standard on a workspace under its floor": {
+			func(p *db.UpsertTeamSettingsParams) {
+				standard, memory, cpus, disk := "standard", int32(767), int32(1), int32(1024)
+				p.SandboxRoomImage = &standard
+				p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb = &memory, &cpus, &disk
+			},
+			"team_settings_sandbox_room_image_memory",
 		},
 	} {
 		t.Run(label, func(t *testing.T) {
