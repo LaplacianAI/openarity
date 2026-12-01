@@ -81,7 +81,7 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 			return false, nil, fmt.Errorf("clearing the earlier runs' results from run %s's view: %w", row.ID, err)
 		}
 	}
-	if err := e.store.SetTranscriptFrom(ctx, db.SetTranscriptFromParams{ID: row.ID, Position: int32(len(msgs))}); err != nil { //nolint:gosec // a transcript is never 2^31 messages
+	if err := e.store.SetTranscriptFrom(ctx, db.SetTranscriptFromParams{ID: row.ID, Position: position(len(msgs))}); err != nil {
 		return false, nil, fmt.Errorf("placing run %s in its transcript: %w", row.ID, err)
 	}
 	return false, append(msgs, first), nil
@@ -128,29 +128,38 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message,
 }
 
 // closeCalls closes the transcript's open calls, a script's with what the
-// record of the run that called it says it did: the run's own, for a
-// delegate, whose transcript is its own; otherwise the run whose place in the
-// conversation's transcript comes at or before the call. A read that fails
-// fails the close: telling the model nothing is known of a script that sent
-// half its emails is worse than a run that starts again.
+// record of the run that called it says it did. A read that fails fails the
+// close: telling the model nothing is known of a script that sent half its
+// emails is worse than a run that starts again.
 func (e *Executor) closeCalls(ctx context.Context, row db.Run, msgs []agent.Message) ([]agent.Message, error) {
 	return closeCallsWith(msgs, func(call agent.ToolCall, at int) (string, error) {
 		return scriptAccount(ctx, e.store, call, func() (uuid.UUID, bool, error) {
-			if row.Transcript == nil {
-				return row.ID, true, nil
-			}
-			run, err := e.store.TranscriptRunAt(ctx, db.TranscriptRunAtParams{
-				Transcript: *row.Transcript, Position: int32(at), //nolint:gosec // a transcript is never 2^31 messages
-			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return uuid.Nil, false, nil
-			}
-			if err != nil {
-				return uuid.Nil, false, fmt.Errorf("finding the run that called %s: %w", call.ID, err)
-			}
-			return run, true, nil
+			return e.callerRun(ctx, row, at)
 		})
 	})
+}
+
+// callerRun is the run that wrote the message at position in row's
+// transcript: row itself for a delegate, whose transcript is its own;
+// otherwise the run whose place in the conversation's transcript comes at or
+// before it. False when no run has a place there.
+func (e *Executor) callerRun(ctx context.Context, row db.Run, at int) (uuid.UUID, bool, error) {
+	if row.Transcript == nil {
+		return row.ID, true, nil
+	}
+	run, err := e.store.TranscriptRunAt(ctx, db.TranscriptRunAtParams{Transcript: *row.Transcript, Position: position(at)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("finding the run that wrote message %d of run %s's transcript: %w", at, row.ID, err)
+	}
+	return run, true, nil
+}
+
+// position is an index into a transcript as the runs table keeps it.
+func position(i int) int32 {
+	return int32(i) //nolint:gosec // a transcript is never 2^31 messages
 }
 
 // closeCallsWith gives a result to every call of the transcript's last turn
