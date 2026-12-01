@@ -41,6 +41,9 @@ func TestThePoolFitsHalfTheWorker(t *testing.T) {
 			t.Errorf("%s: %d, %v; want %d", name, got, err, tc.want)
 		}
 	}
+	if _, err := size(c, 0); !errors.Is(err, ErrUnknownMemory) {
+		t.Errorf("unknown memory = %v, want ErrUnknownMemory", err)
+	}
 	if _, err := size(c, 639*mib); !errors.Is(err, ErrTooSmall) {
 		t.Errorf("too small = %v, want ErrTooSmall", err)
 	}

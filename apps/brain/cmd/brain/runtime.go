@@ -74,6 +74,10 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 	if err != nil {
 		return nil, fmt.Errorf("building the agent runner: %w", err)
 	}
+	searchClient := websearch.NewClient(reachable(cfg.MCPPrivateNetworks))
+	discoverer := newDiscoverer(cfg, secretStore, dbStore)
+	// The sandbox starts last: its children outlive this function, so
+	// nothing that can fail may come after it.
 	code, err := newCodeSandbox(logger)
 	if err != nil {
 		return nil, err
@@ -81,8 +85,6 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 	if code != nil {
 		runner.WithCode(code)
 	}
-	searchClient := websearch.NewClient(reachable(cfg.MCPPrivateNetworks))
-	discoverer := newDiscoverer(cfg, secretStore, dbStore)
 	return &runDeps{
 		attachments: attachments, clients: clients, runner: runner,
 		search:     &runtime.SearchDeps{Secrets: secretStore, New: newSearchers(searchClient)},
@@ -95,18 +97,25 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 }
 
 // newCodeSandbox starts the worker's code sandbox: children of this binary,
-// sized to half of what the worker may use. A worker with too little memory
-// runs without one, and says so once; any other failure stops the worker.
+// sized to half of what the worker may use. A worker with too little memory,
+// or whose memory cannot be read, runs without one and says so once: most of
+// its agents never use code mode. Any other failure stops the worker.
 func newCodeSandbox(logger *slog.Logger) (*codebox.Pool, error) {
 	pool, err := codebox.New(codebox.Config{Logger: logger})
 	switch {
-	case errors.Is(err, codebox.ErrTooSmall):
+	case runsWithoutSandbox(err):
 		logger.Warn("this worker runs no agent in code mode", "why", err.Error())
 		return nil, nil
 	case err != nil:
 		return nil, fmt.Errorf("starting the code sandbox: %w", err)
 	}
 	return pool, nil
+}
+
+// runsWithoutSandbox is whether the worker starts anyway when its sandbox
+// could not: it could not be sized, not that it broke.
+func runsWithoutSandbox(err error) bool {
+	return errors.Is(err, codebox.ErrTooSmall) || errors.Is(err, codebox.ErrUnknownMemory)
 }
 
 func newRunJob(

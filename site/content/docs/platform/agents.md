@@ -98,5 +98,5 @@ time spent waiting for a person.
   graph; see [Why a graph](../concepts/why-a-graph.md).
 - **A new agent cannot be found for up to a minute**, until the graph's drain
   takes it in.
-- **The `code` pattern** is a name the runner refuses: running model-written
-  code needs a sandbox that is not written.
+- **The `code` pattern** is a name the runner refuses: code mode is the
+  `code` setting above, which works beside any pattern.

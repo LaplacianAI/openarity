@@ -38,6 +38,10 @@ type Config struct {
 // code mode.
 var ErrTooSmall = errors.New("this worker has too little memory for code mode")
 
+// ErrUnknownMemory is a worker whose memory limit could not be read, so the
+// pool cannot be sized: like ErrTooSmall, it offers no code mode.
+var ErrUnknownMemory = errors.New("what this worker may use could not be read")
+
 // withDefaults is c with its zeros filled, and refused where it cannot work.
 func (c Config) withDefaults() (Config, error) {
 	if c.Memory == 0 {
@@ -71,7 +75,7 @@ func (c Config) withDefaults() (Config, error) {
 func size(c Config, available int64) (int, error) {
 	each := hardLimit(c.Memory)
 	if available <= 0 {
-		return 0, errors.New("what this worker may use could not be read")
+		return 0, ErrUnknownMemory
 	}
 	fit := int(min(available/poolShare/each, maxChildren))
 	switch {
