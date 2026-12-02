@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
-import type { BuiltinSkill, ListedSkill, TeamSettings } from "@/api/types";
+import type { BuiltinSkill, ListedSkill, SkillSource, TeamSettings } from "@/api/types";
 import { builtinNeeds, builtinOffer, folderUpload, heldBy, sourceWords } from "@/lib/skills";
 import { brain, pageOf, type Seen, STAMP, show, showAt, TEAM, team } from "@/test/brain";
 
@@ -51,7 +51,7 @@ function posts(seen: Seen[]) {
 }
 
 describe("a skill in words", () => {
-  it.each([
+  it.each<[SkillSource, string]>([
     ["github", "GitHub"],
     ["url", "Zip from a link"],
     ["upload", "Uploaded"],
@@ -541,6 +541,20 @@ describe("what the team's rooms need for one", () => {
     expect(builtinNeeds(standard)).toBeNull();
   });
 
+  it("asks for Standard when a template is left from E2B on another provider", () => {
+    expect(
+      builtinNeeds(
+        settingsWith({
+          provider: "daytona",
+          url: null,
+          key_set: true,
+          template: "acme-office",
+          room_image: "lite",
+        }),
+      ),
+    ).toBe("standard");
+  });
+
   it("asks nothing of a team whose own template is its rooms' image", () => {
     expect(
       builtinNeeds(
@@ -619,13 +633,13 @@ describe("the built-in tab", () => {
 
     const list = await builtins();
     const row = within(list).getAllByRole("listitem")[0] as HTMLElement;
-    await userEvent.click(within(row).getByRole("button", { name: "Add" }));
+    await userEvent.click(within(row).getByRole("button", { name: /^Add / }));
 
     await waitFor(() => expect(posts(seen)).toHaveLength(1));
     expect(posts(seen)[0]?.path).toBe(`/teams/${TEAM}/skills/import`);
     expect(JSON.parse(String(posts(seen)[0]?.body))).toEqual({ source: "builtin:docx" });
     expect(await within(row).findByText("Added")).toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: "Add" })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^Add / })).toBeNull();
     expect(screen.getByRole("dialog", { name: "Add a skill" })).toBeInTheDocument();
   });
 
@@ -651,7 +665,7 @@ describe("the built-in tab", () => {
     expect(
       within(xlsxRow as HTMLElement).getByText(/has a skill of its own named xlsx/),
     ).toBeInTheDocument();
-    expect(within(list).queryByRole("button", { name: "Add" })).toBeNull();
+    expect(within(list).queryByRole("button", { name: /^Add / })).toBeNull();
   });
 
   it("shows the brain's refusal on the row", async () => {
@@ -668,13 +682,13 @@ describe("the built-in tab", () => {
     show(Skills);
 
     const row = within(await builtins()).getAllByRole("listitem")[1] as HTMLElement;
-    await userEvent.click(within(row).getByRole("button", { name: "Add" }));
+    await userEvent.click(within(row).getByRole("button", { name: /^Add / }));
     expect(await within(row).findByRole("alert")).toHaveTextContent("already exists");
   });
 
   it("says when the rooms run Lite, and where to choose Standard", async () => {
     brain({
-      ...team(["skill:write"]),
+      ...team(["skill:write", "team:settings"]),
       ...skills,
       ...catalog,
       "GET /teams/{id}/settings": { body: lite },
@@ -687,6 +701,20 @@ describe("the built-in tab", () => {
       "href",
       "/ui/settings/tools",
     );
+  });
+
+  it("names who can choose Standard to one who cannot, rather than link to it", async () => {
+    brain({
+      ...team(["skill:write"]),
+      ...skills,
+      ...catalog,
+      "GET /teams/{id}/settings": { body: lite },
+    });
+    showAt("/ui/skills/", [["/ui/skills/", Route]]);
+
+    await builtins();
+    expect(await screen.findByText(/A team admin can choose Standard/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /choose standard/i })).toBeNull();
   });
 
   it("says when there is no sandbox yet", async () => {
@@ -702,6 +730,85 @@ describe("the built-in tab", () => {
 
     await builtins();
     expect(await screen.findByText(/This team has no sandbox yet/)).toBeInTheDocument();
+  });
+
+  it("reads the team's skills again after a refusal, so the row says whose name it is", async () => {
+    let added = false;
+    brain({
+      ...team(["skill:write"]),
+      // Another tab took the name between the sheet opening and the press.
+      "GET /teams/{id}/skills": () => ({
+        body: {
+          items: added ? [pdf, listed({ id: "s9", name: "xlsx", source: "upload" })] : [pdf],
+        },
+      }),
+      "GET /teams/{id}/skills/builtin": { body: { skills: [docx, xlsx] } },
+      "GET /teams/{id}/settings": { body: standard },
+      "POST /teams/{id}/skills/import": () => {
+        added = true;
+        return { status: 409, text: "a skill with that name already exists" };
+      },
+    });
+    show(Skills);
+
+    const list = await builtins();
+    await userEvent.click(within(list).getByRole("button", { name: "Add xlsx" }));
+    const row = within(list).getAllByRole("listitem")[1] as HTMLElement;
+    expect(await within(row).findByText(/has a skill of its own named xlsx/)).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Add xlsx" })).toBeNull();
+    // The row now says why, so the brain's sentence is not said twice.
+    expect(within(row).queryByRole("alert")).toBeNull();
+  });
+
+  it("knows a name taken past the first page of the team's skills", async () => {
+    const seen = brain({
+      ...team(["skill:write"]),
+      "GET /teams/{id}/skills": (req) =>
+        req.path.includes("cursor=")
+          ? { body: { items: [listed({ id: "s7", name: "docx", source: "builtin" })] } }
+          : { body: { items: [pdf], next_cursor: "page2" } },
+      ...catalog,
+      "GET /teams/{id}/settings": { body: standard },
+    });
+    show(Skills);
+
+    const list = await builtins();
+    const docxRow = within(list).getAllByRole("listitem")[0] as HTMLElement;
+    expect(await within(docxRow).findByText("Added")).toBeInTheDocument();
+    expect(seen.some((r) => r.path.includes("limit=100"))).toBe(true);
+  });
+
+  it("adds several in turn, each by its own button", async () => {
+    const seen = brain({
+      ...team(["skill:write"]),
+      ...skills,
+      ...catalog,
+      "GET /teams/{id}/settings": { body: standard },
+      "POST /teams/{id}/skills/import": { status: 201, body: whole },
+    });
+    show(Skills);
+
+    const list = await builtins();
+    await userEvent.click(within(list).getByRole("button", { name: "Add docx" }));
+    await userEvent.click(within(list).getByRole("button", { name: "Add xlsx" }));
+    await waitFor(() => expect(posts(seen)).toHaveLength(2));
+    expect(posts(seen).map((p) => JSON.parse(String(p.body)).source)).toEqual([
+      "builtin:docx",
+      "builtin:xlsx",
+    ]);
+    expect(within(list).getAllByText("Added")).toHaveLength(2);
+  });
+
+  it("says so when the brain ships none", async () => {
+    brain({
+      ...team(["skill:write"]),
+      ...skills,
+      "GET /teams/{id}/settings": { body: standard },
+    });
+    show(Skills);
+
+    await userEvent.click(await screen.findByRole("button", { name: /add skill/i }));
+    expect(await screen.findByText("This brain ships no skills of its own.")).toBeInTheDocument();
   });
 
   it("says nothing of the rooms when they run Standard", async () => {

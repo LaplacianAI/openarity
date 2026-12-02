@@ -1,41 +1,62 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Check, CircleArrowUp, Info } from "lucide-react";
+import { ArrowRight, Check, Info } from "lucide-react";
 import { toast } from "sonner";
 
-import { getTeamSettings, importSkill, listBuiltinSkills } from "@/api";
-import type { BuiltinSkill, ListedSkill } from "@/api/types";
+import { importSkill, listAllSkills, listBuiltinSkills } from "@/api";
+import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
+import type { BuiltinSkill } from "@/api/types";
+import { useTeamSettings } from "@/components/settings/shell";
 import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { builtinNeeds, builtinOffer } from "@/lib/skills";
+import { type BuiltinNeed, type BuiltinOffer, builtinNeeds, builtinOffer } from "@/lib/skills";
 
 /**
  * The skills this brain ships, each added with one press. They stay in the
  * sheet once added, so a team can take several in turn.
  */
-export function BuiltinSkills({
-  teamId,
-  team,
-  onAdded,
-}: {
-  teamId: string;
-  /** The team's skills as loaded so far, to say which are in already. */
-  team: ListedSkill[];
-  onAdded: () => void;
-}) {
+export function BuiltinSkills({ teamId, onChanged }: { teamId: string; onChanged: () => void }) {
   const catalog = useQuery({
-    queryKey: ["skills", teamId, "builtin"],
+    // The brain's own list: it changes only with the brain.
+    queryKey: ["builtin-skills", teamId],
     queryFn: () => listBuiltinSkills(teamId),
+    staleTime: Number.POSITIVE_INFINITY,
   });
-  const settings = useQuery({
-    queryKey: ["settings", teamId],
-    queryFn: () => getTeamSettings(teamId),
+  // Every skill the team has, not a page of them: a name taken on page three
+  // still blocks one. Under ["skills", teamId], so an add reads it again.
+  const team = useQuery({
+    queryKey: ["skills", teamId, "all"],
+    queryFn: () => listAllSkills(teamId),
   });
+  const settings = useTeamSettings(teamId);
   const needs = builtinNeeds(settings.data);
   // Said once when every skill needs the same, as the ones shipped today do.
   const needed = new Set(catalog.data?.skills.map((b) => b.compatibility));
   const shared = needed.size === 1 ? [...needed][0] : null;
+
+  if (catalog.isPending || team.isPending) {
+    return (
+      <div className="space-y-1" role="status" aria-label="Loading the built-in skills">
+        <Skeleton className="h-14 w-full" />
+        <Skeleton className="h-14 w-full" />
+      </div>
+    );
+  }
+  if (catalog.isError || team.isError) {
+    const failed = catalog.isError ? catalog : team;
+    return (
+      <ErrorState
+        what="the built-in skills"
+        error={failed.error}
+        onRetry={() => failed.refetch()}
+        retrying={failed.isRefetching}
+      />
+    );
+  }
+  if (catalog.data.skills.length === 0) {
+    return <p className="text-sm text-muted-foreground">This brain ships no skills of its own.</p>;
+  }
 
   return (
     <div className="space-y-3">
@@ -43,34 +64,19 @@ export function BuiltinSkills({
         Skills this brain ships, from Anthropic's skills (Apache 2.0).
         {shared ? ` ${shared}` : null}
       </p>
-      {needs ? <Needs what={needs} /> : null}
-
-      {catalog.isPending ? (
-        <div className="space-y-1" role="status" aria-label="Loading the built-in skills">
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
-        </div>
-      ) : catalog.isError ? (
-        <ErrorState
-          what="the built-in skills"
-          error={catalog.error}
-          onRetry={() => catalog.refetch()}
-          retrying={catalog.isRefetching}
-        />
-      ) : (
-        <ul aria-label="Built-in skills" className="divide-y divide-rule rounded-lg bg-card">
-          {catalog.data.skills.map((b) => (
-            <BuiltinRow
-              key={b.name}
-              teamId={teamId}
-              skill={b}
-              offer={builtinOffer(b, team)}
-              needs={shared ? null : b.compatibility}
-              onAdded={onAdded}
-            />
-          ))}
-        </ul>
-      )}
+      {needs ? <Needs what={needs} teamId={teamId} /> : null}
+      <ul aria-label="Built-in skills" className="divide-y divide-rule rounded-lg bg-card">
+        {catalog.data.skills.map((b) => (
+          <BuiltinRow
+            key={b.name}
+            teamId={teamId}
+            skill={b}
+            offer={builtinOffer(b, team.data)}
+            needs={shared ? null : b.compatibility}
+            onChanged={onChanged}
+          />
+        ))}
+      </ul>
     </div>
   );
 }
@@ -80,45 +86,43 @@ function BuiltinRow({
   skill,
   offer,
   needs,
-  onAdded,
+  onChanged,
 }: {
   teamId: string;
   skill: BuiltinSkill;
-  offer: ReturnType<typeof builtinOffer>;
+  offer: BuiltinOffer;
   /** What this one needs to run, when it is not said once for all. */
   needs: string | null;
-  onAdded: () => void;
+  onChanged: () => void;
 }) {
   const add = useMutation({
     mutationFn: () => importSkill(teamId, skill.source),
-    onSuccess: () => {
-      toast.success(`Added ${skill.name}`);
-      onAdded();
-    },
+    onSuccess: () => toast.success(`Added ${skill.name}`),
+    // Either way the team's skills are read again: a refusal is most often a
+    // name taken since, and the row then says whose.
+    onSettled: onChanged,
   });
-  const descId = `builtin-${skill.name}-about`;
+  const added = offer === "added" || add.isSuccess;
 
   return (
     <li className="flex items-start gap-3 px-3 py-2.5">
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="text-sm font-medium">{skill.name}</p>
-        <p id={descId} className="line-clamp-2 text-xs text-muted-foreground">
-          {skill.description}
-        </p>
+        <p className="line-clamp-2 text-xs text-muted-foreground">{skill.description}</p>
         {needs ? <p className="text-xs text-muted-foreground">{needs}</p> : null}
         {offer === "taken" ? (
           <p className="text-xs text-muted-foreground">
             This team has a skill of its own named {skill.name}.
           </p>
         ) : null}
-        {add.isError ? (
+        {add.isError && offer === "add" ? (
           <p role="alert" className="text-xs text-destructive">
             {add.error.message}
           </p>
         ) : null}
       </div>
-      <div className="shrink-0 pt-0.5">
-        {offer === "added" || add.isSuccess ? (
+      <div className="shrink-0 pt-0.5" role="status">
+        {added ? (
           <span className="inline-flex h-8 items-center gap-1 text-xs text-muted-foreground">
             <Check aria-hidden className="size-3.5" />
             Added
@@ -128,7 +132,7 @@ function BuiltinRow({
             size="sm"
             variant="outline"
             loading={add.isPending}
-            aria-describedby={descId}
+            aria-label={`Add ${skill.name}`}
             onClick={() => add.mutate()}
           >
             Add
@@ -139,35 +143,44 @@ function BuiltinRow({
   );
 }
 
-/** What the team's rooms lack to run these skills, and where to change it. */
-function Needs({ what }: { what: "sandbox" | "standard" }) {
+const NEEDS = {
+  sandbox: {
+    state: "This team has no sandbox yet. These skills can be added now, and work once it has one.",
+    change: "Choose a sandbox in team settings",
+    ask: "A team admin can choose one in team settings.",
+  },
+  standard: {
+    state:
+      "This team's rooms run Lite. These skills can be added now, and work once they run Standard.",
+    change: "Choose Standard in team settings",
+    ask: "A team admin can choose Standard in team settings.",
+  },
+} satisfies Record<BuiltinNeed, { state: string; change: string; ask: string }>;
+
+/**
+ * What the team's rooms lack to run these skills: where to change it for one
+ * who can, and who can for one who cannot.
+ */
+function Needs({ what, teamId }: { what: BuiltinNeed; teamId: string }) {
+  const perms = usePermissions(teamId);
+  const copy = NEEDS[what];
   return (
     <p className="flex items-start gap-2 text-xs text-muted-foreground">
       <Info aria-hidden className="mt-px size-3.5 shrink-0" />
       <span className="min-w-0">
-        {what === "sandbox"
-          ? "This team has no sandbox yet. They can be added now, and work once it has one."
-          : "This team's rooms run Lite. They can be added now, and work once they run Standard."}{" "}
-        <Link
-          to="/ui/settings/tools"
-          className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
-        >
-          {what === "sandbox"
-            ? "Choose a sandbox in team settings"
-            : "Choose Standard in team settings"}
-          <ArrowRight aria-hidden className="size-3" />
-        </Link>
+        {copy.state}{" "}
+        {perms.can(TEAM_SETTINGS) ? (
+          <Link
+            to="/ui/settings/tools"
+            className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+          >
+            {copy.change}
+            <ArrowRight aria-hidden className="size-3" />
+          </Link>
+        ) : (
+          copy.ask
+        )}
       </span>
     </p>
-  );
-}
-
-/** A built-in skill this brain ships a different version of. */
-export function UpdateReady() {
-  return (
-    <span className="inline-flex items-center gap-1 text-xs text-waiting">
-      <CircleArrowUp aria-hidden className="size-3.5" />
-      Update ready
-    </span>
   );
 }

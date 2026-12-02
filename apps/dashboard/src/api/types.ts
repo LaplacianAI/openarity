@@ -615,13 +615,16 @@ export type SkillSummary = {
 /** One of GET /teams/{id}/skills/builtin: a skill the brain ships. */
 export type BuiltinSkill = {
   name: string;
-  /** What to import to add it: builtin:<name>. */
-  source: string;
+  /** What to import to add it. */
+  source: `builtin:${string}`;
   description: string;
   compatibility: string;
   license: string;
   sha: string;
 };
+
+/** GET /teams/{id}/skills/builtin */
+export type BuiltinSkillList = { skills: BuiltinSkill[] };
 
 /** A row of GET /teams/{id}/skills: the summary, and how many agents hold it. */
 export type ListedSkill = SkillSummary & { agent_count: number };

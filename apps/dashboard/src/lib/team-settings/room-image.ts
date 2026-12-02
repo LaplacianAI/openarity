@@ -33,6 +33,11 @@ export function storedImage(stored: Pick<TeamSettings, "sandbox">): RoomImage {
   return stored.sandbox?.room_image ?? "lite";
 }
 
+/** Whether the saved settings name an E2B template of the team's own, which is its rooms' image. */
+export function storedOwnTemplate(stored: Pick<TeamSettings, "sandbox">): boolean {
+  return stored.sandbox?.provider === "e2b" && (stored.sandbox.template ?? "").trim() !== "";
+}
+
 /** Whether the draft names an E2B template of the team's own, which is its rooms' image. */
 export function hasOwnTemplate(d: Pick<SettingsDraft, "sandbox" | "sandboxTemplate">): boolean {
   return d.sandbox === "e2b" && d.sandboxTemplate.trim() !== "";

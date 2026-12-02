@@ -17,7 +17,7 @@ import { nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { ListedSkill } from "@/api/types";
-import { BuiltinSkills, UpdateReady } from "@/components/builtin-skills";
+import { BuiltinSkills } from "@/components/builtin-skills";
 import { Time } from "@/components/facts";
 import { Field, ReadOnlyNote } from "@/components/registry-bits";
 import { ErrorState } from "@/components/states";
@@ -48,7 +48,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
+import { EmptyState, LoadMore, Mono, PageHeader, UpdateReady } from "@/components/ui-bits";
 import { fileSize } from "@/lib/format";
 import { count } from "@/lib/runs";
 import { folderUpload, heldBy, sourceWords } from "@/lib/skills";
@@ -203,7 +203,6 @@ function Skills() {
       {teamId && canWrite ? (
         <AddSkill
           teamId={teamId}
-          team={rows}
           open={adding}
           onClose={() => setAdding(false)}
           onAdded={(id) => {
@@ -287,19 +286,17 @@ function SkillPicker({
  */
 function AddSkill({
   teamId,
-  team,
   open,
   onClose,
   onAdded,
   onBuiltin,
 }: {
   teamId: string;
-  team: ListedSkill[];
   open: boolean;
   onClose: () => void;
   /** One of the team's own came in: the sheet closes and it opens. */
   onAdded: (id: string) => void;
-  /** A built-in came in: the sheet stays, so another can follow. */
+  /** A built-in was added, or refused: the sheet stays, so another can follow. */
   onBuiltin: () => void;
 }) {
   const [source, setSource] = useState("");
@@ -334,10 +331,7 @@ function AddSkill({
       <SheetContent>
         <SheetHeader>
           <SheetTitle>Add a skill</SheetTitle>
-          <SheetDescription>
-            One this brain ships, or the team's own: a folder with SKILL.md at the top, whose name
-            and description come from that file.
-          </SheetDescription>
+          <SheetDescription>One this brain ships, or the team's own.</SheetDescription>
         </SheetHeader>
 
         <Tabs defaultValue="builtin">
@@ -347,10 +341,13 @@ function AddSkill({
           </TabsList>
 
           <TabsContent value="builtin">
-            <BuiltinSkills teamId={teamId} team={team} onAdded={onBuiltin} />
+            <BuiltinSkills teamId={teamId} onChanged={onBuiltin} />
           </TabsContent>
 
           <TabsContent value="own" className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              A folder with SKILL.md at the top. Its name and description come from that file.
+            </p>
             <form
               className="space-y-3"
               onSubmit={(e) => {
@@ -427,11 +424,13 @@ function SkillDetail({
     queryKey: ["skills", teamId, skill.id],
     queryFn: () => getSkill(teamId, skill.id),
   });
+  // A built-in whose version differs from the brain's: a sync then takes it.
+  const update = skill.update_available === true;
   const sync = useMutation({
     mutationFn: () => syncSkill(teamId, skill.id),
     onSuccess: () => {
       onChanged();
-      toast.success(skill.update_available ? `Updated ${skill.name}` : `Synced ${skill.name}`);
+      toast.success(update ? `Updated ${skill.name}` : `Synced ${skill.name}`);
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -455,7 +454,7 @@ function SkillDetail({
           updated <Time iso={skill.updated_at} />
         </span>
       </p>
-      {skill.update_available ? (
+      {update ? (
         <p className="flex items-start gap-2 text-xs text-muted-foreground">
           <UpdateReady />
           <span>This brain ships a different version of this skill.</span>
@@ -515,11 +514,11 @@ function SkillDetail({
         <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-rule pt-4">
           {skill.source !== "upload" ? (
             <Button
-              variant={skill.update_available ? "default" : "outline"}
+              variant={update ? "default" : "outline"}
               loading={sync.isPending}
               onClick={() => sync.mutate()}
             >
-              {skill.update_available ? "Update" : "Sync"}
+              {update ? "Update" : "Sync"}
             </Button>
           ) : null}
           <Button variant="outline" onClick={() => setReplacing(true)}>

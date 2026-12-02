@@ -24,7 +24,7 @@ import type {
   BlueprintChange,
   BlueprintDiscovered,
   BlueprintPlan,
-  BuiltinSkill,
+  BuiltinSkillList,
   Channel,
   ChannelPairing,
   CreateChannelRequest,
@@ -665,8 +665,23 @@ export function importSkill(teamId: string, source: string): Promise<Skill> {
 }
 
 /** The skills this brain ships; a team adds one by importing its source. */
-export function listBuiltinSkills(teamId: string): Promise<{ skills: BuiltinSkill[] }> {
-  return request<{ skills: BuiltinSkill[] }>(`/teams/${teamId}/skills/builtin`);
+export function listBuiltinSkills(teamId: string): Promise<BuiltinSkillList> {
+  return request<BuiltinSkillList>(`/teams/${teamId}/skills/builtin`);
+}
+
+/**
+ * Every one of the team's skills, page by page at the brain's largest page:
+ * for an answer about the whole team, which one page cannot give.
+ */
+export async function listAllSkills(teamId: string): Promise<ListedSkill[]> {
+  const all: ListedSkill[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: Page<ListedSkill> = await listSkills(teamId, cursor, { limit: 100 });
+    all.push(...page.items);
+    cursor = page.next_cursor ?? null;
+  } while (cursor);
+  return all;
 }
 
 export function syncSkill(teamId: string, skillId: string): Promise<Skill> {

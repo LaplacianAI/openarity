@@ -1,7 +1,7 @@
 import type { SkillUpload } from "@/api";
-import type { BuiltinSkill, ListedSkill, TeamSettings } from "@/api/types";
+import type { BuiltinSkill, ListedSkill, SkillSource, TeamSettings } from "@/api/types";
 import { count } from "@/lib/runs";
-import { storedImage } from "@/lib/team-settings/room-image";
+import { storedImage, storedOwnTemplate } from "@/lib/team-settings/room-image";
 
 /**
  * What a folder picker hands back, turned into what the brain reads: each
@@ -17,7 +17,7 @@ export function folderUpload(files: FileList | File[]): SkillUpload {
 }
 
 /** Where a skill came from, as a person would say it. */
-export function sourceWords(source: string): string {
+export function sourceWords(source: SkillSource): string {
   switch (source) {
     case "github":
       return "GitHub";
@@ -25,7 +25,7 @@ export function sourceWords(source: string): string {
       return "Zip from a link";
     case "builtin":
       return "Built in";
-    default:
+    case "upload":
       return "Uploaded";
   }
 }
@@ -35,29 +35,27 @@ export function heldBy(s: ListedSkill): string {
   return s.agent_count === 0 ? "No agent" : count(s.agent_count, "agent");
 }
 
-/**
- * What a built-in skill offers this team: to be added, already added, or
- * blocked because the team has its own skill of that name. Only the skills
- * loaded so far are known; the brain refuses a name taken further down the
- * list, and says so.
- */
+/** What a built-in skill offers this team: to be added, in already, or blocked by its own skill of that name. */
 export type BuiltinOffer = "add" | "added" | "taken";
 
+/** What a built-in skill offers, given every one of the team's skills. */
 export function builtinOffer(b: BuiltinSkill, team: ListedSkill[]): BuiltinOffer {
   const same = team.find((s) => s.name === b.name);
   if (!same) return "add";
   return same.source === "builtin" ? "added" : "taken";
 }
 
+/** What the team's rooms lack to run a built-in skill's scripts. */
+export type BuiltinNeed = "sandbox" | "standard";
+
 /**
- * What the team's rooms lack to run a built-in skill's scripts: a sandbox at
- * all, or the Standard image. Nothing is said until the settings are read,
- * nor for an E2B template of the team's own, which is its rooms' image and
- * may well hold the tools.
+ * What the team's rooms lack, or null. Nothing is said until the settings
+ * are read, nor for an E2B template of the team's own, which is its rooms'
+ * image and may well hold the tools.
  */
-export function builtinNeeds(settings: TeamSettings | undefined): "sandbox" | "standard" | null {
+export function builtinNeeds(settings: TeamSettings | undefined): BuiltinNeed | null {
   if (!settings) return null;
   if ((settings.sandbox?.provider ?? "none") === "none") return "sandbox";
-  if (settings.sandbox.template) return null;
+  if (storedOwnTemplate(settings)) return null;
   return storedImage(settings) === "standard" ? null : "standard";
 }
