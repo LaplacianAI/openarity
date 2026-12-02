@@ -585,6 +585,11 @@ func TestASkillsOriginIsRecordedWholeOrNotAtAll(t *testing.T) {
 	if err := insert("imported", "github", &ref, &sha); err != nil {
 		t.Errorf("a complete import was refused: %v", err)
 	}
+	builtinRef := "builtin:pdf"
+	if err := insert("shipped", "builtin", &builtinRef, &sha); err != nil {
+		t.Errorf("a built-in skill was refused: %v", err)
+	}
+	wantConstraint(t, insert("shipped-no-origin", "builtin", nil, nil), checkViolation, "skills_source_recorded")
 }
 
 // Today's CreateSkill names none of the three columns; the default is what

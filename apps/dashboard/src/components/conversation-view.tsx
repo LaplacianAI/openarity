@@ -24,14 +24,13 @@ import type { Run, SessionEventFile } from "@/api/types";
 import { SentChip, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
-import { duration } from "@/components/run-detail";
 import { HubTag } from "@/components/run-table";
 import { LiveBadge, StatusPill } from "@/components/status";
 import { Mono } from "@/components/ui-bits";
 import { fromStream } from "@/lib/approvals";
 import { isPicture } from "@/lib/attach";
 import { replyLine } from "@/lib/conversation";
-import { absoluteTime } from "@/lib/format";
+import { absoluteTime, duration } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
 import {
   type Conversation,

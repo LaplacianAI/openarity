@@ -106,7 +106,8 @@ func (q *Queries) GetSkill(ctx context.Context, id uuid.UUID) (Skill, error) {
 }
 
 const listSkillsByTeam = `-- name: ListSkillsByTeam :many
-SELECT k.id, k.team_id, k.name, k.description, k.source, k.created_at, k.updated_at,
+SELECT k.id, k.team_id, k.name, k.description, k.source, k.source_ref, k.source_sha,
+    k.created_at, k.updated_at,
     (SELECT count(*) FROM agent_skills g WHERE g.skill_id = k.id) AS agent_count
 FROM skills k
 WHERE k.team_id = $1
@@ -132,6 +133,8 @@ type ListSkillsByTeamRow struct {
 	Name        string
 	Description string
 	Source      string
+	SourceRef   *string
+	SourceSha   *string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	AgentCount  int64
@@ -162,6 +165,8 @@ func (q *Queries) ListSkillsByTeam(ctx context.Context, arg ListSkillsByTeamPara
 			&i.Name,
 			&i.Description,
 			&i.Source,
+			&i.SourceRef,
+			&i.SourceSha,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AgentCount,

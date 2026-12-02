@@ -3,6 +3,12 @@
 # deployment/sandbox/skills/. The standard room image installs them at
 # /opt/openarity/skills/<name>, where each SKILL.md runs its scripts from.
 #
+# It also writes the brain's built-in copy, apps/brain/internal/skill/builtin/,
+# from the same commit: each skill's text files without its scripts, the
+# SKILL.md with a compatibility line and a preface saying where the scripts
+# are, and a NOTICE naming the commit and those two changes. Moving the commit
+# moves both, so the text a run reads and the scripts it runs never drift.
+#
 #   deployment/sandbox/vendor-skills            # the commit in skills/UPSTREAM
 #   deployment/sandbox/vendor-skills <commit>   # move to another commit
 #
@@ -13,6 +19,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 dest="$here/skills"
+brain="$here/../../apps/brain/internal/skill/builtin"
 repo="https://github.com/anthropics/skills.git"
 names=(docx xlsx pptx pdf)
 
@@ -25,11 +32,25 @@ git -C "$work" init -q
 git -C "$work" fetch -q --depth 1 "$repo" "$commit"
 git -C "$work" checkout -q FETCH_HEAD
 
+# Every skill is checked before anything is replaced, so a refusal leaves the
+# vendored copies and UPSTREAM as they were.
 for name in "${names[@]}"; do
-  license="$work/skills/$name/LICENSE.txt"
+  src="$work/skills/$name"
+  license="$src/LICENSE.txt"
   [ -f "$license" ] || { echo "$name has no LICENSE.txt at $commit" >&2; exit 1; }
   grep -q 'Apache License' "$license" && grep -q 'Version 2.0' "$license" ||
     { echo "$name is not under the Apache License, Version 2.0, at $commit" >&2; exit 1; }
+  # The brain's copy holds a skill's top-level files and the image its
+  # scripts/. Any other directory would be in neither, and SKILL.md would
+  # point at files a run cannot read.
+  for d in "$src"/*/; do
+    [ -d "$d" ] || continue
+    [ "$(basename "$d")" = scripts ] ||
+      { echo "$name has $(basename "$d")/ at $commit; only scripts/ has a home" >&2; exit 1; }
+  done
+done
+
+for name in "${names[@]}"; do
   rm -rf "${dest:?}/$name"
   cp -R "$work/skills/$name" "$dest/$name"
 done
@@ -39,4 +60,44 @@ repository $repo
 commit $commit
 skills ${names[*]}
 UP
+
+changes="$brain/changes.txt"
+field() { sed -n "s/^$1 //p" "$changes"; }
+root="$(field root)"
+compatibility="$(field compatibility)"
+preface="$(field preface)"
+[ -n "$root" ] && [ -n "$compatibility" ] && [ -n "$preface" ] ||
+  { echo "$changes must set root, compatibility and preface" >&2; exit 1; }
+web="${repo%.git}"
+
+for name in "${names[@]}"; do
+  out="$brain/$name"
+  dir="$root/$name"
+  rm -rf "${out:?}"
+  mkdir -p "$out"
+  for f in "$dest/$name"/*; do
+    [ -f "$f" ] && [ "$(basename "$f")" != SKILL.md ] && cp "$f" "$out/"
+  done
+  # The frontmatter gains the compatibility line before its closing ---, and
+  # the body opens with the preface. Nothing else in SKILL.md changes.
+  awk -v compat="$compatibility" -v preface="${preface//\{dir\}/$dir}" '
+    NR == 1 && $0 == "---" { fm = 1; print; next }
+    fm && $0 == "---" { print "compatibility: " compat; print; print ""; print preface; fm = 0; next }
+    { print }
+  ' "$dest/$name/SKILL.md" > "$out/SKILL.md"
+  cat > "$out/NOTICE" <<NOTICE
+This is Anthropic's $name skill, licensed under the Apache License, Version
+2.0 (LICENSE.txt), from skills/$name of
+  $web
+at commit
+  $commit
+
+openarity changed its SKILL.md in two places. The frontmatter gains
+  compatibility: $compatibility
+and the body opens with one paragraph saying where the skill's scripts are in
+a standard room and how to deliver the files it makes. The scripts are not
+here: the standard room image holds them, unchanged, at
+  $dir
+NOTICE
+done
 echo "vendored ${names[*]} at $commit"

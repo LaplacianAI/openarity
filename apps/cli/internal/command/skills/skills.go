@@ -47,6 +47,7 @@ func New(opts *cli.Options) *cobra.Command {
 		newUploadCmd(opts),
 		newReplaceCmd(opts),
 		newImportCmd(opts),
+		newBuiltinCmd(opts),
 		newSyncCmd(opts),
 		newCatCmd(opts),
 		newDeleteCmd(opts),
@@ -85,7 +86,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Empty:      "no skills",
 				More:       "oa skills list " + args[0],
 				Row: func(table *printer.Table, s client.ListedSkill) {
-					table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), cli.Safe(string(s.Source)),
+					table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), sourceWords(opts, string(s.Source), s.UpdateAvailable),
 						opts.Styles.Muted.Render(s.ID.String()))
 				},
 			})
@@ -121,7 +122,7 @@ func newGetCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printSkill(opts, skill, "")
+			return printSkill(opts, args[0], skill, "")
 		},
 	}
 }
@@ -156,7 +157,7 @@ func newUploadCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSkill(opts, skill, "uploaded")
+			return printSkill(opts, args[0], skill, "uploaded")
 		},
 	}
 }
@@ -192,7 +193,7 @@ func newReplaceCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSkill(opts, skill, "replaced")
+			return printSkill(opts, args[0], skill, "replaced")
 		},
 	}
 }
@@ -200,10 +201,11 @@ func newReplaceCmd(opts *cli.Options) *cobra.Command {
 func newImportCmd(opts *cli.Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "import <team> <source>",
-		Short: "Import a skill from a GitHub folder or a zip at an allowed address",
+		Short: "Import a skill from a GitHub folder, a zip at an allowed address, or the brain's built-in skills",
 		Long: "Needs skill:write in the team. The source is one of:\n\n" +
 			"    github:<owner>/<repo>/<path>@<ref>\n" +
-			"    https://<an allowed host>/<path>.zip\n\n" +
+			"    https://<an allowed host>/<path>.zip\n" +
+			"    builtin:<name>      a skill the brain ships; `oa skills builtin` lists them\n\n" +
 			"The brain fetches it, so the source is reached from the brain and not\n" +
 			"from here. A zip host has to be one the brain's operator has allowed.\n" +
 			"The exact commit or digest is recorded,\n" +
@@ -229,7 +231,7 @@ func newImportCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSkill(opts, skill, "imported")
+			return printSkill(opts, args[0], skill, "imported")
 		},
 	}
 }
@@ -259,7 +261,7 @@ func newSyncCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSkill(opts, skill, "synced")
+			return printSkill(opts, args[0], skill, "synced")
 		},
 	}
 }
@@ -346,7 +348,53 @@ func newDeleteCmd(opts *cli.Options) *cobra.Command {
 	}
 }
 
-func printSkill(opts *cli.Options, skill *client.Skill, did string) error {
+func newBuiltinCmd(opts *cli.Options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "builtin <team>",
+		Short: "List the skills the brain ships, to add with `oa skills import <team> builtin:<name>`",
+		Long: "The skills this brain ships, each with what it needs to run; their\n" +
+			"scripts are in the room image, and the skill tells the model where.\n" +
+			"An added one shows an update in `oa skills get` when this brain ships\n" +
+			"a different version, and `oa skills sync` takes it. Seeing the list\n" +
+			"needs only to be in the team.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			api, err := opts.API(cmd.Context())
+			if err != nil {
+				return err
+			}
+			team, err := cli.ResolveTeam(cmd.Context(), api, args[0])
+			if err != nil {
+				return err
+			}
+
+			list, err := cli.Result(api.ListBuiltinSkillsWithResponse(cmd.Context(), team))
+			if err != nil {
+				return err
+			}
+			return opts.Out.Print(list, printer.Options{
+				Table: func(table *printer.Table) {
+					for _, s := range list.Skills {
+						table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), cli.Safe(s.Source),
+							opts.Styles.Muted.Render(cli.Safe(s.Compatibility)))
+					}
+				},
+			})
+		},
+	}
+}
+
+// sourceWords is a list row's source, with a waiting update said beside it.
+func sourceWords(opts *cli.Options, source string, update bool) string {
+	if update {
+		return cli.Safe(source) + " " + opts.Styles.Warn.Render("update available")
+	}
+	return cli.Safe(source)
+}
+
+// printSkill shows a skill; team is the team as it was typed, so the commands
+// it suggests can be run as they are.
+func printSkill(opts *cli.Options, team string, skill *client.Skill, did string) error {
 	return opts.Out.Print(skill, printer.Options{
 		Table: func(table *printer.Table) {
 			if did != "" {
@@ -359,6 +407,10 @@ func printSkill(opts *cli.Options, skill *client.Skill, did string) error {
 			table.Row("description", strconv.QuoteToGraphic(skill.Description), "")
 			if skill.SourceRef != nil {
 				table.Row("source", strconv.QuoteToGraphic(*skill.SourceRef), "")
+			}
+			if skill.UpdateAvailable {
+				table.Row("update", opts.Styles.Warn.Render("available"),
+					opts.Styles.Muted.Render("oa skills sync "+cli.Safe(team)+" "+cli.Safe(skill.Name)))
 			}
 			table.Row("files", strconv.Itoa(len(skill.Files)+1), "")
 			table.Row("", "SKILL.md", "")

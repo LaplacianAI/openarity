@@ -66,7 +66,10 @@ since it runs unprivileged on a read-only root.
   `/opt/openarity/skills/<name>`, each with its `LICENSE.txt` (Apache 2.0).
   Each skill runs its scripts from its own directory. `skills/` holds them
   unchanged, at the commit in `skills/UPSTREAM`; `vendor-skills` copies them
-  again, at that commit or another one.
+  again, at that commit or another one. The same run writes the brain's
+  built-in copy, `apps/brain/internal/skill/builtin/`: the skills' text without
+  their scripts, with a preface pointing at this directory, so a team that
+  adds `builtin:<name>` reads the version whose scripts its room runs.
 
   One tool the pdf skill mentions is left out: `pdftk`, which it uses only if
   available and which needs Java.
