@@ -133,16 +133,20 @@ export function Segments<T extends string>({
   options,
   onChange,
   disabled,
+  describedBy,
 }: {
   label: string;
   value: T;
   options: readonly SegmentOption<T>[];
   onChange: (next: T) => void;
   disabled?: boolean;
+  /** The id of a hint read with the group, as a field's hint is read with its input. */
+  describedBy?: string;
 }) {
   return (
     <RadioGroup.Root
       aria-label={label}
+      aria-describedby={describedBy}
       orientation="horizontal"
       value={value}
       disabled={disabled}

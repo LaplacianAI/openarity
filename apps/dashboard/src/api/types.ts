@@ -878,6 +878,12 @@ export type SearchProvider =
  */
 export type SandboxProvider = "none" | "e2b" | "daytona" | "sandboxd";
 
+/**
+ * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
+ * adds a browser and the office and PDF tools.
+ */
+export type RoomImage = "lite" | "standard";
+
 /** A workspace room's memory, CPUs and disk, as the brain takes them. */
 export type WorkspaceSize = { memory_mb: number; cpus: number; disk_mb: number };
 
@@ -903,12 +909,6 @@ export type BrowserProvider =
  * `updated_at` null. The search key is never returned; `key_set` says
  * whether there is one.
  */
-/**
- * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
- * adds a browser and the office and PDF tools.
- */
-export type RoomImage = "lite" | "standard";
-
 /** The room template the brain builds in an E2B team's account. */
 export type SandboxTemplateBuild = {
   name: string;
@@ -934,7 +934,11 @@ export type TeamSettings = {
     idle_minutes?: number | null;
     /** The team's workspace size; null is the provider's own. */
     workspace_size?: WorkspaceSize | null;
-    /** What the team's rooms start from. Absent from a brain that predates the choice: lite. */
+    /**
+     * What the team's rooms start from. Required in the brain's spec, but
+     * optional here on purpose, as `keep_hours` is: the dashboard may face a
+     * brain that predates the choice, which runs lite.
+     */
     room_image?: RoomImage;
     /**
      * E2B with no template of the team's own: the brain's build of its room

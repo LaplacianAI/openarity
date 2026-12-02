@@ -1,5 +1,14 @@
 import type { RoomImage, TeamSettings, TeamSettingsRequest } from "@/api/types";
+import type { SettingsDraft } from "@/lib/team-settings/draft";
 import { mbOf } from "@/lib/team-settings/workspace";
+
+/**
+ * The least workspace memory the brain gives Standard, in MB. Kept in step
+ * with the brain's sandbox.MinMemoryMBStandard, which refuses less.
+ */
+export const STANDARD_MIN_MB = 768;
+/** The same floor as the page shows sizes, in GB. */
+const STANDARD_MIN_GB = STANDARD_MIN_MB / 1024;
 
 /** The images a team chooses from, as the page offers them. */
 export const ROOM_IMAGES = [
@@ -10,38 +19,41 @@ export const ROOM_IMAGES = [
 /** What each image has, said under the choice. */
 export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
   lite: "Node, Python and uv. Starts fastest.",
-  standard:
-    "Lite plus a browser (Chromium) and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least 0.75 GB.",
+  standard: `Lite plus a browser (Chromium) and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least ${STANDARD_MIN_GB} GB.`,
 };
 
-/** The least workspace memory the brain gives Standard, in MB. */
-export const STANDARD_MIN_MB = 768;
+/** The draft fields the room image is decided from. */
+export type RoomImageDraft = Pick<
+  SettingsDraft,
+  "sandbox" | "sandboxTemplate" | "roomImage" | "sizeCustom" | "sizeMemory"
+>;
 
 /** The image the team's rooms start from now; a brain that predates the choice runs lite. */
-export function storedImage(stored: TeamSettings): RoomImage {
+export function storedImage(stored: Pick<TeamSettings, "sandbox">): RoomImage {
   return stored.sandbox?.room_image ?? "lite";
 }
 
-/** Whether the draft names a template of the team's own, which is its rooms' image. */
-export function ownTemplate(d: { sandbox: string; sandboxTemplate: string }): boolean {
+/** Whether the draft names an E2B template of the team's own, which is its rooms' image. */
+export function hasOwnTemplate(d: Pick<SettingsDraft, "sandbox" | "sandboxTemplate">): boolean {
   return d.sandbox === "e2b" && d.sandboxTemplate.trim() !== "";
 }
 
-/** The image a save leaves: an own E2B template keeps the team on lite. */
-export function effectiveImage(d: {
-  sandbox: string;
-  sandboxTemplate: string;
-  roomImage: RoomImage;
-}): RoomImage {
-  return ownTemplate(d) ? "lite" : d.roomImage;
-}
+/** What the page shows of the room image, and what a save of the draft would do to it. */
+export type RoomImageView = {
+  /** An own E2B template is named, so the choice is off and the image is lite. */
+  own: boolean;
+  /** The image a save leaves. */
+  image: RoomImage;
+  /** Whether saving would start the team's existing rooms from another image. */
+  replacesRooms: boolean;
+};
 
-/** Whether saving would start the team's rooms from another image. */
-export function imageChanged(
-  d: { sandbox: string; sandboxTemplate: string; roomImage: RoomImage },
-  stored: TeamSettings,
-): boolean {
-  return effectiveImage(d) !== storedImage(stored);
+export function roomImageView(d: RoomImageDraft, stored: TeamSettings): RoomImageView {
+  const own = hasOwnTemplate(d);
+  const image = own ? "lite" : d.roomImage;
+  // A team that had no sandbox has no rooms to replace.
+  const hadRooms = (stored.sandbox?.provider ?? "none") !== "none";
+  return { own, image, replacesRooms: hadRooms && image !== storedImage(stored) };
 }
 
 /**
@@ -50,20 +62,14 @@ export function imageChanged(
  * the page's own units, before the brain refuses it.
  */
 export function roomImageRequest(
-  d: {
-    sandbox: string;
-    sandboxTemplate: string;
-    roomImage: RoomImage;
-    sizeCustom: boolean;
-    sizeMemory: string;
-  },
+  d: RoomImageDraft,
   stored: TeamSettings,
 ): Pick<NonNullable<TeamSettingsRequest["sandbox"]>, "room_image"> | string {
-  const image = effectiveImage(d);
+  const { image } = roomImageView(d, stored);
   if (image === "standard" && d.sizeCustom) {
     const memory = mbOf(d.sizeMemory);
     if (memory !== null && memory < STANDARD_MIN_MB) {
-      return "The Standard room image needs a workspace of at least 0.75 GB of memory.";
+      return `The Standard room image needs a workspace of at least ${STANDARD_MIN_GB} GB of memory.`;
     }
   }
   return image === storedImage(stored) ? {} : { room_image: image };

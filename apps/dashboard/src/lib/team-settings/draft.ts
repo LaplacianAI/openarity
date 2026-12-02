@@ -9,6 +9,7 @@ import type { Picked } from "@/components/picker";
 import { type CompactionDraft, grouped, parseWhole } from "@/lib/compaction";
 import { type EfficiencyDraft, efficiencyDraftOf, spreadOf } from "@/lib/efficiency-settings";
 import { REPLAY_NUMBERS, type ReplayDraft, replayDraftOf } from "@/lib/replay-settings";
+import { storedImage } from "@/lib/team-settings/room-image";
 import {
   sameWorkspace,
   WORKSPACE_FIELD_SET,
@@ -81,8 +82,7 @@ export function draftOf(s: TeamSettings): SettingsDraft {
     sandboxURL: s.sandbox?.url ?? "",
     sandboxTemplate: s.sandbox?.template ?? "",
     sandboxKey: "",
-    // A brain from before the choice runs lite.
-    roomImage: s.sandbox?.room_image ?? "lite",
+    roomImage: storedImage(s),
     ...workspaceOf(s.sandbox),
     // A brain from before browsers sends none: the team has none.
     browser: s.browser?.provider ?? "none",
@@ -206,6 +206,8 @@ export function isDirty(group: Group, d: SettingsDraft, stored: TeamSettings): b
   const base = draftOf(stored);
   const changed = FIELDS[group].some((f) =>
     WORKSPACE_FIELD_SET.has(f) ||
+    // With no sandbox chosen no image is sent, so a choice made and left is no change.
+    (f === "roomImage" && d.sandbox === "none") ||
     (EFFICIENCY_NUMBER_FIELDS.has(f) && !d.efficiency) ||
     (REPLAY_NUMBER_FIELDS.has(f) && !d.replay)
       ? false

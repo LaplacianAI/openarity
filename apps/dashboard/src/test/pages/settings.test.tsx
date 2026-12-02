@@ -1276,3 +1276,115 @@ describe("a team's room image", () => {
     expect(within(sandbox).queryByRole("radiogroup", { name: "Room image" })).toBeNull();
   });
 });
+
+describe("choosing a room image on the page", () => {
+  const STANDARD: TeamSettings = {
+    ...SANDBOXD,
+    sandbox: { ...SANDBOXD.sandbox, room_image: "standard" },
+  };
+  const imageGroup = (sandbox: HTMLElement) =>
+    within(sandbox).getByRole("radiogroup", { name: "Room image" });
+  const REPLACES = /Saving replaces every room/;
+
+  async function open(stored: TeamSettings) {
+    const seen = brain({
+      ...team(["team:settings"]),
+      "GET /teams/{id}/settings": { body: stored },
+      "PUT /teams/{id}/settings": { body: saved(stored) },
+    });
+    at("tools");
+    return { seen, sandbox: await screen.findByRole("region", { name: "Sandbox" }) };
+  }
+
+  // The hint is read with the group, as a field's hint is read with its input.
+  it("reads the hint with the choice", async () => {
+    const { sandbox } = await open(SANDBOXD);
+    const group = imageGroup(sandbox);
+    const hint = document.getElementById(group.getAttribute("aria-describedby") ?? "");
+    expect(hint).toHaveTextContent(/Node, Python and uv/);
+  });
+
+  it("is no change when the choice is made and put back", async () => {
+    const { sandbox } = await open(SANDBOXD);
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" }));
+    expect(within(sandbox).getByText(REPLACES)).toBeInTheDocument();
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Lite" }));
+    expect(within(sandbox).queryByText(REPLACES)).toBeNull();
+    expect(within(sandbox).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("saves Lite for a standard team", async () => {
+    const { seen, sandbox } = await open(STANDARD);
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Lite" }));
+    await saveIn("Sandbox");
+    await waitFor(() => expect(put(seen)).toBeDefined());
+    expect(put(seen).sandbox).toEqual({
+      provider: "sandboxd",
+      url: "http://sandboxd:8080",
+      room_image: "lite",
+    });
+  });
+
+  it("refuses Standard on a workspace under its floor, and sends nothing", async () => {
+    const { seen, sandbox } = await open(SANDBOXD);
+    await userEvent.click(within(sandbox).getByRole("radio", { name: "Custom" }));
+    const memory = within(sandbox).getByLabelText("Memory");
+    await userEvent.clear(memory);
+    await userEvent.type(memory, "0.5");
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" }));
+    await saveIn("Sandbox");
+    expect(await within(sandbox).findByRole("alert")).toHaveTextContent("at least 0.75 GB");
+    expect(put(seen)).toBeUndefined();
+  });
+
+  // One notice for one save: the image's says what the size's would, and more.
+  it("says once that rooms are replaced when the image and the size change together", async () => {
+    const { sandbox } = await open(SANDBOXD);
+    await userEvent.click(within(sandbox).getByRole("radio", { name: "Custom" }));
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" }));
+    expect(within(sandbox).getAllByRole("status")).toHaveLength(1);
+    expect(within(sandbox).getByRole("status")).toHaveTextContent(REPLACES);
+  });
+
+  // The provider's notice already says every workspace is new.
+  it("leaves the notice to the provider's when the sandbox moves too", async () => {
+    const { sandbox } = await open(SANDBOXD);
+    await choose(within(sandbox).getByLabelText("Sandbox provider"), /^Daytona/);
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" }));
+    expect(within(sandbox).getAllByRole("status")).toHaveLength(1);
+    expect(within(sandbox).getByRole("status")).toHaveTextContent(
+      "a new workspace in this sandbox",
+    );
+  });
+
+  // A team that had no sandbox has no rooms to replace.
+  it("says nothing of replacing rooms for a team setting up its first sandbox", async () => {
+    const { sandbox } = await open(NEVER);
+    await choose(within(sandbox).getByLabelText("Sandbox provider"), /^Daytona/);
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" }));
+    expect(within(sandbox).queryByText(REPLACES)).toBeNull();
+  });
+
+  // With no sandbox no image is sent, so a choice made and left behind is no change.
+  it("is no change when a provider and an image are chosen and the sandbox is put back to none", async () => {
+    const { sandbox } = await open(NEVER);
+    await choose(within(sandbox).getByLabelText("Sandbox provider"), /^Daytona/);
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" }));
+    await choose(within(sandbox).getByLabelText("Sandbox provider"), /^Off/);
+    expect(within(sandbox).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("switches off as an E2B template is typed, and back on with the choice kept as it is cleared", async () => {
+    const { sandbox } = await open(SANDBOXD);
+    await userEvent.click(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" }));
+    await choose(within(sandbox).getByLabelText("Sandbox provider"), /^E2B/);
+    const template = within(sandbox).getByLabelText("Template");
+    await userEvent.type(template, "acme/ours");
+    expect(within(imageGroup(sandbox)).getByRole("radio", { name: "Lite" })).toBeChecked();
+    expect(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" })).toBeDisabled();
+
+    await userEvent.clear(template);
+    expect(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" })).toBeChecked();
+    expect(within(imageGroup(sandbox)).getByRole("radio", { name: "Standard" })).toBeEnabled();
+  });
+});
