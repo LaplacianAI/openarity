@@ -230,7 +230,7 @@
       "id": 5,
       "type": "stat",
       "title": "Median run",
-      "description": "From a worker starting the run to it finishing.",
+      "description": "Top-level runs that finished in the range: from a worker starting the run to it finishing.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "${datasource}"
@@ -251,7 +251,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS value FROM runs WHERE $__timeFilter(created_at) AND team_id IN ($team) AND agent_name IN ($agent) AND parent_run_id IS NULL AND finished_at IS NOT NULL AND started_at IS NOT NULL"
+          "rawSql": "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS value FROM runs WHERE $__timeFilter(finished_at) AND team_id IN ($team) AND agent_name IN ($agent) AND parent_run_id IS NULL AND finished_at IS NOT NULL AND started_at IS NOT NULL"
         }
       ],
       "fieldConfig": {
@@ -601,7 +601,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "Run duration",
-      "description": "How long runs that finished in each interval took, start to finish.",
+      "description": "How long top-level runs that finished in each interval took, from a worker starting them to their end: the mean, median (p50), p90 and p95. Includes time a run spent parked waiting for an approval or an answer.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "${datasource}"
@@ -622,7 +622,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT $__timeGroupAlias(finished_at, $__interval), percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p50\", percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)) AS \"p95\" FROM runs WHERE $__timeFilter(finished_at) AND team_id IN ($team) AND agent_name IN ($agent) AND parent_run_id IS NULL AND started_at IS NOT NULL GROUP BY 1 ORDER BY 1"
+          "rawSql": "WITH finished AS (SELECT finished_at, extract(epoch FROM finished_at - started_at) AS secs FROM runs WHERE $__timeFilter(finished_at) AND team_id IN ($team) AND agent_name IN ($agent) AND parent_run_id IS NULL AND started_at IS NOT NULL) SELECT $__timeGroupAlias(finished_at, $__interval), avg(secs) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY secs) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY secs) AS \"p95\" FROM finished GROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -706,6 +706,117 @@
       }
     },
     {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Time to first token (TTFT)",
+      "description": "Top-level runs that finished in each interval: from a worker starting the run to the model's first output, the mean, median (p50), p90 and p95. A streamed run's first output is its first text or reasoning, written up to 250 ms after the token; an unstreamed run's is its first complete response. Includes building the run, not the queue wait. A run that ended with no output is left out here and counted in the table's No first token.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH finished AS (SELECT r.finished_at, extract(epoch FROM r.finished_at - r.started_at) AS secs, extract(epoch FROM f.created_at - r.started_at) AS ttft FROM runs r LEFT JOIN LATERAL (SELECT e.created_at FROM run_events e WHERE e.run_id = r.id AND e.kind IN ('text', 'reasoning', 'tool_call', 'usage') ORDER BY e.seq LIMIT 1) f ON true WHERE $__timeFilter(r.finished_at) AND r.team_id IN ($team) AND r.agent_name IN ($agent) AND r.parent_run_id IS NULL AND r.started_at IS NOT NULL) SELECT $__timeGroupAlias(finished_at, $__interval), avg(ttft) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY ttft) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft) AS \"p95\" FROM finished WHERE ttft IS NOT NULL GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "table",
+      "title": "Latency over the range",
+      "description": "Run duration and time to first token over the whole range, for the top-level runs that finished in it and that the filters select; the median is p50. Runs is every such run; No first token is how many of them ended before the model said anything, which the time to first token leaves out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH finished AS (SELECT r.finished_at, extract(epoch FROM r.finished_at - r.started_at) AS secs, extract(epoch FROM f.created_at - r.started_at) AS ttft FROM runs r LEFT JOIN LATERAL (SELECT e.created_at FROM run_events e WHERE e.run_id = r.id AND e.kind IN ('text', 'reasoning', 'tool_call', 'usage') ORDER BY e.seq LIMIT 1) f ON true WHERE $__timeFilter(r.finished_at) AND r.team_id IN ($team) AND r.agent_name IN ($agent) AND r.parent_run_id IS NULL AND r.started_at IS NOT NULL) SELECT 'Run duration' AS \"Metric\", count(*) AS \"Runs\", NULL::bigint AS \"No first token\", avg(secs) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY secs) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY secs) AS \"p95\" FROM finished UNION ALL SELECT 'Time to first token', count(*), count(*) - count(ttft), avg(ttft) AS \"mean\", percentile_cont(0.5) WITHIN GROUP (ORDER BY ttft) AS \"median (p50)\", percentile_cont(0.9) WITHIN GROUP (ORDER BY ttft) AS \"p90\", percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft) AS \"p95\" FROM finished"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(Runs|No first token)$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
       "id": 13,
       "type": "row",
       "title": "Agents and teams",
@@ -714,7 +825,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 30
       },
       "panels": []
     },
@@ -731,7 +842,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 23
+        "y": 31
       },
       "targets": [
         {
@@ -774,7 +885,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 23
+        "y": 31
       },
       "targets": [
         {
@@ -817,7 +928,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 40
       },
       "targets": [
         {
@@ -854,7 +965,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 41
+        "y": 49
       },
       "targets": [
         {
@@ -893,7 +1004,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 49
+        "y": 57
       },
       "panels": []
     },
@@ -910,7 +1021,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -952,7 +1063,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -1011,7 +1122,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -1070,7 +1181,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 50
+        "y": 58
       },
       "targets": [
         {
@@ -1129,7 +1240,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 62
       },
       "targets": [
         {
