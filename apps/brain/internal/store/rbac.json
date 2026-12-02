@@ -554,6 +554,11 @@
       "scope": "member"
     },
     {
+      "method": "GET",
+      "path": "/teams/{id}/skills/builtin",
+      "scope": "member"
+    },
+    {
       "method": "POST",
       "path": "/teams/{id}/skills/import",
       "scope": "team",

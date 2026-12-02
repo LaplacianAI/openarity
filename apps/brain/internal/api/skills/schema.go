@@ -13,8 +13,12 @@ type summary struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Source      string    `json:"source"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// UpdateAvailable reports whether a built-in skill's version differs from
+	// the one this brain ships; a sync takes the shipped one. Other sources
+	// are not checked: knowing would mean fetching each one.
+	UpdateAvailable bool      `json:"update_available"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // listed is a row of the skills list: the summary, and how many agents hold it.
@@ -49,4 +53,19 @@ type skillCursor struct {
 
 type importRequest struct {
 	Source string `json:"source"`
+}
+
+// builtinSkill is one entry of the built-in catalog.
+type builtinSkill struct {
+	Name          string `json:"name"`
+	Source        string `json:"source"`
+	Description   string `json:"description"`
+	Compatibility string `json:"compatibility"`
+	License       string `json:"license"`
+	SHA           string `json:"sha"`
+}
+
+// builtinList is the catalog of built-in skills.
+type builtinList struct {
+	Skills []builtinSkill `json:"skills"`
 }

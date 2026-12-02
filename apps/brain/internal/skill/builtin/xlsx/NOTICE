@@ -1,0 +1,12 @@
+This is Anthropic's xlsx skill, licensed under the Apache License, Version
+2.0 (LICENSE.txt), from skills/xlsx of
+  https://github.com/anthropics/skills
+at commit
+  e4bb5d960d87126ff3b3a8af1a104b7db67560ba
+
+openarity changed its SKILL.md in two places. The frontmatter gains
+  compatibility: Needs the Standard room image and a workspace.
+and the body opens with one paragraph saying where the skill's scripts are in
+a standard room and how to deliver the files it makes. The scripts are not
+here: the standard room image holds them, unchanged, at
+  /opt/openarity/skills/xlsx

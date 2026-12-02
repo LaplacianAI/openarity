@@ -116,7 +116,8 @@ func (s *routeStore) ListSkillsByTeam(_ context.Context, arg db.ListSkillsByTeam
 	for _, row := range rows[:min(len(rows), int(arg.PageSize))] {
 		out = append(out, db.ListSkillsByTeamRow{
 			ID: row.ID, TeamID: row.TeamID, Name: row.Name, Description: row.Description,
-			Source: row.Source, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			Source: row.Source, SourceRef: row.SourceRef, SourceSha: row.SourceSha,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			AgentCount: s.holders[row.ID],
 		})
 	}
@@ -222,6 +223,7 @@ func skillRoutes(t *testing.T) authz.Routes {
 	add("PUT", "/teams/{id}/skills/{skillID}", "team", &write)
 	add("DELETE", "/teams/{id}/skills/{skillID}", "team", &write)
 	add("GET", "/teams/{id}/skills/{skillID}/files/{path...}", "member", nil)
+	add("GET", "/teams/{id}/skills/builtin", "member", nil)
 	add("POST", "/teams/{id}/skills/import", "team", &write)
 	add("POST", "/teams/{id}/skills/{skillID}/sync", "team", &write)
 	return rs
@@ -481,7 +483,7 @@ func wantKeys(t *testing.T, what string, got map[string]bool, want ...string) {
 	}
 }
 
-var summaryKeys = []string{"id", "team_id", "name", "description", "source", "created_at", "updated_at"}
+var summaryKeys = []string{"id", "team_id", "name", "description", "source", "update_available", "created_at", "updated_at"}
 
 // The wire shape is a contract. This fails when a struct grows a field, and
 // holds the two absences that matter: no body in a list, and no optional
