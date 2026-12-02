@@ -27,6 +27,9 @@ export function sourceWords(source: SkillSource): string {
       return "Built in";
     case "upload":
       return "Uploaded";
+    default:
+      // A source a newer brain knows and this dashboard does not.
+      return "Other source";
   }
 }
 

@@ -634,9 +634,11 @@ export function listSkills(
   teamId: string,
   cursor?: string | null,
   search?: Search,
+  signal?: AbortSignal,
 ): Promise<Page<ListedSkill>> {
   return request<Page<ListedSkill>>(
     `/teams/${teamId}/skills${pageQuery(cursor, search?.limit, search?.q)}`,
+    signal ? { signal } : {},
   );
 }
 
@@ -669,19 +671,25 @@ export function listBuiltinSkills(teamId: string): Promise<BuiltinSkillList> {
   return request<BuiltinSkillList>(`/teams/${teamId}/skills/builtin`);
 }
 
+/** How many pages listAllSkills reads at most: 5,000 skills, past any real team. */
+const ALL_SKILLS_PAGES = 50;
+
 /**
  * Every one of the team's skills, page by page at the brain's largest page:
- * for an answer about the whole team, which one page cannot give.
+ * for an answer about the whole team, which one page cannot give. It stops
+ * when signal is aborted, and refuses a list longer than ALL_SKILLS_PAGES
+ * rather than read without end.
  */
-export async function listAllSkills(teamId: string): Promise<ListedSkill[]> {
+export async function listAllSkills(teamId: string, signal?: AbortSignal): Promise<ListedSkill[]> {
   const all: ListedSkill[] = [];
   let cursor: string | null = null;
-  do {
-    const page: Page<ListedSkill> = await listSkills(teamId, cursor, { limit: 100 });
+  for (let read = 0; read < ALL_SKILLS_PAGES; read++) {
+    const page: Page<ListedSkill> = await listSkills(teamId, cursor, { limit: 100 }, signal);
     all.push(...page.items);
     cursor = page.next_cursor ?? null;
-  } while (cursor);
-  return all;
+    if (!cursor) return all;
+  }
+  throw new Error(`the team's skills run past ${ALL_SKILLS_PAGES} pages`);
 }
 
 export function syncSkill(teamId: string, skillId: string): Promise<Skill> {

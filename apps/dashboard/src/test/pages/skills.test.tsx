@@ -52,6 +52,8 @@ function posts(seen: Seen[]) {
 
 describe("a skill in words", () => {
   it.each<[SkillSource, string]>([
+    // A source a newer brain knows and this dashboard does not.
+    ["mirror" as SkillSource, "Other source"],
     ["github", "GitHub"],
     ["url", "Zip from a link"],
     ["upload", "Uploaded"],
@@ -570,6 +572,23 @@ describe("what the team's rooms need for one", () => {
   });
 });
 
+/**
+ * The team's skills and the import route of a brain that adds what it is
+ * asked to: each import is in the list read after it.
+ */
+function importsAdd(): Record<string, (seen: Seen) => { status?: number; body: unknown }> {
+  const added: ListedSkill[] = [];
+  return {
+    "GET /teams/{id}/skills": () => ({ body: { items: [pdf, ...added] } }),
+    "POST /teams/{id}/skills/import": (req) => {
+      const name = String(JSON.parse(String(req.body)).source).replace("builtin:", "");
+      const skill = listed({ id: `b-${name}`, name, source: "builtin" });
+      added.push(skill);
+      return { status: 201, body: { ...whole, ...skill } };
+    },
+  };
+}
+
 describe("the built-in tab", () => {
   async function builtins() {
     await userEvent.click(await screen.findByRole("button", { name: /add skill/i }));
@@ -624,10 +643,7 @@ describe("the built-in tab", () => {
       ...skills,
       ...catalog,
       "GET /teams/{id}/settings": { body: standard },
-      "POST /teams/{id}/skills/import": {
-        status: 201,
-        body: { ...whole, name: "docx", source: "builtin" },
-      },
+      ...importsAdd(),
     });
     show(Skills);
 
@@ -778,13 +794,28 @@ describe("the built-in tab", () => {
     expect(seen.some((r) => r.path.includes("limit=100"))).toBe(true);
   });
 
+  it("stops reading a list of the team's skills that never ends, and says so", async () => {
+    const seen = brain({
+      ...team(["skill:write"]),
+      "GET /teams/{id}/skills": () => ({ body: { items: [pdf], next_cursor: "again" } }),
+      ...catalog,
+      "GET /teams/{id}/settings": { body: standard },
+    });
+    show(Skills);
+
+    await userEvent.click(await screen.findByRole("button", { name: /add skill/i }));
+    expect(await screen.findByText(/run past 50 pages/)).toBeInTheDocument();
+    // The tab's reads, at the largest page: 50 and no more.
+    expect(seen.filter((r) => r.path.includes("limit=100")).length).toBe(50);
+  });
+
   it("adds several in turn, each by its own button", async () => {
     const seen = brain({
       ...team(["skill:write"]),
       ...skills,
       ...catalog,
       "GET /teams/{id}/settings": { body: standard },
-      "POST /teams/{id}/skills/import": { status: 201, body: whole },
+      ...importsAdd(),
     });
     show(Skills);
 
@@ -809,6 +840,56 @@ describe("the built-in tab", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: /add skill/i }));
     expect(await screen.findByText("This brain ships no skills of its own.")).toBeInTheDocument();
+  });
+
+  it("keeps the rows when the team's skills cannot be read again, and offers to try", async () => {
+    let reads = 0;
+    const seen = brain({
+      ...team(["skill:write"]),
+      "GET /teams/{id}/skills": () => {
+        reads += 1;
+        // The page's own list and the tab's first read succeed; the read
+        // after the add fails.
+        return reads <= 2 ? { body: { items: [pdf] } } : { status: 500, body: {} };
+      },
+      ...catalog,
+      "GET /teams/{id}/settings": { body: standard },
+      "POST /teams/{id}/skills/import": { status: 201, body: whole },
+    });
+    show(Skills);
+
+    const list = await builtins();
+    await userEvent.click(within(list).getByRole("button", { name: "Add docx" }));
+    const alert = await screen.findByText(/could not be read again/);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+
+    const before = seen.filter((r) => r.path.startsWith(`/teams/${TEAM}/skills?`)).length;
+    await userEvent.click(
+      within(alert.closest("[role=alert]") as HTMLElement).getByRole("button", {
+        name: "Try again",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        seen.filter((r) => r.path.startsWith(`/teams/${TEAM}/skills?`)).length,
+      ).toBeGreaterThan(before),
+    );
+  });
+
+  it("offers one again once the list read after adding it does not have it", async () => {
+    brain({
+      ...team(["skill:write"]),
+      ...skills,
+      ...catalog,
+      "GET /teams/{id}/settings": { body: standard },
+      // Added, then deleted elsewhere before the list was read again.
+      "POST /teams/{id}/skills/import": { status: 201, body: whole },
+    });
+    show(Skills);
+
+    const list = await builtins();
+    await userEvent.click(within(list).getByRole("button", { name: "Add docx" }));
+    expect(await within(list).findByRole("button", { name: "Add docx" })).toBeInTheDocument();
   });
 
   it("says nothing of the rooms when they run Standard", async () => {
