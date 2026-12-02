@@ -20,7 +20,7 @@ function e(kind: string, data: unknown = {}): RunEvent {
 }
 
 function onlyStep(events: RunEvent[], n = 0): Step {
-  const s = stepsOf(groupTrace(events))[n];
+  const s = stepsOf(groupTrace(events, "r1"))[n];
   if (!s) throw new Error(`no step ${n}`);
   return s;
 }
@@ -84,6 +84,7 @@ describe("groupTrace", () => {
         arguments: '{"q":1}',
         truncated: false,
         result: { output: "hit", error: "", truncated: false, durationMs: 7 },
+        children: [],
       },
     ]);
     expect(two?.calls[0]?.result).toEqual({
@@ -716,5 +717,152 @@ describe("groupTrace: approvals", () => {
       e("tool_result", { id: "c1", name: "github__create_issue", output: "ok" }),
     ]);
     expect(stepsOf(trace)[0]?.calls[0]?.result?.output).toBe("ok");
+  });
+});
+
+describe("a code-mode script's calls", () => {
+  const script = [
+    e("step", { step: 1 }),
+    e("tool_call", { id: "c1", name: "run_code", arguments: '{"source":"x"}' }),
+    e("tool_call", { id: "c1#1", name: "crm__search", arguments: "{}", parent: "c1" }),
+    e("tool_result", { id: "c1#1", name: "crm__search", output: "hit", parent: "c1" }),
+    e("tool_call", { id: "c1#2", name: "mail__send", arguments: "{}", parent: "c1" }),
+    e("tool_result", {
+      id: "c1#2",
+      name: "mail__send",
+      error: "Not made yet: this call needs a person's approval",
+      parent: "c1",
+    }),
+    e("approval_requested", {
+      approval_id: "ap1",
+      call_id: "c1#2",
+      tool: "mail__send",
+      code: "4F2K",
+      run: "r1",
+    }),
+    e("tool_result", { id: "c1", name: "run_code", output: '{"status":"ok","calls":2}' }),
+  ];
+
+  it("go under the run_code call that made them, not the step", () => {
+    const s = onlyStep(script);
+    expect(s.calls.map((c) => c.id)).toEqual(["c1"]);
+    expect(s.calls[0]?.children.map((c) => [c.id, c.result?.output || c.result?.error])).toEqual([
+      ["c1#1", "hit"],
+      ["c1#2", "Not made yet: this call needs a person's approval"],
+    ]);
+    expect(s.calls[0]?.result?.output).toBe('{"status":"ok","calls":2}');
+  });
+
+  it("go under the call whose id is latest when a provider reuses one", () => {
+    const s = onlyStep(
+      [
+        e("tool_call", { id: "c1", name: "run_code", arguments: "{}" }),
+        e("tool_result", { id: "c1", name: "run_code", output: "{}" }),
+        e("step", { step: 2 }),
+        e("tool_call", { id: "c1", name: "run_code", arguments: "{}" }),
+        e("tool_call", { id: "c1#1", name: "a", arguments: "{}", parent: "c1" }),
+      ],
+      1,
+    );
+    expect(s.calls[0]?.children.map((c) => c.id)).toEqual(["c1#1"]);
+  });
+
+  it("stay in the step when their parent is not in the trace", () => {
+    const s = onlyStep([
+      e("step", { step: 1 }),
+      e("tool_call", { id: "x#1", name: "a", arguments: "{}", parent: "x" }),
+    ]);
+    expect(s.calls.map((c) => c.id)).toEqual(["x#1"]);
+  });
+
+  it("keep a result nobody called under the script it names", () => {
+    const s = onlyStep([
+      e("step", { step: 1 }),
+      e("tool_call", { id: "c1", name: "run_code", arguments: "{}" }),
+      e("tool_result", { id: "c1#9", name: "a", output: "late", parent: "c1" }),
+    ]);
+    expect(s.calls.map((c) => c.id)).toEqual(["c1"]);
+    expect(s.calls[0]?.children[0]).toMatchObject({ id: "c1#9", arguments: null });
+  });
+
+  it("carry the request a call made, and its answer", () => {
+    const t = groupTrace(
+      [
+        ...script,
+        e("approval_decided", { approval_id: "ap1", decision: "approved", via: "dashboard" }),
+      ],
+      "r1",
+    );
+    const asking = stepsOf(t)[0]?.calls[0]?.children[1];
+    expect(asking?.asked?.request).toMatchObject({ approvalId: "ap1", code: "4F2K" });
+    expect(asking?.asked?.decision).toMatchObject({ decision: "approved", via: "dashboard" });
+    // The request and its answer stay notes in the trace too.
+    expect(t.items.map((i) => i.type)).toEqual(["step", "requested", "decided"]);
+  });
+
+  it("leave a request's answer off a call that asked something else", () => {
+    const t = groupTrace(
+      [...script, e("approval_decided", { approval_id: "other", decision: "denied" })],
+      "r1",
+    );
+    expect(stepsOf(t)[0]?.calls[0]?.children[1]?.asked?.decision).toBeNull();
+  });
+
+  it("leave a request another run made off this run's calls", () => {
+    const t = groupTrace(
+      [
+        e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
+        e("approval_requested", { approval_id: "ap1", call_id: "c1", run: "child" }),
+      ],
+      "r1",
+    );
+    expect(stepsOf(t)[0]?.calls[0]?.asked).toBeUndefined();
+    // The request is still in the trace, as a note.
+    expect(t.items.map((i) => i.type)).toEqual(["step", "requested"]);
+  });
+
+  it("leave a request off when it is not known whose run is read", () => {
+    const t = groupTrace([
+      e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
+      e("approval_requested", { approval_id: "ap1", call_id: "c1", run: "r1" }),
+    ]);
+    expect(stepsOf(t)[0]?.calls[0]?.asked).toBeUndefined();
+  });
+
+  it("tie a request that names no run, as older events do, to this run's call", () => {
+    const s = onlyStep([
+      e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
+      e("approval_requested", { approval_id: "ap1", call_id: "c1", code: "K7QX" }),
+    ]);
+    expect(s.calls[0]?.asked?.request.code).toBe("K7QX");
+  });
+
+  it("add the call a person approved, made later, as a second child", () => {
+    const s = onlyStep([
+      ...script,
+      e("approval_decided", { approval_id: "ap1", decision: "approved" }),
+      e("tool_call", { id: "c1#2", name: "mail__send", arguments: "{}", parent: "c1" }),
+      e("tool_result", { id: "c1#2", name: "mail__send", output: "sent", parent: "c1" }),
+    ]);
+    const children = s.calls[0]?.children ?? [];
+    expect(children.map((c) => [c.id, c.afterApproval ?? false, c.result?.output])).toEqual([
+      ["c1#1", false, "hit"],
+      ["c1#2", false, ""],
+      ["c1#2", true, "sent"],
+    ]);
+  });
+
+  it("mark a direct call a person approved, made later, too", () => {
+    const s = onlyStep([
+      e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
+      e("tool_result", { id: "c1", name: "mail__send", error: "Not made yet" }),
+      e("approval_requested", { approval_id: "ap1", call_id: "c1", run: "r1" }),
+      e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
+      e("tool_result", { id: "c1", name: "mail__send", output: "sent" }),
+    ]);
+    expect(s.calls.map((c) => [c.afterApproval ?? false, c.result?.output])).toEqual([
+      [false, ""],
+      [true, "sent"],
+    ]);
   });
 });

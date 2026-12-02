@@ -42,7 +42,7 @@ export const Route = createFileRoute("/ui/requests")({
 const READ = "approval:read";
 
 /** Where the run that asked is read: its conversation, at that run. */
-function RunLink({ teamId, runId }: { teamId: string; runId: string }) {
+function RunLink({ teamId, runId, callId }: { teamId: string; runId: string; callId: string }) {
   const run = useQuery({
     queryKey: ["run", teamId, runId],
     queryFn: () => getRun(teamId, runId),
@@ -53,7 +53,7 @@ function RunLink({ teamId, runId }: { teamId: string; runId: string }) {
     <Link
       to="/ui/sessions/$sessionId"
       params={{ sessionId: run.data.session_id }}
-      search={{ tab: "runs", run: runId }}
+      search={{ tab: "runs", run: runId, call: callId || undefined }}
       className="inline-flex items-center gap-1 rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
     >
       Open its conversation
@@ -169,7 +169,7 @@ function Requests() {
                     <RequestCard
                       teamId={teamId}
                       request={fromApproval(a)}
-                      link={<RunLink teamId={teamId} runId={a.run_id} />}
+                      link={<RunLink teamId={teamId} runId={a.run_id} callId={a.call_id} />}
                     />
                   </li>
                 ))}
