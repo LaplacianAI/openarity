@@ -878,6 +878,12 @@ export type SearchProvider =
  */
 export type SandboxProvider = "none" | "e2b" | "daytona" | "sandboxd";
 
+/**
+ * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
+ * adds a browser and the office and PDF tools.
+ */
+export type RoomImage = "lite" | "standard";
+
 /** A workspace room's memory, CPUs and disk, as the brain takes them. */
 export type WorkspaceSize = { memory_mb: number; cpus: number; disk_mb: number };
 
@@ -928,6 +934,12 @@ export type TeamSettings = {
     idle_minutes?: number | null;
     /** The team's workspace size; null is the provider's own. */
     workspace_size?: WorkspaceSize | null;
+    /**
+     * What the team's rooms start from. Required in the brain's spec, but
+     * optional here on purpose, as `keep_hours` is: the dashboard may face a
+     * brain that predates the choice, which runs lite.
+     */
+    room_image?: RoomImage;
     /**
      * E2B with no template of the team's own: the brain's build of its room
      * image in the team's account. Null before one is asked for, and absent
@@ -1005,6 +1017,11 @@ export type TeamSettingsRequest = {
     idle_minutes?: number | null;
     /** Left out, the stored size stays; null is the provider's. Not for E2B yet. */
     workspace_size?: WorkspaceSize | null;
+    /**
+     * Left out, the stored image stays. `standard` is refused with a template
+     * of the team's own, and with a workspace size under 768 MB.
+     */
+    room_image?: RoomImage;
   };
   /**
    * Left out, the stored browser stays. `api_key` left out keeps the stored

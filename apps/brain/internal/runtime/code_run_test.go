@@ -162,6 +162,36 @@ func TestAScriptsCallThatAsksIsMadeOnceApproved(t *testing.T) {
 	if told := textOf(calls[len(calls)-1].Messages); !strings.Contains(told, "send ran") {
 		t.Errorf("the model was not told what the approved call returned: %q", told)
 	}
+	// The call made after the wait is recorded under its script, as the one
+	// that asked was.
+	wantParents(t, f, "c1#1", "c1")
+}
+
+// wantParents checks every tool_call and tool_result of call id name parent.
+func wantParents(t *testing.T, f *execFixture, id, parent string) {
+	t.Helper()
+	var seen int
+	for _, e := range f.events(t) {
+		switch e.Kind {
+		case "tool_call":
+			if c := payload[toolCallPayload](t, e); c.ID == id {
+				seen++
+				if c.Parent != parent {
+					t.Errorf("tool_call %d of %s has parent %q, want %q", e.Seq, id, c.Parent, parent)
+				}
+			}
+		case "tool_result":
+			if r := payload[toolResultPayload](t, e); r.ID == id {
+				seen++
+				if r.Parent != parent {
+					t.Errorf("tool_result %d of %s has parent %q, want %q", e.Seq, id, r.Parent, parent)
+				}
+			}
+		}
+	}
+	if seen != 4 {
+		t.Errorf("%s has %d call and result events, want the asking pair and the made pair", id, seen)
+	}
 }
 
 // With approvals off, a script's write is made at once and nothing parks.

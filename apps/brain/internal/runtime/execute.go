@@ -25,6 +25,7 @@ type Store interface {
 	BuildStore
 	DelegateStore
 	CodeStore
+	ToolCallParent(ctx context.Context, arg db.ToolCallParentParams) (string, error)
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)

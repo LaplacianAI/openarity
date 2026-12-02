@@ -52,6 +52,7 @@ type payload struct {
 	Error             string   `json:"error"`
 	Truncated         bool     `json:"truncated"`
 	DurationMS        int64    `json:"duration_ms"`
+	Parent            string   `json:"parent"`
 	InputTokens       int64    `json:"input_tokens"`
 	OutputTokens      int64    `json:"output_tokens"`
 	CachedInputTokens int64    `json:"cached_input_tokens"`

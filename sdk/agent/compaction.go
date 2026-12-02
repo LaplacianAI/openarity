@@ -359,27 +359,11 @@ func (c *compactingClient) Complete(ctx context.Context, req Request) (Response,
 	sent := c.prepare(ctx, req)
 	resp, err := c.inner.Complete(ctx, sent)
 	if overflowed(err) {
-		c.compact(ctx, req, "overflow")
-		sent.Messages = c.view(req.Messages)
+		sent.Messages = c.compactForOverflow(ctx, req)
 		resp, err = c.inner.Complete(ctx, sent)
 	}
 	c.base, c.baseLen = resp.Usage.InputTokens, len(sent.Messages)
 	return resp, err
-}
-
-func (c *compactingClient) Stream(ctx context.Context, req Request) (Stream, error) {
-	sent := c.prepare(ctx, req)
-	s, err := c.inner.Stream(ctx, sent)
-	if overflowed(err) {
-		c.compact(ctx, req, "overflow")
-		sent.Messages = c.view(req.Messages)
-		s, err = c.inner.Stream(ctx, sent)
-	}
-	if err != nil {
-		return nil, err
-	}
-	n := len(sent.Messages)
-	return &countingStream{inner: s, count: func(u Usage) { c.base, c.baseLen = u.InputTokens, n }}, nil
 }
 
 // overflowed is a gateway refusing a request as longer than the model takes.
@@ -439,6 +423,14 @@ func (c *compactingClient) estimate(req Request, view []Message) int {
 		n += (len(t.Name) + len(t.Description) + len(t.Schema)) / charsPerToken
 	}
 	return n
+}
+
+// compactForOverflow compacts after the model refused a request as too long,
+// recording the compaction with the reason "overflow", and returns the view to
+// ask with once more.
+func (c *compactingClient) compactForOverflow(ctx context.Context, req Request) []Message {
+	c.compact(ctx, req, "overflow")
+	return c.view(req.Messages)
 }
 
 func (c *compactingClient) compact(ctx context.Context, req Request, reason string) {

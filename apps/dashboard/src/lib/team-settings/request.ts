@@ -12,6 +12,7 @@ import {
   wholeNumber,
   withFields,
 } from "@/lib/team-settings/draft";
+import { roomImageRequest } from "@/lib/team-settings/room-image";
 import { workspaceRequest } from "@/lib/team-settings/workspace";
 
 /** The brain's own rule: a name, or owner/name for another team's public template. */
@@ -248,6 +249,9 @@ function sandboxRequest(
   const workspace = workspaceRequest(d, stored);
   if (typeof workspace === "string") return workspace;
   Object.assign(sandbox, workspace);
+  const image = roomImageRequest(d, stored);
+  if (typeof image === "string") return image;
+  Object.assign(sandbox, image);
 
   const was = stored.sandbox;
   const keeps =

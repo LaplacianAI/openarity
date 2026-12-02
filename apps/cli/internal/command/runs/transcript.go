@@ -32,6 +32,8 @@ const (
 	planTool      = "plan"
 	searchTool    = "web_search"
 	fetchTool     = "web_fetch"
+	runCodeTool   = "run_code"
+	nested        = "  "
 
 	bullet     = "⏺"
 	elbow      = "  ⎿  "
@@ -77,6 +79,12 @@ type transcript struct {
 	lastCall string
 	calls    map[string]string
 
+	// indent is what each line starts with while a script's call prints;
+	// cell is the script whose calls were printed last, with nothing else
+	// since, so its own result follows them without repeating its call.
+	indent string
+	cell   string
+
 	// plan is the plan event that arrived while its own call waited for its
 	// result, printed under that result rather than between the two.
 	plan    []planEntry
@@ -110,7 +118,12 @@ func (t *transcript) write(s string) {
 	_, t.err = io.WriteString(t.w, s)
 }
 
-func (t *transcript) line(s string) { t.write(s + "\n") }
+func (t *transcript) line(s string) {
+	if s != "" {
+		s = t.indent + s
+	}
+	t.write(s + "\n")
+}
 
 // settle takes the "running…" line back off the screen. Only a terminal ever
 // has one: anywhere else \r and an erase are bytes in a log.
@@ -121,8 +134,11 @@ func (t *transcript) settle() {
 	}
 }
 
-// block starts something new: a blank line after whatever came before.
+// block starts something new: a blank line after whatever came before. A
+// script's result after it no longer follows its calls, so it repeats its
+// call line.
 func (t *transcript) block() {
+	t.cell = ""
 	t.settle()
 	t.showStep()
 	if t.printed {
@@ -421,15 +437,48 @@ func usageText(p payload) string {
 }
 
 func (t *transcript) call(p payload) {
+	if p.Parent != "" {
+		t.nestedCall(p)
+		return
+	}
 	t.block()
+	t.cell = ""
 	text := t.callLine(p)
 	t.line(text)
 	t.calls[p.ID] = text
 	t.awaiting, t.lastCall = true, p.ID
+	if p.Name == runCodeTool && t.verbose {
+		for _, row := range sourceRows(p.Arguments) {
+			t.line(t.paint.muted(strings.TrimRight(underElbow+row, " ")))
+		}
+	}
 	if t.tty {
 		t.write(t.paint.muted(elbow + "running…"))
 		t.live = true
 	}
+}
+
+// nestedCall is a call a script made, printed under its script: right under
+// it while the script runs, or under a line naming it when the script had
+// ended, as an approved call made after the wait is.
+func (t *transcript) nestedCall(p payload) {
+	t.settle()
+	t.showStep()
+	if t.cell != p.Parent {
+		if t.awaiting && t.lastCall == p.Parent {
+			t.awaiting = false
+		} else {
+			t.block()
+			t.line(t.paint.muted(t.clip("in script " + cli.Line(p.Parent) + ":")))
+		}
+	}
+	t.cell = p.Parent
+	t.indent = nested
+	text := t.callLine(p)
+	t.line(text)
+	t.indent = ""
+	t.calls[p.ID] = text
+	t.awaiting, t.lastCall = true, p.ID
 }
 
 func (t *transcript) callLine(p payload) string {
@@ -440,6 +489,8 @@ func (t *transcript) callLine(p payload) string {
 	case planTool:
 		// The whole list is the checklist printed under the result.
 		args = ""
+	case runCodeTool:
+		return t.paint.mark(bullet) + strings.TrimPrefix(t.clip(bullet+" "+runCodeTool+"("+scriptSize(args)+")"), bullet)
 	}
 	text := t.clip(bullet + " " + cli.Line(p.Name) + "(" + arguments(args) + ")")
 	return t.paint.mark(bullet) + strings.TrimPrefix(text, bullet)
@@ -449,18 +500,32 @@ func (t *transcript) callLine(p payload) string {
 // another call did — the model asked for two tools at once — the call is
 // repeated so the result is never read as the wrong one's.
 func (t *transcript) result(p payload) {
-	if t.awaiting && t.lastCall == p.ID {
+	switch {
+	case t.awaiting && t.lastCall == p.ID:
 		t.settle()
-	} else {
+	case p.Parent == "" && t.cell != "" && t.cell == p.ID:
+		// Its calls were the last thing printed: the result closes them.
+		t.settle()
+	default:
 		t.block()
 		head, ok := t.calls[p.ID]
 		if !ok {
 			head = t.callLine(payload{Name: p.Name})
 		}
+		if p.Parent != "" {
+			t.indent = nested
+		}
 		t.line(head)
 	}
 	delete(t.calls, p.ID)
 	t.awaiting = false
+	if p.Parent != "" {
+		t.cell = p.Parent
+		t.indent = nested
+		defer func() { t.indent = "" }()
+	} else {
+		t.cell = ""
+	}
 
 	tail := " · " + took(time.Duration(p.DurationMS)*time.Millisecond)
 	if p.Truncated {
@@ -478,6 +543,9 @@ func (t *transcript) result(p payload) {
 	}
 
 	summary, rows := describe(p)
+	if c, ok := cellIn(p.Output); ok && p.Name == runCodeTool {
+		summary, rows = cellRows(c)
+	}
 	if r, ok := reportIn(p.Output); ok && p.Name == delegateTool {
 		summary, rows = t.reported(r)
 	}
@@ -866,12 +934,13 @@ func (t *transcript) close() {
 }
 
 func (t *transcript) clip(s string) string {
-	return clipWidth(s, t.width)
+	return clipWidth(s, max(t.width-len(t.indent), 1))
 }
 
-// clipAfter cuts s to the columns left once prefix is on the line.
+// clipAfter cuts s to the columns left once prefix is on the line, and the
+// indent of a script's call before it.
 func (t *transcript) clipAfter(prefix, s string) string {
-	return clipWidth(s, max(t.width-lipgloss.Width(prefix), 1))
+	return clipWidth(s, max(t.width-len(t.indent)-lipgloss.Width(prefix), 1))
 }
 
 // arguments is a tool call's JSON arguments as name: value pairs, in the
