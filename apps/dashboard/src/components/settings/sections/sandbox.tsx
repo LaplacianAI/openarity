@@ -6,6 +6,13 @@ import { Input } from "@/components/ui/input";
 import { Unit } from "@/components/unit-input";
 import { SANDBOXES } from "@/lib/team-settings/catalogue";
 import type { SettingsDraft } from "@/lib/team-settings/draft";
+import {
+  hasOwnTemplate,
+  ROOM_IMAGE_ABOUT,
+  ROOM_IMAGES,
+  type RoomImageView,
+  roomImageView,
+} from "@/lib/team-settings/room-image";
 import { keepLowered, providerChanged, sizeChanged } from "@/lib/team-settings/workspace";
 
 const SIZES = [
@@ -19,7 +26,7 @@ const IDLE = [
 
 /** What a workspace's size will be, for the sandbox and size in the draft. */
 function sizeHint(draft: SettingsDraft): string {
-  if (draft.sandbox === "e2b" && draft.sandboxTemplate.trim() !== "") {
+  if (hasOwnTemplate(draft)) {
     return "Your own template sets each workspace's size, so a size here is not used.";
   }
   if (draft.sandbox === "e2b") {
@@ -43,19 +50,22 @@ function Workspaces({
   draft,
   sizeChanged,
   providerChanged,
+  imageReplaces,
   keepLowered,
   onChange,
 }: {
   draft: SettingsDraft;
   /** Whether saving would change the size, which gives every conversation a new workspace. */
   sizeChanged: boolean;
+  /** Whether saving would change the room image, whose notice says the same and more. */
+  imageReplaces: boolean;
   /** Whether saving would move to another sandbox, which does the same. */
   providerChanged: boolean;
   /** The stored keep hours, when the draft lowers them. */
   keepLowered: number | null;
   onChange: (patch: Partial<SettingsDraft>) => void;
 }) {
-  const ownTemplate = draft.sandbox === "e2b" && draft.sandboxTemplate.trim() !== "";
+  const ownTemplate = hasOwnTemplate(draft);
   return (
     <div className="space-y-4 border-t border-rule pt-4">
       <h3 className="text-sm font-medium">Workspaces</h3>
@@ -106,7 +116,7 @@ function Workspaces({
         <p id="settings-size-hint" className="text-xs text-muted-foreground">
           {sizeHint(draft)}
         </p>
-        {sizeChanged && !providerChanged && !ownTemplate ? (
+        {sizeChanged && !providerChanged && !imageReplaces && !ownTemplate ? (
           <Notice>
             Saving gives each conversation a new workspace at this size, without the files in its
             old one.
@@ -160,6 +170,50 @@ function Workspaces({
   );
 }
 
+/**
+ * What every room of the team starts from: its conversations' workspaces and
+ * its command servers' rooms alike. A template of the team's own is its
+ * image, so the choice is switched off while one is named.
+ */
+function RoomImageChoice({
+  view,
+  providerChanged,
+  onChange,
+}: {
+  view: RoomImageView;
+  /** Whether saving would move to another sandbox, whose notice says the same. */
+  providerChanged: boolean;
+  onChange: (patch: Partial<SettingsDraft>) => void;
+}) {
+  return (
+    <div className="space-y-4 border-t border-rule pt-4">
+      <h3 className="text-sm font-medium">Rooms</h3>
+      <fieldset className="space-y-2">
+        <legend className="mb-1.5 text-sm font-medium">Room image</legend>
+        <Segments
+          label="Room image"
+          describedBy="settings-room-image-hint"
+          value={view.image}
+          options={ROOM_IMAGES}
+          disabled={view.own}
+          onChange={(roomImage) => onChange({ roomImage })}
+        />
+        <p id="settings-room-image-hint" className="text-xs text-muted-foreground">
+          {view.own
+            ? "Your template is your rooms' image. Clear it to choose one here."
+            : `${ROOM_IMAGE_ABOUT[view.image]} Workspaces and command servers both start from it.`}
+        </p>
+        {view.replacesRooms && !providerChanged ? (
+          <Notice>
+            Saving replaces every room: each conversation gets a new workspace, without the files in
+            its old one, and each command server a new room.
+          </Notice>
+        ) : null}
+      </fieldset>
+    </div>
+  );
+}
+
 /** How far the brain's build of the room template in the team's E2B account is. */
 function TemplateBuildStatus({ build }: { build: SandboxTemplateBuild | null }) {
   if (build === null) {
@@ -203,6 +257,8 @@ export function SandboxSection({
   const sandboxKeyKept =
     stored.sandbox?.key_set === true && stored.sandbox.provider === draft.sandbox;
   const sandboxAbout = SANDBOXES.find((p) => p.value === draft.sandbox)?.about;
+  const moved = providerChanged(draft, stored);
+  const image = roomImageView(draft, stored);
 
   return (
     <Section
@@ -260,33 +316,35 @@ export function SandboxSection({
         <TemplateBuildStatus build={stored.sandbox.template_build ?? null} />
       ) : null}
       {draft.sandbox !== "none" ? (
-        <Field
-          label={draft.sandbox === "sandboxd" ? "Token" : "API key"}
-          htmlFor="settings-sandbox-key"
-          hint={
-            sandboxKeyKept
-              ? "A key is set. Leave this empty to keep it."
-              : "Kept in the secret store and never shown again."
-          }
-        >
-          <Input
-            id="settings-sandbox-key"
-            type="password"
-            autoComplete="new-password"
-            spellCheck={false}
-            value={draft.sandboxKey}
-            onChange={(e) => set({ sandboxKey: e.target.value })}
+        <>
+          <Field
+            label={draft.sandbox === "sandboxd" ? "Token" : "API key"}
+            htmlFor="settings-sandbox-key"
+            hint={
+              sandboxKeyKept
+                ? "A key is set. Leave this empty to keep it."
+                : "Kept in the secret store and never shown again."
+            }
+          >
+            <Input
+              id="settings-sandbox-key"
+              type="password"
+              autoComplete="new-password"
+              spellCheck={false}
+              value={draft.sandboxKey}
+              onChange={(e) => set({ sandboxKey: e.target.value })}
+            />
+          </Field>
+          <RoomImageChoice view={image} providerChanged={moved} onChange={set} />
+          <Workspaces
+            draft={draft}
+            sizeChanged={sizeChanged(draft, stored)}
+            providerChanged={moved}
+            imageReplaces={image.replacesRooms}
+            keepLowered={keepLowered(draft, stored)}
+            onChange={set}
           />
-        </Field>
-      ) : null}
-      {draft.sandbox !== "none" ? (
-        <Workspaces
-          draft={draft}
-          sizeChanged={sizeChanged(draft, stored)}
-          providerChanged={providerChanged(draft, stored)}
-          keepLowered={keepLowered(draft, stored)}
-          onChange={(patch) => set(patch)}
-        />
+        </>
       ) : null}
     </Section>
   );
