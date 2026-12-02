@@ -3,6 +3,12 @@
 # deployment/sandbox/skills/. The standard room image installs them at
 # /opt/openarity/skills/<name>, where each SKILL.md runs its scripts from.
 #
+# It also writes the brain's built-in copy, apps/brain/internal/skill/builtin/,
+# from the same commit: each skill's text files without its scripts, the
+# SKILL.md with a compatibility line and a preface saying where the scripts
+# are, and a NOTICE naming the commit and those two changes. Moving the commit
+# moves both, so the text a run reads and the scripts it runs never drift.
+#
 #   deployment/sandbox/vendor-skills            # the commit in skills/UPSTREAM
 #   deployment/sandbox/vendor-skills <commit>   # move to another commit
 #
@@ -13,6 +19,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 dest="$here/skills"
+brain="$here/../../apps/brain/internal/skill/builtin"
 repo="https://github.com/anthropics/skills.git"
 names=(docx xlsx pptx pdf)
 
@@ -39,4 +46,38 @@ repository $repo
 commit $commit
 skills ${names[*]}
 UP
+
+compatibility="Needs the Standard room image and a workspace."
+for name in "${names[@]}"; do
+  out="$brain/$name"
+  rm -rf "${out:?}"
+  mkdir -p "$out"
+  for f in "$dest/$name"/*; do
+    [ -f "$f" ] && [ "$(basename "$f")" != SKILL.md ] && cp "$f" "$out/"
+  done
+  # The frontmatter gains the compatibility line before its closing ---, and
+  # the body opens with the preface. Nothing else in SKILL.md changes.
+  awk -v compat="$compatibility" -v dir="/opt/openarity/skills/$name" '
+    NR == 1 && $0 == "---" { fm = 1; print; next }
+    fm && $0 == "---" {
+      print "compatibility: " compat
+      print
+      print ""
+      print "> In openarity this skill'"'"'s scripts are in `" dir "`. Its `scripts/` paths are relative to that directory, so run them as `python " dir "/scripts/...`. Make your files in the workspace, then deliver each with `keep_file` and `send_file`."
+      fm = 0; next
+    }
+    { print }
+  ' "$dest/$name/SKILL.md" > "$out/SKILL.md"
+  cat > "$out/NOTICE" <<NOTICE
+This skill is Anthropic's $name skill from $repo,
+skills/$name at commit $commit, licensed under the Apache License,
+Version 2.0 (LICENSE.txt). Copyright Anthropic, PBC.
+
+openarity changed SKILL.md in two places: its frontmatter gains
+"compatibility: $compatibility", and its body opens with one paragraph
+saying where the skill's scripts are in a standard room and how to deliver
+the files it makes. The skill's scripts are not here; the standard room image
+holds them, unchanged, at /opt/openarity/skills/$name.
+NOTICE
+done
 echo "vendored ${names[*]} at $commit"

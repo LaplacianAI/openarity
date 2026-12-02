@@ -86,7 +86,8 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa skills get <team> <skill>` | Show a skill: its frontmatter, where it came from, and its files |
 | `oa skills cat <team> <skill> <path>` | Print one of a skill's files                      |
 | `oa skills upload <team> <dir\|zip>` | Upload a skill from a directory or a zip          |
-| `oa skills import <team> <source>` | Import a skill from a GitHub folder or a zip at an allowed address |
+| `oa skills import <team> <source>` | Import a skill from a GitHub folder, a zip at an allowed address, or the brain's built-in skills |
+| `oa skills builtin <team>`     | List the skills the brain ships, to add with `oa skills import <team> builtin:<name>` |
 | `oa skills sync <team> <skill>` | Fetch an imported skill again from where it came from   |
 | `oa skills replace <team> <skill> <dir\|zip>` | Replace a skill's files with a new directory or zip |
 | `oa skills delete <team> <skill>` | Delete a skill                                        |

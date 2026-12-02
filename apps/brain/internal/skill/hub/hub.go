@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/skill"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/skill/builtin"
 )
 
 var (
@@ -30,13 +31,26 @@ type Hub struct {
 
 func (h Hub) Fetch(ctx context.Context, source string) (Import, error) {
 	switch {
+	case strings.HasPrefix(source, builtin.Prefix):
+		return fetchBuiltin(source)
 	case strings.HasPrefix(source, "github:"):
 		return h.fetchGitHub(ctx, source)
 	case strings.HasPrefix(strings.ToLower(source), "https://"):
 		return h.fetchZip(ctx, source)
 	default:
-		return Import{}, fmt.Errorf("%w: a source is github:owner/repo/path@ref, or the https:// address of a zip", ErrInvalid)
+		return Import{}, fmt.Errorf("%w: a source is github:owner/repo/path@ref, the https:// address of a zip, or builtin:<name>", ErrInvalid)
 	}
+}
+
+// fetchBuiltin reads a skill the brain ships, with no network. Its SHA is the
+// shipped version's, so a sync after an upgrade replaces it.
+func fetchBuiltin(source string) (Import, error) {
+	s, ok := builtin.Find(source)
+	if !ok {
+		return Import{}, fmt.Errorf("%w: there is no built-in skill %q; there are %s",
+			ErrInvalid, strings.TrimPrefix(source, builtin.Prefix), strings.Join(builtin.Names(), ", "))
+	}
+	return Import{Kind: "builtin", Ref: s.Source(), SHA: s.SHA, Entries: s.Entries}, nil
 }
 
 func (h Hub) fetchGitHub(ctx context.Context, source string) (Import, error) {

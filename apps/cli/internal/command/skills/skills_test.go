@@ -348,3 +348,56 @@ func TestASkillsEscapeSequencesDoNotReachTheTerminal(t *testing.T) {
 		t.Errorf("a raw escape reached the terminal:\n%q", out)
 	}
 }
+
+const builtins = `{"skills":[
+  {"name":"docx","source":"builtin:docx","description":"Word","compatibility":"Needs the Standard room image and a workspace.","license":"Complete terms in LICENSE.txt","sha":"aa"},
+  {"name":"pdf","source":"builtin:pdf","description":"PDFs","compatibility":"Needs the Standard room image and a workspace.","license":"Complete terms in LICENSE.txt","sha":"bb"}
+]}`
+
+// The built-in list says what to import to add each one, and what it needs.
+func TestBuiltinListsWhatToImport(t *testing.T) {
+	script := clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/skills/builtin": {Status: http.StatusOK, Body: builtins},
+	}))
+
+	out, err := clitest.Execute(t, commands, "skills", "builtin", "platform")
+	if err != nil {
+		t.Fatalf("skills builtin: %v\n%s", err, out)
+	}
+	if script.Calls("GET", "/teams/"+teamID+"/skills/builtin") != 1 {
+		t.Errorf("the catalog was not fetched: %+v", script.All())
+	}
+	for _, want := range []string{"builtin:docx", "builtin:pdf", "Needs the Standard room image"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// A built-in skill the brain has a newer version of says so, in the list and
+// in the skill, and the skill says how to apply it.
+func TestAWaitingUpdateIsShown(t *testing.T) {
+	waiting := strings.Replace(strings.Replace(oneSkill, `"source":"github"`, `"source":"builtin","update_available":true`, 1),
+		"github:acme/skills/pdf@main", "builtin:pdf", 1)
+	list := strings.Replace(twoSkills, `"source":"upload"`, `"source":"builtin","update_available":true`, 1)
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/skills":           {Status: http.StatusOK, Body: list},
+		"GET /teams/{id}/skills/{skillID}": {Status: http.StatusOK, Body: waiting},
+	}))
+
+	out, err := clitest.Execute(t, commands, "skills", "get", "platform", skillID)
+	if err != nil {
+		t.Fatalf("skills get: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "available") || !strings.Contains(out, "oa skills sync") {
+		t.Errorf("get does not show the update:\n%s", out)
+	}
+
+	out, err = clitest.Execute(t, commands, "skills", "list", "platform")
+	if err != nil {
+		t.Fatalf("skills list: %v\n%s", err, out)
+	}
+	if strings.Count(out, "update available") != 1 {
+		t.Errorf("want one row with an update:\n%s", out)
+	}
+}

@@ -1094,14 +1094,17 @@ func (e ListedChannelReplyMode) Valid() bool {
 
 // Defines values for ListedSkillSource.
 const (
-	ListedSkillSourceGithub ListedSkillSource = "github"
-	ListedSkillSourceURL    ListedSkillSource = "url"
-	ListedSkillSourceUpload ListedSkillSource = "upload"
+	ListedSkillSourceBuiltin ListedSkillSource = "builtin"
+	ListedSkillSourceGithub  ListedSkillSource = "github"
+	ListedSkillSourceURL     ListedSkillSource = "url"
+	ListedSkillSourceUpload  ListedSkillSource = "upload"
 )
 
 // Valid indicates whether the value is a known member of the ListedSkillSource enum.
 func (e ListedSkillSource) Valid() bool {
 	switch e {
+	case ListedSkillSourceBuiltin:
+		return true
 	case ListedSkillSourceGithub:
 		return true
 	case ListedSkillSourceURL:
@@ -1727,14 +1730,17 @@ func (e SessionStatus) Valid() bool {
 
 // Defines values for SkillSource.
 const (
-	SkillSourceGithub SkillSource = "github"
-	SkillSourceURL    SkillSource = "url"
-	SkillSourceUpload SkillSource = "upload"
+	SkillSourceBuiltin SkillSource = "builtin"
+	SkillSourceGithub  SkillSource = "github"
+	SkillSourceURL     SkillSource = "url"
+	SkillSourceUpload  SkillSource = "upload"
 )
 
 // Valid indicates whether the value is a known member of the SkillSource enum.
 func (e SkillSource) Valid() bool {
 	switch e {
+	case SkillSourceBuiltin:
+		return true
 	case SkillSourceGithub:
 		return true
 	case SkillSourceURL:
@@ -1748,14 +1754,17 @@ func (e SkillSource) Valid() bool {
 
 // Defines values for SkillSummarySource.
 const (
-	SkillSummarySourceGithub SkillSummarySource = "github"
-	SkillSummarySourceURL    SkillSummarySource = "url"
-	SkillSummarySourceUpload SkillSummarySource = "upload"
+	SkillSummarySourceBuiltin SkillSummarySource = "builtin"
+	SkillSummarySourceGithub  SkillSummarySource = "github"
+	SkillSummarySourceURL     SkillSummarySource = "url"
+	SkillSummarySourceUpload  SkillSummarySource = "upload"
 )
 
 // Valid indicates whether the value is a known member of the SkillSummarySource enum.
 func (e SkillSummarySource) Valid() bool {
 	switch e {
+	case SkillSummarySourceBuiltin:
+		return true
 	case SkillSummarySourceGithub:
 		return true
 	case SkillSummarySourceURL:
@@ -2597,6 +2606,34 @@ type BrowserSettingsRequest struct {
 	//
 	// Examples: ws://lightpanda:9222
 	URL *string `json:"url,omitempty" yaml:"url,omitempty"`
+}
+
+// BuiltinSkill defines model for BuiltinSkill.
+type BuiltinSkill struct {
+	// Compatibility What a run needs to use it
+	//
+	// Examples: Needs the Standard room image and a workspace.
+	Compatibility string `json:"compatibility" yaml:"compatibility"`
+	Description   string `json:"description" yaml:"description"`
+
+	// License The frontmatter's license line; the licence itself ships as LICENSE.txt
+	License string `json:"license" yaml:"license"`
+
+	// Name Examples: pdf
+	Name string `json:"name" yaml:"name"`
+
+	// Sha The version the brain ships; an added skill whose `source_sha` differs has an update
+	Sha string `json:"sha" yaml:"sha"`
+
+	// Source What to import to add it
+	//
+	// Examples: builtin:pdf
+	Source string `json:"source" yaml:"source"`
+}
+
+// BuiltinSkillList defines model for BuiltinSkillList.
+type BuiltinSkillList struct {
+	Skills []BuiltinSkill `json:"skills" yaml:"skills"`
 }
 
 // Channel defines model for Channel.
@@ -3672,13 +3709,18 @@ type ListedSkill struct {
 	// Examples: pdf-processing
 	Name string `json:"name" yaml:"name"`
 
-	// Source Where the directory came from
-	Source    ListedSkillSource  `json:"source" yaml:"source"`
-	TeamID    openapi_types.UUID `json:"team_id" yaml:"team_id"`
-	UpdatedAt time.Time          `json:"updated_at" yaml:"updated_at"`
+	// Source Where the directory came from; `builtin` is a skill the brain ships
+	Source ListedSkillSource  `json:"source" yaml:"source"`
+	TeamID openapi_types.UUID `json:"team_id" yaml:"team_id"`
+
+	// UpdateAvailable A built-in skill whose version is older than the one the brain now
+	// ships; a sync applies it. Always false for other sources, which are
+	// not checked until they are synced.
+	UpdateAvailable bool      `json:"update_available" yaml:"update_available"`
+	UpdatedAt       time.Time `json:"updated_at" yaml:"updated_at"`
 }
 
-// ListedSkillSource Where the directory came from
+// ListedSkillSource Where the directory came from; `builtin` is a skill the brain ships
 type ListedSkillSource string
 
 // Loop defines model for Loop.
@@ -5027,21 +5069,26 @@ type Skill struct {
 	// Examples: pdf-processing
 	Name string `json:"name" yaml:"name"`
 
-	// Source Where the directory came from
+	// Source Where the directory came from; `builtin` is a skill the brain ships
 	Source SkillSource `json:"source" yaml:"source"`
 
 	// SourceRef What was imported; absent for an upload
 	//
-	// Examples: github:anthropics/skills/skills/pdf@main
+	// Examples: github:anthropics/skills/skills/pdf@main, builtin:pdf
 	SourceRef *string `json:"source_ref,omitempty" yaml:"source_ref,omitempty"`
 
 	// SourceSha The exact commit or digest imported; absent for an upload
 	SourceSha *string            `json:"source_sha,omitempty" yaml:"source_sha,omitempty"`
 	TeamID    openapi_types.UUID `json:"team_id" yaml:"team_id"`
-	UpdatedAt time.Time          `json:"updated_at" yaml:"updated_at"`
+
+	// UpdateAvailable A built-in skill whose version is older than the one the brain now
+	// ships; a sync applies it. Always false for other sources, which are
+	// not checked until they are synced.
+	UpdateAvailable bool      `json:"update_available" yaml:"update_available"`
+	UpdatedAt       time.Time `json:"updated_at" yaml:"updated_at"`
 }
 
-// SkillSource Where the directory came from
+// SkillSource Where the directory came from; `builtin` is a skill the brain ships
 type SkillSource string
 
 // SkillFile defines model for SkillFile.
@@ -5063,9 +5110,9 @@ type SkillFile struct {
 
 // SkillImportRequest defines model for SkillImportRequest.
 type SkillImportRequest struct {
-	// Source A GitHub folder, or the https address of a zip
+	// Source A GitHub folder, the https address of a zip, or a built-in skill
 	//
-	// Examples: github:anthropics/skills/skills/pdf@main, https://hub.example.com/skills/pdf.zip
+	// Examples: github:anthropics/skills/skills/pdf@main, https://hub.example.com/skills/pdf.zip, builtin:pdf
 	Source string `json:"source" yaml:"source"`
 }
 
@@ -5094,13 +5141,18 @@ type SkillSummary struct {
 	// Examples: pdf-processing
 	Name string `json:"name" yaml:"name"`
 
-	// Source Where the directory came from
-	Source    SkillSummarySource `json:"source" yaml:"source"`
-	TeamID    openapi_types.UUID `json:"team_id" yaml:"team_id"`
-	UpdatedAt time.Time          `json:"updated_at" yaml:"updated_at"`
+	// Source Where the directory came from; `builtin` is a skill the brain ships
+	Source SkillSummarySource `json:"source" yaml:"source"`
+	TeamID openapi_types.UUID `json:"team_id" yaml:"team_id"`
+
+	// UpdateAvailable A built-in skill whose version is older than the one the brain now
+	// ships; a sync applies it. Always false for other sources, which are
+	// not checked until they are synced.
+	UpdateAvailable bool      `json:"update_available" yaml:"update_available"`
+	UpdatedAt       time.Time `json:"updated_at" yaml:"updated_at"`
 }
 
-// SkillSummarySource Where the directory came from
+// SkillSummarySource Where the directory came from; `builtin` is a skill the brain ships
 type SkillSummarySource string
 
 // SkillUpload defines model for SkillUpload.
@@ -8342,11 +8394,25 @@ type ClientInterface interface {
 	// Corresponds with POST /teams/{id}/skills (the `CreateSkill` operationId).
 	CreateSkillWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ImportSkillWithBody Import a skill from GitHub or a zip on the web
+	// ListBuiltinSkills List the skills the brain ships
+	//
+	// Any member of the team. These are Anthropic's docx, xlsx, pptx and pdf
+	// skills, Apache 2.0, at the commit the standard room image holds their
+	// scripts from. Each needs the Standard room image and a workspace. A
+	// team adds one by importing its `source`.
+	//
+	// Corresponds with GET /teams/{id}/skills/builtin (the `ListBuiltinSkills` operationId).
+	ListBuiltinSkills(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ImportSkillWithBody Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 	//
 	// Requires `skill:write` in this team. The brain fetches the source
 	// itself, then stores what it found exactly as an upload is stored, with
 	// the source recorded so the skill can be synced later.
+	//
+	// `builtin:<name>` adds a skill the brain ships, listed by
+	// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+	// brain ships a newer version replaces it.
 	//
 	// `github:owner/repo/path@ref` takes one folder of a repository. The ref
 	// is resolved to a commit first, and the commit is what is fetched and
@@ -8365,11 +8431,15 @@ type ClientInterface interface {
 	// Corresponds with POST /teams/{id}/skills/import (the `ImportSkill` operationId).
 	ImportSkillWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ImportSkill Import a skill from GitHub or a zip on the web
+	// ImportSkill Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 	//
 	// Requires `skill:write` in this team. The brain fetches the source
 	// itself, then stores what it found exactly as an upload is stored, with
 	// the source recorded so the skill can be synced later.
+	//
+	// `builtin:<name>` adds a skill the brain ships, listed by
+	// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+	// brain ships a newer version replaces it.
 	//
 	// `github:owner/repo/path@ref` takes one folder of a repository. The ref
 	// is resolved to a commit first, and the commit is what is fetched and
@@ -11959,11 +12029,35 @@ func (c *Client) CreateSkillWithBody(ctx context.Context, id TeamID, contentType
 	return c.Client.Do(req)
 }
 
-// ImportSkillWithBody Import a skill from GitHub or a zip on the web
+// ListBuiltinSkills List the skills the brain ships
+//
+// Any member of the team. These are Anthropic's docx, xlsx, pptx and pdf
+// skills, Apache 2.0, at the commit the standard room image holds their
+// scripts from. Each needs the Standard room image and a workspace. A
+// team adds one by importing its `source`.
+//
+// Corresponds with GET /teams/{id}/skills/builtin (the `ListBuiltinSkills` operationId).
+func (c *Client) ListBuiltinSkills(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBuiltinSkillsRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ImportSkillWithBody Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 //
 // Requires `skill:write` in this team. The brain fetches the source
 // itself, then stores what it found exactly as an upload is stored, with
 // the source recorded so the skill can be synced later.
+//
+// `builtin:<name>` adds a skill the brain ships, listed by
+// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+// brain ships a newer version replaces it.
 //
 // `github:owner/repo/path@ref` takes one folder of a repository. The ref
 // is resolved to a commit first, and the commit is what is fetched and
@@ -11992,11 +12086,15 @@ func (c *Client) ImportSkillWithBody(ctx context.Context, id TeamID, contentType
 	return c.Client.Do(req)
 }
 
-// ImportSkill Import a skill from GitHub or a zip on the web
+// ImportSkill Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 //
 // Requires `skill:write` in this team. The brain fetches the source
 // itself, then stores what it found exactly as an upload is stored, with
 // the source recorded so the skill can be synced later.
+//
+// `builtin:<name>` adds a skill the brain ships, listed by
+// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+// brain ships a newer version replaces it.
 //
 // `github:owner/repo/path@ref` takes one folder of a repository. The ref
 // is resolved to a commit first, and the commit is what is fetched and
@@ -17975,6 +18073,40 @@ func NewCreateSkillRequestWithBody(server string, id TeamID, contentType string,
 	return req, nil
 }
 
+// NewListBuiltinSkillsRequest constructs an http.Request for the ListBuiltinSkills method
+func NewListBuiltinSkillsRequest(server string, id TeamID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/skills/builtin", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewImportSkillRequest calls the generic ImportSkill builder with application/json body
 func NewImportSkillRequest(server string, id TeamID, body ImportSkillJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -21071,11 +21203,27 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /teams/{id}/skills (the `CreateSkill` operationId).
 	CreateSkillWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSkillResponse, error)
 
-	// ImportSkillWithBodyWithResponse Import a skill from GitHub or a zip on the web
+	// ListBuiltinSkillsWithResponse List the skills the brain ships
+	//
+	// Any member of the team. These are Anthropic's docx, xlsx, pptx and pdf
+	// skills, Apache 2.0, at the commit the standard room image holds their
+	// scripts from. Each needs the Standard room image and a workspace. A
+	// team adds one by importing its `source`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/skills/builtin (the `ListBuiltinSkills` operationId).
+	ListBuiltinSkillsWithResponse(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*ListBuiltinSkillsResponse, error)
+
+	// ImportSkillWithBodyWithResponse Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 	//
 	// Requires `skill:write` in this team. The brain fetches the source
 	// itself, then stores what it found exactly as an upload is stored, with
 	// the source recorded so the skill can be synced later.
+	//
+	// `builtin:<name>` adds a skill the brain ships, listed by
+	// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+	// brain ships a newer version replaces it.
 	//
 	// `github:owner/repo/path@ref` takes one folder of a repository. The ref
 	// is resolved to a commit first, and the commit is what is fetched and
@@ -21094,11 +21242,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /teams/{id}/skills/import (the `ImportSkill` operationId).
 	ImportSkillWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ImportSkillResponse, error)
 
-	// ImportSkillWithResponse Import a skill from GitHub or a zip on the web
+	// ImportSkillWithResponse Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 	//
 	// Requires `skill:write` in this team. The brain fetches the source
 	// itself, then stores what it found exactly as an upload is stored, with
 	// the source recorded so the skill can be synced later.
+	//
+	// `builtin:<name>` adds a skill the brain ships, listed by
+	// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+	// brain ships a newer version replaces it.
 	//
 	// `github:owner/repo/path@ref` takes one folder of a repository. The ref
 	// is resolved to a commit first, and the commit is what is fetched and
@@ -26116,6 +26268,54 @@ func (r CreateSkillResponse) ContentType() string {
 	return ""
 }
 
+// ListBuiltinSkillsResponse401Headers the declared response headers of an HTTP 401 response for ListBuiltinSkills
+type ListBuiltinSkillsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListBuiltinSkillsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BuiltinSkillList
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListBuiltinSkillsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListBuiltinSkillsResponse) GetJSON200() *BuiltinSkillList {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListBuiltinSkillsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListBuiltinSkillsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListBuiltinSkillsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListBuiltinSkillsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ImportSkillResponse401Headers the declared response headers of an HTTP 401 response for ImportSkill
 type ImportSkillResponse401Headers struct {
 	WWWAuthenticate *string
@@ -29967,11 +30167,33 @@ func (c *ClientWithResponses) CreateSkillWithBodyWithResponse(ctx context.Contex
 	return ParseCreateSkillResponse(rsp)
 }
 
-// ImportSkillWithBodyWithResponse Import a skill from GitHub or a zip on the web
+// ListBuiltinSkillsWithResponse List the skills the brain ships
+//
+// Any member of the team. These are Anthropic's docx, xlsx, pptx and pdf
+// skills, Apache 2.0, at the commit the standard room image holds their
+// scripts from. Each needs the Standard room image and a workspace. A
+// team adds one by importing its `source`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/skills/builtin (the `ListBuiltinSkills` operationId).
+func (c *ClientWithResponses) ListBuiltinSkillsWithResponse(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*ListBuiltinSkillsResponse, error) {
+	rsp, err := c.ListBuiltinSkills(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListBuiltinSkillsResponse(rsp)
+}
+
+// ImportSkillWithBodyWithResponse Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 //
 // Requires `skill:write` in this team. The brain fetches the source
 // itself, then stores what it found exactly as an upload is stored, with
 // the source recorded so the skill can be synced later.
+//
+// `builtin:<name>` adds a skill the brain ships, listed by
+// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+// brain ships a newer version replaces it.
 //
 // `github:owner/repo/path@ref` takes one folder of a repository. The ref
 // is resolved to a commit first, and the commit is what is fetched and
@@ -29996,11 +30218,15 @@ func (c *ClientWithResponses) ImportSkillWithBodyWithResponse(ctx context.Contex
 	return ParseImportSkillResponse(rsp)
 }
 
-// ImportSkillWithResponse Import a skill from GitHub or a zip on the web
+// ImportSkillWithResponse Import a skill from GitHub, a zip on the web, or the brain's built-in skills
 //
 // Requires `skill:write` in this team. The brain fetches the source
 // itself, then stores what it found exactly as an upload is stored, with
 // the source recorded so the skill can be synced later.
+//
+// `builtin:<name>` adds a skill the brain ships, listed by
+// `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+// brain ships a newer version replaces it.
 //
 // `github:owner/repo/path@ref` takes one folder of a repository. The ref
 // is resolved to a commit first, and the commit is what is fetched and
@@ -34164,6 +34390,45 @@ func ParseCreateSkillResponse(rsp *http.Response) (*CreateSkillResponse, error) 
 	switch {
 	case rsp.StatusCode == 401:
 		var headers CreateSkillResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListBuiltinSkillsResponse parses an HTTP response from a ListBuiltinSkillsWithResponse call
+func ParseListBuiltinSkillsResponse(rsp *http.Response) (*ListBuiltinSkillsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListBuiltinSkillsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BuiltinSkillList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListBuiltinSkillsResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

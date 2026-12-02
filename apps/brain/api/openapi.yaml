@@ -1944,17 +1944,45 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /teams/{id}/skills/builtin:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: listBuiltinSkills
+      tags: [skills]
+      summary: List the skills the brain ships
+      description: |
+        Any member of the team. These are Anthropic's docx, xlsx, pptx and pdf
+        skills, Apache 2.0, at the commit the standard room image holds their
+        scripts from. Each needs the Standard room image and a workspace. A
+        team adds one by importing its `source`.
+      responses:
+        "200":
+          description: The built-in skills, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuiltinSkillList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /teams/{id}/skills/import:
     parameters:
       - $ref: "#/components/parameters/TeamID"
     post:
       operationId: importSkill
       tags: [skills]
-      summary: Import a skill from GitHub or a zip on the web
+      summary: Import a skill from GitHub, a zip on the web, or the brain's built-in skills
       description: |
         Requires `skill:write` in this team. The brain fetches the source
         itself, then stores what it found exactly as an upload is stored, with
         the source recorded so the skill can be synced later.
+
+        `builtin:<name>` adds a skill the brain ships, listed by
+        `GET /teams/{id}/skills/builtin`. Nothing is fetched; a sync after the
+        brain ships a newer version replaces it.
 
         `github:owner/repo/path@ref` takes one folder of a repository. The ref
         is resolved to a commit first, and the commit is what is fetched and
@@ -1982,8 +2010,9 @@ paths:
                 $ref: "#/components/schemas/Skill"
         "400":
           description: |
-            The body is malformed, the source is neither form, or it names a
-            host the operator does not allow.
+            The body is malformed, the source is none of the forms, it names a
+            built-in skill that does not exist, or it names a host the operator
+            does not allow.
           content:
             text/plain:
               schema:
@@ -6787,7 +6816,7 @@ components:
 
     SkillSummary:
       type: object
-      required: [id, team_id, name, description, source, created_at, updated_at]
+      required: [id, team_id, name, description, source, update_available, created_at, updated_at]
       properties:
         id:
           type: string
@@ -6807,8 +6836,14 @@ components:
           examples: ["Extract PDF text, fill forms, merge files. Use when handling PDFs."]
         source:
           type: string
-          enum: [upload, github, url]
-          description: Where the directory came from
+          enum: [upload, github, url, builtin]
+          description: Where the directory came from; `builtin` is a skill the brain ships
+        update_available:
+          type: boolean
+          description: |
+            A built-in skill whose version is older than the one the brain now
+            ships; a sync applies it. Always false for other sources, which are
+            not checked until they are synced.
         created_at:
           type: string
           format: date-time
@@ -6839,7 +6874,7 @@ components:
             source_ref:
               type: string
               description: What was imported; absent for an upload
-              examples: ["github:anthropics/skills/skills/pdf@main"]
+              examples: ["github:anthropics/skills/skills/pdf@main", "builtin:pdf"]
             source_sha:
               type: string
               description: The exact commit or digest imported; absent for an upload
@@ -6889,10 +6924,44 @@ components:
       properties:
         source:
           type: string
-          description: A GitHub folder, or the https address of a zip
+          description: A GitHub folder, the https address of a zip, or a built-in skill
           examples:
             - "github:anthropics/skills/skills/pdf@main"
             - "https://hub.example.com/skills/pdf.zip"
+            - "builtin:pdf"
+
+    BuiltinSkill:
+      type: object
+      required: [name, source, description, compatibility, license, sha]
+      properties:
+        name:
+          type: string
+          examples: ["pdf"]
+        source:
+          type: string
+          description: What to import to add it
+          examples: ["builtin:pdf"]
+        description:
+          type: string
+        compatibility:
+          type: string
+          description: What a run needs to use it
+          examples: ["Needs the Standard room image and a workspace."]
+        license:
+          type: string
+          description: The frontmatter's license line; the licence itself ships as LICENSE.txt
+        sha:
+          type: string
+          description: The version the brain ships; an added skill whose `source_sha` differs has an update
+
+    BuiltinSkillList:
+      type: object
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/BuiltinSkill"
 
     ListedSkill:
       description: A row of the skills list, with how many agents hold the skill.
