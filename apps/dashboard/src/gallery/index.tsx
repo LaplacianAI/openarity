@@ -183,6 +183,151 @@ function RunDemo() {
   );
 }
 
+const SCRIPT = `const open = await tools.crm__search({ status: "open", owner: "me" });
+const stale = open.filter((t) => Date.now() - Date.parse(t.updated) > 7 * 864e5);
+console.log(\`\${stale.length} of \${open.length} are a week old\`);
+for (const t of stale.slice(0, 3)) {
+  await tools.mail__send({ to: t.owner, subject: \`Still open: \${t.title}\` });
+}
+return stale.map((t) => t.id);`;
+
+/**
+ * A run whose every step is a code-mode script, one per way a script ends,
+ * or, with `worst`, one script with everything a model can make long: fifty
+ * calls, a 20,000-character log line, a 2,000-character word in an argument
+ * and in the value, and a 32 KiB script.
+ */
+function scriptRun(worst: boolean): { run: Run; events: RunEvent[] } {
+  const { run } = runningRun();
+  let seq = 0;
+  const e = (kind: string, data: unknown): RunEvent => ({ seq: ++seq, kind, data });
+  const args = (source: string) => JSON.stringify({ source });
+  const cell = (id: string, out: Record<string, unknown>, ms: number) =>
+    e("tool_result", { id, name: "run_code", output: JSON.stringify(out), duration_ms: ms });
+  const nested = (cellId: string, n: number, tool: string, a: unknown, output: string) => [
+    e("tool_call", {
+      id: `${cellId}#${n}`,
+      name: tool,
+      arguments: JSON.stringify(a),
+      parent: cellId,
+    }),
+    e("tool_result", {
+      id: `${cellId}#${n}`,
+      name: tool,
+      output,
+      duration_ms: 40 + n * 7,
+      parent: cellId,
+    }),
+  ];
+
+  if (worst) {
+    const word = "x".repeat(2_000);
+    const line = `const row${"_".repeat(10)} = await tools.crm__search({ q: "${"y".repeat(40)}" });\n`;
+    const big = line.repeat(Math.ceil(32_768 / line.length)).slice(0, 32_768);
+    return {
+      run,
+      events: [
+        e("step", { step: 1 }),
+        e("tool_call", { id: "w1", name: "run_code", arguments: args(big) }),
+        ...Array.from({ length: 50 }, (_, i) =>
+          nested("w1", i + 1, "crm__search", { q: i === 0 ? word : `ticket ${i}` }, `[${i}]`),
+        ).flat(),
+        cell(
+          "w1",
+          { status: "ok", value: { note: word }, calls: 50, logs: "z".repeat(20_000) },
+          61_400,
+        ),
+      ],
+    };
+  }
+  return {
+    run,
+    events: [
+      e("step", { step: 1 }),
+      e("tool_call", { id: "s1", name: "run_code", arguments: args(SCRIPT) }),
+      ...nested("s1", 1, "crm__search", { status: "open", owner: "me" }, "[12 tickets]"),
+      cell(
+        "s1",
+        { status: "ok", value: ["T-102", "T-118"], calls: 1, logs: "2 of 12 are a week old\n" },
+        1_840,
+      ),
+      e("step", { step: 2 }),
+      e("tool_call", { id: "s2", name: "run_code", arguments: args(SCRIPT) }),
+      ...nested("s2", 1, "crm__search", { status: "open", owner: "me" }, "null"),
+      cell(
+        "s2",
+        {
+          status: "error",
+          calls: 1,
+          error: {
+            name: "TypeError",
+            message: "Cannot read properties of null (reading 'filter')",
+            frame: "cell:2:20",
+          },
+        },
+        310,
+      ),
+      e("step", { step: 3 }),
+      e("tool_call", { id: "s3", name: "run_code", arguments: args("while (true) {}") }),
+      cell("s3", { status: "timeout", calls: 0 }, 30_000),
+      e("step", { step: 4 }),
+      e("tool_call", { id: "s4", name: "run_code", arguments: args(SCRIPT) }),
+      ...nested("s4", 1, "crm__search", { status: "open" }, "[4,000 tickets]"),
+      cell("s4", { status: "limit", calls: 1, files_dropped: 2 }, 4_120),
+      e("step", { step: 5 }),
+      e("tool_call", { id: "s5", name: "run_code", arguments: args(SCRIPT) }),
+      ...nested("s5", 1, "crm__search", { status: "open", owner: "me" }, "[12 tickets]"),
+      e("tool_call", {
+        id: "s5#2",
+        name: "mail__send",
+        arguments: '{"to":"sam","subject":"Still open: T-102"}',
+        parent: "s5",
+      }),
+      e("tool_result", {
+        id: "s5#2",
+        name: "mail__send",
+        error: "Not made yet: this call needs a person's approval, and they have been asked.",
+        parent: "s5",
+      }),
+      e("approval_requested", {
+        approval_id: "ap1",
+        call_id: "s5#2",
+        tool: "mail__send",
+        class: "write",
+        code: "4F2K",
+      }),
+      cell("s5", { status: "ok", calls: 2, logs: "2 of 12 are a week old\n" }, 2_010),
+      e("step", { step: 6 }),
+      e("tool_call", { id: "s6", name: "run_code", arguments: args(SCRIPT) }),
+      ...nested("s6", 1, "crm__search", { status: "open", owner: "me" }, "[12 tickets]"),
+    ],
+  };
+}
+
+function ScriptDemo() {
+  const [worst, setWorst] = useState(false);
+  const { run, events } = scriptRun(worst);
+  return (
+    <div className="max-w-3xl space-y-3">
+      <SwitchField
+        label="Worst case"
+        description="Fifty calls, a 20,000-character log line, a 2,000-character word in an argument and the value, and a 32 KiB script."
+        checked={worst}
+        onCheckedChange={setWorst}
+      />
+      <RunView
+        key={worst ? "worst" : "states"}
+        teamId="gallery-team"
+        run={run}
+        canCancel={false}
+        onChanged={() => {}}
+        events={events}
+        failed={null}
+      />
+    </div>
+  );
+}
+
 /** A conversation as its stream would build it, in every state a turn can be in. */
 function conversationOf(...events: SessionEvent[]) {
   return events.map((e, i) => ({ ...e, seq: i + 1 }) as SessionEnvelope).reduce(fold, empty);
@@ -868,6 +1013,10 @@ export default function Gallery() {
 
       <Section title="Run">
         <RunDemo />
+      </Section>
+
+      <Section title="Script">
+        <ScriptDemo />
       </Section>
 
       <Section title="Conversation">

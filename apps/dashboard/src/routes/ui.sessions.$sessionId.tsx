@@ -53,14 +53,20 @@ type Tab = "messages" | "runs";
  * a bad value through untouched. A run id that parsed as a number is still an
  * id.
  */
-type SessionSearch = { tab?: Tab | undefined; run?: string | undefined };
+type SessionSearch = {
+  tab?: Tab | undefined;
+  run?: string | undefined;
+  /** A call in the run to open and scroll to: a request links to the call it asked about. */
+  call?: string | undefined;
+};
 
 function sessionSearch(search: Record<string, unknown>): SessionSearch {
-  const { tab, run } = search;
+  const { tab, run, call } = search;
   return {
     tab: tab === "messages" || tab === "runs" ? tab : undefined,
     run:
       (typeof run === "string" && run !== "") || typeof run === "number" ? String(run) : undefined,
+    call: typeof call === "string" && call !== "" ? call : undefined,
   };
 }
 
@@ -137,6 +143,7 @@ function SessionPage() {
       sessionId={sessionId}
       runs={runs}
       selected={search.run ?? null}
+      focusCall={search.run ? search.call : undefined}
       onChanged={() => runs.refetch()}
       pane={sideBySide}
     />
@@ -530,6 +537,7 @@ function Runs({
   sessionId,
   runs,
   selected,
+  focusCall,
   onChanged,
   pane = false,
 }: {
@@ -537,6 +545,8 @@ function Runs({
   sessionId: string;
   runs: RunsQuery;
   selected: string | null;
+  /** A call in the selected run to open and scroll to. */
+  focusCall?: string | undefined;
   onChanged: () => void;
   /** A pane of its own: the switcher stays, and the run scrolls under it. */
   pane?: boolean;
@@ -610,7 +620,13 @@ function Runs({
         className={pane ? "relative min-h-0 flex-1 overflow-y-auto pr-3" : undefined}
       >
         {chosen && chosen.session_id === sessionId ? (
-          <RunDetail teamId={teamId} run={chosen} canCancel={canCancel} onChanged={changed} />
+          <RunDetail
+            teamId={teamId}
+            run={chosen}
+            canCancel={canCancel}
+            onChanged={changed}
+            focusCall={focusCall}
+          />
         ) : chosen ? (
           <p className="text-sm text-muted-foreground">That run belongs to another session.</p>
         ) : linked.isError ? (

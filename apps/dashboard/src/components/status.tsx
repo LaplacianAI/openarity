@@ -61,6 +61,11 @@ const LOOKS: Record<string, Look> = {
   skipped: { tone: "text-waiting", icon: CircleSlash },
   changed: { tone: "text-succeeded", icon: CheckCircle2 },
   unchanged: { tone: "text-cancelled" },
+  // How a code-mode script ended.
+  ran: { tone: "text-succeeded", icon: CheckCircle2 },
+  "ran out of time": { tone: "text-failed", icon: Clock },
+  "hit a limit": { tone: "text-failed", icon: CircleSlash },
+  refused: { tone: "text-failed", icon: XCircle },
 };
 
 const UNKNOWN: Look = { tone: "text-muted-foreground", icon: CircleDashed };

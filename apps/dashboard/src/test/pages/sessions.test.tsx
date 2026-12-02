@@ -3641,3 +3641,261 @@ describe("a run that asks a person", () => {
     expect(await screen.findByText("Set aside: you wrote again")).toBeInTheDocument();
   });
 });
+
+describe("a code-mode script in the trace", () => {
+  const SOURCE = 'const r = await tools.crm__search({ q: "acme" });\nreturn r.length;';
+  const script = (
+    output: Record<string, unknown> | string,
+    extra: Record<string, unknown> = {},
+  ) => [
+    frame(1, "step", { step: 1 }),
+    frame(2, "tool_call", {
+      id: "c1",
+      name: "run_code",
+      arguments: JSON.stringify({ source: SOURCE }),
+    }),
+    frame(3, "tool_call", {
+      id: "c1#1",
+      name: "crm__search",
+      arguments: '{"q":"acme"}',
+      parent: "c1",
+    }),
+    frame(4, "tool_result", {
+      id: "c1#1",
+      name: "crm__search",
+      output: "[1,2]",
+      duration_ms: 40,
+      parent: "c1",
+    }),
+    frame(5, "tool_result", {
+      id: "c1",
+      name: "run_code",
+      output: typeof output === "string" ? output : JSON.stringify(output),
+      duration_ms: 1200,
+      ...extra,
+    }),
+  ];
+  const showing = (frames: string[], status = "succeeded") =>
+    listed({
+      [RUNS]: { body: { items: [run("r1", "helper", status)] } },
+      [EVENTS]: () => ({ stream: chunks(...frames, END) }),
+    });
+  const scriptCard = () => card("run_code");
+
+  it("is one card holding its calls, folded when it ran", async () => {
+    showing(script({ status: "ok", value: 2, calls: 1, logs: "found 2\n" }));
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+
+    const c = scriptCard();
+    expect(c).toHaveAttribute("data-state", "ran");
+    expect(c.querySelector("details")).not.toHaveAttribute("open");
+    expect(c.querySelector("summary")).toHaveTextContent("Script");
+    expect(c.querySelector("summary")).toHaveTextContent("ran");
+    expect(c.querySelector("[data-calls]")).toHaveTextContent("1 call");
+    expect(c.querySelector("summary")).toHaveTextContent("1.2 s");
+    // The script's call is under it, not beside it in the step.
+    expect(Array.from(step(1).querySelector("ul")?.children ?? [])).toHaveLength(1);
+    const nested = within(c).getByRole("list", { name: "The script's calls" });
+    expect(nested.querySelector('[data-call="crm__search"]')).toHaveAttribute("data-state", "done");
+    expect(c.querySelector("[data-cell-logs] pre")).toHaveTextContent("found 2");
+    expect(c.querySelector("[data-cell-value]")).toHaveTextContent("Returned");
+    expect(c.querySelector("[data-cell-value] pre")?.textContent).toBe("2");
+  });
+
+  it("shows the script plain, then coloured, when it is opened", async () => {
+    showing(script({ status: "ok", calls: 1 }));
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    const c = scriptCard();
+    await userEvent.click(c.querySelector("summary") as HTMLElement);
+    await userEvent.click(within(c).getByText("The script, 2 lines"));
+    const shown = c.querySelector("[data-script]") as HTMLElement;
+    await waitFor(() => expect(shown).toHaveAttribute("data-highlighted"));
+    expect(Array.from(shown.querySelectorAll(".line")).map((l) => l.textContent)).toEqual(
+      SOURCE.split("\n"),
+    );
+  });
+
+  it.each([
+    [
+      {
+        status: "error",
+        calls: 1,
+        error: { name: "TypeError", message: "r is null", frame: "cell:2:8" },
+      },
+      "failed",
+      "TypeError: r is null",
+    ],
+    [{ status: "timeout", calls: 1 }, "ran out of time", null],
+    [{ status: "limit", calls: 1 }, "hit a limit", null],
+  ])("opens itself when it did not run to the end: %j", async (out, word, said) => {
+    showing(script(out));
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    const c = scriptCard();
+    expect(c).toHaveAttribute("data-state", word);
+    expect(c.querySelector("details")).toHaveAttribute("open");
+    if (said) {
+      expect(c.querySelector("[data-cell-error]")).toHaveTextContent(said);
+      expect(c.querySelector("[data-cell-error]")).toHaveTextContent("at cell:2:8");
+    }
+  });
+
+  it("says why a script was refused before it ran", async () => {
+    showing([
+      frame(1, "step", { step: 1 }),
+      frame(2, "tool_call", { id: "c1", name: "run_code", arguments: '{"source":""}' }),
+      frame(3, "tool_result", { id: "c1", name: "run_code", error: "there is no script to run" }),
+    ]);
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    const c = scriptCard();
+    expect(c).toHaveAttribute("data-state", "refused");
+    expect(c).toHaveTextContent("there is no script to run");
+  });
+
+  it("shows a result it cannot read as any call's output", async () => {
+    showing(script('{"status":"ok","calls":1,"lo'));
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    const previews = scriptCard().querySelectorAll("[data-preview]");
+    expect(previews[previews.length - 1]).toHaveTextContent('{"status":"ok"');
+  });
+
+  it("folds a long log until all of it is asked for", async () => {
+    const logs = Array.from({ length: 45 }, (_, i) => `line ${i + 1}`).join("\n");
+    showing(script({ status: "ok", calls: 1, logs }));
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    const c = scriptCard();
+    const pre = () => c.querySelector("[data-cell-logs] pre")?.textContent ?? "";
+    expect(pre().split("\n")).toHaveLength(40);
+    await userEvent.click(within(c).getByRole("button", { name: "Show all 45 lines" }));
+    expect(pre().split("\n")).toHaveLength(45);
+  });
+
+  const asking = [
+    frame(1, "step", { step: 1 }),
+    frame(2, "tool_call", {
+      id: "c1",
+      name: "run_code",
+      arguments: JSON.stringify({ source: SOURCE }),
+    }),
+    frame(3, "tool_call", { id: "c1#1", name: "mail__send", arguments: "{}", parent: "c1" }),
+    frame(4, "tool_result", {
+      id: "c1#1",
+      name: "mail__send",
+      error: "Not made yet: this call needs a person's approval, and they have been asked.",
+      parent: "c1",
+    }),
+    frame(5, "approval_requested", {
+      approval_id: "a1",
+      call_id: "c1#1",
+      tool: "mail__send",
+      code: "4F2K",
+    }),
+    frame(6, "tool_result", {
+      id: "c1",
+      name: "run_code",
+      output: '{"status":"ok","calls":1}',
+      duration_ms: 9,
+    }),
+  ];
+
+  it("says it is waiting on a person, and which call asked", async () => {
+    showing(asking, "waiting");
+    await open("?tab=runs");
+    await within(pane()).findByText(/Asked a person/, { selector: "[data-event] *" });
+    const c = scriptCard();
+    expect(c).toHaveAttribute("data-state", "waiting");
+    expect(c.querySelector("details")).toHaveAttribute("open");
+    expect(c.querySelector("[data-waiting]")).toHaveTextContent(
+      "Waiting for a person to approve mail__send (code 4F2K)",
+    );
+    const call = c.querySelector('[data-call="mail__send"]') as HTMLElement;
+    // Asking is not failing: folded, and what it answered is not an error.
+    expect(call).toHaveAttribute("data-state", "asked");
+    expect(call.querySelector("details")).not.toHaveAttribute("open");
+    expect(call.querySelector(".text-destructive")).toBeNull();
+    expect(call.querySelector("[data-asked]")).toHaveTextContent(
+      "Asked a person · code 4F2K · waiting",
+    );
+  });
+
+  it("shows the call made once a person approved it, under the call that asked", async () => {
+    showing([
+      ...asking,
+      frame(7, "approval_decided", { approval_id: "a1", decision: "approved", via: "dashboard" }),
+      frame(8, "tool_call", { id: "c1#1", name: "mail__send", arguments: "{}", parent: "c1" }),
+      frame(9, "tool_result", {
+        id: "c1#1",
+        name: "mail__send",
+        output: "sent",
+        duration_ms: 3,
+        parent: "c1",
+      }),
+    ]);
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    const c = scriptCard();
+    expect(c).toHaveAttribute("data-state", "ran");
+    expect(c.querySelector("[data-waiting]")).toBeNull();
+    const [first, again] = Array.from(c.querySelectorAll<HTMLElement>('[data-call="mail__send"]'));
+    expect(first?.querySelector("[data-asked]")).toHaveTextContent("approved");
+    expect(again).toHaveAttribute("data-state", "done");
+    expect(again?.querySelector("[data-after-approval]")).toHaveTextContent("made once approved");
+  });
+
+  it("counts its calls so far while it runs", async () => {
+    const live = feed();
+    for (const f of script({ status: "ok", calls: 1 }).slice(0, 4)) live.push(f);
+    listed({
+      [RUNS]: { body: { items: [run("r1", "helper", "running")] } },
+      [EVENTS]: () => ({ stream: live.stream }),
+    });
+    await open("?tab=runs");
+    await waitFor(() => expect(scriptCard()).toHaveAttribute("data-state", "running"));
+    expect(scriptCard().querySelector("[data-calls]")).toHaveTextContent("1 call so far");
+  });
+
+  it("opens and scrolls to the call a link names, once, as the run goes on", async () => {
+    stubScroll();
+    const scrolled = vi.mocked(Element.prototype.scrollIntoView);
+    const live = feed();
+    for (const f of script({ status: "ok", calls: 1 })) live.push(f);
+    listed({
+      [RUNS]: { body: { items: [run("r1", "helper", "running")] } },
+      [EVENTS]: () => ({ stream: live.stream }),
+    });
+    await open("?tab=runs&run=r1&call=c1%231");
+    const c = await waitFor(() => scriptCard());
+    const call = c.querySelector('[data-call="crm__search"]') as HTMLElement;
+    await waitFor(() => expect(call).toHaveAttribute("data-found"));
+    // A script that ran is folded, but not around the call the reader came for.
+    expect(c).toHaveAttribute("data-state", "ran");
+    expect(c.querySelector("details")).toHaveAttribute("open");
+    expect(scrolled.mock.contexts).toEqual([call]);
+    expect(scrolled.mock.calls[0]?.[0]).toMatchObject({ block: "center" });
+
+    // The trace growing does not pull the reader back.
+    live.push(frame(6, "step", { step: 2 }));
+    await waitFor(() => expect(step(2)).toBeInTheDocument());
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the call a link named when another run is chosen", async () => {
+    stubScroll();
+    listed({
+      [RUNS]: {
+        body: { items: [run("r2", "second", "succeeded"), run("r1", "helper", "succeeded")] },
+      },
+      [EVENTS]: () => ({ stream: chunks(...asking, END) }),
+    });
+    const router = await open("?tab=runs&run=r1&call=c1%231");
+    await within(pane()).findByText("Ended: succeeded");
+    await userEvent.click(within(await runList()).getByText("second"));
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: "runs", run: "r2" }));
+    expect("call" in router.state.location.search).toBe(false);
+  });
+});

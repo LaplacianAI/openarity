@@ -45,6 +45,7 @@ describe("the states gallery", () => {
       "Markdown",
       "Dialog",
       "Run",
+      "Script",
       "Conversation",
     ]) {
       expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
@@ -114,5 +115,31 @@ describe("the states gallery", () => {
     } finally {
       globalThis.fetch = real;
     }
+  });
+
+  // Every way a script ends, then the longest a model can make one.
+  it("shows a script in each state, and its worst case", async () => {
+    await open();
+    const section = screen.getByRole("region", { name: "Script" });
+    const states = () =>
+      Array.from(section.querySelectorAll<HTMLElement>('[data-call="run_code"]')).map(
+        (c) => c.dataset.state,
+      );
+    expect(states()).toEqual([
+      "ran",
+      "failed",
+      "ran out of time",
+      "hit a limit",
+      "waiting",
+      "running",
+    ]);
+
+    await userEvent.click(within(section).getByRole("switch", { name: /Worst case/ }));
+    expect(states()).toEqual(["ran"]);
+    const card = section.querySelector('[data-call="run_code"]') as HTMLElement;
+    expect(within(card).getByRole("list", { name: "The script's calls" }).children).toHaveLength(
+      50,
+    );
+    expect(within(card).getByText(/^The script, \d{3} lines$/)).toBeInTheDocument();
   });
 });

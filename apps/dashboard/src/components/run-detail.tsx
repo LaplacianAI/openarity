@@ -29,12 +29,13 @@ import type { Run, RunEvent } from "@/api/types";
 import { CopyId } from "@/components/facts";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
+import { ScriptCard } from "@/components/script-card";
 import { isLive, LiveBadge, StatusPill as RunStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { budgetOf, shortTokens } from "@/lib/budget";
-import { fileSize } from "@/lib/format";
+import { duration, fileSize } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
 import {
   argumentPairs,
@@ -54,6 +55,7 @@ import {
   stepsOf,
   type ToolCall,
   type Trace,
+  type TraceAsk,
   type TraceDecision,
 } from "@/lib/run-trace";
 import { cn } from "@/lib/utils";
@@ -68,15 +70,7 @@ export function tokens(n: number): string {
   return `${n.toLocaleString("en-US")} token${n === 1 ? "" : "s"}`;
 }
 
-export function duration(ms: number): string {
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)} s`;
-  const m = Math.floor(s / 60);
-  const rest = Math.round(s % 60);
-  if (m < 60) return `${m}m ${rest}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
+export { duration };
 
 /**
  * The line under a run's title that answers what the screen is for: where the
@@ -184,17 +178,50 @@ export function useRunEvents(teamId: string, runId: string, onEnded: () => void)
 
 /* ----------------------------------------------------------------- detail */
 
+/** A call's key: its id, the call made once a person approved it apart from the one that asked. */
+function callKey(c: ToolCall, i: number): string {
+  return c.id === null ? `n${i}` : c.afterApproval ? `${c.id}+approved` : c.id;
+}
+
+/** The tool a code-mode script runs through: its call is drawn as a script card. */
+const RUN_CODE = "run_code";
+
+/**
+ * Scrolls to the call a link named, once, when it first appears in the trace,
+ * and marks it so the eye finds it. The call's card opens itself (`focus`).
+ * The first record of the id is the one asked about: a call a person approved
+ * is made again under it.
+ */
+function useFoundCall(callId: string | undefined, trace: Trace) {
+  const found = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run again as the trace grows, until the call is in it
+  useEffect(() => {
+    if (!callId || found.current === callId) return;
+    const el = Array.from(document.querySelectorAll<HTMLElement>("[data-call-id]")).find(
+      (e) => e.dataset.callId === callId,
+    );
+    if (!el) return;
+    found.current = callId;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    el.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+    el.setAttribute("data-found", "");
+  }, [callId, trace]);
+}
+
 export function RunDetail({
   teamId,
   run,
   canCancel,
   onChanged,
+  focusCall,
 }: {
   teamId: string;
   run: Run;
   canCancel: boolean;
   /** The run's row is stale: it was cancelled, or its stream ended. */
   onChanged: () => void;
+  /** A call to open and scroll to once it is in the trace: a request links to the call it asked about. */
+  focusCall?: string | undefined;
 }) {
   const { events, failed } = useRunEvents(teamId, run.id, onChanged);
   // A list leaves out how a run was judged; a single run's read carries it.
@@ -215,6 +242,7 @@ export function RunDetail({
       events={events}
       failed={failed}
       outcomeUnread={!outcome && judged.isError}
+      focusCall={focusCall}
     />
   );
 }
@@ -231,6 +259,7 @@ export function RunView({
   events,
   failed,
   outcomeUnread = false,
+  focusCall,
 }: {
   teamId: string;
   run: Run;
@@ -241,6 +270,7 @@ export function RunView({
   failed: string | null;
   /** How the run was judged could not be read: said, not mistaken for "not judged". */
   outcomeUnread?: boolean;
+  focusCall?: string | undefined;
 }) {
   const trace = useMemo(() => groupTrace(events), [events]);
   const live = isLive(run.status) && !trace.ended && !failed;
@@ -264,6 +294,7 @@ export function RunView({
     began === null ? null : (run.finished_at ? Date.parse(run.finished_at) : now) - began;
   const error = run.error ?? (trace.finished?.error || null);
   const finding = runFinding(run, trace);
+  useFoundCall(focusCall, trace);
 
   return (
     <article aria-label={`Run of ${run.agent}`} className="space-y-6">
@@ -416,7 +447,13 @@ export function RunView({
             Could not follow this run: {failed}
           </p>
         ) : null}
-        <TraceView trace={trace} live={live} empty={reading} sessionId={run.session_id} />
+        <TraceView
+          trace={trace}
+          live={live}
+          empty={reading}
+          sessionId={run.session_id}
+          focus={focusCall ?? null}
+        />
       </Section>
     </article>
   );
@@ -627,11 +664,13 @@ function TraceView({
   live,
   empty,
   sessionId,
+  focus,
 }: {
   trace: Trace;
   live: boolean;
   empty: boolean;
   sessionId: string;
+  focus: string | null;
 }) {
   if (empty) {
     return live ? (
@@ -667,6 +706,7 @@ function TraceView({
                 live={live}
                 last={i === trace.items.length - 1}
                 sessionId={sessionId}
+                focus={focus}
               />
             );
           case "resumed":
@@ -934,6 +974,7 @@ function StepView({
   live,
   last,
   sessionId,
+  focus,
 }: {
   step: Step;
   index: number;
@@ -944,6 +985,7 @@ function StepView({
   live: boolean;
   last: boolean;
   sessionId: string;
+  focus: string | null;
 }) {
   return (
     <li
@@ -993,9 +1035,20 @@ function StepView({
           <ul className="divide-y divide-rule rounded-lg bg-card">
             {step.calls.map((c, i) =>
               c.name === "delegate" ? (
-                <DelegateCard key={c.id ?? `n${i}`} call={c} live={live} sessionId={sessionId} />
+                <DelegateCard key={callKey(c, i)} call={c} live={live} sessionId={sessionId} />
+              ) : c.name === RUN_CODE ? (
+                <ScriptCard
+                  key={callKey(c, i)}
+                  call={c}
+                  live={live}
+                  focus={focus}
+                  renderCall={(child, j) => (
+                    <ToolCallCard key={callKey(child, j)} call={child} live={live} focus={focus} />
+                  )}
+                  renderResult={(output) => <ResultView name={c.name} output={output} />}
+                />
               ) : (
-                <ToolCallCard key={c.id ?? `n${i}`} call={c} live={live} />
+                <ToolCallCard key={callKey(c, i)} call={c} live={live} focus={focus} />
               ),
             )}
           </ul>
@@ -1043,21 +1096,32 @@ function atLineEnd(s: string, max: number): string {
   return `${head.trimEnd().replace(/[.…]+([*_]*)$/, "$1")}…`;
 }
 
-function ToolCallCard({ call, live }: { call: ToolCall; live: boolean }) {
+function ToolCallCard({
+  call,
+  live,
+  focus,
+}: {
+  call: ToolCall;
+  live: boolean;
+  focus: string | null;
+}) {
   const result = call.result;
-  const failed = Boolean(result?.error);
+  // A call that asked a person was not made: what it answered says so, and is no failure.
+  const asked = call.asked !== undefined && !call.afterApproval;
+  const failed = Boolean(result?.error) && !asked;
   const pending = result === null;
   const pairs = call.arguments === null ? null : argumentPairs(call.arguments);
 
   return (
     <li
       data-call={call.name}
-      data-state={pending ? "pending" : failed ? "failed" : "done"}
+      data-call-id={call.id ?? undefined}
+      data-state={pending ? "pending" : asked ? "asked" : failed ? "failed" : "done"}
       className="first:rounded-t-lg last:rounded-b-lg"
     >
       {/* Folded to its one line unless it failed or has not answered: the
           reader opens the step that matters, not every step. */}
-      <details open={failed || pending} className="group">
+      <details open={failed || pending || (focus !== null && focus === call.id)} className="group">
         <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-3 py-2 hover:bg-sheet/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
           <ChevronRight
             aria-hidden
@@ -1071,8 +1135,14 @@ function ToolCallCard({ call, live }: { call: ToolCall; live: boolean }) {
                   <XCircle aria-hidden className="size-3" /> failed
                 </span>
               ) : null}
+              {call.afterApproval ? (
+                <span data-after-approval className="text-xs text-muted-foreground">
+                  made once approved
+                </span>
+              ) : null}
               {call.truncated ? <span className="text-xs text-muted-foreground">(cut)</span> : null}
             </div>
+            {asked && call.asked ? <AskedLine ask={call.asked} /> : null}
             {call.arguments === null ? null : pairs === null ? (
               <Chip muted title={call.arguments}>
                 {clipped(call.arguments, CHIP_MAX * 2)}
@@ -1110,7 +1180,11 @@ function ToolCallCard({ call, live }: { call: ToolCall; live: boolean }) {
         </summary>
         {result ? (
           <div className="pr-3 pb-2.5 pl-8.5">
-            {failed ? (
+            {asked && result.error ? (
+              <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                {result.error}
+              </p>
+            ) : failed ? (
               <p className="whitespace-pre-wrap break-words font-mono text-xs text-destructive">
                 {result.error}
               </p>
@@ -1127,6 +1201,28 @@ function ToolCallCard({ call, live }: { call: ToolCall; live: boolean }) {
       </details>
     </li>
   );
+}
+
+/** Who a call asked before it could be made, and what came of it. */
+function AskedLine({ ask }: { ask: TraceAsk }) {
+  const d = ask.decision;
+  return (
+    <p data-asked className="text-xs text-muted-foreground">
+      Asked a person
+      {ask.request.code ? (
+        <>
+          {" · code "}
+          <span className="font-mono text-foreground">{ask.request.code}</span>
+        </>
+      ) : null}
+      {" · "}
+      <RunStatus status={d === null ? "waiting" : askWord(d)} className="align-middle" />
+    </p>
+  );
+}
+
+function askWord(d: TraceDecision): string {
+  return d.superseded ? "set aside" : d.decision || "answered";
 }
 
 const PREVIEW = 300;
@@ -1154,7 +1250,12 @@ function DelegateCard({
   const state = result === null ? "pending" : failed ? "failed" : "done";
 
   return (
-    <li data-call={call.name} data-state={state} className="first:rounded-t-lg last:rounded-b-lg">
+    <li
+      data-call={call.name}
+      data-call-id={call.id ?? undefined}
+      data-state={state}
+      className="first:rounded-t-lg last:rounded-b-lg"
+    >
       <div className="flex items-start gap-2 px-3 py-2">
         <Users
           aria-hidden
