@@ -1,10 +1,12 @@
 package store
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -137,5 +139,37 @@ func TestListRunEventsReadsAfterASequenceNumber(t *testing.T) {
 	}
 	if got := page(5, 100); len(got) != 0 {
 		t.Errorf("after the last = %v, want none", got)
+	}
+}
+
+// The parent of a run's call is its latest tool_call's with that id: ” for
+// the model's own, none for an id it never called.
+func TestACallsParentIsItsLatestCalls(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newRunFixture(t, s, "platform")
+	r := createRun(t, s, f)
+	claim(t, s, r.ID, "w1")
+	for _, payload := range []string{
+		`{"id": "call_0", "name": "run_code"}`,
+		`{"id": "call_0", "name": "crm__search", "parent": "c1"}`,
+		`{"id": "c1#1", "name": "mail__send", "parent": "c1"}`,
+		`{"id": "d1", "name": "web_search"}`,
+	} {
+		if _, err := s.AppendRunEvent(t.Context(), db.AppendRunEventParams{
+			RunID: r.ID, Worker: "w1", Kind: "tool_call", Payload: []byte(payload),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for id, want := range map[string]string{"c1#1": "c1", "d1": "", "call_0": "c1"} {
+		if got, err := s.ToolCallParent(t.Context(), db.ToolCallParentParams{RunID: r.ID, CallID: id}); err != nil || got != want {
+			t.Errorf("the parent of %s = %q, %v; want %q", id, got, err, want)
+		}
+	}
+	if _, err := s.ToolCallParent(t.Context(), db.ToolCallParentParams{RunID: r.ID, CallID: "never"}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("an id never called = %v, want no rows", err)
 	}
 }

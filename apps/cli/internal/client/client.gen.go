@@ -7680,6 +7680,16 @@ type ClientInterface interface {
 	// its stream is that one frame. A comment, `: keep-alive`, is sent
 	// every 15 seconds while nothing happens.
 	//
+	// A call a code-mode script made is a `tool_call` and a `tool_result`
+	// of its own whose `parent` is the `run_code` call's `id`; its own
+	// `id` is that, `#`, and its number in the script, `data: {"id":
+	// "c1#2", "name": "crm__search", "parent": "c1", ...}`. One made after
+	// a person approved it carries the same `parent`. `run_code`'s
+	// `tool_result` output is the script's outcome: `{"status": "ok" |
+	// "error" | "timeout" | "limit", "value": …, "error": {"name",
+	// "message", "frame"}, "calls": 2, "logs": "…"}`. A conversation's
+	// stream leaves a script's own calls out.
+	//
 	// A top-level run, and a builder run, also stream their writing as it
 	// happens: `text` frames, `data: {"text": "I propose…", "truncated":
 	// false, "step": 2}`, each a piece of the model's text in order, written
@@ -10875,6 +10885,16 @@ func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, reqEdito
 // closes. A run cancelled before any worker took it has no events, and
 // its stream is that one frame. A comment, `: keep-alive`, is sent
 // every 15 seconds while nothing happens.
+//
+// A call a code-mode script made is a `tool_call` and a `tool_result`
+// of its own whose `parent` is the `run_code` call's `id`; its own
+// `id` is that, `#`, and its number in the script, `data: {"id":
+// "c1#2", "name": "crm__search", "parent": "c1", ...}`. One made after
+// a person approved it carries the same `parent`. `run_code`'s
+// `tool_result` output is the script's outcome: `{"status": "ok" |
+// "error" | "timeout" | "limit", "value": …, "error": {"name",
+// "message", "frame"}, "calls": 2, "logs": "…"}`. A conversation's
+// stream leaves a script's own calls out.
 //
 // A top-level run, and a builder run, also stream their writing as it
 // happens: `text` frames, `data: {"text": "I propose…", "truncated":
@@ -20363,6 +20383,16 @@ type ClientWithResponsesInterface interface {
 	// its stream is that one frame. A comment, `: keep-alive`, is sent
 	// every 15 seconds while nothing happens.
 	//
+	// A call a code-mode script made is a `tool_call` and a `tool_result`
+	// of its own whose `parent` is the `run_code` call's `id`; its own
+	// `id` is that, `#`, and its number in the script, `data: {"id":
+	// "c1#2", "name": "crm__search", "parent": "c1", ...}`. One made after
+	// a person approved it carries the same `parent`. `run_code`'s
+	// `tool_result` output is the script's outcome: `{"status": "ok" |
+	// "error" | "timeout" | "limit", "value": …, "error": {"name",
+	// "message", "frame"}, "calls": 2, "logs": "…"}`. A conversation's
+	// stream leaves a script's own calls out.
+	//
 	// A top-level run, and a builder run, also stream their writing as it
 	// happens: `text` frames, `data: {"text": "I propose…", "truncated":
 	// false, "step": 2}`, each a piece of the model's text in order, written
@@ -29005,6 +29035,16 @@ func (c *ClientWithResponses) CancelRunWithResponse(ctx context.Context, id Team
 // closes. A run cancelled before any worker took it has no events, and
 // its stream is that one frame. A comment, `: keep-alive`, is sent
 // every 15 seconds while nothing happens.
+//
+// A call a code-mode script made is a `tool_call` and a `tool_result`
+// of its own whose `parent` is the `run_code` call's `id`; its own
+// `id` is that, `#`, and its number in the script, `data: {"id":
+// "c1#2", "name": "crm__search", "parent": "c1", ...}`. One made after
+// a person approved it carries the same `parent`. `run_code`'s
+// `tool_result` output is the script's outcome: `{"status": "ok" |
+// "error" | "timeout" | "limit", "value": …, "error": {"name",
+// "message", "frame"}, "calls": 2, "logs": "…"}`. A conversation's
+// stream leaves a script's own calls out.
 //
 // A top-level run, and a builder run, also stream their writing as it
 // happens: `text` frames, `data: {"text": "I propose…", "truncated":

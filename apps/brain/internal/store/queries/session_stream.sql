@@ -24,6 +24,9 @@ FROM (
     FROM run_events e
     JOIN runs r ON r.id = e.run_id
     WHERE e.session_id = sqlc.arg('session_id')::uuid AND e.session_seq > sqlc.arg('after')::bigint
+      -- A script's own calls are the run's record, not the conversation's: it
+      -- shows the script as one call, as a channel says one line for it.
+      AND NOT (e.kind IN ('tool_call', 'tool_result') AND coalesce(e.payload->>'parent', '') <> '')
 ) x
 ORDER BY x.seq
 LIMIT sqlc.arg('page_size');
