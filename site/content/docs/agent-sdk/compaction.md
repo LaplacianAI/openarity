@@ -225,6 +225,11 @@ compacts and tries once more. A second refusal is returned. A model with a
 small context window carries on rather than failing, without the SDK knowing
 its window.
 
+A streamed request is refused either when it is opened or at its first read,
+depending on the client, and both are caught. Once the first piece of the
+answer has arrived it is never asked again, and a run cancelled before the
+retry is not compacted.
+
 ## What it does not do
 
 - **It does not raise a budget.** Spent tokens stay spent; compaction makes the
