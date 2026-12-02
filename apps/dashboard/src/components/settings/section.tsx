@@ -5,7 +5,11 @@ import { Button } from "@/components/ui/button";
 /** What a save would cost that is not undone, said before it is made. */
 export function Notice({ children }: { children: ReactNode }) {
   return (
-    <p role="status" className="flex items-start gap-1.5 text-xs text-foreground">
+    // Fades in as it answers the change that raised it; a fade stays under reduced motion.
+    <p
+      role="status"
+      className="flex items-start gap-1.5 text-xs text-foreground transition-opacity duration-(--dur-press) ease-out starting:opacity-0"
+    >
       <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-muted-foreground" />
       <span>{children}</span>
     </p>
