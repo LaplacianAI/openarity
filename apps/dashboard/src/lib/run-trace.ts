@@ -40,7 +40,16 @@ export type ToolCall = {
   result: ToolResult | null;
   /** The run a `delegate` call started, from the `delegated` event; absent until it arrives. */
   delegated?: { agent: string; runId: string };
+  /** The calls a code-mode script made, for a `run_code` call; empty for any other. */
+  children: ToolCall[];
+  /** The person this call asked before it could be made, and their answer once given. */
+  asked?: TraceAsk;
+  /** The call made once a person approved it: a second record of an asking call's id. */
+  afterApproval?: boolean;
 };
+
+/** A request for a person's approval of one call, and what they decided. */
+export type TraceAsk = { request: TraceRequest; decision: TraceDecision | null };
 
 export type Step = {
   /** The step's number as the agent counted it; null for events that came before any step. */
@@ -94,7 +103,7 @@ export type TraceRequest = {
   summary: string;
   code: string;
   expiresAt: string;
-  /** The run that asked, when it is not this one. */
+  /** The run that asked: the run whose events hold the request. Empty on older events. */
   run: string;
 };
 
@@ -153,7 +162,12 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.map(String) : [];
 }
 
-export function groupTrace(events: readonly RunEvent[]): Trace {
+/**
+ * `runId` is the run the events are of. A request is tied to one of its calls
+ * only when it names that run (or names none, as older events do): a call id
+ * is the model's, and another run's c1 is not this run's.
+ */
+export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
   const trace: Trace = {
     started: null,
     items: [],
@@ -171,6 +185,12 @@ export function groupTrace(events: readonly RunEvent[]): Trace {
     current = { number: null, calls: [], usage: emptyTokens(), models: [], other: [] };
     trace.items.push({ type: "step", step: current });
     return current;
+  };
+  // A script's call goes under the run_code call that made it, wherever that
+  // is; a parent this trace has not seen leaves it in the current step.
+  const holder = (parent: string): ToolCall[] => {
+    const host = parent === "" ? undefined : latest(calls, parent);
+    return host ? host.children : step().calls;
   };
 
   for (const e of events) {
@@ -247,8 +267,13 @@ export function groupTrace(events: readonly RunEvent[]): Trace {
           arguments: text(d.arguments),
           truncated: d.truncated === true,
           result: null,
+          children: [],
         };
-        step().calls.push(call);
+        // The call a person approved is made later under the id that asked.
+        if (call.id !== null && calls.some((c) => c.id === call.id && c.asked)) {
+          call.afterApproval = true;
+        }
+        holder(text(d.parent)).push(call);
         calls.push(call);
         break;
       }
@@ -266,8 +291,15 @@ export function groupTrace(events: readonly RunEvent[]): Trace {
           match.result = result;
         } else {
           // A result with no call to answer is still something the tool did.
-          const orphan: ToolCall = { id, name, arguments: null, truncated: false, result };
-          step().calls.push(orphan);
+          const orphan: ToolCall = {
+            id,
+            name,
+            arguments: null,
+            truncated: false,
+            result,
+            children: [],
+          };
+          holder(text(d.parent)).push(orphan);
           calls.push(orphan);
         }
         break;
@@ -282,34 +314,39 @@ export function groupTrace(events: readonly RunEvent[]): Trace {
         else trace.items.push({ type: "other", event: e });
         break;
       }
-      case "approval_requested":
-        trace.items.push({
-          type: "requested",
-          request: {
-            approvalId: text(d.approval_id),
-            callId: text(d.call_id),
-            tool: text(d.tool),
-            class: text(d.class),
-            summary: text(d.summary),
-            code: text(d.code),
-            expiresAt: text(d.expires_at),
-            run: text(d.run),
-          },
-        });
+      case "approval_requested": {
+        const request: TraceRequest = {
+          approvalId: text(d.approval_id),
+          callId: text(d.call_id),
+          tool: text(d.tool),
+          class: text(d.class),
+          summary: text(d.summary),
+          code: text(d.code),
+          expiresAt: text(d.expires_at),
+          run: text(d.run),
+        };
+        trace.items.push({ type: "requested", request });
+        const ours = request.run === "" || request.run === runId;
+        const asking = ours ? latest(calls, request.callId) : undefined;
+        if (asking) asking.asked = { request, decision: null };
         break;
-      case "approval_decided":
-        trace.items.push({
-          type: "decided",
-          decision: {
-            approvalId: text(d.approval_id),
-            decision: text(d.decision),
-            by: text(d.by),
-            via: text(d.via),
-            scope: text(d.scope),
-            superseded: d.superseded === true,
-          },
-        });
+      }
+      case "approval_decided": {
+        const decision: TraceDecision = {
+          approvalId: text(d.approval_id),
+          decision: text(d.decision),
+          by: text(d.by),
+          via: text(d.via),
+          scope: text(d.scope),
+          superseded: d.superseded === true,
+        };
+        trace.items.push({ type: "decided", decision });
+        const asked = calls.find(
+          (c) => c.asked !== undefined && c.asked.request.approvalId === decision.approvalId,
+        )?.asked;
+        if (asked && decision.approvalId !== "") asked.decision = decision;
         break;
+      }
       case "waiting":
         trace.items.push({ type: "waiting", reason: text(d.reason), said: text(d.said) });
         break;
@@ -366,6 +403,15 @@ function planItems(v: unknown): PlanItem[] {
     const s = text(item.status) as PlanStatus;
     return [{ text: t, status: STATUSES.includes(s) ? s : "pending" }];
   });
+}
+
+/** The last call recorded with this id: an id a provider reuses names its newest call. */
+function latest(calls: ToolCall[], id: string): ToolCall | undefined {
+  if (id === "") return undefined;
+  for (let i = calls.length - 1; i >= 0; i--) {
+    if (calls[i]?.id === id) return calls[i];
+  }
+  return undefined;
 }
 
 /**

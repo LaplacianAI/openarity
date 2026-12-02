@@ -64,6 +64,10 @@ it("lists what is waiting, each with its card and a way to its conversation", as
   expect(screen.getByText("2 requests waiting for an answer.")).toBeInTheDocument();
   const link = (await within(list).findAllByRole("link", { name: /Open its conversation/ }))[0];
   expect(link).toHaveAttribute("href", expect.stringContaining("/ui/sessions/s1"));
+  // The run opens on the call the request is about.
+  const href = new URL(link?.getAttribute("href") ?? "", "http://x");
+  expect(href.searchParams.get("run")).toBe("r1");
+  expect(href.searchParams.get("call")).toBe("c-a1");
   expect(seen.some((s) => s.path.includes("status=pending"))).toBe(true);
 });
 

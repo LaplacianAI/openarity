@@ -382,6 +382,56 @@
   }
 }
 
+/* A code-mode script (components/script-card.tsx): numbered lines that wrap
+   anywhere, plain or as shiki wrote them. Shiki writes each token's colour
+   for both themes as variables (lib/highlight.ts), and the theme picks one;
+   the sheet behind it stays the dashboard's own. */
+.script-lines code {
+  counter-reset: line;
+  white-space: normal;
+}
+
+.script-lines .line {
+  display: block;
+  position: relative;
+  min-height: 1lh;
+  padding-left: 5ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.script-lines .line::before {
+  counter-increment: line;
+  content: counter(line);
+  position: absolute;
+  left: 0;
+  width: 3.5ch;
+  text-align: right;
+  color: var(--color-muted-foreground);
+}
+
+.script-lines .line span {
+  color: var(--shiki-light);
+}
+
+html.dark .script-lines .line span {
+  color: var(--shiki-dark);
+}
+
+/* The call a link sent the reader to, marked once as the run opens on it. */
+@keyframes call-found {
+  from {
+    background-color: var(--color-accent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+[data-found] {
+  animation: call-found 2s var(--ease-out);
+}
+
 /* For anyone who asked for less motion nothing travels, scales or spins: an
    entrance is a fade, a press is its colour, a spinner stands still. Fades
    and colour changes stay, since they carry state without movement. The

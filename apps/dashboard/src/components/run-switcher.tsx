@@ -21,12 +21,16 @@ function tokensOf(run: Run): string {
   return `${(run.input_tokens + run.output_tokens).toLocaleString("en-US")} tokens`;
 }
 
-/** The address of one of the session's runs, kept as the page's other search. */
+/**
+ * The address of one of the session's runs, kept as the page's other search.
+ * A call the link named belongs to the run it came with: ids repeat across runs.
+ */
 function runSearch(id: string) {
   return <T extends Record<string, unknown>>(prev: T) => ({
     ...prev,
     tab: "runs" as const,
     run: id,
+    call: undefined,
   });
 }
 
