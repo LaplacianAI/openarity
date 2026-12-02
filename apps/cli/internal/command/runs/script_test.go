@@ -84,10 +84,11 @@ func TestAScriptsEndingIsSaid(t *testing.T) {
 	}
 }
 
-// Something printed between a script's last call and its result, a person
-// asked in it, means the result no longer follows its calls: it repeats its
-// script's call line rather than read as the request's.
-func TestAScriptsResultAfterARequestRepeatsItsCall(t *testing.T) {
+// A request printed after a script's call has its result (an order the brain
+// can write when the script carries on past the refusal) leaves the script's
+// result apart from its calls: it repeats its call line rather than read as
+// the request's.
+func TestAScriptsResultAfterARequestThatFollowsItsCallsResultRepeatsItsCall(t *testing.T) {
 	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
 		frameOf("2", "tool_call", `{"id":"c1#1","name":"mail__send","arguments":"{}","parent":"c1"}`) +
 		frameOf("3", "tool_result", `{"id":"c1#1","name":"mail__send","error":"I asked a person","duration_ms":1,"parent":"c1"}`) +
@@ -206,9 +207,9 @@ func TestAScriptCannotDriveTheTerminal(t *testing.T) {
 }
 
 // The brain records a script's call that asks in this order: the call, the
-// request, then the call's result. After the request the result names its
-// script and repeats its call, and the script's own result repeats its call
-// too, as nothing above it is its own line.
+// request, then the call's result. The result, printed after the request,
+// names its script and repeats its call. The script's own call line is then
+// not above it, so the script's result repeats that line too.
 func TestAScriptsCallResultAfterItsRequestNamesItsScript(t *testing.T) {
 	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
 		frameOf("2", "tool_call", `{"id":"c1#1","name":"mail__send","arguments":"{}","parent":"c1"}`) +
@@ -265,6 +266,8 @@ func TestAScriptsValueReadsBackHTMLEscapes(t *testing.T) {
 func TestUnescapedHTMLLeavesWhatItDoesNotKnow(t *testing.T) {
 	for in, want := range map[string]string{
 		`"\u003C"`:      `"<"`,
+		`"\u005cu003c"`: `"\u005cu003c"`,
+		`"cut \u00`:     `"cut \u00`,
 		`"\u0022"`:      `"\u0022"`,
 		`"\\u0026"`:     `"\\u0026"`,
 		`"\\\u0026"`:    `"\\&"`,
@@ -311,5 +314,51 @@ func TestAScriptAfterAHeadedOneClosesItsCalls(t *testing.T) {
 	want := "\n\n⏺ run_code(1 line)\n  ⏺ crm__search()\n    ⎿  hit · 1ms\n  ⎿  ok · 1 call · 5ms\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("a script after a headed one =\n%s\nwant it to hold\n%s", out, want)
+	}
+}
+
+// Two calls a script made at once, the second asking: both results come
+// after the request, under one header, and the script's own result still
+// repeats its call, as its line is not above them.
+func TestParallelScriptCallsAfterARequestKeepTheirHeader(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+		frameOf("2", "tool_call", `{"id":"c1#1","name":"left","arguments":"{}","parent":"c1"}`) +
+		frameOf("3", "tool_call", `{"id":"c1#2","name":"right","arguments":"{}","parent":"c1"}`) +
+		frameOf("4", "approval_requested", `{"approval_id":"0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e61","call_id":"c1#2","tool":"right","code":"4F2K"}`) +
+		frameOf("5", "tool_result", `{"id":"c1#1","name":"left","output":"L","duration_ms":1,"parent":"c1"}`) +
+		frameOf("6", "tool_result", `{"id":"c1#2","name":"right","output":"R","duration_ms":2,"parent":"c1"}`) +
+		frameOf("7", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(`{"status":"ok","calls":2}`)+`,"duration_ms":5}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	want := "\n\nin script c1:\n  ⏺ left()\n    ⎿  L · 1ms\n\n  ⏺ right()\n    ⎿  R · 2ms\n\n⏺ run_code(1 line)\n  ⎿  ok · 2 calls · 5ms\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("parallel script calls after a request =\n%s\nwant it to hold\n%s", out, want)
+	}
+}
+
+// Anything printed between a call and its result, here what the agent told
+// the person, makes the result repeat its call.
+func TestACallsResultAfterSomethingElseRepeatsTheCall(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"lookup","arguments":"{}"}`) +
+		frameOf("2", "said", `{"text":"one moment"}`) +
+		frameOf("3", "tool_result", `{"id":"c1","name":"lookup","output":"found","duration_ms":1}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if strings.Count(out, "⏺ lookup()") != 2 || !strings.Contains(out, "\n\n⏺ lookup()\n  ⎿  found · 1ms\n") {
+		t.Errorf("a call's result after something else =\n%s", out)
+	}
+}
+
+// A script's id in the header it is named by cannot drive the terminal.
+func TestAScriptsHeaderCannotDriveTheTerminal(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"lookup","arguments":"{}"}`) +
+		frameOf("2", "tool_call", `{"id":"x#1","name":"crm__search","arguments":"{}","parent":"x\u001b[2J\u202e"}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if !strings.Contains(out, "in script x") || strings.ContainsAny(out, "\x1b\u202e") {
+		t.Errorf("a hostile script id in its header =\n%q", out)
 	}
 }

@@ -115,7 +115,7 @@ func unescapedHTML(b []byte) []byte {
 			out = append(out, b[i])
 			continue
 		}
-		if r, ok := htmlEscape(b[i+1:]); ok {
+		if r, ok := decodedHTMLEscape(b[i+1:]); ok {
 			out = append(out, r)
 			i += 5
 			continue
@@ -126,9 +126,9 @@ func unescapedHTML(b []byte) []byte {
 	return out
 }
 
-// htmlEscape is the character an escape after a backslash stands for, when
-// it is one of the three Go adds for HTML.
-func htmlEscape(rest []byte) (byte, bool) {
+// decodedHTMLEscape is the character an escape after a backslash stands for,
+// when it is one of the three Go adds for HTML.
+func decodedHTMLEscape(rest []byte) (byte, bool) {
 	if len(rest) < 5 {
 		return 0, false
 	}

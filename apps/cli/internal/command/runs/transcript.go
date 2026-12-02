@@ -137,9 +137,9 @@ func (t *transcript) settle() {
 	}
 }
 
-// block starts something new: a blank line after whatever came before. A
-// result after it no longer follows its call, nor a script's its calls, so
-// either repeats its call line.
+// block starts something new: a blank line after whatever came before. It
+// clears cell, headed and awaiting, so a result printed later repeats its
+// call line, and a script's result its own.
 func (t *transcript) block() {
 	t.cell, t.headed = "", false
 	t.awaiting = false
@@ -446,7 +446,6 @@ func (t *transcript) call(p payload) {
 		return
 	}
 	t.block()
-	t.cell = ""
 	text := t.callLine(p)
 	t.line(text)
 	t.calls[p.ID] = text
@@ -467,9 +466,11 @@ func (t *transcript) call(p payload) {
 // ended, as an approved call made after the wait is.
 func (t *transcript) nestedCall(p payload) {
 	t.settle()
+	// Read before showStep, which may start a block of its own.
+	under := t.awaiting && t.lastCall == p.Parent
 	t.showStep()
 	if t.cell != p.Parent {
-		if t.awaiting && t.lastCall == p.Parent {
+		if under {
 			t.awaiting = false
 		} else {
 			t.block()
@@ -521,13 +522,18 @@ func (t *transcript) result(p payload) {
 	default:
 		// Only the script's own calls came between: it still reads as theirs.
 		among := p.Parent != "" && t.cell == p.Parent
+		headed := t.headed
 		t.block()
 		head, ok := t.calls[p.ID]
 		if !ok {
 			head = t.callLine(payload{Name: p.Name})
 		}
 		if p.Parent != "" {
-			if !among {
+			if among {
+				// Still under its script's header, if it had one: the
+				// script's own result must repeat its call all the same.
+				t.headed = headed
+			} else {
 				t.scriptHeader(p.Parent)
 			}
 			t.indent = nested
