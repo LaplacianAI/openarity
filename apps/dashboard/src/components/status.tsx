@@ -66,6 +66,7 @@ const LOOKS: Record<string, Look> = {
   "ran out of time": { tone: "text-failed", icon: Clock },
   "hit a limit": { tone: "text-failed", icon: CircleSlash },
   refused: { tone: "text-failed", icon: XCircle },
+  "no result": { tone: "text-cancelled", icon: CircleSlash },
 };
 
 const UNKNOWN: Look = { tone: "text-muted-foreground", icon: CircleDashed };

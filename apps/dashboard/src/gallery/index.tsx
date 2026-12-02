@@ -295,6 +295,7 @@ function scriptRun(worst: boolean): { run: Run; events: RunEvent[] } {
         tool: "mail__send",
         class: "write",
         code: "4F2K",
+        run: run.id,
       }),
       cell("s5", { status: "ok", calls: 2, logs: "2 of 12 are a week old\n" }, 2_010),
       e("step", { step: 6 }),

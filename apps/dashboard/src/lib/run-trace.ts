@@ -103,7 +103,7 @@ export type TraceRequest = {
   summary: string;
   code: string;
   expiresAt: string;
-  /** The run that asked, when it is not this one. */
+  /** The run that asked: the run whose events hold the request. Empty on older events. */
   run: string;
 };
 
@@ -162,7 +162,12 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.map(String) : [];
 }
 
-export function groupTrace(events: readonly RunEvent[]): Trace {
+/**
+ * `runId` is the run the events are of. A request is tied to one of its calls
+ * only when it names that run (or names none, as older events do): a call id
+ * is the model's, and another run's c1 is not this run's.
+ */
+export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
   const trace: Trace = {
     started: null,
     items: [],
@@ -321,8 +326,8 @@ export function groupTrace(events: readonly RunEvent[]): Trace {
           run: text(d.run),
         };
         trace.items.push({ type: "requested", request });
-        // A request another run made names a call that is not in this trace.
-        const asking = request.run === "" ? latest(calls, request.callId) : undefined;
+        const ours = request.run === "" || request.run === runId;
+        const asking = ours ? latest(calls, request.callId) : undefined;
         if (asking) asking.asked = { request, decision: null };
         break;
       }

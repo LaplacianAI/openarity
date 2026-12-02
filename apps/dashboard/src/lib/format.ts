@@ -19,6 +19,11 @@ export function absoluteTime(iso: string): string {
   });
 }
 
+/** A count and its noun: 1 call, 3 calls. */
+export function plural(n: number, what: string): string {
+  return `${n} ${what}${n === 1 ? "" : "s"}`;
+}
+
 export function duration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
   const s = ms / 1000;

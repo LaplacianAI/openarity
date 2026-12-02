@@ -3794,6 +3794,7 @@ describe("a code-mode script in the trace", () => {
       call_id: "c1#1",
       tool: "mail__send",
       code: "4F2K",
+      run: "r1",
     }),
     frame(6, "tool_result", {
       id: "c1",
@@ -3882,6 +3883,45 @@ describe("a code-mode script in the trace", () => {
     live.push(frame(6, "step", { step: 2 }));
     await waitFor(() => expect(step(2)).toBeInTheDocument());
     expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the call that asked, not the one made once approved, when a link names their id", async () => {
+    stubScroll();
+    showing([
+      ...asking,
+      frame(7, "approval_decided", { approval_id: "a1", decision: "approved" }),
+      frame(8, "tool_call", { id: "c1#1", name: "mail__send", arguments: "{}", parent: "c1" }),
+      frame(9, "tool_result", { id: "c1#1", name: "mail__send", output: "sent", parent: "c1" }),
+    ]);
+    await open("?tab=runs&run=r1&call=c1%231");
+    await within(pane()).findByText("Ended: succeeded");
+    const [first, again] = Array.from(
+      scriptCard().querySelectorAll<HTMLElement>('[data-call="mail__send"]'),
+    );
+    await waitFor(() => expect(first).toHaveAttribute("data-found"));
+    expect(first?.querySelector("details")).toHaveAttribute("open");
+    expect(again?.querySelector("details")).not.toHaveAttribute("open");
+  });
+
+  it("keeps a call with no id folded when the link names no call", async () => {
+    showing([
+      frame(1, "step", { step: 1 }),
+      frame(2, "tool_call", { name: "lookup", arguments: "{}" }),
+      frame(3, "tool_result", { name: "lookup", output: "found" }),
+    ]);
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    expect(card("lookup").querySelector("details")).not.toHaveAttribute("open");
+  });
+
+  it("says a script that never answered has no result once the run is over", async () => {
+    showing(script({ status: "ok", calls: 1 }).slice(0, 4));
+    await open("?tab=runs");
+    await within(pane()).findByText("Ended: succeeded");
+    expect(scriptCard()).toHaveAttribute("data-state", "no result");
+    expect(scriptCard().querySelector('[data-status="no result"] svg')).toHaveClass(
+      "text-cancelled",
+    );
   });
 
   it("forgets the call a link named when another run is chosen", async () => {

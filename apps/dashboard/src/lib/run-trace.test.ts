@@ -20,7 +20,7 @@ function e(kind: string, data: unknown = {}): RunEvent {
 }
 
 function onlyStep(events: RunEvent[], n = 0): Step {
-  const s = stepsOf(groupTrace(events))[n];
+  const s = stepsOf(groupTrace(events, "r1"))[n];
   if (!s) throw new Error(`no step ${n}`);
   return s;
 }
@@ -738,6 +738,7 @@ describe("a code-mode script's calls", () => {
       call_id: "c1#2",
       tool: "mail__send",
       code: "4F2K",
+      run: "r1",
     }),
     e("tool_result", { id: "c1", name: "run_code", output: '{"status":"ok","calls":2}' }),
   ];
@@ -785,10 +786,13 @@ describe("a code-mode script's calls", () => {
   });
 
   it("carry the request a call made, and its answer", () => {
-    const t = groupTrace([
-      ...script,
-      e("approval_decided", { approval_id: "ap1", decision: "approved", via: "dashboard" }),
-    ]);
+    const t = groupTrace(
+      [
+        ...script,
+        e("approval_decided", { approval_id: "ap1", decision: "approved", via: "dashboard" }),
+      ],
+      "r1",
+    );
     const asking = stepsOf(t)[0]?.calls[0]?.children[1];
     expect(asking?.asked?.request).toMatchObject({ approvalId: "ap1", code: "4F2K" });
     expect(asking?.asked?.decision).toMatchObject({ decision: "approved", via: "dashboard" });
@@ -797,19 +801,40 @@ describe("a code-mode script's calls", () => {
   });
 
   it("leave a request's answer off a call that asked something else", () => {
-    const t = groupTrace([
-      ...script,
-      e("approval_decided", { approval_id: "other", decision: "denied" }),
-    ]);
+    const t = groupTrace(
+      [...script, e("approval_decided", { approval_id: "other", decision: "denied" })],
+      "r1",
+    );
     expect(stepsOf(t)[0]?.calls[0]?.children[1]?.asked?.decision).toBeNull();
   });
 
   it("leave a request another run made off this run's calls", () => {
+    const t = groupTrace(
+      [
+        e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
+        e("approval_requested", { approval_id: "ap1", call_id: "c1", run: "child" }),
+      ],
+      "r1",
+    );
+    expect(stepsOf(t)[0]?.calls[0]?.asked).toBeUndefined();
+    // The request is still in the trace, as a note.
+    expect(t.items.map((i) => i.type)).toEqual(["step", "requested"]);
+  });
+
+  it("leave a request off when it is not known whose run is read", () => {
     const t = groupTrace([
       e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
-      e("approval_requested", { approval_id: "ap1", call_id: "c1", run: "child" }),
+      e("approval_requested", { approval_id: "ap1", call_id: "c1", run: "r1" }),
     ]);
     expect(stepsOf(t)[0]?.calls[0]?.asked).toBeUndefined();
+  });
+
+  it("tie a request that names no run, as older events do, to this run's call", () => {
+    const s = onlyStep([
+      e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
+      e("approval_requested", { approval_id: "ap1", call_id: "c1", code: "K7QX" }),
+    ]);
+    expect(s.calls[0]?.asked?.request.code).toBe("K7QX");
   });
 
   it("add the call a person approved, made later, as a second child", () => {
@@ -831,7 +856,7 @@ describe("a code-mode script's calls", () => {
     const s = onlyStep([
       e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
       e("tool_result", { id: "c1", name: "mail__send", error: "Not made yet" }),
-      e("approval_requested", { approval_id: "ap1", call_id: "c1" }),
+      e("approval_requested", { approval_id: "ap1", call_id: "c1", run: "r1" }),
       e("tool_call", { id: "c1", name: "mail__send", arguments: "{}" }),
       e("tool_result", { id: "c1", name: "mail__send", output: "sent" }),
     ]);

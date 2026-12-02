@@ -35,7 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { budgetOf, shortTokens } from "@/lib/budget";
-import { duration, fileSize } from "@/lib/format";
+import { duration, fileSize, plural } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
 import {
   argumentPairs,
@@ -69,8 +69,6 @@ export { isLive, StatusPill as RunStatus } from "@/components/status";
 export function tokens(n: number): string {
   return `${n.toLocaleString("en-US")} token${n === 1 ? "" : "s"}`;
 }
-
-export { duration };
 
 /**
  * The line under a run's title that answers what the screen is for: where the
@@ -272,7 +270,7 @@ export function RunView({
   outcomeUnread?: boolean;
   focusCall?: string | undefined;
 }) {
-  const trace = useMemo(() => groupTrace(events), [events]);
+  const trace = useMemo(() => groupTrace(events, run.id), [events, run.id]);
   const live = isLive(run.status) && !trace.ended && !failed;
   const now = useNow(live);
 
@@ -894,10 +892,6 @@ function approxTokens(n: number): string {
   return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
-function plural(n: number, what: string): string {
-  return `${n} ${what}${n === 1 ? "" : "s"}`;
-}
-
 function CompactedNote({ compaction: c }: { compaction: Compaction }) {
   if (c.error) {
     return (
@@ -1121,7 +1115,10 @@ function ToolCallCard({
     >
       {/* Folded to its one line unless it failed or has not answered: the
           reader opens the step that matters, not every step. */}
-      <details open={failed || pending || (focus !== null && focus === call.id)} className="group">
+      <details
+        open={failed || pending || (focus !== null && focus === call.id && !call.afterApproval)}
+        className="group"
+      >
         <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-3 py-2 hover:bg-sheet/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
           <ChevronRight
             aria-hidden

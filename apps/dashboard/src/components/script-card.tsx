@@ -11,7 +11,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { StatusPill } from "@/components/status";
 import { type CellResult, type CellStatus, cellSource, readCell } from "@/lib/cell";
-import { duration } from "@/lib/format";
+import { duration, plural } from "@/lib/format";
 import { highlight } from "@/lib/highlight";
 import type { ToolCall } from "@/lib/run-trace";
 
@@ -24,10 +24,6 @@ const ENDED: Record<CellStatus, string> = {
 
 /** Past this many lines, a script's logs fold until the reader asks for all of them. */
 export const LOG_FOLD = 40;
-
-function plural(n: number, what: string): string {
-  return `${n} ${what}${n === 1 ? "" : "s"}`;
-}
 
 /** The call in a script that is waiting on a person, if one is. */
 function waitingOn(call: ToolCall): ToolCall | undefined {
@@ -218,7 +214,7 @@ function Logs({ logs }: { logs: string }) {
           onClick={() => setAll(!all)}
           className="mt-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
-          {all ? "Show the first 40 lines" : `Show all ${lines.length} lines`}
+          {all ? `Show the first ${LOG_FOLD} lines` : `Show all ${lines.length} lines`}
         </button>
       ) : null}
     </div>
