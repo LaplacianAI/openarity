@@ -180,6 +180,43 @@ func TestASessionsMessagesAndRunsShareOneOrder(t *testing.T) {
 	}
 }
 
+// A script's own calls are left out of the conversation, which shows the
+// script as one call; the run's record keeps them.
+func TestAScriptsCallsAreNotInTheConversation(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	r := createRun(t, s, f.runFixture)
+	claim(t, s, r.ID, "w1")
+	for _, e := range []struct{ kind, payload string }{
+		{"tool_call", `{"id": "c1", "name": "run_code"}`},
+		{"tool_call", `{"id": "c1#1", "name": "crm__search", "parent": "c1"}`},
+		{"tool_result", `{"id": "c1#1", "name": "crm__search", "parent": "c1"}`},
+		{"tool_result", `{"id": "c1", "name": "run_code"}`},
+		{"approval_requested", `{"call_id": "c1#2", "tool": "mail__send", "class": "write", "code": "4F2K"}`},
+		{"tool_call", `{"id": "c2", "name": "web_search", "parent": ""}`},
+	} {
+		if _, err := s.AppendRunEvent(t.Context(), db.AppendRunEventParams{
+			RunID: r.ID, Worker: "w1", Kind: e.kind, Payload: []byte(e.payload),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rows := sessionEvents(t, s, f.session, 0)
+	if got := kindsOf(rows); !slices.Equal(got, []string{"tool_call", "tool_result", "approval_requested", "tool_call"}) {
+		t.Fatalf("the conversation has %v; want the script's call, its result, the request and the model's own call", got)
+	}
+	if got := seqsOf(rows); !slices.Equal(got, []int64{1, 4, 5, 6}) {
+		t.Errorf("seqs %v; want the script's calls' numbers left as gaps", got)
+	}
+	events, err := s.ListRunEvents(t.Context(), db.ListRunEventsParams{RunID: r.ID, PageSize: 100})
+	if err != nil || len(events) != 6 {
+		t.Errorf("the run's record has %d events, %v; want all six", len(events), err)
+	}
+}
+
 // Writers in one conversation, at once: every number is used once, none is
 // skipped, and a reader polling as they write never sees a number before one
 // below it has committed. That last is what lets a client resume after the

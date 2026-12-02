@@ -255,14 +255,19 @@ func (e *Executor) answered(ctx context.Context, row db.Run, built Built, worker
 	} else if err != nil {
 		return "", nil, fmt.Errorf("spending the approval for %s: %w", a.Tool, err)
 	}
+	// A script's call is recorded under its script, as the call that asked was.
+	parent, err := e.store.ToolCallParent(ctx, db.ToolCallParentParams{RunID: a.RunID, CallID: a.CallID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, fmt.Errorf("reading what made %s's call %s: %w", a.Tool, a.CallID, err)
+	}
 	if err := appendEvent(ctx, e.store, row.ID, worker, "tool_call", toolCallPayload{
-		ID: a.CallID, Name: a.Tool, Arguments: string(a.Arguments),
+		ID: a.CallID, Name: a.Tool, Arguments: string(a.Arguments), Parent: parent,
 	}); err != nil {
 		return "", nil, err
 	}
 	began := time.Now()
 	result, callable, err := tool.Call(agent.WithToolCallID(ctx, a.CallID), a.Arguments)
-	recorded := toolResultPayload{ID: a.CallID, Name: a.Tool, DurationMS: time.Since(began).Milliseconds()}
+	recorded := toolResultPayload{ID: a.CallID, Name: a.Tool, DurationMS: time.Since(began).Milliseconds(), Parent: parent}
 	var (
 		said     string
 		attached []agent.Content
