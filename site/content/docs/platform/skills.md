@@ -27,6 +27,24 @@ refuses a path it does not like rather than cleaning it.
 or digest, and `sync` fetches it again. Replacing an imported skill's files
 makes it the team's own: it is no longer synced.
 
+## Built-in skills
+
+The brain ships Anthropic's `docx`, `xlsx`, `pptx` and `pdf` skills (Apache
+2.0). Nothing is added for a team until it asks:
+
+```sh
+oa skills builtin platform                 # what the brain ships
+oa skills import platform builtin:xlsx     # add one
+oa skills sync platform xlsx               # take a newer version the brain ships
+```
+
+Each needs the **Standard** room image and a workspace: its scripts live in
+the image at `/opt/openarity/skills/<name>`, and the skill tells the model so,
+and to deliver what it makes with `keep_file` and `send_file`. After the brain
+is upgraded with a newer version, the skill shows `update_available` until it
+is synced. The text is Anthropic's apart from that preface and a
+`compatibility` line; each skill's `NOTICE` names the commit it came from.
+
 ## Reading and granting
 
 ```sh

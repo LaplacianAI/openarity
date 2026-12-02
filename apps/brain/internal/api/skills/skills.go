@@ -63,6 +63,7 @@ func New(logger *slog.Logger, s Store, o ObjectStore, imp Importer) *api.Router 
 	r.Put("/{id}/skills/{skillID}", h.replace)
 	r.Delete("/{id}/skills/{skillID}", h.delete)
 	r.Get("/{id}/skills/{skillID}/files/{path...}", h.file)
+	r.Get("/{id}/skills/builtin", h.listBuiltin)
 	r.Post("/{id}/skills/import", h.importSkill)
 	r.Post("/{id}/skills/{skillID}/sync", h.sync)
 
@@ -326,7 +327,8 @@ func view(row db.Skill, files []file) detail {
 	return detail{
 		summary: summary{
 			ID: row.ID, TeamID: row.TeamID, Name: row.Name, Description: row.Description,
-			Source: row.Source, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			Source: row.Source, UpdateAvailable: updateAvailable(row.Source, row.SourceRef, row.SourceSha),
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		},
 		License:       row.License,
 		Compatibility: row.Compatibility,
@@ -342,7 +344,8 @@ func view(row db.Skill, files []file) detail {
 func viewSummary(row db.ListSkillsByTeamRow) summary {
 	return summary{
 		ID: row.ID, TeamID: row.TeamID, Name: row.Name, Description: row.Description,
-		Source: row.Source, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Source: row.Source, UpdateAvailable: updateAvailable(row.Source, row.SourceRef, row.SourceSha),
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
 

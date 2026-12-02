@@ -14,7 +14,8 @@ SELECT * FROM skills WHERE id = $1;
 -- between, not fifty documents nobody asked to read. The origin stays in, so a
 -- list shows at a glance which skills are the team's own.
 -- name: ListSkillsByTeam :many
-SELECT k.id, k.team_id, k.name, k.description, k.source, k.created_at, k.updated_at,
+SELECT k.id, k.team_id, k.name, k.description, k.source, k.source_ref, k.source_sha,
+    k.created_at, k.updated_at,
     (SELECT count(*) FROM agent_skills g WHERE g.skill_id = k.id) AS agent_count
 FROM skills k
 WHERE k.team_id = sqlc.arg('team_id')

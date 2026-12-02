@@ -67,7 +67,8 @@ and response field this table leaves out.
 | PUT    | `/teams/{id}/skills/{skillID}`                                | Replace a skill                                    |
 | DELETE | `/teams/{id}/skills/{skillID}`                                | Delete a skill                                     |
 | GET    | `/teams/{id}/skills/{skillID}/files/{path}`                   | Download one of a skill's files                    |
-| POST   | `/teams/{id}/skills/import`                                   | Import a skill from GitHub or a zip on the web     |
+| GET    | `/teams/{id}/skills/builtin`                                  | List the skills the brain ships                    |
+| POST   | `/teams/{id}/skills/import`                                   | Import a skill from GitHub, a zip, or the built-ins |
 | POST   | `/teams/{id}/skills/{skillID}/sync`                           | Fetch an imported skill's source again             |
 | GET    | `/teams/{id}/agents`                                          | List a team's agents                               |
 | POST   | `/teams/{id}/agents`                                          | Define an agent                                    |

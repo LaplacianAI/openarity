@@ -113,7 +113,9 @@ coding agent, or wants a proposal they can apply later with
 A skill in a blueprint is its folder: `- path: ./skills/<name>`, beside
 `team.yaml`, holding a `SKILL.md` whose frontmatter names it. Write the folder
 yourself when the person describes the skill, or point at one they have.
-`oa skills import <team> <source>` brings one in from GitHub instead. A skill
+`oa skills import <team> <source>` brings one in from GitHub instead, and
+`builtin:docx`, `builtin:xlsx`, `builtin:pptx` or `builtin:pdf` adds one the
+brain ships (each needs the team on the Standard room image). A skill
 the file does not name is left alone, so granting an existing skill needs only
 its name in the agent's `skills:` list.
 

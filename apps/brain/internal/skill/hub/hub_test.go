@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/skill/builtin"
 )
 
 func githubHub(f *fakeGitHub, token func(context.Context) (string, error)) Hub {
@@ -386,5 +388,43 @@ func TestUpstreamPassesEOFThroughUnwrapped(t *testing.T) {
 	u := upstream{r: strings.NewReader("")}
 	if _, err := u.Read(make([]byte, 1)); err != io.EOF { //nolint:errorlint // identity is the point
 		t.Errorf("err = %v, want io.EOF itself", err)
+	}
+}
+
+// A built-in skill is read from the brain itself: no host is asked, and the
+// import records the shipped version.
+func TestABuiltinSourceIsReadFromTheBrain(t *testing.T) {
+	t.Parallel()
+
+	imp, err := Hub{}.Fetch(t.Context(), "builtin:docx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, ok := builtin.Find("docx")
+	if !ok {
+		t.Fatal("the brain ships no docx")
+	}
+	if imp.Kind != builtin.Kind || imp.Ref != "builtin:docx" || imp.SHA != want.SHA || len(imp.Entries) != len(want.Entries()) {
+		t.Errorf("imp = %s %s %s with %d entries", imp.Kind, imp.Ref, imp.SHA, len(imp.Entries))
+	}
+}
+
+// Anything after the prefix that is not a shipped name is not a source, and
+// the refusal names what is shipped.
+func TestAnUnknownBuiltinSkillIsNotASource(t *testing.T) {
+	t.Parallel()
+
+	var names []string
+	for _, s := range builtin.All() {
+		names = append(names, s.Name)
+	}
+	for _, source := range []string{"builtin:gone", "builtin:", "builtin:PDF", "builtin: pdf", "builtin:../pdf", "builtin:pdf@main"} {
+		_, err := Hub{}.Fetch(t.Context(), source)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), strings.Join(names, ", ")) {
+			t.Errorf("Fetch(%q) = %v, want ErrInvalid naming %v", source, err, names)
+		}
+	}
+	if _, err := (Hub{}).Fetch(t.Context(), "BUILTIN:pdf"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Fetch(BUILTIN:pdf) = %v, want ErrInvalid", err)
 	}
 }
