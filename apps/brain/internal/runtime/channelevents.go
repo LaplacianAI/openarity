@@ -22,10 +22,16 @@ var unspoken = map[string]bool{
 
 // spoken is what a tool call says in the conversation, or false when it says
 // nothing. Its result never does: it may hold what was never meant for the
-// chat. A tool found by search is named as itself, not as call_tool.
+// chat. A tool found by search is named as itself, not as call_tool, and a
+// script says one line for itself and nothing for the calls it makes.
 func spoken(call agent.ToolCallEvent) (string, bool) {
+	if call.ParentID != "" {
+		return "", false // a script's calls: its run_code said it once
+	}
 	name := call.Name
 	switch name {
+	case agent.RunCodeToolName:
+		return "Working it out in code…", true
 	case DelegateToolName:
 		var args struct {
 			Agent string `json:"agent"`

@@ -36,6 +36,7 @@ type Agent struct {
 	Browser            bool
 	Workspace          bool
 	Schedule           bool
+	Code               bool
 }
 
 type AgentDelegate struct {
@@ -150,6 +151,21 @@ type ChannelSender struct {
 	CreatedAt time.Time
 }
 
+type CodeCall struct {
+	RunID   uuid.UUID
+	CellKey string
+	Seq     int64
+	Tool    string
+	State   string
+	Failure string
+}
+
+type CodeCell struct {
+	RunID     uuid.UUID
+	CellKey   string
+	StartedAt time.Time
+}
+
 type DeletedObject struct {
 	ObjectKey      string
 	TeamID         uuid.UUID
@@ -191,6 +207,7 @@ type E2BTemplate struct {
 	StartedAt       time.Time
 	UpdatedAt       time.Time
 	Size            string
+	RoomImage       string
 }
 
 type GraphOutbox struct {
@@ -806,6 +823,7 @@ type TeamSetting struct {
 	SchedulesPerMember            int32
 	SchedulesPerTeam              int32
 	FiresPerHour                  int32
+	SandboxRoomImage              string
 }
 
 type User struct {

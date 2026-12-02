@@ -39,3 +39,13 @@ func TestAPlanNamesTheScheduleGrant(t *testing.T) {
 		t.Errorf("agentDiff with schedule granted = %v, want [schedule]", got)
 	}
 }
+
+func TestAPlanNamesCodeMode(t *testing.T) {
+	t.Parallel()
+
+	cur := db.Agent{Name: "planner", Pattern: "react", MaxSteps: 5, Delegation: "none"}
+	granted := db.CreateAgentParams{Name: "planner", Pattern: "react", MaxSteps: 5, Delegation: "none", Code: true}
+	if got := agentDiff(cur, granted); !slices.Equal(got, []string{"code"}) {
+		t.Errorf("agentDiff with code mode on = %v, want [code]", got)
+	}
+}

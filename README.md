@@ -713,23 +713,36 @@ A team's command MCP servers (`npx`, `uvx`) run in rooms of the sandbox the team
 chose in Settings. The brain makes a room on the first call to a server and
 keeps it while it is used.
 
-| Variable                 | Default | What it does                                                                 |
-| ------------------------ | ------- | ---------------------------------------------------------------------------- |
-| `OPENARITY_SANDBOX_IDLE` | `30m`   | How long a room may go unused before the reaper stops or deletes it          |
-| `OPENARITY_SANDBOX_IMAGE`| empty   | The room image for sandboxd and Daytona, in place of the brain's own choice  |
+| Variable                           | Default | What it does                                                            |
+| ---------------------------------- | ------- | ----------------------------------------------------------------------- |
+| `OPENARITY_SANDBOX_IDLE`           | `30m`   | How long a room may go unused before the reaper stops or deletes it     |
+| `OPENARITY_SANDBOX_IMAGE`          | empty   | The lite room image, in place of the one published with this brain      |
+| `OPENARITY_SANDBOX_IMAGE_STANDARD` | empty   | The standard room image, in place of the one published with this brain  |
 
 `OPENARITY_SANDBOX_IDLE` is a Go duration longer than zero; the reaper sweeps
 every fifteen minutes, so a room goes at the first sweep after it has been idle
 that long. A command server's room is deleted; a conversation's workspace is
 stopped, keeping its files, and a team may set its own idle minutes in
 Settings. A workspace also stops when its conversation's last run ends, and a
-stopped one is deleted after the team's keep hours (24 by default). Empty `OPENARITY_SANDBOX_IMAGE` means the image published with this
+stopped one is deleted after the team's keep hours (24 by default).
+
+Each team chooses its **room image** beside its provider, through the API or
+`oa teams settings set --room-image`:
+`lite` (Node, Python and uv; every team's default) or `standard` (lite with
+Chromium and the office and PDF tools, which needs a workspace of at least
+768 MB; operators who cap room memory in sandboxd should leave at least that).
+Changing it gives the team's rooms new ones on their next use, without their
+files.
+Empty `OPENARITY_SANDBOX_IMAGE` means the lite image published with this
 brain, `ghcr.io/laplacianai/openarity-sandbox:sha-<commit>`, or `:latest` when
-the brain was built without knowing its commit. E2B runs no image by name: the
-brain builds that image (or `OPENARITY_SANDBOX_IMAGE`) into each E2B team's
-account as a template, `openarity-sandbox-<commit>`, when the sandbox is saved
-or its first room starts, at 2 vCPUs and 2 GiB, unless the team names a
-template of its own. The image build passes the commit as `REVISION`.
+the brain was built without knowing its commit; standard is the same tag with
+`-standard` added, unless `OPENARITY_SANDBOX_IMAGE_STANDARD` names another. An
+operator who mirrors the images sets both. E2B runs no image by name: the brain
+builds the team's image into each E2B team's account as a template,
+`openarity-sandbox-<commit>` or `openarity-sandbox-standard-<commit>`, when the
+sandbox is saved or its first room starts, at 2 vCPUs and 2 GiB, unless the
+team names a template of its own. The image build passes the commit as
+`REVISION`.
 
 ### Secrets and object storage
 

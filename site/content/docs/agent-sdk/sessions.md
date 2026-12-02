@@ -249,7 +249,11 @@ steers      0 left in the store: it was handed over exactly once
 
 - **Forking a conversation**, and resuming at a chosen message — the Claude
   Agent SDK's `forkSession` and `resumeSessionAt`.
-- **Tool-level journalling**, which would stop a tool re-running after a
-  crash.
+- **Tool-level journalling** outside code mode, which would stop a tool
+  re-running after a crash. A code-mode script's calls go to the
+  `CallJournal` the run's context carries (`agent.WithCallJournal`); what it
+  keeps is the journal's to choose. The brain keeps each call's tool, state
+  and a short failure, enough to tell the model what a stopped script did,
+  and never runs a script again from it.
 - **Knowing which replica holds a run**, and stopping it. Steering and resume
   work without that; cancelling does not.

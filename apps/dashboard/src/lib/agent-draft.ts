@@ -20,12 +20,13 @@ export type Draft = {
   browser: boolean;
   workspace: boolean;
   schedule: boolean;
+  code: boolean;
 };
 
 /** The brain refuses more; this only says so before the round trip. */
 const MAX_TOKEN_BUDGET = 100_000_000;
 
-/** A new agent: alone, off the web, with no browser, workspace or schedules, as the brain's own defaults are. */
+/** A new agent: alone, off the web, with no browser, workspace, schedules or code mode, as the brain's own defaults are. */
 export const EMPTY: Draft = {
   name: "",
   description: "",
@@ -43,6 +44,7 @@ export const EMPTY: Draft = {
   browser: false,
   workspace: false,
   schedule: false,
+  code: false,
 };
 
 /**
@@ -80,6 +82,7 @@ export function agentRequest(d: Draft): AgentRequest | string {
     browser: d.browser,
     workspace: d.workspace,
     schedule: d.schedule,
+    code: d.code,
   };
 }
 
@@ -102,6 +105,7 @@ export function draftOf(a: Agent): Draft {
     browser: a.browser === true,
     workspace: a.workspace === true,
     schedule: a.schedule === true,
+    code: a.code === true,
   };
 }
 

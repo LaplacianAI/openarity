@@ -7324,7 +7324,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/AgentSummary"
         - type: object
-          required: [instructions, max_steps, steer_continuations, parser, mcp_servers, skills, delegation, delegates, web, browser, workspace, schedule, tool_notes]
+          required: [instructions, max_steps, steer_continuations, parser, mcp_servers, skills, delegation, delegates, web, browser, workspace, schedule, code, tool_notes]
           properties:
             instructions:
               type: string
@@ -7386,6 +7386,11 @@ components:
                 Whether the agent may propose schedules and watchers from a
                 chat, each confirmed by the person. The team's hub may whatever
                 this says.
+            code:
+              type: boolean
+              description: |
+                Whether the agent's runs are in code mode: run_code and a few
+                tools beside it, the rest reached from a script it writes.
             tool_notes:
               type: array
               description: |
@@ -7525,6 +7530,21 @@ components:
             `schedule:write`. An agent's own improvement proposals cannot grant
             it; a builder blueprint can, for a person to apply. Left out, it is
             false, and a PUT that leaves it out takes the grant away.
+        code:
+          type: boolean
+          default: false
+          description: |
+            Code mode, an experiment: the agent's runs offer `run_code` and the
+            tools kept beside it (delegate, reply, ask, send_file, history,
+            attachments, read_attachment, plan, browser_screenshot, and its
+            skills), and reach every other tool from a JavaScript script the
+            agent writes, which the worker's code sandbox runs. Each call a
+            script makes is the agent's own, through the same grants and the
+            team's approval policy. A worker with too little memory for the
+            sandbox fails a run of such an agent with a message. An agent's own
+            improvement proposals cannot grant it; a builder blueprint can,
+            for a person to apply. Left out, it is false, and a PUT that leaves
+            it out takes the grant away.
 
     Delegation:
       type: string
@@ -7544,7 +7564,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/AgentSummary"
         - type: object
-          required: [delegation, web, browser, workspace, schedule, mcp_server_count, skill_count, delegate_count]
+          required: [delegation, web, browser, workspace, schedule, code, mcp_server_count, skill_count, delegate_count]
           properties:
             delegation:
               $ref: "#/components/schemas/Delegation"
@@ -7560,6 +7580,9 @@ components:
             schedule:
               type: boolean
               description: Whether it may propose schedules and watchers by its own grant
+            code:
+              type: boolean
+              description: Whether its runs are in code mode
             mcp_server_count:
               type: integer
               format: int64
@@ -7753,6 +7776,8 @@ components:
         workspace:
           type: boolean
         schedule:
+          type: boolean
+        code:
           type: boolean
 
     BlueprintServerGrant:
@@ -8198,10 +8223,12 @@ components:
 
     SandboxSettings:
       type: object
-      required: [provider, key_set]
+      required: [provider, key_set, room_image]
       description: |
-        Where the team's command MCP servers run. What a room starts from is
-        the brain's choice, but for an E2B team's template.
+        Where the team's rooms run: its command MCP servers' and its agents'
+        workspaces. What a room starts from is the team's `room_image`, which
+        the brain resolves for the provider, unless an E2B team names a
+        template of its own.
       properties:
         provider:
           $ref: "#/components/schemas/SandboxProvider"
@@ -8214,10 +8241,10 @@ components:
           type: string
           nullable: true
           description: |
-            E2B only: a template of the team's own that rooms start from;
-            null for the one the brain builds of its room image in the team's
-            E2B account (see `template_build`). Every other provider is given
-            the brain's own image.
+            E2B only: a template of the team's own that rooms start from,
+            whatever the `room_image`; null for the one the brain builds of the
+            team's room image in its E2B account (see `template_build`). Every
+            other provider is given the brain's image.
         key_set:
           type: boolean
           description: Whether a key is stored. The key itself is never returned.
@@ -8243,6 +8270,8 @@ components:
           $ref: "#/components/schemas/WorkspaceSize"
           nullable: true
           description: The size of the team's workspace rooms; null is the provider's own.
+        room_image:
+          $ref: "#/components/schemas/RoomImage"
         template_build:
           $ref: "#/components/schemas/SandboxTemplateBuild"
           nullable: true
@@ -8251,6 +8280,20 @@ components:
             room image in the team's account, at the team's workspace size when
             it has one, asked for when the sandbox is saved. Null for every
             other sandbox, and before one is asked for.
+
+    RoomImage:
+      type: string
+      enum: [lite, standard]
+      description: |
+        What the team's rooms start from. `lite` is Node, Python and uv, and
+        every team's default. `standard` is lite with a browser (Chromium)
+        and the office and PDF tools. A change gives the team's rooms new
+        ones on their next use, without the files of the old ones.
+
+        In a save, leave it out to keep the stored image. `standard` is
+        refused with a `template` of the team's own, and with a workspace
+        size under 768 MB of memory, whether that size is sent or stored; a
+        save that crosses another save doing the other is a 409.
 
     WorkspaceSize:
       type: object
@@ -8548,6 +8591,8 @@ components:
           $ref: "#/components/schemas/WorkspaceSize"
           nullable: true
           description: Omit it to keep the stored size; null is the provider's.
+        room_image:
+          $ref: "#/components/schemas/RoomImage"
 
     BrowserSettingsRequest:
       type: object

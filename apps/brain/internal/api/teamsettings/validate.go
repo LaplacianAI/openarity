@@ -299,13 +299,18 @@ func checkSandbox(s sandboxRequest, stored *db.TeamSetting, allow func(netip.Add
 		if s.URL != nil || s.APIKey != nil || s.Template != nil {
 			return errors.New("sandbox.url, sandbox.template and sandbox.api_key are for a sandbox provider; none takes none")
 		}
-		return nil
+		// A team with no provider may keep an image, which its rooms use once
+		// it has one.
+		return checkRoomImage(s, stored)
 	case string(sandboxpkg.E2B), string(sandboxpkg.Daytona), string(sandboxpkg.Sandboxd):
 	default:
 		return errors.New("sandbox.provider must be none, e2b, daytona or sandboxd")
 	}
 
 	if err := checkTemplate(s); err != nil {
+		return err
+	}
+	if err := checkRoomImage(s, stored); err != nil {
 		return err
 	}
 	switch {
@@ -349,6 +354,59 @@ func checkLifecycle(s sandboxRequest) error {
 		return errors.New("sandbox.workspace_size.disk_mb must be between 256 and 262144")
 	}
 	return nil
+}
+
+// checkRoomImage holds the image a save leaves to what it fits: the image it
+// sends or the one stored, with the size it sends or the one stored, so a
+// save of either alone cannot leave a standard team with too small a
+// workspace. A team's own E2B template is its image, so it stays on lite.
+// The table holds the size rule too, for two saves that cross.
+func checkRoomImage(s sandboxRequest, stored *db.TeamSetting) error {
+	image, err := roomImageOf(s, stored)
+	if err != nil || image != sandboxpkg.Standard {
+		return err
+	}
+	if s.Template != nil {
+		return fmt.Errorf("sandbox.room_image %s cannot be used with sandbox.template: the team's own E2B template "+
+			"is its rooms' image; send room_image %s, or no template", sandboxpkg.Standard, sandboxpkg.Lite)
+	}
+	if memory, sized := workspaceMemoryMB(s, stored); sized && memory < image.MinMemoryMB() {
+		return fmt.Errorf("sandbox.room_image %s needs a workspace of at least %d MB of memory; "+
+			"sandbox.workspace_size.memory_mb is %d", image, image.MinMemoryMB(), memory)
+	}
+	return nil
+}
+
+// roomImageOf is the image a save leaves: the one it sends, else the one
+// stored, which the table holds to the two, else lite.
+func roomImageOf(s sandboxRequest, stored *db.TeamSetting) (sandboxpkg.Image, error) {
+	if s.RoomImage != nil {
+		image := sandboxpkg.Image(*s.RoomImage)
+		if !image.Valid() {
+			return "", fmt.Errorf("sandbox.room_image must be %s", sandboxpkg.ImageChoices)
+		}
+		return image, nil
+	}
+	if stored != nil {
+		return sandboxpkg.Image(stored.SandboxRoomImage), nil
+	}
+	return sandboxpkg.Lite, nil
+}
+
+// workspaceMemoryMB is the workspace memory a save leaves: the size it sends,
+// else the one stored. Not sized is the provider's own, which no image's
+// floor is checked against.
+func workspaceMemoryMB(s sandboxRequest, stored *db.TeamSetting) (int, bool) {
+	if s.WorkspaceSize.Set {
+		if z := s.WorkspaceSize.Value; z != nil {
+			return int(z.MemoryMB), true
+		}
+		return 0, false
+	}
+	if stored != nil && stored.SandboxWorkspaceMemoryMb != nil {
+		return int(*stored.SandboxWorkspaceMemoryMb), true
+	}
+	return 0, false
 }
 
 func keepsSandboxKey(stored *db.TeamSetting, s sandboxRequest) bool {

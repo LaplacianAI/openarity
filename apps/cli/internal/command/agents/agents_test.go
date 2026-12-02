@@ -694,3 +694,55 @@ func TestAgentsGetSaysWhetherItMaySchedule(t *testing.T) {
 		})
 	}
 }
+
+func TestAFileSendsItsCodeModeAsWritten(t *testing.T) {
+	for name, tc := range map[string]struct {
+		yaml string
+		want any
+	}{
+		"left out": {"", nil},
+		"on":       {"code: true\n", true},
+		"off":      {"code: false\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			script, err := delegating(t, tc.yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sent(t, script, http.MethodPost)["code"]; got != tc.want {
+				t.Errorf("code = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// An older brain leaves the field out, and its agents have code mode off.
+func TestAgentsGetSaysWhetherItWritesCode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code string
+		want string
+	}{
+		"on":       {`"code":true,`, "code on writes scripts that call its tools (experimental)"},
+		"off":      {`"code":false,`, "code off"},
+		"left out": {``, "code off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clitest.Routes(t, routes(map[string]clitest.Reply{
+				"GET /teams/{id}/agents/{agentID}": {Status: http.StatusOK, Body: strings.Replace(oneAgent, `"max_steps":5,`, `"max_steps":5,`+tc.code, 1)},
+			}))
+			out, err := clitest.Execute(t, commands, "agents", "get", "platform", "triage")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row string
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(line, "code ") {
+					row = strings.Join(strings.Fields(line), " ")
+				}
+			}
+			if row != tc.want {
+				t.Errorf("code row = %q, want %q:\n%s", row, tc.want, out)
+			}
+		})
+	}
+}

@@ -24,6 +24,7 @@ type Store interface {
 	EventStore
 	BuildStore
 	DelegateStore
+	CodeStore
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
@@ -468,7 +469,10 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
 		streams, tell, events, notes, stop, calls)
 	// The model client reads the conversation's files for each request.
-	run := runner.Start(withSession(ctx, row.SessionID), built.Spec, msgs, e.endpoint, events)
+	// A script's calls are kept, so a resume after the worker stops during
+	// one tells the model what it did.
+	runCtx := agent.WithCallJournal(withSession(ctx, row.SessionID), journal{store: e.store, run: row.ID})
+	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, events)
 	lines.hold(run)
 	// Stopped, and waited for, before the recorder is: it notes through it.
 	stopAside := e.startAside(withSession(ctx, row.SessionID), row, built, calls, lines)

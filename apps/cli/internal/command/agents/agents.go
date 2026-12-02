@@ -277,7 +277,10 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"    workspace: false\n" +
 			"    # proposes schedules and watchers from a chat, each confirmed by\n" +
 			"    # the person; off unless set\n" +
-			"    schedule: false\n\n" +
+			"    schedule: false\n" +
+			"    # writes scripts that call its tools, in the worker's code\n" +
+			"    # sandbox (experimental); off unless set\n" +
+			"    code: false\n\n" +
 			"    oa agents create platform -f triage.yaml \\\n" +
 			"        --mcp-server github=search_code --skill pdf-processing",
 		Args: cobra.ExactArgs(1),
@@ -447,6 +450,11 @@ func printAgent(opts *cli.Options, a *client.Agent, did string) error {
 				table.Row("schedule", "on", "proposes schedules and watchers, confirmed by the person")
 			} else {
 				table.Row("schedule", "off", "")
+			}
+			if a.Code {
+				table.Row("code", "on", "writes scripts that call its tools (experimental)")
+			} else {
+				table.Row("code", "off", "")
 			}
 		},
 	})

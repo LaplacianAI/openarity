@@ -118,39 +118,55 @@ func newJobs(
 	if err != nil {
 		return nil, nil, err
 	}
+	running, improving, closeGraph, err := runJobs(ctx, cfg, logger, dbStore, secretStore, deps)
+	if err != nil {
+		deps.close()
+		return nil, nil, err
+	}
+	jobs := append([]worker.Job{sweep, teamPurge, replies}, running...)
+	jobs = append(append(append(jobs, judging), improving...), watching, scheduling, retaining, templates)
+	return jobs, func() { closeGraph(); deps.close() }, nil
+}
 
+// runJobs are the jobs that run agents: the runs and the graph's drain when
+// there is a graph, then the improver and its replays. The func closes the
+// graph.
+func runJobs(
+	ctx context.Context, cfg *config.Config, logger *slog.Logger,
+	dbStore *store.Store, secretStore secrets.Store, deps *runDeps,
+) (running, improving []worker.Job, closeGraph func(), err error) {
 	if cfg.EmbeddingModel == "" {
 		logger.WarnContext(ctx, "EMBEDDING_MODEL is not set, so the graph is not being projected or searched")
 		runs, err := newRunJob(cfg, logger, dbStore, secretStore, nil, deps)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		improving, replaying, err := newImprovingJobs(cfg, logger, dbStore, secretStore, nil, deps)
+		improver, replaying, err := newImprovingJobs(cfg, logger, dbStore, secretStore, nil, deps)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		return []worker.Job{sweep, teamPurge, replies, runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile), judging, improving, replaying, watching, scheduling, retaining, templates}, func() {}, nil
+		return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile)},
+			[]worker.Job{improver, replaying}, func() {}, nil
 	}
 
 	g, embedder, closeGraph, err := dialGraph(ctx, cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	graphDeps := &runtime.GraphDeps{Search: g, Embed: embedder, Store: dbStore}
 	runs, err := newRunJob(cfg, logger, dbStore, secretStore, graphDeps, deps)
 	if err != nil {
 		closeGraph()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	improving, replaying, err := newImprovingJobs(cfg, logger, dbStore, secretStore, graphDeps, deps)
+	improver, replaying, err := newImprovingJobs(cfg, logger, dbStore, secretStore, graphDeps, deps)
 	if err != nil {
 		closeGraph()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	projector := graph.NewProjector(dbStore, g, embedder, logger)
-	return []worker.Job{
-		sweep, teamPurge, replies, runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile), graph.DrainJob(projector, logger), judging, improving, replaying, watching, scheduling, retaining, templates,
-	}, closeGraph, nil
+	return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile), graph.DrainJob(projector, logger)},
+		[]worker.Job{improver, replaying}, closeGraph, nil
 }
 
 // newImprovingJobs is the improver and the replays of what it proposes: each

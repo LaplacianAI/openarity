@@ -1206,6 +1206,24 @@ func (e ProposalState) Valid() bool {
 	}
 }
 
+// Defines values for RoomImage.
+const (
+	Lite     RoomImage = "lite"
+	Standard RoomImage = "standard"
+)
+
+// Valid indicates whether the value is a known member of the RoomImage enum.
+func (e RoomImage) Valid() bool {
+	switch e {
+	case Lite:
+		return true
+	case Standard:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunFeedbackValue.
 const (
 	RunFeedbackValueDown RunFeedbackValue = "down"
@@ -1920,7 +1938,11 @@ type AddMemberRequest struct {
 type Agent struct {
 	// Browser Whether the agent may drive the team's browser when it runs as
 	// itself. The team's hub may whatever this says.
-	Browser   bool      `json:"browser" yaml:"browser"`
+	Browser bool `json:"browser" yaml:"browser"`
+
+	// Code Whether the agent's runs are in code mode: run_code and a few
+	// tools beside it, the rest reached from a script it writes.
+	Code      bool      `json:"code" yaml:"code"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
 	// Delegates The agents it may delegate to when delegation is listed. Ordered by id
@@ -1997,6 +2019,19 @@ type AgentRequest struct {
 	// page's scripts and acts on it. Left out, it is false, and a PUT
 	// that leaves it out takes the grant away.
 	Browser *bool `json:"browser,omitempty" yaml:"browser,omitempty"`
+
+	// Code Code mode, an experiment: the agent's runs offer `run_code` and the
+	// tools kept beside it (delegate, reply, ask, send_file, history,
+	// attachments, read_attachment, plan, browser_screenshot, and its
+	// skills), and reach every other tool from a JavaScript script the
+	// agent writes, which the worker's code sandbox runs. Each call a
+	// script makes is the agent's own, through the same grants and the
+	// team's approval policy. A worker with too little memory for the
+	// sandbox fails a run of such an agent with a message. An agent's own
+	// improvement proposals cannot grant it; a builder blueprint can,
+	// for a person to apply. Left out, it is false, and a PUT that leaves
+	// it out takes the grant away.
+	Code *bool `json:"code,omitempty" yaml:"code,omitempty"`
 
 	// Delegates Read only when delegation is listed, and refused otherwise. Agents
 	// of this team, by id, each once; never the agent itself.
@@ -2334,6 +2369,7 @@ type Blueprint struct {
 // its default, so leaving out skills takes its skills away.
 type BlueprintAgent struct {
 	Browser *bool `json:"browser,omitempty" yaml:"browser,omitempty"`
+	Code    *bool `json:"code,omitempty" yaml:"code,omitempty"`
 
 	// Delegates Agents by name, in this blueprint or already in the team
 	Delegates *[]string `json:"delegates,omitempty" yaml:"delegates,omitempty"`
@@ -3459,7 +3495,10 @@ type ImproverPassPage struct {
 // grants themselves are read from the agent.
 type ListedAgent struct {
 	// Browser Whether it may drive the team's browser by its own grant
-	Browser   bool      `json:"browser" yaml:"browser"`
+	Browser bool `json:"browser" yaml:"browser"`
+
+	// Code Whether its runs are in code mode
+	Code      bool      `json:"code" yaml:"code"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
 	// DelegateCount The agents it lists as delegates; read only when delegation is listed
@@ -4145,6 +4184,17 @@ type Reply struct {
 	Status string `json:"status" yaml:"status"`
 }
 
+// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
+// every team's default. `standard` is lite with a browser (Chromium)
+// and the office and PDF tools. A change gives the team's rooms new
+// ones on their next use, without the files of the old ones.
+//
+// In a save, leave it out to keep the stored image. `standard` is
+// refused with a `template` of the team's own, and with a workspace
+// size under 768 MB of memory, whether that size is sent or stored; a
+// save that crosses another save doing the other is a 409.
+type RoomImage string
+
 // Run defines model for Run.
 type Run struct {
 	// Agent The agent's name when the run started, kept if it is later renamed or deleted
@@ -4360,8 +4410,10 @@ type Said struct {
 // self-hosted and takes a url and its token as the key.
 type SandboxProvider string
 
-// SandboxSettings Where the team's command MCP servers run. What a room starts from is
-// the brain's choice, but for an E2B team's template.
+// SandboxSettings Where the team's rooms run: its command MCP servers' and its agents'
+// workspaces. What a room starts from is the team's `room_image`, which
+// the brain resolves for the provider, unless an E2B team names a
+// template of its own.
 type SandboxSettings struct {
 	// IdleMinutes How long a running workspace may go unused before it is stopped;
 	// null is the deployment's OPENARITY_SANDBOX_IDLE.
@@ -4380,10 +4432,21 @@ type SandboxSettings struct {
 	// self-hosted and takes a url and its token as the key.
 	Provider SandboxProvider `json:"provider" yaml:"provider"`
 
-	// Template E2B only: a template of the team's own that rooms start from;
-	// null for the one the brain builds of its room image in the team's
-	// E2B account (see `template_build`). Every other provider is given
-	// the brain's own image.
+	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
+	// every team's default. `standard` is lite with a browser (Chromium)
+	// and the office and PDF tools. A change gives the team's rooms new
+	// ones on their next use, without the files of the old ones.
+	//
+	// In a save, leave it out to keep the stored image. `standard` is
+	// refused with a `template` of the team's own, and with a workspace
+	// size under 768 MB of memory, whether that size is sent or stored; a
+	// save that crosses another save doing the other is a 409.
+	RoomImage RoomImage `json:"room_image" yaml:"room_image"`
+
+	// Template E2B only: a template of the team's own that rooms start from,
+	// whatever the `room_image`; null for the one the brain builds of the
+	// team's room image in its E2B account (see `template_build`). Every
+	// other provider is given the brain's image.
 	Template *string `json:"template,omitempty" yaml:"template,omitempty"`
 
 	// TemplateBuild E2B with no template of the team's own: the brain's build of its
@@ -4418,6 +4481,17 @@ type SandboxSettingsRequest struct {
 	// url; `daytona` takes a key, and a url when self-hosted; `sandboxd` is
 	// self-hosted and takes a url and its token as the key.
 	Provider SandboxProvider `json:"provider" yaml:"provider"`
+
+	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
+	// every team's default. `standard` is lite with a browser (Chromium)
+	// and the office and PDF tools. A change gives the team's rooms new
+	// ones on their next use, without the files of the old ones.
+	//
+	// In a save, leave it out to keep the stored image. `standard` is
+	// refused with a `template` of the team's own, and with a workspace
+	// size under 768 MB of memory, whether that size is sent or stored; a
+	// save that crosses another save doing the other is a 409.
+	RoomImage *RoomImage `json:"room_image,omitempty" yaml:"room_image,omitempty"`
 
 	// Template E2B only, optional; a template name, or owner/name for another team's public one
 	//
@@ -5211,8 +5285,10 @@ type TeamSettings struct {
 	// Model The model the team's built-in agents run on. Null until chosen, and until then they do not run.
 	Model *ModelRef `json:"model,omitempty" yaml:"model,omitempty"`
 
-	// Sandbox Where the team's command MCP servers run. What a room starts from is
-	// the brain's choice, but for an E2B team's template.
+	// Sandbox Where the team's rooms run: its command MCP servers' and its agents'
+	// workspaces. What a room starts from is the team's `room_image`, which
+	// the brain resolves for the provider, unless an E2B team names a
+	// template of its own.
 	Sandbox SandboxSettings `json:"sandbox" yaml:"sandbox"`
 	Search  SearchSettings  `json:"search" yaml:"search"`
 

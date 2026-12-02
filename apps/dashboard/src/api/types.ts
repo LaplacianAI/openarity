@@ -653,6 +653,8 @@ export type ListedAgent = AgentSummary & {
   workspace?: boolean;
   /** Proposes schedules and watchers from a chat, by its own grant. Absent from a brain that predates it. */
   schedule?: boolean;
+  /** Its runs are in code mode. Absent from a brain that predates it. */
+  code?: boolean;
   mcp_server_count: number;
   skill_count: number;
   /** Read only when delegation is listed. */
@@ -690,6 +692,11 @@ export type Agent = AgentSummary & {
    * watchers, each confirmed by the person. Absent from a brain that predates it.
    */
   schedule?: boolean;
+  /**
+   * Code mode: its runs offer run_code and a few tools beside it, and reach
+   * the rest from a script it writes. Absent from a brain that predates it.
+   */
+  code?: boolean;
   /**
    * Usage notes on tools, left by approved improvements. Read only: a PUT
    * never sends them, and the brain refuses a body that does.
@@ -733,6 +740,8 @@ export type AgentRequest = {
   workspace?: boolean;
   /** Left out, the brain reads false, and a PUT that leaves it out takes it away. */
   schedule?: boolean;
+  /** Left out, the brain reads false, and a PUT that leaves it out takes it away. */
+  code?: boolean;
 };
 
 /** GET /teams/{id}/mcp-servers. Credentials are references, never values. */

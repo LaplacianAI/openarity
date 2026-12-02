@@ -59,7 +59,7 @@ descriptions are in [DECISIONS.md](DECISIONS.md#skills-full-descriptions).
 ```text
 apps/brain/
   cmd/brain/
-    main.go            main(), run(), execute()
+    main.go            main(), run(), execute(); `brain codebox`, the code sandbox's child, dispatched before any config
     command.go         argument parsing — pure, no dependencies
     serve.go           the serve role
     migrate.go         the migrate role
@@ -156,7 +156,7 @@ apps/brain/
     delegate.go        delegate(agent, objective, output, boundaries): the checks, then a child run; one that waits reported as waiting
     events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered
     execute.go         one run: claim, heartbeat, run to the end, finish
-    transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed
+    transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed, a script's with its record
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
@@ -168,6 +168,17 @@ apps/brain/
     webfetch.go        web_fetch(url), the page in an envelope, kept whole and previewed like any result
     browser.go         browser_open, _snapshot, _click, _type, _screenshot: one page a run, opened by its first call
     workspace.go       Bash, Read, Write, Edit, Glob, Grep in the session's room: started by the first call, never retried when gone
+    code.go            code mode for an agent with code on: its limits, the tools kept beside run_code, refused on a worker with no code sandbox
+    journal.go         a run's scripts and their calls, kept as each call begins and ends; what the model is told of a script its worker stopped during
+  internal/codebox/    code mode's sandbox, an agent.CodeRuntime: a few children of this binary (`brain codebox`, only TZ=UTC in its environment), many cells each, every cell a fresh goja VM; doc.go says what holds a script in and what does not
+    pool.go            the pool: Run, a slot's child replaced off the lock with a backoff, a runaway's child killed 2 s past its compute
+    process.go         one child as the brain sees it: its lines read and routed, its writes bounded, how it died told to each of its cells
+    serve.go           `brain codebox`: Main and the child's loop, dispatched by main before config, so it holds nothing
+    vm.go              one script in one VM: a frozen Date, a seeded Math.random, __call the only door out, what it threw read safely
+    wire.go            the messages, and the sizes either side refuses to write
+    budget.go          a script's own time, paused while a call runs
+    memory.go          the pool's size: half of the tightest of the cgroups that hold the worker and its memory
+    limit.go           the watch over a child's memory, every 5 ms; limit_linux.go: OOM score 1000 and RLIMIT_DATA a quarter above the cap
   internal/websearch/  the port: Provider, Hit, Searcher, and the one guarded client
     <provider>/        searxng, brave, tavily, firecrawl: each exports New
   internal/webfetch/   the port: Page, Fetcher, and a client that dials public addresses only

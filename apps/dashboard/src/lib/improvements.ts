@@ -96,6 +96,7 @@ const FIELD_WORDS: Record<string, string> = {
   web: "Can search the web and read pages",
   browser: "Can drive a browser",
   workspace: "Can work in a workspace",
+  code: "Writes scripts that call its tools",
   skills: "Skills",
   delegates: "Agents it may hand work to",
   mcp_servers: "MCP servers",

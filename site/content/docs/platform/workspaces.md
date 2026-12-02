@@ -70,8 +70,21 @@ background is stopped when it ends. A command may run for up to 270 seconds,
 two minutes unless it asks for more. Its output is cut to its first and last
 128 KB, and `Read` returns 2,000 lines at a time.
 
-The room image has `python3`, `node`, `npm`, `uv`, `git` and `curl`. A script
-in any of them is a file the agent writes and runs with `Bash`.
+A team chooses what its rooms start from, beside its sandbox provider:
+
+- **Lite**, every team's default: `python3`, `node`, `npm`, `uv`, `git` and
+  `curl`.
+- **Standard**: Lite, plus a browser (Chromium, for Playwright from Python or
+  Node) and the office and PDF tools (LibreOffice, poppler, pandoc, qpdf,
+  Tesseract, and the Python and Node libraries for Word, Excel, PowerPoint and
+  PDF). It needs a workspace of at least 768 MB, so a smaller workspace size
+  is refused with it.
+
+A script in any of them is a file the agent writes and runs with `Bash`. The
+choice covers every room of the team, its command servers' as well as its
+conversations'. Changing it gives each conversation a new workspace on its
+next call, without the old one's files, as a size change does. A team that
+names its own E2B template keeps Lite: its template is its image.
 
 ## What it may reach
 
@@ -147,17 +160,17 @@ Changing a team's sandbox provider, its address or its key does the same:
 rooms made with the old ones are deleted, and each conversation gets a new
 workspace, without its files, on its next call.
 
-Upgrading the brain: a room is made from the image of the brain's release,
-so a deploy of a new commit gives each conversation a new workspace on its
-next call, without the old one's files, and the agent is told so. Keep
+Upgrading the brain: a room is made from the team's image of the brain's
+release, so a deploy of a new commit gives each conversation a new workspace
+on its next call, without the old one's files, and the agent is told so. Keep
 anything that must outlive a release somewhere else: a repository it
 pushes to, or an attachment.
 
 On E2B the first room waits for that template to be built, a few minutes after
 the sandbox is saved or its size changes. Until it is, the run waits for it, as
 below; Settings shows the build, and why it failed if it did.
-After an upgrade, rooms start from the last template built at the same size
-while the new one builds, so nothing waits. A team that names its own E2B
+After an upgrade, rooms start from the last template built of the same image
+and size while the new one builds, so nothing waits. A team that names its own E2B
 template gets that template's size, whatever size it sets.
 
 ## When the sandbox has no room
