@@ -232,3 +232,26 @@ func (q *Queries) RunCalledOtherThan(ctx context.Context, arg RunCalledOtherThan
 	err := row.Scan(&called)
 	return called, err
 }
+
+const toolCallParent = `-- name: ToolCallParent :one
+SELECT coalesce(payload->>'parent', '')::text AS parent
+FROM run_events
+WHERE run_id = $1::uuid AND kind = 'tool_call' AND payload->>'id' = $2::text
+ORDER BY seq
+LIMIT 1
+`
+
+type ToolCallParentParams struct {
+	RunID  uuid.UUID
+	CallID string
+}
+
+// The run_code call whose script made a run's call, or ” for the model's
+// own: what an approved call made after the wait is recorded under, as the
+// call that asked was.
+func (q *Queries) ToolCallParent(ctx context.Context, arg ToolCallParentParams) (string, error) {
+	row := q.db.QueryRow(ctx, toolCallParent, arg.RunID, arg.CallID)
+	var parent string
+	err := row.Scan(&parent)
+	return parent, err
+}

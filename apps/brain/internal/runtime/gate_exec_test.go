@@ -168,6 +168,7 @@ func TestACallWaitsForAPersonAndIsMadeOnceTheySayYes(t *testing.T) {
 
 	f.mustExecute(t)
 
+	wantParents(t, f, "c1", "")
 	wantStatus(t, f.row(t), "succeeded", "")
 	if n := server.calls.Load(); n != 1 {
 		t.Errorf("the tool was made %d time(s), want once", n)
@@ -415,5 +416,37 @@ func TestAnApprovedSendFileIsMadeOnTheResume(t *testing.T) {
 	}
 	if req := f.request(t); req.Status != "approved" || req.UsedAt == nil {
 		t.Errorf("request after the call = %s, used %v; want approved and spent", req.Status, req.UsedAt)
+	}
+}
+
+// An approved call whose asking call left no event, its worker stopped before
+// the event was written, is still made, under no parent.
+func TestAnApprovedCallWithNoRecordOfItsAskIsStillMade(t *testing.T) {
+	f, server, sam := gatedFixture(t, newScripted(
+		callTool("c1", "mail__send", `{"to":"billing@acme.example"}`),
+		answer(askedWords, 10, 5),
+		answer("Sent.", 10, 5),
+	))
+	f.mustExecute(t)
+	req := f.request(t)
+	f.mustExec(t, `DELETE FROM run_events WHERE run_id = $1 AND kind IN ('tool_call', 'tool_result')`, f.run)
+	if _, err := Decide(t.Context(), f.store, &resumes{}, Answer{
+		ApprovalID: req.ID, TeamID: f.team, By: sam, Approve: true, Via: "dashboard", MaySelf: true,
+	}); err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	if n := server.calls.Load(); n != 1 {
+		t.Errorf("the approved call was made %d times, want once", n)
+	}
+	for _, e := range f.events(t) {
+		if e.Kind == "tool_call" {
+			if c := payload[toolCallPayload](t, e); c.ID == "c1" && c.Parent != "" {
+				t.Errorf("the made call has parent %q, want none", c.Parent)
+			}
+		}
 	}
 }

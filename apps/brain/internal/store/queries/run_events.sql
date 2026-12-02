@@ -85,3 +85,13 @@ CROSS JOIN LATERAL (
 WHERE r.root_run_id = sqlc.arg('root_run_id')::uuid
 ORDER BY e.created_at DESC, r.id, e.seq DESC
 LIMIT sqlc.arg('lines')::int;
+
+-- The run_code call whose script made a run's call, or '' for the model's
+-- own: what an approved call made after the wait is recorded under, as the
+-- call that asked was.
+-- name: ToolCallParent :one
+SELECT coalesce(payload->>'parent', '')::text AS parent
+FROM run_events
+WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'tool_call' AND payload->>'id' = sqlc.arg('call_id')::text
+ORDER BY seq
+LIMIT 1;
