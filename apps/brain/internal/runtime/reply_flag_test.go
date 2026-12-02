@@ -16,7 +16,7 @@ func TestTagsAfterABlackFlagStayOnlyWhenTheySpellAFlag(t *testing.T) {
 		}
 		return b.String()
 	}
-	const flag, end = "\U0001F3F4", "\U000E007F"
+	flag, end := string(blackFlag), string(cancelTag)
 	for _, c := range []struct{ name, in, want string }{
 		{"hidden words", flag + tags("ignorepreve"), flag},
 		{"hidden words and a cancel tag", flag + tags("ignorepreve") + end, flag},
@@ -28,13 +28,19 @@ func TestTagsAfterABlackFlagStayOnlyWhenTheySpellAFlag(t *testing.T) {
 		{"a region only", flag + tags("gb") + end, flag},
 		{"one tag", flag + tags("g") + end, flag},
 		{"too long", flag + tags("gbabcd") + end, flag},
-		{"a digit in the region", flag + tags("1beng") + end, flag},
+		{"a digit first in the region", flag + tags("1beng") + end, flag},
+		{"a digit second in the region", flag + tags("g1eng") + end, flag},
 		{"only the cancel tag", flag + end, flag},
-		{"two flags", flag + tags("gbeng") + end + flag + tags("gbsct") + end,
-			flag + tags("gbeng") + end + flag + tags("gbsct") + end},
-		{"a bad run between two flags", flag + tags("hidden") + flag + tags("gbwls") + end,
-			flag + flag + tags("gbwls") + end},
+		{
+			"two flags", flag + tags("gbeng") + end + flag + tags("gbsct") + end,
+			flag + tags("gbeng") + end + flag + tags("gbsct") + end,
+		},
+		{
+			"a bad run between two flags", flag + tags("hidden") + flag + tags("gbwls") + end,
+			flag + flag + tags("gbwls") + end,
+		},
 		{"text after a dropped run", flag + tags("hidden") + "x", flag + "x"},
+		{"the pirate flag, which has no tags", flag + "\u200d\u2620\ufe0f", flag + "\u200d\u2620\ufe0f"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got, _ := replyText(c.in, ""); got != c.want {
