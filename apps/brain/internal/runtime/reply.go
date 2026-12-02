@@ -182,30 +182,31 @@ func (r *replying) post(ctx context.Context, seq int32, text string) error {
 // replyText is what a person is sent: line breaks kept, a tab a space, no
 // other control character and no invisible format mark (one that reorders
 // the text around it among them), and one message long with prefix. Joiners
-// stay, as emoji are made of them, and so do the tags of a flag; a tag
-// anywhere else is text hidden from the person, and goes.
+// stay, as emoji are made of them, and so do the tags of a flag, when they
+// spell one; a tag anywhere else is text hidden from the person, and goes.
 func replyText(s, prefix string) (string, error) {
 	var b strings.Builder
-	inFlag := false
-	for _, r := range s {
-		keep := r
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
 		switch {
 		case r == '\n':
+			b.WriteRune(r)
 		case r == '\t':
-			keep = ' '
+			b.WriteRune(' ')
 		case unicode.IsControl(r), r == '\u2028', r == '\u2029':
-			keep = -1
+		case r == blackFlag:
+			// The tags after it stay as a whole or not at all: a run that
+			// spells no flag is text, so none of it is kept, and the black
+			// flag stands alone.
+			b.WriteRune(r)
+			n := flagLen(rs[i+1:])
+			b.WriteString(string(rs[i+1 : i+1+n]))
+			i += n
 		case flagTag(r):
-			if !inFlag {
-				keep = -1
-			}
 		case unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d':
-			keep = -1
-		}
-		// A flag is a black flag, its tags, and the cancel tag that ends it.
-		inFlag = r == blackFlag || inFlag && flagTag(r) && r != cancelTag
-		if keep >= 0 {
-			b.WriteRune(keep)
+		default:
+			b.WriteRune(r)
 		}
 	}
 	s = strings.TrimSpace(b.String())
@@ -228,6 +229,22 @@ const (
 // letter, or the cancel tag.
 func flagTag(r rune) bool {
 	return r >= 0xE0030 && r <= 0xE0039 || r >= 0xE0061 && r <= 0xE007A || r == cancelTag
+}
+
+// flagLen is how many runes at the start of rs are the tags of a subdivision
+// flag, the cancel tag among them, or 0 when they are not: a subdivision is a
+// region of two small letters and then one to three small letters or digits,
+// as in gbeng, and the cancel tag ends it.
+func flagLen(rs []rune) int {
+	letter := func(r rune) bool { return r >= 0xE0061 && r <= 0xE007A }
+	n := 0
+	for n < len(rs) && rs[n] != cancelTag && flagTag(rs[n]) {
+		n++
+	}
+	if n < 3 || n > 5 || n >= len(rs) || rs[n] != cancelTag || !letter(rs[0]) || !letter(rs[1]) {
+		return 0
+	}
+	return n + 1
 }
 
 // WithReplies gives a run whose tree answers a person's message reply, on
