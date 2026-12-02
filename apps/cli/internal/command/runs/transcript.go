@@ -81,9 +81,12 @@ type transcript struct {
 
 	// indent is what each line starts with while a script's call prints;
 	// cell is the script whose calls were printed last, with nothing else
-	// since, so its own result follows them without repeating its call.
+	// since, so its own result follows them without repeating its call;
+	// headed is whether they sit under an "in script" line rather than the
+	// script's own call, which its result then repeats.
 	indent string
 	cell   string
+	headed bool
 
 	// plan is the plan event that arrived while its own call waited for its
 	// result, printed under that result rather than between the two.
@@ -135,10 +138,11 @@ func (t *transcript) settle() {
 }
 
 // block starts something new: a blank line after whatever came before. A
-// script's result after it no longer follows its calls, so it repeats its
-// call line.
+// result after it no longer follows its call, nor a script's its calls, so
+// either repeats its call line.
 func (t *transcript) block() {
-	t.cell = ""
+	t.cell, t.headed = "", false
+	t.awaiting = false
 	t.settle()
 	t.showStep()
 	if t.printed {
@@ -469,7 +473,7 @@ func (t *transcript) nestedCall(p payload) {
 			t.awaiting = false
 		} else {
 			t.block()
-			t.line(t.paint.muted(t.clip("in script " + cli.Line(p.Parent) + ":")))
+			t.scriptHeader(p.Parent)
 		}
 	}
 	t.cell = p.Parent
@@ -479,6 +483,13 @@ func (t *transcript) nestedCall(p payload) {
 	t.indent = ""
 	t.calls[p.ID] = text
 	t.awaiting, t.lastCall = true, p.ID
+}
+
+// scriptHeader names the script the calls under it belong to, when its own
+// call line is not right above them.
+func (t *transcript) scriptHeader(cell string) {
+	t.line(t.paint.muted(t.clip("in script " + cli.Line(cell) + ":")))
+	t.headed = true
 }
 
 func (t *transcript) callLine(p payload) string {
@@ -503,16 +514,22 @@ func (t *transcript) result(p payload) {
 	switch {
 	case t.awaiting && t.lastCall == p.ID:
 		t.settle()
-	case p.Parent == "" && t.cell != "" && t.cell == p.ID:
-		// Its calls were the last thing printed: the result closes them.
+	case p.Parent == "" && t.cell != "" && t.cell == p.ID && !t.headed:
+		// Its calls were the last thing printed, under its own call line:
+		// the result closes them.
 		t.settle()
 	default:
+		// Only the script's own calls came between: it still reads as theirs.
+		among := p.Parent != "" && t.cell == p.Parent
 		t.block()
 		head, ok := t.calls[p.ID]
 		if !ok {
 			head = t.callLine(payload{Name: p.Name})
 		}
 		if p.Parent != "" {
+			if !among {
+				t.scriptHeader(p.Parent)
+			}
 			t.indent = nested
 		}
 		t.line(head)

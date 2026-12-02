@@ -67,6 +67,7 @@ func cellRows(c cell) (string, []string) {
 		if json.Indent(&pretty, value, "", "  ") == nil {
 			value = pretty.Bytes()
 		}
+		value = unescapedHTML(value)
 		label := "returned:"
 		if c.Clipped {
 			label = "returned (cut):"
@@ -100,4 +101,44 @@ func sourceRows(args string) []string {
 		return nil
 	}
 	return trimBlank(cli.Lines(a.Source))
+}
+
+// unescapedHTML is JSON with the escapes Go's encoder adds for HTML, \u003c,
+// \u003e and \u0026, read back as the characters they stand for, as a
+// person reads them. An escaped backslash before one is left alone: \\u003c
+// is a backslash and the text u003c. Nothing else changes, so the keys keep
+// their order and every other escape stays.
+func unescapedHTML(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' || i+1 >= len(b) {
+			out = append(out, b[i])
+			continue
+		}
+		if r, ok := htmlEscape(b[i+1:]); ok {
+			out = append(out, r)
+			i += 5
+			continue
+		}
+		out = append(out, b[i], b[i+1])
+		i++
+	}
+	return out
+}
+
+// htmlEscape is the character an escape after a backslash stands for, when
+// it is one of the three Go adds for HTML.
+func htmlEscape(rest []byte) (byte, bool) {
+	if len(rest) < 5 {
+		return 0, false
+	}
+	switch strings.ToLower(string(rest[:5])) {
+	case "u003c":
+		return '<', true
+	case "u003e":
+		return '>', true
+	case "u0026":
+		return '&', true
+	}
+	return 0, false
 }

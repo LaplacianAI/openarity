@@ -204,3 +204,112 @@ func TestAScriptCannotDriveTheTerminal(t *testing.T) {
 		t.Errorf("a script's error forged a call line:\n%s", out)
 	}
 }
+
+// The brain records a script's call that asks in this order: the call, the
+// request, then the call's result. After the request the result names its
+// script and repeats its call, and the script's own result repeats its call
+// too, as nothing above it is its own line.
+func TestAScriptsCallResultAfterItsRequestNamesItsScript(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+		frameOf("2", "tool_call", `{"id":"c1#1","name":"mail__send","arguments":"{}","parent":"c1"}`) +
+		frameOf("3", "approval_requested", `{"approval_id":"0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e61","call_id":"c1#1","tool":"mail__send","class":"write","summary":"send a mail","code":"4F2K"}`) +
+		frameOf("4", "tool_result", `{"id":"c1#1","name":"mail__send","error":"Not made yet","duration_ms":1,"parent":"c1"}`) +
+		frameOf("5", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(`{"status":"ok","calls":1}`)+`,"duration_ms":5}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	want := "\n\nin script c1:\n  ⏺ mail__send()\n    ⎿  Not made yet · 1ms\n\n⏺ run_code(1 line)\n  ⎿  ok · 1 call · 5ms\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("a script's call result after its request =\n%s\nwant it to hold\n%s", out, want)
+	}
+}
+
+// A script's calls printed under its own call line still close with its
+// result, with no header and no repeat.
+func TestAScriptsResultRightAfterItsCallsDoesNotRepeatIt(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+		frameOf("2", "tool_call", `{"id":"c1#1","name":"crm__search","arguments":"{}","parent":"c1"}`) +
+		frameOf("3", "tool_result", `{"id":"c1#1","name":"crm__search","output":"hit","duration_ms":1,"parent":"c1"}`) +
+		frameOf("4", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(`{"status":"ok","calls":1}`)+`,"duration_ms":5}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if strings.Count(out, "run_code(") != 1 || strings.Contains(out, "in script") {
+		t.Errorf("a script's result right after its calls =\n%s", out)
+	}
+}
+
+// What a script returned is shown as the person would read it: the escapes
+// Go's encoder adds for HTML are read back, and nothing else changes.
+func TestAScriptsValueReadsBackHTMLEscapes(t *testing.T) {
+	value := `{"z":"\u003c/pre\u003e \u0026 \u003cb\u003e","a":"\\u003c stays","n":"\u00e9\n"}`
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+		frameOf("2", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(`{"status":"ok","value":`+value+`,"calls":0}`)+`,"duration_ms":1}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	for _, want := range []string{
+		`"z": "</pre> & <b>",`,
+		`"a": "\\u003c stays",`,
+		`"n": "\u00e9\n"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the value lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, `"z"`) > strings.Index(out, `"a"`) {
+		t.Errorf("the keys were reordered:\n%s", out)
+	}
+}
+
+func TestUnescapedHTMLLeavesWhatItDoesNotKnow(t *testing.T) {
+	for in, want := range map[string]string{
+		`"\u003C"`:      `"<"`,
+		`"\u0022"`:      `"\u0022"`,
+		`"\\u0026"`:     `"\\u0026"`,
+		`"\\\u0026"`:    `"\\&"`,
+		`"\u003"`:       `"\u003"`,
+		`"ends with \"`: `"ends with \"`,
+	} {
+		if got := string(unescapedHTML([]byte(in))); got != want {
+			t.Errorf("unescapedHTML(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// A direct call's result after its request repeats the call, as it no
+// longer sits under it.
+func TestACallsResultAfterItsRequestRepeatsTheCall(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"mail__send","arguments":"{}"}`) +
+		frameOf("2", "approval_requested", `{"approval_id":"0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e61","call_id":"c1","tool":"mail__send","code":"4F2K"}`) +
+		frameOf("3", "tool_result", `{"id":"c1","name":"mail__send","error":"Not made yet","duration_ms":1}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if !strings.Contains(out, "4F2K in chat\n") || !strings.Contains(out, "\n\n⏺ mail__send()\n  ⎿  Not made yet · 1ms\n") {
+		t.Errorf("a call's result after its request =\n%s", out)
+	}
+	if strings.Contains(out, "in script") {
+		t.Errorf("a direct call is named as a script's:\n%s", out)
+	}
+}
+
+// A script after one whose calls were named by a header closes its own
+// calls as any script does.
+func TestAScriptAfterAHeadedOneClosesItsCalls(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+		frameOf("2", "tool_call", `{"id":"c1#1","name":"mail__send","arguments":"{}","parent":"c1"}`) +
+		frameOf("3", "approval_requested", `{"approval_id":"0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e61","call_id":"c1#1","tool":"mail__send","code":"4F2K"}`) +
+		frameOf("4", "tool_result", `{"id":"c1#1","name":"mail__send","error":"Not made yet","duration_ms":1,"parent":"c1"}`) +
+		frameOf("5", "tool_call", `{"id":"c2","name":"run_code","arguments":`+scriptArgs("return 2")+`}`) +
+		frameOf("6", "tool_call", `{"id":"c2#1","name":"crm__search","arguments":"{}","parent":"c2"}`) +
+		frameOf("7", "tool_result", `{"id":"c2#1","name":"crm__search","output":"hit","duration_ms":1,"parent":"c2"}`) +
+		frameOf("8", "tool_result", `{"id":"c2","name":"run_code","output":`+cellOutput(`{"status":"ok","calls":1}`)+`,"duration_ms":5}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	want := "\n\n⏺ run_code(1 line)\n  ⏺ crm__search()\n    ⎿  hit · 1ms\n  ⎿  ok · 1 call · 5ms\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("a script after a headed one =\n%s\nwant it to hold\n%s", out, want)
+	}
+}
