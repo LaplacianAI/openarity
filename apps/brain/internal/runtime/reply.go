@@ -179,11 +179,10 @@ func (r *replying) post(ctx context.Context, seq int32, text string) error {
 	return nil
 }
 
-// replyText is what a person is sent: line breaks kept, a tab a space, no
-// other control character and no invisible format mark (one that reorders
-// the text around it among them), and one message long with prefix. Joiners
-// stay, as emoji are made of them, and so do the tags of a flag, when they
-// spell one; a tag anywhere else is text hidden from the person, and goes.
+// replyText is what a person is sent: line breaks kept, a tab a space,
+// nothing they cannot see (see hidden), and one message long with prefix. A
+// flag's tags are hidden characters too, and stay only when they spell one of
+// the three flags made of them (see flagLen).
 func replyText(s, prefix string) (string, error) {
 	var b strings.Builder
 	rs := []rune(s)
@@ -194,17 +193,17 @@ func replyText(s, prefix string) (string, error) {
 			b.WriteRune(r)
 		case r == '\t':
 			b.WriteRune(' ')
-		case unicode.IsControl(r), r == '\u2028', r == '\u2029':
 		case r == blackFlag:
-			// The tags after it stay as a whole or not at all: a run that
-			// spells no flag is text, so none of it is kept, and the black
-			// flag stands alone.
+			// The tags after it stay whole or not at all: a run that spells
+			// no flag is text, so none of it is kept, and the black flag
+			// stands alone. Kept tags are skipped past rather than reached
+			// again, where they would be dropped as hidden.
 			b.WriteRune(r)
 			n := flagLen(rs[i+1:])
 			b.WriteString(string(rs[i+1 : i+1+n]))
 			i += n
-		case flagTag(r):
-		case unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d':
+		case hidden(r):
+			// Dropped: text the person would not see.
 		default:
 			b.WriteRune(r)
 		}
@@ -223,28 +222,55 @@ func replyText(s, prefix string) (string, error) {
 const (
 	blackFlag = '\U0001F3F4'
 	cancelTag = '\U000E007F'
+	// tagOffset is how far a tag is from the ASCII character it stands for.
+	tagOffset = 0xE0000
+	// flagTags is how many tags spell a flag, before the cancel tag.
+	flagTags = 5
 )
 
-// flagTag is a tag a subdivision flag is spelled with: a digit, a small
-// letter, or the cancel tag.
-func flagTag(r rune) bool {
-	return r >= 0xE0030 && r <= 0xE0039 || r >= 0xE0061 && r <= 0xE007A || r == cancelTag
+// hidden is a character a person would not see that can still carry text to
+// whoever reads the reply next, a model among them: a control character, a
+// line or paragraph separator, an invisible format mark (one that reorders
+// the text around it among them, and every tag), and a variation selector
+// other than the two that choose text or emoji style. The joiners stay, as
+// emoji are made of them.
+func hidden(r rune) bool {
+	switch {
+	case unicode.IsControl(r), r == '\u2028', r == '\u2029':
+		return true
+	case r == '\u200c', r == '\u200d':
+		return false
+	case unicode.Is(unicode.Cf, r):
+		return true
+	case r == '\uFE0E', r == '\uFE0F':
+		return false
+	default:
+		return unicode.Is(unicode.Variation_Selector, r)
+	}
 }
 
-// flagLen is how many runes at the start of rs are the tags of a subdivision
-// flag, the cancel tag among them, or 0 when they are not: a subdivision is a
-// region of two small letters and then one to three small letters or digits,
-// as in gbeng, and the cancel tag ends it.
+// flagLen is how many runes at the start of rs are a flag's tags, the cancel
+// tag among them, or 0 when they are not. Only England, Scotland and Wales are
+// made of tags. Allowing any subdivision's shape, two letters and one to three
+// more, would let five hidden characters ride in each flag, and a reply holds
+// hundreds of flags.
 func flagLen(rs []rune) int {
-	letter := func(r rune) bool { return r >= 0xE0061 && r <= 0xE007A }
-	n := 0
-	for n < len(rs) && rs[n] != cancelTag && flagTag(rs[n]) {
-		n++
-	}
-	if n < 3 || n > 5 || n >= len(rs) || rs[n] != cancelTag || !letter(rs[0]) || !letter(rs[1]) {
+	if len(rs) <= flagTags || rs[flagTags] != cancelTag {
 		return 0
 	}
-	return n + 1
+	var spelled [flagTags]byte
+	for i, r := range rs[:flagTags] {
+		c := r - tagOffset
+		if c < 'a' || c > 'z' {
+			return 0
+		}
+		spelled[i] = byte(c)
+	}
+	switch string(spelled[:]) {
+	case "gbeng", "gbsct", "gbwls":
+		return flagTags + 1
+	}
+	return 0
 }
 
 // WithReplies gives a run whose tree answers a person's message reply, on
