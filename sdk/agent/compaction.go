@@ -359,8 +359,7 @@ func (c *compactingClient) Complete(ctx context.Context, req Request) (Response,
 	sent := c.prepare(ctx, req)
 	resp, err := c.inner.Complete(ctx, sent)
 	if overflowed(err) {
-		c.compact(ctx, req, "overflow")
-		sent.Messages = c.view(req.Messages)
+		sent.Messages = c.shorten(ctx, req)
 		resp, err = c.inner.Complete(ctx, sent)
 	}
 	c.base, c.baseLen = resp.Usage.InputTokens, len(sent.Messages)
@@ -373,8 +372,7 @@ func (c *compactingClient) Stream(ctx context.Context, req Request) (Stream, err
 	tried := false
 	if overflowed(err) {
 		tried = true
-		c.compact(ctx, req, "overflow")
-		sent.Messages = c.view(req.Messages)
+		sent.Messages = c.shorten(ctx, req)
 		s, err = c.inner.Stream(ctx, sent)
 	}
 	if err != nil {
@@ -398,6 +396,7 @@ type overflowStream struct {
 	seen  bool
 	tried bool
 	err   error // the retry could not be opened
+	spent bool  // inner was closed and not replaced
 }
 
 func (s *overflowStream) Next() bool {
@@ -413,11 +412,10 @@ func (s *overflowStream) Next() bool {
 	}
 	s.tried = true
 	_ = s.inner.Close()
-	s.c.compact(s.ctx, s.req, "overflow")
-	s.sent.Messages = s.c.view(s.req.Messages)
+	s.sent.Messages = s.c.shorten(s.ctx, s.req)
 	next, err := s.c.inner.Stream(s.ctx, s.sent)
 	if err != nil {
-		s.err = err
+		s.err, s.spent = err, true
 		return false
 	}
 	s.inner, s.n = next, len(s.sent.Messages)
@@ -433,9 +431,21 @@ func (s *overflowStream) Err() error {
 	return s.inner.Err()
 }
 
-func (s *overflowStream) Close() error { return s.inner.Close() }
+func (s *overflowStream) Close() error {
+	if s.spent {
+		return nil
+	}
+	return s.inner.Close()
+}
 
 var _ Stream = (*overflowStream)(nil)
+
+// shorten compacts after the model refused a request as too long and returns
+// the view to ask with once more.
+func (c *compactingClient) shorten(ctx context.Context, req Request) []Message {
+	c.compact(ctx, req, "overflow")
+	return c.view(req.Messages)
+}
 
 // overflowed is a gateway refusing a request as longer than the model takes.
 func overflowed(err error) bool {

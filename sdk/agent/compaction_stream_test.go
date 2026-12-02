@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 )
 
@@ -13,7 +12,7 @@ type lateStream struct {
 	events []StreamEvent
 	err    error
 	i      int
-	closed bool
+	closes int
 }
 
 func (s *lateStream) Next() bool {
@@ -25,7 +24,7 @@ func (s *lateStream) Next() bool {
 }
 func (s *lateStream) Event() StreamEvent { return s.events[s.i-1] }
 func (s *lateStream) Err() error         { return s.err }
-func (s *lateStream) Close() error       { s.closed = true; return nil }
+func (s *lateStream) Close() error       { s.closes++; return nil }
 
 var refused = &ModelError{Status: 400, Code: "context_length_exceeded"}
 
@@ -33,15 +32,14 @@ var refused = &ModelError{Status: 400, Code: "context_length_exceeded"}
 // summary request as an ordinary call.
 type streamOpener struct {
 	scripted
-	mu2     sync.Mutex
 	opens   []*lateStream
 	openErr []error
 	asked   []Request
 }
 
 func (o *streamOpener) Stream(_ context.Context, req Request) (Stream, error) {
-	o.mu2.Lock()
-	defer o.mu2.Unlock()
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.asked = append(o.asked, req)
 	i := len(o.asked) - 1
 	if i < len(o.openErr) && o.openErr[i] != nil {
@@ -85,8 +83,8 @@ func TestAStreamRefusedAtItsFirstReadCompactsAndIsAskedOnceMore(t *testing.T) {
 	if e := r.compacted(); len(e) != 1 || e[0].Reason != "overflow" {
 		t.Fatalf("events = %+v, want one overflow compaction", e)
 	}
-	if !first.closed {
-		t.Fatal("the refused stream was not closed")
+	if first.closes != 1 {
+		t.Fatalf("the refused stream was closed %d times, want 1", first.closes)
 	}
 	if len(o.asked[1].Messages) >= len(o.asked[0].Messages) {
 		t.Fatalf("the retry sent %d messages after %d; it must be the compacted view",
@@ -108,11 +106,15 @@ func TestAStreamRefusedTwiceReturnsTheSecondRefusal(t *testing.T) {
 
 func TestARetryThatCannotBeOpenedReturnsItsError(t *testing.T) {
 	boom := errors.New("dial failed")
-	o := &streamOpener{opens: []*lateStream{{err: refused}, nil}, openErr: []error{nil, boom}}
+	first := &lateStream{err: refused}
+	o := &streamOpener{opens: []*lateStream{first, nil}, openErr: []error{nil, boom}}
 	r := streamRig(o)
 	s, _ := r.client.Stream(t.Context(), Request{Messages: conversation(10, func(int) string { return "x" })})
 	if n, err := drain(s); n != 0 || !errors.Is(err, boom) {
 		t.Fatalf("read %d events, err %v; want the retry's open error", n, err)
+	}
+	if err := s.Close(); err != nil || first.closes != 1 {
+		t.Fatalf("Close() = %v, refused stream closed %d times; want nil and 1", err, first.closes)
 	}
 }
 
@@ -148,7 +150,9 @@ func TestACountedStreamAfterARetryRemembersTheRetriedView(t *testing.T) {
 	o := &streamOpener{opens: []*lateStream{{err: refused}, {events: []StreamEvent{{Final: final}}}}}
 	r := streamRig(o)
 	s, _ := r.client.Stream(t.Context(), Request{Messages: conversation(10, func(int) string { return "x" })})
-	drain(s)
+	if _, err := drain(s); err != nil {
+		t.Fatalf("drain = %v", err)
+	}
 	if r.client.base != 77 || r.client.baseLen != len(o.asked[1].Messages) {
 		t.Fatalf("base %d, baseLen %d; want 77 and %d (the retried view)",
 			r.client.base, r.client.baseLen, len(o.asked[1].Messages))
