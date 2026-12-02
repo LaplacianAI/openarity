@@ -134,8 +134,11 @@ func (t *transcript) settle() {
 	}
 }
 
-// block starts something new: a blank line after whatever came before.
+// block starts something new: a blank line after whatever came before. A
+// script's result after it no longer follows its calls, so it repeats its
+// call line.
 func (t *transcript) block() {
+	t.cell = ""
 	t.settle()
 	t.showStep()
 	if t.printed {
@@ -931,12 +934,13 @@ func (t *transcript) close() {
 }
 
 func (t *transcript) clip(s string) string {
-	return clipWidth(s, t.width)
+	return clipWidth(s, max(t.width-len(t.indent), 1))
 }
 
-// clipAfter cuts s to the columns left once prefix is on the line.
+// clipAfter cuts s to the columns left once prefix is on the line, and the
+// indent of a script's call before it.
 func (t *transcript) clipAfter(prefix, s string) string {
-	return clipWidth(s, max(t.width-lipgloss.Width(prefix), 1))
+	return clipWidth(s, max(t.width-len(t.indent)-lipgloss.Width(prefix), 1))
 }
 
 // arguments is a tool call's JSON arguments as name: value pairs, in the

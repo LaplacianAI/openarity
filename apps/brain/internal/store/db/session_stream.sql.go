@@ -282,7 +282,7 @@ FROM (
     WHERE e.session_id = $1::uuid AND e.session_seq > $2::bigint
       -- A script's own calls are the run's record, not the conversation's: it
       -- shows the script as one call, as a channel says one line for it.
-      AND NOT (e.kind IN ('tool_call', 'tool_result') AND e.payload ? 'parent')
+      AND NOT (e.kind IN ('tool_call', 'tool_result') AND coalesce(e.payload->>'parent', '') <> '')
 ) x
 ORDER BY x.seq
 LIMIT $3

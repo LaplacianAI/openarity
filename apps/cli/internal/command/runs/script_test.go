@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
+
 	"github.com/LaplacianAI/openarity/apps/cli/internal/clitest"
 )
 
@@ -51,19 +53,67 @@ func TestAScriptsCallsAreIndentedUnderIt(t *testing.T) {
 
 // Each way a script ends reads as itself, with what it threw.
 func TestAScriptsEndingIsSaid(t *testing.T) {
-	for cell, want := range map[string]string{
-		`{"status":"error","error":{"name":"TypeError","message":"x is undefined","frame":"line 3"},"calls":1}`: "  ⎿  failed · 1 call · 9ms\n     TypeError: x is undefined\n     at line 3\n",
-		`{"status":"timeout","calls":0}`: "  ⎿  ran out of time · 0 calls · 9ms\n",
-		`{"status":"limit","error":{"name":"LimitError","message":"a script makes 50 calls at most"},"calls":50}`: "  ⎿  hit a limit · 50 calls · 9ms\n     LimitError: a script makes 50 calls at most\n",
-		`{"status":"ok","value":"a very long value","clipped":true,"calls":3}`:                                    "  ⎿  ok · 3 calls · 9ms\n     returned (cut):\n     \"a very long value\"\n",
+	for _, tc := range []struct {
+		name, outcome, want string
+	}{
+		{
+			"failed", `{"status":"error","error":{"name":"TypeError","message":"x is undefined","frame":"line 3"},"calls":1}`,
+			"  ⎿  failed · 1 call · 9ms\n     TypeError: x is undefined\n     at line 3\n",
+		},
+		{"ran out of time", `{"status":"timeout","calls":0}`, "  ⎿  ran out of time · 0 calls · 9ms\n"},
+		{
+			"hit a limit", `{"status":"limit","error":{"name":"LimitError","message":"a script makes 50 calls at most"},"calls":50}`,
+			"  ⎿  hit a limit · 50 calls · 9ms\n     LimitError: a script makes 50 calls at most\n",
+		},
+		{
+			"cut value", `{"status":"ok","value":"a very long value","clipped":true,"calls":3}`,
+			"  ⎿  ok · 3 calls · 9ms\n     returned (cut):\n     \"a very long value\"\n",
+		},
+		{"nothing returned", `{"status":"ok","value":null,"calls":0}`, "  ⎿  ok · 0 calls · 9ms\n\n"},
 	} {
-		stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
-			frameOf("2", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(cell)+`,"duration_ms":9}`) +
-			frameOf("", "end", `{"status":"succeeded"}`)
-		clitest.Routes(t, eventsRoute(http.StatusOK, stream))
-		out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
-		if !strings.Contains(out, "⏺ run_code(1 line)\n"+want) {
-			t.Errorf("%s =\n%s\nwant\n%s", cell, out, want)
+		t.Run(tc.name, func(t *testing.T) {
+			stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+				frameOf("2", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(tc.outcome)+`,"duration_ms":9}`) +
+				frameOf("", "end", `{"status":"succeeded"}`)
+			clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+			out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+			if !strings.Contains(out, "⏺ run_code(1 line)\n"+tc.want) {
+				t.Errorf("%s =\n%s\nwant\n%s", tc.outcome, out, tc.want)
+			}
+		})
+	}
+}
+
+// Something printed between a script's last call and its result, a person
+// asked in it, means the result no longer follows its calls: it repeats its
+// script's call line rather than read as the request's.
+func TestAScriptsResultAfterARequestRepeatsItsCall(t *testing.T) {
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+		frameOf("2", "tool_call", `{"id":"c1#1","name":"mail__send","arguments":"{}","parent":"c1"}`) +
+		frameOf("3", "tool_result", `{"id":"c1#1","name":"mail__send","error":"I asked a person","duration_ms":1,"parent":"c1"}`) +
+		frameOf("4", "approval_requested", `{"approval_id":"0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e61","call_id":"c1#1","tool":"mail__send","class":"write","summary":"send a mail","code":"4F2K"}`) +
+		frameOf("5", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(`{"status":"ok","calls":1}`)+`,"duration_ms":5}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if !strings.Contains(out, "\n\n⏺ run_code(1 line)\n  ⎿  ok · 1 call · 5ms\n") {
+		t.Errorf("the script's result after a request =\n%s", out)
+	}
+}
+
+// A script's call line, indented, is clipped to the terminal with its
+// indent counted.
+func TestAScriptsCallsFitTheWidth(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
+		frameOf("2", "tool_call", `{"id":"c1#1","name":"crm__search","arguments":"{\"q\":\"`+long+`\",\"r\":\"`+long+`\",\"s\":\"`+long+`\"}","parent":"c1"}`) +
+		frameOf("3", "tool_result", `{"id":"c1#1","name":"crm__search","output":"`+long+`","duration_ms":1,"parent":"c1"}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	for _, line := range strings.Split(out, "\n") {
+		if w := lipgloss.Width(line); w > fallbackWidth {
+			t.Errorf("a line is %d columns, wider than %d: %q", w, fallbackWidth, line)
 		}
 	}
 }
@@ -141,9 +191,9 @@ func TestVerboseShowsTheScript(t *testing.T) {
 // A script's logs, value and error are the script's: nothing in them reaches
 // the terminal as a control, and a newline in its error cannot forge a line.
 func TestAScriptCannotDriveTheTerminal(t *testing.T) {
-	cell := `{"status":"error","error":{"name":"E\u001b[2J","message":"bad\n⏺ forged()"},"value":"\u202eevil","calls":0,"logs":"\u009b31mred"}`
+	hostile := `{"status":"error","error":{"name":"E\u001b[2J","message":"bad\n⏺ forged()"},"value":"\u202eevil","calls":0,"logs":"\u009b31mred"}`
 	stream := frameOf("1", "tool_call", `{"id":"c1","name":"run_code","arguments":`+scriptArgs("return 1")+`}`) +
-		frameOf("2", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(cell)+`,"duration_ms":1}`) +
+		frameOf("2", "tool_result", `{"id":"c1","name":"run_code","output":`+cellOutput(hostile)+`,"duration_ms":1}`) +
 		frameOf("", "end", `{"status":"succeeded"}`)
 	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
 	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
