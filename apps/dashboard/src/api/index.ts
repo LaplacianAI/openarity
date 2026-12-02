@@ -24,6 +24,7 @@ import type {
   BlueprintChange,
   BlueprintDiscovered,
   BlueprintPlan,
+  BuiltinSkill,
   Channel,
   ChannelPairing,
   CreateChannelRequest,
@@ -661,6 +662,11 @@ export function replaceSkill(teamId: string, skillId: string, upload: SkillUploa
 
 export function importSkill(teamId: string, source: string): Promise<Skill> {
   return request<Skill>(`/teams/${teamId}/skills/import`, { method: "POST", body: { source } });
+}
+
+/** The skills this brain ships; a team adds one by importing its source. */
+export function listBuiltinSkills(teamId: string): Promise<{ skills: BuiltinSkill[] }> {
+  return request<{ skills: BuiltinSkill[] }>(`/teams/${teamId}/skills/builtin`);
 }
 
 export function syncSkill(teamId: string, skillId: string): Promise<Skill> {

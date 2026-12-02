@@ -17,6 +17,7 @@ import { nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { ListedSkill } from "@/api/types";
+import { BuiltinSkills, UpdateReady } from "@/components/builtin-skills";
 import { Time } from "@/components/facts";
 import { Field, ReadOnlyNote } from "@/components/registry-bits";
 import { ErrorState } from "@/components/states";
@@ -46,6 +47,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { fileSize } from "@/lib/format";
 import { count } from "@/lib/runs";
@@ -148,7 +150,10 @@ function Skills() {
                     </div>
                   </TableCell>
                   <TableCell label="Source" className="whitespace-nowrap">
-                    {sourceWords(s.source)}
+                    <span className="flex flex-wrap items-center gap-x-2">
+                      {sourceWords(s.source)}
+                      {s.update_available ? <UpdateReady /> : null}
+                    </span>
                   </TableCell>
                   <TableCell
                     label="Held by"
@@ -198,6 +203,7 @@ function Skills() {
       {teamId && canWrite ? (
         <AddSkill
           teamId={teamId}
+          team={rows}
           open={adding}
           onClose={() => setAdding(false)}
           onAdded={(id) => {
@@ -205,6 +211,7 @@ function Skills() {
             setAdding(false);
             setShown(id);
           }}
+          onBuiltin={changed}
         />
       ) : null}
     </div>
@@ -274,19 +281,26 @@ function SkillPicker({
 }
 
 /**
- * Adding a skill, in a sheet beside the list: imported from where it lives,
- * or uploaded from this machine. The brain's refusal is shown here, as it is.
+ * Adding a skill, in a sheet beside the list: one the brain ships, or the
+ * team's own, imported from where it lives or uploaded from this machine.
+ * The brain's refusal is shown here, as it is.
  */
 function AddSkill({
   teamId,
+  team,
   open,
   onClose,
   onAdded,
+  onBuiltin,
 }: {
   teamId: string;
+  team: ListedSkill[];
   open: boolean;
   onClose: () => void;
+  /** One of the team's own came in: the sheet closes and it opens. */
   onAdded: (id: string) => void;
+  /** A built-in came in: the sheet stays, so another can follow. */
+  onBuiltin: () => void;
 }) {
   const [source, setSource] = useState("");
   const imported = useMutation({
@@ -321,60 +335,74 @@ function AddSkill({
         <SheetHeader>
           <SheetTitle>Add a skill</SheetTitle>
           <SheetDescription>
-            A folder with SKILL.md at the top. Its name and description come from that file.
+            One this brain ships, or the team's own: a folder with SKILL.md at the top, whose name
+            and description come from that file.
           </SheetDescription>
         </SheetHeader>
 
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            upload.reset();
-            if (source.trim()) imported.mutate();
-          }}
-        >
-          <Field
-            label="Import from"
-            htmlFor="skill-source"
-            hint="A GitHub folder, as github:owner/repo/path@ref, or the https address of a zip from a host this brain allows."
-          >
-            <Input
-              id="skill-source"
-              value={source}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(e) => setSource(e.target.value)}
-            />
-          </Field>
-          <Button type="submit" disabled={!source.trim() || busy} loading={imported.isPending}>
-            Import
-          </Button>
-        </form>
+        <Tabs defaultValue="builtin">
+          <TabsList>
+            <TabsTrigger value="builtin">Built in</TabsTrigger>
+            <TabsTrigger value="own">Your own</TabsTrigger>
+          </TabsList>
 
-        <section aria-labelledby="skill-upload" className="space-y-2 border-t border-rule pt-4">
-          <h3 id="skill-upload" className="text-sm font-medium">
-            Or upload it from this machine
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            <SkillPicker
-              disabled={busy}
-              onPick={(body) => {
-                imported.reset();
-                upload.mutate(body);
+          <TabsContent value="builtin">
+            <BuiltinSkills teamId={teamId} team={team} onAdded={onBuiltin} />
+          </TabsContent>
+
+          <TabsContent value="own" className="space-y-4">
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                upload.reset();
+                if (source.trim()) imported.mutate();
               }}
-              folderButton="Upload folder"
-              zipButton="Upload zip"
-              folderLabel="Skill folder"
-              zipLabel="Skill zip"
-            />
-          </div>
-        </section>
+            >
+              <Field
+                label="Import from"
+                htmlFor="skill-source"
+                hint="A GitHub folder, as github:owner/repo/path@ref, or the https address of a zip from a host this brain allows."
+              >
+                <Input
+                  id="skill-source"
+                  value={source}
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(e) => setSource(e.target.value)}
+                />
+              </Field>
+              <Button type="submit" disabled={!source.trim() || busy} loading={imported.isPending}>
+                Import
+              </Button>
+            </form>
 
-        {failed ? (
-          <p role="alert" className="text-sm text-destructive">
-            {failed.message}
-          </p>
-        ) : null}
+            <section aria-labelledby="skill-upload" className="space-y-2 border-t border-rule pt-4">
+              <h3 id="skill-upload" className="text-sm font-medium">
+                Or upload it from this machine
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                <SkillPicker
+                  disabled={busy}
+                  onPick={(body) => {
+                    imported.reset();
+                    upload.mutate(body);
+                  }}
+                  folderButton="Upload folder"
+                  zipButton="Upload zip"
+                  folderLabel="Skill folder"
+                  zipLabel="Skill zip"
+                />
+              </div>
+            </section>
+
+            {failed ? (
+              <p role="alert" className="text-sm text-destructive">
+                {failed.message}
+              </p>
+            ) : null}
+          </TabsContent>
+        </Tabs>
       </SheetContent>
     </Sheet>
   );
@@ -403,7 +431,7 @@ function SkillDetail({
     mutationFn: () => syncSkill(teamId, skill.id),
     onSuccess: () => {
       onChanged();
-      toast.success(`Synced ${skill.name}`);
+      toast.success(skill.update_available ? `Updated ${skill.name}` : `Synced ${skill.name}`);
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -427,7 +455,13 @@ function SkillDetail({
           updated <Time iso={skill.updated_at} />
         </span>
       </p>
-      {s?.source_ref ? (
+      {skill.update_available ? (
+        <p className="flex items-start gap-2 text-xs text-muted-foreground">
+          <UpdateReady />
+          <span>This brain ships a different version of this skill.</span>
+        </p>
+      ) : null}
+      {s?.source_ref && skill.source !== "builtin" ? (
         <p className="text-xs text-muted-foreground">
           From <Mono className="break-all text-foreground">{s.source_ref}</Mono>
           {s.source_sha ? (
@@ -480,8 +514,12 @@ function SkillDetail({
       {canWrite ? (
         <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-rule pt-4">
           {skill.source !== "upload" ? (
-            <Button variant="outline" loading={sync.isPending} onClick={() => sync.mutate()}>
-              Sync
+            <Button
+              variant={skill.update_available ? "default" : "outline"}
+              loading={sync.isPending}
+              onClick={() => sync.mutate()}
+            >
+              {skill.update_available ? "Update" : "Sync"}
             </Button>
           ) : null}
           <Button variant="outline" onClick={() => setReplacing(true)}>

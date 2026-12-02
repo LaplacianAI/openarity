@@ -1,6 +1,7 @@
 import type { SkillUpload } from "@/api";
-import type { ListedSkill } from "@/api/types";
+import type { BuiltinSkill, ListedSkill, TeamSettings } from "@/api/types";
 import { count } from "@/lib/runs";
+import { storedImage } from "@/lib/team-settings/room-image";
 
 /**
  * What a folder picker hands back, turned into what the brain reads: each
@@ -22,6 +23,8 @@ export function sourceWords(source: string): string {
       return "GitHub";
     case "url":
       return "Zip from a link";
+    case "builtin":
+      return "Built in";
     default:
       return "Uploaded";
   }
@@ -30,4 +33,31 @@ export function sourceWords(source: string): string {
 /** Who holds it: "3 agents", or "No agent", which is what is worth noticing. */
 export function heldBy(s: ListedSkill): string {
   return s.agent_count === 0 ? "No agent" : count(s.agent_count, "agent");
+}
+
+/**
+ * What a built-in skill offers this team: to be added, already added, or
+ * blocked because the team has its own skill of that name. Only the skills
+ * loaded so far are known; the brain refuses a name taken further down the
+ * list, and says so.
+ */
+export type BuiltinOffer = "add" | "added" | "taken";
+
+export function builtinOffer(b: BuiltinSkill, team: ListedSkill[]): BuiltinOffer {
+  const same = team.find((s) => s.name === b.name);
+  if (!same) return "add";
+  return same.source === "builtin" ? "added" : "taken";
+}
+
+/**
+ * What the team's rooms lack to run a built-in skill's scripts: a sandbox at
+ * all, or the Standard image. Nothing is said until the settings are read,
+ * nor for an E2B template of the team's own, which is its rooms' image and
+ * may well hold the tools.
+ */
+export function builtinNeeds(settings: TeamSettings | undefined): "sandbox" | "standard" | null {
+  if (!settings) return null;
+  if ((settings.sandbox?.provider ?? "none") === "none") return "sandbox";
+  if (settings.sandbox.template) return null;
+  return storedImage(settings) === "standard" ? null : "standard";
 }
