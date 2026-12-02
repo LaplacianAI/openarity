@@ -400,17 +400,31 @@ func TestABuiltinSourceIsReadFromTheBrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := builtin.Find("docx")
-	if imp.Kind != "builtin" || imp.Ref != "builtin:docx" || imp.SHA != want.SHA || len(imp.Entries) != len(want.Entries) {
+	want, ok := builtin.Find("docx")
+	if !ok {
+		t.Fatal("the brain ships no docx")
+	}
+	if imp.Kind != builtin.Kind || imp.Ref != "builtin:docx" || imp.SHA != want.SHA || len(imp.Entries) != len(want.Entries()) {
 		t.Errorf("imp = %s %s %s with %d entries", imp.Kind, imp.Ref, imp.SHA, len(imp.Entries))
 	}
 }
 
+// Anything after the prefix that is not a shipped name is not a source, and
+// the refusal names what is shipped.
 func TestAnUnknownBuiltinSkillIsNotASource(t *testing.T) {
 	t.Parallel()
 
-	_, err := Hub{}.Fetch(t.Context(), "builtin:gone")
-	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "docx, pdf, pptx, xlsx") {
-		t.Errorf("err = %v, want ErrInvalid naming what exists", err)
+	var names []string
+	for _, s := range builtin.All() {
+		names = append(names, s.Name)
+	}
+	for _, source := range []string{"builtin:gone", "builtin:", "builtin:PDF", "builtin: pdf", "builtin:../pdf", "builtin:pdf@main"} {
+		_, err := Hub{}.Fetch(t.Context(), source)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), strings.Join(names, ", ")) {
+			t.Errorf("Fetch(%q) = %v, want ErrInvalid naming %v", source, err, names)
+		}
+	}
+	if _, err := (Hub{}).Fetch(t.Context(), "BUILTIN:pdf"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Fetch(BUILTIN:pdf) = %v, want ErrInvalid", err)
 	}
 }

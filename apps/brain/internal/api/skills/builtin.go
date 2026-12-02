@@ -7,9 +7,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/skill/builtin"
 )
 
-// builtin lists the skills the brain ships. A team adds one by importing its
-// source.
-func (h *handler) builtin(w http.ResponseWriter, r *http.Request) {
+// listBuiltin lists the skills the brain ships. A team adds one by importing
+// its source.
+func (h *handler) listBuiltin(w http.ResponseWriter, r *http.Request) {
 	if _, ok := api.RequireTeam(w, r, h.logger); !ok {
 		return
 	}
@@ -24,12 +24,16 @@ func (h *handler) builtin(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, h.logger, http.StatusOK, out)
 }
 
-// updateAvailable is a built-in skill whose recorded version is not the one
-// the brain ships. A skill the brain no longer ships has nothing to update to.
+// updateAvailable reports whether a built-in skill's recorded version differs
+// from the one this brain ships, so a sync would change it. That is usually an
+// upgrade; after the brain is rolled back it is the older version. A skill the
+// brain no longer ships has nothing to sync to.
 func updateAvailable(source string, ref, sha *string) bool {
-	if source != "builtin" || ref == nil || sha == nil {
+	if source != builtin.Kind || ref == nil || sha == nil {
 		return false
 	}
-	s, ok := builtin.Find(*ref)
+	// A ref that is not builtin:<name> parses as no name, which is not shipped.
+	name, _ := builtin.Parse(*ref)
+	s, ok := builtin.Find(name)
 	return ok && s.SHA != *sha
 }

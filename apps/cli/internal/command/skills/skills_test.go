@@ -389,8 +389,8 @@ func TestAWaitingUpdateIsShown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skills get: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "available") || !strings.Contains(out, "oa skills sync") {
-		t.Errorf("get does not show the update:\n%s", out)
+	if !strings.Contains(out, "available") || !strings.Contains(out, "oa skills sync platform pdf") {
+		t.Errorf("get does not show the update and the command that takes it:\n%s", out)
 	}
 
 	out, err = clitest.Execute(t, commands, "skills", "list", "platform")
@@ -399,5 +399,48 @@ func TestAWaitingUpdateIsShown(t *testing.T) {
 	}
 	if strings.Count(out, "update available") != 1 {
 		t.Errorf("want one row with an update:\n%s", out)
+	}
+}
+
+// The catalog in json is the brain's envelope, every field kept.
+func TestBuiltinPrintsTheCatalogAsJSON(t *testing.T) {
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/skills/builtin": {Status: http.StatusOK, Body: builtins},
+	}))
+
+	out, err := clitest.Execute(t, commands, "skills", "builtin", "platform", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Skills []map[string]any `json:"skills"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Skills) != 2 || got.Skills[1]["sha"] != "bb" {
+		t.Fatalf("not the catalog: %v\n%s", err, out)
+	}
+}
+
+// A built-in is imported by its source, sent as typed.
+func TestImportingABuiltinSendsItsSource(t *testing.T) {
+	added := strings.Replace(strings.Replace(oneSkill, `"source":"github"`, `"source":"builtin"`, 1),
+		"github:acme/skills/pdf@main", "builtin:pdf", 1)
+	script := clitest.Routes(t, routes(map[string]clitest.Reply{
+		"POST /teams/{id}/skills/import": {Status: http.StatusCreated, Body: added},
+	}))
+
+	out, err := clitest.Execute(t, commands, "skills", "import", "platform", "builtin:pdf")
+	if err != nil {
+		t.Fatalf("skills import: %v\n%s", err, out)
+	}
+	calls := script.All()
+	var sent struct {
+		Source string `json:"source"`
+	}
+	last := calls[len(calls)-1]
+	if err := json.Unmarshal([]byte(last.Body), &sent); err != nil || sent.Source != "builtin:pdf" {
+		t.Fatalf("sent %s: %v", last.Body, err)
+	}
+	if !strings.Contains(out, "imported") || !strings.Contains(out, "builtin:pdf") {
+		t.Errorf("missing the import:\n%s", out)
 	}
 }

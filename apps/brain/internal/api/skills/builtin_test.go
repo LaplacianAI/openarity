@@ -83,8 +83,9 @@ func TestImportingABuiltinSkillStoresTheShippedVersion(t *testing.T) {
 		got.SourceSHA == nil || *got.SourceSHA != pdf.SHA || got.UpdateAvailable {
 		t.Errorf("imported = %+v", got.summary)
 	}
-	if got.Compatibility == nil || *got.Compatibility != pdf.Compatibility || len(got.Files) != len(pdf.Entries)-1 {
-		t.Errorf("compatibility %v, %d files; want %q and %d", got.Compatibility, len(got.Files), pdf.Compatibility, len(pdf.Entries)-1)
+	// SKILL.md is the skill's frontmatter and body, not one of its files.
+	if files := len(pdf.Entries()) - 1; got.Compatibility == nil || *got.Compatibility != pdf.Compatibility || len(got.Files) != files {
+		t.Errorf("compatibility %v, %d files; want %q and %d", got.Compatibility, len(got.Files), pdf.Compatibility, files)
 	}
 }
 
@@ -126,6 +127,7 @@ func TestOnlyAShippedBuiltinCanHaveAnUpdate(t *testing.T) {
 	cases := map[string]harness.SkillOrigin{
 		"github":          {Source: "github", Ref: text("builtin:pdf"), SHA: text(oldSHA)},
 		"no longer built": {Source: "builtin", Ref: text("builtin:gone"), SHA: text(oldSHA)},
+		"not a source":    {Source: "builtin", Ref: text("pdf"), SHA: text(oldSHA)},
 		"current":         {Source: "builtin", Ref: text("builtin:pdf"), SHA: text(shipped(t, "pdf").SHA)},
 	}
 	for name, o := range cases {
@@ -138,5 +140,56 @@ func TestOnlyAShippedBuiltinCanHaveAnUpdate(t *testing.T) {
 	}
 	if updateAvailable("upload", nil, nil) {
 		t.Error("an upload has an update")
+	}
+}
+
+// Every shipped skill can be added, under its own name.
+func TestEveryBuiltinSkillCanBeAdded(t *testing.T) {
+	t.Parallel()
+
+	teamID := uuid.New()
+	s := newRouteStore()
+	b := newBucket(s.txStore)
+	for _, want := range builtin.All() {
+		rec := callWith(t, s, b, hub.Hub{}, &fakeAuthz{allowed: true}, memberOf(teamID), http.MethodPost, importPath(teamID),
+			importBody(t, want.Source()))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("%s: status = %d (%s)", want.Name, rec.Code, rec.Body)
+		}
+		if got := decodeDetail(t, rec); got.Name != want.Name || got.Source != builtin.Kind {
+			t.Errorf("%s: imported %s from %s", want.Name, got.Name, got.Source)
+		}
+	}
+}
+
+// A source that only looks built in is refused before anything is written.
+func TestAnUnknownBuiltinSourceWritesNothing(t *testing.T) {
+	t.Parallel()
+
+	teamID := uuid.New()
+	s := newRouteStore()
+	b := newBucket(s.txStore)
+	for _, source := range []string{"builtin:gone", "builtin:", "BUILTIN:pdf", "builtin:../pdf"} {
+		rec := callWith(t, s, b, hub.Hub{}, &fakeAuthz{allowed: true}, memberOf(teamID), http.MethodPost, importPath(teamID),
+			importBody(t, source))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: status = %d, want 400 (%s)", source, rec.Code, rec.Body)
+		}
+	}
+	if s.wrote() {
+		t.Error("a refused source wrote a skill")
+	}
+}
+
+// The catalog's path is not taken for a skill id, even when a team has a
+// skill named builtin.
+func TestTheCatalogPathIsNotASkill(t *testing.T) {
+	t.Parallel()
+
+	named := aSkill(uuid.New(), "builtin")
+	rec := call(t, newRouteStore(named), nil, &fakeAuthz{}, memberOf(named.TeamID), http.MethodGet, builtinPath(named.TeamID), nothing)
+	var got builtinList
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil || len(got.Skills) != len(builtin.All()) {
+		t.Fatalf("status %d, %v: %s; want the catalog", rec.Code, err, rec.Body)
 	}
 }

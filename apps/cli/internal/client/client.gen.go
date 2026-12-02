@@ -2622,7 +2622,7 @@ type BuiltinSkill struct {
 	// Name Examples: pdf
 	Name string `json:"name" yaml:"name"`
 
-	// Sha The version the brain ships; an added skill whose `source_sha` differs has an update
+	// Sha The version this brain ships; an added skill whose `source_sha` differs has `update_available`
 	Sha string `json:"sha" yaml:"sha"`
 
 	// Source What to import to add it
@@ -3713,9 +3713,10 @@ type ListedSkill struct {
 	Source ListedSkillSource  `json:"source" yaml:"source"`
 	TeamID openapi_types.UUID `json:"team_id" yaml:"team_id"`
 
-	// UpdateAvailable A built-in skill whose version is older than the one the brain now
-	// ships; a sync applies it. Always false for other sources, which are
-	// not checked until they are synced.
+	// UpdateAvailable Whether a built-in skill's version differs from the one this brain
+	// ships, so a sync would change it: usually an upgrade, or the older
+	// version after the brain is rolled back. Always false for other
+	// sources, which are not checked until they are synced.
 	UpdateAvailable bool      `json:"update_available" yaml:"update_available"`
 	UpdatedAt       time.Time `json:"updated_at" yaml:"updated_at"`
 }
@@ -5081,9 +5082,10 @@ type Skill struct {
 	SourceSha *string            `json:"source_sha,omitempty" yaml:"source_sha,omitempty"`
 	TeamID    openapi_types.UUID `json:"team_id" yaml:"team_id"`
 
-	// UpdateAvailable A built-in skill whose version is older than the one the brain now
-	// ships; a sync applies it. Always false for other sources, which are
-	// not checked until they are synced.
+	// UpdateAvailable Whether a built-in skill's version differs from the one this brain
+	// ships, so a sync would change it: usually an upgrade, or the older
+	// version after the brain is rolled back. Always false for other
+	// sources, which are not checked until they are synced.
 	UpdateAvailable bool      `json:"update_available" yaml:"update_available"`
 	UpdatedAt       time.Time `json:"updated_at" yaml:"updated_at"`
 }
@@ -5145,9 +5147,10 @@ type SkillSummary struct {
 	Source SkillSummarySource `json:"source" yaml:"source"`
 	TeamID openapi_types.UUID `json:"team_id" yaml:"team_id"`
 
-	// UpdateAvailable A built-in skill whose version is older than the one the brain now
-	// ships; a sync applies it. Always false for other sources, which are
-	// not checked until they are synced.
+	// UpdateAvailable Whether a built-in skill's version differs from the one this brain
+	// ships, so a sync would change it: usually an upgrade, or the older
+	// version after the brain is rolled back. Always false for other
+	// sources, which are not checked until they are synced.
 	UpdateAvailable bool      `json:"update_available" yaml:"update_available"`
 	UpdatedAt       time.Time `json:"updated_at" yaml:"updated_at"`
 }
@@ -8513,7 +8516,8 @@ type ClientInterface interface {
 	// `source_sha`, the whole directory is replaced; when it names the same
 	// one, nothing is written and the skill is returned as it is.
 	//
-	// A skill that was uploaded has no source, and answers 409.
+	// A skill that was uploaded has no source, and answers 409. A built-in
+	// skill this brain no longer ships answers 400, and is left as it is.
 	//
 	// Corresponds with POST /teams/{id}/skills/{skillID}/sync (the `SyncSkill` operationId).
 	SyncSkill(ctx context.Context, id TeamID, skillID SkillID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12218,7 +12222,8 @@ func (c *Client) GetSkillFile(ctx context.Context, id TeamID, skillID SkillID, p
 // `source_sha`, the whole directory is replaced; when it names the same
 // one, nothing is written and the skill is returned as it is.
 //
-// A skill that was uploaded has no source, and answers 409.
+// A skill that was uploaded has no source, and answers 409. A built-in
+// skill this brain no longer ships answers 400, and is left as it is.
 //
 // Corresponds with POST /teams/{id}/skills/{skillID}/sync (the `SyncSkill` operationId).
 func (c *Client) SyncSkill(ctx context.Context, id TeamID, skillID SkillID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21330,7 +21335,8 @@ type ClientWithResponsesInterface interface {
 	// `source_sha`, the whole directory is replaced; when it names the same
 	// one, nothing is written and the skill is returned as it is.
 	//
-	// A skill that was uploaded has no source, and answers 409.
+	// A skill that was uploaded has no source, and answers 409. A built-in
+	// skill this brain no longer ships answers 400, and is left as it is.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -30336,7 +30342,8 @@ func (c *ClientWithResponses) GetSkillFileWithResponse(ctx context.Context, id T
 // `source_sha`, the whole directory is replaced; when it names the same
 // one, nothing is written and the skill is returned as it is.
 //
-// A skill that was uploaded has no source, and answers 409.
+// A skill that was uploaded has no source, and answers 409. A built-in
+// skill this brain no longer ships answers 400, and is left as it is.
 //
 // Returns a wrapper object for the known response body format(s).
 //

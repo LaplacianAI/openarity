@@ -11,36 +11,98 @@ import (
 	"testing/fstest"
 )
 
-// sandbox is the image's copy, vendored from the same commit by the same
-// script. These tests read it from the repository.
-const sandbox = "../../../../../deployment/sandbox/skills"
+// The image's copy and its Dockerfile, read from the repository: the brain's
+// copy is only right beside them.
+const (
+	sandbox    = "../../../../../deployment/sandbox/skills"
+	dockerfile = "../../../../../deployment/sandbox/Dockerfile"
+)
 
-const compatibility = "compatibility: Needs the Standard room image and a workspace.\n"
+// changes is changes.txt, the two edits vendor-skills makes, as the test
+// reads them back.
+type changes struct{ root, compatibility, preface string }
+
+func readChanges(t *testing.T) changes {
+	t.Helper()
+	data, err := os.ReadFile("changes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := func(key string) string {
+		m := regexp.MustCompile(`(?m)^` + key + ` (.+)$`).FindSubmatch(data)
+		if m == nil {
+			t.Fatalf("changes.txt sets no %s", key)
+		}
+		return string(m[1])
+	}
+	return changes{field("root"), field("compatibility"), field("preface")}
+}
 
 func TestTheBrainShipsTheFourSkills(t *testing.T) {
 	t.Parallel()
 
-	if got, want := Names(), []string{"docx", "pdf", "pptx", "xlsx"}; !slices.Equal(got, want) {
-		t.Fatalf("Names() = %v, want %v", got, want)
-	}
+	c := readChanges(t)
+	var names []string
 	for _, s := range All() {
-		if s.Compatibility != "Needs the Standard room image and a workspace." || s.License == "" || len(s.SHA) != 64 {
+		names = append(names, s.Name)
+		if s.Compatibility != c.compatibility || s.License == "" || len(s.SHA) != 64 {
 			t.Errorf("%s: compatibility %q, license %q, sha %q", s.Name, s.Compatibility, s.License, s.SHA)
 		}
-		if found, ok := Find(s.Source()); !ok || found.Name != s.Name {
-			t.Errorf("Find(%q) = %v, %v", s.Source(), found.Name, ok)
+		if name, ok := Parse(s.Source()); !ok || name != s.Name {
+			t.Errorf("Parse(%q) = %q, %v", s.Source(), name, ok)
+		}
+		if found, ok := Find(s.Name); !ok || found.SHA != s.SHA {
+			t.Errorf("Find(%q) = %v, %v", s.Name, found.Name, ok)
 		}
 	}
-	if _, ok := Find("builtin:gone"); ok {
-		t.Error("Find found a skill the brain does not ship")
+	if want := []string{"docx", "pdf", "pptx", "xlsx"}; !slices.Equal(names, want) {
+		t.Fatalf("All() = %v, want %v", names, want)
 	}
 }
 
-// The text a run reads and the scripts it runs come from one commit, and the
-// brain's SKILL.md is upstream's with exactly the two changes NOTICE names.
+// Parse takes the exact prefix and a name; Find takes only a shipped name.
+func TestABuiltinSourceIsTheExactPrefixAndAName(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range []string{"", "builtin:", "BUILTIN:pdf", "github:builtin:pdf", "pdf"} {
+		if name, ok := Parse(bad); ok || name != "" {
+			t.Errorf("Parse(%q) = %q, true", bad, name)
+		}
+	}
+	for _, unknown := range []string{"builtin:pdf", "PDF", " pdf", "../pdf", "pdf@main", "gone"} {
+		if _, ok := Find(unknown); ok {
+			t.Errorf("Find(%q) found a skill", unknown)
+		}
+	}
+}
+
+// A caller that changes what it was handed changes nothing for the next.
+func TestTheCatalogIsNotChangedThroughWhatItHandsOut(t *testing.T) {
+	t.Parallel()
+
+	pdf, _ := Find("pdf")
+	got := pdf.Entries()
+	got[0].Data[0] ^= 0xff
+	got[0].Path = "changed"
+	all := All()
+	all[0].Name = "changed"
+
+	again, _ := Find("pdf")
+	if e := again.Entries(); e[0].Path == "changed" || bytes.Equal(e[0].Data, got[0].Data) {
+		t.Error("changing the entries handed out changed the catalog")
+	}
+	if All()[0].Name == "changed" {
+		t.Error("changing All() changed the catalog")
+	}
+}
+
+// The text a run reads and the scripts it runs come from one commit. The
+// brain holds exactly the image's top-level files, and its SKILL.md is
+// upstream's with exactly the two changes in changes.txt.
 func TestTheBrainsCopyMatchesTheImagesCommit(t *testing.T) {
 	t.Parallel()
 
+	c := readChanges(t)
 	upstream, err := os.ReadFile(filepath.Join(sandbox, "UPSTREAM"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +116,10 @@ func TestTheBrainsCopyMatchesTheImagesCommit(t *testing.T) {
 		t.Run(s.Name, func(t *testing.T) {
 			t.Parallel()
 			ours := map[string][]byte{}
-			for _, e := range s.Entries {
+			for _, e := range s.Entries() {
+				if strings.Contains(e.Path, "/") {
+					t.Errorf("the brain holds %s; only top-level files belong here", e.Path)
+				}
 				ours[e.Path] = e.Data
 			}
 			if !bytes.Contains(ours["NOTICE"], commit[1]) {
@@ -65,11 +130,16 @@ func TestTheBrainsCopyMatchesTheImagesCommit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			want := map[string]bool{"NOTICE": true}
 			for _, f := range theirs {
 				if f.IsDir() {
+					if f.Name() != "scripts" {
+						t.Errorf("the image holds %s/, which neither copy has a place for", f.Name())
+					}
 					continue
 				}
-				want, err := os.ReadFile(filepath.Join(sandbox, s.Name, f.Name()))
+				want[f.Name()] = true
+				image, err := os.ReadFile(filepath.Join(sandbox, s.Name, f.Name()))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -78,34 +148,42 @@ func TestTheBrainsCopyMatchesTheImagesCommit(t *testing.T) {
 				case !ok:
 					t.Errorf("%s is in the image but not the brain", f.Name())
 				case f.Name() == "SKILL.md":
-					if un := unchanged(t, got, s.Name); !bytes.Equal(un, want) {
-						t.Error("SKILL.md differs from the image's by more than the compatibility line and the preface")
+					if wantMD := changed(image, c, s.Name); !bytes.Equal(got, wantMD) {
+						t.Error("SKILL.md is not the image's plus exactly the compatibility line and the preface")
 					}
-				case !bytes.Equal(got, want):
+				case !bytes.Equal(got, image):
 					t.Errorf("%s differs from the image's", f.Name())
+				}
+			}
+			for p := range ours {
+				if !want[p] {
+					t.Errorf("%s is in the brain but not the image", p)
 				}
 			}
 		})
 	}
 }
 
-// unchanged takes the two openarity changes back out of a SKILL.md, failing if
-// either is missing.
-func unchanged(t *testing.T, md []byte, name string) []byte {
-	t.Helper()
-	text := string(md)
-	if !strings.Contains(text, "\n"+compatibility+"---\n") {
-		t.Fatalf("%s: no compatibility line closing the frontmatter", name)
-	}
-	text = strings.Replace(text, compatibility, "", 1)
+// changed is upstream's SKILL.md with the two changes made: the compatibility
+// line closing the frontmatter, and the preface opening the body.
+func changed(md []byte, c changes, name string) []byte {
+	head, body, _ := strings.Cut(string(md)[len("---\n"):], "\n---\n")
+	preface := strings.ReplaceAll(c.preface, "{dir}", c.root+"/"+name)
+	return []byte("---\n" + head + "\ncompatibility: " + c.compatibility + "\n---\n\n" + preface + "\n" + body)
+}
 
-	head, body, ok := strings.Cut(text[len("---\n"):], "\n---\n")
-	preface := "\n> In openarity this skill's scripts are in `/opt/openarity/skills/" + name + "`."
-	if !ok || !strings.HasPrefix(body, preface) {
-		t.Fatalf("%s: the body does not open with the preface naming its directory", name)
+// The preface tells the model where the scripts are; the image must put them
+// there.
+func TestTheImageInstallsTheScriptsWhereThePrefaceSays(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(dockerfile)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, rest, _ := strings.Cut(body[1:], "\n")
-	return []byte("---\n" + head + "\n---\n" + rest)
+	if want := "COPY deployment/sandbox/skills/ " + readChanges(t).root + "/"; !bytes.Contains(data, []byte(want)) {
+		t.Errorf("the Dockerfile has no %q", want)
+	}
 }
 
 // The version names the content: any change to any file, or a file's name,
@@ -135,21 +213,23 @@ func TestTheSHANamesTheContent(t *testing.T) {
 	}
 }
 
-// A shipped skill must parse, be named as its directory, and say what it needs.
+// A shipped skill must parse, be named as its directory, and say what it
+// needs, and each refusal says which.
 func TestABrokenBuiltinSkillDoesNotLoad(t *testing.T) {
 	t.Parallel()
 
-	cases := map[string]string{
-		"misnamed":         "---\nname: two\ndescription: One.\nlicense: MIT\ncompatibility: Any.\n---\n",
-		"no compatibility": "---\nname: one\ndescription: One.\nlicense: MIT\n---\n",
-		"no license":       "---\nname: one\ndescription: One.\ncompatibility: Any.\n---\n",
-		"not a manifest":   "no frontmatter",
+	cases := map[string]struct{ md, want string }{
+		"misnamed":         {"---\nname: two\ndescription: One.\nlicense: MIT\ncompatibility: Any.\n---\n", `names the skill "two"`},
+		"no compatibility": {"---\nname: one\ndescription: One.\nlicense: MIT\n---\n", "must state compatibility and license"},
+		"no license":       {"---\nname: one\ndescription: One.\ncompatibility: Any.\n---\n", "must state compatibility and license"},
+		"not a manifest":   {"no frontmatter", "must start with a --- line"},
 	}
-	for name, md := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := load(fstest.MapFS{"one/SKILL.md": {Data: []byte(md)}}); err == nil {
-				t.Error("load accepted it")
+			_, err := load(fstest.MapFS{"one/SKILL.md": {Data: []byte(tc.md)}})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("load = %v, want an error saying %q", err, tc.want)
 			}
 		})
 	}

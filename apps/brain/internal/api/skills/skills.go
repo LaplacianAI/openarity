@@ -63,7 +63,7 @@ func New(logger *slog.Logger, s Store, o ObjectStore, imp Importer) *api.Router 
 	r.Put("/{id}/skills/{skillID}", h.replace)
 	r.Delete("/{id}/skills/{skillID}", h.delete)
 	r.Get("/{id}/skills/{skillID}/files/{path...}", h.file)
-	r.Get("/{id}/skills/builtin", h.builtin)
+	r.Get("/{id}/skills/builtin", h.listBuiltin)
 	r.Post("/{id}/skills/import", h.importSkill)
 	r.Post("/{id}/skills/{skillID}/sync", h.sync)
 

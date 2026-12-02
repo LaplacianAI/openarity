@@ -1,0 +1,7 @@
+# The two changes openarity makes to each built-in skill's SKILL.md, read by
+# deployment/sandbox/vendor-skills, which applies them, and by builtin_test.go,
+# which checks the shipped SKILL.md is upstream's plus exactly these. {dir} is
+# the skill's directory in the standard image: root, then its name.
+root /opt/openarity/skills
+compatibility Needs the Standard room image and a workspace.
+preface > In openarity this skill's scripts are in `{dir}`. Its `scripts/` paths are relative to that directory, so run them as `python {dir}/scripts/...`. Make your files in the workspace, then deliver each with `keep_file` and `send_file`.

@@ -3,7 +3,7 @@ SET LOCAL lock_timeout = '3s';
 
 -- A skill the brain ships, added by importing builtin:<name>. Its ref is that
 -- source and its sha the shipped version's hash, so skills_source_recorded
--- holds for it as for any import. Every row there is passes the wider CHECK.
+-- holds for it as for any import. Every existing row passes the wider CHECK.
 ALTER TABLE skills
     DROP CONSTRAINT skills_source_known,
     ADD CONSTRAINT skills_source_known CHECK (source IN ('upload', 'github', 'url', 'builtin'));

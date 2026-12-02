@@ -1963,6 +1963,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BuiltinSkillList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -2050,7 +2052,8 @@ paths:
         `source_sha`, the whole directory is replaced; when it names the same
         one, nothing is written and the skill is returned as it is.
 
-        A skill that was uploaded has no source, and answers 409.
+        A skill that was uploaded has no source, and answers 409. A built-in
+        skill this brain no longer ships answers 400, and is left as it is.
       responses:
         "200":
           description: The skill, replaced or unchanged
@@ -6841,9 +6844,10 @@ components:
         update_available:
           type: boolean
           description: |
-            A built-in skill whose version is older than the one the brain now
-            ships; a sync applies it. Always false for other sources, which are
-            not checked until they are synced.
+            Whether a built-in skill's version differs from the one this brain
+            ships, so a sync would change it: usually an upgrade, or the older
+            version after the brain is rolled back. Always false for other
+            sources, which are not checked until they are synced.
         created_at:
           type: string
           format: date-time
@@ -6952,7 +6956,7 @@ components:
           description: The frontmatter's license line; the licence itself ships as LICENSE.txt
         sha:
           type: string
-          description: The version the brain ships; an added skill whose `source_sha` differs has an update
+          description: The version this brain ships; an added skill whose `source_sha` differs has `update_available`
 
     BuiltinSkillList:
       type: object

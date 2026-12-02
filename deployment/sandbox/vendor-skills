@@ -32,11 +32,25 @@ git -C "$work" init -q
 git -C "$work" fetch -q --depth 1 "$repo" "$commit"
 git -C "$work" checkout -q FETCH_HEAD
 
+# Every skill is checked before anything is replaced, so a refusal leaves the
+# vendored copies and UPSTREAM as they were.
 for name in "${names[@]}"; do
-  license="$work/skills/$name/LICENSE.txt"
+  src="$work/skills/$name"
+  license="$src/LICENSE.txt"
   [ -f "$license" ] || { echo "$name has no LICENSE.txt at $commit" >&2; exit 1; }
   grep -q 'Apache License' "$license" && grep -q 'Version 2.0' "$license" ||
     { echo "$name is not under the Apache License, Version 2.0, at $commit" >&2; exit 1; }
+  # The brain's copy holds a skill's top-level files and the image its
+  # scripts/. Any other directory would be in neither, and SKILL.md would
+  # point at files a run cannot read.
+  for d in "$src"/*/; do
+    [ -d "$d" ] || continue
+    [ "$(basename "$d")" = scripts ] ||
+      { echo "$name has $(basename "$d")/ at $commit; only scripts/ has a home" >&2; exit 1; }
+  done
+done
+
+for name in "${names[@]}"; do
   rm -rf "${dest:?}/$name"
   cp -R "$work/skills/$name" "$dest/$name"
 done
@@ -47,9 +61,18 @@ commit $commit
 skills ${names[*]}
 UP
 
-compatibility="Needs the Standard room image and a workspace."
+changes="$brain/changes.txt"
+field() { sed -n "s/^$1 //p" "$changes"; }
+root="$(field root)"
+compatibility="$(field compatibility)"
+preface="$(field preface)"
+[ -n "$root" ] && [ -n "$compatibility" ] && [ -n "$preface" ] ||
+  { echo "$changes must set root, compatibility and preface" >&2; exit 1; }
+web="${repo%.git}"
+
 for name in "${names[@]}"; do
   out="$brain/$name"
+  dir="$root/$name"
   rm -rf "${out:?}"
   mkdir -p "$out"
   for f in "$dest/$name"/*; do
@@ -57,27 +80,24 @@ for name in "${names[@]}"; do
   done
   # The frontmatter gains the compatibility line before its closing ---, and
   # the body opens with the preface. Nothing else in SKILL.md changes.
-  awk -v compat="$compatibility" -v dir="/opt/openarity/skills/$name" '
+  awk -v compat="$compatibility" -v preface="${preface//\{dir\}/$dir}" '
     NR == 1 && $0 == "---" { fm = 1; print; next }
-    fm && $0 == "---" {
-      print "compatibility: " compat
-      print
-      print ""
-      print "> In openarity this skill'"'"'s scripts are in `" dir "`. Its `scripts/` paths are relative to that directory, so run them as `python " dir "/scripts/...`. Make your files in the workspace, then deliver each with `keep_file` and `send_file`."
-      fm = 0; next
-    }
+    fm && $0 == "---" { print "compatibility: " compat; print; print ""; print preface; fm = 0; next }
     { print }
   ' "$dest/$name/SKILL.md" > "$out/SKILL.md"
   cat > "$out/NOTICE" <<NOTICE
-This skill is Anthropic's $name skill from $repo,
-skills/$name at commit $commit, licensed under the Apache License,
-Version 2.0 (LICENSE.txt). Copyright Anthropic, PBC.
+This is Anthropic's $name skill, licensed under the Apache License, Version
+2.0 (LICENSE.txt), from skills/$name of
+  $web
+at commit
+  $commit
 
-openarity changed SKILL.md in two places: its frontmatter gains
-"compatibility: $compatibility", and its body opens with one paragraph
-saying where the skill's scripts are in a standard room and how to deliver
-the files it makes. The skill's scripts are not here; the standard room image
-holds them, unchanged, at /opt/openarity/skills/$name.
+openarity changed its SKILL.md in two places. The frontmatter gains
+  compatibility: $compatibility
+and the body opens with one paragraph saying where the skill's scripts are in
+a standard room and how to deliver the files it makes. The scripts are not
+here: the standard room image holds them, unchanged, at
+  $dir
 NOTICE
 done
 echo "vendored ${names[*]} at $commit"

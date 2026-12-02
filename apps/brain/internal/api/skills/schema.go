@@ -13,9 +13,9 @@ type summary struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Source      string    `json:"source"`
-	// UpdateAvailable is a built-in skill the brain now ships a newer version
-	// of; a sync applies it. Other sources are not checked: knowing would
-	// mean fetching each one.
+	// UpdateAvailable reports whether a built-in skill's version differs from
+	// the one this brain ships; a sync takes the shipped one. Other sources
+	// are not checked: knowing would mean fetching each one.
 	UpdateAvailable bool      `json:"update_available"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -65,6 +65,7 @@ type builtinSkill struct {
 	SHA           string `json:"sha"`
 }
 
+// builtinList is the catalog of built-in skills.
 type builtinList struct {
 	Skills []builtinSkill `json:"skills"`
 }
