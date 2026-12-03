@@ -304,16 +304,19 @@ func TestARoomUpLateLeavesTheListingItsOwnTime(t *testing.T) {
 	// Every request to the server takes longer than the budget leaves.
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(600 * time.Millisecond):
 		case <-r.Context().Done():
 			return
 		}
 		httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
 	}))
 	t.Cleanup(slow.Close)
-	rooms := &fakeRooms{ep: sandbox.Endpoint{URL: slow.URL + "/mcp", Header: roomHeader()}, delay: 150 * time.Millisecond}
-	d := New(&fakeSecrets{}, m.policy(), 5*time.Second).RunsCommandsIn(rooms)
-	SetBudget(d, 200*time.Millisecond)
+	// Up at 100ms of a 1s budget: the listing's several requests, 600ms
+	// each, need more than the 900ms the budget leaves, and well under the
+	// listing's own 10s.
+	rooms := &fakeRooms{ep: sandbox.Endpoint{URL: slow.URL + "/mcp", Header: roomHeader()}, delay: 100 * time.Millisecond}
+	d := New(&fakeSecrets{}, m.policy(), 10*time.Second).RunsCommandsIn(rooms)
+	SetBudget(d, time.Second)
 
 	tools, err := d.Discover(t.Context(), commandRow())
 	if err != nil || !slices.Equal(names(tools), []string{"send_mail"}) {
