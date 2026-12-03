@@ -18,6 +18,9 @@ func TestAModelAskingToBeLeftIsWaitedAsItAsked(t *testing.T) {
 	limited := func(status int, after time.Duration) error {
 		return fmt.Errorf("running pass p: step 1: %w", &agent.ModelError{Status: status, Code: "model_cooldown", RetryAfter: after})
 	}
+	quota := func(code string) error {
+		return &agent.ModelError{Status: http.StatusTooManyRequests, Code: code, RetryAfter: time.Minute}
+	}
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -29,7 +32,15 @@ func TestAModelAskingToBeLeftIsWaitedAsItAsked(t *testing.T) {
 		{"unavailable", limited(http.StatusServiceUnavailable, 30*time.Second), 30 * time.Second, true},
 		{"too short", limited(http.StatusTooManyRequests, time.Second), waitLeast, true},
 		{"too long", limited(http.StatusTooManyRequests, time.Hour), waitMost, true},
+		{"least, exactly", limited(http.StatusTooManyRequests, waitLeast), waitLeast, true},
+		{"most, exactly", limited(http.StatusTooManyRequests, waitMost), waitMost, true},
+		{"unavailable, unsaid", limited(http.StatusServiceUnavailable, 0), waitUnsaid, true},
+		{"joined", errors.Join(errors.New("closing"), limited(http.StatusTooManyRequests, 30*time.Second)), 30 * time.Second, true},
+		{"out of quota", quota("insufficient_quota"), 0, false},
+		{"billing off", quota("billing_not_active"), 0, false},
+		{"billing limit", quota("billing_hard_limit_reached"), 0, false},
 		{"a server error", limited(http.StatusInternalServerError, 78*time.Second), 0, false},
+		{"a gateway timeout", limited(http.StatusGatewayTimeout, 0), 0, false},
 		{"refused", limited(http.StatusUnauthorized, 0), 0, false},
 		{"not the model's", errors.New("429 in a message"), 0, false},
 		{"none", nil, 0, false},
@@ -93,6 +104,34 @@ func TestTheWaitingEndsAndTheModelsErrorIsReturned(t *testing.T) {
 	}
 	if !errors.Is(err, cooling) || total > waitingMost || len(w.slept) != 3 || w.tries != 4 {
 		t.Errorf("err %v, %d tries, slept %v (%s): want three waits of 8m, then the error", err, w.tries, w.slept, total)
+	}
+}
+
+// The waiting may spend exactly waitingMost: six waits of five minutes, and
+// the seventh ask is the step's error.
+func TestTheWaitingMaySpendItAllAndNoMore(t *testing.T) {
+	cooling := &agent.ModelError{Status: http.StatusTooManyRequests, RetryAfter: 5 * time.Minute}
+	w := &waits{answers: slices.Repeat([]error{cooling}, 10)}
+	if err := w.run(t); !errors.Is(err, cooling) || len(w.slept) != 6 || w.tries != 7 {
+		t.Errorf("err %v, %d tries, slept %v: want six waits, then the error", err, w.tries, w.slept)
+	}
+}
+
+// A wait the store failed to keep is counted as waited, and the step is
+// tried again rather than failed: the store's blip is not the model's.
+func TestAWaitTheStoreLostTriesAgain(t *testing.T) {
+	cooling := &agent.ModelError{Status: http.StatusTooManyRequests}
+	w := &waits{answers: []error{cooling}, sleepErr: errors.New("connection reset")}
+	if err := w.run(t); err != nil || w.tries != 2 {
+		t.Errorf("err %v, %d tries: want a second try that answers", err, w.tries)
+	}
+}
+
+// A pass waiting is never taken as lost: one wait leaves half of passAlive
+// for the model call around it.
+func TestAWaitLeavesRoomUnderPassAlive(t *testing.T) {
+	if waitMost*2 > passAlive {
+		t.Errorf("waitMost %s is over half of passAlive %s", waitMost, passAlive)
 	}
 }
 

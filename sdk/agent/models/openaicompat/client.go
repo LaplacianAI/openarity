@@ -641,7 +641,10 @@ const longestRetryAfter = 24 * time.Hour
 
 // retryAfter is how long a response asked to be left: Retry-After-Ms, or
 // Retry-After in seconds or as a date, as openai-go reads them; 0 for none,
-// or for a time already past; never more than a day.
+// for a time already past, or for nonsense; never more than a day. A
+// Retry-After-Ms that says nothing usable leaves it to Retry-After. The
+// brain's watchers read Retry-After for a page they poll
+// (triggers.retryAfterOf), a different header's use with its own bounds.
 func retryAfter(res *http.Response) time.Duration {
 	if res == nil {
 		return 0
@@ -653,7 +656,9 @@ func retryAfter(res *http.Response) time.Duration {
 		return time.Duration(min(d, float64(longestRetryAfter)))
 	}
 	if ms, err := strconv.ParseFloat(res.Header.Get("Retry-After-Ms"), 64); err == nil {
-		return within(ms * float64(time.Millisecond))
+		if d := within(ms * float64(time.Millisecond)); d > 0 {
+			return d
+		}
 	}
 	v := res.Header.Get("Retry-After")
 	if s, err := strconv.ParseFloat(v, 64); err == nil {

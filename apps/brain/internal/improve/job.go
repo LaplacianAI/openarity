@@ -33,8 +33,8 @@ const (
 	sweepPage   = 200
 
 	// A model that cannot be reached is tried this many times more, waiting
-	// 5s, 10s, 20s, 40s and 80s between; one that asks to be left is waited
-	// out first, as wait.go says. A run is given up on only
+	// 5s, 10s, 20s, 40s and 80s between; one that asks to be left is not
+	// tried again within the hour, as retrying says. A run is given up on only
 	// once giveUpAfter has passed; until then the next hour tries again.
 	modelRetries = 5
 	retryFirst   = 5 * time.Second
@@ -91,15 +91,21 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 }
 
 // retrying is how a step that asks the model is tried again: with backoff,
-// and never once the worker is shutting down, when the workflow is left
-// for recovery to resume.
+// never once the worker is shutting down, when the workflow is left for
+// recovery to resume, and never while the model asks to be left: its
+// cooldown outlasts the retries, so the run is given up on for this hour
+// at once and the next hour's sweep tries it, holding no queue slot
+// meanwhile.
 func retrying(name string) []dbos.StepOption {
 	return []dbos.StepOption{
 		dbos.WithStepName(name),
 		dbos.WithStepMaxRetries(modelRetries),
 		dbos.WithStepBaseInterval(retryFirst),
 		dbos.WithStepMaxInterval(retryLongest),
-		dbos.WithStepRetryPredicate(func(err error) bool { return !errors.Is(err, context.Canceled) }),
+		dbos.WithStepRetryPredicate(func(err error) bool {
+			_, cooling := waitFor(err)
+			return !errors.Is(err, context.Canceled) && !cooling
+		}),
 	}
 }
 
@@ -115,9 +121,9 @@ func (j *Job) outcome(ctx dbos.Context, runID string) (string, error) {
 	if err != nil {
 		return runID, err
 	}
-	failed := modelStep(ctx, j.checker.logger, "check", retrying("check"), func(sctx context.Context) error {
-		return j.checker.Check(sctx, id)
-	})
+	_, failed := dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
+		return runID, j.checker.Check(sctx, id)
+	}, retrying("check")...)
 	if stopped(ctx, failed) {
 		return runID, failed
 	}
@@ -134,9 +140,9 @@ func (j *Job) digest(ctx dbos.Context, input string) (string, error) {
 	if err != nil {
 		return input, err
 	}
-	failed := modelStep(ctx, j.checker.logger, "digest", retrying("digest"), func(sctx context.Context) error {
-		return j.checker.Digest(sctx, id, round)
-	})
+	_, failed := dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
+		return input, j.checker.Digest(sctx, id, round)
+	}, retrying("digest")...)
 	if stopped(ctx, failed) {
 		return input, failed
 	}

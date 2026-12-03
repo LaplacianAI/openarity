@@ -101,13 +101,14 @@ func (j *ImproverJob) pass(ctx dbos.Context, input string) (string, error) {
 	if err != nil {
 		return id, fmt.Errorf("reading the begun pass's id %q: %w", id, err)
 	}
-	failed := modelStep(ctx, j.improver.logger, "run", []dbos.StepOption{
-		dbos.WithStepName("run"), dbos.WithStepMaxRetries(passRetries),
-		dbos.WithStepBaseInterval(passRetryFirst), dbos.WithStepMaxInterval(passRetryMost),
-		dbos.WithStepRetryPredicate(func(err error) bool { return !errors.Is(err, context.Canceled) }),
-	}, func(sctx context.Context) error {
+	// A pass is once a day, so it waits out a model that asks to be left
+	// rather than losing the day.
+	failed := modelStep(ctx, j.improver.logger, "run", func(sctx context.Context) error {
 		return j.improver.Run(sctx, passID)
-	})
+	},
+		dbos.WithStepMaxRetries(passRetries),
+		dbos.WithStepBaseInterval(passRetryFirst), dbos.WithStepMaxInterval(passRetryMost),
+		dbos.WithStepRetryPredicate(func(err error) bool { return !errors.Is(err, context.Canceled) }))
 	if stopped(ctx, failed) {
 		return id, failed
 	}

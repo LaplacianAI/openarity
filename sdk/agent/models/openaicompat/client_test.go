@@ -1447,7 +1447,12 @@ func TestAFailedRequestSaysHowLongItAskedToBeLeft(t *testing.T) {
 	}{
 		{"seconds", map[string]string{"Retry-After": "78"}, 78 * time.Second, 78 * time.Second},
 		{"milliseconds first", map[string]string{"Retry-After-Ms": "1500", "Retry-After": "78"}, 1500 * time.Millisecond, 1500 * time.Millisecond},
-		{"a date", map[string]string{"Retry-After": "in 90s"}, 85 * time.Second, 90 * time.Second},
+		{"a date", map[string]string{"Retry-After": "in 90s"}, 75 * time.Second, 90 * time.Second},
+		{"zero milliseconds falls to seconds", map[string]string{"Retry-After-Ms": "0", "Retry-After": "78"}, 78 * time.Second, 78 * time.Second},
+		{"bad milliseconds fall to seconds", map[string]string{"Retry-After-Ms": "abc", "Retry-After": "30"}, 30 * time.Second, 30 * time.Second},
+		{"zero", map[string]string{"Retry-After": "0"}, 0, 0},
+		{"negative", map[string]string{"Retry-After": "-5"}, 0, 0},
+		{"not a number", map[string]string{"Retry-After": "NaN"}, 0, 0},
 		{"a date past", map[string]string{"Retry-After": "Mon, 01 Jan 2024 00:00:00 GMT"}, 0, 0},
 		{"too long", map[string]string{"Retry-After": "1e30"}, longestRetryAfter, longestRetryAfter},
 		{"nothing", nil, 0, 0},
