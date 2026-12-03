@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -256,5 +258,68 @@ func TestTheRoomClientHoldsThePolicyAndReadsAFileWhole(t *testing.T) {
 	}
 	if got, err := get(RoomClient(allow), "/file"); err != nil || len(got) != len(big) {
 		t.Errorf("a 9 MiB body = %d bytes, %v", len(got), err)
+	}
+}
+
+// A room that takes longer to start than a discovery's budget ends it as a
+// room that did not start in time, so the caller has an answer.
+func TestARoomSlowerThanTheBudgetDidNotStartInTime(t *testing.T) {
+	t.Parallel()
+
+	rooms := &fakeRooms{delay: time.Minute}
+	d := New(&fakeSecrets{}, Policy{}, time.Second).RunsCommandsIn(rooms)
+	SetBudget(d, 50*time.Millisecond)
+
+	_, err := d.Discover(t.Context(), commandRow())
+	if !errors.Is(err, ErrRoom) || !errors.Is(err, sandbox.ErrNotReady) {
+		t.Fatalf("err = %v, want a room that did not start in time", err)
+	}
+}
+
+// The caller ending its own wait is not the budget running out.
+func TestACallerThatGivesUpIsNotTheBudgetRunningOut(t *testing.T) {
+	t.Parallel()
+
+	rooms := &fakeRooms{delay: time.Minute}
+	d := New(&fakeSecrets{}, Policy{}, time.Second).RunsCommandsIn(rooms)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	_, err := d.Discover(ctx, commandRow())
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, sandbox.ErrNotReady) {
+		t.Fatalf("err = %v, want the caller's own deadline", err)
+	}
+}
+
+// A room up just inside the budget still leaves the server its own timeout
+// to list its tools: the budget bounds the start, not the listing.
+func TestARoomUpLateLeavesTheListingItsOwnTime(t *testing.T) {
+	t.Parallel()
+
+	m := newMCPServer(t, false, nil, served{name: "send_mail"})
+	target, err := url.Parse(m.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every request to the server takes longer than the budget leaves.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(600 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
+	}))
+	t.Cleanup(slow.Close)
+	// Up at 100ms of a 1s budget: the listing's several requests, 600ms
+	// each, need more than the 900ms the budget leaves, and well under the
+	// listing's own 10s.
+	rooms := &fakeRooms{ep: sandbox.Endpoint{URL: slow.URL + "/mcp", Header: roomHeader()}, delay: 100 * time.Millisecond}
+	d := New(&fakeSecrets{}, m.policy(), 10*time.Second).RunsCommandsIn(rooms)
+	SetBudget(d, time.Second)
+
+	tools, err := d.Discover(t.Context(), commandRow())
+	if err != nil || !slices.Equal(names(tools), []string{"send_mail"}) {
+		t.Fatalf("tools %v, err %v: a room up in time was not given its listing", names(tools), err)
 	}
 }

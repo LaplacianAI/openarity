@@ -7379,6 +7379,12 @@ type ClientInterface interface {
 	// no longer offers removed. Any failure leaves the previous list as it
 	// was, so an agent granted the server keeps what it had.
 	//
+	// A command server runs in its team's sandbox, and the first discovery
+	// starts its room: the brain waits up to 4 minutes for the room, then
+	// gives the server its 15 seconds. An answer can take that long, so a
+	// client, or a proxy in front of the brain, should wait at least 5
+	// minutes for it.
+	//
 	// Every attempt sets the server's `last_discovery_at`. A success clears
 	// `last_discovery_error`; a failure stores the sentence it was answered
 	// with, unless the server was edited meanwhile or the failure was the
@@ -10363,6 +10369,12 @@ func (c *Client) UpdateMCPServer(ctx context.Context, id TeamID, serverID Server
 // step: new tools are added, changed ones rewritten, and ones the server
 // no longer offers removed. Any failure leaves the previous list as it
 // was, so an agent granted the server keeps what it had.
+//
+// A command server runs in its team's sandbox, and the first discovery
+// starts its room: the brain waits up to 4 minutes for the room, then
+// gives the server its 15 seconds. An answer can take that long, so a
+// client, or a proxy in front of the brain, should wait at least 5
+// minutes for it.
 //
 // Every attempt sets the server's `last_discovery_at`. A success clears
 // `last_discovery_error`; a failure stores the sentence it was answered
@@ -20136,6 +20148,12 @@ type ClientWithResponsesInterface interface {
 	// no longer offers removed. Any failure leaves the previous list as it
 	// was, so an agent granted the server keeps what it had.
 	//
+	// A command server runs in its team's sandbox, and the first discovery
+	// starts its room: the brain waits up to 4 minutes for the room, then
+	// gives the server its 15 seconds. An answer can take that long, so a
+	// client, or a proxy in front of the brain, should wait at least 5
+	// minutes for it.
+	//
 	// Every attempt sets the server's `last_discovery_at`. A success clears
 	// `last_discovery_error`; a failure stores the sentence it was answered
 	// with, unless the server was edited meanwhile or the failure was the
@@ -28713,6 +28731,12 @@ func (c *ClientWithResponses) UpdateMCPServerWithResponse(ctx context.Context, i
 // step: new tools are added, changed ones rewritten, and ones the server
 // no longer offers removed. Any failure leaves the previous list as it
 // was, so an agent granted the server keeps what it had.
+//
+// A command server runs in its team's sandbox, and the first discovery
+// starts its room: the brain waits up to 4 minutes for the room, then
+// gives the server its 15 seconds. An answer can take that long, so a
+// client, or a proxy in front of the brain, should wait at least 5
+// minutes for it.
 //
 // Every attempt sets the server's `last_discovery_at`. A success clears
 // `last_discovery_error`; a failure stores the sentence it was answered

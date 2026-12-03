@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -166,6 +167,10 @@ type Reply struct {
 	// Then is what the route answers on its later calls, in order, the last
 	// one repeating: a resource polled while it changes.
 	Then []Reply
+	// Delay is how long the route takes to answer: a brain that is slow,
+	// such as one starting a sandbox room. A caller that gives up first
+	// ends it.
+	Delay time.Duration
 }
 
 // Exchange is one request a routed stub received.
@@ -243,6 +248,13 @@ func Routes(t *testing.T, replies map[string]Reply) *Transcript {
 			}
 			calls++
 			mu.Unlock()
+			if reply.Delay > 0 {
+				select {
+				case <-time.After(reply.Delay):
+				case <-r.Context().Done():
+					return
+				}
+			}
 			ct := reply.ContentType
 			if ct == "" {
 				ct = "application/json"
