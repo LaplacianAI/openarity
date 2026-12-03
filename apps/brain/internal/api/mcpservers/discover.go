@@ -63,6 +63,14 @@ func (f *Failure) Error() string { return f.Message }
 // server moved meanwhile, and any other error for the brain's.
 func (rf *Refresher) Refresh(ctx context.Context, row db.McpServer) ([]discovery.Tool, error) {
 	tools, err := rf.discoverer.Discover(ctx, row)
+	// The caller gave up before the server answered, as a client does when
+	// its own timeout is shorter than a command server's start. Nothing was
+	// learned about the server, so nothing is recorded against it: the error
+	// would read as the server's (its room "could not run the server"), and
+	// this context can write nothing anyway.
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	// A server that signs in and is not signed in, or a command server, was
 	// not asked anything: said as such, and not recorded as a discovery the
 	// server failed.
@@ -158,6 +166,10 @@ func (h *handler) discover(w http.ResponseWriter, r *http.Request) {
 	tools, err := h.refresher.Refresh(r.Context(), row)
 	var f *Failure
 	switch {
+	case err != nil && r.Context().Err() != nil:
+		// No one is left to answer.
+		h.logger.Info("MCP discovery abandoned: the caller went away before the server answered", "server", row.ID)
+		return
 	case errors.As(err, &f):
 		http.Error(w, f.Message, f.Status)
 		return

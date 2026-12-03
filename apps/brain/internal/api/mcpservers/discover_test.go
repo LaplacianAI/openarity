@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
@@ -480,5 +483,61 @@ func TestAServerNotSignedInIsToldToConnectAndNotMarkedFailed(t *testing.T) {
 				t.Errorf("recorded %+v; a server not signed in did not fail a discovery", s.failures)
 			}
 		})
+	}
+}
+
+// A caller that gives up first, as oa did after 30 s while a command server
+// took 40 s to start, leaves nothing recorded against the server: the room
+// failing only because of that is not the server's failure.
+func TestADiscoveryTheCallerGivesUpOnRecordsNothingAgainstTheServer(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "linkedin")
+	s := newFakeStore(row)
+	ctx, cancel := context.WithCancel(t.Context())
+	d := &fakeDiscoverer{
+		store:  s,
+		during: cancel,
+		err:    fmt.Errorf("%w: the server could not be run in its sandbox: %w", discovery.ErrRoom, context.Canceled),
+	}
+	var log bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&log, nil))
+
+	mux := http.NewServeMux()
+	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}).
+		Register(mux, api.NewGuard(serverRoutes(t), &fakeAuthz{allowed: true}, liveTeams{}, discardLogger()))
+	req := httptest.NewRequestWithContext(auth.WithUser(ctx, memberOf(row.TeamID)), http.MethodPost, discoverOf(row.TeamID, row.ID), http.NoBody)
+	req.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+
+	if len(d.calls) != 1 {
+		t.Fatalf("discovered %d times", len(d.calls))
+	}
+	if len(s.failures) != 0 {
+		t.Errorf("recorded %+v against the server", s.failures)
+	}
+	if strings.Contains(log.String(), "level=ERROR") || strings.Contains(log.String(), "MCP server room failed") {
+		t.Errorf("logged as a failure:\n%s", log.String())
+	}
+	if !strings.Contains(log.String(), "the caller went away") {
+		t.Errorf("log does not say the caller left:\n%s", log.String())
+	}
+}
+
+// Through the Refresher alone, as blueprints and a sign-in call it.
+func TestRefreshReturnsTheCallersOwnErrorWhenItGaveUp(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "linkedin")
+	s := newFakeStore(row)
+	ctx, cancel := context.WithCancel(t.Context())
+	d := &fakeDiscoverer{store: s, during: cancel, err: fmt.Errorf("%w: %w", discovery.ErrRoom, context.Canceled)}
+	_, err := NewRefresher(discardLogger(), d, s).Refresh(ctx, row)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the caller's context.Canceled", err)
+	}
+	var f *Failure
+	if errors.As(err, &f) || len(s.failures) != 0 {
+		t.Errorf("a caller's cancellation became the server's failure: %v, %+v", err, s.failures)
 	}
 }
