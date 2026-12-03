@@ -441,10 +441,11 @@ func newDiscoverCmd(opts *cli.Options) *cobra.Command {
 		Long: "Needs tool:write in the team. The brain connects, from where it runs,\n" +
 			"and only to a public address or a range its operator allowed. A command\n" +
 			"server runs in the team's sandbox, chosen with oa teams settings set\n" +
-			"--sandbox; the first discovery starts it, which can take a minute and a half.",
+			"--sandbox; the first discovery starts it, which can take a minute and a half,\n" +
+			"and this waits up to three minutes for the brain's answer.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			api, err := opts.API(cmd.Context())
+			api, err := opts.SlowAPI(cmd.Context())
 			if err != nil {
 				return err
 			}

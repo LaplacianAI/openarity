@@ -21,7 +21,14 @@ import (
 	"github.com/LaplacianAI/openarity/apps/cli/internal/ui"
 )
 
-const requestTimeout = 30 * time.Second
+// requestTimeout bounds one request to the brain. slowRequestTimeout bounds
+// one the brain answers only after a sandbox room starts: discovering a
+// command server waits up to 90 s for its room (the brain's StartTimeout),
+// then asks the server for its tools. Vars only so a test can shorten them.
+var (
+	requestTimeout     = 30 * time.Second
+	slowRequestTimeout = 3 * time.Minute
+)
 
 type Options struct {
 	Stdout io.Writer
@@ -167,6 +174,13 @@ func (o *Options) Load() error {
 
 func (o *Options) API(ctx context.Context) (*client.ClientWithResponses, error) {
 	return o.authenticated(ctx, &http.Client{Timeout: requestTimeout})
+}
+
+// SlowAPI is API for a request the brain may take minutes to answer, because
+// it starts a sandbox room first. Giving up sooner does not save the wait: the
+// brain ends the room with the request, and the work is lost.
+func (o *Options) SlowAPI(ctx context.Context) (*client.ClientWithResponses, error) {
+	return o.authenticated(ctx, &http.Client{Timeout: slowRequestTimeout})
 }
 
 // Stream is API for a response that is read for as long as it lasts — a run's
