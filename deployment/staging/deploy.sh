@@ -178,6 +178,20 @@ write_policy() {
 		|| refuse "OpenBao did not take the brain's policy; the brain was not replaced"
 }
 
+# Each network the worker shares with a pinned service gives it addresses
+# only from its ip_range. A network made before its overlay set one has none,
+# and Compose cannot add it while the worker is on the network: the deploy
+# would fail at that service's up, after the migration, with the reason only
+# in this log. So it is refused before anything is pulled, saying what to do.
+# A network not made yet is fine: the up makes it with the range.
+need_ip_range() {
+	local key=$1 net
+	net=$(compose config --format json | jq -r --arg k "$key" '.networks[$k].name')
+	docker network inspect "$net" >/dev/null 2>&1 || return 0
+	docker network inspect -f '{{json .IPAM.Config}}' "$net" | jq -e 'any(.[]; .IPRange)' >/dev/null \
+		|| refuse "the $net network predates its ip_range; take the one-time step in deployment/README.md, under A browser, then deploy again"
+}
+
 # Migrate this database with this image, then replace brain and worker, and
 # WhatsApp's role when it runs.
 #
@@ -190,6 +204,12 @@ switch() {
 
 	export BRAIN_TAG="$tag@$digest" OPENARITY_DATABASE="$DATABASE"
 	write_policy
+	if [ "$searxng" = 1 ]; then
+		need_ip_range search
+	fi
+	if [ -n "$browser" ]; then
+		need_ip_range "browser-$browser"
+	fi
 	compose pull migrate "${brains[@]}"
 	compose run --rm --no-deps migrate || refuse "the migration of $DATABASE failed; the brain was not replaced"
 	# Started, not recreated: running already, it is left alone, so a deploy

@@ -650,6 +650,29 @@ Lightpanda refuses a request by a name it was not told, and headless-shell
 one by any name at all, which is why its URL is an address. Staging, and
 `deploy.sh`, add the one `BROWSER_STACK` names in `.env`.
 
+Each of these networks, and SearXNG's, gives the worker an address only from
+the top half of the /29 (`ip_range`), never the browser's. Without that, a
+worker recreated while the browser was down takes the browser's address, and
+the browser cannot start again: every later `up` of it fails with "Address
+already in use". Compose cannot add the range to a network made before it,
+and refuses to recreate one the worker is on. So on a server set up earlier,
+pull the checkout and then, before the next `make` or deploy, remove the
+worker, then each pinned service you run and its network:
+
+```sh
+docker rm -f openarity-worker-1
+docker rm -f openarity-searxng-1    && docker network rm openarity_search
+docker rm -f openarity-lightpanda-1 && docker network rm openarity_browser-lightpanda
+```
+
+Headless-shell, Browserless and Steel are the same with their names:
+`openarity-headless-shell-1` and `openarity_browser-headless-shell`, and so
+on. A network you never made answers "not found", which is fine. Then start
+them again as you usually do (`make searxng`, `make browser name=<one>`), or
+on staging, run the next deploy. Runs stop until the worker is back. A staging
+deploy that meets an old network refuses before it changes anything, and
+says so.
+
 The brain pauses every request a page's tab makes and lets through only
 public addresses, but the browser looks a name up again itself, and some of
 what a page does is never paused. So the browser's network is `internal`: it
