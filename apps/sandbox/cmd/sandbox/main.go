@@ -27,9 +27,15 @@ import (
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/workspace"
 )
 
-// startup bounds the server's start and its initialize; npx from an
-// installed package takes a few seconds.
-const startup = time.Minute
+// startup bounds the server's start and its initialize. A command that
+// installs as it starts, as npx and uvx do, downloads its package in every
+// new room, since a room's home starts empty.
+//
+// The brain waits for the room 30 seconds longer than this
+// (keeper.StartTimeout), and its discovery.Budget covers that wait and the
+// room's making. The modules share nothing else, so only a test in
+// apps/brain holds the last two apart: raise this only with them.
+const startup = 2*time.Minute + 30*time.Second
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stderr); err != nil {

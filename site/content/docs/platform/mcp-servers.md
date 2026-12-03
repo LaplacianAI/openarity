@@ -108,6 +108,12 @@ oa mcp-servers discover platform mail
 - **Pin the package.** `mcp-mail-server@2.1.3`, not `mcp-mail-server`, so an
   update cannot change what runs.
 
+**A command that installs as it starts**, as `npx -y` and `uvx` do, downloads
+its package again in every new room, since a room starts with an empty home. It
+has two and a half minutes to start and finish the MCP `initialize` handshake;
+one that takes longer is stopped, and discovery says the room did not start in
+time.
+
 **A file a command server saves** stays in its room. Some servers write a file
 to disk and answer with its path rather than its bytes, as `mcp-mail-server`'s
 `save_attachment` does. The agent keeps one with
