@@ -8,16 +8,19 @@
 #             that names no target gets it.
 #   standard  lite, plus Chromium and the office tools that Anthropic's docx,
 #             xlsx, pptx and pdf skills run, with those skills at
-#             /opt/openarity/skills.
+#             /opt/openarity/skills, and Go.
 #
 # Build context is the repository root, so this file can see apps/sandbox.
 #
 #   docker build -f deployment/sandbox/Dockerfile -t openarity/sandbox .
 #   docker build -f deployment/sandbox/Dockerfile --target standard -t openarity/sandbox:standard .
 
+# The repository's Go: it builds the shim, and the standard image carries it.
+ARG GO_VERSION=1.27.4
+
 # Pinned to the build machine, never the machine built for: see
 # deployment/Dockerfile, which says why in full. Go cross-compiles natively.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 
 WORKDIR /src/apps/sandbox
 
@@ -36,11 +39,13 @@ RUN go mod download
 COPY apps/sandbox/ ./
 RUN go build -trimpath -ldflags="-s -w" -o /sandbox ./cmd/sandbox
 
-# Stage names for the two things copied in whole, so each version is pinned in
-# one place. Node and Python are both Debian bookworm, so the node binary runs
-# against the glibc of the Python base.
+# Stage names for what is copied out of other images (Node, uv and Go), so
+# each version is pinned in one place. Node and Python are both Debian
+# bookworm, so the node binary runs against the glibc of the Python base, and
+# Go's bookworm build is the one for that glibc too.
 FROM node:22.21.1-bookworm-slim AS node
 FROM ghcr.io/astral-sh/uv:0.9.9 AS uv
+FROM golang:${GO_VERSION}-bookworm AS go
 
 # MCP servers are published as npm packages (npx) and Python packages (uvx);
 # this is the smallest base that runs both. E2B needs a Debian, Ubuntu, Fedora,
@@ -77,7 +82,11 @@ WORKDIR /home/sandbox
 # install anything: it runs unprivileged, on a read-only root.
 FROM lite AS standard
 
+# Root's own home while root installs: with lite's HOME, uv and npm left their
+# caches in the image user's home, owned by root, and that user could then
+# write no cache of its own there, Go's among them.
 USER root
+ENV HOME=/root
 
 # The office venv comes first on PATH, so `python` and `markitdown` are the
 # ones the skills expect. Chromium is shared and read-only; a server whose
@@ -135,15 +144,30 @@ RUN cd /opt/openarity/node \
 RUN /opt/openarity/node/node_modules/.bin/playwright install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/* /tmp/*
 
+# Go, without gcc: cgo is off when no C compiler is found, so a build is pure
+# Go, and -race, which needs cgo, is not available. `go` on PATH is a wrapper:
+# a room's /tmp on sandboxd is 64 MiB, which a compile outgrows, and noexec,
+# where `go test` and `go run` could not run what they build, so it points
+# GOTMPDIR into the home, which every provider makes writable. The caches are
+# the home's too, by Go's defaults.
+COPY --from=go /usr/local/go /usr/local/go
+COPY deployment/sandbox/standard/go /usr/local/bin/go
+RUN ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+# As the golang image sets it, and copying its files does not: a module that
+# asks for a newer Go is refused, not met with a download into a room's home.
+ENV GOTOOLCHAIN=local
+
 COPY deployment/sandbox/skills/ /opt/openarity/skills/
 COPY deployment/sandbox/standard/smoke.sh /opt/openarity/smoke.sh
 
 USER sandbox
+ENV HOME=/home/sandbox
 
 # A missing library fails this build, not an agent's run. Its own home, so
 # what LibreOffice, fontconfig and Matplotlib cache there stays out of the
 # image: a room starts with an empty home on every provider.
-RUN HOME=/tmp/smoke-home /opt/openarity/smoke.sh /tmp/smoke && rm -rf /tmp/smoke /tmp/smoke-home
+ARG GO_VERSION
+RUN HOME=/tmp/smoke-home GO_VERSION=$GO_VERSION /opt/openarity/smoke.sh /tmp/smoke && rm -rf /tmp/smoke /tmp/smoke-home
 
 # The last stage is what a build without --target gets: lite, as before.
 FROM lite

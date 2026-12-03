@@ -105,3 +105,9 @@ with pdfplumber.open("long.pdf") as pdf:
     assert sum(len(p.extract_text()) for p in pdf.pages) > 100000
 PY
 pdftoppm -png -r 72 long.pdf page'
+
+# Go's own command built from the image's source, cold: a large compile that
+# needs no network, with its build cache in the home, which is charged to the
+# room's memory. Then one standard-library package's tests, run from GOTMPDIR.
+measure go 'go build -o /workspace/go-built cmd/go && /workspace/go-built version >/dev/null
+go test -count=1 strings >/dev/null'

@@ -70,6 +70,8 @@ apps/brain/README.md                       the prerequisites line
 apps/cli/README.md                         the prerequisites line
 .github/ISSUE_TEMPLATE/bug_report.yml      the environment placeholder
 deployment/Dockerfile                      the golang build-stage base image
+deployment/sandbox/Dockerfile              GO_VERSION: the shim's build stage and Go in
+                                           the standard room image
 ```
 
 Find them rather than trusting this list, which goes stale the moment a

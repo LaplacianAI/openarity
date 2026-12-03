@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The standard room image's smoke test: each vendored skill's scripts run on a
 # file made the way the skill makes one, with the libraries it says are
-# preinstalled, and the browser opens a page. The image build runs it as the
-# image's own user (10001) on a writable root, so a missing library fails the
-# build, not an agent's run; measure.sh runs it again as a room runs, as
-# 65534 on a read-only root with a tmpfs home.
+# preinstalled, the browser opens a page, and Go builds and tests a module.
+# The image build runs it as the image's own user (10001) on a writable root,
+# so a missing library fails the build, not an agent's run; measure.sh runs it
+# again as a room runs, as 65534 on a read-only root with a tmpfs home.
 #
 #   smoke.sh [work directory]    # default: a new one under $TMPDIR
 set -euo pipefail
@@ -183,3 +183,60 @@ PY
 ffmpeg -loglevel error -f lavfi -i testsrc=duration=1:size=64x64:rate=5 clip.mp4
 [ -s clip.mp4 ]
 ok "python-docx, Matplotlib, NumPy, ffmpeg"
+
+# Go: a module of the standard library only, since measure.sh runs this with
+# no network, vetted, tested, built and run. Its tests run from GOTMPDIR, which
+# the wrapper puts in the home, as a room's noexec /tmp needs. The build passes
+# GO_VERSION, the Dockerfile's; elsewhere any release passes.
+mkdir -p gomod
+(
+cd gomod
+cat > go.mod <<'GO'
+module smoke
+
+go 1.27
+GO
+cat > main.go <<'GO'
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+)
+
+func greet(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "hello from go") }
+
+func main() {
+	rec := httptest.NewRecorder()
+	greet(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	fmt.Println(rec.Body.String())
+}
+GO
+cat > main_test.go <<'GO'
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestGreet(t *testing.T) {
+	rec := httptest.NewRecorder()
+	greet(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := rec.Body.String(); got != "hello from go" {
+		t.Fatalf("got %q", got)
+	}
+}
+GO
+[ -z "$(gofmt -l .)" ]
+go vet ./...
+go test ./...
+go build -o smoke-go .
+has "$(./smoke-go)" "hello from go"
+has "$(go env GOTMPDIR)" "$HOME/"
+has "$(go env CGO_ENABLED)" "0"
+has "$(go version)" "go${GO_VERSION:-}"
+)
+ok "go: vet, test, build, run, gofmt, no cgo"

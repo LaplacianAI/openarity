@@ -267,7 +267,7 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().Int32Var(&f.diskMB, "workspace-disk-mb", 0, "a workspace room's disk, 256 to 262144")
 	cmd.Flags().BoolVar(&f.noSize, "no-workspace-size", false, "return to the provider's own size, which also gives each conversation a new workspace")
 	cmd.Flags().StringVar(&f.roomImage, "room-image", "",
-		fmt.Sprintf("what the team's rooms start from: %s, or %s (a browser and office tools, at least %d MB). A change gives each room a new one, without its files",
+		fmt.Sprintf("what the team's rooms start from: %s, or %s (a browser, Go and office tools, at least %d MB). A change gives each room a new one, without its files",
 			client.Lite, client.Standard, minMemoryMBStandard))
 	cmd.Flags().StringVar(&f.browser, "browser", "",
 		"what runs drive pages in: none, browserless, steel, lightpanda, cdp, browserbase, hyperbrowser, anchor, kernel or brightdata")

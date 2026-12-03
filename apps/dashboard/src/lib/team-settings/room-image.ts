@@ -19,7 +19,7 @@ export const ROOM_IMAGES = [
 /** What each image has, said under the choice. */
 export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
   lite: "Node, Python and uv. Starts fastest.",
-  standard: `Lite plus a browser (Chromium) and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least ${STANDARD_MIN_GB} GB.`,
+  standard: `Lite plus a browser (Chromium), Go, and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least ${STANDARD_MIN_GB} GB.`,
 };
 
 /** The draft fields the room image is decided from. */
