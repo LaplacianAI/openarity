@@ -99,13 +99,15 @@ fmt:
 fmt-check:
 	golangci-lint fmt --diff
 
-## vet: go vet
+## vet: go vet, the code-mode benchmark's tagged file too, so it never rots
 vet:
 	$(GO) vet ./...
+	$(GO) vet -tags codebench ./internal/runtime/
 
-## lint: run all linters
+## lint: run all linters, the code-mode benchmark's tagged file too
 lint:
 	golangci-lint run
+	golangci-lint run --build-tags codebench ./internal/runtime/...
 
 ## test: run tests with the race detector
 #
@@ -140,6 +142,28 @@ cover:
 cover-html: cover
 	$(GO) tool cover -html=$(COVER_PROFILE) -o $(COVER_HTML)
 	@echo "wrote $(COVER_HTML)"
+
+## bench-code: code mode against ReAct on a real model; spends real tokens
+#
+#   make bench-code models=a,b [runs=20] [parallel=4] [tasks=T1,T6] [bench_out=codebench] [dry=1]
+#
+# Needs OPENARITY_LLM_BASE_URL (and OPENARITY_LLM_API_KEY), from the
+# environment or .env, as make run reads it. The full benchmark is 7 tasks ×
+# 6 arms × runs × models: 1,680 runs at the defaults with two models; dry=1
+# says how many it would make, makes none, and needs no gateway. A variable
+# given here wins over its CODEBENCH_ setting in .env, and one not given
+# leaves that setting be; bench_out alone always has a value, codebench by
+# default. Each run is appended to $(bench_out)/runs.jsonl
+# as it ends, so running it again resumes; $(bench_out)/report.md is
+# written at the end. The stub test that checks its counting runs in make
+# check.
+bench_out ?= codebench
+bench-code:
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+	  $(if $(models),CODEBENCH_MODELS="$(models)") $(if $(runs),CODEBENCH_RUNS="$(runs)") \
+	  $(if $(parallel),CODEBENCH_PARALLEL="$(parallel)") $(if $(tasks),CODEBENCH_TASKS="$(tasks)") \
+	  $(if $(dry),CODEBENCH_DRY="$(dry)") CODEBENCH_OUT="$(abspath $(bench_out))" \
+	  $(GO) test -tags codebench -run '^TestCodeBench$$' -timeout 0 -count=1 -v ./internal/runtime/
 
 ## vuln: check dependencies for known vulnerabilities
 vuln:
@@ -253,4 +277,4 @@ clean:
 	rm -f $(COVER_PROFILE) $(COVER_HTML)
 	$(GO) clean -testcache
 
-.PHONY: ui ui-embed ui-clean help tools tools-editor testdb tidy tidy-check fmt fmt-check vet lint test cover cover-html vuln build run generate generate-sql generate-check migration check clean
+.PHONY: ui ui-embed ui-clean help tools tools-editor testdb tidy tidy-check fmt fmt-check vet lint test cover cover-html vuln bench-code build run generate generate-sql generate-check migration check clean
