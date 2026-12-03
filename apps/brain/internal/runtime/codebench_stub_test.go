@@ -410,6 +410,9 @@ func TestTheBenchCounterReadsWhatTheStubNeverSends(t *testing.T) {
 // benchSplit is n with a space after its first digit: 37 as "3 7".
 func benchSplit(n int) string {
 	s := strconv.Itoa(n)
+	if len(s) < 2 {
+		panic("benchSplit needs two digits at least, and has " + s)
+	}
 	return s[:1] + " " + s[1:]
 }
 
@@ -564,7 +567,8 @@ func benchGateway(t *testing.T, turns []gateway.Turn, delay time.Duration, answe
 		case <-r.Context().Done():
 			return
 		}
-		req, err := http.NewRequestWithContext(r.Context(), r.Method, stub.BaseURL+r.URL.Path, r.Body)
+		body, _ := io.ReadAll(r.Body)
+		req, err := http.NewRequestWithContext(r.Context(), r.Method, stub.BaseURL+r.URL.Path, bytes.NewReader(body))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -603,36 +607,40 @@ func TestABenchRunPastItsTimeIsTheModelsOnlyWhileItAnswers(t *testing.T) {
 		name    string
 		delay   time.Duration
 		answers int
+		timeout time.Duration
 		failure bool
 	}{
-		// Twenty steps at 150ms are 3s: the 2s run ends while it answers.
-		{"a model looping", 150 * time.Millisecond, -1, true},
-		{"a gateway that never answers", 0, 0, false},
-		{"a gateway quiet after one answer", 0, 1, false},
+		// Twenty steps at 300ms are 6s: the 4s run ends while it answers,
+		// at most 300ms after the last answer, well inside the 800ms line.
+		{"a model looping", 300 * time.Millisecond, -1, 4 * time.Second, true},
+		{"a gateway that never answers", 0, 0, time.Second, false},
+		{"a gateway quiet after one answer", 0, 1, time.Second, false},
 	} {
 		env, err := newBenchEnv(benchGateway(t, loop, tc.delay, tc.answers), pool)
 		if err != nil {
 			t.Fatal(err)
 		}
-		env.timeout = 2 * time.Second
+		env.timeout = tc.timeout
 		r := env.benchRun(t.Context(), "stub", benchTaskByID("T7"), m.arm, 0)
 		if r.OK || (r.Failure != "") != tc.failure || (r.Err != "") == tc.failure {
 			t.Errorf("%s: ok %v, failure %q, err %q; want failure %v", tc.name, r.OK, r.Failure, r.Err, tc.failure)
 		}
-		if tc.failure && !strings.HasPrefix(r.Failure, "ran past 2s") {
+		if tc.failure && !strings.HasPrefix(r.Failure, "ran past "+tc.timeout.String()) {
 			t.Errorf("%s: failure %q", tc.name, r.Failure)
 		}
 	}
-	// The benchmark's own time runs out first: the run's deadline is its
-	// parent's, and not the model's doing, though the model was answering.
+	// The benchmark's own time runs out first, during the run: its deadline
+	// is its parent's, and not the model's doing, though the model was
+	// answering.
 	env, err := newBenchEnv(benchGateway(t, loop, 100*time.Millisecond, -1), pool)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stopped, stop := context.WithTimeout(t.Context(), time.Second)
 	defer stop()
-	if r := env.benchRun(stopped, "stub", benchTaskByID("T7"), m.arm, 0); r.Err == "" || r.Failure != "" {
-		t.Errorf("failure %q, err %q: a stopped benchmark's run is not made", r.Failure, r.Err)
+	r := env.benchRun(stopped, "stub", benchTaskByID("T7"), m.arm, 0)
+	if r.Err == "" || r.Failure != "" || r.ModelCalls == 0 {
+		t.Errorf("failure %q, err %q, %d model calls: a run stopped by its benchmark is not made", r.Failure, r.Err, r.ModelCalls)
 	}
 }
 

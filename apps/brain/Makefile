@@ -152,7 +152,8 @@ cover-html: cover
 # 6 arms × runs × models: 1,680 runs at the defaults with two models; dry=1
 # says how many it would make, makes none, and needs no gateway. A variable
 # given here wins over its CODEBENCH_ setting in .env, and one not given
-# leaves that setting be. Each run is appended to $(bench_out)/runs.jsonl
+# leaves that setting be; bench_out alone always has a value, codebench by
+# default. Each run is appended to $(bench_out)/runs.jsonl
 # as it ends, so running it again resumes; $(bench_out)/report.md is
 # written at the end. The stub test that checks its counting runs in make
 # check.

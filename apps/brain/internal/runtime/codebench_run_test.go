@@ -42,13 +42,17 @@ func benchArms() []benchArm {
 }
 
 const (
-	// benchRunTimeout is the longest one run may take: well past what twenty
-	// steps take on a slow model, so a run that reaches it was looping, and
-	// is the model's failure.
+	// benchRunTimeout is the longest one run may take once built: well past
+	// what twenty steps take on a slow model. A run that reaches it is the
+	// model's failure only while the model is still answering
+	// (benchStallShare); a quiet gateway's is not.
 	benchRunTimeout = 15 * time.Minute
 	// benchStallShare: a run past its time whose model last answered
-	// within this share of it (three minutes of fifteen) was the model's
-	// doing; one quiet longer was the gateway's.
+	// within this share of it before the deadline (three minutes of
+	// fifteen) was the model's doing; one quiet longer was the gateway's.
+	// Two limits follow: a single call longer than three minutes, still in
+	// flight at the deadline, reads as a quiet gateway, and a gateway that
+	// dies in the last three minutes reads as the model's.
 	benchStallShare   = 5
 	benchMaxSteps     = 20
 	benchMaxTokens    = 4096
@@ -171,6 +175,8 @@ func (e *benchEnv) benchBuild(ctx context.Context, model string, task benchTask,
 // benchRun is one run of task in arm, measured and judged.
 func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, arm benchArm, n int) benchRecord {
 	rec := benchRecord{Model: model, Task: task.ID, Arm: arm.String(), Code: arm.Code, Size: arm.Size, Run: n, Suite: benchSuite()}
+	// The build has no time of its own: everything it reads is in this
+	// process, and the MCP servers open with the first call, in the run.
 	built, world, done, err := e.benchBuild(ctx, model, task, arm)
 	if err != nil {
 		rec.Err = "building the run: " + err.Error()
@@ -208,12 +214,17 @@ func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, a
 		rec.CloseRetries += tries - 1
 	}
 	rec.Answer = result.Output
+	// How long the model had been quiet when the run's time ran out,
+	// measured to the deadline so the teardown since is not counted; a
+	// model that never answered has a zero lastAnswer, and the longest wait.
+	deadline, _ := runCtx.Deadline()
+	quiet := deadline.Sub(c.lastAnswer)
 	switch {
 	case err == nil:
 	case benchModelFailure(err):
 		rec.Failure = err.Error()
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil &&
-		time.Since(c.lastAnswer) < e.timeout/benchStallShare:
+		quiet < e.timeout/benchStallShare:
 		// The run's own time ran out while the model was still answering:
 		// a model looping, made again on every resume it would be paid
 		// for every time. A gateway that went quiet is not the model's,
