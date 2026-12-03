@@ -15,6 +15,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/agent/models/openaicompat"
+	"github.com/LaplacianAI/openarity/sdk/agent/patterns"
 )
 
 // benchArm is how a run is made: ReAct, or ReAct with code mode on, with a
@@ -56,9 +57,18 @@ type benchRecord struct {
 	Size  int    `json:"size"`
 	Run   int    `json:"run"`
 
+	// Suite names the tasks, tools and data the run was made against, so a
+	// resume never mixes runs of two different benchmarks.
+	Suite string `json:"suite"`
+
 	OK  bool   `json:"ok"`
 	Why string `json:"why,omitempty"`
-	// Err is why the run itself failed, as distinct from a wrong answer.
+	// Failure is the model's own failure to finish, such as running out of
+	// steps: a run that was made, and judged a failure.
+	Failure string `json:"failure,omitempty"`
+	// Err is a run that could not be made: the gateway refused or went away,
+	// or the run could not be built. It says nothing about the model, so the
+	// report leaves it out and a resume makes it again.
 	Err string `json:"err,omitempty"`
 
 	Input  int `json:"input"`
@@ -150,7 +160,7 @@ func (e *benchEnv) benchBuild(ctx context.Context, model string, task benchTask,
 
 // benchRun is one run of task in arm, measured and judged.
 func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, arm benchArm, n int) benchRecord {
-	rec := benchRecord{Model: model, Task: task.ID, Arm: arm.String(), Code: arm.Code, Size: arm.Size, Run: n}
+	rec := benchRecord{Model: model, Task: task.ID, Arm: arm.String(), Code: arm.Code, Size: arm.Size, Run: n, Suite: benchSuite()}
 	built, world, done, err := e.benchBuild(ctx, model, task, arm)
 	if err != nil {
 		rec.Err = "building the run: " + err.Error()
@@ -165,7 +175,7 @@ func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, a
 	msgs := []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: task.Prompt}}}}
 	events := make(chan agent.Event, 256)
 	counted := make(chan benchCount, 1)
-	go func() { counted <- countBench(events) }()
+	go func() { counted <- benchCountEvents(events) }()
 
 	start := time.Now()
 	result, err := e.runner.Run(ctx, built.Spec, msgs, e.endpoint, events)
@@ -185,17 +195,30 @@ func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, a
 		rec.CloseRetries += tries - 1
 	}
 	rec.Answer = result.Output
-	if err != nil {
+	switch {
+	case err == nil:
+	case benchModelFailure(err):
+		rec.Failure = err.Error()
+	default:
 		rec.Err = err.Error()
-		if errors.Is(err, context.Canceled) {
-			return rec
-		}
+		return rec
 	}
-	rec.OK, rec.Why = task.Check(benchOutcome{Answer: result.Output, Effects: effects, Asked: c.asked, Calls: c.calls + c.nested})
-	if rec.Err != "" && rec.OK {
-		rec.OK, rec.Why = false, "the run failed"
+	if err := task.Check(benchOutcome{Answer: result.Output, Effects: effects, Asked: c.asked, Calls: c.calls + c.nested}); err != nil {
+		rec.Why = err.Error()
+		return rec
 	}
+	if rec.Failure != "" {
+		rec.Why = "the run failed: " + rec.Failure
+		return rec
+	}
+	rec.OK = true
 	return rec
+}
+
+// benchModelFailure is whether a run ended on the model's own doing, which
+// is a result, rather than on the gateway's or the bench's, which is not.
+func benchModelFailure(err error) bool {
+	return errors.Is(err, agent.ErrMaxSteps) || errors.Is(err, agent.ErrTruncated) || errors.Is(err, patterns.ErrToolMarkup)
 }
 
 // benchCount is what a run's events add up to.
@@ -212,7 +235,7 @@ type benchCount struct {
 // countBench reads a run's events to the end. Every pattern emits one
 // UsageEvent per model call, so tokens are summed here, and spent is summed
 // per call, as the brain's recorder sums it.
-func countBench(events <-chan agent.Event) benchCount {
+func benchCountEvents(events <-chan agent.Event) benchCount {
 	c := benchCount{asked: map[string]int{}}
 	for ev := range events {
 		switch e := ev.(type) {
@@ -232,7 +255,7 @@ func countBench(events <-chan agent.Event) benchCount {
 			}
 			c.asked[agent.Inner(agent.ToolCall{Name: e.Name, Arguments: e.Arguments}).Name]++
 		case agent.ToolResultEvent:
-			if e.Name == agent.RunCodeToolName && e.ParentID == "" && !cellOK(e) {
+			if e.Name == agent.RunCodeToolName && e.ParentID == "" && !benchCellOK(e) {
 				if c.cellFailures == 0 {
 					c.failedAt = c.lastStep
 				}
@@ -245,7 +268,7 @@ func countBench(events <-chan agent.Event) benchCount {
 
 // cellOK is whether a script ended ok: run_code's result is the SDK's
 // cellOut, whose status says.
-func cellOK(e agent.ToolResultEvent) bool {
+func benchCellOK(e agent.ToolResultEvent) bool {
 	if e.Err != "" {
 		return false
 	}

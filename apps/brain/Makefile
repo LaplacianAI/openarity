@@ -104,9 +104,10 @@ vet:
 	$(GO) vet ./...
 	$(GO) vet -tags codebench ./internal/runtime/
 
-## lint: run all linters
+## lint: run all linters, the code-mode benchmark's tagged file too
 lint:
 	golangci-lint run
+	golangci-lint run --build-tags codebench ./internal/runtime/...
 
 ## test: run tests with the race detector
 #
@@ -144,16 +145,20 @@ cover-html: cover
 
 ## bench-code: code mode against ReAct on a real model; spends real tokens
 #
-#   make bench-code models=a,b [runs=20] [parallel=4] [tasks=T1,T6] [out=codebench]
+#   make bench-code models=a,b [runs=20] [parallel=4] [tasks=T1,T6] [bench_out=codebench] [dry=1]
 #
-# Needs OPENARITY_LLM_BASE_URL (and OPENARITY_LLM_API_KEY) in the environment.
-# Each run is appended to $(out)/runs.jsonl as it ends, so running it again
-# resumes; $(out)/report.md is written at the end. The stub test that checks
-# its counting runs in make check.
-out ?= codebench
+# Needs OPENARITY_LLM_BASE_URL (and OPENARITY_LLM_API_KEY), from the
+# environment or .env, as make run reads it. The full benchmark is 7 tasks ×
+# 6 arms × runs × models: 1,680 runs at the defaults with two models; dry=1
+# says how many it would make, and makes none. Each run is appended to
+# $(bench_out)/runs.jsonl as it ends, so running it again resumes;
+# $(bench_out)/report.md is written at the end. The stub test that checks its
+# counting runs in make check.
+bench_out ?= codebench
 bench-code:
-	CODEBENCH_MODELS='$(models)' CODEBENCH_RUNS='$(runs)' CODEBENCH_PARALLEL='$(parallel)' \
-	  CODEBENCH_TASKS='$(tasks)' CODEBENCH_OUT='$(abspath $(out))' \
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+	  CODEBENCH_MODELS="$(models)" CODEBENCH_RUNS="$(runs)" CODEBENCH_PARALLEL="$(parallel)" \
+	  CODEBENCH_TASKS="$(tasks)" CODEBENCH_OUT="$(abspath $(bench_out))" CODEBENCH_DRY="$(dry)" \
 	  $(GO) test -tags codebench -run '^TestCodeBench$$' -timeout 0 -count=1 -v ./internal/runtime/
 
 ## vuln: check dependencies for known vulnerabilities

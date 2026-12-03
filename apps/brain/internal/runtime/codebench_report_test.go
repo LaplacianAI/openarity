@@ -1,5 +1,8 @@
 package runtime
 
+// The report: medians with a bootstrap interval, code against ReAct run by
+// run, and the design's decision rule applied to them.
+
 import (
 	"fmt"
 	"io"
@@ -10,24 +13,30 @@ import (
 	"testing"
 )
 
-// The report: medians with a bootstrap interval, code against ReAct run by
-// run, and the design's decision rule applied to them.
-
 const (
 	benchResamples = 10_000
-	// benchTokenCut is how far median total tokens must fall on T1 to T4.
+	// benchLo and benchHi are the 2.5th and 97.5th percentiles' places
+	// among the sorted resamples.
+	benchLo = benchResamples * 25 / 1000
+	benchHi = benchResamples*975/1000 - 1
+	// benchMinRuns is the fewest runs an arm needs on a task for the rule to
+	// be applied at all: at 20 one run is 5 points of success.
+	benchMinRuns = 20
+	// benchTokenCut is how far median total tokens must fall on a task
+	// ruled benchCut.
 	benchTokenCut = 0.30
-	// benchSuccessSlack is how many points below ReAct's success code may be.
+	// benchSuccessSlack is how many points below ReAct's success code may be
+	// on any task.
 	benchSuccessSlack = 2.0
-	// benchNoToolSlack is how much worse T6's median tokens may be.
+	// benchNoToolSlack is how much worse median tokens may be on a task
+	// ruled benchNoWorse.
 	benchNoToolSlack = 0.05
-	// benchEpsilon keeps a share exactly on a line, 1.05 as a float, on the right side of it.
+	// benchEpsilon keeps a share exactly on a line, 1.05 as a float, on the
+	// right side of it.
 	benchEpsilon = 1e-9
 )
 
-// benchRuled are the tasks the token rule is weighed on.
-var benchRuled = []string{"T1", "T2", "T3", "T4"}
-
+// benchMedian is the median of xs; NaN for none.
 func benchMedian(xs []float64) float64 {
 	if len(xs) == 0 {
 		return math.NaN()
@@ -40,8 +49,8 @@ func benchMedian(xs []float64) float64 {
 	return (s[m-1] + s[m]) / 2
 }
 
-// bootstrap is the 95% interval of the median of xs, from resamples drawn
-// with a fixed seed, so a report read twice says the same.
+// benchBootstrap is the 95% interval of the median of xs, from resamples
+// drawn with a fixed seed, so a report read twice says the same.
 func benchBootstrap(xs []float64) (float64, float64) {
 	if len(xs) == 0 {
 		return math.NaN(), math.NaN()
@@ -56,12 +65,19 @@ func benchBootstrap(xs []float64) (float64, float64) {
 		meds[i] = benchMedian(sample)
 	}
 	slices.Sort(meds)
-	return meds[int(0.025*float64(benchResamples))], meds[int(0.975*float64(benchResamples))-1]
+	return meds[benchLo], meds[benchHi]
 }
 
 // benchCell is one model's runs of one task in one arm.
 type benchCell struct {
 	runs []benchRecord
+}
+
+// usable is the runs that were made: a run the gateway or the bench could
+// not make says nothing about the model, and its zero tokens would drag a
+// median down.
+func (c benchCell) usable() benchCell {
+	return benchCell{runs: slices.DeleteFunc(slices.Clone(c.runs), func(r benchRecord) bool { return r.Err != "" })}
 }
 
 func (c benchCell) of(f func(benchRecord) float64) []float64 {
@@ -116,171 +132,249 @@ type benchVerdict struct {
 	// successGap is code's success less ReAct's, in points, by task.
 	successGap map[string]float64
 	holds      bool
-	why        []string
+	// partial is a benchmark the rule cannot be applied to: a task missing,
+	// or an arm with too few runs made.
+	partial bool
+	why     []string
+}
+
+func (v *benchVerdict) fail(partial bool, format string, args ...any) {
+	v.holds = false
+	v.partial = v.partial || partial
+	v.why = append(v.why, fmt.Sprintf(format, args...))
 }
 
 func benchDecide(cells map[benchKey]benchCell, model string, size int) benchVerdict {
 	v := benchVerdict{model: model, size: size, change: map[string]float64{}, successGap: map[string]float64{}, holds: true}
-	for _, task := range append(slices.Clone(benchRuled), "T6") {
-		react, code := cells[benchKey{model, task, false, size}], cells[benchKey{model, task, true, size}]
-		if len(react.runs) == 0 || len(code.runs) == 0 {
-			v.holds = false
-			v.why = append(v.why, task+" has no runs in one arm")
+	for _, task := range benchTasks() {
+		rawReact, rawCode := cells[benchKey{model, task.ID, false, size}], cells[benchKey{model, task.ID, true, size}]
+		react, code := rawReact.usable(), rawCode.usable()
+		if lost := len(rawReact.runs) + len(rawCode.runs) - len(react.runs) - len(code.runs); lost > 0 {
+			v.fail(false, "%s: %d of %d runs could not be made", task.ID, lost, len(rawReact.runs)+len(rawCode.runs))
+		}
+		if len(react.runs) < benchMinRuns || len(code.runs) < benchMinRuns {
+			v.fail(true, "%s: %d and %d runs made, fewer than %d in an arm", task.ID, len(react.runs), len(code.runs), benchMinRuns)
 			continue
 		}
-		v.change[task] = code.total()/react.total() - 1
-		v.successGap[task] = code.success() - react.success()
-	}
-	for _, task := range benchRuled {
-		change, ok := v.change[task]
-		if !ok {
+		rt, ct := react.total(), code.total()
+		if !(rt > 0) || !(ct > 0) {
+			v.fail(false, "%s: no tokens were counted in an arm", task.ID)
 			continue
 		}
-		if change > -benchTokenCut+benchEpsilon {
-			v.holds = false
-			v.why = append(v.why, fmt.Sprintf("%s tokens %+.0f%%, not %.0f%% fewer", task, 100*change, 100*benchTokenCut))
+		change := ct/rt - 1
+		v.change[task.ID] = change
+		gap := code.success() - react.success()
+		v.successGap[task.ID] = gap
+		if gap < -benchSuccessSlack-benchEpsilon {
+			v.fail(false, "%s success %.1f points below ReAct's", task.ID, -gap)
 		}
-		if gap := v.successGap[task]; gap < -benchSuccessSlack-benchEpsilon {
-			v.holds = false
-			v.why = append(v.why, fmt.Sprintf("%s success %.1f points below ReAct's", task, -gap))
+		switch task.Rule {
+		case benchCut:
+			if change > -benchTokenCut+benchEpsilon {
+				v.fail(false, "%s tokens %+.0f%%, not %.0f%% fewer", task.ID, 100*change, 100*benchTokenCut)
+			}
+		case benchNoWorse:
+			if change > benchNoToolSlack+benchEpsilon {
+				v.fail(false, "%s tokens %+.0f%%, more than %.0f%% worse", task.ID, 100*change, 100*benchNoToolSlack)
+			}
+		case benchSucceeds:
 		}
-	}
-	if change, ok := v.change["T6"]; ok && change > benchNoToolSlack+benchEpsilon {
-		v.holds = false
-		v.why = append(v.why, fmt.Sprintf("T6 tokens %+.0f%%, more than %.0f%% worse", 100*change, 100*benchNoToolSlack))
 	}
 	return v
 }
 
-// pairedDiff is code's total tokens less ReAct's, run by run (run i of one
-// arm against run i of the other), as its median and interval.
-func benchPairedDiff(react, code benchCell) (float64, float64, float64, int) {
+// benchDiff is code's total tokens less ReAct's, run by run: run i of one
+// arm against run i of the other.
+type benchDiff struct {
+	Median, Lo, Hi float64
+	Pairs          int
+}
+
+func benchPairedDiff(react, code benchCell) benchDiff {
 	byRun := map[int]benchRecord{}
-	for _, r := range react.runs {
+	for _, r := range react.usable().runs {
 		byRun[r.Run] = r
 	}
 	var diffs []float64
-	for _, c := range code.runs {
+	for _, c := range code.usable().runs {
 		if r, ok := byRun[c.Run]; ok {
 			diffs = append(diffs, float64(c.Total()-r.Total()))
 		}
 	}
 	lo, hi := benchBootstrap(diffs)
-	return benchMedian(diffs), lo, hi, len(diffs)
+	return benchDiff{Median: benchMedian(diffs), Lo: lo, Hi: hi, Pairs: len(diffs)}
+}
+
+// benchNum is x for a table: a dash where there is no number.
+func benchNum(format string, x float64) string {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return "–"
+	}
+	return fmt.Sprintf(format, x)
+}
+
+// benchReport is what the report is drawn from.
+type benchReport struct {
+	cells  map[benchKey]benchCell
+	models []string
+	sizes  []int
+	tasks  []benchTask
+}
+
+func newBenchReport(records []benchRecord) benchReport {
+	r := benchReport{cells: benchGroup(records)}
+	tasks := map[string]bool{}
+	for _, rec := range records {
+		if !slices.Contains(r.models, rec.Model) {
+			r.models = append(r.models, rec.Model)
+		}
+		if !slices.Contains(r.sizes, rec.Size) {
+			r.sizes = append(r.sizes, rec.Size)
+		}
+		tasks[rec.Task] = true
+	}
+	slices.Sort(r.models)
+	slices.Sort(r.sizes)
+	for _, t := range benchTasks() {
+		if tasks[t.ID] {
+			r.tasks = append(r.tasks, t)
+		}
+	}
+	return r
 }
 
 // writeBenchReport writes the report as markdown: per model, every task and
-// arm, code against ReAct, and the rule.
-func writeBenchReport(w io.Writer, records []benchRecord) bool {
-	cells := benchGroup(records)
-	var models []string
-	sizes := map[int]bool{}
-	tasks := map[string]bool{}
-	for _, r := range records {
-		if !slices.Contains(models, r.Model) {
-			models = append(models, r.Model)
-		}
-		sizes[r.Size], tasks[r.Task] = true, true
+// arm, code against ReAct, and the rule; and returns whether code mode is
+// worth offering by it.
+func writeBenchReport(w io.Writer, records []benchRecord) (bool, error) {
+	r := newBenchReport(records)
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Code mode against ReAct\n\n%d runs, suite %s. Tokens are input plus output, cached or not; "+
+		"spent counts a cached token as a tenth. Medians, with a 95%% bootstrap interval of %d resamples. "+
+		"A run that could not be made (the gateway refused, or went away) is left out and counted under Not made. "+
+		"Tools are found with the brain's graph tool over a hashed bag of words, not the team's embedding model.\n",
+		len(records), benchSuite(), benchResamples)
+	fmt.Fprintf(&b, "\nThe rule, at every size for every model: on every task success no more than %.0f points below ReAct's; "+
+		"on %s median tokens %.0f%% fewer; on %s no more than %.0f%% more; each arm with %d runs made at least.\n",
+		benchSuccessSlack, benchRuledIDs(benchCut), 100*benchTokenCut, benchRuledIDs(benchNoWorse), 100*benchNoToolSlack, benchMinRuns)
+
+	offer, partial := len(r.models) > 0, false
+	for _, model := range r.models {
+		fmt.Fprintf(&b, "\n## %s\n", model)
+		r.writeArms(&b, model)
+		r.writePairs(&b, model)
+		holds, cut := r.writeRule(&b, model)
+		offer = offer && holds
+		partial = partial || cut
 	}
-	slices.Sort(models)
-	sizeList := slices.Sorted(func(yield func(int) bool) {
-		for s := range sizes {
-			if !yield(s) {
-				return
-			}
-		}
-	})
-	var taskList []string
+	switch {
+	case offer:
+		b.WriteString("\n**Verdict:** code mode is worth offering: the rule holds for every model at every size.\n")
+	case partial:
+		b.WriteString("\n**Verdict:** none. The benchmark is partial: a task is missing or an arm has too few runs made.\n")
+	default:
+		b.WriteString("\n**Verdict:** code mode stays an experimental option.\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return offer, err
+}
+
+func benchRuledIDs(rule benchRule) string {
+	var ids []string
 	for _, t := range benchTasks() {
-		if tasks[t.ID] {
-			taskList = append(taskList, t.ID)
+		if t.Rule == rule {
+			ids = append(ids, t.ID)
 		}
 	}
+	return strings.Join(ids, ", ")
+}
 
-	fmt.Fprintf(w, "# Code mode against ReAct\n\n%d runs. Tokens are input plus output, cached or not; spent counts a cached token as a tenth. "+
-		"Medians, with a 95%% bootstrap interval of %d resamples.\n", len(records), benchResamples)
-	offer := len(models) > 0
-	for _, model := range models {
-		fmt.Fprintf(w, "\n## %s\n\n", model)
-		fmt.Fprintln(w, "| Task | Arm | Runs | Success | Tokens | 95% CI | Spent | Steps | Calls | Nested | Script failures | Errors | Wall s |")
-		fmt.Fprintln(w, "| --- | --- | --: | --: | --: | --- | --: | --: | --: | --: | --: | --: | --: |")
-		for _, task := range taskList {
-			for _, size := range sizeList {
-				for _, code := range []bool{false, true} {
-					c, ok := cells[benchKey{model, task, code, size}]
-					if !ok {
-						continue
-					}
-					totals := c.of(func(r benchRecord) float64 { return float64(r.Total()) })
-					lo, hi := benchBootstrap(totals)
-					failures, errs := 0, 0
-					for _, r := range c.runs {
-						failures += r.CellFailures
-						if r.Err != "" {
-							errs++
-						}
-					}
-					fmt.Fprintf(w, "| %s | %s | %d | %.1f%% | %.0f | %.0f–%.0f | %.0f | %.1f | %.1f | %.1f | %d | %d | %.1f |\n",
-						task, benchArm{Code: code, Size: size}, len(c.runs), c.success(), benchMedian(totals), lo, hi,
-						benchMedian(c.of(func(r benchRecord) float64 { return float64(r.Spent) })),
-						benchMedian(c.of(func(r benchRecord) float64 { return float64(r.Steps) })),
-						benchMedian(c.of(func(r benchRecord) float64 { return float64(r.Calls) })),
-						benchMedian(c.of(func(r benchRecord) float64 { return float64(r.Nested) })),
-						failures, errs,
-						benchMedian(c.of(func(r benchRecord) float64 { return float64(r.WallMS) / 1000 })))
-				}
-			}
-		}
-
-		fmt.Fprintln(w, "\n| Task | Size | Tokens, code against ReAct | Paired difference | 95% CI | Pairs | Success, ReAct → code |")
-		fmt.Fprintln(w, "| --- | --: | --: | --: | --- | --: | --- |")
-		for _, task := range taskList {
-			for _, size := range sizeList {
-				react, okR := cells[benchKey{model, task, false, size}]
-				code, okC := cells[benchKey{model, task, true, size}]
-				if !okR || !okC {
+func (r benchReport) writeArms(b *strings.Builder, model string) {
+	b.WriteString("\n| Task | Arm | Made | Not made | Success | Tokens | 95% CI | Spent | Steps | Calls | Nested | Script failures | Wall s |\n")
+	b.WriteString("| --- | --- | --: | --: | --: | --: | --- | --: | --: | --: | --: | --: | --: |\n")
+	for _, task := range r.tasks {
+		for _, size := range r.sizes {
+			for _, code := range []bool{false, true} {
+				raw, ok := r.cells[benchKey{model, task.ID, code, size}]
+				if !ok {
 					continue
 				}
-				d, lo, hi, n := benchPairedDiff(react, code)
-				fmt.Fprintf(w, "| %s | %d | %+.0f%% | %+.0f | %+.0f to %+.0f | %d | %.1f%% → %.1f%% |\n",
-					task, size, 100*(code.total()/react.total()-1), d, lo, hi, n, react.success(), code.success())
-			}
-		}
-
-		fmt.Fprintf(w, "\nThe rule: on T1 to T4, median tokens %.0f%% fewer with success no more than %.0f points below ReAct's, "+
-			"and T6 no more than %.0f%% worse.\n\n", 100*benchTokenCut, benchSuccessSlack, 100*benchNoToolSlack)
-		fmt.Fprintln(w, "| Size | T1 | T2 | T3 | T4 | T6 | Holds |")
-		fmt.Fprintln(w, "| --: | --: | --: | --: | --: | --: | --- |")
-		for _, size := range sizeList {
-			v := benchDecide(cells, model, size)
-			row := []string{fmt.Sprint(size)}
-			for _, task := range append(slices.Clone(benchRuled), "T6") {
-				if c, ok := v.change[task]; ok {
-					row = append(row, fmt.Sprintf("%+.0f%%", 100*c))
-				} else {
-					row = append(row, "–")
+				c := raw.usable()
+				totals := c.of(func(r benchRecord) float64 { return float64(r.Total()) })
+				lo, hi := benchBootstrap(totals)
+				failures := 0
+				for _, rec := range c.runs {
+					failures += rec.CellFailures
 				}
+				med := func(f func(benchRecord) float64) float64 { return benchMedian(c.of(f)) }
+				fmt.Fprintf(b, "| %s %s | %s | %d | %d | %s | %s | %s–%s | %s | %s | %s | %s | %d | %s |\n",
+					task.ID, task.What, benchArm{Code: code, Size: size}, len(c.runs), len(raw.runs)-len(c.runs),
+					benchNum("%.1f%%", c.success()), benchNum("%.0f", benchMedian(totals)), benchNum("%.0f", lo), benchNum("%.0f", hi),
+					benchNum("%.0f", med(func(r benchRecord) float64 { return float64(r.Spent) })),
+					benchNum("%.1f", med(func(r benchRecord) float64 { return float64(r.Steps) })),
+					benchNum("%.1f", med(func(r benchRecord) float64 { return float64(r.Calls) })),
+					benchNum("%.1f", med(func(r benchRecord) float64 { return float64(r.Nested) })),
+					failures,
+					benchNum("%.1f", med(func(r benchRecord) float64 { return float64(r.WallMS) / 1000 })))
 			}
-			holds := "yes"
-			if !v.holds {
-				holds = "no: " + strings.Join(v.why, "; ")
-				offer = false
-			}
-			fmt.Fprintf(w, "| %s | %s |\n", strings.Join(row, " | "), holds)
 		}
 	}
-	verdict := "stays an experimental option"
-	if offer {
-		verdict = "is worth offering: the rule holds for every model at every size"
+}
+
+func (r benchReport) writePairs(b *strings.Builder, model string) {
+	b.WriteString("\n| Task | Size | Tokens, code against ReAct | Paired difference | 95% CI | Pairs | Success, ReAct → code |\n")
+	b.WriteString("| --- | --: | --: | --: | --- | --: | --- |\n")
+	for _, task := range r.tasks {
+		for _, size := range r.sizes {
+			react, okR := r.cells[benchKey{model, task.ID, false, size}]
+			code, okC := r.cells[benchKey{model, task.ID, true, size}]
+			if !okR || !okC {
+				continue
+			}
+			react, code = react.usable(), code.usable()
+			d := benchPairedDiff(react, code)
+			fmt.Fprintf(b, "| %s | %d | %s | %s | %s to %s | %d | %s → %s |\n",
+				task.ID, size, benchNum("%+.0f%%", 100*(code.total()/react.total()-1)),
+				benchNum("%+.0f", d.Median), benchNum("%+.0f", d.Lo), benchNum("%+.0f", d.Hi), d.Pairs,
+				benchNum("%.1f%%", react.success()), benchNum("%.1f%%", code.success()))
+		}
 	}
-	fmt.Fprintf(w, "\n**Verdict:** code mode %s.\n", verdict)
-	return offer
+}
+
+// writeRule writes the rule's table for model, and whether it held at every
+// size and whether the benchmark was too partial to say.
+func (r benchReport) writeRule(b *strings.Builder, model string) (bool, bool) {
+	b.WriteString("\n| Size |")
+	for _, t := range benchTasks() {
+		fmt.Fprintf(b, " %s |", t.ID)
+	}
+	b.WriteString(" Holds |\n| --: |" + strings.Repeat(" --: |", len(benchTasks())) + " --- |\n")
+	holds, partial := true, false
+	for _, size := range r.sizes {
+		v := benchDecide(r.cells, model, size)
+		fmt.Fprintf(b, "| %d |", size)
+		for _, t := range benchTasks() {
+			c, ok := v.change[t.ID]
+			if !ok {
+				c = math.NaN()
+			}
+			fmt.Fprintf(b, " %s |", benchNum("%+.0f%%", 100*c))
+		}
+		verdict := "yes"
+		if !v.holds {
+			verdict = "no: " + strings.Join(v.why, "; ")
+		}
+		fmt.Fprintf(b, " %s |\n", verdict)
+		holds = holds && v.holds
+		partial = partial || v.partial
+	}
+	return holds, partial
 }
 
 // --- its tests ---
 
-// benchRuns are n runs of one cell, each with total tokens total and ok for
-// the first succeed of them.
+// benchRuns are n runs of one cell, each with total tokens total, the first
+// succeed of them ok.
 func benchRuns(model, task string, code bool, size, n, total, succeed int) []benchRecord {
 	out := make([]benchRecord, n)
 	for i := range out {
@@ -289,51 +383,141 @@ func benchRuns(model, task string, code bool, size, n, total, succeed int) []ben
 	return out
 }
 
-// benchRuledRuns are react and code runs of T1 to T4 and T6, code's tokens
-// a share of ReAct's, and T6's code a share of its own.
-func benchRuledRuns(codeShare, t6Share float64, codeSucceed int) []benchRecord {
+// benchSet is a whole benchmark at one model and size: every task's ReAct
+// runs at 10,000 tokens and all ok, and code's at a share of that, with
+// what a test changes.
+type benchSet struct {
+	share   float64        // code's tokens against ReAct's on the cut tasks
+	t6Share float64        // and on T6
+	succeed map[string]int // code's successes out of 100, by task; 100 when unset
+	extra   func([]benchRecord) []benchRecord
+}
+
+func (s benchSet) runs() []benchRecord {
 	var out []benchRecord
-	for _, task := range benchRuled {
-		out = append(out, benchRuns("m", task, false, 200, 100, 10_000, 100)...)
-		out = append(out, benchRuns("m", task, true, 200, 100, int(10_000*codeShare), codeSucceed)...)
+	for _, t := range benchTasks() {
+		share := s.share
+		if t.Rule == benchNoWorse {
+			share = s.t6Share
+		}
+		ok, set := s.succeed[t.ID]
+		if !set {
+			ok = 100
+		}
+		out = append(out, benchRuns("m", t.ID, false, 200, 100, 10_000, 100)...)
+		out = append(out, benchRuns("m", t.ID, true, 200, 100, int(10_000*share), ok)...)
 	}
-	out = append(out, benchRuns("m", "T6", false, 200, 100, 1_000, 100)...)
-	out = append(out, benchRuns("m", "T6", true, 200, 100, int(1_000*t6Share), 100)...)
+	if s.extra != nil {
+		out = s.extra(out)
+	}
 	return out
 }
 
+func benchHolds(t *testing.T, s benchSet) benchVerdict {
+	t.Helper()
+	return benchDecide(benchGroup(s.runs()), "m", 200)
+}
+
 func TestTheRuleHoldsAtExactlyAThirtyPercentCut(t *testing.T) {
-	if v := benchDecide(benchGroup(benchRuledRuns(0.70, 1, 100)), "m", 200); !v.holds {
+	if v := benchHolds(t, benchSet{share: 0.70, t6Share: 1}); !v.holds {
 		t.Errorf("30%% fewer tokens should hold: %v", v.why)
 	}
-	if v := benchDecide(benchGroup(benchRuledRuns(0.71, 1, 100)), "m", 200); v.holds {
+	if v := benchHolds(t, benchSet{share: 0.71, t6Share: 1}); v.holds {
 		t.Error("29% fewer tokens held")
 	}
 }
 
-func TestTheRuleFailsOnSuccessMoreThanTwoPointsBelow(t *testing.T) {
-	if v := benchDecide(benchGroup(benchRuledRuns(0.5, 1, 98)), "m", 200); !v.holds {
-		t.Errorf("two points below should hold: %v", v.why)
+func TestTheRuleHoldsEveryTaskToReActsSuccess(t *testing.T) {
+	for _, task := range benchTasks() {
+		if v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, succeed: map[string]int{task.ID: 98}}); !v.holds {
+			t.Errorf("%s two points below should hold: %v", task.ID, v.why)
+		}
+		v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, succeed: map[string]int{task.ID: 97}})
+		if v.holds || len(v.why) != 1 || !strings.HasPrefix(v.why[0], task.ID+" success") {
+			t.Errorf("%s three points below: holds %v, why %v", task.ID, v.holds, v.why)
+		}
 	}
-	if v := benchDecide(benchGroup(benchRuledRuns(0.5, 1, 97)), "m", 200); v.holds {
-		t.Error("three points below held")
+}
+
+func TestAtTwentyRunsOneMoreFailureBreaksTheRule(t *testing.T) {
+	v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, extra: func(runs []benchRecord) []benchRecord {
+		// Twenty a cell, and code's T7 fails once.
+		runs = slices.DeleteFunc(runs, func(r benchRecord) bool { return r.Run >= benchMinRuns })
+		for i, r := range runs {
+			if r.Task == "T7" && r.Code && r.Run == 0 {
+				runs[i].OK = false
+			}
+		}
+		return runs
+	}})
+	if v.holds || v.partial {
+		t.Errorf("19 of 20 against 20 of 20 held: %v", v.why)
 	}
 }
 
 func TestTheRuleFailsOnT6Alone(t *testing.T) {
-	v := benchDecide(benchGroup(benchRuledRuns(0.5, 1.06, 100)), "m", 200)
+	v := benchHolds(t, benchSet{share: 0.5, t6Share: 1.06})
 	if v.holds || len(v.why) != 1 || !strings.HasPrefix(v.why[0], "T6") {
 		t.Errorf("a T6 6%% worse and nothing else: holds %v, why %v", v.holds, v.why)
 	}
-	if v := benchDecide(benchGroup(benchRuledRuns(0.5, 1.05, 100)), "m", 200); !v.holds {
+	if v := benchHolds(t, benchSet{share: 0.5, t6Share: 1.05}); !v.holds {
 		t.Errorf("a T6 5%% worse should hold: %v", v.why)
 	}
 }
 
-func TestTheRuleFailsWhenAnArmHasNoRuns(t *testing.T) {
-	runs := slices.DeleteFunc(benchRuledRuns(0.5, 1, 100), func(r benchRecord) bool { return r.Task == "T3" && r.Code })
-	if v := benchDecide(benchGroup(runs), "m", 200); v.holds {
-		t.Error("held with T3's code arm missing")
+func TestTheRuleIsPartialWithoutEveryTaskAndEnoughRuns(t *testing.T) {
+	for name, drop := range map[string]func(benchRecord) bool{
+		"T3's code arm":     func(r benchRecord) bool { return r.Task == "T3" && r.Code },
+		"T6's ReAct arm":    func(r benchRecord) bool { return r.Task == "T6" && !r.Code },
+		"T7 altogether":     func(r benchRecord) bool { return r.Task == "T7" },
+		"all but 19 of T1s": func(r benchRecord) bool { return r.Task == "T1" && r.Run >= benchMinRuns-1 },
+	} {
+		v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, extra: func(runs []benchRecord) []benchRecord {
+			return slices.DeleteFunc(runs, drop)
+		}})
+		if v.holds || !v.partial {
+			t.Errorf("without %s: holds %v, partial %v", name, v.holds, v.partial)
+		}
+	}
+}
+
+func TestTheRuleLeavesRunsNotMadeOutAndFails(t *testing.T) {
+	// Twenty runs the gateway refused, at no tokens and not ok, beside the
+	// hundred made: left out of the medians and the success, and failing
+	// the rule by being there.
+	v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, extra: func(runs []benchRecord) []benchRecord {
+		for i := range 20 {
+			runs = append(runs, benchRecord{Model: "m", Task: "T1", Code: true, Size: 200, Run: 100 + i, Err: "gateway 502"})
+		}
+		return runs
+	}})
+	if v.change["T1"] != -0.5 || v.successGap["T1"] != 0 {
+		t.Errorf("T1 change %v, gap %v: the runs not made were counted", v.change["T1"], v.successGap["T1"])
+	}
+	if v.holds || v.partial || !strings.Contains(strings.Join(v.why, ";"), "20 of 220 runs could not be made") {
+		t.Errorf("holds %v, partial %v, why %v", v.holds, v.partial, v.why)
+	}
+}
+
+func TestTheRuleFailsWhenNoRunWasMadeOrCounted(t *testing.T) {
+	allErr := func(runs []benchRecord) []benchRecord {
+		for i := range runs {
+			runs[i] = benchRecord{Model: runs[i].Model, Task: runs[i].Task, Code: runs[i].Code, Size: runs[i].Size, Run: runs[i].Run, Err: "bad key"}
+		}
+		return runs
+	}
+	if v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, extra: allErr}); v.holds {
+		t.Error("held with every run refused by the gateway")
+	}
+	noTokens := func(runs []benchRecord) []benchRecord {
+		for i := range runs {
+			runs[i].Input = 0
+		}
+		return runs
+	}
+	v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, extra: noTokens})
+	if v.holds || !strings.Contains(strings.Join(v.why, ";"), "no tokens") {
+		t.Errorf("held with no tokens counted: %v", v.why)
 	}
 }
 
@@ -343,6 +527,9 @@ func TestMedianAndItsInterval(t *testing.T) {
 	}
 	if m := benchMedian([]float64{4, 1, 3, 2}); m != 2.5 {
 		t.Errorf("median of 1 2 3 4 = %v", m)
+	}
+	if m := benchMedian(nil); !math.IsNaN(m) {
+		t.Errorf("median of nothing = %v", m)
 	}
 	if lo, hi := benchBootstrap([]float64{7, 7, 7}); lo != 7 || hi != 7 {
 		t.Errorf("a constant's interval = %v–%v", lo, hi)
@@ -358,24 +545,43 @@ func TestMedianAndItsInterval(t *testing.T) {
 }
 
 func TestThePairedDifferenceIsRunByRun(t *testing.T) {
-	// Out of order, as parallel runs finish, and run 3 has no partner: it is
-	// left out, not paired with another.
-	react := benchCell{runs: []benchRecord{{Run: 2, Input: 900}, {Run: 0, Input: 100}, {Run: 1, Input: 300}}}
-	code := benchCell{runs: []benchRecord{{Run: 0, Input: 50}, {Run: 1, Input: 250}, {Run: 2, Input: 850}, {Run: 3, Input: 1}}}
-	d, _, _, n := benchPairedDiff(react, code)
-	if n != 3 || d != -50 {
-		t.Errorf("paired difference %v over %d pairs, want -50 over 3", d, n)
+	// Out of order, as parallel runs finish; run 3 has no partner and run 4
+	// was not made: both are left out, not paired with another.
+	react := benchCell{runs: []benchRecord{{Run: 2, Input: 900}, {Run: 0, Input: 100}, {Run: 1, Input: 300}, {Run: 4, Input: 5}}}
+	code := benchCell{runs: []benchRecord{{Run: 0, Input: 50}, {Run: 1, Input: 250}, {Run: 2, Input: 850}, {Run: 3, Input: 1}, {Run: 4, Err: "502"}}}
+	if d := benchPairedDiff(react, code); d.Pairs != 3 || d.Median != -50 {
+		t.Errorf("paired difference %v over %d pairs, want -50 over 3", d.Median, d.Pairs)
+	}
+	if d := benchPairedDiff(react, benchCell{}); d.Pairs != 0 || benchNum("%+.0f", d.Median) != "–" {
+		t.Errorf("no pairs: %+v", d)
 	}
 }
 
 func TestTheReportSaysTheVerdict(t *testing.T) {
-	var b strings.Builder
-	if !writeBenchReport(&b, benchRuledRuns(0.5, 1, 100)) || !strings.Contains(b.String(), "worth offering") {
-		t.Errorf("a passing set reported:\n%s", b.String())
-	}
-	b.Reset()
-	if writeBenchReport(&b, benchRuledRuns(0.9, 1, 100)) || !strings.Contains(b.String(), "experimental") ||
-		!strings.Contains(b.String(), "T1 tokens -10%") {
-		t.Errorf("a failing set reported:\n%s", b.String())
+	for _, tc := range []struct {
+		name  string
+		set   benchSet
+		offer bool
+		says  []string
+	}{
+		{"passing", benchSet{share: 0.5, t6Share: 1}, true, []string{"worth offering", "suite " + benchSuite()}},
+		{"failing", benchSet{share: 0.9, t6Share: 1}, false, []string{"stays an experimental option", "T1 tokens -10%"}},
+		{"a trial", benchSet{share: 0.5, t6Share: 1, extra: func(runs []benchRecord) []benchRecord {
+			return slices.DeleteFunc(runs, func(r benchRecord) bool { return r.Task != "T1" && r.Task != "T6" })
+		}}, false, []string{"Verdict:** none", "T2: 0 and 0 runs made"}},
+	} {
+		var b strings.Builder
+		offer, err := writeBenchReport(&b, tc.set.runs())
+		if err != nil || offer != tc.offer {
+			t.Errorf("%s: offer %v, %v", tc.name, offer, err)
+		}
+		for _, s := range tc.says {
+			if !strings.Contains(b.String(), s) {
+				t.Errorf("%s: the report does not say %q:\n%s", tc.name, s, b.String())
+			}
+		}
+		if strings.Contains(b.String(), "NaN") {
+			t.Errorf("%s: the report prints NaN", tc.name)
+		}
 	}
 }

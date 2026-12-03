@@ -2,14 +2,19 @@ package runtime
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -18,36 +23,43 @@ type benchConfig struct {
 	models, tasks   []string
 	runs, parallel  int
 	out             string
+	// dry lists the runs to make, and makes none.
+	dry bool
 }
 
+// benchConfigFrom reads the benchmark's settings. Its errors name the make
+// variable a person sets, beside the environment variable it becomes.
 func benchConfigFrom(getenv func(string) string) (benchConfig, error) {
 	c := benchConfig{
 		baseURL: getenv("OPENARITY_LLM_BASE_URL"), apiKey: getenv("OPENARITY_LLM_API_KEY"),
 		models: benchList(getenv("CODEBENCH_MODELS")), tasks: benchList(getenv("CODEBENCH_TASKS")),
-		runs: 20, parallel: 4, out: getenv("CODEBENCH_OUT"),
+		runs: benchMinRuns, parallel: 4, out: getenv("CODEBENCH_OUT"), dry: getenv("CODEBENCH_DRY") != "",
 	}
-	for name, into := range map[string]*int{"CODEBENCH_RUNS": &c.runs, "CODEBENCH_PARALLEL": &c.parallel} {
-		if v := getenv(name); v != "" {
-			n, err := strconv.Atoi(v)
+	for _, v := range []struct {
+		make, env string
+		into      *int
+	}{{"runs", "CODEBENCH_RUNS", &c.runs}, {"parallel", "CODEBENCH_PARALLEL", &c.parallel}} {
+		if s := getenv(v.env); s != "" {
+			n, err := strconv.Atoi(s)
 			if err != nil || n < 1 {
-				return c, fmt.Errorf("%s must be a whole number above 0, and is %q", name, v)
+				return c, fmt.Errorf("%s= (%s) must be a whole number above 0, and is %q", v.make, v.env, s)
 			}
-			*into = n
+			*v.into = n
 		}
 	}
 	switch {
 	case c.baseURL == "":
 		return c, errors.New("OPENARITY_LLM_BASE_URL is not set: the benchmark needs a real gateway (its stub test runs in make check)")
 	case c.out == "":
-		return c, errors.New("CODEBENCH_OUT is not set: where runs.jsonl and report.md go")
+		return c, errors.New("bench_out= (CODEBENCH_OUT) is not set: where runs.jsonl and report.md go")
 	case len(c.models) == 0:
-		return c, errors.New("CODEBENCH_MODELS is not set: the models to run, comma separated")
+		return c, errors.New("models= (CODEBENCH_MODELS) is not set: the models to run, comma separated")
 	case len(c.models) < 2 && len(c.tasks) == 0:
-		return c, errors.New("the benchmark needs two models at least; set CODEBENCH_TASKS for a trial with one")
+		return c, errors.New("the benchmark needs two models at least; set tasks= (CODEBENCH_TASKS) for a trial with one")
 	}
 	for _, id := range c.tasks {
 		if !slices.ContainsFunc(benchTasks(), func(t benchTask) bool { return t.ID == id }) {
-			return c, fmt.Errorf("CODEBENCH_TASKS names %q, which is no task", id)
+			return c, fmt.Errorf("tasks= (CODEBENCH_TASKS) names %q, which is no task", id)
 		}
 	}
 	return c, nil
@@ -67,7 +79,27 @@ func benchRunKey(model, task, arm string, run int) string {
 	return fmt.Sprintf("%s\x00%s\x00%s\x00%d", model, task, arm, run)
 }
 
-// readBenchRuns reads runs.jsonl; a file not there yet holds no runs.
+// benchSuite names what a run was made against: the tasks, every tool a
+// catalogue can hold, the data, and how the agent is set. Two runs.jsonl
+// files with one suite can be read as one benchmark.
+var benchSuite = sync.OnceValue(func() string {
+	h := sha256.New()
+	w := func(parts ...any) { _, _ = fmt.Fprintln(h, parts...) }
+	for _, t := range benchTasks() {
+		w(t.ID, t.Prompt, t.Rule, t.FailClose)
+	}
+	for _, t := range append(benchTaskToolset(), benchFillers(benchSizes[len(benchSizes)-1]-benchTaskTools)...) {
+		w(t.server, t.name, t.description, t.schema, t.hints)
+	}
+	d := benchDataset()
+	data, _ := json.Marshal([]any{d.invoices, d.issues, d.email, benchRates, benchToday})
+	w(string(data), benchInstructions, benchMaxSteps, benchMaxTokens, benchSizes)
+	return hex.EncodeToString(h.Sum(nil))[:12]
+})
+
+// readBenchRuns reads runs.jsonl; a file not there yet holds no runs. A last
+// line with no newline was cut off as it was written, by a benchmark
+// stopped then: it is cut from the file, and its run made again.
 func readBenchRuns(path string) ([]benchRecord, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -78,32 +110,91 @@ func readBenchRuns(path string) ([]benchRecord, error) {
 	}
 	defer func() { _ = f.Close() }()
 	var out []benchRecord
-	s := bufio.NewScanner(f)
-	s.Buffer(make([]byte, 0, 1<<20), 16<<20)
-	for s.Scan() {
-		var r benchRecord
-		if err := json.Unmarshal(s.Bytes(), &r); err != nil {
-			return nil, fmt.Errorf("%s: a line is not a run: %w", path, err)
+	r := bufio.NewReader(f)
+	var at int64
+	for {
+		line, err := r.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			if len(line) > 0 {
+				return out, os.Truncate(path, at)
+			}
+			return out, nil
 		}
-		out = append(out, r)
+		if err != nil {
+			return nil, err
+		}
+		var rec benchRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return nil, fmt.Errorf("%s: the line at byte %d is not a run: %w", path, at, err)
+		}
+		out = append(out, rec)
+		at += int64(len(line))
 	}
-	return out, s.Err()
 }
 
-// latestBenchRuns keeps the last record of each run: a run that failed to
-// run and was made again counts once, as the run that was made.
+// latestBenchRuns is each run once: the run that was made, or, for one
+// never made, the last try. A run made once is never replaced, so a resume
+// cannot turn a model's failure into a later success.
 func latestBenchRuns(all []benchRecord) []benchRecord {
-	last := map[string]int{}
+	chosen := map[string]int{}
 	for i, r := range all {
-		last[benchRunKey(r.Model, r.Task, r.Arm, r.Run)] = i
+		k := benchRunKey(r.Model, r.Task, r.Arm, r.Run)
+		if j, seen := chosen[k]; !seen || all[j].Err != "" {
+			chosen[k] = i
+		}
 	}
 	var out []benchRecord
 	for i, r := range all {
-		if last[benchRunKey(r.Model, r.Task, r.Arm, r.Run)] == i {
+		if chosen[benchRunKey(r.Model, r.Task, r.Arm, r.Run)] == i {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// benchJob is one run to make.
+type benchJob struct {
+	model string
+	task  benchTask
+	arm   benchArm
+	run   int
+}
+
+// benchPlan is the runs cfg asks for that done has not made, run by run, so
+// a benchmark stopped early has every cell alike.
+func benchPlan(cfg benchConfig, done []benchRecord) []benchJob {
+	made := map[string]bool{}
+	for _, r := range done {
+		if r.Err == "" {
+			made[benchRunKey(r.Model, r.Task, r.Arm, r.Run)] = true
+		}
+	}
+	var jobs []benchJob
+	for run := range cfg.runs {
+		for _, model := range cfg.models {
+			for _, task := range benchTasks() {
+				if len(cfg.tasks) > 0 && !slices.Contains(cfg.tasks, task.ID) {
+					continue
+				}
+				for _, arm := range benchArms() {
+					if !made[benchRunKey(model, task.ID, arm.String(), run)] {
+						jobs = append(jobs, benchJob{model, task, arm, run})
+					}
+				}
+			}
+		}
+	}
+	return jobs
+}
+
+// benchOtherSuite is the first run of another suite in runs, if any.
+func benchOtherSuite(runs []benchRecord) (benchRecord, bool) {
+	for _, r := range runs {
+		if r.Suite != benchSuite() {
+			return r, true
+		}
+	}
+	return benchRecord{}, false
 }
 
 func benchEnvOf(vars map[string]string) func(string) string {
@@ -114,39 +205,55 @@ func TestTheBenchConfigRefusesWhatCannotBeRun(t *testing.T) {
 	ok := map[string]string{
 		"OPENARITY_LLM_BASE_URL": "http://gateway", "CODEBENCH_MODELS": "a, b", "CODEBENCH_OUT": "/tmp/x",
 	}
+	with := func(change map[string]string) map[string]string {
+		vars := maps.Clone(ok)
+		maps.Copy(vars, change)
+		return vars
+	}
 	c, err := benchConfigFrom(benchEnvOf(ok))
-	if err != nil || !slices.Equal(c.models, []string{"a", "b"}) || c.runs != 20 || c.parallel != 4 {
+	if err != nil || !slices.Equal(c.models, []string{"a", "b"}) || c.runs != 20 || c.parallel != 4 || c.dry {
 		t.Fatalf("a whole config: %+v, %v", c, err)
 	}
-	for name, change := range map[string]map[string]string{
-		"no gateway":           {"OPENARITY_LLM_BASE_URL": ""},
-		"nowhere to write":     {"CODEBENCH_OUT": ""},
-		"no models":            {"CODEBENCH_MODELS": " , "},
-		"one model, all tasks": {"CODEBENCH_MODELS": "a"},
-		"no such task":         {"CODEBENCH_TASKS": "T9"},
-		"runs not a number":    {"CODEBENCH_RUNS": "twenty"},
-		"no runs":              {"CODEBENCH_RUNS": "0"},
-		"parallel below one":   {"CODEBENCH_PARALLEL": "-1"},
+	for _, tc := range []struct {
+		name   string
+		change map[string]string
+		says   string
+	}{
+		{"no gateway", map[string]string{"OPENARITY_LLM_BASE_URL": ""}, "OPENARITY_LLM_BASE_URL"},
+		{"nowhere to write", map[string]string{"CODEBENCH_OUT": ""}, "bench_out="},
+		{"no models", map[string]string{"CODEBENCH_MODELS": " , "}, "models="},
+		{"one model, all tasks", map[string]string{"CODEBENCH_MODELS": "a"}, "two models"},
+		{"no such task", map[string]string{"CODEBENCH_TASKS": "T9"}, `tasks= (CODEBENCH_TASKS) names "T9"`},
+		{"runs not a number", map[string]string{"CODEBENCH_RUNS": "twenty"}, "runs="},
+		{"no runs", map[string]string{"CODEBENCH_RUNS": "0"}, "runs="},
+		{"parallel below one", map[string]string{"CODEBENCH_PARALLEL": "-1"}, "parallel="},
 	} {
-		vars := map[string]string{}
-		for k, v := range ok {
-			vars[k] = v
-		}
-		for k, v := range change {
-			vars[k] = v
-		}
-		if _, err := benchConfigFrom(benchEnvOf(vars)); err == nil {
-			t.Errorf("%s: accepted", name)
+		_, err := benchConfigFrom(benchEnvOf(with(tc.change)))
+		if err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: %v, want an error saying %q", tc.name, err, tc.says)
 		}
 	}
-	vars := map[string]string{"CODEBENCH_MODELS": "a", "CODEBENCH_TASKS": "T1,T6", "CODEBENCH_RUNS": "3"}
-	for k, v := range ok {
-		if _, set := vars[k]; !set {
-			vars[k] = v
-		}
+	c, err = benchConfigFrom(benchEnvOf(with(map[string]string{
+		"CODEBENCH_MODELS": "a", "CODEBENCH_TASKS": "T1,T6", "CODEBENCH_RUNS": "3", "CODEBENCH_DRY": "1",
+	})))
+	if err != nil || c.runs != 3 || !slices.Equal(c.tasks, []string{"T1", "T6"}) || !c.dry {
+		t.Errorf("a dry trial with one model: %+v, %v", c, err)
 	}
-	if c, err := benchConfigFrom(benchEnvOf(vars)); err != nil || c.runs != 3 || !slices.Equal(c.tasks, []string{"T1", "T6"}) {
-		t.Errorf("a trial with one model: %+v, %v", c, err)
+}
+
+func benchWriteRuns(t *testing.T, path, tail string, runs ...benchRecord) {
+	t.Helper()
+	var b strings.Builder
+	for _, r := range runs {
+		line, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(append(line, '\n'))
+	}
+	b.WriteString(tail)
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -155,31 +262,87 @@ func TestBenchRunsResumeFromTheirFile(t *testing.T) {
 	if runs, err := readBenchRuns(path); err != nil || runs != nil {
 		t.Fatalf("no file yet: %v, %v", runs, err)
 	}
-	var lines []string
-	for _, r := range []benchRecord{
-		{Model: "a", Task: "T1", Arm: "code/6", Run: 0, Err: "gateway 502"},
-		{Model: "a", Task: "T1", Arm: "react/6", Run: 0, OK: true},
-		{Model: "a", Task: "T1", Arm: "code/6", Run: 0, OK: true},
-	} {
-		b, _ := json.Marshal(r)
-		lines = append(lines, string(b))
-	}
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	benchWriteRuns(t, path, "",
+		benchRecord{Model: "a", Task: "T1", Arm: "code/6", Run: 0, Err: "gateway 502"},
+		benchRecord{Model: "a", Task: "T1", Arm: "react/6", Run: 0, Failure: "max steps"},
+		benchRecord{Model: "a", Task: "T1", Arm: "code/6", Run: 0, OK: true},
+		// Made twice, as two benchmarks writing one file would: the first
+		// made counts, so a failure is never traded for a later success.
+		benchRecord{Model: "a", Task: "T1", Arm: "react/6", Run: 0, OK: true},
+	)
 	all, err := readBenchRuns(path)
-	if err != nil || len(all) != 3 {
+	if err != nil || len(all) != 4 {
 		t.Fatalf("read %d runs, %v", len(all), err)
 	}
 	latest := latestBenchRuns(all)
-	if len(latest) != 2 || latest[1].Arm != "code/6" || !latest[1].OK {
-		t.Errorf("latest runs = %+v, want the remade code run in place of the failed one", latest)
+	if len(latest) != 2 || latest[0].Failure == "" || latest[1].Arm != "code/6" || !latest[1].OK {
+		t.Errorf("latest runs = %+v, want react's failure kept and code's remade run in place of its error", latest)
 	}
+}
 
-	if err := os.WriteFile(path, []byte("not json\n"), 0o600); err != nil {
+func TestBenchRunsCutATornLastLineAndRefuseAnyOther(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runs.jsonl")
+	whole := benchRecord{Model: "a", Task: "T1", Arm: "code/6", Run: 0, OK: true}
+	for _, tail := range []string{`{"model":"a","ta`, `{"model":"a"}`, "x"} {
+		benchWriteRuns(t, path, tail, whole)
+		runs, err := readBenchRuns(path)
+		if err != nil || len(runs) != 1 {
+			t.Errorf("torn %q: %d runs, %v", tail, len(runs), err)
+		}
+		// The torn line is cut from the file, so the next run appended
+		// starts a line of its own.
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, _ := json.Marshal(whole)
+		_, _ = f.Write(append(line, '\n'))
+		_ = f.Close()
+		if again, err := readBenchRuns(path); err != nil || len(again) != 2 {
+			t.Errorf("torn %q, then a run appended: %d runs, %v", tail, len(again), err)
+		}
+	}
+	benchWriteRuns(t, path, "", whole)
+	if err := os.WriteFile(path, []byte("not json\n"+`{"model":"a"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readBenchRuns(path); err == nil {
-		t.Error("a line that is not a run was read")
+		t.Error("a whole line that is not a run was read")
+	}
+}
+
+func TestABenchSuiteIsKnownAndAnotherIsNoticed(t *testing.T) {
+	if _, err := hex.DecodeString(benchSuite()); err != nil || len(benchSuite()) != 12 {
+		t.Fatalf("suite = %q", benchSuite())
+	}
+	if _, other := benchOtherSuite([]benchRecord{{Suite: benchSuite()}}); other {
+		t.Error("this suite's run was taken for another's")
+	}
+	if r, other := benchOtherSuite([]benchRecord{{Suite: benchSuite()}, {Suite: "0123456789ab", Run: 4}}); !other || r.Run != 4 {
+		t.Error("another suite's run went unnoticed")
+	}
+}
+
+func TestTheBenchPlanMakesWhatIsNotMadeRunByRun(t *testing.T) {
+	cfg := benchConfig{models: []string{"a", "b"}, runs: 2}
+	all := benchPlan(cfg, nil)
+	if want := 2 * 2 * len(benchTasks()) * len(benchArms()); len(all) != want {
+		t.Fatalf("%d runs planned, want %d", len(all), want)
+	}
+	if all[0].run != 0 || all[len(all)-1].run != 1 || all[len(all)/2].run != 1 {
+		t.Errorf("not run by run: first %d, middle %d, last %d", all[0].run, all[len(all)/2].run, all[len(all)-1].run)
+	}
+	j := all[0]
+	done := []benchRecord{
+		{Model: j.model, Task: j.task.ID, Arm: j.arm.String(), Run: j.run, Failure: "max steps"},
+		{Model: all[1].model, Task: all[1].task.ID, Arm: all[1].arm.String(), Run: all[1].run, Err: "502"},
+	}
+	left := benchPlan(cfg, done)
+	if len(left) != len(all)-1 || left[0].arm != all[1].arm || left[0].task.ID != all[1].task.ID {
+		t.Errorf("after a failure and an error: %d left, first %+v; want the failure kept and the error made again", len(left), left[0])
+	}
+	cfg.tasks = []string{"T6"}
+	if n := len(benchPlan(cfg, nil)); n != 2*2*len(benchArms()) {
+		t.Errorf("a trial of T6 plans %d runs", n)
 	}
 }
