@@ -75,8 +75,15 @@ func Resolve(script ...Turn) (agent.Endpoint, func()) {
 		return agent.Endpoint{BaseURL: url, APIKey: os.Getenv("OPENARITY_LLM_API_KEY")}, func() {}
 	}
 
-	srv := httptest.NewServer(stub(script))
 	fmt.Println("no OPENARITY_LLM_BASE_URL set — using an in-process stub gateway")
+	return Stub(script...)
+}
+
+// Stub is the in-process stub gateway alone, whatever the environment says:
+// for a test that must never reach a real model. Each request is priced at
+// a token for every four bytes of its body, and twelve for its answer.
+func Stub(script ...Turn) (agent.Endpoint, func()) {
+	srv := httptest.NewServer(stub(script))
 	return agent.Endpoint{BaseURL: srv.URL, APIKey: "sk-stub"}, srv.Close
 }
 
