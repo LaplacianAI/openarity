@@ -61,9 +61,16 @@ func (f *Failure) Error() string { return f.Message }
 
 // Refresh discovers a server's tools and records them, replacing its last
 // ones. It returns a *Failure for the server's fault, ErrChanged when the
-// server moved meanwhile, and any other error for the brain's.
+// server moved meanwhile, and any other error for the brain's. When the
+// caller gave up first it records nothing and returns an error wrapping
+// ctx's.
 func (rf *Refresher) Refresh(ctx context.Context, row db.McpServer) ([]discovery.Tool, error) {
 	tools, err := rf.discoverer.Discover(ctx, row)
+	// Nothing was learned about the server, so nothing is recorded against
+	// it: its room "could not run the server" only because it was stopped.
+	if gaveUp(ctx, err) {
+		return nil, err
+	}
 	// A server that signs in and is not signed in, or a command server, was
 	// not asked anything: said as such, and not recorded as a discovery the
 	// server failed.
@@ -84,6 +91,13 @@ func (rf *Refresher) Refresh(ctx context.Context, row db.McpServer) ([]discovery
 		return nil, err
 	}
 	return tools, nil
+}
+
+// gaveUp reports whether err is the caller's ctx ending, not the server
+// failing: an error that happens to arrive after the caller left is still
+// the server's.
+func gaveUp(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
 }
 
 func notAsked(err error) *Failure {
@@ -135,7 +149,8 @@ func (rf *Refresher) failure(row db.McpServer, err error) (f *Failure, ours bool
 }
 
 func (rf *Refresher) record(ctx context.Context, row db.McpServer, f *Failure) {
-	_, err := rf.store.RecordMCPServerDiscoveryFailure(ctx, db.RecordMCPServerDiscoveryFailureParams{
+	// The server's failure is kept even when its caller has left meanwhile.
+	_, err := rf.store.RecordMCPServerDiscoveryFailure(context.WithoutCancel(ctx), db.RecordMCPServerDiscoveryFailureParams{
 		Error: f.Message, ID: row.ID, UpdatedAt: row.UpdatedAt,
 	})
 	if err != nil {
@@ -145,6 +160,10 @@ func (rf *Refresher) record(ctx context.Context, row db.McpServer, f *Failure) {
 
 // writeBudget is the time to write a discovery's answer once it has one.
 const writeBudget = 15 * time.Second
+
+// statusClientClosed is nginx's "client closed request": no standard
+// status says the caller left before the reply.
+const statusClientClosed = 499
 
 func (h *handler) discover(w http.ResponseWriter, r *http.Request) {
 	u := api.Caller(r)
@@ -169,6 +188,11 @@ func (h *handler) discover(w http.ResponseWriter, r *http.Request) {
 	tools, err := h.refresher.Refresh(r.Context(), row)
 	var f *Failure
 	switch {
+	case gaveUp(r.Context(), err):
+		// No one is left to read it; the status is for the access log.
+		h.logger.Info("MCP discovery abandoned: the caller went away before the server answered", "server", row.ID, "error", err)
+		w.WriteHeader(statusClientClosed)
+		return
 	case errors.As(err, &f):
 		http.Error(w, f.Message, f.Status)
 		return

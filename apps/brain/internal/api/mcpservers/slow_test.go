@@ -55,7 +55,9 @@ func TestADiscoveryLongerThanTheWriteTimeoutIsStillAnswered(t *testing.T) {
 // already closing cannot.
 type refusingWriter struct{ *httptest.ResponseRecorder }
 
-func (refusingWriter) SetWriteDeadline(time.Time) error { return errors.New("the connection is closing") }
+func (refusingWriter) SetWriteDeadline(time.Time) error {
+	return errors.New("the connection is closing")
+}
 
 // A write deadline that cannot be moved is said, for the answer may be cut
 // at the server's write timeout; the discovery still goes ahead. A writer

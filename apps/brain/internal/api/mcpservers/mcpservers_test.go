@@ -109,7 +109,11 @@ func (s *fakeStore) SetServerTrustHints(_ context.Context, arg db.SetServerTrust
 	return 1, nil
 }
 
-func (s *fakeStore) RecordMCPServerDiscoveryFailure(_ context.Context, arg db.RecordMCPServerDiscoveryFailureParams) (int64, error) {
+func (s *fakeStore) RecordMCPServerDiscoveryFailure(ctx context.Context, arg db.RecordMCPServerDiscoveryFailureParams) (int64, error) {
+	// As a database would, it writes nothing for a context that has ended.
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failures = append(s.failures, arg)
