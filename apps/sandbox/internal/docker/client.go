@@ -36,12 +36,23 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
 }
 
+// PullStall is how long a pull may go without a word from the daemon before
+// it is given up. The daemon reports a layer's download and extraction as
+// they go, many times a minute, so a pull this quiet is stuck, not slow.
+const PullStall = 3 * time.Minute
+
+// ErrStalled is a pull given up because the daemon went PullStall without
+// a word.
+var ErrStalled = errors.New("the pull stalled")
+
 // Client talks to one daemon.
 type Client struct {
 	http *http.Client
 	// pull has no overall timeout: a pull is as long as the image is large,
-	// and ends with its context.
+	// and ends with its context, or when it stalls.
 	pull *http.Client
+	// stall is how long a pull may be silent: PullStall but in tests.
+	stall time.Duration
 }
 
 // New returns a client for the daemon listening on the unix socket.
@@ -53,8 +64,9 @@ func New(socket string) *Client {
 		},
 	}
 	return &Client{
-		http: &http.Client{Timeout: 2 * time.Minute, Transport: tr},
-		pull: &http.Client{Transport: tr},
+		http:  &http.Client{Timeout: 2 * time.Minute, Transport: tr},
+		pull:  &http.Client{Transport: tr},
+		stall: PullStall,
 	}
 }
 
@@ -217,8 +229,27 @@ func (c *Client) HasImage(ctx context.Context, ref string) (bool, error) {
 // answers 200 as soon as the pull starts and reports a failure after that as
 // a message in the stream, so a 200 alone says nothing: the stream is the
 // answer. A failure before the stream starts (the repository does not
-// exist) is a plain error status.
+// exist) is a plain error status. A pull has no overall time limit, only a
+// stall limit: it is given up when the daemon goes PullStall without a word.
 func (c *Client) PullImage(ctx context.Context, ref string) error {
+	// Every message from the daemon is progress, and puts the stall off.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	idle := time.AfterFunc(c.stall, func() { cancel(ErrStalled) })
+	defer idle.Stop()
+	err := c.pullImage(ctx, ref, func() { idle.Reset(c.stall) })
+	// Only the pull's own ending is the stall: an error the daemon sent, or
+	// the caller's context ending, is said as it is. The transport reports
+	// the ending as the cause or as context.Canceled, depending on where the
+	// read was.
+	stalled := errors.Is(err, ErrStalled) || errors.Is(err, context.Canceled)
+	if stalled && errors.Is(context.Cause(ctx), ErrStalled) {
+		return fmt.Errorf("%w: the daemon reported no progress for %s", ErrStalled, c.stall)
+	}
+	return err
+}
+
+func (c *Client) pullImage(ctx context.Context, ref string, progress func()) error {
 	repo, tag := SplitRef(ref)
 	u := "http://docker/" + apiVersion + "/images/create?" + url.Values{"fromImage": {repo}, "tag": {tag}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, nil)
@@ -250,6 +281,7 @@ func (c *Client) PullImage(ctx context.Context, ref string) error {
 		} else if err != nil {
 			return fmt.Errorf("reading the pull's progress: %w", err)
 		}
+		progress()
 		if m.Error != "" || m.ErrorDetail.Message != "" {
 			msg := m.ErrorDetail.Message
 			if msg == "" {
