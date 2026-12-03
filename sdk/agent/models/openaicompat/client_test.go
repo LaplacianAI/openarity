@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -1430,5 +1431,58 @@ func TestAReplayedCallWithNoArgumentsGoesOutAsAnEmptyObject(t *testing.T) {
 	raw, _ := json.Marshal(sent())
 	if !strings.Contains(string(raw), `"arguments":"{}"`) {
 		t.Errorf("the replayed call's arguments are not {}:\n%s", raw)
+	}
+}
+
+// A rate-limited answer says how long it asked to be left, however it
+// asked; one that asked nothing, or for a time already past, says 0.
+func TestAFailedRequestSaysHowLongItAskedToBeLeft(t *testing.T) {
+	t.Parallel()
+
+	in90s := func() string { return time.Now().Add(90 * time.Second).UTC().Format(http.TimeFormat) }
+	for _, tc := range []struct {
+		name     string
+		header   map[string]string
+		min, max time.Duration
+	}{
+		{"seconds", map[string]string{"Retry-After": "78"}, 78 * time.Second, 78 * time.Second},
+		{"milliseconds first", map[string]string{"Retry-After-Ms": "1500", "Retry-After": "78"}, 1500 * time.Millisecond, 1500 * time.Millisecond},
+		{"a date", map[string]string{"Retry-After": "in 90s"}, 75 * time.Second, 90 * time.Second},
+		{"zero milliseconds falls to seconds", map[string]string{"Retry-After-Ms": "0", "Retry-After": "78"}, 78 * time.Second, 78 * time.Second},
+		{"bad milliseconds fall to seconds", map[string]string{"Retry-After-Ms": "abc", "Retry-After": "30"}, 30 * time.Second, 30 * time.Second},
+		{"zero", map[string]string{"Retry-After": "0"}, 0, 0},
+		{"negative", map[string]string{"Retry-After": "-5"}, 0, 0},
+		{"not a number", map[string]string{"Retry-After": "NaN"}, 0, 0},
+		{"a date past", map[string]string{"Retry-After": "Mon, 01 Jan 2024 00:00:00 GMT"}, 0, 0},
+		{"too long", map[string]string{"Retry-After": "1e30"}, longestRetryAfter, longestRetryAfter},
+		{"nothing", nil, 0, 0},
+		{"nonsense", map[string]string{"Retry-After": "soon"}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range tc.header {
+					if v == "in 90s" {
+						v = in90s()
+					}
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+				fmt.Fprint(w, `{"error":{"message":"cooling down","code":"model_cooldown"}}`)
+			}))
+			t.Cleanup(srv.Close)
+			// Without openai-go's own retries, which would wait first.
+			c := New(srv.URL, "sk-test", option.WithMaxRetries(0))
+			_, err := c.Complete(t.Context(), agent.Request{
+				Model: agent.ModelRef{Name: "probe"}, Messages: []agent.Message{userSays("go")},
+			})
+			var answered *agent.ModelError
+			if !errors.As(err, &answered) || answered.Status != http.StatusTooManyRequests || answered.Code != "model_cooldown" {
+				t.Fatalf("err = %v, want a 429 ModelError", err)
+			}
+			if answered.RetryAfter < tc.min || answered.RetryAfter > tc.max {
+				t.Errorf("retry after %s, want %s to %s", answered.RetryAfter, tc.min, tc.max)
+			}
+		})
 	}
 }

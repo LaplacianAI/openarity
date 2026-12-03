@@ -12,8 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -627,9 +630,44 @@ func toResponseFormat(out *agent.OutputSchema) (openai.ChatCompletionNewParamsRe
 func modelError(err error) error {
 	var answered *openai.Error
 	if errors.As(err, &answered) {
-		return &agent.ModelError{Status: answered.StatusCode, Code: answered.Code}
+		return &agent.ModelError{Status: answered.StatusCode, Code: answered.Code, RetryAfter: retryAfter(answered.Response)}
 	}
 	return err
+}
+
+// longestRetryAfter bounds a wait a response asks for, so a number too
+// large for a Duration is never converted.
+const longestRetryAfter = 24 * time.Hour
+
+// retryAfter is how long a response asked to be left: Retry-After-Ms, or
+// Retry-After in seconds or as a date, as openai-go reads them; 0 for none,
+// for a time already past, or for nonsense; never more than a day. A
+// Retry-After-Ms that says nothing usable leaves it to Retry-After. The
+// brain's watchers read Retry-After for a page they poll
+// (triggers.retryAfterOf), a different header's use with its own bounds.
+func retryAfter(res *http.Response) time.Duration {
+	if res == nil {
+		return 0
+	}
+	within := func(d float64) time.Duration {
+		if d <= 0 || math.IsNaN(d) {
+			return 0
+		}
+		return time.Duration(min(d, float64(longestRetryAfter)))
+	}
+	if ms, err := strconv.ParseFloat(res.Header.Get("Retry-After-Ms"), 64); err == nil {
+		if d := within(ms * float64(time.Millisecond)); d > 0 {
+			return d
+		}
+	}
+	v := res.Header.Get("Retry-After")
+	if s, err := strconv.ParseFloat(v, 64); err == nil {
+		return within(s * float64(time.Second))
+	}
+	if at, err := http.ParseTime(v); err == nil {
+		return within(float64(time.Until(at)))
+	}
+	return 0
 }
 
 // the compiler is what keeps this honest: the pattern only ever sees the

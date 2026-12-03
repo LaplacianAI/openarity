@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 type ModelClient interface {
@@ -71,9 +72,15 @@ type Endpoint struct {
 
 type ClientFactory func(Endpoint) (ModelClient, error)
 
+// ModelError is the model endpoint answering a request with an error status:
+// the status, the endpoint's error code if it gave one, and how long it
+// asked to be left.
 type ModelError struct {
 	Status int
 	Code   string
+	// RetryAfter is how long the endpoint asked to be left before the next
+	// request; 0 when it said nothing usable.
+	RetryAfter time.Duration
 }
 
 func (e *ModelError) Error() string {

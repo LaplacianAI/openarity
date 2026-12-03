@@ -131,7 +131,8 @@ func (c *Checker) Check(ctx context.Context, runID uuid.UUID) error {
 // judgement.
 const giveUpAfter = 24 * time.Hour
 
-// GiveUp records a run whose check failed every try as cant_tell, with the
+// GiveUp records a run whose check failed every try, or met a cooldown
+// longer than its retries, as cant_tell, with the
 // last failure, so it is not judged again and again; but only once the run
 // is giveUpAfter old. Until then it returns the failure, writing nothing,
 // and the next hour's sweep queues the check again.
@@ -147,7 +148,7 @@ func (c *Checker) GiveUp(ctx context.Context, runID uuid.UUID, cause error) erro
 	if model, ok := judgeModelOf(settings); ok {
 		row.Model = model.Name
 	}
-	return c.record(ctx, row, fmt.Errorf("the check failed every try: %w", cause))
+	return c.record(ctx, row, fmt.Errorf("the check was given up on: %w", cause))
 }
 
 // target is the run to judge and its team's settings; on is false when
