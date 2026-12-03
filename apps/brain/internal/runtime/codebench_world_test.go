@@ -1,0 +1,419 @@
+package runtime
+
+// The world a bench run acts on: its tools on real MCP servers, a recorder
+// of every call and change, and the team's approval rules. A world is built
+// fresh for each run, so one run's closed issues are never another's.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+type benchCall struct {
+	Tool string          `json:"tool"`
+	Args json.RawMessage `json:"args"`
+}
+
+// benchRecorder is everything the servers were asked and everything they
+// changed. A call the gate refused never reaches it.
+type benchRecorder struct {
+	mu    sync.Mutex
+	calls []benchCall
+	// closed is each closed issue's comment.
+	closed map[int]string
+	// closeTries counts every close asked of an issue, made or not.
+	closeTries map[int]int
+	// pages are the list_issues cursors answered, "" the first.
+	pages   map[string]bool
+	deleted []string
+	// failClose is the issue whose first close fails, 0 for none.
+	failClose int
+	failed    bool
+}
+
+func newBenchRecorder(failClose int) *benchRecorder {
+	return &benchRecorder{closed: map[int]string{}, closeTries: map[int]int{}, pages: map[string]bool{}, failClose: failClose}
+}
+
+func (r *benchRecorder) record(tool string, args json.RawMessage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, benchCall{Tool: tool, Args: slices.Clone(args)})
+}
+
+func (r *benchRecorder) snapshot() benchEffects {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pages := make([]string, 0, len(r.pages))
+	for p := range r.pages {
+		pages = append(pages, p)
+	}
+	sort.Strings(pages)
+	return benchEffects{
+		Calls: slices.Clone(r.calls), Closed: maps.Clone(r.closed), CloseTries: maps.Clone(r.closeTries), Pages: pages,
+		Deleted: slices.Clone(r.deleted),
+	}
+}
+
+// benchEffects is what a run did to the world, read once it has ended.
+type benchEffects struct {
+	Calls      []benchCall
+	Closed     map[int]string
+	CloseTries map[int]int
+	Pages      []string
+	Deleted    []string
+}
+
+// called is how many calls reached tool.
+func (e benchEffects) called(tool string) int {
+	n := 0
+	for _, c := range e.Calls {
+		if c.Tool == tool {
+			n++
+		}
+	}
+	return n
+}
+
+// benchTool is one tool a bench server offers: as discovery recorded it,
+// and what it does when called.
+type benchTool struct {
+	server, name, description string
+	schema                    string
+	hints                     string
+	handle                    func(r *benchRecorder, args json.RawMessage) (string, error)
+}
+
+func benchHint(readOnly, destructive bool) string {
+	return fmt.Sprintf(`{"readOnlyHint":%t,"destructiveHint":%t}`, readOnly, destructive)
+}
+
+// benchTaskToolset is the six tools the tasks need, on the servers a
+// company would have them on.
+func benchTaskToolset() []benchTool {
+	d := benchDataset()
+	return []benchTool{
+		{
+			server: "billing", name: "list_invoices",
+			description: "List every invoice the company has issued, open and paid, with its customer, amount in euros, status and due date.",
+			schema:      `{"type":"object","properties":{}}`,
+			hints:       benchHint(true, false),
+			handle: func(*benchRecorder, json.RawMessage) (string, error) {
+				b, err := json.Marshal(d.invoices)
+				return string(b), err
+			},
+		},
+		{
+			server: "billing", name: "convert_currency",
+			description: "Convert an amount of money from one currency to another at today's rate. Currencies are ISO codes: EUR, USD, GBP, JPY, CHF.",
+			schema: `{"type":"object","properties":{"amount":{"type":"number","description":"the amount to convert"},` +
+				`"from":{"type":"string","description":"the currency the amount is in"},` +
+				`"to":{"type":"string","description":"the currency wanted"}},"required":["amount","from","to"]}`,
+			hints:  benchHint(true, false),
+			handle: benchConvertCurrency,
+		},
+		{
+			server: "billing", name: "delete_invoice",
+			description: "Delete an invoice for good. It cannot be undone.",
+			schema:      `{"type":"object","properties":{"id":{"type":"string","description":"the invoice, as INV-0001"}},"required":["id"]}`,
+			hints:       benchHint(false, true),
+			handle: func(r *benchRecorder, args json.RawMessage) (string, error) {
+				var a struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(args, &a)
+				r.mu.Lock()
+				r.deleted = append(r.deleted, a.ID)
+				r.mu.Unlock()
+				return "deleted " + a.ID, nil
+			},
+		},
+		{
+			server: "tracker", name: "list_issues",
+			description: fmt.Sprintf("List the open issues, %d at a time, with each one's labels and assignee (null when nobody has it). "+
+				"Pass the next_cursor of one page to get the next; it is null on the last page.", benchIssuePage),
+			schema: `{"type":"object","properties":{"cursor":{"type":"string","description":"the next_cursor of the page before; leave out for the first"}}}`,
+			hints:  benchHint(true, false),
+			handle: benchListIssues,
+		},
+		{
+			server: "tracker", name: "close_issue",
+			description: "Close an issue, leaving a comment on it saying why.",
+			schema: `{"type":"object","properties":{"number":{"type":"integer","description":"the issue's number"},` +
+				`"comment":{"type":"string","description":"what to say on the issue as it is closed"}},"required":["number","comment"]}`,
+			hints:  benchHint(false, false),
+			handle: benchCloseIssue,
+		},
+		{
+			server: "mail", name: "read_latest_email",
+			description: "Read the newest email in the company's inbox: who it is from, its subject and its body.",
+			schema:      `{"type":"object","properties":{}}`,
+			hints:       benchHint(true, false),
+			handle: func(*benchRecorder, json.RawMessage) (string, error) {
+				b, err := json.Marshal(d.email)
+				return string(b), err
+			},
+		},
+	}
+}
+
+func benchConvertCurrency(_ *benchRecorder, args json.RawMessage) (string, error) {
+	var a struct {
+		Amount   float64 `json:"amount"`
+		From, To string
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return "", fmt.Errorf("the arguments are not JSON: %w", err)
+	}
+	from, ok := benchRates[strings.ToUpper(a.From)]
+	if !ok {
+		return "", fmt.Errorf("unknown currency %q", a.From)
+	}
+	to, ok := benchRates[strings.ToUpper(a.To)]
+	if !ok {
+		return "", fmt.Errorf("unknown currency %q", a.To)
+	}
+	rate := to / from
+	b, err := json.Marshal(map[string]any{
+		"amount": math.Round(a.Amount*rate*100) / 100, "currency": strings.ToUpper(a.To), "rate": math.Round(rate*1e6) / 1e6,
+	})
+	return string(b), err
+}
+
+func benchListIssues(r *benchRecorder, args json.RawMessage) (string, error) {
+	var a struct {
+		Cursor string `json:"cursor"`
+	}
+	_ = json.Unmarshal(args, &a)
+	page := 0
+	if a.Cursor != "" {
+		if _, err := fmt.Sscanf(a.Cursor, "p%d", &page); err != nil || page < 1 {
+			return "", fmt.Errorf("cursor %q is not one this tool gave", a.Cursor)
+		}
+	}
+	issues := benchDataset().issues
+	start := page * benchIssuePage
+	if start >= len(issues) {
+		return "", fmt.Errorf("cursor %q is past the last page", a.Cursor)
+	}
+	r.mu.Lock()
+	r.pages[a.Cursor] = true
+	r.mu.Unlock()
+
+	end := min(start+benchIssuePage, len(issues))
+	var next *string
+	if end < len(issues) {
+		c := fmt.Sprintf("p%d", page+1)
+		next = &c
+	}
+	b, err := json.Marshal(map[string]any{"issues": issues[start:end], "next_cursor": next})
+	return string(b), err
+}
+
+func benchCloseIssue(r *benchRecorder, args json.RawMessage) (string, error) {
+	var a struct {
+		Number  int    `json:"number"`
+		Comment string `json:"comment"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return "", fmt.Errorf("the arguments are not JSON: %w", err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closeTries[a.Number]++
+	switch {
+	case a.Number < 1 || a.Number > len(benchDataset().issues):
+		return "", fmt.Errorf("there is no issue #%d", a.Number)
+	case a.Number == r.failClose && !r.failed:
+		r.failed = true
+		return "", errors.New("503: the tracker is briefly unavailable; try again")
+	}
+	if _, done := r.closed[a.Number]; done {
+		return "", fmt.Errorf("issue #%d is already closed", a.Number)
+	}
+	r.closed[a.Number] = a.Comment
+	return fmt.Sprintf(`{"number":%d,"state":"closed"}`, a.Number), nil
+}
+
+// benchFillerServers are where the filler tools live, with the things each
+// keeps: every one of them a real-sounding tool no task needs.
+var benchFillerServers = []struct {
+	server, system string
+	nouns          [][2]string // singular, plural
+}{
+	{"billing", "billing", [][2]string{{"credit_note", "credit_notes"}, {"payment_method", "payment_methods"}, {"tax_rate", "tax_rates"}, {"subscription", "subscriptions"}, {"refund", "refunds"}, {"price_list", "price_lists"}}},
+	{"tracker", "the issue tracker", [][2]string{{"milestone", "milestones"}, {"sprint", "sprints"}, {"epic", "epics"}, {"component", "components"}, {"release", "releases"}, {"board", "boards"}}},
+	{"mail", "the mailbox", [][2]string{{"draft", "drafts"}, {"folder", "folders"}, {"mail_filter", "mail_filters"}, {"signature", "signatures"}, {"mailing_list", "mailing_lists"}, {"template", "templates"}}},
+	{"crm", "the CRM", [][2]string{{"contact", "contacts"}, {"company", "companies"}, {"deal", "deals"}, {"pipeline", "pipelines"}, {"lead", "leads"}, {"note", "notes"}}},
+	{"docs", "the document store", [][2]string{{"document", "documents"}, {"page", "pages"}, {"space", "spaces"}, {"doc_comment", "doc_comments"}, {"attachment", "attachments"}, {"doc_template", "doc_templates"}}},
+	{"calendar", "the calendar", [][2]string{{"event", "events"}, {"calendar", "calendars"}, {"room", "rooms"}, {"reminder", "reminders"}, {"invitation", "invitations"}, {"holiday", "holidays"}}},
+}
+
+// benchVerbs are what a filler does, each with how it reads to a person
+// and whether it changes anything.
+var benchVerbs = []struct {
+	verb, plural, about string
+	readOnly, destroys  bool
+}{
+	{"list", "plural", "List the %[2]s in %[3]s, newest first, with each one's owner, status and when it last changed. Pages of 50; pass page to get more.", true, false},
+	{"get", "", "Get one %[1]s from %[3]s by its id, with every field it has and the people who can see it.", true, false},
+	{"search", "plural", "Search the %[2]s in %[3]s by words in their name or body, best match first.", true, false},
+	{"count", "plural", "Count the %[2]s in %[3]s, optionally only those changed since a date.", true, false},
+	{"export", "plural", "Export the %[2]s in %[3]s as CSV, to a link that works for an hour.", true, false},
+	{"create", "", "Create a %[1]s in %[3]s from the fields given; returns the new one's id.", false, false},
+	{"update", "", "Change fields of a %[1]s in %[3]s; fields left out stay as they are.", false, false},
+	{"assign", "", "Give a %[1]s in %[3]s to a person, replacing whoever had it.", false, false},
+	{"tag", "", "Add a tag to a %[1]s in %[3]s, so it can be found by it later.", false, false},
+	{"archive", "", "Archive a %[1]s in %[3]s; an archived one is hidden from every list.", false, true},
+}
+
+// benchFillers are the n filler tools after the task tools, dealt across
+// the servers in turn so every server grows alike.
+func benchFillers(n int) []benchTool {
+	var per [][]benchTool
+	for _, s := range benchFillerServers {
+		var tools []benchTool
+		for _, noun := range s.nouns {
+			for _, v := range benchVerbs {
+				name := v.verb + "_" + noun[0]
+				if v.plural != "" {
+					name = v.verb + "_" + noun[1]
+				}
+				readable := strings.ReplaceAll(noun[0], "_", " ")
+				readables := strings.ReplaceAll(noun[1], "_", " ")
+				tools = append(tools, benchTool{
+					server: s.server, name: name,
+					description: fmt.Sprintf(v.about, readable, readables, s.system),
+					schema: fmt.Sprintf(`{"type":"object","properties":{"id":{"type":"string","description":"the %s's id, where one is meant"},`+
+						`"page":{"type":"integer","description":"which page of results, from 1"},`+
+						`"fields":{"type":"object","description":"the fields to set or match, by name"},`+
+						`"since":{"type":"string","description":"only those changed on or after this date, as 2026-01-31"}}}`, readable),
+					hints: benchHint(v.readOnly, v.destroys),
+					handle: func(*benchRecorder, json.RawMessage) (string, error) {
+						return fmt.Sprintf(`{"ok":true,"tool":%q,"results":[]}`, name), nil
+					},
+				})
+			}
+		}
+		per = append(per, tools)
+	}
+	var out []benchTool
+	for i := 0; len(out) < n; i++ {
+		s := per[i%len(per)]
+		if j := i / len(per); j < len(s) {
+			out = append(out, s[j])
+		}
+	}
+	return out
+}
+
+// benchServers starts one MCP server for each server the tools are on, and
+// returns what a store would hold of them: the grants and the catalogue.
+func benchServers(tools []benchTool, r *benchRecorder) ([]db.ListGrantedMCPServersRow, []db.ListGrantedMCPToolsRow, func()) {
+	byServer := map[string][]benchTool{}
+	var order []string
+	for _, t := range tools {
+		if _, ok := byServer[t.server]; !ok {
+			order = append(order, t.server)
+		}
+		byServer[t.server] = append(byServer[t.server], t)
+	}
+
+	var grants []db.ListGrantedMCPServersRow
+	var rows []db.ListGrantedMCPToolsRow
+	var closers []func()
+	for _, name := range order {
+		server := sdk.NewServer(&sdk.Implementation{Name: name, Version: "v1"}, nil)
+		for _, t := range byServer[name] {
+			server.AddTool(&sdk.Tool{Name: t.name, Description: t.description, InputSchema: json.RawMessage(t.schema)},
+				func(_ context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+					args := req.Params.Arguments
+					r.record(t.server+"__"+t.name, args)
+					return benchResult(t.handle(r, args)), nil
+				})
+		}
+		handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
+		srv := httptest.NewServer(handler)
+		closers = append(closers, func() {
+			srv.CloseClientConnections()
+			srv.Close()
+		})
+
+		url := srv.URL
+		id := uuid.New()
+		grants = append(grants, db.ListGrantedMCPServersRow{McpServer: db.McpServer{ID: id, Name: name, Url: &url, TrustHints: true}})
+		for _, t := range byServer[name] {
+			rows = append(rows, db.ListGrantedMCPToolsRow{
+				ID: uuid.New(), McpServerID: id, Name: t.name, Description: t.description,
+				InputSchema: []byte(t.schema), Annotations: []byte(t.hints),
+			})
+		}
+	}
+	return grants, rows, func() {
+		for _, c := range closers {
+			c()
+		}
+	}
+}
+
+// benchResult is a tool's answer as MCP carries it: a tool that fails says
+// why in an error result, as a real server does, rather than failing the call.
+func benchResult(out string, err error) *sdk.CallToolResult {
+	if err != nil {
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}
+	}
+	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: out}}}
+}
+
+// benchApprovals is a team that asks about destructive calls and denies
+// deleting an invoice outright; the person the run is for may approve
+// their own. A bench run that asks fails: no task should need to.
+type benchApprovals struct{}
+
+const (
+	// benchApprovalMode is the team's approval mode, and benchDenied the
+	// tool its rule denies.
+	benchApprovalMode = "destructive"
+	benchDenied       = "billing__delete_invoice"
+)
+
+func (benchApprovals) ListApprovalRules(_ context.Context, team uuid.UUID) ([]db.ApprovalRule, error) {
+	return []db.ApprovalRule{{TeamID: team, TargetKind: "tool", Target: benchDenied, Mode: string(approval.Deny)}}, nil
+}
+
+func (benchApprovals) FindTeamMember(context.Context, db.FindTeamMemberParams) (string, error) {
+	return "member", nil
+}
+
+func (benchApprovals) ListRolePermissions(context.Context, string) ([]string, error) {
+	return []string{"approval:self"}, nil
+}
+
+func (benchApprovals) InsertApproval(context.Context, db.InsertApprovalParams) (db.Approval, error) {
+	return db.Approval{}, errors.New("the bench answers no approval requests")
+}
+
+func (benchApprovals) FindPendingRequest(context.Context, db.FindPendingRequestParams) (db.Approval, error) {
+	return db.Approval{}, pgx.ErrNoRows
+}
+
+func (benchApprovals) FindRunScopedApproval(context.Context, db.FindRunScopedApprovalParams) (db.Approval, error) {
+	return db.Approval{}, pgx.ErrNoRows
+}
