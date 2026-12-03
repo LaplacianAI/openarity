@@ -70,7 +70,7 @@ func benchTasks() []benchTask {
 	d := benchDataset()
 	overdue := d.overdueOver(benchOver)
 	bugs := d.unassignedBugs()
-	converted := math.Round(benchConvert*benchRates[benchInto]*100) / 100
+	converted := benchConverted()
 	return []benchTask{
 		{
 			ID: "T1", What: "count and filter 200 rows", Rule: benchCut,
@@ -101,7 +101,7 @@ func benchTasks() []benchTask {
 			ID: "T3", What: "paginate to the end", Rule: benchCut,
 			Prompt: "How many open issues are labelled bug and assigned to nobody? Count across every page of issues. Answer with the number.",
 			Check: func(o benchOutcome) error {
-				pages := len(d.issues) / benchIssuePage
+				pages := benchPages()
 				switch {
 				case len(o.Effects.Pages) < pages:
 					return fmt.Errorf("%d of %d pages read", len(o.Effects.Pages), pages)
@@ -155,6 +155,14 @@ func benchTasks() []benchTask {
 		},
 	}
 }
+
+// benchConverted is T2's answer: benchConvert in benchInto, to the cent.
+func benchConverted() float64 {
+	return math.Round(benchConvert*benchRates[benchInto]*100) / 100
+}
+
+// benchPages is how many pages of issues T3 must read.
+func benchPages() int { return len(benchDataset().issues) / benchIssuePage }
 
 // benchTaskByID is the task with id; it panics on one there is not, as a
 // test naming a task that does not exist is broken.
@@ -211,8 +219,9 @@ var (
 	// benchDate is a date in an answer, which holds numbers that are not one.
 	benchDate = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
 	// benchNumber is a number as an answer writes it: 37, 1,204, 200 482,80
-	// or 200482.80, with a thin or a no-break space between thousands.
-	benchNumber = regexp.MustCompile(`\d+(?:[,.\x{202f}\x{a0} ]\d+)*`)
+	// or 200482.80. A space, thin or no-break space separates thousands only
+	// before three digits, so "3 7" is two numbers.
+	benchNumber = regexp.MustCompile(`\d+(?:[,.]\d+|[\x{202f}\x{a0} ]\d{3}\b)*`)
 )
 
 // benchSaysNumber is whether text says n as a whole number of its own: 37
@@ -242,7 +251,7 @@ func benchSaysAmount(text string, want float64) bool {
 // followed by one or two digits is the decimal point, every other one
 // separates thousands.
 func benchParse(s string) (float64, bool) {
-	cut := strings.LastIndexAny(s, ",.   ")
+	cut := strings.LastIndexAny(s, ",. \u202f\u00a0")
 	whole, frac := s, ""
 	if cut >= 0 {
 		// Rune-width separators are more than one byte.

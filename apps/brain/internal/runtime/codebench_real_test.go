@@ -4,7 +4,6 @@ package runtime
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -12,15 +11,10 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/codebox"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
-
-// benchRunTimeout is the longest one run may take before it is given up as
-// not made: well past what twenty steps take on a slow model.
-const benchRunTimeout = 15 * time.Minute
 
 // TestCodeBench is the benchmark against a real model, run by hand with
 // make bench-code; it spends real tokens. Every run is appended to
@@ -35,14 +29,15 @@ const benchRunTimeout = 15 * time.Minute
 //	CODEBENCH_PARALLEL      runs at once; 4
 //	CODEBENCH_TASKS         only these tasks, comma separated, for a trial
 //	CODEBENCH_OUT           where runs.jsonl and report.md go (required)
-//	CODEBENCH_DRY           set: say what would be run, and run nothing
+//	CODEBENCH_DRY           1: say what would be run, and run nothing
 func TestCodeBench(t *testing.T) {
 	cfg, err := benchConfigFrom(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(cfg.out, "runs.jsonl")
-	done, err := readBenchRuns(path)
+	// A dry run writes nothing, so it leaves a torn last line where it is.
+	done, err := readBenchRuns(path, !cfg.dry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +47,7 @@ func TestCodeBench(t *testing.T) {
 	}
 	jobs := benchPlan(cfg, done)
 	t.Logf("suite %s: %d runs to make, %d already made, %d at a time; writing %s",
-		benchSuite(), len(jobs), len(latestBenchRuns(done)), cfg.parallel, path)
+		benchSuite(), len(jobs), benchMade(latestBenchRuns(done)), cfg.parallel, path)
 	if cfg.dry {
 		return
 	}
@@ -82,22 +77,20 @@ func TestCodeBench(t *testing.T) {
 	for range cfg.parallel {
 		wg.Go(func() {
 			for j := range queue {
-				ctx, cancel := context.WithTimeout(t.Context(), benchRunTimeout)
-				r := env.benchRun(ctx, j.model, j.task, j.arm, j.run)
-				cancel()
+				r := env.benchRun(t.Context(), j.model, j.task, j.arm, j.run)
 				line, err := json.Marshal(r)
 				if err != nil {
 					t.Errorf("a run that is not JSON: %v", err)
 					continue
 				}
 				mu.Lock()
-				_, werr := f.Write(append(line, '\n'))
-				made++
-				t.Logf("%d/%d %s %s %s run %d: ok %v, %d tokens %s%s", made, len(jobs), r.Model, r.Task, r.Arm, r.Run, r.OK, r.Total(), r.Failure, r.Err)
-				mu.Unlock()
-				if werr != nil {
-					t.Errorf("writing %s: %v", path, werr)
+				if _, err := f.Write(append(line, '\n')); err != nil {
+					t.Errorf("writing %s: %v", path, err)
+				} else {
+					made++
+					t.Logf("%d/%d %s %s %s run %d: ok %v, %d tokens %s%s", made, len(jobs), r.Model, r.Task, r.Arm, r.Run, r.OK, r.Total(), r.Failure, r.Err)
 				}
+				mu.Unlock()
 			}
 		})
 	}
@@ -110,7 +103,7 @@ func TestCodeBench(t *testing.T) {
 	close(queue)
 	wg.Wait()
 
-	all, err := readBenchRuns(path)
+	all, err := readBenchRuns(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}

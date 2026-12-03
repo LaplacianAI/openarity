@@ -33,7 +33,14 @@ func benchConfigFrom(getenv func(string) string) (benchConfig, error) {
 	c := benchConfig{
 		baseURL: getenv("OPENARITY_LLM_BASE_URL"), apiKey: getenv("OPENARITY_LLM_API_KEY"),
 		models: benchList(getenv("CODEBENCH_MODELS")), tasks: benchList(getenv("CODEBENCH_TASKS")),
-		runs: benchMinRuns, parallel: 4, out: getenv("CODEBENCH_OUT"), dry: getenv("CODEBENCH_DRY") != "",
+		runs: benchMinRuns, parallel: 4, out: getenv("CODEBENCH_OUT"),
+	}
+	if s := getenv("CODEBENCH_DRY"); s != "" {
+		dry, err := strconv.ParseBool(s)
+		if err != nil {
+			return c, fmt.Errorf("dry= (CODEBENCH_DRY) must be 1 or 0, and is %q", s)
+		}
+		c.dry = dry
 	}
 	for _, v := range []struct {
 		make, env string
@@ -48,7 +55,7 @@ func benchConfigFrom(getenv func(string) string) (benchConfig, error) {
 		}
 	}
 	switch {
-	case c.baseURL == "":
+	case c.baseURL == "" && !c.dry:
 		return c, errors.New("OPENARITY_LLM_BASE_URL is not set: the benchmark needs a real gateway (its stub test runs in make check)")
 	case c.out == "":
 		return c, errors.New("bench_out= (CODEBENCH_OUT) is not set: where runs.jsonl and report.md go")
@@ -79,12 +86,19 @@ func benchRunKey(model, task, arm string, run int) string {
 	return fmt.Sprintf("%s\x00%s\x00%s\x00%d", model, task, arm, run)
 }
 
-// benchSuite names what a run was made against: the tasks, every tool a
-// catalogue can hold, the data, and how the agent is set. Two runs.jsonl
-// files with one suite can be read as one benchmark.
+// benchJudgeVersion is raised whenever a task's Check, or how a run is
+// counted, changes: code the suite cannot hash, so a resume never mixes
+// runs judged two ways.
+const benchJudgeVersion = 1
+
+// benchSuite names what a run was made against: the tasks and how they are
+// judged, every tool a catalogue can hold, the data, the approval rules, and
+// how the agent is set. Two runs.jsonl files with one suite can be read as
+// one benchmark.
 var benchSuite = sync.OnceValue(func() string {
 	h := sha256.New()
 	w := func(parts ...any) { _, _ = fmt.Fprintln(h, parts...) }
+	w(benchJudgeVersion, benchApprovalMode, benchDenied)
 	for _, t := range benchTasks() {
 		w(t.ID, t.Prompt, t.Rule, t.FailClose)
 	}
@@ -99,8 +113,9 @@ var benchSuite = sync.OnceValue(func() string {
 
 // readBenchRuns reads runs.jsonl; a file not there yet holds no runs. A last
 // line with no newline was cut off as it was written, by a benchmark
-// stopped then: it is cut from the file, and its run made again.
-func readBenchRuns(path string) ([]benchRecord, error) {
+// stopped then: it is never read, and with cut it is cut from the file, so
+// the next run appended starts a line of its own.
+func readBenchRuns(path string, cut bool) ([]benchRecord, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -115,7 +130,7 @@ func readBenchRuns(path string) ([]benchRecord, error) {
 	for {
 		line, err := r.ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
-			if len(line) > 0 {
+			if len(line) > 0 && cut {
 				return out, os.Truncate(path, at)
 			}
 			return out, nil
@@ -187,6 +202,17 @@ func benchPlan(cfg benchConfig, done []benchRecord) []benchJob {
 	return jobs
 }
 
+// benchMade counts the runs that were made, of runs.
+func benchMade(runs []benchRecord) int {
+	n := 0
+	for _, r := range runs {
+		if r.Err == "" {
+			n++
+		}
+	}
+	return n
+}
+
 // benchOtherSuite is the first run of another suite in runs, if any.
 func benchOtherSuite(runs []benchRecord) (benchRecord, bool) {
 	for _, r := range runs {
@@ -220,6 +246,7 @@ func TestTheBenchConfigRefusesWhatCannotBeRun(t *testing.T) {
 		says   string
 	}{
 		{"no gateway", map[string]string{"OPENARITY_LLM_BASE_URL": ""}, "OPENARITY_LLM_BASE_URL"},
+		{"dry not a yes or no", map[string]string{"CODEBENCH_DRY": "maybe"}, "dry="},
 		{"nowhere to write", map[string]string{"CODEBENCH_OUT": ""}, "bench_out="},
 		{"no models", map[string]string{"CODEBENCH_MODELS": " , "}, "models="},
 		{"one model, all tasks", map[string]string{"CODEBENCH_MODELS": "a"}, "two models"},
@@ -238,6 +265,14 @@ func TestTheBenchConfigRefusesWhatCannotBeRun(t *testing.T) {
 	})))
 	if err != nil || c.runs != 3 || !slices.Equal(c.tasks, []string{"T1", "T6"}) || !c.dry {
 		t.Errorf("a dry trial with one model: %+v, %v", c, err)
+	}
+	// A dry run says what it would make, so it needs no gateway; dry=0 is
+	// not dry.
+	if c, err := benchConfigFrom(benchEnvOf(with(map[string]string{"OPENARITY_LLM_BASE_URL": "", "CODEBENCH_DRY": "true"}))); err != nil || !c.dry {
+		t.Errorf("dry with no gateway: %+v, %v", c, err)
+	}
+	if c, err := benchConfigFrom(benchEnvOf(with(map[string]string{"CODEBENCH_DRY": "0"}))); err != nil || c.dry {
+		t.Errorf("dry=0: %+v, %v", c, err)
 	}
 }
 
@@ -259,7 +294,7 @@ func benchWriteRuns(t *testing.T, path, tail string, runs ...benchRecord) {
 
 func TestBenchRunsResumeFromTheirFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runs.jsonl")
-	if runs, err := readBenchRuns(path); err != nil || runs != nil {
+	if runs, err := readBenchRuns(path, true); err != nil || runs != nil {
 		t.Fatalf("no file yet: %v, %v", runs, err)
 	}
 	benchWriteRuns(t, path, "",
@@ -270,9 +305,12 @@ func TestBenchRunsResumeFromTheirFile(t *testing.T) {
 		// made counts, so a failure is never traded for a later success.
 		benchRecord{Model: "a", Task: "T1", Arm: "react/6", Run: 0, OK: true},
 	)
-	all, err := readBenchRuns(path)
+	all, err := readBenchRuns(path, true)
 	if err != nil || len(all) != 4 {
 		t.Fatalf("read %d runs, %v", len(all), err)
+	}
+	if n := benchMade(all); n != 3 {
+		t.Errorf("%d made, want 3: a run the gateway refused is not made", n)
 	}
 	latest := latestBenchRuns(all)
 	if len(latest) != 2 || latest[0].Failure == "" || latest[1].Arm != "code/6" || !latest[1].OK {
@@ -285,7 +323,15 @@ func TestBenchRunsCutATornLastLineAndRefuseAnyOther(t *testing.T) {
 	whole := benchRecord{Model: "a", Task: "T1", Arm: "code/6", Run: 0, OK: true}
 	for _, tail := range []string{`{"model":"a","ta`, `{"model":"a"}`, "x"} {
 		benchWriteRuns(t, path, tail, whole)
-		runs, err := readBenchRuns(path)
+		// Read without cutting, as a dry run reads: the file is as it was.
+		before, _ := os.ReadFile(path)
+		if runs, err := readBenchRuns(path, false); err != nil || len(runs) != 1 {
+			t.Errorf("torn %q, not cut: %d runs, %v", tail, len(runs), err)
+		}
+		if after, _ := os.ReadFile(path); !slices.Equal(before, after) {
+			t.Errorf("torn %q: a read that may not cut changed the file", tail)
+		}
+		runs, err := readBenchRuns(path, true)
 		if err != nil || len(runs) != 1 {
 			t.Errorf("torn %q: %d runs, %v", tail, len(runs), err)
 		}
@@ -298,7 +344,7 @@ func TestBenchRunsCutATornLastLineAndRefuseAnyOther(t *testing.T) {
 		line, _ := json.Marshal(whole)
 		_, _ = f.Write(append(line, '\n'))
 		_ = f.Close()
-		if again, err := readBenchRuns(path); err != nil || len(again) != 2 {
+		if again, err := readBenchRuns(path, true); err != nil || len(again) != 2 {
 			t.Errorf("torn %q, then a run appended: %d runs, %v", tail, len(again), err)
 		}
 	}
@@ -306,7 +352,7 @@ func TestBenchRunsCutATornLastLineAndRefuseAnyOther(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not json\n"+`{"model":"a"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readBenchRuns(path); err == nil {
+	if _, err := readBenchRuns(path, true); err == nil {
 		t.Error("a whole line that is not a run was read")
 	}
 }

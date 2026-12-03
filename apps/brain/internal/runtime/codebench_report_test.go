@@ -34,6 +34,8 @@ const (
 	// benchEpsilon keeps a share exactly on a line, 1.05 as a float, on the
 	// right side of it.
 	benchEpsilon = 1e-9
+	// benchMinModels is the fewest models a verdict is drawn from.
+	benchMinModels = 2
 )
 
 // benchMedian is the median of xs; NaN for none.
@@ -133,7 +135,8 @@ type benchVerdict struct {
 	successGap map[string]float64
 	holds      bool
 	// partial is a benchmark the rule cannot be applied to: a task missing,
-	// or an arm with too few runs made.
+	// an arm with too few runs made, or runs not made that a resume would
+	// make.
 	partial bool
 	why     []string
 }
@@ -150,13 +153,15 @@ func benchDecide(cells map[benchKey]benchCell, model string, size int) benchVerd
 		rawReact, rawCode := cells[benchKey{model, task.ID, false, size}], cells[benchKey{model, task.ID, true, size}]
 		react, code := rawReact.usable(), rawCode.usable()
 		if lost := len(rawReact.runs) + len(rawCode.runs) - len(react.runs) - len(code.runs); lost > 0 {
-			v.fail(false, "%s: %d of %d runs could not be made", task.ID, lost, len(rawReact.runs)+len(rawCode.runs))
+			v.fail(true, "%s: %d of %d runs could not be made", task.ID, lost, len(rawReact.runs)+len(rawCode.runs))
 		}
 		if len(react.runs) < benchMinRuns || len(code.runs) < benchMinRuns {
 			v.fail(true, "%s: %d and %d runs made, fewer than %d in an arm", task.ID, len(react.runs), len(code.runs), benchMinRuns)
 			continue
 		}
 		rt, ct := react.total(), code.total()
+		// Written so a NaN fails it too, though a cell of benchMinRuns runs
+		// made always has a median.
 		if !(rt > 0) || !(ct > 0) {
 			v.fail(false, "%s: no tokens were counted in an arm", task.ID)
 			continue
@@ -254,11 +259,18 @@ func writeBenchReport(w io.Writer, records []benchRecord) (bool, error) {
 		"A run that could not be made (the gateway refused, or went away) is left out and counted under Not made. "+
 		"Tools are found with the brain's graph tool over a hashed bag of words, not the team's embedding model.\n",
 		len(records), benchSuite(), benchResamples)
+	fmt.Fprintf(&b, "\nThe rule compares medians, not intervals: at %d runs an arm, one run is %.0f points of success, "+
+		"and a cut whose paired interval spans zero can still hold. Read the intervals beside it.\n",
+		benchMinRuns, 100.0/benchMinRuns)
 	fmt.Fprintf(&b, "\nThe rule, at every size for every model: on every task success no more than %.0f points below ReAct's; "+
-		"on %s median tokens %.0f%% fewer; on %s no more than %.0f%% more; each arm with %d runs made at least.\n",
-		benchSuccessSlack, benchRuledIDs(benchCut), 100*benchTokenCut, benchRuledIDs(benchNoWorse), 100*benchNoToolSlack, benchMinRuns)
+		"on %s median tokens %.0f%% fewer; on %s no more than %.0f%% more; each arm with %d runs made at least; "+
+		"%d models at least, each at sizes %v.\n",
+		benchSuccessSlack, benchRuledIDs(benchCut), 100*benchTokenCut, benchRuledIDs(benchNoWorse), 100*benchNoToolSlack, benchMinRuns,
+		benchMinModels, benchSizes)
 
-	offer, partial := len(r.models) > 0, false
+	// One model says nothing of another: too few is partial, however well
+	// the one did.
+	offer, partial := len(r.models) >= benchMinModels, len(r.models) < benchMinModels
 	for _, model := range r.models {
 		fmt.Fprintf(&b, "\n## %s\n", model)
 		r.writeArms(&b, model)
@@ -271,7 +283,8 @@ func writeBenchReport(w io.Writer, records []benchRecord) (bool, error) {
 	case offer:
 		b.WriteString("\n**Verdict:** code mode is worth offering: the rule holds for every model at every size.\n")
 	case partial:
-		b.WriteString("\n**Verdict:** none. The benchmark is partial: a task is missing or an arm has too few runs made.\n")
+		b.WriteString("\n**Verdict:** none. The benchmark is partial: too few models, a task or size missing, " +
+			"an arm with too few runs made, or runs not made that a resume would make.\n")
 	default:
 		b.WriteString("\n**Verdict:** code mode stays an experimental option.\n")
 	}
@@ -350,7 +363,9 @@ func (r benchReport) writeRule(b *strings.Builder, model string) (bool, bool) {
 	}
 	b.WriteString(" Holds |\n| --: |" + strings.Repeat(" --: |", len(benchTasks())) + " --- |\n")
 	holds, partial := true, false
-	for _, size := range r.sizes {
+	// Every size the benchmark has, not only those with runs: a size
+	// missing makes its row partial.
+	for _, size := range benchSizes {
 		v := benchDecide(r.cells, model, size)
 		fmt.Fprintf(b, "| %d |", size)
 		for _, t := range benchTasks() {
@@ -455,7 +470,7 @@ func TestAtTwentyRunsOneMoreFailureBreaksTheRule(t *testing.T) {
 	}
 }
 
-func TestTheRuleFailsOnT6Alone(t *testing.T) {
+func TestTheRuleFailsOnTheNoToolTaskAlone(t *testing.T) {
 	v := benchHolds(t, benchSet{share: 0.5, t6Share: 1.06})
 	if v.holds || len(v.why) != 1 || !strings.HasPrefix(v.why[0], "T6") {
 		t.Errorf("a T6 6%% worse and nothing else: holds %v, why %v", v.holds, v.why)
@@ -483,8 +498,8 @@ func TestTheRuleIsPartialWithoutEveryTaskAndEnoughRuns(t *testing.T) {
 
 func TestTheRuleLeavesRunsNotMadeOutAndFails(t *testing.T) {
 	// Twenty runs the gateway refused, at no tokens and not ok, beside the
-	// hundred made: left out of the medians and the success, and failing
-	// the rule by being there.
+	// hundred made: left out of the medians and the success, and making the
+	// benchmark partial, as a resume would make them.
 	v := benchHolds(t, benchSet{share: 0.5, t6Share: 1, extra: func(runs []benchRecord) []benchRecord {
 		for i := range 20 {
 			runs = append(runs, benchRecord{Model: "m", Task: "T1", Code: true, Size: 200, Run: 100 + i, Err: "gateway 502"})
@@ -494,7 +509,7 @@ func TestTheRuleLeavesRunsNotMadeOutAndFails(t *testing.T) {
 	if v.change["T1"] != -0.5 || v.successGap["T1"] != 0 {
 		t.Errorf("T1 change %v, gap %v: the runs not made were counted", v.change["T1"], v.successGap["T1"])
 	}
-	if v.holds || v.partial || !strings.Contains(strings.Join(v.why, ";"), "20 of 220 runs could not be made") {
+	if v.holds || !v.partial || !strings.Contains(strings.Join(v.why, ";"), "20 of 220 runs could not be made") {
 		t.Errorf("holds %v, partial %v, why %v", v.holds, v.partial, v.why)
 	}
 }
@@ -557,21 +572,56 @@ func TestThePairedDifferenceIsRunByRun(t *testing.T) {
 	}
 }
 
+// benchEverywhere is runs, benchMinRuns of a cell, at every size for two
+// models: the whole benchmark the report needs to say anything.
+func benchEverywhere(runs []benchRecord) []benchRecord {
+	var out []benchRecord
+	for _, model := range []string{"m", "n"} {
+		for _, size := range benchSizes {
+			for _, r := range runs {
+				if r.Run < benchMinRuns {
+					r.Model, r.Size = model, size
+					out = append(out, r)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func TestTheReportSaysTheVerdict(t *testing.T) {
+	only := func(keep func(benchRecord) bool) func([]benchRecord) []benchRecord {
+		return func(runs []benchRecord) []benchRecord {
+			return slices.DeleteFunc(runs, func(r benchRecord) bool { return !keep(r) })
+		}
+	}
+	whole := func(s benchSet) []benchRecord { return benchEverywhere(s.runs()) }
 	for _, tc := range []struct {
 		name  string
-		set   benchSet
+		runs  []benchRecord
 		offer bool
 		says  []string
 	}{
-		{"passing", benchSet{share: 0.5, t6Share: 1}, true, []string{"worth offering", "suite " + benchSuite()}},
-		{"failing", benchSet{share: 0.9, t6Share: 1}, false, []string{"stays an experimental option", "T1 tokens -10%"}},
-		{"a trial", benchSet{share: 0.5, t6Share: 1, extra: func(runs []benchRecord) []benchRecord {
-			return slices.DeleteFunc(runs, func(r benchRecord) bool { return r.Task != "T1" && r.Task != "T6" })
-		}}, false, []string{"Verdict:** none", "T2: 0 and 0 runs made"}},
+		{"passing", whole(benchSet{share: 0.5, t6Share: 1}), true, []string{"worth offering", "suite " + benchSuite()}},
+		{"failing", whole(benchSet{share: 0.9, t6Share: 1}), false, []string{"stays an experimental option", "T1 tokens -10%"}},
+		{
+			"a trial", whole(benchSet{share: 0.5, t6Share: 1, extra: only(func(r benchRecord) bool { return r.Task == "T1" || r.Task == "T6" })}),
+			false,
+			[]string{"Verdict:** none", "T2: 0 and 0 runs made"},
+		},
+		{
+			"one model", only(func(r benchRecord) bool { return r.Model == "m" })(whole(benchSet{share: 0.5, t6Share: 1})),
+			false,
+			[]string{"Verdict:** none"},
+		},
+		{
+			"a size missing", only(func(r benchRecord) bool { return r.Size != 50 })(whole(benchSet{share: 0.5, t6Share: 1})),
+			false,
+			[]string{"Verdict:** none", "| 50 |"},
+		},
 	} {
 		var b strings.Builder
-		offer, err := writeBenchReport(&b, tc.set.runs())
+		offer, err := writeBenchReport(&b, tc.runs)
 		if err != nil || offer != tc.offer {
 			t.Errorf("%s: offer %v, %v", tc.name, offer, err)
 		}

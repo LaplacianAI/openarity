@@ -387,8 +387,15 @@ func benchResult(out string, err error) *sdk.CallToolResult {
 // their own. A bench run that asks fails: no task should need to.
 type benchApprovals struct{}
 
+const (
+	// benchApprovalMode is the team's approval mode, and benchDenied the
+	// tool its rule denies.
+	benchApprovalMode = "destructive"
+	benchDenied       = "billing__delete_invoice"
+)
+
 func (benchApprovals) ListApprovalRules(_ context.Context, team uuid.UUID) ([]db.ApprovalRule, error) {
-	return []db.ApprovalRule{{TeamID: team, TargetKind: "tool", Target: "billing__delete_invoice", Mode: string(approval.Deny)}}, nil
+	return []db.ApprovalRule{{TeamID: team, TargetKind: "tool", Target: benchDenied, Mode: string(approval.Deny)}}, nil
 }
 
 func (benchApprovals) FindTeamMember(context.Context, db.FindTeamMemberParams) (string, error) {

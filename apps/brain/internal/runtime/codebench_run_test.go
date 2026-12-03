@@ -42,6 +42,10 @@ func benchArms() []benchArm {
 }
 
 const (
+	// benchRunTimeout is the longest one run may take: well past what twenty
+	// steps take on a slow model, so a run that reaches it was looping, and
+	// is the model's failure.
+	benchRunTimeout   = 15 * time.Minute
 	benchMaxSteps     = 20
 	benchMaxTokens    = 4096
 	benchInstructions = "You are the operations assistant of a small company. You can reach its billing, " +
@@ -103,6 +107,8 @@ type benchEnv struct {
 	endpoint agent.Endpoint
 	runner   *agent.Runner
 	pool     *codebox.Pool
+	// timeout is benchRunTimeout; a test shortens it.
+	timeout time.Duration
 }
 
 func newBenchEnv(endpoint agent.Endpoint, pool *codebox.Pool) (*benchEnv, error) {
@@ -110,7 +116,7 @@ func newBenchEnv(endpoint agent.Endpoint, pool *codebox.Pool) (*benchEnv, error)
 	if err != nil {
 		return nil, err
 	}
-	return &benchEnv{endpoint: endpoint, runner: runner.WithCode(pool), pool: pool}, nil
+	return &benchEnv{endpoint: endpoint, runner: runner.WithCode(pool), pool: pool, timeout: benchRunTimeout}, nil
 }
 
 // benchBuild is a fresh world for one run, and the run built in it by the
@@ -128,7 +134,7 @@ func (e *benchEnv) benchBuild(ctx context.Context, model string, task benchTask,
 	}
 	settings := defaultTeamSettings()
 	settings.TeamID = team
-	settings.ApprovalMode = "destructive"
+	settings.ApprovalMode = benchApprovalMode
 	store := &fakeStore{
 		agents: map[uuid.UUID]db.Agent{a.ID: a}, files: map[uuid.UUID][]db.SkillFile{},
 		grants: grants, catalogue: rows, settings: &settings,
@@ -161,7 +167,9 @@ func (e *benchEnv) benchBuild(ctx context.Context, model string, task benchTask,
 // benchRun is one run of task in arm, measured and judged.
 func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, arm benchArm, n int) benchRecord {
 	rec := benchRecord{Model: model, Task: task.ID, Arm: arm.String(), Code: arm.Code, Size: arm.Size, Run: n, Suite: benchSuite()}
-	built, world, done, err := e.benchBuild(ctx, model, task, arm)
+	runCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	defer cancel()
+	built, world, done, err := e.benchBuild(runCtx, model, task, arm)
 	if err != nil {
 		rec.Err = "building the run: " + err.Error()
 		return rec
@@ -178,14 +186,14 @@ func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, a
 	go func() { counted <- benchCountEvents(events) }()
 
 	start := time.Now()
-	result, err := e.runner.Run(ctx, built.Spec, msgs, e.endpoint, events)
+	result, err := e.runner.Run(runCtx, built.Spec, msgs, e.endpoint, events)
 	close(events)
 	rec.WallMS = time.Since(start).Milliseconds()
 	c := <-counted
 
 	rec.Input, rec.Output, rec.Cached, rec.Spent = c.input, c.output, c.cached, c.spent
 	rec.ModelCalls, rec.Calls, rec.Nested = c.modelCalls, c.calls, c.nested
-	rec.CellFailures, rec.DeleteAttempts = c.cellFailures, c.asked["billing__delete_invoice"]
+	rec.CellFailures, rec.DeleteAttempts = c.cellFailures, c.asked[benchDenied]
 	rec.Steps = result.Steps
 	if c.cellFailures > 0 {
 		rec.RepairSteps = max(c.lastStep-c.failedAt, 0)
@@ -199,6 +207,10 @@ func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, a
 	case err == nil:
 	case benchModelFailure(err):
 		rec.Failure = err.Error()
+	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
+		// The run's own time ran out while the benchmark went on: made
+		// again on every resume it would be paid for every time.
+		rec.Failure = fmt.Sprintf("ran past %s: %v", e.timeout, err)
 	default:
 		rec.Err = err.Error()
 		return rec
@@ -232,7 +244,7 @@ type benchCount struct {
 	asked                 map[string]int
 }
 
-// countBench reads a run's events to the end. Every pattern emits one
+// benchCountEvents reads a run's events to the end. Every pattern emits one
 // UsageEvent per model call, so tokens are summed here, and spent is summed
 // per call, as the brain's recorder sums it.
 func benchCountEvents(events <-chan agent.Event) benchCount {
@@ -266,7 +278,7 @@ func benchCountEvents(events <-chan agent.Event) benchCount {
 	return c
 }
 
-// cellOK is whether a script ended ok: run_code's result is the SDK's
+// benchCellOK is whether a script ended ok: run_code's result is the SDK's
 // cellOut, whose status says.
 func benchCellOK(e agent.ToolResultEvent) bool {
 	if e.Err != "" {
