@@ -508,8 +508,8 @@ func TestADiscoveryTheCallerGivesUpOnRecordsNothingAgainstTheServer(t *testing.T
 	if len(s.failures) != 0 {
 		t.Errorf("recorded %+v against the server", s.failures)
 	}
-	if rec.Code != 499 || rec.Body.Len() != 0 {
-		t.Errorf("replied %d %q; want 499 with no body", rec.Code, rec.Body.String())
+	if rec.Code != statusClientClosed || rec.Body.Len() != 0 {
+		t.Errorf("replied %d %q; want %d with no body", rec.Code, rec.Body.String(), statusClientClosed)
 	}
 	if strings.Contains(log.String(), "level=ERROR") || strings.Contains(log.String(), "MCP server room failed") {
 		t.Errorf("logged as a failure:\n%s", log.String())

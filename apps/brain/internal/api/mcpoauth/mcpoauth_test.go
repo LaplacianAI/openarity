@@ -532,17 +532,24 @@ func TestACallbackThatIsNotAClearYesWritesNothing(t *testing.T) {
 }
 
 // The sign-in is the person's work; a server that then fails to list its
-// tools keeps it, and says so.
+// tools keeps it, and says so. So does a browser that leaves while the tools
+// are listed: the refresher records nothing against the server then, and
+// the sign-in stands.
 func TestASignInWhoseToolsCannotBeFoundIsKept(t *testing.T) {
-	w := newWorld(t)
-	w.refresher.err = errors.New("the server answered 500")
-	state := w.begun(t)
+	for name, err := range map[string]error{
+		"the server failed": errors.New("the server answered 500"),
+		"the browser left":  context.Canceled,
+	} {
+		w := newWorld(t)
+		w.refresher.err = err
+		state := w.begun(t)
 
-	if outcome, _ := w.callback(t, signedIn(state)); outcome != outcomeNoTools {
-		t.Errorf("outcome = %q, want connected-no-tools", outcome)
-	}
-	if len(w.store.connected) != 1 {
-		t.Error("the sign-in was dropped because discovery failed")
+		if outcome, _ := w.callback(t, signedIn(state)); outcome != outcomeNoTools {
+			t.Errorf("%s: outcome = %q, want connected-no-tools", name, outcome)
+		}
+		if len(w.store.connected) != 1 {
+			t.Errorf("%s: the sign-in was dropped because discovery failed", name)
+		}
 	}
 }
 
