@@ -226,3 +226,65 @@ func TestWarmPullsWhatIsMissingLogsFailuresAndGoesOn(t *testing.T) {
 		t.Fatalf("log = %s", log.String())
 	}
 }
+
+// lockedLog is a log the pull's goroutine writes while the test reads it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// The request that started a pull may be gone when it ends: the outcome is
+// logged all the same, or a failed pull goes unseen.
+func TestAPullsOutcomeIsLoggedWhenNoOneIsWaitingForIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{"failed", errors.New("registry down"), []string{"level=ERROR", "pulling an image failed", "room:1", "registry down"}},
+		{"pulled", nil, []string{"level=INFO", "image pulled", "room:1", "took="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log := &lockedLog{}
+			s, e, _ := service(DefaultLimits())
+			s.logger = slog.New(slog.NewTextHandler(log, nil))
+			e.absent = map[string]bool{"room:1": true}
+			e.pullErr = tc.err
+			e.pullWait = make(chan struct{})
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- s.ensureImage(ctx, "room:1") }()
+			for !strings.Contains(log.String(), "pulling an image") {
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+			if err := <-done; err == nil {
+				t.Error("the caller that gave up saw success")
+			}
+			close(e.pullWait)
+			deadline := time.Now().Add(5 * time.Second)
+			for !strings.Contains(log.String(), tc.want[1]) && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(log.String(), w) {
+					t.Errorf("log lacks %q:\n%s", w, log.String())
+				}
+			}
+		})
+	}
+}

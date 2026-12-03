@@ -271,8 +271,11 @@ type pull struct {
 	err  error
 }
 
-// pullTimeout bounds a pull that nobody's request owns.
-const pullTimeout = 10 * time.Minute
+// pullTimeout bounds a pull that nobody's request owns. A stuck pull ends
+// sooner, when the daemon stops reporting progress (docker.PullStall); this
+// only stops one that crawls for ever. The standard room image is over a
+// gigabyte compressed, and took more than ten minutes on a home connection.
+const pullTimeout = time.Hour
 
 // ensureImage makes sure the daemon holds image, pulling it if not. Callers
 // for the same image share one pull. The pull outlives the request that
@@ -316,9 +319,14 @@ func (s *Service) fetch(ctx context.Context, image string) error {
 		return nil
 	}
 	s.logger.Info("pulling an image", "image", image)
+	start := time.Now()
+	// Logged here, not only by a caller: the request that started a pull is
+	// often gone by the time it ends, and then no one else would say.
 	if err := s.engine.PullImage(ctx, image); err != nil {
+		s.logger.Error("pulling an image failed", "image", image, "after", time.Since(start).Round(time.Second).String(), "err", err.Error())
 		return fmt.Errorf("%w: pulling the image %q failed: %w", ErrUnavailable, image, err)
 	}
+	s.logger.Info("image pulled", "image", image, "took", time.Since(start).Round(time.Second).String())
 	return nil
 }
 

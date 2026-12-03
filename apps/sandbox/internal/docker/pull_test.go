@@ -1,8 +1,11 @@
 package docker_test
 
 import (
+	"io"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/docker"
 )
@@ -112,5 +115,64 @@ func TestAStreamCutOffMidMessageIsAFailureNotASuccess(t *testing.T) {
 	c, _ := daemon(t, func(call) (int, string) { return 200, `{"status":"Pulling"}` + "\n" + `{"status":"Down` })
 	if err := c.PullImage(t.Context(), "ghcr.io/o/r:t"); err == nil {
 		t.Fatal("a truncated stream was read as success")
+	}
+}
+
+// progress is a daemon whose pull answers 200, then writes each message of the
+// stream after its own pause, as a slow or stuck registry would.
+func progress(t *testing.T, pauses ...time.Duration) *docker.Client {
+	t.Helper()
+	return serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flush, ok := w.(http.Flusher)
+		if !ok {
+			t.Error("the test server cannot flush")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		flush.Flush()
+		for _, p := range pauses {
+			select {
+			case <-time.After(p):
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, `{"status":"Downloading","progressDetail":{"current":1}}`+"\n")
+			flush.Flush()
+		}
+	}))
+}
+
+func TestAPullThatKeepsReportingIsNotGivenUpHoweverLongItTakes(t *testing.T) {
+	t.Parallel()
+	// Six messages 60 ms apart: 360 ms in all, each pause well under the stall.
+	c := progress(t, 60*time.Millisecond, 60*time.Millisecond, 60*time.Millisecond,
+		60*time.Millisecond, 60*time.Millisecond, 60*time.Millisecond)
+	docker.SetPullStall(c, 200*time.Millisecond)
+	if err := c.PullImage(t.Context(), "ghcr.io/o/r:t"); err != nil {
+		t.Fatalf("a slow pull that kept reporting was given up: %v", err)
+	}
+}
+
+func TestAPullThatGoesQuietIsGivenUpAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	// One message, then nothing for far longer than the stall.
+	c := progress(t, 10*time.Millisecond, time.Minute)
+	docker.SetPullStall(c, 200*time.Millisecond)
+	start := time.Now()
+	err := c.PullImage(t.Context(), "ghcr.io/o/r:t")
+	if err == nil || !strings.Contains(err.Error(), "no progress for 200ms") {
+		t.Fatalf("err = %v", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("given up after %s, not at the stall", took)
+	}
+}
+
+func TestADaemonThatNeverAnswersIsGivenUpAtTheStall(t *testing.T) {
+	t.Parallel()
+	c := serve(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	docker.SetPullStall(c, 200*time.Millisecond)
+	if err := c.PullImage(t.Context(), "ghcr.io/o/r:t"); err == nil || !strings.Contains(err.Error(), "no progress") {
+		t.Fatalf("err = %v", err)
 	}
 }
