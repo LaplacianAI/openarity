@@ -33,8 +33,8 @@ const (
 	sweepPage   = 200
 
 	// A model that cannot be reached is tried this many times more, waiting
-	// 5s, 10s, 20s, 40s and 80s between: a busy or rate-limited endpoint
-	// gets a few minutes in each hour's try. A run is given up on only
+	// 5s, 10s, 20s, 40s and 80s between; one that asks to be left is not
+	// tried again within the hour, as retrying says. A run is given up on only
 	// once giveUpAfter has passed; until then the next hour tries again.
 	modelRetries = 5
 	retryFirst   = 5 * time.Second
@@ -91,16 +91,28 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 }
 
 // retrying is how a step that asks the model is tried again: with backoff,
-// and never once the worker is shutting down, when the workflow is left
-// for recovery to resume.
+// as retryable says.
 func retrying(name string) []dbos.StepOption {
 	return []dbos.StepOption{
 		dbos.WithStepName(name),
 		dbos.WithStepMaxRetries(modelRetries),
 		dbos.WithStepBaseInterval(retryFirst),
 		dbos.WithStepMaxInterval(retryLongest),
-		dbos.WithStepRetryPredicate(func(err error) bool { return !errors.Is(err, context.Canceled) }),
+		dbos.WithStepRetryPredicate(retryable),
 	}
+}
+
+// retryable is whether a check or digest is tried again within its step:
+// never once the worker is shutting down, when the workflow is left for
+// recovery to resume, and never while the model asks to be left for longer
+// than the retries wait. A cooldown that long would only spend them, so
+// the run is given up on for this hour at once and the next hour's sweep
+// tries it, holding no queue slot meanwhile. A short ask, a per-minute
+// limit or a one-off 503, is what the retries are for.
+func retryable(err error) bool {
+	wait, asked := waitFor(err)
+	cooling := asked && wait > retryLongest
+	return !errors.Is(err, context.Canceled) && !cooling
 }
 
 // stopped is whether a step's end leaves nothing to give up on: it worked,
