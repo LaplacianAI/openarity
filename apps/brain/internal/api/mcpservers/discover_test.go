@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
@@ -481,4 +484,88 @@ func TestAServerNotSignedInIsToldToConnectAndNotMarkedFailed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A caller that gives up first leaves nothing recorded against the server:
+// the room failing only because it was stopped is not the server's failure.
+func TestADiscoveryTheCallerGivesUpOnRecordsNothingAgainstTheServer(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "linkedin")
+	s := newFakeStore(row)
+	ctx, cancel := context.WithCancel(t.Context())
+	d := &fakeDiscoverer{
+		store:  s,
+		during: cancel,
+		err:    fmt.Errorf("%w: the server could not be run in its sandbox: %w", discovery.ErrRoom, context.Canceled),
+	}
+	var log bytes.Buffer
+	rec := discoverCancelled(t, ctx, s, d, slog.New(slog.NewTextHandler(&log, nil)), row)
+
+	if len(d.calls) != 1 {
+		t.Fatalf("discovered %d times, want 1", len(d.calls))
+	}
+	if len(s.failures) != 0 {
+		t.Errorf("recorded %+v against the server", s.failures)
+	}
+	if rec.Code != statusClientClosed || rec.Body.Len() != 0 {
+		t.Errorf("replied %d %q; want %d with no body", rec.Code, rec.Body.String(), statusClientClosed)
+	}
+	if strings.Contains(log.String(), "level=ERROR") || strings.Contains(log.String(), "MCP server room failed") {
+		t.Errorf("logged as a failure:\n%s", log.String())
+	}
+	if !strings.Contains(log.String(), "level=INFO") || !strings.Contains(log.String(), "caller went away") || !strings.Contains(log.String(), row.ID.String()) {
+		t.Errorf("log does not say, at info, that the caller left this server:\n%s", log.String())
+	}
+}
+
+// A failure of the server's own that arrives after the caller left is still
+// the server's, and is recorded on it.
+func TestAServerFailureIsRecordedEvenWhenTheCallerHasLeft(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "linkedin")
+	s := newFakeStore(row)
+	ctx, cancel := context.WithCancel(t.Context())
+	d := &fakeDiscoverer{store: s, during: cancel, err: fmt.Errorf("%w: no tools listed", discovery.ErrUnusable)}
+	discoverCancelled(t, ctx, s, d, discardLogger(), row)
+
+	if len(s.failures) != 1 {
+		t.Errorf("recorded %d failures, want the server's one", len(s.failures))
+	}
+}
+
+// Through the Refresher alone, as blueprints and a sign-in call it.
+func TestARefreshTheCallerGivesUpOnReturnsTheCallersError(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "linkedin")
+	s := newFakeStore(row)
+	ctx, cancel := context.WithCancel(t.Context())
+	d := &fakeDiscoverer{store: s, during: cancel, err: fmt.Errorf("%w: %w", discovery.ErrRoom, context.Canceled)}
+	_, err := NewRefresher(discardLogger(), d, s).Refresh(ctx, row)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the caller's context.Canceled", err)
+	}
+	var f *Failure
+	if errors.As(err, &f) {
+		t.Errorf("a caller's cancellation became the server's failure: %v", err)
+	}
+	if len(s.failures) != 0 {
+		t.Errorf("recorded %+v against the server", s.failures)
+	}
+}
+
+// discoverCancelled asks the route to discover row under ctx, which the
+// discoverer may end while it runs.
+func discoverCancelled(t *testing.T, ctx context.Context, s *fakeStore, d *fakeDiscoverer, logger *slog.Logger, row db.McpServer) *httptest.ResponseRecorder {
+	t.Helper()
+	mux := http.NewServeMux()
+	New(logger, s, d, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}).
+		Register(mux, api.NewGuard(serverRoutes(t), &fakeAuthz{allowed: true}, liveTeams{}, discardLogger()))
+	req := httptest.NewRequestWithContext(auth.WithUser(ctx, memberOf(row.TeamID)), http.MethodPost, discoverOf(row.TeamID, row.ID), http.NoBody)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
 }
