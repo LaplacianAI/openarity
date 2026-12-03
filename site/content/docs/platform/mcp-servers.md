@@ -75,7 +75,9 @@ run there instead: the brain makes a room on the first call to the server,
 keeps it while it is used, and deletes it after `OPENARITY_SANDBOX_IDLE`
 (thirty minutes by default) without a call. The first start can take minutes,
 a first download of the room image above all; a discovery waits up to four
-for it, and then says the room did not start in time. A team with no sandbox
+for it, and then says the room did not start in time. A proxy in front of the
+brain has to wait as long: the example ingress-nginx Ingress raises its read
+timeout to five minutes for this. A team with no sandbox
 is told to choose one, and its command servers are not run.
 
 Without a sandbox, run the command behind a stdio-to-HTTP bridge, where you

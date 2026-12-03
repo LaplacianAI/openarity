@@ -160,8 +160,12 @@ func (h *handler) discover(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The server's write timeout is shorter than a command server's first
-	// start; the discovery's own budget bounds this instead.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(discovery.Budget + writeBudget))
+	// start; the discovery's own budget and timeout bound this instead.
+	longest := discovery.Budget + discovery.Timeout + writeBudget
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(longest)); err != nil &&
+		!errors.Is(err, http.ErrNotSupported) {
+		h.logger.WarnContext(r.Context(), "A discovery's answer may be cut at the write timeout", "err", err)
+	}
 	tools, err := h.refresher.Refresh(r.Context(), row)
 	var f *Failure
 	switch {

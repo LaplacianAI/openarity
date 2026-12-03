@@ -21,6 +21,13 @@ const (
   "command":["uvx","linkedin-api-mcp"],"env":{},"bare":false,
   "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}]}`
 	slowTools = `{"items":[{"name":"search_people","description":"Search people","input_schema":{"type":"object"}}]}`
+
+	// The timeouts the tests shorten to, and a reply slower than the
+	// ordinary one and well inside the slow one, with room on each side
+	// for a loaded runner under -race.
+	testOrdinary = 500 * time.Millisecond
+	testSlow     = 10 * time.Second
+	testDelay    = 2 * time.Second
 )
 
 // A command server's first discovery waits for its sandbox room to start,
@@ -28,8 +35,8 @@ const (
 // discover makes first, still give up at the ordinary timeout. Not parallel:
 // it shortens both timeouts for the package.
 func TestDiscoverWaitsForASlowRoomThatAnOrdinaryRequestWouldNot(t *testing.T) {
-	cli.SetTimeouts(t, 150*time.Millisecond, 5*time.Second)
-	slow := 600 * time.Millisecond
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	slow := testDelay
 	clitest.Routes(t, map[string]clitest.Reply{
 		"GET /teams":                  {Status: http.StatusOK, Body: slowTeams},
 		"GET /teams/{id}/mcp-servers": {Status: http.StatusOK, Body: slowList},
@@ -52,10 +59,10 @@ func TestDiscoverWaitsForASlowRoomThatAnOrdinaryRequestWouldNot(t *testing.T) {
 // Finding the server is an ordinary request: a brain slow to list servers is
 // not given discovery's wait.
 func TestDiscoverLooksTheServerUpWithTheOrdinaryTimeout(t *testing.T) {
-	cli.SetTimeouts(t, 150*time.Millisecond, 5*time.Second)
+	cli.SetTimeouts(t, testOrdinary, testSlow)
 	clitest.Routes(t, map[string]clitest.Reply{
 		"GET /teams":                  {Status: http.StatusOK, Body: slowTeams},
-		"GET /teams/{id}/mcp-servers": {Status: http.StatusOK, Body: slowList, Delay: 600 * time.Millisecond},
+		"GET /teams/{id}/mcp-servers": {Status: http.StatusOK, Body: slowList, Delay: testDelay},
 		"POST /teams/{id}/mcp-servers/{serverID}/discover": {Status: http.StatusOK, Body: slowTools},
 	})
 	_, err := clitest.Execute(t, []clitest.Build{mcpservers.New}, "mcp-servers", "discover", "platform", "linkedin")

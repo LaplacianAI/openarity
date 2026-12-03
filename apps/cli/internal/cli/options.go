@@ -21,13 +21,23 @@ import (
 	"github.com/LaplacianAI/openarity/apps/cli/internal/ui"
 )
 
-// requestTimeout bounds one request to the brain. slowRequestTimeout bounds
-// one the brain answers only after a sandbox room starts: it gives a
-// discovery four minutes, the room's start included, and answers within
-// fifteen seconds of that. Vars only so a test can shorten them.
+// RoomStart is how long the brain waits for a command server's sandbox room
+// before it says the room did not start in time; then the server has 15
+// seconds to list its tools, and the brain 15 to answer. Keep it in step
+// with the brain's discovery.Budget and its discover route in openapi.yaml:
+// the modules share nothing else. SlowTimeout is a minute past it, so the
+// brain's answer always comes first.
+const (
+	RoomStart   = 4 * time.Minute
+	SlowTimeout = RoomStart + time.Minute
+)
+
+// requestTimeout bounds one request to the brain, slowRequestTimeout one it
+// answers only after a sandbox room starts. Vars only so a test can shorten
+// them.
 var (
 	requestTimeout     = 30 * time.Second
-	slowRequestTimeout = 5 * time.Minute
+	slowRequestTimeout = SlowTimeout
 )
 
 type Options struct {

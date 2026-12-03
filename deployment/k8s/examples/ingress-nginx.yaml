@@ -12,8 +12,13 @@
 #
 # Replace the host, and name an issuer cert-manager has. The run events
 # stream needs nothing extra here: it sends X-Accel-Buffering: no, which
-# ingress-nginx honours, and a keepalive every 15 seconds, inside the
-# controller's 60-second read timeout.
+# ingress-nginx honours, and a keepalive every 15 seconds, inside any read
+# timeout.
+#
+# The read timeout is raised from the controller's 60 seconds to 300. A
+# command server's first discovery waits up to four minutes for its sandbox
+# room and answers within half a minute of that; at 60 seconds nginx would
+# answer its own 504 first, and the brain's answer would be lost.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -23,6 +28,7 @@ metadata:
     app.kubernetes.io/part-of: openarity
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
 spec:
   ingressClassName: nginx
   tls:

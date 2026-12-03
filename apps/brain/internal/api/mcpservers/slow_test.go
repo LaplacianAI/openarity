@@ -1,7 +1,10 @@
 package mcpservers
 
 import (
+	"bytes"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,5 +48,46 @@ func TestADiscoveryLongerThanTheWriteTimeoutIsStillAnswered(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "search_people") {
 		t.Fatalf("status %d, body %q, err %v; want the tools", resp.StatusCode, body, err)
+	}
+}
+
+// refusingWriter cannot have its write deadline moved, as a connection
+// already closing cannot.
+type refusingWriter struct{ *httptest.ResponseRecorder }
+
+func (refusingWriter) SetWriteDeadline(time.Time) error { return errors.New("the connection is closing") }
+
+// A write deadline that cannot be moved is said, for the answer may be cut
+// at the server's write timeout; the discovery still goes ahead. A writer
+// with no deadline at all, such as a recorder, is not worth saying.
+func TestAWriteDeadlineThatCannotBeMovedIsLogged(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		writer func(*httptest.ResponseRecorder) http.ResponseWriter
+		logged bool
+	}{
+		{"refused", func(r *httptest.ResponseRecorder) http.ResponseWriter { return refusingWriter{r} }, true},
+		{"not supported", func(r *httptest.ResponseRecorder) http.ResponseWriter { return r }, false},
+	} {
+		row := aURLServer(uuid.New(), "linkedin")
+		s := newFakeStore(row)
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logs, nil))
+		mux := http.NewServeMux()
+		New(logger, s, &fakeDiscoverer{store: s, tools: discovered("search_people")}, &s.vault, Ending{Secrets: &s.vault, Revoker: &s.revoker}).
+			Register(mux, api.NewGuard(serverRoutes(t), &fakeAuthz{allowed: true}, liveTeams{}, discardLogger()))
+		req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), memberOf(row.TeamID)), http.MethodPost, discoverOf(row.TeamID, row.ID), http.NoBody)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(tc.writer(rec), req)
+
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "search_people") {
+			t.Errorf("%s: status %d, body %q; want the tools", tc.name, rec.Code, rec.Body.String())
+		}
+		if got := strings.Contains(logs.String(), "write timeout"); got != tc.logged {
+			t.Errorf("%s: logged %v, want %v:\n%s", tc.name, got, tc.logged, logs.String())
+		}
 	}
 }
