@@ -842,42 +842,50 @@ describe("the built-in tab", () => {
     expect(await screen.findByText("This brain ships no skills of its own.")).toBeInTheDocument();
   });
 
-  it("keeps the rows when the team's skills cannot be read again, and offers to try", async () => {
-    let reads = 0;
-    const seen = brain({
+  it("keeps an added row added when the team's skills cannot be read again, and offers to try", async () => {
+    let failing = false;
+    let has = false;
+    brain({
       ...team(["skill:write"]),
-      "GET /teams/{id}/skills": () => {
-        reads += 1;
-        // The page's own list and the tab's first read succeed; the read
-        // after the add fails.
-        return reads <= 2 ? { body: { items: [pdf] } } : { status: 500, body: {} };
-      },
+      "GET /teams/{id}/skills": () =>
+        failing
+          ? { status: 500, body: {} }
+          : {
+              body: {
+                items: has
+                  ? [pdf, listed({ id: "b-docx", name: "docx", source: "builtin" })]
+                  : [pdf],
+              },
+            },
       ...catalog,
       "GET /teams/{id}/settings": { body: standard },
-      "POST /teams/{id}/skills/import": { status: 201, body: whole },
+      // The add lands, and the read after it fails.
+      "POST /teams/{id}/skills/import": () => {
+        has = true;
+        failing = true;
+        return { status: 201, body: whole };
+      },
     });
     show(Skills);
 
     const list = await builtins();
-    await userEvent.click(within(list).getByRole("button", { name: "Add docx" }));
-    const alert = await screen.findByText(/could not be read again/);
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    const row = within(list).getAllByRole("listitem")[0] as HTMLElement;
+    await userEvent.click(within(row).getByRole("button", { name: "Add docx" }));
+    const alert = (await screen.findByText(/could not be read again/)).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    // The list as last read lacks docx, but the press is known to have added it.
+    expect(within(row).getByText("Added")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Add docx" })).toBeNull();
 
-    const before = seen.filter((r) => r.path.startsWith(`/teams/${TEAM}/skills?`)).length;
-    await userEvent.click(
-      within(alert.closest("[role=alert]") as HTMLElement).getByRole("button", {
-        name: "Try again",
-      }),
-    );
-    await waitFor(() =>
-      expect(
-        seen.filter((r) => r.path.startsWith(`/teams/${TEAM}/skills?`)).length,
-      ).toBeGreaterThan(before),
-    );
+    failing = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/could not be read again/)).toBeNull());
+    expect(within(row).getByText("Added")).toBeInTheDocument();
   });
 
   it("offers one again once the list read after adding it does not have it", async () => {
-    brain({
+    const seen = brain({
       ...team(["skill:write"]),
       ...skills,
       ...catalog,
@@ -888,8 +896,41 @@ describe("the built-in tab", () => {
     show(Skills);
 
     const list = await builtins();
-    await userEvent.click(within(list).getByRole("button", { name: "Add docx" }));
-    expect(await within(list).findByRole("button", { name: "Add docx" })).toBeInTheDocument();
+    const row = within(list).getAllByRole("listitem")[0] as HTMLElement;
+    await userEvent.click(within(row).getByRole("button", { name: "Add docx" }));
+    await waitFor(() => expect(posts(seen)).toHaveLength(1));
+    // The button is busy until the add settles, the list read again included.
+    await waitFor(() =>
+      expect(within(row).getByRole("button", { name: "Add docx" })).toBeEnabled(),
+    );
+    expect(within(row).queryByText("Added")).toBeNull();
+  });
+
+  it("tries both lists again when neither could be read at first", async () => {
+    let skillReads = 0;
+    let catalogReads = 0;
+    brain({
+      ...team(["skill:write"]),
+      "GET /teams/{id}/skills": () => {
+        skillReads += 1;
+        // The page's own list reads first; the tab's first read fails.
+        return skillReads === 2 ? { status: 500, body: {} } : { body: { items: [pdf] } };
+      },
+      "GET /teams/{id}/skills/builtin": () => {
+        catalogReads += 1;
+        return catalogReads === 1 ? { status: 500, body: {} } : { body: { skills: [docx, xlsx] } };
+      },
+      "GET /teams/{id}/settings": { body: standard },
+    });
+    show(Skills);
+
+    await userEvent.click(await screen.findByRole("button", { name: /add skill/i }));
+    const failed = (await screen.findByText("Couldn't load the built-in skills.")).closest(
+      "[role=alert]",
+    ) as HTMLElement;
+    await userEvent.click(within(failed).getByRole("button", { name: /try again/i }));
+    const list = await screen.findByRole("list", { name: "Built-in skills" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("says nothing of the rooms when they run Standard", async () => {

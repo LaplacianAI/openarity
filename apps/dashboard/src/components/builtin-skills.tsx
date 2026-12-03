@@ -45,23 +45,27 @@ export function BuiltinSkills({ teamId, onChanged }: { teamId: string; onChanged
   }
   const list = catalog.data;
   const own = team.data;
+  // Whichever reads failed are tried again together.
+  const failed = [catalog, team].filter((q) => q.isError);
+  const retry = () => {
+    for (const q of failed) void q.refetch();
+  };
+  const retrying = failed.some((q) => q.isRefetching);
   // Only a list never read is an error in place of the tab. A read again
   // that fails keeps what was read, and says so above it.
   if (!list || !own) {
-    const failed = list ? team : catalog;
     return (
       <ErrorState
         what="the built-in skills"
-        error={failed.error}
-        onRetry={() => failed.refetch()}
-        retrying={failed.isRefetching}
+        error={failed[0]?.error}
+        onRetry={retry}
+        retrying={retrying}
       />
     );
   }
   if (list.skills.length === 0) {
     return <p className="text-sm text-muted-foreground">This brain ships no skills of its own.</p>;
   }
-  const stale = [catalog, team].filter((q) => q.isError);
 
   return (
     <div className="space-y-3">
@@ -70,17 +74,10 @@ export function BuiltinSkills({ teamId, onChanged }: { teamId: string; onChanged
         {shared ? ` ${shared}` : null}
       </p>
       {needs ? <Needs what={needs} teamId={teamId} /> : null}
-      {stale.length > 0 ? (
+      {failed.length > 0 ? (
         <div role="alert" className="flex items-center justify-between gap-3 text-xs text-warning">
           <span>The team's skills could not be read again, so this shows them as last read.</span>
-          <Button
-            size="sm"
-            variant="outline"
-            loading={stale.some((q) => q.isRefetching)}
-            onClick={() => {
-              for (const q of stale) void q.refetch();
-            }}
-          >
+          <Button size="sm" variant="outline" loading={retrying} onClick={retry}>
             Try again
           </Button>
         </div>
@@ -92,9 +89,7 @@ export function BuiltinSkills({ teamId, onChanged }: { teamId: string; onChanged
             teamId={teamId}
             skill={b}
             offer={builtinOffer(b, own)}
-            // Until the team's skills are read again after an add, what the
-            // press did is what is known.
-            settling={team.isFetching}
+            unread={team.isError}
             needs={shared ? null : b.compatibility}
             onChanged={onChanged}
           />
@@ -108,15 +103,15 @@ function BuiltinRow({
   teamId,
   skill,
   offer,
-  settling,
+  unread,
   needs,
   onChanged,
 }: {
   teamId: string;
   skill: BuiltinSkill;
   offer: BuiltinOffer;
-  /** The team's skills are being read again. */
-  settling: boolean;
+  /** The team's skills could not be read again, so offer is as last read. */
+  unread: boolean;
   /** What this one needs to run, when it is not said once for all. */
   needs: string | null;
   onChanged: () => void;
@@ -128,9 +123,10 @@ function BuiltinRow({
     // name taken since, and the row then says whose.
     onSettled: onChanged,
   });
-  // Once read again, the team's skills say: a skill since deleted is offered
-  // again rather than kept as added.
-  const added = offer === "added" || (add.isSuccess && settling);
+  // The team's skills are read again before the add settles, and say from
+  // then on: a skill since deleted is offered again. Only a read that failed
+  // leaves the press as the last word.
+  const added = offer === "added" || (add.isSuccess && unread);
 
   return (
     <li className="flex items-start gap-3 px-3 py-2.5">
