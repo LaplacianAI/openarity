@@ -122,8 +122,12 @@ func TestARateLimitedStepWaitsDurablyAcrossARestart(t *testing.T) {
 }
 
 // cooling is the model rate-limited, as the gateway answers while its
-// credentials cool down.
-var cooling = reply{err: &agent.ModelError{Status: http.StatusTooManyRequests, Code: "model_cooldown", RetryAfter: time.Millisecond}}
+// credentials cool down: briefly, which a pass waits out in the least wait,
+// and for minutes, longer than a check's retries.
+var (
+	cooling     = reply{err: &agent.ModelError{Status: http.StatusTooManyRequests, Code: "model_cooldown", RetryAfter: time.Millisecond}}
+	coolingLong = reply{err: &agent.ModelError{Status: http.StatusTooManyRequests, Code: "model_cooldown", RetryAfter: 4 * time.Minute}}
+)
 
 // A check whose model asks to be left is not waited for nor retried within
 // the hour: it ends at once, holding no queue slot, with nothing recorded,
@@ -131,7 +135,7 @@ var cooling = reply{err: &agent.ModelError{Status: http.StatusTooManyRequests, C
 func TestACheckOnACoolingModelEndsForTheNextHour(t *testing.T) {
 	w := newWorld(t)
 	run := w.finished(t, w.session(t), "11 minutes")
-	w.model.replies = []reply{cooling, {text: goodAnswer}}
+	w.model.replies = []reply{coolingLong, {text: goodAnswer}}
 	j := NewJob(w.checker, nil)
 	c := launchDBOS(t, w.raw.Config().ConnString(), func(c dbos.Context) {
 		dbos.RegisterWorkflow(c, j.outcome, dbos.WithWorkflowName(outcomeWorkflow))
@@ -162,11 +166,34 @@ func TestACheckOnACoolingModelEndsForTheNextHour(t *testing.T) {
 	}
 }
 
+// A short ask, as a per-minute limit makes, is what a check's retries are
+// for: it is tried again within its step, and judged in the same hour.
+func TestACheckOnAShortLimitIsRetriedAtOnce(t *testing.T) {
+	w := newWorld(t)
+	run := w.finished(t, w.session(t), "11 minutes")
+	w.model.replies = []reply{cooling, {text: goodAnswer}}
+	j := NewJob(w.checker, nil)
+	c := launchDBOS(t, w.raw.Config().ConnString(), func(c dbos.Context) {
+		dbos.RegisterWorkflow(c, j.outcome, dbos.WithWorkflowName(outcomeWorkflow))
+	})
+
+	h, err := dbos.RunWorkflow(c, j.outcome, run.String(), dbos.WithWorkflowID("check-short-limit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.GetResult(); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := w.store.GetRunOutcome(t.Context(), run); err != nil || o.Verdict != verdictDone || len(w.model.asked) != 2 {
+		t.Errorf("outcome %+v, %v, asked %d: want judged done on the second try", o, err, len(w.model.asked))
+	}
+}
+
 // A digest whose model asks to be left ends at once too, still pending.
 func TestADigestOnACoolingModelEndsForTheNextHour(t *testing.T) {
 	w := newWorld(t)
 	run := w.finished(t, w.session(t), "11 minutes")
-	w.model.replies = []reply{{text: partlyAnswer}, cooling}
+	w.model.replies = []reply{{text: partlyAnswer}, coolingLong}
 	if err := w.checker.Check(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}

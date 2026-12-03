@@ -58,6 +58,9 @@ type waits struct {
 	tries    int
 	slept    []time.Duration
 	sleepErr error
+	// sleepErrs, when set, are the sleeps' answers in turn, in place of
+	// sleepErr.
+	sleepErrs []error
 }
 
 func (w *waits) run(t *testing.T) error {
@@ -65,6 +68,9 @@ func (w *waits) run(t *testing.T) error {
 	run := func(try func(context.Context) (time.Duration, error)) (time.Duration, error) { return try(t.Context()) }
 	sleep := func(d time.Duration) error {
 		w.slept = append(w.slept, d)
+		if n := len(w.slept); n <= len(w.sleepErrs) {
+			return w.sleepErrs[n-1]
+		}
 		return w.sleepErr
 	}
 	return waitingOut(run, sleep, slog.New(slog.NewTextHandler(io.Discard, nil)), "check", func(context.Context) error {
@@ -124,6 +130,58 @@ func TestAWaitTheStoreLostTriesAgain(t *testing.T) {
 	w := &waits{answers: []error{cooling}, sleepErr: errors.New("connection reset")}
 	if err := w.run(t); err != nil || w.tries != 2 {
 		t.Errorf("err %v, %d tries: want a second try that answers", err, w.tries)
+	}
+}
+
+// A wait the store keeps failing to keep ends the step after sleepFailures
+// in a row, rather than asking the model again and again with no pause.
+func TestWaitsTheStoreKeepsLosingEndTheStep(t *testing.T) {
+	cooling := &agent.ModelError{Status: http.StatusTooManyRequests}
+	lost := errors.New("connection reset")
+	w := &waits{answers: slices.Repeat([]error{cooling}, 100), sleepErr: lost}
+	if err := w.run(t); !errors.Is(err, lost) || w.tries != sleepFailures {
+		t.Errorf("err %v, %d tries: want the store's error after %d", err, w.tries, sleepFailures)
+	}
+}
+
+// Only failures in a row end the step: a wait kept between them starts the
+// count again.
+func TestAWaitKeptStartsTheFailuresAgain(t *testing.T) {
+	cooling := &agent.ModelError{Status: http.StatusTooManyRequests}
+	lost := errors.New("connection reset")
+	w := &waits{
+		answers:   slices.Repeat([]error{cooling}, 6),
+		sleepErrs: []error{lost, lost, nil, lost, lost, nil},
+	}
+	if err := w.run(t); err != nil || w.tries != 7 {
+		t.Errorf("err %v, %d tries: want every try made, never three failures in a row", err, w.tries)
+	}
+}
+
+// A check or digest retries a short ask within its step, and leaves a
+// cooldown longer than its retries for the next hour.
+func TestACheckRetriesAShortAskAndLeavesALongOne(t *testing.T) {
+	limited := func(after time.Duration) error {
+		return &agent.ModelError{Status: http.StatusTooManyRequests, RetryAfter: after}
+	}
+	for _, tc := range []struct {
+		name  string
+		err   error
+		retry bool
+	}{
+		{"a second", limited(time.Second), true},
+		{"as long as the retries", limited(retryLongest), true},
+		{"unsaid", limited(0), true},
+		{"a one-off 503", &agent.ModelError{Status: http.StatusServiceUnavailable, RetryAfter: 10 * time.Second}, true},
+		{"longer than the retries", limited(retryLongest + time.Second), false},
+		{"a cooldown of minutes", limited(4 * time.Minute), false},
+		{"out of quota", &agent.ModelError{Status: http.StatusTooManyRequests, Code: "insufficient_quota"}, true},
+		{"a server error", errors.New("500"), true},
+		{"the worker stopping", fmt.Errorf("asking: %w", context.Canceled), false},
+	} {
+		if got := retryable(tc.err); got != tc.retry {
+			t.Errorf("%s: retried %v, want %v", tc.name, got, tc.retry)
+		}
 	}
 }
 

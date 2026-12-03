@@ -3,6 +3,7 @@ package improve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -23,14 +24,20 @@ const (
 	waitUnsaid = 2 * time.Minute
 	// waitLeast and waitMost bound one wait. A pass is marked alive as a
 	// try begins and at each tool call, so the sweep of lost passes sees
-	// one wait and one model call of silence: waitMost is at most half of
-	// passAlive, and the other half is left to the model call, which no
-	// timeout here bounds.
+	// one wait and one model call of silence. waitMost is at most half of
+	// passAlive; the other half is left to the model call, which only the
+	// team's minutes a try (25 at most) bound, so a call slower than 20
+	// minutes beside a whole wait can still see a pass taken as lost.
 	waitLeast = 5 * time.Second
 	waitMost  = 10 * time.Minute
 	// waitingMost is all the waiting one step may do; after it the model's
 	// error is the step's, tried and given up on as before.
 	waitingMost = 30 * time.Minute
+	// sleepFailures is how many waits in a row the store may fail to keep
+	// before the step ends: each is counted as waited but not slept, so a
+	// store that keeps failing would otherwise ask the model again and
+	// again with no pause.
+	sleepFailures = 3
 )
 
 // notCooldown are the codes of a 429 or 503 that no waiting mends: the
@@ -63,9 +70,11 @@ type tryOnce func(try func(context.Context) (time.Duration, error)) (time.Durati
 // and runs it again, until waitingMost has been spent. Any other error, and
 // the model's once the waiting is spent, is returned as the step's. A wait
 // cut short by the workflow ending ends it; one the store failed to keep
-// is counted as waited, and the step is tried again.
+// is counted as waited, and the step is tried again, until sleepFailures
+// in a row end it.
 func waitingOut(run tryOnce, sleep func(time.Duration) error, logger *slog.Logger, name string, step func(context.Context) error) error {
 	var waited time.Duration
+	failures := 0
 	for {
 		wait, err := run(func(ctx context.Context) (time.Duration, error) {
 			err := step(ctx)
@@ -79,10 +88,17 @@ func waitingOut(run tryOnce, sleep func(time.Duration) error, logger *slog.Logge
 		if err != nil || wait == 0 {
 			return err
 		}
-		if err := sleep(wait); errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		switch err := sleep(wait); {
+		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 			return err
-		} else if err != nil {
+		case err != nil:
+			failures++
+			if failures >= sleepFailures {
+				return fmt.Errorf("the model asked to wait, and the wait could not be kept: %w", err)
+			}
 			logger.Warn("A model's wait could not be kept; trying again now", "step", name, "error", err)
+		default:
+			failures = 0
 		}
 		waited += wait
 	}
