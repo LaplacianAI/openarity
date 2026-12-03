@@ -110,8 +110,9 @@ oa mcp-servers discover platform mail
 
 **A command that installs as it starts**, as `npx -y` and `uvx` do, downloads
 its package again in every new room, since a room starts with an empty home. It
-has three minutes to start and answer its first request; one that takes longer
-is stopped, and the room is reported as not started.
+has two and a half minutes to start and finish the MCP `initialize` handshake;
+one that takes longer is stopped, and discovery says the room did not start in
+time.
 
 **A file a command server saves** stays in its room. Some servers write a file
 to disk and answer with its path rather than its bytes, as `mcp-mail-server`'s

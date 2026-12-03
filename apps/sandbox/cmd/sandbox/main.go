@@ -29,10 +29,13 @@ import (
 
 // startup bounds the server's start and its initialize. A command that
 // installs as it starts, as npx and uvx do, downloads its package in every
-// new room, since a room's home starts empty: a Python server that brings a
-// browser took most of a minute of it on half a CPU. The brain's keeper
-// waits longer than this for the room to answer (keeper.StartTimeout).
-const startup = 3 * time.Minute
+// new room, since a room's home starts empty.
+//
+// The brain waits for the room 30 seconds longer than this
+// (keeper.StartTimeout), and its discovery.Budget covers that wait and the
+// room's making. The modules share nothing else, so only a test in
+// apps/brain holds the last two apart: raise this only with them.
+const startup = 2*time.Minute + 30*time.Second
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stderr); err != nil {

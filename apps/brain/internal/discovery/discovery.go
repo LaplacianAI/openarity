@@ -57,6 +57,11 @@ type Secrets interface {
 // own, so a room up late does not leave the server too little time. Keep it
 // in step with oa's cli.RoomStart, the discover route in openapi.yaml and
 // the MCP servers page of the docs.
+//
+// The budget runs from the start of the discovery, the keeper's
+// StartTimeout only from when the room is made and its command started. So
+// it is StartTimeout and a minute for what comes before: the settings, the
+// image, the provider making the room.
 const Budget = 4 * time.Minute
 
 // Timeout is how long a server has to list its tools once it can be

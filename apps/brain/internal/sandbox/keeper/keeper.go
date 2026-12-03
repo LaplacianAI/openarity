@@ -37,10 +37,14 @@ import (
 )
 
 const (
-	// StartTimeout is how long a new room has to answer its health check:
-	// the room's own boot, then the shim's start limit of three minutes
-	// (apps/sandbox's startup), for a command that installs as it starts.
-	StartTimeout = 3*time.Minute + 30*time.Second
+	// StartTimeout is how long a new room has to answer its health check,
+	// counted once the room is made and its command started; the provider's
+	// making of it comes before. It is the shim's start limit of two and a
+	// half minutes (apps/sandbox's startup), for a command that installs as
+	// it starts, and 30 seconds more for the shim to listen and a probe to
+	// see it. discovery.Budget covers it and the making, a minute more; a
+	// test there keeps the two apart.
+	StartTimeout = 3 * time.Minute
 	// PollEvery is how often a starting room is asked.
 	PollEvery = time.Second
 	// probeTimeout bounds one health check, of a room being reused or of
@@ -210,7 +214,7 @@ func New(s Store, sec Secrets, connect Connect, probe *http.Client, images Image
 }
 
 // Starting sets how long a new room has to answer, and how often it is
-// asked. It is for tests, which cannot wait ninety seconds.
+// asked. It is for tests, which cannot wait StartTimeout.
 func (k *Keeper) Starting(timeout, every time.Duration) *Keeper {
 	k.startTimeout, k.pollEvery = timeout, every
 	return k
