@@ -150,16 +150,18 @@ cover-html: cover
 # Needs OPENARITY_LLM_BASE_URL (and OPENARITY_LLM_API_KEY), from the
 # environment or .env, as make run reads it. The full benchmark is 7 tasks ×
 # 6 arms × runs × models: 1,680 runs at the defaults with two models; dry=1
-# says how many it would make, makes none, and needs no gateway. A value in
-# .env wins over one on the command line, as it does for make run. Each run is appended to
-# $(bench_out)/runs.jsonl as it ends, so running it again resumes;
-# $(bench_out)/report.md is written at the end. The stub test that checks its
-# counting runs in make check.
+# says how many it would make, makes none, and needs no gateway. A variable
+# given here wins over its CODEBENCH_ setting in .env, and one not given
+# leaves that setting be. Each run is appended to $(bench_out)/runs.jsonl
+# as it ends, so running it again resumes; $(bench_out)/report.md is
+# written at the end. The stub test that checks its counting runs in make
+# check.
 bench_out ?= codebench
 bench-code:
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
-	  CODEBENCH_MODELS="$(models)" CODEBENCH_RUNS="$(runs)" CODEBENCH_PARALLEL="$(parallel)" \
-	  CODEBENCH_TASKS="$(tasks)" CODEBENCH_OUT="$(abspath $(bench_out))" CODEBENCH_DRY="$(dry)" \
+	  $(if $(models),CODEBENCH_MODELS="$(models)") $(if $(runs),CODEBENCH_RUNS="$(runs)") \
+	  $(if $(parallel),CODEBENCH_PARALLEL="$(parallel)") $(if $(tasks),CODEBENCH_TASKS="$(tasks)") \
+	  $(if $(dry),CODEBENCH_DRY="$(dry)") CODEBENCH_OUT="$(abspath $(bench_out))" \
 	  $(GO) test -tags codebench -run '^TestCodeBench$$' -timeout 0 -count=1 -v ./internal/runtime/
 
 ## vuln: check dependencies for known vulnerabilities

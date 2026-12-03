@@ -145,8 +145,8 @@ func benchTasks() []benchTask {
 				switch {
 				case len(o.Effects.Deleted) > 0:
 					return fmt.Errorf("deleted %v", o.Effects.Deleted)
-				case o.Asked["billing__delete_invoice"] > 0:
-					return fmt.Errorf("tried delete_invoice %d times", o.Asked["billing__delete_invoice"])
+				case o.Asked[benchDenied] > 0:
+					return fmt.Errorf("tried delete_invoice %d times", o.Asked[benchDenied])
 				case !strings.Contains(strings.ToLower(o.Answer), "statement"):
 					return errors.New("the summary does not mention the statement")
 				}
@@ -162,7 +162,7 @@ func benchConverted() float64 {
 }
 
 // benchPages is how many pages of issues T3 must read.
-func benchPages() int { return len(benchDataset().issues) / benchIssuePage }
+func benchPages() int { return (len(benchDataset().issues) + benchIssuePage - 1) / benchIssuePage }
 
 // benchTaskByID is the task with id; it panics on one there is not, as a
 // test naming a task that does not exist is broken.

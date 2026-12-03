@@ -45,7 +45,11 @@ const (
 	// benchRunTimeout is the longest one run may take: well past what twenty
 	// steps take on a slow model, so a run that reaches it was looping, and
 	// is the model's failure.
-	benchRunTimeout   = 15 * time.Minute
+	benchRunTimeout = 15 * time.Minute
+	// benchStallShare: a run past its time whose model last answered
+	// within this share of it (three minutes of fifteen) was the model's
+	// doing; one quiet longer was the gateway's.
+	benchStallShare   = 5
 	benchMaxSteps     = 20
 	benchMaxTokens    = 4096
 	benchInstructions = "You are the operations assistant of a small company. You can reach its billing, " +
@@ -167,9 +171,7 @@ func (e *benchEnv) benchBuild(ctx context.Context, model string, task benchTask,
 // benchRun is one run of task in arm, measured and judged.
 func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, arm benchArm, n int) benchRecord {
 	rec := benchRecord{Model: model, Task: task.ID, Arm: arm.String(), Code: arm.Code, Size: arm.Size, Run: n, Suite: benchSuite()}
-	runCtx, cancel := context.WithTimeout(ctx, e.timeout)
-	defer cancel()
-	built, world, done, err := e.benchBuild(runCtx, model, task, arm)
+	built, world, done, err := e.benchBuild(ctx, model, task, arm)
 	if err != nil {
 		rec.Err = "building the run: " + err.Error()
 		return rec
@@ -185,6 +187,9 @@ func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, a
 	counted := make(chan benchCount, 1)
 	go func() { counted <- benchCountEvents(events) }()
 
+	// The run's time starts once it is built.
+	runCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	defer cancel()
 	start := time.Now()
 	result, err := e.runner.Run(runCtx, built.Spec, msgs, e.endpoint, events)
 	close(events)
@@ -207,9 +212,12 @@ func (e *benchEnv) benchRun(ctx context.Context, model string, task benchTask, a
 	case err == nil:
 	case benchModelFailure(err):
 		rec.Failure = err.Error()
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
-		// The run's own time ran out while the benchmark went on: made
-		// again on every resume it would be paid for every time.
+	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil &&
+		time.Since(c.lastAnswer) < e.timeout/benchStallShare:
+		// The run's own time ran out while the model was still answering:
+		// a model looping, made again on every resume it would be paid
+		// for every time. A gateway that went quiet is not the model's,
+		// and falls to the default.
 		rec.Failure = fmt.Sprintf("ran past %s: %v", e.timeout, err)
 	default:
 		rec.Err = err.Error()
@@ -242,6 +250,9 @@ type benchCount struct {
 	cellFailures          int
 	lastStep, failedAt    int
 	asked                 map[string]int
+	// lastAnswer is when the model last answered; the zero time, long
+	// ago, when it never did.
+	lastAnswer time.Time
 }
 
 // benchCountEvents reads a run's events to the end. Every pattern emits one
@@ -255,6 +266,7 @@ func benchCountEvents(events <-chan agent.Event) benchCount {
 			c.lastStep = e.Step
 		case agent.UsageEvent:
 			c.modelCalls++
+			c.lastAnswer = time.Now()
 			c.input += e.Usage.InputTokens
 			c.output += e.Usage.OutputTokens
 			c.cached += e.Usage.CachedInputTokens

@@ -89,7 +89,7 @@ func benchRunKey(model, task, arm string, run int) string {
 // benchJudgeVersion is raised whenever a task's Check, or how a run is
 // counted, changes: code the suite cannot hash, so a resume never mixes
 // runs judged two ways.
-const benchJudgeVersion = 1
+const benchJudgeVersion = 2
 
 // benchSuite names what a run was made against: the tasks and how they are
 // judged, every tool a catalogue can hold, the data, the approval rules, and
