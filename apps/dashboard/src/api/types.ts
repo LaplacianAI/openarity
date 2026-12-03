@@ -592,16 +592,39 @@ export type TeamPermissions = {
   super_admin: boolean;
 };
 
+/** Where a skill came from; builtin is one the brain ships. */
+export type SkillSource = "upload" | "github" | "url" | "builtin";
+
 /** GET /teams/{id}/skills */
 export type SkillSummary = {
   id: string;
   team_id: string;
   name: string;
   description: string;
-  source: string;
+  source: SkillSource;
+  /**
+   * A built-in skill whose version differs from the one this brain ships, so
+   * a sync would change it. Required in the brain's spec, but optional here
+   * on purpose: a brain that predates built-in skills never sends it.
+   */
+  update_available?: boolean;
   created_at: string;
   updated_at: string;
 };
+
+/** One of GET /teams/{id}/skills/builtin: a skill the brain ships. */
+export type BuiltinSkill = {
+  name: string;
+  /** What to import to add it. */
+  source: `builtin:${string}`;
+  description: string;
+  compatibility: string;
+  license: string;
+  sha: string;
+};
+
+/** GET /teams/{id}/skills/builtin */
+export type BuiltinSkillList = { skills: BuiltinSkill[] };
 
 /** A row of GET /teams/{id}/skills: the summary, and how many agents hold it. */
 export type ListedSkill = SkillSummary & { agent_count: number };

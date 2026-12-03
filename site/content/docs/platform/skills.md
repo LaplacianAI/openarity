@@ -38,6 +38,10 @@ oa skills import platform builtin:xlsx     # add one
 oa skills sync platform xlsx               # take a newer version the brain ships
 ```
 
+In the dashboard they are under **Skills › Add skill › Built in**, each added
+with one press. A skill whose version differs from the one the brain ships
+says **Update ready** in the list, and its sheet's **Update** takes it.
+
 Each needs the **Standard** room image and a workspace: its scripts live in
 the image at `/opt/openarity/skills/<name>`, and the skill tells the model so,
 and to deliver what it makes with `keep_file` and `send_file`. After the brain
