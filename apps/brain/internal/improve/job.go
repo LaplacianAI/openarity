@@ -33,8 +33,8 @@ const (
 	sweepPage   = 200
 
 	// A model that cannot be reached is tried this many times more, waiting
-	// 5s, 10s, 20s, 40s and 80s between: a busy or rate-limited endpoint
-	// gets a few minutes in each hour's try. A run is given up on only
+	// 5s, 10s, 20s, 40s and 80s between; one that asks to be left is waited
+	// out first, as wait.go says. A run is given up on only
 	// once giveUpAfter has passed; until then the next hour tries again.
 	modelRetries = 5
 	retryFirst   = 5 * time.Second
@@ -115,9 +115,9 @@ func (j *Job) outcome(ctx dbos.Context, runID string) (string, error) {
 	if err != nil {
 		return runID, err
 	}
-	_, failed := dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
-		return runID, j.checker.Check(sctx, id)
-	}, retrying("check")...)
+	failed := modelStep(ctx, j.checker.logger, "check", retrying("check"), func(sctx context.Context) error {
+		return j.checker.Check(sctx, id)
+	})
 	if stopped(ctx, failed) {
 		return runID, failed
 	}
@@ -134,9 +134,9 @@ func (j *Job) digest(ctx dbos.Context, input string) (string, error) {
 	if err != nil {
 		return input, err
 	}
-	_, failed := dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
-		return input, j.checker.Digest(sctx, id, round)
-	}, retrying("digest")...)
+	failed := modelStep(ctx, j.checker.logger, "digest", retrying("digest"), func(sctx context.Context) error {
+		return j.checker.Digest(sctx, id, round)
+	})
 	if stopped(ctx, failed) {
 		return input, failed
 	}
