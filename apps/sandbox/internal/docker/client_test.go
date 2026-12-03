@@ -24,6 +24,28 @@ type call struct{ Method, Path, Query, Body string }
 // hundred bytes, and t.TempDir is longer than that on some systems.
 func daemon(t *testing.T, h func(call) (int, string)) (*docker.Client, func() []call) {
 	t.Helper()
+	var mu sync.Mutex
+	var calls []call
+	c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		c := call{r.Method, r.URL.Path, r.URL.RawQuery, string(b)}
+		mu.Lock()
+		calls = append(calls, c)
+		mu.Unlock()
+		status, body := h(c)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	return c, func() []call {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]call(nil), calls...)
+	}
+}
+
+// serve is a client for a daemon that is the handler.
+func serve(t *testing.T, h http.Handler) *docker.Client {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "dk")
 	if err != nil {
 		t.Fatal(err)
@@ -34,25 +56,10 @@ func daemon(t *testing.T, h func(call) (int, string)) (*docker.Client, func() []
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
-	var calls []call
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		c := call{r.Method, r.URL.Path, r.URL.RawQuery, string(b)}
-		mu.Lock()
-		calls = append(calls, c)
-		mu.Unlock()
-		status, body := h(c)
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, body)
-	})}
+	srv := &http.Server{Handler: h}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return docker.New(sock), func() []call {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]call(nil), calls...)
-	}
+	return docker.New(sock)
 }
 
 func TestCreateNetworkMakesAnInternalBridgeWithLabels(t *testing.T) {
