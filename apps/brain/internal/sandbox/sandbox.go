@@ -35,7 +35,7 @@ const (
 	// Lite is Node, Python and uv: the image every room started from before
 	// a team could choose.
 	Lite Image = "lite"
-	// Standard is Lite with a browser and the office and PDF tools.
+	// Standard is Lite with a browser, the office and PDF tools, and Go.
 	Standard Image = "standard"
 )
 

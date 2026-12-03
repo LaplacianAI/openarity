@@ -75,10 +75,11 @@ A team chooses what its rooms start from, beside its sandbox provider:
 - **Lite**, every team's default: `python3`, `node`, `npm`, `uv`, `git` and
   `curl`.
 - **Standard**: Lite, plus a browser (Chromium, for Playwright from Python or
-  Node) and the office and PDF tools (LibreOffice, poppler, pandoc, qpdf,
+  Node), the office and PDF tools (LibreOffice, poppler, pandoc, qpdf,
   Tesseract, and the Python and Node libraries for Word, Excel, PowerPoint and
-  PDF). It needs a workspace of at least 768 MB, so a smaller workspace size
-  is refused with it.
+  PDF), and Go 1.27 with `gofmt`. There is no C compiler, so cgo and `-race`
+  are not available. It needs a workspace of at least 768 MB, so a smaller
+  workspace size is refused with it.
 
 A script in any of them is a file the agent writes and runs with `Bash`. The
 choice covers every room of the team, its command servers' as well as its

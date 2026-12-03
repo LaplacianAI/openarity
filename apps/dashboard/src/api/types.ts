@@ -903,7 +903,7 @@ export type SandboxProvider = "none" | "e2b" | "daytona" | "sandboxd";
 
 /**
  * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
- * adds a browser and the office and PDF tools.
+ * adds a browser, the office and PDF tools, and Go.
  */
 export type RoomImage = "lite" | "standard";
 

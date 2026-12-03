@@ -8,7 +8,7 @@
 #             that names no target gets it.
 #   standard  lite, plus Chromium and the office tools that Anthropic's docx,
 #             xlsx, pptx and pdf skills run, with those skills at
-#             /opt/openarity/skills.
+#             /opt/openarity/skills, and Go.
 #
 # Build context is the repository root, so this file can see apps/sandbox.
 #
@@ -41,6 +41,8 @@ RUN go build -trimpath -ldflags="-s -w" -o /sandbox ./cmd/sandbox
 # against the glibc of the Python base.
 FROM node:22.21.1-bookworm-slim AS node
 FROM ghcr.io/astral-sh/uv:0.9.9 AS uv
+# The repository's own Go, for an agent building and testing Go in standard.
+FROM golang:1.27.4-bookworm AS go
 
 # MCP servers are published as npm packages (npx) and Python packages (uvx);
 # this is the smallest base that runs both. E2B needs a Debian, Ubuntu, Fedora,
@@ -135,8 +137,23 @@ RUN cd /opt/openarity/node \
 RUN /opt/openarity/node/node_modules/.bin/playwright install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/* /tmp/*
 
+# Go, without gcc: cgo is off when no C compiler is found, so a build is pure
+# Go, and -race, which needs cgo, is not available. `go` on PATH is a wrapper:
+# a room's /tmp on sandboxd is 64 MiB, which a compile outgrows, and noexec,
+# where `go test` and `go run` could not run what they build, so it points
+# GOTMPDIR into the home, which every provider makes writable. The caches are
+# the home's too, by Go's defaults.
+COPY --from=go /usr/local/go /usr/local/go
+COPY deployment/sandbox/standard/go /usr/local/bin/go
+RUN ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+
 COPY deployment/sandbox/skills/ /opt/openarity/skills/
 COPY deployment/sandbox/standard/smoke.sh /opt/openarity/smoke.sh
+
+# The steps above ran as root with lite's HOME, so uv and npm left their
+# caches in the image user's home, owned by root: that user could then write
+# no cache of its own there, Go's among them. A room's home starts empty.
+RUN rm -rf /home/sandbox/.cache /home/sandbox/.npm
 
 USER sandbox
 
