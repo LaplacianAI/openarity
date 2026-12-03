@@ -68,11 +68,15 @@ services:
       - browser-browserless
 
 networks:
-  # A /29 for the gateway, Browserless and the worker. If it collides with a
-  # network on this machine, change the subnet, Browserless's address and the
-  # /32 in MCP_PRIVATE_NETWORKS together.
+  # A /29 for the gateway, Browserless and the worker. The worker's address
+  # comes from ip_range, which leaves Browserless's out: a worker recreated
+  # while Browserless was down would otherwise take it, and Browserless could
+  # not start again. If it collides with a network on this machine, change the
+  # subnet, ip_range, Browserless's address and the /32 in MCP_PRIVATE_NETWORKS
+  # together.
   browser-browserless:
     internal: true
     ipam:
       config:
         - subnet: 172.31.255.232/29
+          ip_range: 172.31.255.236/30

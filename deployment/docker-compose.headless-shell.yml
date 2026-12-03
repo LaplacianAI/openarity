@@ -57,11 +57,15 @@ services:
       - browser-headless-shell
 
 networks:
-  # A /29 for the gateway, Chrome and the worker. If it collides with a network
-  # on this machine, change the subnet, Chrome's address, the URL teams save
-  # and the /32 in MCP_PRIVATE_NETWORKS together.
+  # A /29 for the gateway, Chrome and the worker. The worker's address comes
+  # from ip_range, which leaves Chrome's out: a worker recreated while Chrome
+  # was down would otherwise take it, and Chrome could not start again. If it
+  # collides with a network on this machine, change the subnet, ip_range,
+  # Chrome's address, the URL teams save and the /32 in MCP_PRIVATE_NETWORKS
+  # together.
   browser-headless-shell:
     internal: true
     ipam:
       config:
         - subnet: 172.31.255.216/29
+          ip_range: 172.31.255.220/30

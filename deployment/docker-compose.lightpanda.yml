@@ -75,12 +75,15 @@ services:
       - browser-lightpanda
 
 networks:
-  # A /29: the gateway, Lightpanda and the worker, with room for the worker
-  # to be recreated without waiting for its old address. If it collides with
-  # a network on this machine, change the subnet, Lightpanda's address and
-  # the /32 in MCP_PRIVATE_NETWORKS together.
+  # A /29: the gateway, Lightpanda and the worker, with room for the worker to
+  # be recreated without waiting for its old address. The worker's address comes
+  # from ip_range, which leaves Lightpanda's out: a worker recreated while
+  # Lightpanda was down would otherwise take it, and Lightpanda could not start
+  # again. If it collides with a network on this machine, change the subnet,
+  # ip_range, Lightpanda's address and the /32 in MCP_PRIVATE_NETWORKS together.
   browser-lightpanda:
     internal: true
     ipam:
       config:
         - subnet: 172.31.255.240/29
+          ip_range: 172.31.255.244/30

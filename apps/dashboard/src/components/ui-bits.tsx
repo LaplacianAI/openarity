@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { CircleHelp } from "lucide-react";
+import { CircleArrowUp, CircleHelp } from "lucide-react";
 import { Popover } from "radix-ui";
 import type { ReactNode } from "react";
 
@@ -148,6 +148,20 @@ export function Avatar({ name }: { name: string }) {
       className="flex size-7 shrink-0 items-center justify-center rounded-full bg-card text-xs font-medium text-foreground shadow-[inset_0_0_0_1px_var(--color-sheet-edge)]"
     >
       {letters}
+    </span>
+  );
+}
+
+/**
+ * A skill whose version differs from the one the brain ships, so a sync
+ * would change it: usually an upgrade, or after the brain is rolled back the
+ * version it ships again.
+ */
+export function UpdateReady() {
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-waiting">
+      <CircleArrowUp aria-hidden className="size-3.5" />
+      Update ready
     </span>
   );
 }
