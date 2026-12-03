@@ -262,6 +262,8 @@ make cover              # coverage, fails below the threshold
 make cover-html db=postgres      # the annotated HTML report
 make testdb db=openarity_test    # create a test database — once per machine
 make generate           # regenerate everything generated (today: sqlc)
+make bench-code models=a,b   # code mode against ReAct on a real model; spends tokens,
+                             # needs OPENARITY_LLM_BASE_URL; resumes from codebench/runs.jsonl
 make fmt                # apply gofumpt and fix import order
 make tools              # reinstall tooling — rerun after a Go upgrade
 ```

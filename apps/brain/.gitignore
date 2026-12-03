@@ -2,3 +2,5 @@
 coverage.out
 coverage.html
 vendor/
+# make bench-code: runs.jsonl and report.md
+codebench/

@@ -99,9 +99,10 @@ fmt:
 fmt-check:
 	golangci-lint fmt --diff
 
-## vet: go vet
+## vet: go vet, the code-mode benchmark's tagged file too, so it never rots
 vet:
 	$(GO) vet ./...
+	$(GO) vet -tags codebench ./internal/runtime/
 
 ## lint: run all linters
 lint:
@@ -140,6 +141,20 @@ cover:
 cover-html: cover
 	$(GO) tool cover -html=$(COVER_PROFILE) -o $(COVER_HTML)
 	@echo "wrote $(COVER_HTML)"
+
+## bench-code: code mode against ReAct on a real model; spends real tokens
+#
+#   make bench-code models=a,b [runs=20] [parallel=4] [tasks=T1,T6] [out=codebench]
+#
+# Needs OPENARITY_LLM_BASE_URL (and OPENARITY_LLM_API_KEY) in the environment.
+# Each run is appended to $(out)/runs.jsonl as it ends, so running it again
+# resumes; $(out)/report.md is written at the end. The stub test that checks
+# its counting runs in make check.
+out ?= codebench
+bench-code:
+	CODEBENCH_MODELS='$(models)' CODEBENCH_RUNS='$(runs)' CODEBENCH_PARALLEL='$(parallel)' \
+	  CODEBENCH_TASKS='$(tasks)' CODEBENCH_OUT='$(abspath $(out))' \
+	  $(GO) test -tags codebench -run '^TestCodeBench$$' -timeout 0 -count=1 -v ./internal/runtime/
 
 ## vuln: check dependencies for known vulnerabilities
 vuln:
@@ -253,4 +268,4 @@ clean:
 	rm -f $(COVER_PROFILE) $(COVER_HTML)
 	$(GO) clean -testcache
 
-.PHONY: ui ui-embed ui-clean help tools tools-editor testdb tidy tidy-check fmt fmt-check vet lint test cover cover-html vuln build run generate generate-sql generate-check migration check clean
+.PHONY: ui ui-embed ui-clean help tools tools-editor testdb tidy tidy-check fmt fmt-check vet lint test cover cover-html vuln bench-code build run generate generate-sql generate-check migration check clean
