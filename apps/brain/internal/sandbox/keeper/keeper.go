@@ -37,9 +37,10 @@ import (
 )
 
 const (
-	// StartTimeout is how long a new room has to answer its health check.
-	// npx fetching a package on a cold cache is most of it.
-	StartTimeout = 90 * time.Second
+	// StartTimeout is how long a new room has to answer its health check:
+	// the room's own boot, then the shim's start limit of three minutes
+	// (apps/sandbox's startup), for a command that installs as it starts.
+	StartTimeout = 3*time.Minute + 30*time.Second
 	// PollEvery is how often a starting room is asked.
 	PollEvery = time.Second
 	// probeTimeout bounds one health check, of a room being reused or of

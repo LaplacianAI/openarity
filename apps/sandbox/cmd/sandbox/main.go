@@ -27,9 +27,12 @@ import (
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/workspace"
 )
 
-// startup bounds the server's start and its initialize; npx from an
-// installed package takes a few seconds.
-const startup = time.Minute
+// startup bounds the server's start and its initialize. A command that
+// installs as it starts, as npx and uvx do, downloads its package in every
+// new room, since a room's home starts empty: a Python server that brings a
+// browser took most of a minute of it on half a CPU. The brain's keeper
+// waits longer than this for the room to answer (keeper.StartTimeout).
+const startup = 3 * time.Minute
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stderr); err != nil {
