@@ -73,19 +73,30 @@ anything, since it runs unprivileged on a read-only root.
 
   One tool the pdf skill mentions is left out: `pdftk`, which it uses only if
   available and which needs Java.
-- **Go,** the repository's own release (1.27.4, from the `golang` image), at
+- **Go,** the repository's own release (`GO_VERSION` in the Dockerfile, which
+  also builds the shim), from the `golang` image's bookworm build, at
   `/usr/local/go` (about 280 MB of the image), with `go` and `gofmt` on
   `PATH`. There is no C compiler, so Go turns cgo off: builds are pure Go, and
-  `-race`, which needs cgo, is not available. `go` on `PATH` is a short
-  wrapper (`standard/go`) that sets `GOTMPDIR` to `$HOME/.cache/go-tmp` when a
-  room has not set one. On sandboxd a room's `/tmp` is 64 MiB, which a compile
-  outgrows (`go vet` of a small module ran out of it), and `noexec`, where `go
-  test` and `go run` could not execute what they build. The module and build
-  caches are in the home by Go's defaults, so a room's home holds them, and on
-  sandboxd they are charged to its memory. Modules are downloaded when a build
-  needs them, so a room needs the network for any module beyond the standard
-  library; on E2B, egress rules that allow `proxy.golang.org:443` and
-  `sum.golang.org:443`.
+  `-race`, which needs cgo, is not available. `GOTOOLCHAIN=local`, as in the
+  `golang` image: a module that asks for a newer Go is refused rather than met
+  with a toolchain download; a room that wants the download sets
+  `GOTOOLCHAIN=auto`.
+
+  `go` on `PATH` is a short wrapper (`standard/go`) that sets `GOTMPDIR` to
+  `go-tmp` in the user's cache directory (`$XDG_CACHE_HOME`, or
+  `$HOME/.cache`) when a room has not set one. On sandboxd a room's `/tmp` is
+  64 MiB, which a compile outgrows (`go vet` of a small module ran out of it),
+  and `noexec`, where `go test` and `go run` could not execute what they
+  build. If that directory cannot be made, the wrapper says so and Go runs as
+  it would without it.
+
+  Go's work directory (by the wrapper), module cache and build cache (by Go's
+  defaults) are all in the home, and on sandboxd the home is charged to the
+  room's memory.
+  Modules are downloaded when a build needs them, so a room needs the network
+  for any module beyond the standard library; on E2B, the team's egress rules
+  have to allow `proxy.golang.org:443` and `sum.golang.org:443`. `go install`
+  puts binaries in `$HOME/go/bin`, which is not on `PATH`.
 
 The document side follows Anthropic's own cloud sandbox
 ([its reference](https://platform.claude.com/docs/en/managed-agents/cloud-sandboxes-reference)):

@@ -729,8 +729,9 @@ stopped one is deleted after the team's keep hours (24 by default).
 Each team chooses its **room image** beside its provider, through the API or
 `oa teams settings set --room-image`:
 `lite` (Node, Python and uv; every team's default) or `standard` (lite with
-Chromium, the office and PDF tools and Go, which needs a workspace of at least
-768 MB; operators who cap room memory in sandboxd should leave at least that).
+Chromium, the office and PDF tools and Go). Standard needs a workspace of at
+least 768 MB; operators who cap room memory in sandboxd should leave at least
+that.
 Changing it gives the team's rooms new ones on their next use, without their
 files.
 Empty `OPENARITY_SANDBOX_IMAGE` means the lite image published with this

@@ -4228,8 +4228,8 @@ type Reply struct {
 }
 
 // RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
-// every team's default. `standard` is lite with a browser (Chromium)
-// and the office and PDF tools. A change gives the team's rooms new
+// every team's default. `standard` is lite with a browser (Chromium),
+// Go, and the office and PDF tools. A change gives the team's rooms new
 // ones on their next use, without the files of the old ones.
 //
 // In a save, leave it out to keep the stored image. `standard` is
@@ -4476,8 +4476,8 @@ type SandboxSettings struct {
 	Provider SandboxProvider `json:"provider" yaml:"provider"`
 
 	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
-	// every team's default. `standard` is lite with a browser (Chromium)
-	// and the office and PDF tools. A change gives the team's rooms new
+	// every team's default. `standard` is lite with a browser (Chromium),
+	// Go, and the office and PDF tools. A change gives the team's rooms new
 	// ones on their next use, without the files of the old ones.
 	//
 	// In a save, leave it out to keep the stored image. `standard` is
@@ -4526,8 +4526,8 @@ type SandboxSettingsRequest struct {
 	Provider SandboxProvider `json:"provider" yaml:"provider"`
 
 	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
-	// every team's default. `standard` is lite with a browser (Chromium)
-	// and the office and PDF tools. A change gives the team's rooms new
+	// every team's default. `standard` is lite with a browser (Chromium),
+	// Go, and the office and PDF tools. A change gives the team's rooms new
 	// ones on their next use, without the files of the old ones.
 	//
 	// In a save, leave it out to keep the stored image. `standard` is

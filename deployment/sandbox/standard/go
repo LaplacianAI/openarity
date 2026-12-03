@@ -1,11 +1,16 @@
 #!/bin/sh
-# The image's go, run with its temporary directory in the home: a room's /tmp
-# may be small (64 MiB on sandboxd, which a compile outgrows) and noexec,
-# where `go test` and `go run` could not execute what they build.
-# Only when GOTMPDIR is unset, so a room's own setting wins.
-if [ -z "${GOTMPDIR:-}" ]; then
-	GOTMPDIR="${HOME:?}/.cache/go-tmp"
-	export GOTMPDIR
-	mkdir -p "$GOTMPDIR" || exit
+# The image's go, run with its temporary directory in the cache directory: a
+# room's /tmp may be small (64 MiB on sandboxd, which a compile outgrows) and
+# noexec, where `go test` and `go run` could not execute what they build.
+# Only when GOTMPDIR is unset, so a room's own setting wins, and only when the
+# directory can be made: otherwise go runs as it would without this.
+if [ -z "${GOTMPDIR:-}" ] && [ -n "${HOME:-}" ]; then
+	dir="${XDG_CACHE_HOME:-$HOME/.cache}/go-tmp"
+	if mkdir -p "$dir" 2>/dev/null; then
+		GOTMPDIR=$dir
+		export GOTMPDIR
+	else
+		echo "go: cannot make $dir, so GOTMPDIR stays unset" >&2
+	fi
 fi
 exec /usr/local/go/bin/go "$@"

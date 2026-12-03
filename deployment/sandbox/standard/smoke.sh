@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The standard room image's smoke test: each vendored skill's scripts run on a
 # file made the way the skill makes one, with the libraries it says are
-# preinstalled, and the browser opens a page. The image build runs it as the
-# image's own user (10001) on a writable root, so a missing library fails the
-# build, not an agent's run; measure.sh runs it again as a room runs, as
-# 65534 on a read-only root with a tmpfs home.
+# preinstalled, the browser opens a page, and Go builds and tests a module.
+# The image build runs it as the image's own user (10001) on a writable root,
+# so a missing library fails the build, not an agent's run; measure.sh runs it
+# again as a room runs, as 65534 on a read-only root with a tmpfs home.
 #
 #   smoke.sh [work directory]    # default: a new one under $TMPDIR
 set -euo pipefail
@@ -186,8 +186,11 @@ ok "python-docx, Matplotlib, NumPy, ffmpeg"
 
 # Go: a module of the standard library only, since measure.sh runs this with
 # no network, vetted, tested, built and run. Its tests run from GOTMPDIR, which
-# the wrapper puts in the home, as a room's noexec /tmp needs.
-mkdir -p gomod && cd gomod
+# the wrapper puts in the home, as a room's noexec /tmp needs. The build passes
+# GO_VERSION, the Dockerfile's; elsewhere any release passes.
+mkdir -p gomod
+(
+cd gomod
 cat > go.mod <<'GO'
 module smoke
 
@@ -229,10 +232,11 @@ func TestGreet(t *testing.T) {
 GO
 [ -z "$(gofmt -l .)" ]
 go vet ./...
-go test ./... >/dev/null
+go test ./...
 go build -o smoke-go .
 has "$(./smoke-go)" "hello from go"
 has "$(go env GOTMPDIR)" "$HOME/"
-has "$(go version)" "go1.27.4"
-cd "$work"
-ok "go: vet, test, build, run, gofmt"
+has "$(go env CGO_ENABLED)" "0"
+has "$(go version)" "go${GO_VERSION:-}"
+)
+ok "go: vet, test, build, run, gofmt, no cgo"

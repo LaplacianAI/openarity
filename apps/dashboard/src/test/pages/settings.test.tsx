@@ -1246,7 +1246,7 @@ describe("a team's room image", () => {
 
     await userEvent.click(within(image).getByRole("radio", { name: "Standard" }));
     expect(
-      within(sandbox).getByText(/a browser \(Chromium\) and office tools/),
+      within(sandbox).getByText(/a browser \(Chromium\), Go, and office tools/),
     ).toBeInTheDocument();
     expect(within(sandbox).getByRole("status")).toHaveTextContent("Saving replaces every room");
 
