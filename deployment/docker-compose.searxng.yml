@@ -63,10 +63,14 @@ services:
 
 networks:
   # A /29 holds six addresses: the gateway, SearXNG and the worker, with room
-  # for the worker to be recreated without waiting for its old address. If it
-  # collides with a network on this machine, change both the subnet and
-  # SearXNG's address, and the /32 in MCP_PRIVATE_NETWORKS with them.
+  # for the worker to be recreated without waiting for its old address. The
+  # worker's address comes from ip_range, which leaves SearXNG's out: a worker
+  # recreated while SearXNG was down would otherwise take it, and SearXNG could
+  # not start again. If it collides with a network on this machine, change the
+  # subnet, ip_range, SearXNG's address and the /32 in MCP_PRIVATE_NETWORKS
+  # together.
   search:
     ipam:
       config:
         - subnet: 172.31.255.248/29
+          ip_range: 172.31.255.252/30

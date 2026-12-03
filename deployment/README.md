@@ -650,6 +650,23 @@ Lightpanda refuses a request by a name it was not told, and headless-shell
 one by any name at all, which is why its URL is an address. Staging, and
 `deploy.sh`, add the one `BROWSER_STACK` names in `.env`.
 
+Each of these networks, and SearXNG's, gives the worker an address only from
+the top half of the /29 (`ip_range`), never the browser's. Without that, a
+worker recreated while the browser was down takes the browser's address, and
+the browser cannot start again: every later `up` of it fails with "Address
+already in use". Compose cannot add the range to a network made before it,
+and refuses to recreate one the worker is on, so on a server set up earlier,
+pull the checkout, then once (shown for Lightpanda and SearXNG; name the
+browser you run):
+
+```sh
+docker rm -f openarity-lightpanda-1 openarity-searxng-1 openarity-worker-1
+docker network rm openarity_browser-lightpanda openarity_search
+```
+
+and start them again as you usually do: `make browser name=lightpanda` and
+`make searxng`, or on staging the next deploy. Runs stop for that minute.
+
 The brain pauses every request a page's tab makes and lets through only
 public addresses, but the browser looks a name up again itself, and some of
 what a page does is never paused. So the browser's network is `internal`: it

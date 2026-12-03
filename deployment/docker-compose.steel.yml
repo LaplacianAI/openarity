@@ -53,11 +53,14 @@ services:
       - browser-steel
 
 networks:
-  # A /29 for the gateway, Steel and the worker. If it collides with a network
-  # on this machine, change the subnet, Steel's address and the /32 in
-  # MCP_PRIVATE_NETWORKS together.
+  # A /29 for the gateway, Steel and the worker. The worker's address comes from
+  # ip_range, which leaves Steel's out: a worker recreated while Steel was down
+  # would otherwise take it, and Steel could not start again. If it collides
+  # with a network on this machine, change the subnet, ip_range, Steel's address
+  # and the /32 in MCP_PRIVATE_NETWORKS together.
   browser-steel:
     internal: true
     ipam:
       config:
         - subnet: 172.31.255.224/29
+          ip_range: 172.31.255.228/30
