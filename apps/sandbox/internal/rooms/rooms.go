@@ -273,7 +273,7 @@ type pull struct {
 
 // pullTimeout bounds a pull that nobody's request owns. A stuck pull ends
 // sooner, when the daemon stops reporting progress (docker.PullStall); this
-// only stops one that crawls for ever. The standard room image is over a
+// only stops one that crawls forever. The standard room image is over a
 // gigabyte compressed, and took more than ten minutes on a home connection.
 const pullTimeout = time.Hour
 
@@ -313,6 +313,7 @@ func (s *Service) runPull(parent context.Context, image string, p *pull) {
 func (s *Service) fetch(ctx context.Context, image string) error {
 	have, err := s.engine.HasImage(ctx, image)
 	if err != nil {
+		s.logger.Error("looking for an image failed", "image", image, "err", err.Error())
 		return fmt.Errorf("%w: looking for the image %q: %w", ErrUnavailable, image, err)
 	}
 	if have {
@@ -320,20 +321,20 @@ func (s *Service) fetch(ctx context.Context, image string) error {
 	}
 	s.logger.Info("pulling an image", "image", image)
 	start := time.Now()
-	// Logged here, not only by a caller: the request that started a pull is
-	// often gone by the time it ends, and then no one else would say.
+	// Logged here and only here: the request that started a pull is often
+	// gone by the time it ends, and then no one else would say.
 	if err := s.engine.PullImage(ctx, image); err != nil {
-		s.logger.Error("pulling an image failed", "image", image, "after", time.Since(start).Round(time.Second).String(), "err", err.Error())
+		s.logger.Error("pulling an image failed", "image", image, "took", time.Since(start).Round(time.Millisecond).String(), "err", err.Error())
 		return fmt.Errorf("%w: pulling the image %q failed: %w", ErrUnavailable, image, err)
 	}
-	s.logger.Info("image pulled", "image", image, "took", time.Since(start).Round(time.Second).String())
+	s.logger.Info("image pulled", "image", image, "took", time.Since(start).Round(time.Millisecond).String())
 	return nil
 }
 
-// Warm pulls each image that is missing, one after another, and logs the
-// outcome of each. It returns when the last is done or ctx ends; a failure
-// is logged and goes no further, so a registry that is down at start does
-// not stop sandboxd serving.
+// Warm pulls each image that is missing, one after another. It returns when
+// the last is done or ctx ends; a failure, which the pull logs, goes no
+// further, so a registry that is down at start does not stop sandboxd
+// serving.
 func (s *Service) Warm(ctx context.Context, images []string) {
 	for _, image := range images {
 		if err := s.allow(image); err != nil {
@@ -341,7 +342,6 @@ func (s *Service) Warm(ctx context.Context, images []string) {
 			continue
 		}
 		if err := s.ensureImage(ctx, image); err != nil {
-			s.logger.Error("warming an image failed", "image", image, "err", err.Error())
 			continue
 		}
 		s.logger.Info("image ready", "image", image)

@@ -214,7 +214,10 @@ func TestWarmPullsWhatIsMissingLogsFailuresAndGoesOn(t *testing.T) {
 	if len(e.pulled) != 2 {
 		t.Fatalf("pulled %v: the failure of the first stopped the rest, or the disallowed one was pulled", e.pulled)
 	}
-	for _, want := range []string{"warming an image failed", "registry down", "not pulling an image", "evil:1"} {
+	if n := strings.Count(log.String(), "registry down"); n != 2 {
+		t.Errorf("each failed pull logged %d lines in all, want one each:\n%s", n, log.String())
+	}
+	for _, want := range []string{"pulling an image failed", "registry down", "not pulling an image", "evil:1"} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, log.String())
 		}
@@ -254,8 +257,8 @@ func TestAPullsOutcomeIsLoggedWhenNoOneIsWaitingForIt(t *testing.T) {
 		err  error
 		want []string
 	}{
-		{"failed", errors.New("registry down"), []string{"level=ERROR", "pulling an image failed", "room:1", "registry down"}},
-		{"pulled", nil, []string{"level=INFO", "image pulled", "room:1", "took="}},
+		{"failed", errors.New("registry down"), []string{`level=ERROR msg="pulling an image failed" image=room:1 took=`, "registry down"}},
+		{"pulled", nil, []string{`level=INFO msg="image pulled" image=room:1 took=`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -268,23 +271,30 @@ func TestAPullsOutcomeIsLoggedWhenNoOneIsWaitingForIt(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- s.ensureImage(ctx, "room:1") }()
-			for !strings.Contains(log.String(), "pulling an image") {
-				time.Sleep(time.Millisecond)
-			}
+			waitFor(t, func() bool { return strings.Contains(log.String(), "pulling an image") })
 			cancel()
 			if err := <-done; err == nil {
 				t.Error("the caller that gave up saw success")
 			}
 			close(e.pullWait)
-			deadline := time.Now().Add(5 * time.Second)
-			for !strings.Contains(log.String(), tc.want[1]) && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
+			waitFor(t, func() bool { return strings.Contains(log.String(), tc.want[0]) })
 			for _, w := range tc.want {
 				if !strings.Contains(log.String(), w) {
 					t.Errorf("log lacks %q:\n%s", w, log.String())
 				}
 			}
 		})
+	}
+}
+
+// waitFor polls until ok holds, and fails the test after five seconds.
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("gave up waiting")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

@@ -69,12 +69,12 @@ sandboxd and `Reconcile` opens each room's egress guard again.
   missing, once per image however many starts wait (`ensureImage`), on a
   context of its own so one caller giving up does not fail the others. The
   Engine API answers 200 and reports a failed pull as an `error` message in
-  the stream, so `PullImage` reads the stream to its end. A pull has no time
-  limit while the daemon reports progress: it is given up after
-  `docker.PullStall` (three minutes) without a message, and after an hour in
-  all (`pullTimeout`). Its outcome is logged whether or not a request still
-  waits: `image pulled` with the time it took, or `pulling an image failed`
-  with the reason. A failed pull is `ErrUnavailable`, 503 with the image
+  the stream, so `PullImage` reads the stream to its end. A pull is given up
+  after `docker.PullStall` (three minutes) without a message
+  (`docker.ErrStalled`); past that, the only limit is an hour in all
+  (`pullTimeout`). Its outcome is logged once, by the pull, whether or not a
+  request still waits: `image pulled` with the time it took, or `pulling an
+  image failed` with the reason. A failed pull is `ErrUnavailable`, 503 with the image
   named. `SANDBOXD_PULL` is warmed in a goroutine at start (`Service.Warm`)
   and only logged.
 - **The egress guard** listens on sandboxd's address in the room's network,

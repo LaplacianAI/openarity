@@ -41,15 +41,17 @@ func IsNotFound(err error) bool {
 // they go, many times a minute, so a pull this quiet is stuck, not slow.
 const PullStall = 3 * time.Minute
 
-// errStalled is why a stalled pull's context ends.
-var errStalled = errors.New("the pull stalled")
+// ErrStalled is a pull given up because the daemon went PullStall without
+// a word.
+var ErrStalled = errors.New("the pull stalled")
 
 // Client talks to one daemon.
 type Client struct {
 	http *http.Client
 	// pull has no overall timeout: a pull is as long as the image is large,
 	// and ends with its context, or when it stalls.
-	pull  *http.Client
+	pull *http.Client
+	// stall is how long a pull may be silent: PullStall but in tests.
 	stall time.Duration
 }
 
@@ -233,11 +235,16 @@ func (c *Client) PullImage(ctx context.Context, ref string) error {
 	// Every message from the daemon is progress, and puts the stall off.
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	quiet := time.AfterFunc(c.stall, func() { cancel(errStalled) })
-	defer quiet.Stop()
-	err := c.pullImage(ctx, ref, func() { quiet.Reset(c.stall) })
-	if err != nil && errors.Is(context.Cause(ctx), errStalled) {
-		return fmt.Errorf("the daemon reported no progress for %s: %w", c.stall, err)
+	idle := time.AfterFunc(c.stall, func() { cancel(ErrStalled) })
+	defer idle.Stop()
+	err := c.pullImage(ctx, ref, func() { idle.Reset(c.stall) })
+	// Only the pull's own ending is the stall: an error the daemon sent, or
+	// the caller's context ending, is said as it is. The transport reports
+	// the ending as the cause or as context.Canceled, depending on where the
+	// read was.
+	stalled := errors.Is(err, ErrStalled) || errors.Is(err, context.Canceled)
+	if stalled && errors.Is(context.Cause(ctx), ErrStalled) {
+		return fmt.Errorf("%w: the daemon reported no progress for %s", ErrStalled, c.stall)
 	}
 	return err
 }
