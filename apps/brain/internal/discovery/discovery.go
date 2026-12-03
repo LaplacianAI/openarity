@@ -49,11 +49,21 @@ type Secrets interface {
 	Get(ctx context.Context, path, key string) (string, error)
 }
 
+// Budget bounds a whole discovery, a command server's room start included.
+// A start has limits of its own (a provider making the room, the room's
+// health check, a first image pull) that together can run past what anyone
+// waits for; past this, the discovery says the room did not start in time.
+const Budget = 4 * time.Minute
+
+// errBudget ends a discovery that ran past its Budget.
+var errBudget = errors.New("the discovery ran past its budget")
+
 type Discoverer struct {
 	secrets     Secrets
 	transport   http.RoundTripper
 	calls       http.RoundTripper
 	timeout     time.Duration
+	budget      time.Duration
 	connections Connections
 	rooms       Rooms
 }
@@ -61,7 +71,7 @@ type Discoverer struct {
 // Rooms is where a command server runs: Ensure returns the address of the
 // server in its team's sandbox, which is started if it is not running. A cold
 // start can take longer than a discovery's own timeout, so it is waited for
-// before that timeout starts.
+// before that timeout starts, within the discovery's Budget.
 type Rooms interface {
 	Ensure(ctx context.Context, team uuid.UUID, s db.McpServer) (sandbox.Endpoint, error)
 }
@@ -103,6 +113,7 @@ func New(sec Secrets, p Policy, timeout time.Duration) *Discoverer {
 		transport: newTransport(p, headerTimeout),
 		calls:     newTransport(p, callHeaderTimeout),
 		timeout:   timeout,
+		budget:    Budget,
 	}
 }
 
@@ -177,8 +188,13 @@ func (d *Discoverer) httpClient(ctx context.Context, s db.McpServer, base http.R
 }
 
 func (d *Discoverer) Discover(ctx context.Context, s db.McpServer) ([]Tool, error) {
+	ctx, end := context.WithTimeoutCause(ctx, d.budget, errBudget)
+	defer end()
 	// Before the timeout starts: a room's cold start is not the server being slow.
 	room, err := d.room(ctx, s)
+	if err != nil && errors.Is(context.Cause(ctx), errBudget) {
+		return nil, fmt.Errorf("%w: %w", ErrRoom, sandbox.ErrNotReady)
+	}
 	if err != nil {
 		return nil, err
 	}

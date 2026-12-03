@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,11 +24,11 @@ const (
 )
 
 // A command server's first discovery waits for its sandbox room to start,
-// which on staging took 40 s, longer than any other request takes. The other
-// commands still give up at the ordinary timeout. Not parallel: it shortens
-// both timeouts for the package.
+// longer than any other request takes. The other commands, and the lookups
+// discover makes first, still give up at the ordinary timeout. Not parallel:
+// it shortens both timeouts for the package.
 func TestDiscoverWaitsForASlowRoomThatAnOrdinaryRequestWouldNot(t *testing.T) {
-	defer cli.SetTimeouts(150*time.Millisecond, 5*time.Second)()
+	cli.SetTimeouts(t, 150*time.Millisecond, 5*time.Second)
 	slow := 600 * time.Millisecond
 	clitest.Routes(t, map[string]clitest.Reply{
 		"GET /teams":                  {Status: http.StatusOK, Body: slowTeams},
@@ -41,7 +43,28 @@ func TestDiscoverWaitsForASlowRoomThatAnOrdinaryRequestWouldNot(t *testing.T) {
 		t.Fatalf("discover gave up on a slow room: %v\n%s", err, out)
 	}
 	// The same wait on an ordinary command is past its timeout.
-	if out, err := clitest.Execute(t, commands, "mcp-servers", "tools", "platform", "linkedin"); err == nil {
-		t.Fatalf("an ordinary command waited as long as discovery:\n%s", out)
+	_, err = clitest.Execute(t, commands, "mcp-servers", "tools", "platform", "linkedin")
+	if !timedOut(err) {
+		t.Fatalf("an ordinary command waited as long as discovery: %v", err)
 	}
+}
+
+// Finding the server is an ordinary request: a brain slow to list servers is
+// not given discovery's wait.
+func TestDiscoverLooksTheServerUpWithTheOrdinaryTimeout(t *testing.T) {
+	cli.SetTimeouts(t, 150*time.Millisecond, 5*time.Second)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"GET /teams":                  {Status: http.StatusOK, Body: slowTeams},
+		"GET /teams/{id}/mcp-servers": {Status: http.StatusOK, Body: slowList, Delay: 600 * time.Millisecond},
+		"POST /teams/{id}/mcp-servers/{serverID}/discover": {Status: http.StatusOK, Body: slowTools},
+	})
+	_, err := clitest.Execute(t, []clitest.Build{mcpservers.New}, "mcp-servers", "discover", "platform", "linkedin")
+	if !timedOut(err) {
+		t.Fatalf("looking the server up waited as long as discovery: %v", err)
+	}
+}
+
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }

@@ -441,11 +441,11 @@ func newDiscoverCmd(opts *cli.Options) *cobra.Command {
 		Long: "Needs tool:write in the team. The brain connects, from where it runs,\n" +
 			"and only to a public address or a range its operator allowed. A command\n" +
 			"server runs in the team's sandbox, chosen with oa teams settings set\n" +
-			"--sandbox; the first discovery starts it, which can take a minute and a half,\n" +
-			"and this waits up to three minutes for the brain's answer.",
+			"--sandbox; the first discovery starts it, which can take minutes. The brain\n" +
+			"gives it four, and this waits up to five for the brain's answer.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			api, err := opts.SlowAPI(cmd.Context())
+			api, err := opts.API(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -458,7 +458,12 @@ func newDiscoverCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 
-			list, err := cli.Result(api.DiscoverMCPServerWithResponse(cmd.Context(), team, id))
+			// Only the discovery itself waits for a room to start.
+			slow, err := opts.SlowAPI(cmd.Context())
+			if err != nil {
+				return err
+			}
+			list, err := cli.Result(slow.DiscoverMCPServerWithResponse(cmd.Context(), team, id))
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}

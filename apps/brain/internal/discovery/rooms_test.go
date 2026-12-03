@@ -258,3 +258,33 @@ func TestTheRoomClientHoldsThePolicyAndReadsAFileWhole(t *testing.T) {
 		t.Errorf("a 9 MiB body = %d bytes, %v", len(got), err)
 	}
 }
+
+// A room that takes longer to start than a discovery's budget ends it as a
+// room that did not start in time, so the caller has an answer.
+func TestARoomSlowerThanTheBudgetDidNotStartInTime(t *testing.T) {
+	t.Parallel()
+
+	rooms := &fakeRooms{delay: time.Minute}
+	d := New(&fakeSecrets{}, Policy{}, time.Second).RunsCommandsIn(rooms)
+	SetBudget(d, 50*time.Millisecond)
+
+	_, err := d.Discover(t.Context(), commandRow())
+	if !errors.Is(err, ErrRoom) || !errors.Is(err, sandbox.ErrNotReady) {
+		t.Fatalf("err = %v, want a room that did not start in time", err)
+	}
+}
+
+// The caller ending its own wait is not the budget running out.
+func TestACallerThatGivesUpIsNotTheBudgetRunningOut(t *testing.T) {
+	t.Parallel()
+
+	rooms := &fakeRooms{delay: time.Minute}
+	d := New(&fakeSecrets{}, Policy{}, time.Second).RunsCommandsIn(rooms)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	_, err := d.Discover(ctx, commandRow())
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, sandbox.ErrNotReady) {
+		t.Fatalf("err = %v, want the caller's own deadline", err)
+	}
+}

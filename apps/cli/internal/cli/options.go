@@ -22,12 +22,12 @@ import (
 )
 
 // requestTimeout bounds one request to the brain. slowRequestTimeout bounds
-// one the brain answers only after a sandbox room starts: discovering a
-// command server waits up to 90 s for its room (the brain's StartTimeout),
-// then asks the server for its tools. Vars only so a test can shorten them.
+// one the brain answers only after a sandbox room starts: it gives a
+// discovery four minutes, the room's start included, and answers within
+// fifteen seconds of that. Vars only so a test can shorten them.
 var (
 	requestTimeout     = 30 * time.Second
-	slowRequestTimeout = 3 * time.Minute
+	slowRequestTimeout = 5 * time.Minute
 )
 
 type Options struct {
