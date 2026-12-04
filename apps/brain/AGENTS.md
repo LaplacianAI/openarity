@@ -194,6 +194,7 @@ apps/brain/
     <provider>/        e2b, daytona, sandboxd: each exports New
     keeper/            a team's rooms, for any owner: the lock, the spec hash, the health wait, the token; Ensure, and Find, which starts nothing
     roomfile/          one file read out of a room's /file, the room's refusal told from a room gone
+    wake/              waking a sandboxd machine its host paused: a POST to the team's wake URL in the background, once a team in 30 s; the keeper calls it when a call got no answer
     mcproom/           a command MCP server's Want for the keeper: the shim, npx's settings
     workroom/          a session's workspace: the room running the workspace role, public and sized for work, and a client for its API
     contract/          what every provider must do for a workspace, as a test each provider's integration test runs

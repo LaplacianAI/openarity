@@ -35,6 +35,9 @@ type sandbox struct {
 	WorkspaceSize *size `json:"workspace_size"`
 	// RoomImage is the image the team's rooms start from: lite or standard.
 	RoomImage string `json:"room_image"`
+	// Wake is how the brain wakes a sandboxd machine its host paused for
+	// being idle; null when the team gave none.
+	Wake *wakeView `json:"wake"`
 	// TemplateBuild is the room template the brain builds in an E2B team's
 	// account, when the team names none of its own; null otherwise, or when
 	// none has been asked for yet.
@@ -122,6 +125,23 @@ type sandboxRequest struct {
 	WorkspaceSize maybe[size]  `json:"workspace_size"`
 	// RoomImage is lite or standard; left out, the stored one stays.
 	RoomImage *string `json:"room_image"`
+	// Wake is for sandboxd only; left out, the stored one stays, and null
+	// clears it.
+	Wake maybe[wakeRequest] `json:"wake"`
+}
+
+// wakeRequest is the URL the brain POSTs to, and the key it sends there. The
+// key is left out to keep the one stored for the same URL.
+type wakeRequest struct {
+	URL    string  `json:"url"`
+	APIKey *string `json:"api_key"`
+}
+
+// wakeView is a saved wake: the URL, and whether its key is kept, which is
+// never sent back.
+type wakeView struct {
+	URL    string `json:"url"`
+	KeySet bool   `json:"key_set"`
 }
 
 // size is a workspace room's memory, CPUs and disk.

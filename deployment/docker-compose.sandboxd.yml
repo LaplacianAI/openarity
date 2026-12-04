@@ -86,6 +86,20 @@
 #
 # The brain chooses the image; a team never names one.
 #
+# A host that pauses an idle machine (Instabox does after 30 minutes) does not
+# wake it for traffic over a tailnet, so the brain's calls time out until
+# something does. Give the team the host's wake URL and an API key, and the
+# brain wakes the machine itself when a call gets no answer:
+#
+#   printf %s "$HOST_API_KEY" | oa teams settings set <team> \
+#       --sandbox-wake-url https://api.instabox.sh/v1/machines/<id>/wake \
+#       --sandbox-wake-key-stdin
+#
+# or Settings -> Sandbox -> Wake a paused machine. The key needs the
+# machines:write scope. A free Instabox machine that runs for hours is paused
+# for a while and cannot be woken until its cooldown ends; the wake is tried
+# again with each retry of the run that waits.
+#
 # Memory is budgeted: a room gets 768 MiB, and a create that would take the
 # rooms past SANDBOXD_MEMORY_BUDGET is refused with 503. Its home, where npx
 # and uvx unpack a package and keep their cache, is a 512 MiB tmpfs: memory,

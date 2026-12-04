@@ -296,8 +296,8 @@ func checkSandbox(s sandboxRequest, stored *db.TeamSetting, allow func(netip.Add
 	}
 	switch s.Provider {
 	case string(sandboxpkg.None):
-		if s.URL != nil || s.APIKey != nil || s.Template != nil {
-			return errors.New("sandbox.url, sandbox.template and sandbox.api_key are for a sandbox provider; none takes none")
+		if s.URL != nil || s.APIKey != nil || s.Template != nil || s.Wake.Value != nil {
+			return errors.New("sandbox.url, sandbox.template, sandbox.api_key and sandbox.wake are for a sandbox provider; none takes none")
 		}
 		// A team with no provider may keep an image, which its rooms use once
 		// it has one.
@@ -311,6 +311,9 @@ func checkSandbox(s sandboxRequest, stored *db.TeamSetting, allow func(netip.Add
 		return err
 	}
 	if err := checkRoomImage(s, stored); err != nil {
+		return err
+	}
+	if err := checkWake(s, stored); err != nil {
 		return err
 	}
 	switch {
@@ -330,6 +333,35 @@ func checkSandbox(s sandboxRequest, stored *db.TeamSetting, allow func(netip.Add
 		return fmt.Errorf("sandbox.api_key is required: no %s key is saved for this provider and url", s.Provider)
 	}
 	return checkKey("sandbox", *s.APIKey)
+}
+
+// checkWake is the URL that wakes a sandboxd machine its host paused. The
+// brain sends the key there, so it is https and a name: an address is never
+// one the brain may reach inward, and a name that resolves to one is refused
+// when it is dialled. The key is sent again when the URL changes, so it is
+// never sent somewhere it was not saved for.
+func checkWake(s sandboxRequest, stored *db.TeamSetting) error {
+	w := s.Wake.Value
+	if w == nil {
+		return nil
+	}
+	if s.Provider != string(sandboxpkg.Sandboxd) {
+		return errors.New("sandbox.wake is for sandboxd: e2b and daytona wake their own rooms")
+	}
+	if err := checkURL("sandbox.wake", w.URL, func(netip.Addr) bool { return false }, "https"); err != nil {
+		return err
+	}
+	if w.APIKey == nil {
+		if keepsWakeKey(stored, w.URL) {
+			return nil
+		}
+		return errors.New("sandbox.wake.api_key is required: no wake key is saved for this url")
+	}
+	return checkKey("sandbox.wake", *w.APIKey)
+}
+
+func keepsWakeKey(stored *db.TeamSetting, url string) bool {
+	return stored != nil && stored.SandboxWakeSecretID != nil && stored.SandboxWakeUrl != nil && *stored.SandboxWakeUrl == url
 }
 
 // checkLifecycle holds the stop and keep times and the size to what the

@@ -161,9 +161,18 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	web, webWritten, ok := h.browserOf(w, r, teamID, req.Browser, stored)
+	wakeRow, wakeWritten, ok := h.wakeOf(w, r, teamID, req.Sandbox, box, stored)
 	if !ok {
 		for _, path := range []string{written, boxWritten} {
+			if path != "" {
+				h.forget(r.Context(), teamID, path)
+			}
+		}
+		return
+	}
+	web, webWritten, ok := h.browserOf(w, r, teamID, req.Browser, stored)
+	if !ok {
+		for _, path := range []string{written, boxWritten, wakeWritten} {
 			if path != "" {
 				h.forget(r.Context(), teamID, path)
 			}
@@ -193,11 +202,12 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 	p.ImprovementReplayRuns, p.ImprovementReplayTokens = narrow(req.ImprovementReplayRuns), req.ImprovementReplayTokens
 	p.ImprovementReplayMinutes, p.ImprovementReplayDaily = narrow(req.ImprovementReplayMinutes), narrow(req.ImprovementReplayDaily)
 	p.SandboxProvider, p.SandboxUrl, p.SandboxTemplate, p.SandboxSecretID = box.provider, box.url, box.template, box.secretID
+	p.SandboxWakeUrl, p.SandboxWakeSecretID = wakeRow.url, wakeRow.secretID
 	lifecycle(&p, req.Sandbox, stored)
 	p.BrowserProvider, p.BrowserUrl, p.BrowserSecretID = web.provider, web.url, web.secretID
 	saved, err := h.store.UpsertTeamSettings(r.Context(), p)
 	if err != nil {
-		for _, path := range []string{written, boxWritten, webWritten} {
+		for _, path := range []string{written, boxWritten, wakeWritten, webWritten} {
 			if path != "" {
 				h.forget(r.Context(), teamID, path)
 			}
@@ -382,6 +392,43 @@ func (h *handler) sandboxOf(
 	}
 }
 
+// wakeRow is the stored wake: where to wake the sandboxd machine, and the key.
+type wakeRow struct {
+	url      *string
+	secretID *uuid.UUID
+}
+
+// wakeOf is the wake to save, and the path of a key it wrote. A request
+// without one keeps what is stored, as long as the provider is still
+// sandboxd; null clears it; a key is written fresh, or kept when the URL is
+// the same.
+func (h *handler) wakeOf(
+	w http.ResponseWriter, r *http.Request, teamID uuid.UUID, s *sandboxRequest, box sandboxRow, stored *db.TeamSetting,
+) (wakeRow, string, bool) {
+	var kept wakeRow
+	if stored != nil {
+		kept = wakeRow{stored.SandboxWakeUrl, stored.SandboxWakeSecretID}
+	}
+	switch {
+	case box.provider != string(sandboxpkg.Sandboxd):
+		return wakeRow{}, "", true
+	case s == nil || !s.Wake.Set:
+		return kept, "", true
+	case s.Wake.Value == nil:
+		return wakeRow{}, "", true
+	case s.Wake.Value.APIKey == nil:
+		return kept, "", true // validate made sure it is kept, for this URL
+	}
+	id := uuid.New()
+	path := secrets.Path(teamID, secrets.KindSandbox, id)
+	if err := h.secrets.Put(r.Context(), path, KeyAPI, *s.Wake.Value.APIKey); err != nil {
+		h.logger.Warn("sandbox wake key not stored", "team", teamID, "error", err)
+		http.Error(w, "the secret store is unavailable", http.StatusServiceUnavailable)
+		return wakeRow{}, "", false
+	}
+	return wakeRow{&s.Wake.Value.URL, &id}, path, true
+}
+
 func (h *handler) forget(ctx context.Context, teamID uuid.UUID, path string) {
 	err := h.store.RecordDeletedSecret(ctx, db.RecordDeletedSecretParams{Path: path, TeamID: teamID})
 	if err != nil {
@@ -424,6 +471,7 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 			IdleMinutes:   row.SandboxIdleMinutes,
 			WorkspaceSize: sizeOf(row),
 			RoomImage:     row.SandboxRoomImage,
+			Wake:          wakeViewOf(row),
 		},
 		Browser:                browserView(row),
 		Improvement:            row.Improvement,
@@ -543,4 +591,11 @@ func narrow(n *int32) *int16 {
 	}
 	v := int16(*n) //nolint:gosec // checked to its range first
 	return &v
+}
+
+func wakeViewOf(row db.TeamSetting) *wakeView {
+	if row.SandboxWakeUrl == nil {
+		return nil
+	}
+	return &wakeView{URL: *row.SandboxWakeUrl, KeySet: row.SandboxWakeSecretID != nil}
 }

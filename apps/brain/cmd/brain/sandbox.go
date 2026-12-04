@@ -17,6 +17,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/keeper"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/mcproom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/sandboxd"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/wake"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/workroom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
@@ -155,7 +156,15 @@ func newKeeper(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, se
 	warnHalfMirrored(cfg, logger)
 	client := discovery.PlainClient(discovery.Policy{Allow: reachable(cfg.MCPPrivateNetworks)})
 	return keeper.New(dbStore, roomSecrets{secretStore, w}, newSandboxConnect(client), client, roomImages(cfg), logger).
-		Building(newTemplates(cfg, logger, dbStore, secretStore))
+		Building(newTemplates(cfg, logger, dbStore, secretStore)).
+		Waking(newWaker(logger))
+}
+
+// newWaker wakes a team's paused sandboxd machine at the wake URL the team
+// gave. That is its host's public API, so the client dials public addresses
+// only, and the team's address list does not widen it.
+func newWaker(logger *slog.Logger) *wake.Waker {
+	return wake.New(discovery.PlainClient(discovery.Policy{}), logger)
 }
 
 // settingsTemplates is the builder a save in Settings asks, or none when the

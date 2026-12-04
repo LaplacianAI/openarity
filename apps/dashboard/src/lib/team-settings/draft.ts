@@ -34,6 +34,10 @@ type DraftFields = EfficiencyDraft &
     sandboxTemplate: string;
     /** Typed only; the stored key is never read back. */
     sandboxKey: string;
+    /** sandboxd only: where the brain wakes a paused machine; empty for nowhere. */
+    wakeURL: string;
+    /** Typed only; the stored wake key is never read back. */
+    wakeKey: string;
     /** What the team's rooms start from. */
     roomImage: RoomImage;
     browser: BrowserProvider;
@@ -82,6 +86,8 @@ export function draftOf(s: TeamSettings): SettingsDraft {
     sandboxURL: s.sandbox?.url ?? "",
     sandboxTemplate: s.sandbox?.template ?? "",
     sandboxKey: "",
+    wakeURL: s.sandbox?.wake?.url ?? "",
+    wakeKey: "",
     roomImage: storedImage(s),
     ...workspaceOf(s.sandbox),
     // A brain from before browsers sends none: the team has none.
@@ -130,6 +136,8 @@ export const FIELDS: Record<Group, (keyof SettingsDraft)[]> = {
     "sandboxURL",
     "sandboxTemplate",
     "sandboxKey",
+    "wakeURL",
+    "wakeKey",
     "roomImage",
     ...WORKSPACE_FIELDS,
   ],

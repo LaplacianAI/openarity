@@ -22,7 +22,8 @@ INSERT INTO team_settings (
     improvement_replay_minutes, improvement_replay_daily,
     sandbox_keep_hours, sandbox_idle_minutes,
     sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb,
-    sandbox_room_image
+    sandbox_room_image,
+    sandbox_wake_url, sandbox_wake_secret_id
 ) VALUES (
     sqlc.arg(team_id),
     sqlc.narg(model_name), sqlc.narg(model_max_tokens), sqlc.narg(model_temperature),
@@ -54,7 +55,8 @@ INSERT INTO team_settings (
     COALESCE(sqlc.narg(sandbox_keep_hours)::integer, 24), sqlc.narg(sandbox_idle_minutes),
     sqlc.narg(sandbox_workspace_memory_mb), sqlc.narg(sandbox_workspace_cpus), sqlc.narg(sandbox_workspace_disk_mb),
     -- Null keeps what is stored, or lite on a first save.
-    COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite')
+    COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite'),
+    sqlc.narg(sandbox_wake_url), sqlc.narg(sandbox_wake_secret_id)
 )
 ON CONFLICT (team_id) DO UPDATE SET
     model_name          = EXCLUDED.model_name,
@@ -84,6 +86,8 @@ ON CONFLICT (team_id) DO UPDATE SET
     sandbox_workspace_memory_mb = EXCLUDED.sandbox_workspace_memory_mb,
     sandbox_workspace_cpus      = EXCLUDED.sandbox_workspace_cpus,
     sandbox_workspace_disk_mb   = EXCLUDED.sandbox_workspace_disk_mb,
+    sandbox_wake_url            = EXCLUDED.sandbox_wake_url,
+    sandbox_wake_secret_id      = EXCLUDED.sandbox_wake_secret_id,
     -- Null keeps the stored image, as the improvement settings below do.
     sandbox_room_image          = COALESCE(sqlc.narg(sandbox_room_image)::text, team_settings.sandbox_room_image),
     improvement_daily_passes = COALESCE(sqlc.narg(improvement_daily_passes)::smallint, team_settings.improvement_daily_passes),

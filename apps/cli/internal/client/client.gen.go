@@ -4506,6 +4506,10 @@ type SandboxSettings struct {
 	// Examples: http://sandboxd:8090
 	URL *string `json:"url,omitempty" yaml:"url,omitempty"`
 
+	// Wake sandboxd only: how the brain wakes the machine its host paused for
+	// being idle. Null when the team gave none.
+	Wake *SandboxWake `json:"wake,omitempty" yaml:"wake,omitempty"`
+
 	// WorkspaceSize The size of the team's workspace rooms; null is the provider's own.
 	WorkspaceSize *WorkspaceSize `json:"workspace_size,omitempty" yaml:"workspace_size,omitempty"`
 }
@@ -4547,6 +4551,10 @@ type SandboxSettingsRequest struct {
 	// URL Required for sandboxd, optional for daytona, refused for e2b and none
 	URL *string `json:"url,omitempty" yaml:"url,omitempty"`
 
+	// Wake sandboxd only; refused for every other provider. Omit it to keep
+	// the stored one; null clears it.
+	Wake *SandboxWakeRequest `json:"wake,omitempty" yaml:"wake,omitempty"`
+
 	// WorkspaceSize Omit it to keep the stored size; null is the provider's.
 	WorkspaceSize *WorkspaceSize `json:"workspace_size,omitempty" yaml:"workspace_size,omitempty"`
 }
@@ -4568,6 +4576,31 @@ type SandboxTemplateBuild struct {
 
 // SandboxTemplateBuildStatus defines model for SandboxTemplateBuild.Status.
 type SandboxTemplateBuildStatus string
+
+// SandboxWake A paused sandboxd machine answers nothing, and traffic to it does not
+// wake it. When a call to the machine gets no answer, the brain POSTs to
+// this URL with the key as a bearer token, in the background; the run
+// that waits on the call tries again a minute later. For Instabox it is
+// `https://api.instabox.sh/v1/machines/<id>/wake` and an API key with the
+// `machines:write` scope.
+type SandboxWake struct {
+	// KeySet Whether a key is stored. The key itself is never returned.
+	KeySet bool `json:"key_set" yaml:"key_set"`
+
+	// URL Examples: https://api.instabox.sh/v1/machines/m_abc/wake
+	URL string `json:"url" yaml:"url"`
+}
+
+// SandboxWakeRequest defines model for SandboxWakeRequest.
+type SandboxWakeRequest struct {
+	// APIKey Sent to the URL as a bearer token. Omit it to keep the stored one
+	// while the url is unchanged.
+	APIKey *string `json:"api_key,omitempty" yaml:"api_key,omitempty"`
+
+	// URL An https URL with a host name, no credentials or query. An address
+	// is refused, and so is a name that resolves to a private one.
+	URL string `json:"url" yaml:"url"`
+}
 
 // SayRequest defines model for SayRequest.
 type SayRequest struct {

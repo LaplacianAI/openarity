@@ -31,6 +31,7 @@ var settingFlags = []string{
 	"replay", "replay-runs", "replay-tokens", "replay-minutes", "replay-daily",
 	"compaction-messages", "compaction-tokens-min", "compaction-tokens-max", "hub", "no-hub",
 	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
+	"sandbox-wake-url", "sandbox-wake-key-stdin", "no-sandbox-wake",
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
 	"room-image",
 	"browser", "browser-url", "browser-key-stdin", "no-browser-key",
@@ -40,6 +41,7 @@ var settingFlags = []string{
 // request leaves it out and the brain keeps the stored one, key and all.
 var sandboxFlags = []string{
 	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
+	"sandbox-wake-url", "sandbox-wake-key-stdin", "no-sandbox-wake",
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
 	"room-image",
 }
@@ -133,6 +135,9 @@ type settingsFlags struct {
 	sandboxKeyStdin bool
 	e2bTemplate     string
 	noE2BTemplate   bool
+	wakeURL         string
+	wakeKeyStdin    bool
+	noWake          bool
 
 	keepHours     int32
 	idleMinutes   int32
@@ -177,7 +182,7 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 
 			// Read before any request, so an empty pipe fails without the
 			// brain ever being asked.
-			var key, sandboxKey, browserKey *string
+			var key, sandboxKey, wakeKey, browserKey *string
 			switch {
 			case f.keyStdin:
 				k, err := readKey(cmd.InOrStdin(), "search key",
@@ -196,6 +201,13 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 					return err
 				}
 				sandboxKey = &k
+			}
+			if f.wakeKeyStdin {
+				k, err := readKey(cmd.InOrStdin(), "wake key", "pipe the host's API key in")
+				if err != nil {
+					return err
+				}
+				wakeKey = &k
 			}
 			switch {
 			case f.browserKeyStdin:
@@ -224,7 +236,10 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 
-			req := f.apply(changed, current, keys{key, sandboxKey, browserKey})
+			if f.wakeKeyStdin && !changed("sandbox-wake-url") && current.Sandbox.Wake == nil {
+				return errors.New("no wake URL is set to give a key to — name one with --sandbox-wake-url")
+			}
+			req := f.apply(changed, current, keys{key, sandboxKey, wakeKey, browserKey})
 			body, err := f.body(changed, current, req)
 			if err != nil {
 				return err
@@ -256,6 +271,12 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().BoolVar(&f.noE2BTemplate, "no-e2b-template", false, "e2b only: return to the default template")
 	cmd.Flags().BoolVar(&f.sandboxKeyStdin, "sandbox-key-stdin", false,
 		"read the sandbox provider's key, or sandboxd's token, from stdin")
+	cmd.Flags().StringVar(&f.wakeURL, "sandbox-wake-url", "",
+		"sandboxd only: an https URL the brain POSTs to, with the host's API key, to wake the machine when it is paused "+
+			"and a call gets no answer; for Instabox, the machine's /wake URL")
+	cmd.Flags().BoolVar(&f.wakeKeyStdin, "sandbox-wake-key-stdin", false,
+		"read the wake URL's API key from stdin; for Instabox, a key with the machines:write scope")
+	cmd.Flags().BoolVar(&f.noWake, "no-sandbox-wake", false, "sandboxd only: stop waking the machine")
 	cmd.Flags().Int32Var(&f.keepHours, "keep-stopped-hours", 0,
 		"how long a stopped workspace keeps its files, 1 to 720 hours; 24 unless set")
 	cmd.Flags().Int32Var(&f.idleMinutes, "stop-idle-minutes", 0,
@@ -343,8 +364,12 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 		return errors.New("--e2b-template takes a template's name; --no-e2b-template returns to the default")
 	case f.browserKeyStdin && f.noBrowserKey:
 		return errors.New("--browser-key-stdin and --no-browser-key contradict each other")
-	case countTrue(f.keyStdin, f.sandboxKeyStdin, f.browserKeyStdin) > 1:
-		return errors.New("stdin holds one key: set the search, sandbox and browser keys in separate commands")
+	case f.noWake && (changed("sandbox-wake-url") || f.wakeKeyStdin):
+		return errors.New("--no-sandbox-wake cannot be combined with --sandbox-wake-url or --sandbox-wake-key-stdin")
+	case changed("sandbox-wake-url") && strings.TrimSpace(f.wakeURL) == "":
+		return errors.New("--sandbox-wake-url takes a URL; --no-sandbox-wake stops waking the machine")
+	case countTrue(f.keyStdin, f.sandboxKeyStdin, f.wakeKeyStdin, f.browserKeyStdin) > 1:
+		return errors.New("stdin holds one key: set the search, sandbox, wake and browser keys in separate commands")
 	case changed("improvement") && f.improvement != "on" && f.improvement != "off":
 		return fmt.Errorf("--improvement takes on or off, not %q", f.improvement)
 	case f.noJudgeModel && (changed("judge-model") || changed("judge-max-tokens") || changed("judge-temperature")):
@@ -416,7 +441,7 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 // keys are what was read from stdin, or an empty key meaning none, for each
 // part of the settings that takes one; nil keeps the stored key.
 type keys struct {
-	search, sandbox, browser *string
+	search, sandbox, wake, browser *string
 }
 
 func countTrue(bs ...bool) int {
@@ -518,7 +543,7 @@ func (f *settingsFlags) apply(changed func(string) bool, cur *client.TeamSetting
 	}
 	f.applyEfficiency(changed, &req)
 	f.applyReplay(changed, &req)
-	req.Sandbox = f.applySandbox(changed, cur.Sandbox, k.sandbox)
+	req.Sandbox = f.applySandbox(changed, cur.Sandbox, k)
 	req.Browser = f.applyBrowser(changed, cur.Browser, k.browser)
 	return req
 }
@@ -615,12 +640,12 @@ func (f *settingsFlags) applyBrowser(
 }
 
 func (f *settingsFlags) applySandbox(
-	changed func(string) bool, cur client.SandboxSettings, key *string,
+	changed func(string) bool, cur client.SandboxSettings, k keys,
 ) *client.SandboxSettingsRequest {
 	if !slices.ContainsFunc(sandboxFlags, changed) {
 		return nil
 	}
-	s := client.SandboxSettingsRequest{Provider: cur.Provider, URL: cur.URL, Template: cur.Template, APIKey: key}
+	s := client.SandboxSettingsRequest{Provider: cur.Provider, URL: cur.URL, Template: cur.Template, APIKey: k.sandbox}
 	if changed("sandbox") && client.SandboxProvider(f.sandbox) != cur.Provider {
 		s.Provider = client.SandboxProvider(f.sandbox)
 		s.URL, s.Template = nil, nil
@@ -636,6 +661,7 @@ func (f *settingsFlags) applySandbox(
 		t := strings.TrimSpace(f.e2bTemplate)
 		s.Template = &t
 	}
+	s.Wake = f.applyWake(changed, cur.Wake, k.wake)
 	if changed("keep-stopped-hours") {
 		s.KeepHours = &f.keepHours
 	}
@@ -652,11 +678,31 @@ func (f *settingsFlags) applySandbox(
 	return &s
 }
 
+// applyWake is the wake to send: nil leaves it out, and the brain keeps the
+// stored one. A key with no new URL is for the stored URL, which the brain
+// refuses if there is none.
+func (f *settingsFlags) applyWake(changed func(string) bool, cur *client.SandboxWake, key *string) *client.SandboxWakeRequest {
+	if !changed("sandbox-wake-url") && key == nil {
+		return nil
+	}
+	w := client.SandboxWakeRequest{APIKey: key}
+	switch {
+	case changed("sandbox-wake-url"):
+		w.URL = strings.TrimSpace(f.wakeURL)
+	case cur != nil:
+		w.URL = cur.URL
+	}
+	return &w
+}
+
 // sandboxNulls are the sandbox fields a request sends as null, which the
 // generated type would leave out: null is the provider's, or the
 // deployment's, and left out keeps what is stored.
 func (f *settingsFlags) sandboxNulls() []string {
 	var out []string
+	if f.noWake {
+		out = append(out, "wake")
+	}
 	if f.noIdleMinutes {
 		out = append(out, "idle_minutes")
 	}
@@ -895,9 +941,29 @@ func printSandbox(table *printer.Table, opts *cli.Options, s client.SandboxSetti
 			key = "set"
 		}
 		table.Row(label("sandbox key"), value(key))
+		printWake(table, opts, s)
 		table.Row(label("room image"), value(string(s.RoomImage)))
 		printWorkspaceLife(table, opts, s)
 	}
+}
+
+// printWake is how a sandboxd machine is woken when its host paused it. Only
+// sandboxd has one, and a brain that predates it sends none.
+func printWake(table *printer.Table, opts *cli.Options, s client.SandboxSettings) {
+	if s.Provider != client.SandboxProviderSandboxd {
+		return
+	}
+	label, value, muted := opts.Styles.Label.Render, opts.Styles.Value.Render, opts.Styles.Muted.Render
+	if s.Wake == nil {
+		table.Row(label("wake url"), muted("not set"))
+		return
+	}
+	table.Row(label("wake url"), value(cli.Safe(s.Wake.URL)))
+	key := "not set"
+	if s.Wake.KeySet {
+		key = "set"
+	}
+	table.Row(label("wake key"), value(key))
 }
 
 // printWorkspaceLife is a workspace's size and when it stops and is cleared.

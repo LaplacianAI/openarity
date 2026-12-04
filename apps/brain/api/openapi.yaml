@@ -8374,6 +8374,12 @@ components:
           description: The size of the team's workspace rooms; null is the provider's own.
         room_image:
           $ref: "#/components/schemas/RoomImage"
+        wake:
+          $ref: "#/components/schemas/SandboxWake"
+          nullable: true
+          description: |
+            sandboxd only: how the brain wakes the machine its host paused for
+            being idle. Null when the team gave none.
         template_build:
           $ref: "#/components/schemas/SandboxTemplateBuild"
           nullable: true
@@ -8695,6 +8701,48 @@ components:
           description: Omit it to keep the stored size; null is the provider's.
         room_image:
           $ref: "#/components/schemas/RoomImage"
+        wake:
+          $ref: "#/components/schemas/SandboxWakeRequest"
+          nullable: true
+          description: |
+            sandboxd only; refused for every other provider. Omit it to keep
+            the stored one; null clears it.
+
+    SandboxWake:
+      type: object
+      required: [url, key_set]
+      description: |
+        A paused sandboxd machine answers nothing, and traffic to it does not
+        wake it. When a call to the machine gets no answer, the brain POSTs to
+        this URL with the key as a bearer token, in the background; the run
+        that waits on the call tries again a minute later. For Instabox it is
+        `https://api.instabox.sh/v1/machines/<id>/wake` and an API key with the
+        `machines:write` scope.
+      properties:
+        url:
+          type: string
+          examples: ["https://api.instabox.sh/v1/machines/m_abc/wake"]
+        key_set:
+          type: boolean
+          description: Whether a key is stored. The key itself is never returned.
+
+    SandboxWakeRequest:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: |
+            An https URL with a host name, no credentials or query. An address
+            is refused, and so is a name that resolves to a private one.
+        api_key:
+          type: string
+          writeOnly: true
+          maxLength: 4096
+          description: |
+            Sent to the URL as a bearer token. Omit it to keep the stored one
+            while the url is unchanged.
 
     BrowserSettingsRequest:
       type: object

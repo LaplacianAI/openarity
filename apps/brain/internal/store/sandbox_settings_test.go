@@ -177,3 +177,64 @@ func TestTheSandboxImageBecomesAnE2BTemplate(t *testing.T) {
 		t.Fatalf("Migrate after rolling back: %v", err)
 	}
 }
+
+// A wake key is tombstoned as the sandbox key is, under the same path prefix:
+// replaced, cleared, or gone with its team.
+func TestTheWakeKeyIsTombstoned(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "woken")
+	search, key, a, b := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	url := "https://sbx.example"
+	wake := "https://api.instabox.sh/v1/machines/m_abc/wake"
+
+	with := func(id *uuid.UUID) {
+		p := keyed(team.ID, "brave", search)
+		p.SandboxProvider, p.SandboxSecretID, p.SandboxUrl = "sandboxd", &key, &url
+		if id != nil {
+			p.SandboxWakeUrl, p.SandboxWakeSecretID = &wake, id
+		}
+		mustUpsertSettings(t, s, p)
+	}
+	with(&a)
+	with(&b)
+	if got, want := secretPaths(t, s), []string{sandboxKeyPath(team.ID, a)}; !samePaths(got, want) {
+		t.Fatalf("after replacing it, tombstones = %v, want %v", got, want)
+	}
+	with(nil)
+	if got := secretPaths(t, s); !slices.Contains(got, sandboxKeyPath(team.ID, b)) {
+		t.Errorf("after clearing it, no tombstone for the second key: %v", got)
+	}
+}
+
+// A wake is a URL and its key together, and only for sandboxd.
+func TestAWakeThatCannotWorkIsRefused(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	url, id := "https://sbx.example", uuid.New()
+	for name, tc := range map[string]struct {
+		provider   string
+		wakeURL    *string
+		wakeKey    *uuid.UUID
+		constraint string
+	}{
+		"a url with no key": {"sandboxd", &url, nil, "team_settings_sandbox_wake_pair"},
+		"a key with no url": {"sandboxd", nil, &id, "team_settings_sandbox_wake_pair"},
+		"daytona with one":  {"daytona", &url, &id, "team_settings_sandbox_wake_sandboxd_only"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			team := mustCreate(t, s, "refused-"+name)
+			p := keyed(team.ID, "none", uuid.Nil)
+			p.SearchSecretID = nil
+			p.SandboxProvider, p.SandboxSecretID, p.SandboxUrl = tc.provider, &id, &url
+			p.SandboxWakeUrl, p.SandboxWakeSecretID = tc.wakeURL, tc.wakeKey
+			_, err := s.UpsertTeamSettings(t.Context(), p)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.ConstraintName != tc.constraint {
+				t.Errorf("err = %v, want constraint %s", err, tc.constraint)
+			}
+		})
+	}
+}

@@ -201,6 +201,8 @@ type Keeper struct {
 	// templates builds an E2B team's room template; nil starts E2B rooms
 	// from the template's name without asking whether it is built.
 	templates *Templates
+	// waker wakes a paused machine, for the teams that gave a wake URL.
+	waker Waker
 
 	startTimeout time.Duration
 	pollEvery    time.Duration
@@ -264,7 +266,7 @@ func (k *Keeper) ensure(ctx context.Context, o Owner, team uuid.UUID, w Want) (s
 	if err != nil {
 		return sandbox.Endpoint{}, err
 	}
-	rooms, err := k.rooms(ctx, team, cfg.provider, cfg.url, cfg.keyID)
+	rooms, err := k.roomsFor(ctx, team, cfg)
 	if err != nil {
 		return sandbox.Endpoint{}, err
 	}
@@ -332,7 +334,7 @@ func (k *Keeper) Find(ctx context.Context, o Owner, team uuid.UUID, w Want) (san
 	case err != nil:
 		return sandbox.Endpoint{}, fmt.Errorf("reading the room's token: %w", err)
 	}
-	rooms, err := k.rooms(ctx, team, cfg.provider, cfg.url, cfg.keyID)
+	rooms, err := k.roomsFor(ctx, team, cfg)
 	if err != nil {
 		return sandbox.Endpoint{}, err
 	}
@@ -479,7 +481,7 @@ func (k *Keeper) Stop(ctx context.Context, o Owner, team uuid.UUID, idle func(co
 		if !cfg.owns(&row) {
 			return nil
 		}
-		rooms, err := k.rooms(ctx, team, cfg.provider, cfg.url, cfg.keyID)
+		rooms, err := k.roomsFor(ctx, team, cfg)
 		if err != nil {
 			return err
 		}
@@ -811,6 +813,10 @@ type teamSandbox struct {
 	size *sandbox.Size
 	// image is the room image the team chose.
 	image sandbox.Image
+	// wakeURL is where to wake the machine when it is paused, and wakeKeyID
+	// the key to send; empty and zero when the team gave none.
+	wakeURL   string
+	wakeKeyID uuid.UUID
 }
 
 func (k *Keeper) settings(ctx context.Context, team uuid.UUID) (teamSandbox, error) {
@@ -838,6 +844,10 @@ func (k *Keeper) settings(ctx context.Context, team uuid.UUID) (teamSandbox, err
 	}
 	if s.SandboxTemplate != nil {
 		cfg.template = *s.SandboxTemplate
+	}
+	// The table holds the URL and its key together, or neither.
+	if s.SandboxWakeUrl != nil && s.SandboxWakeSecretID != nil {
+		cfg.wakeURL, cfg.wakeKeyID = *s.SandboxWakeUrl, *s.SandboxWakeSecretID
 	}
 	// The table holds a size whole or not at all. A team's own E2B template
 	// was built at a size of its own, which a room cannot change, so the

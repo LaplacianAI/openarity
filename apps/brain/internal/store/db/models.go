@@ -824,6 +824,8 @@ type TeamSetting struct {
 	SchedulesPerTeam              int32
 	FiresPerHour                  int32
 	SandboxRoomImage              string
+	SandboxWakeUrl                *string
+	SandboxWakeSecretID           *uuid.UUID
 }
 
 type User struct {

@@ -2,6 +2,7 @@ import type { SandboxTemplateBuild, TeamSettings } from "@/api/types";
 import { Choice, Segments } from "@/components/choices";
 import { Field } from "@/components/registry-bits";
 import { Notice, Section, type SectionProps } from "@/components/settings/section";
+import { WakeFields } from "@/components/settings/sections/sandbox-wake";
 import { Input } from "@/components/ui/input";
 import { Unit } from "@/components/unit-input";
 import { SANDBOXES } from "@/lib/team-settings/catalogue";
@@ -273,7 +274,14 @@ export function SandboxSection({
           options={SANDBOXES}
           onChange={(sandbox) =>
             // The address and key are the old provider's.
-            set({ sandbox, sandboxURL: "", sandboxTemplate: "", sandboxKey: "" })
+            set({
+              sandbox,
+              sandboxURL: "",
+              sandboxTemplate: "",
+              sandboxKey: "",
+              wakeURL: "",
+              wakeKey: "",
+            })
           }
         />
       </Field>
@@ -335,6 +343,9 @@ export function SandboxSection({
               onChange={(e) => set({ sandboxKey: e.target.value })}
             />
           </Field>
+          {draft.sandbox === "sandboxd" ? (
+            <WakeFields stored={stored} draft={draft} set={set} />
+          ) : null}
           <RoomImageChoice view={image} providerChanged={moved} onChange={set} />
           <Workspaces
             draft={draft}

@@ -225,6 +225,29 @@ function improvementRequest(
 }
 
 /**
+ * The wake of a sandboxd machine as the brain takes it: undefined leaves it
+ * out, which keeps the stored one; null clears it. A key stays with the URL
+ * it was saved for, as the sandbox key stays with its address.
+ */
+function wakeRequest(
+  d: SettingsDraft,
+  stored: TeamSettings,
+): { url: string; api_key?: string } | null | undefined | string {
+  const was = stored.sandbox?.wake ?? null;
+  // The hosted providers wake their own rooms; the brain clears it itself.
+  if (d.sandbox !== "sandboxd") return undefined;
+
+  const url = d.wakeURL.trim();
+  if (url === "") return was === null || stored.sandbox.provider !== "sandboxd" ? undefined : null;
+  if (!/^https:\/\/[^\s/]+/i.test(url)) return "The wake URL is an https address.";
+  if (d.wakeKey !== "") return { url, api_key: d.wakeKey };
+  if (was?.url === url && was.key_set) return undefined;
+  return was?.url === url || was === null
+    ? "Paste the host's API key for the wake URL."
+    : "The key stays with the old wake URL. Paste it again.";
+}
+
+/**
  * The sandbox as the brain takes it. Its key is kept as the search key is:
  * left out, it stays while the provider and its URL are unchanged.
  */
@@ -252,6 +275,10 @@ function sandboxRequest(
   const image = roomImageRequest(d, stored);
   if (typeof image === "string") return image;
   Object.assign(sandbox, image);
+
+  const wake = wakeRequest(d, stored);
+  if (typeof wake === "string") return wake;
+  if (wake !== undefined) sandbox.wake = wake;
 
   const was = stored.sandbox;
   const keeps =

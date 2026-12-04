@@ -969,6 +969,12 @@ export type TeamSettings = {
      * from a brain that predates it.
      */
     template_build?: SandboxTemplateBuild | null;
+    /**
+     * sandboxd only: where the brain wakes the machine its host paused for
+     * being idle, and whether its key is kept. Null when there is none, and
+     * absent from a brain that predates it.
+     */
+    wake?: { url: string; key_set: boolean } | null;
   };
   /** The key is never returned. Absent from a brain that predates browsers. */
   browser?: { provider: BrowserProvider; url: string | null; key_set: boolean };
@@ -1045,6 +1051,11 @@ export type TeamSettingsRequest = {
      * of the team's own, and with a workspace size under 768 MB.
      */
     room_image?: RoomImage;
+    /**
+     * sandboxd only. Left out, the stored wake stays; null clears it. `api_key`
+     * left out keeps the stored key while the url is unchanged.
+     */
+    wake?: { url: string; api_key?: string } | null;
   };
   /**
    * Left out, the stored browser stays. `api_key` left out keeps the stored
