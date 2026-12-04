@@ -2485,7 +2485,11 @@ type BlueprintChangeKind string
 
 // BlueprintDiscovered defines model for BlueprintDiscovered.
 type BlueprintDiscovered struct {
-	// Error Why the server has no tools yet, such as a secret not set; discover it again once fixed
+	// Error Why the server has no tools yet, such as a secret not set; discover
+	// it again once fixed. A reason that ends "; discover it again" needs
+	// nothing fixed first, only another discover. "it was not discovered
+	// in time; discover it again" is the apply's window ending first,
+	// which says nothing about the server.
 	Error  *string  `json:"error,omitempty" yaml:"error,omitempty"`
 	Server string   `json:"server" yaml:"server"`
 	Tools  []string `json:"tools" yaml:"tools"`
@@ -6732,8 +6736,16 @@ type ClientInterface interface {
 	// Each write needs its own permission: `tool:write` for an MCP server,
 	// `skill:write` for a skill, `agent:write` for an agent and its grants.
 	// Changed skills' files are stored first, then every row is written in
-	// one transaction, so a failure leaves nothing half-applied. MCP
-	// discovery is not run, and no secret is written.
+	// one transaction, so a failure leaves nothing half-applied. No secret
+	// is written.
+	//
+	// Once the write commits, every MCP server it created or changed is
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+	// long enough for a command server's sandbox room to start and list. A
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
+	// failing. The answer can take that long, so a client, or a proxy in
+	// front of the brain, should wait at least 5 minutes for it.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6746,8 +6758,16 @@ type ClientInterface interface {
 	// Each write needs its own permission: `tool:write` for an MCP server,
 	// `skill:write` for a skill, `agent:write` for an agent and its grants.
 	// Changed skills' files are stored first, then every row is written in
-	// one transaction, so a failure leaves nothing half-applied. MCP
-	// discovery is not run, and no secret is written.
+	// one transaction, so a failure leaves nothing half-applied. No secret
+	// is written.
+	//
+	// Once the write commits, every MCP server it created or changed is
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+	// long enough for a command server's sandbox room to start and list. A
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
+	// failing. The answer can take that long, so a client, or a proxy in
+	// front of the brain, should wait at least 5 minutes for it.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -7590,7 +7610,8 @@ type ClientInterface interface {
 	// As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 	// planned again with the caller's permissions, written only if its
 	// digest is the one sent, and the proposal marked applied in the same
-	// transaction, so it is applied once.
+	// transaction, so it is applied once. Its servers are discovered as that
+	// route's are, so the answer can take as long.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -7602,7 +7623,8 @@ type ClientInterface interface {
 	// As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 	// planned again with the caller's permissions, written only if its
 	// digest is the one sent, and the proposal marked applied in the same
-	// transaction, so it is applied once.
+	// transaction, so it is applied once. Its servers are discovered as that
+	// route's are, so the answer can take as long.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9363,8 +9385,16 @@ func (c *Client) ExportBlueprint(ctx context.Context, id TeamID, params *ExportB
 // Each write needs its own permission: `tool:write` for an MCP server,
 // `skill:write` for a skill, `agent:write` for an agent and its grants.
 // Changed skills' files are stored first, then every row is written in
-// one transaction, so a failure leaves nothing half-applied. MCP
-// discovery is not run, and no secret is written.
+// one transaction, so a failure leaves nothing half-applied. No secret
+// is written.
+//
+// Once the write commits, every MCP server it created or changed is
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+// long enough for a command server's sandbox room to start and list. A
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
+// failing. The answer can take that long, so a client, or a proxy in
+// front of the brain, should wait at least 5 minutes for it.
 //
 // Takes any type of body and a specified content type.
 //
@@ -9387,8 +9417,16 @@ func (c *Client) ApplyBlueprintWithBody(ctx context.Context, id TeamID, contentT
 // Each write needs its own permission: `tool:write` for an MCP server,
 // `skill:write` for a skill, `agent:write` for an agent and its grants.
 // Changed skills' files are stored first, then every row is written in
-// one transaction, so a failure leaves nothing half-applied. MCP
-// discovery is not run, and no secret is written.
+// one transaction, so a failure leaves nothing half-applied. No secret
+// is written.
+//
+// Once the write commits, every MCP server it created or changed is
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+// long enough for a command server's sandbox room to start and list. A
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
+// failing. The answer can take that long, so a client, or a proxy in
+// front of the brain, should wait at least 5 minutes for it.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -10741,7 +10779,8 @@ func (c *Client) GetProposal(ctx context.Context, id TeamID, proposalID openapi_
 // As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 // planned again with the caller's permissions, written only if its
 // digest is the one sent, and the proposal marked applied in the same
-// transaction, so it is applied once.
+// transaction, so it is applied once. Its servers are discovered as that
+// route's are, so the answer can take as long.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10763,7 +10802,8 @@ func (c *Client) ApplyProposalWithBody(ctx context.Context, id TeamID, proposalI
 // As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 // planned again with the caller's permissions, written only if its
 // digest is the one sent, and the proposal marked applied in the same
-// transaction, so it is applied once.
+// transaction, so it is applied once. Its servers are discovered as that
+// route's are, so the answer can take as long.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -19469,8 +19509,16 @@ type ClientWithResponsesInterface interface {
 	// Each write needs its own permission: `tool:write` for an MCP server,
 	// `skill:write` for a skill, `agent:write` for an agent and its grants.
 	// Changed skills' files are stored first, then every row is written in
-	// one transaction, so a failure leaves nothing half-applied. MCP
-	// discovery is not run, and no secret is written.
+	// one transaction, so a failure leaves nothing half-applied. No secret
+	// is written.
+	//
+	// Once the write commits, every MCP server it created or changed is
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+	// long enough for a command server's sandbox room to start and list. A
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
+	// failing. The answer can take that long, so a client, or a proxy in
+	// front of the brain, should wait at least 5 minutes for it.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -19483,8 +19531,16 @@ type ClientWithResponsesInterface interface {
 	// Each write needs its own permission: `tool:write` for an MCP server,
 	// `skill:write` for a skill, `agent:write` for an agent and its grants.
 	// Changed skills' files are stored first, then every row is written in
-	// one transaction, so a failure leaves nothing half-applied. MCP
-	// discovery is not run, and no secret is written.
+	// one transaction, so a failure leaves nothing half-applied. No secret
+	// is written.
+	//
+	// Once the write commits, every MCP server it created or changed is
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+	// long enough for a command server's sandbox room to start and list. A
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
+	// failing. The answer can take that long, so a client, or a proxy in
+	// front of the brain, should wait at least 5 minutes for it.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20379,7 +20435,8 @@ type ClientWithResponsesInterface interface {
 	// As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 	// planned again with the caller's permissions, written only if its
 	// digest is the one sent, and the proposal marked applied in the same
-	// transaction, so it is applied once.
+	// transaction, so it is applied once. Its servers are discovered as that
+	// route's are, so the answer can take as long.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20391,7 +20448,8 @@ type ClientWithResponsesInterface interface {
 	// As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 	// planned again with the caller's permissions, written only if its
 	// digest is the one sent, and the proposal marked applied in the same
-	// transaction, so it is applied once.
+	// transaction, so it is applied once. Its servers are discovered as that
+	// route's are, so the answer can take as long.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -27837,8 +27895,16 @@ func (c *ClientWithResponses) ExportBlueprintWithResponse(ctx context.Context, i
 // Each write needs its own permission: `tool:write` for an MCP server,
 // `skill:write` for a skill, `agent:write` for an agent and its grants.
 // Changed skills' files are stored first, then every row is written in
-// one transaction, so a failure leaves nothing half-applied. MCP
-// discovery is not run, and no secret is written.
+// one transaction, so a failure leaves nothing half-applied. No secret
+// is written.
+//
+// Once the write commits, every MCP server it created or changed is
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+// long enough for a command server's sandbox room to start and list. A
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
+// failing. The answer can take that long, so a client, or a proxy in
+// front of the brain, should wait at least 5 minutes for it.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -27857,8 +27923,16 @@ func (c *ClientWithResponses) ApplyBlueprintWithBodyWithResponse(ctx context.Con
 // Each write needs its own permission: `tool:write` for an MCP server,
 // `skill:write` for a skill, `agent:write` for an agent and its grants.
 // Changed skills' files are stored first, then every row is written in
-// one transaction, so a failure leaves nothing half-applied. MCP
-// discovery is not run, and no secret is written.
+// one transaction, so a failure leaves nothing half-applied. No secret
+// is written.
+//
+// Once the write commits, every MCP server it created or changed is
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
+// long enough for a command server's sandbox room to start and list. A
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
+// failing. The answer can take that long, so a client, or a proxy in
+// front of the brain, should wait at least 5 minutes for it.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -29059,7 +29133,8 @@ func (c *ClientWithResponses) GetProposalWithResponse(ctx context.Context, id Te
 // As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 // planned again with the caller's permissions, written only if its
 // digest is the one sent, and the proposal marked applied in the same
-// transaction, so it is applied once.
+// transaction, so it is applied once. Its servers are discovered as that
+// route's are, so the answer can take as long.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -29077,7 +29152,8 @@ func (c *ClientWithResponses) ApplyProposalWithBodyWithResponse(ctx context.Cont
 // As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
 // planned again with the caller's permissions, written only if its
 // digest is the one sent, and the proposal marked applied in the same
-// transaction, so it is applied once.
+// transaction, so it is applied once. Its servers are discovered as that
+// route's are, so the answer can take as long.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

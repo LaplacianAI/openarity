@@ -23,10 +23,13 @@ import (
 
 // RoomStart is how long the brain waits for a command server's sandbox room
 // before it says the room did not start in time; then the server has 15
-// seconds to list its tools, and the brain 15 to answer. Keep it in step
-// with the brain's discovery.Budget and its discover route in openapi.yaml:
-// the modules share nothing else. SlowTimeout is a minute past it, so the
-// brain's answer always comes first.
+// seconds to list its tools, and the brain 15 to answer; an apply shares
+// that window among the servers it wrote. Keep it in step with the brain's
+// discovery.Budget and its discover and apply routes in openapi.yaml: the
+// modules share nothing else. SlowTimeout is a minute past it, so the
+// brain's answer always comes first. It counts from when the request is
+// sent, so for an apply it covers the write before the discovery too: the
+// brain answers within 4m35s of its write, leaving about 25 seconds for it.
 const (
 	RoomStart   = 4 * time.Minute
 	SlowTimeout = RoomStart + time.Minute
@@ -187,8 +190,9 @@ func (o *Options) API(ctx context.Context) (*client.ClientWithResponses, error) 
 }
 
 // SlowAPI is API for a request the brain may take minutes to answer, because
-// it starts a sandbox room first. Giving up sooner does not save the wait: the
-// brain ends the room with the request, and the work is lost.
+// it starts a sandbox room first. Giving up sooner does not save the wait: a
+// discover ends the room with the request, and its work is lost; an apply
+// goes on without its caller, who then loses only the answer.
 func (o *Options) SlowAPI(ctx context.Context) (*client.ClientWithResponses, error) {
 	return o.authenticated(ctx, &http.Client{Timeout: slowRequestTimeout})
 }

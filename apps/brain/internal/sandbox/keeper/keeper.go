@@ -598,8 +598,8 @@ func (k *Keeper) create(ctx context.Context, rooms sandbox.Rooms, o Owner, team 
 // await polls the room until it answers or the start timeout passes. A room
 // whose command has exited is said at once, as an ExitError: it will not
 // answer however long it is waited on.
-func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, w Want, token string) (sandbox.Endpoint, error) {
-	ctx, cancel := context.WithTimeout(ctx, k.startTimeout)
+func (k *Keeper) await(parent context.Context, rooms sandbox.Rooms, roomID string, w Want, token string) (sandbox.Endpoint, error) {
+	ctx, cancel := context.WithTimeout(parent, k.startTimeout)
 	defer cancel()
 
 	var last error
@@ -623,11 +623,13 @@ func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, 
 
 		select {
 		case <-ctx.Done():
-			// The caller going away is theirs to hear, as it was.
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return sandbox.Endpoint{}, fmt.Errorf("%w: %w", sandbox.ErrNotReady, last)
+			// The caller going away, cancelled or out of its own time, is
+			// theirs to hear: only the start timeout, with the caller still
+			// there, says the room did not start.
+			if gone := parent.Err(); gone != nil {
+				return sandbox.Endpoint{}, gone
 			}
-			return sandbox.Endpoint{}, ctx.Err()
+			return sandbox.Endpoint{}, fmt.Errorf("%w: %w", sandbox.ErrNotReady, last)
 		case <-time.After(k.pollEvery):
 		}
 	}

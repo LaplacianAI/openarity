@@ -156,7 +156,7 @@ func conversations(cmd *cobra.Command, opts *cli.Options, teamRef string) error 
 	}
 	if len(views) == 0 {
 		opts.Out.Note(opts.Styles.Muted.Render("No conversations with the builder yet. Start one: oa build " +
-			cli.Line(teamRef) + " '<what you want>'"))
+			cli.ShellWord(teamRef) + " '<what you want>'"))
 	}
 	err = opts.Out.Print(views, printer.Options{Table: func(t *printer.Table) {
 		for _, v := range views {
@@ -167,7 +167,7 @@ func conversations(cmd *cobra.Command, opts *cli.Options, teamRef string) error 
 	if err != nil || len(views) == 0 {
 		return err
 	}
-	opts.Out.Note(opts.Styles.Muted.Render("Carry one on: oa build " + cli.Line(teamRef) + " '<your message>' --session <session>"))
+	opts.Out.Note(opts.Styles.Muted.Render("Carry one on: oa build " + cli.ShellWord(teamRef) + " '<your message>' --session <session>"))
 	return nil
 }
 
@@ -196,7 +196,7 @@ func proposed(cmd *cobra.Command, opts *cli.Options, api *client.ClientWithRespo
 			break
 		}
 	}
-	more := "oa build " + cli.Line(teamRef) + " '<your answer>' --session " + session.String()
+	more := "oa build " + cli.ShellWord(teamRef) + " '<your answer>' --session " + session.String()
 	if latest == nil {
 		opts.Out.Note(opts.Styles.Muted.Render("No proposal yet. Answer with: " + more))
 		return nil
@@ -211,7 +211,7 @@ func proposed(cmd *cobra.Command, opts *cli.Options, api *client.ClientWithRespo
 			return err
 		}
 	}
-	opts.Out.Note(opts.Styles.Muted.Render("Apply it: oa proposals apply " + cli.Line(teamRef) + " " + latest.ID.String() +
+	opts.Out.Note(opts.Styles.Muted.Render("Apply it: oa proposals apply " + cli.ShellWord(teamRef) + " " + latest.ID.String() +
 		"\nChange it: " + more))
 	return nil
 }
@@ -261,7 +261,7 @@ func newProposalsList(opts *cli.Options) *cobra.Command {
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
 				Empty:      "no proposals yet — oa build asks the builder for one",
-				More:       "oa proposals list " + args[0],
+				More:       "oa proposals list " + cli.ShellWord(args[0]),
 				Row: func(table *printer.Table, p client.Proposal) {
 					table.Row(opts.Styles.Value.Render(string(p.State)), cli.Safe(p.Summary),
 						opts.Styles.Muted.Render(p.CreatedAt.Format("2006-01-02 15:04")), opts.Styles.Muted.Render(p.ID.String()))
@@ -323,7 +323,8 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 		Short: "Apply a proposal, as yourself, after showing its plan",
 		Long: "Plans the proposal again as you, shows it, asks, then applies exactly that\n" +
 			"plan. Each write needs its own permission, as oa apply's do. If the team\n" +
-			"changed in between, nothing is written and the new plan is shown.\n\n" + rules,
+			"changed in between, nothing is written and the new plan is shown.\n" +
+			waits + "\n\n" + rules,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			table := isTable(opts)
@@ -366,9 +367,16 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 					return err
 				}
 			}
-			res, err := api.ApplyProposalWithResponse(cmd.Context(), team, id, client.ProposalApply{PlanDigest: plan.Digest})
+			// As oa apply, only the apply waits for the servers' discovery.
+			slow, err := opts.SlowAPI(cmd.Context())
 			if err != nil {
 				return err
+			}
+			discovering(opts, plan)
+			res, err := slow.ApplyProposalWithResponse(cmd.Context(), team, id, client.ProposalApply{PlanDigest: plan.Digest})
+			next := "oa proposals get " + cli.ShellWord(args[0]) + " " + id.String() + " says whether it was applied"
+			if err != nil {
+				return unanswered(err, args[0], next)
 			}
 			if res.StatusCode() == http.StatusConflict && res.JSON409 == nil {
 				return cli.APIError(res.StatusCode(), res.Body)
@@ -376,7 +384,7 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 			return applied(opts, args[0], &client.ApplyBlueprintResponse{
 				Body: res.Body, HTTPResponse: res.HTTPResponse,
 				JSON200: res.JSON200, JSON409: res.JSON409, JSON422: res.JSON422,
-			})
+			}, next)
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "apply without asking")

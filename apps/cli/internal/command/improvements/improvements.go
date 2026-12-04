@@ -270,15 +270,16 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params := &client.ListImprovementsParams{}
+			var filters []client.ImprovementFilter
 			for _, s := range statuses {
 				status := client.ImprovementFilter(strings.ToLower(strings.TrimSpace(s)))
 				if !status.Valid() {
 					return fmt.Errorf("%q is not a status — %s", s, statusList)
 				}
-				if params.Status == nil {
-					params.Status = &[]client.ImprovementFilter{}
-				}
-				*params.Status = append(*params.Status, status)
+				filters = append(filters, status)
+			}
+			if len(filters) > 0 {
+				params.Status = &filters
 			}
 			query = strings.TrimSpace(query)
 			if query != "" {
@@ -316,7 +317,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Items:      views,
 				NextCursor: page.NextCursor,
 				Empty:      "no improvements",
-				More:       "oa improvements list " + args[0] + flagsOf(statuses, agent, query),
+				More:       "oa improvements list " + cli.ShellWord(args[0]) + flagsOf(filters, agent, query),
 				Row: func(table *printer.Table, v view) {
 					table.Row(
 						opts.Styles.Value.Render(cli.Safe(v.Agent.Name)),
@@ -341,26 +342,20 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 }
 
 // flagsOf rebuilds the filters the next-page hint must carry, since the
-// cursor alone would silently widen the listing.
-func flagsOf(statuses []string, agent, query string) string {
+// cursor alone would silently widen the listing. statuses are the ones
+// checked, so each is a word of the API's, quoted all the same.
+func flagsOf(statuses []client.ImprovementFilter, agent, query string) string {
 	var b strings.Builder
 	for _, s := range statuses {
-		b.WriteString(" --status " + s)
+		b.WriteString(" --status " + cli.ShellWord(string(s)))
 	}
 	if agent != "" {
-		b.WriteString(" --agent " + shellWord(agent))
+		b.WriteString(" --agent " + cli.ShellWord(agent))
 	}
 	if query != "" {
-		b.WriteString(" --query " + shellWord(query))
+		b.WriteString(" --query " + cli.ShellWord(query))
 	}
 	return b.String()
-}
-
-func shellWord(s string) string {
-	if strings.ContainsAny(s, " \t'\"\\$`") {
-		return "'" + strings.ReplaceAll(cli.Line(s), "'", `'\''`) + "'"
-	}
-	return cli.Line(s)
 }
 
 func newShowCmd(opts *cli.Options) *cobra.Command {

@@ -12,7 +12,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -37,7 +39,8 @@ type world struct {
 	authz   *fakeAuthz
 	objects stored
 	// failOn makes that write fail inside the transaction, as a database
-	// that drops the connection halfway would.
+	// that drops the connection halfway would: "delegates", or "superseded"
+	// for a proposal taken meanwhile.
 	failOn string
 	// user is who calls; a fresh id when unset.
 	user uuid.UUID
@@ -45,6 +48,28 @@ type world struct {
 	refresh fakeRefresher
 	// probe answers the builder's list_mcp_tools.
 	probe fakeDiscoverer
+	// committed is when the last transaction committed, in Unix nanoseconds.
+	committed atomic.Int64
+	// logs, when set, is where the routes log.
+	logs *syncBuffer
+}
+
+// syncBuffer is a log the routes and the test both reach.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func newWorld(t *testing.T) *world {
@@ -79,7 +104,11 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) InTx(ctx context.Context, fn func(Queries) error) error {
-	return w.store.InTx(ctx, func(q *db.Queries) error { return fn(failing{q, w.failOn}) })
+	err := w.store.InTx(ctx, func(q *db.Queries) error { return fn(failing{q, w.failOn}) })
+	if err == nil {
+		w.committed.Store(time.Now().UnixNano())
+	}
+	return err
 }
 
 func (w *world) ReserveObjects(ctx context.Context, arg db.ReserveObjectsParams) error {
@@ -155,6 +184,15 @@ func (f failing) AddAgentDelegates(ctx context.Context, arg db.AddAgentDelegates
 	return f.Queries.AddAgentDelegates(ctx, arg)
 }
 
+// MarkProposalApplied finds no open proposal when on is "superseded", as a
+// proposal applied or superseded by another caller meanwhile.
+func (f failing) MarkProposalApplied(ctx context.Context, arg db.MarkProposalAppliedParams) (db.Proposal, error) {
+	if f.on == "superseded" {
+		return db.Proposal{}, pgx.ErrNoRows
+	}
+	return f.Queries.MarkProposalApplied(ctx, arg)
+}
+
 // stored is an object store that keeps what it is given.
 type stored struct {
 	mu   sync.Mutex
@@ -203,6 +241,15 @@ func (w *world) call(t *testing.T, verb string, body any) *httptest.ResponseReco
 // serve sends a request as a member of the team, through the guard.
 func (w *world) serve(t *testing.T, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
+	rec := httptest.NewRecorder()
+	w.handler(t).ServeHTTP(rec, req)
+	return rec
+}
+
+// handler is the routes as a member of the team reaches them, through the
+// guard.
+func (w *world) handler(t *testing.T) http.Handler {
+	t.Helper()
 
 	rs := authz.NewRoutes()
 	for _, r := range []struct{ method, path string }{
@@ -217,17 +264,21 @@ func (w *world) serve(t *testing.T, req *http.Request) *httptest.ResponseRecorde
 			t.Fatalf("route: %v", err)
 		}
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	out := io.Discard
+	if w.logs != nil {
+		out = w.logs
+	}
+	logger := slog.New(slog.NewTextHandler(out, nil))
 	mux := http.NewServeMux()
 	New(logger, w, w.authz, &w.objects, &w.refresh, loops).Register(mux, api.NewGuard(rs, w.authz, liveTeams{}, logger))
 
-	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{
+	user := &auth.User{
 		ID: w.caller(), Issuer: "dev", Subject: "someone",
 		Teams: []auth.Membership{{TeamID: w.team, Name: "support", Role: "member"}},
-	}))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	return rec
+	}
+	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		mux.ServeHTTP(rw, req.WithContext(auth.WithUser(req.Context(), user)))
+	})
 }
 
 func (w *world) plan(t *testing.T, bp Blueprint) Plan {

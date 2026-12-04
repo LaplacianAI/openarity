@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -94,21 +95,38 @@ func TestListShowsAgentKindStatusScopeMarksAgeAndWhyOnOneLine(t *testing.T) {
 	}))
 
 	out, err := clitest.Execute(t, commands, "improvements", "list", "platform",
-		"--status", "waiting", "--status", "Applied", "--agent", "support-bot", "--query", " French ")
+		"--status", "waiting", "--status", " Applied ", "--agent", "support-bot", "--query", " French ")
 	if err != nil {
 		t.Fatalf("improvements list: %v", err)
 	}
 	contains(t, out, "support-bot", "instructions", "waiting", "invariant", "behaviour,cost",
 		"it kept answering in French to English speakers", propID,
-		"--cursor abc", "--status waiting", "--status Applied", "--agent support-bot", "--query French")
+		"--cursor abc", "--status waiting", "--status applied", "--agent support-bot", "--query French")
 
-	var query string
+	q := listQuery(t, script)
+	if !slices.Equal(q["status"], []string{"waiting", "applied"}) || q.Get("agent") != agentID || q.Get("q") != "French" {
+		t.Errorf("asked with %v", q)
+	}
+}
+
+// listQuery is the query of the last improvements listing script saw; it
+// fails when there was none.
+func listQuery(t *testing.T, script *clitest.Transcript) url.Values {
+	t.Helper()
+	var raw *string
 	for _, e := range script.All() {
 		if e.Path == "/teams/"+teamID+"/improvements" {
-			query = e.Query
+			raw = &e.Query
 		}
 	}
-	contains(t, query, "status=waiting", "status=applied", "agent="+agentID, "q=French")
+	if raw == nil {
+		t.Fatal("the improvements were never listed")
+	}
+	q, err := url.ParseQuery(*raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
 }
 
 func TestListDoesNotLookUpAnAgentGivenAsAnID(t *testing.T) {
@@ -417,4 +435,62 @@ func TestLineDiffOfAnAddedFileBuildsNoTable(t *testing.T) {
 	if d := lineDiff(nil, big); len(d) != len(big) || d[0].op != opAdd {
 		t.Errorf("an added file = %d lines", len(d))
 	}
+}
+
+// A listing with no status asked for names none on its next page, so the
+// next page lists what this one did.
+func TestTheNextPageHintCarriesNoStatusNotAskedFor(t *testing.T) {
+	script := clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/improvements": {Status: http.StatusOK, Body: `{"items":[` + proposal("waiting", "") + `],"next_cursor":"abc"}`},
+	}))
+	out, err := clitest.Execute(t, commands, "improvements", "list", "platform")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	contains(t, out, "oa improvements list platform --cursor abc")
+	if strings.Contains(out, "--status") {
+		t.Errorf("the hint names a status nobody asked for:\n%s", out)
+	}
+	if q := listQuery(t, script); q.Has("status") {
+		t.Errorf("asked with %v, want no status", q)
+	}
+}
+
+// A blank status is refused before anything is asked.
+func TestABlankStatusIsRefused(t *testing.T) {
+	script := clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/improvements": {Status: http.StatusOK, Body: `{"items":[]}`},
+	}))
+	for _, blank := range []string{"", "  "} {
+		_, err := clitest.Execute(t, commands, "improvements", "list", "platform", "--status", blank)
+		if err == nil || !strings.Contains(err.Error(), "is not a status") {
+			t.Errorf("--status %q: %v, want it refused", blank, err)
+		}
+	}
+	if n := script.Calls("GET", "/teams/"+teamID+"/improvements"); n != 0 {
+		t.Errorf("listed %d times, want none", n)
+	}
+}
+
+// The next-page hints name the team as a shell reads it back, beside the
+// filters they already quote.
+func TestTheNextPageHintsQuoteTheTeam(t *testing.T) {
+	team := `{"items":[{"id":"` + teamID + `","name":"ops (eu)","role":"admin"}]}`
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams":                   {Status: http.StatusOK, Body: team},
+		"GET /teams/{id}/improvements": {Status: http.StatusOK, Body: `{"items":[` + proposal("waiting", "") + `],"next_cursor":"abc"}`},
+		passesRoute:                    {Status: http.StatusOK, Body: `{"items":[` + pass(passA, "daily", "done", "") + `],"next_cursor":"abc"}`},
+	}))
+
+	out, err := clitest.Execute(t, commands, "improvements", "list", "ops (eu)", "--status", "waiting")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	contains(t, out, "oa improvements list 'ops (eu)' --status waiting")
+
+	out, err = clitest.Execute(t, commands, "improvements", "passes", "ops (eu)")
+	if err != nil {
+		t.Fatalf("passes: %v", err)
+	}
+	contains(t, out, "oa improvements passes 'ops (eu)'")
 }

@@ -387,6 +387,7 @@ func (h *handler) applyProposal(w http.ResponseWriter, r *http.Request) {
 		}
 		return err
 	})
+	h.extendAnswerDeadline(w, r, err)
 	if errors.Is(err, errGone) {
 		http.Error(w, errGone.Error()+": nothing was applied", http.StatusConflict)
 		return

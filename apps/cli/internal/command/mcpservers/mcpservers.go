@@ -83,7 +83,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
 				Empty:      "no MCP servers",
-				More:       "oa mcp-servers list " + args[0],
+				More:       "oa mcp-servers list " + cli.ShellWord(args[0]),
 				Row: func(table *printer.Table, s client.MCPServer) {
 					table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), transport(s), authOf(s), discovered(s),
 						opts.Styles.Muted.Render(s.ID.String()))

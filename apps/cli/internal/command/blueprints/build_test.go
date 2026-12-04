@@ -263,3 +263,56 @@ func TestBuildSaysWhyTheBuilderWillNotAnswer(t *testing.T) {
 		t.Errorf("made %d requests, want only the message", n)
 	}
 }
+
+// The commands the builder's hints suggest name the team as a shell reads
+// it back, in each case the builder can be in.
+func TestTheBuildersHintsQuoteTheTeam(t *testing.T) {
+	teams := `{"items":[{"id":"` + teamID + `","name":"ops (eu)","role":"admin"}]}`
+	const answer = "oa build 'ops (eu)' '<your answer>' --session " + sessionID
+	for _, tc := range []struct {
+		name      string
+		proposals string
+		runs      string
+		args      []string
+		want      []string
+	}{
+		{
+			"a proposal", `{"items":[` + openProposal + `]}`, `{"items":[]}`,
+			[]string{"build", "ops (eu)", "An agent that triages email."},
+			[]string{"Apply it: oa proposals apply 'ops (eu)' " + aProposal, "Change it: " + answer},
+		},
+		{
+			"no proposal yet", `{"items":[]}`, `{"items":[]}`,
+			[]string{"build", "ops (eu)", "An agent."},
+			[]string{"No proposal yet. Answer with: " + answer},
+		},
+		{
+			"conversations", `{"items":[]}`, `{"items":[` + finishedBuilder + `]}`,
+			[]string{"build", "ops (eu)"},
+			[]string{"Carry one on: oa build 'ops (eu)' '<your message>'"},
+		},
+		{
+			"no conversations", `{"items":[]}`, `{"items":[]}`,
+			[]string{"build", "ops (eu)"},
+			[]string{"Start one: oa build 'ops (eu)' '<what you want>'"},
+		},
+		{
+			"proposals listed", `{"items":[` + openProposal + `],"next_cursor":"abc"}`, `{"items":[]}`,
+			[]string{"proposals", "list", "ops (eu)"},
+			[]string{"oa proposals list 'ops (eu)'"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			routes := buildRoutes(tc.proposals)
+			routes["GET /teams"] = clitest.Reply{Status: http.StatusOK, Body: teams}
+			routes["GET /teams/{id}/runs"] = clitest.Reply{Status: http.StatusOK, Body: tc.runs}
+			clitest.Routes(t, routes)
+			out, err := clitest.Execute(t, buildCommands, tc.args...)
+			for _, want := range tc.want {
+				if err != nil || !strings.Contains(out, want) {
+					t.Errorf("%v, want %q in:\n%s", err, want, out)
+				}
+			}
+		})
+	}
+}

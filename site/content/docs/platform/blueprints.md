@@ -168,9 +168,24 @@ not discovered linear: auth_secret_ref names a secret that is not in the secret 
   address with that secret. A page the builder read cannot steer a token to a
   host of its choosing.
 - **Applying discovers.** Each server the apply creates or changes is asked
-  for its tools once the write commits, so an agent can use them at once. One
-  that cannot be asked yet, such as one whose secret you have not set, says
-  why; the apply stands.
+  for its tools once the write commits, four at a time, so an agent can use
+  them at once. One that cannot be asked yet, such as one whose secret you
+  have not set, says why; the apply stands. All of it fits in 4 minutes 20
+  seconds, long enough for one command server's sandbox room to start. A
+  server not discovered by then, such as a fifth still waiting for its turn
+  behind four slow ones, is reported as not discovered in time, and
+  `oa mcp-servers discover` asks it again. `oa apply` and
+  `oa proposals apply` wait up to 5 minutes for the answer. If the answer
+  never comes (oa gives up, you press Ctrl-C, the connection drops, or a
+  proxy in front of the brain answers 502, 503 or 504), oa says the apply
+  may have been written: `oa plan` with the same file shows what is left to
+  change (`oa proposals get` says whether a proposal was applied), and
+  `oa mcp-servers discover` asks each server it wrote for its tools. A
+  blueprint read from stdin cannot be named, so oa asks for the same one
+  again. A 500 is the brain's own answer, and oa prints it as it came,
+  not as an apply that may have been written. While it waits, oa says
+  "Applying." when the apply writes MCP servers. The commands `oa apply`,
+  `oa proposals apply` and `oa build` suggest are quoted for a POSIX shell.
 - **You apply, as yourself.** Applying plans the proposal again with your
   permissions and writes only the plan you were shown. A proposal is applied
   once; a newer one in the same conversation supersedes it.
@@ -218,8 +233,10 @@ skill the same draft creates.
 - **All or nothing.** Every row is written in one transaction. A changed
   skill's files are stored first, so a failure leaves at most files the reaper
   removes.
-- **No discovery, no secrets.** A new MCP server has no tools until
-  `oa mcp-servers discover`; put its secret in before applying.
+- **No secrets.** A blueprint names a server's secret and never holds it.
+  Put the secret in before applying. A server whose secret is missing is
+  reported as not discovered; set the secret, then run
+  `oa mcp-servers discover`.
 
 ## Who may apply one
 

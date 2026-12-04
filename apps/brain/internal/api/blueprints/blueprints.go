@@ -121,6 +121,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err := h.write(r.Context(), teamID, &p, nil)
+	h.extendAnswerDeadline(w, r, err)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
 		http.Error(w, "the team changed while this was applied: plan again", http.StatusConflict)
@@ -234,7 +235,21 @@ func writeServers(ctx context.Context, q Queries, teamID uuid.UUID, p *planned, 
 // applied is what an apply answers once it has committed: what it changed,
 // and what the servers it wrote said their tools are.
 func (h *handler) applied(ctx context.Context, p *planned) applied {
-	return applied{Changes: p.Changes, Discovered: discoverWritten(ctx, h.logger, h.refresh, p.written)}
+	return applied{Changes: p.Changes, Discovered: discoverWritten(ctx, h.logger, h.refresh, p.written, applyWindow)}
+}
+
+// extendAnswerDeadline gives an apply's answer its time from now, once the
+// write has returned, so the skill files and the transaction, which may
+// themselves have run past the server's write timeout, do not spend it.
+// Every write is followed by it. A write that committed is answered after
+// its discovery, within applyWindow; one that failed only needs writing. An
+// apply refused before it writes keeps the server's own deadline.
+func (h *handler) extendAnswerDeadline(w http.ResponseWriter, r *http.Request, written error) {
+	d := api.WriteBudget
+	if written == nil {
+		d += applyWindow
+	}
+	api.ExtendWriteDeadline(w, r, h.logger, d)
 }
 
 func writeSkills(ctx context.Context, q Queries, teamID uuid.UUID, p *planned, keys [][]string, ids map[Kind]map[string]uuid.UUID) error {

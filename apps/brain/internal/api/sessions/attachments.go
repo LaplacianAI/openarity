@@ -155,11 +155,7 @@ func (h *handler) getAttachment(w http.ResponseWriter, r *http.Request) {
 
 	// The server's write timeout bounds a whole response, and a large file
 	// over a slow link takes longer.
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadBudget(row.SizeBytes))); err != nil &&
-		!errors.Is(err, http.ErrNotSupported) {
-		h.logger.WarnContext(r.Context(), "an attachment's write deadline was not extended",
-			"attachment", row.ID, "error", err)
-	}
+	api.ExtendWriteDeadline(w, r, h.logger, downloadBudget(row.SizeBytes))
 	writeAttachment(w, row)
 	// The status is sent: a chunk that fails now cuts the body short of its
 	// length, which a client takes as a failed download, never a whole one.

@@ -55,8 +55,8 @@ type Secrets interface {
 // past what anyone waits for; past this, the discovery says the room did
 // not start in time. Once the room is up, the listing has Timeout of its
 // own, so a room up late does not leave the server too little time. Keep it
-// in step with oa's cli.RoomStart, the discover route in openapi.yaml and
-// the MCP servers page of the docs.
+// in step with oa's cli.RoomStart, the discover and apply routes in
+// openapi.yaml, and the MCP servers and blueprints pages of the docs.
 //
 // The budget runs from the start of the discovery, the keeper's
 // StartTimeout only from when the room is made and its command started. So

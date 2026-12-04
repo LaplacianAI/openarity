@@ -312,3 +312,15 @@ func TestGetSaysNothingOfFailureWhenTheLastDiscoveryWorked(t *testing.T) {
 		t.Errorf("get: %v\n%s", err, out)
 	}
 }
+
+// The next-page hint names the team as a shell reads it back.
+func TestTheNextPageHintQuotesTheTeam(t *testing.T) {
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams":                  {Status: http.StatusOK, Body: `{"items":[{"id":"` + teamID + `","name":"ops (eu)","role":"admin"}]}`},
+		"GET /teams/{id}/mcp-servers": {Status: http.StatusOK, Body: `{"items":[` + github + `],"next_cursor":"abc"}`},
+	}))
+	out, err := clitest.Execute(t, commands, "mcp-servers", "list", "ops (eu)")
+	if err != nil || !strings.Contains(out, "oa mcp-servers list 'ops (eu)'") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

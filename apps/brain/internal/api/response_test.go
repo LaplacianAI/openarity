@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func recordingLogger() (*slog.Logger, *bytes.Buffer) {
@@ -127,5 +128,52 @@ func TestWriteJSONKeepsAnEmptySliceAsAnArray(t *testing.T) {
 
 	if !strings.Contains(rec.Body.String(), `"items":[]`) {
 		t.Errorf("body = %s, want an empty array", rec.Body)
+	}
+}
+
+// deadlineWriter answers SetWriteDeadline with err, as a closing connection
+// refuses to move it.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	err error
+	set time.Time
+}
+
+func (d *deadlineWriter) SetWriteDeadline(t time.Time) error {
+	d.set = t
+	return d.err
+}
+
+// The deadline is moved d from now; a refusal is logged, and a writer with no
+// deadline to move (ErrNotSupported) is not worth saying.
+func TestExtendWriteDeadlineMovesItAndSaysARefusal(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		writer func() http.ResponseWriter
+		logged bool
+	}{
+		{"moved", func() http.ResponseWriter { return &deadlineWriter{ResponseRecorder: httptest.NewRecorder()} }, false},
+		{"refused", func() http.ResponseWriter {
+			return &deadlineWriter{ResponseRecorder: httptest.NewRecorder(), err: errors.New("closing")}
+		}, true},
+		{"not supported", func() http.ResponseWriter { return httptest.NewRecorder() }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logger, buf := recordingLogger()
+			w := tc.writer()
+			before := time.Now()
+
+			ExtendWriteDeadline(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", http.NoBody), logger, time.Minute)
+
+			if got := strings.Contains(buf.String(), "write timeout"); got != tc.logged {
+				t.Errorf("logged %v, want %v: %s", got, tc.logged, buf.String())
+			}
+			if d, ok := w.(*deadlineWriter); ok && (d.set.Before(before.Add(time.Minute)) || d.set.After(time.Now().Add(time.Minute))) {
+				t.Errorf("deadline %s, want a minute from now", d.set)
+			}
+		})
 	}
 }

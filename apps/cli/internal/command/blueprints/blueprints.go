@@ -5,13 +5,17 @@ package blueprints
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -97,8 +101,7 @@ func NewApply(opts *cli.Options) *cobra.Command {
 			"in between, nothing is written and the new plan is shown. Each write needs\n" +
 			"its own permission: tool:write for an MCP server, skill:write for a skill,\n" +
 			"agent:write for an agent. Everything is written together or not at all.\n" +
-			"MCP servers are not discovered and no secret is written: run\n" +
-			"oa mcp-servers discover afterwards, and put secrets in first.\n\n" + rules + "\n\n" +
+			waits + "\n\n" + rules + "\n\n" +
 			"    oa apply support -f team.yaml\n" +
 			"    oa apply support -f team.yaml --yes   # no question, for a script",
 		Args: cobra.ExactArgs(1),
@@ -141,12 +144,20 @@ func NewApply(opts *cli.Options) *cobra.Command {
 				}
 			}
 
-			res, err := api.ApplyBlueprintWithResponse(cmd.Context(), team,
-				client.BlueprintApply{Blueprint: bp, PlanDigest: plan.Digest})
+			// Only the apply waits: once it commits, the brain discovers the
+			// servers it wrote, a command server's room start included.
+			slow, err := opts.SlowAPI(cmd.Context())
 			if err != nil {
 				return err
 			}
-			return applied(opts, args[0], res)
+			discovering(opts, plan)
+			res, err := slow.ApplyBlueprintWithResponse(cmd.Context(), team,
+				client.BlueprintApply{Blueprint: bp, PlanDigest: plan.Digest})
+			next := planHint(args[0], name)
+			if err != nil {
+				return unanswered(err, args[0], next)
+			}
+			return applied(opts, args[0], res, next)
 		},
 	}
 
@@ -179,7 +190,9 @@ func confirm(cmd *cobra.Command, opts *cli.Options, team string, fromStdin bool)
 	return errors.New("nothing was applied")
 }
 
-func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse) error {
+// applied says what an apply came to. next is how to find out whether one
+// whose answer was lost was written.
+func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse, next string) error {
 	switch {
 	case res.JSON200 != nil:
 		created, changed, _ := tally(res.JSON200.Changes)
@@ -201,8 +214,120 @@ func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse)
 		return errors.New("the plan has refusals, so nothing was applied")
 	case res.StatusCode() == http.StatusForbidden:
 		return cli.Needs(cli.APIError(res.StatusCode(), res.Body), "the permission for each write")
+	case res.StatusCode() == http.StatusBadGateway, res.StatusCode() == http.StatusServiceUnavailable,
+		res.StatusCode() == http.StatusGatewayTimeout:
+		// A proxy in front of the brain answered: the brain's own answer
+		// was lost, not refused.
+		return lostAnswer(cli.APIError(res.StatusCode(), res.Body), team, next)
 	}
 	return cli.APIError(res.StatusCode(), res.Body)
+}
+
+// slowWait is how long both applies wait, as their help and note say it.
+var slowWait = count(int(cli.SlowTimeout.Minutes()), "minute")
+
+// waits is what both applies say of the discovery after the write.
+var waits = "Once it is written, the MCP servers it wrote are asked for their tools, and\n" +
+	"apply waits up to " + slowWait + " for that. One not discovered is reported, and\n" +
+	"apply still succeeds and exits 0; oa mcp-servers discover asks it again. No\n" +
+	"secret is written: put secrets in first, or a server that needs one is not\n" +
+	"discovered."
+
+// retryOnly ends a reason the brain gives that needs nothing fixed first,
+// only another discover, as openapi.yaml's BlueprintDiscovered says.
+// ranOutOfTime is the reason before it when the apply's window ended, which
+// says nothing about the server; the brain's notInTime is the two together.
+const (
+	retryOnly    = "; discover it again"
+	ranOutOfTime = "it was not discovered in time"
+)
+
+// discovering says, before the wait, why an apply that writes MCP servers
+// may take minutes, so the terminal does not look hung.
+func discovering(opts *cli.Options, plan *client.BlueprintPlan) {
+	for _, c := range plan.Changes {
+		if c.Kind == client.BlueprintChangeKindMcpServer && c.Action != client.Unchanged {
+			opts.Out.Note(opts.Styles.Muted.Render("Applying. The MCP servers it writes are discovered next; a command " +
+				"server's first start can take minutes, and oa waits up to " + slowWait + "."))
+			return
+		}
+	}
+}
+
+// unanswered is an apply whose answer never came: oa stopped waiting, the
+// wait was interrupted, or the connection dropped. Any other error is said as
+// it is.
+func unanswered(err error, team, next string) error {
+	if !maybeSent(err) {
+		return err
+	}
+	return lostAnswer(err, team, next)
+}
+
+// maybeSent is whether a request that failed may have reached the brain: a
+// timeout, an interrupt or a dropped connection after it was dialed. A dial
+// or a name lookup that failed sent nothing. Anything else it cannot tell
+// apart errs towards yes, which only costs a needless check: an interrupt
+// while waiting for a connection, a proxy's CONNECT or a TLS handshake that
+// timed out, and a stream the server refused or a GOAWAY for a request it
+// never took are said as maybe sent.
+func maybeSent(err error) bool {
+	var op *net.OpError
+	var dns *net.DNSError
+	if (errors.As(err, &op) && op.Op == "dial") || errors.As(err, &dns) {
+		return false
+	}
+	var ne net.Error
+	return (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) || http2Dropped(err)
+}
+
+// http2Dropped is an HTTP/2 connection or stream ended under a request, as a
+// proxy that speaks HTTP/2 ends one. net/http carries its own copy of
+// HTTP/2 and does not export its errors (golang.org/x/net/http2's are other
+// types), so they are told by what they say, as Go 1.27 says them.
+// TestARealHTTP2ResetMayHaveBeenWritten fails if a release rewords the
+// stream reset; the GOAWAY and lost-connection texts are copied from Go's
+// source and are not pinned by a real error. The request's URL is left out
+// of what is read, and a url.Error with no cause is not a dropped stream.
+func http2Dropped(err error) bool {
+	cause := err
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if ue.Err == nil {
+			return false
+		}
+		cause = ue.Err
+	}
+	s := cause.Error()
+	return strings.Contains(s, "stream error: stream ID ") ||
+		strings.Contains(s, "http2: server sent GOAWAY and closed the connection") ||
+		strings.Contains(s, "http2: client connection lost")
+}
+
+// maybeWritten is what a lost answer says of the apply.
+const maybeWritten = "may have been written"
+
+// lostAnswer is an apply whose answer was lost: the brain may have written
+// it, and discovered its servers, without anyone hearing. next, when there
+// is one, says how to find out whether it was written.
+func lostAnswer(err error, team, next string) error {
+	how := "oa mcp-servers discover " + cli.ShellWord(team) + " <server> asks each server it wrote for its tools"
+	if next != "" {
+		how = next + ", and " + how
+	}
+	return fmt.Errorf("the apply "+maybeWritten+", though its answer did not come; %s (%w)", how, err)
+}
+
+// planHint is how to see what an apply of file to team left to change. A
+// blueprint read from stdin cannot be named, so the same one is asked for.
+func planHint(team, file string) string {
+	f := "<the same blueprint>"
+	if file != "-" {
+		f = cli.ShellWord(file)
+	}
+	return "oa plan " + cli.ShellWord(team) + " -f " + f + " shows what is left to change"
 }
 
 // discovered says what each server the apply wrote answered when asked for
@@ -215,8 +340,17 @@ func discovered(opts *cli.Options, team string, servers []client.BlueprintDiscov
 			opts.Out.Note(s.OK.Render("discovered") + " " + fmt.Sprintf("%s: %s.", name, count(len(d.Tools), "tool")))
 			continue
 		}
-		opts.Out.Note(s.Warn.Render("not discovered") + " " + name + ": " + cli.Line(*d.Error))
-		opts.Out.Note(s.Muted.Render("  Once that is fixed: oa mcp-servers discover " + cli.Line(team) + " " + name))
+		reason, retry := strings.CutSuffix(*d.Error, retryOnly)
+		if retry && reason == ranOutOfTime {
+			opts.Out.Note(s.Warn.Render("not discovered in time") + " " + name)
+		} else {
+			opts.Out.Note(s.Warn.Render("not discovered") + " " + name + ": " + cli.Line(reason))
+		}
+		hint := "  Once that is fixed: oa mcp-servers discover "
+		if retry {
+			hint = "  Run: oa mcp-servers discover "
+		}
+		opts.Out.Note(s.Muted.Render(hint + cli.ShellWord(team) + " " + cli.ShellWord(d.Server)))
 	}
 }
 
