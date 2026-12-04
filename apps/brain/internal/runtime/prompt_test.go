@@ -174,7 +174,8 @@ func TestARequestForAnApproverIsOnlySaidToHaveGoneToOne(t *testing.T) {
 }
 
 // A run whose requests were all answered before it parked goes straight back
-// to the queue: there is nothing to ask.
+// to the queue: there is nothing to ask, so no prompt. What it said still
+// goes out (TestARunQueuedAgainAtItsParkStillSaysWhatItSaid).
 func TestARunAnsweredBeforeItParksAsksNothing(t *testing.T) {
 	a := waitingIn(t, "member", false)
 	if _, err := a.raw.Exec(t.Context(),
@@ -183,9 +184,9 @@ func TestARunAnsweredBeforeItParksAsksNothing(t *testing.T) {
 		t.Fatalf("answer: %v", err)
 	}
 	said := "I'd like to open an issue."
-	parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`))
-	if err != nil || !parked || again == nil || asked != 0 {
-		t.Fatalf("park = parked %v, queued %v, asked %d, %v; want queued again and nothing asked", parked, again, asked, err)
+	parked, again, _, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`))
+	if err != nil || !parked || again == nil {
+		t.Fatalf("park = parked %v, queued %v, %v; want queued again", parked, again, err)
 	}
 	if got := a.prompts(t); len(got) != 0 {
 		t.Errorf("%d prompts for a run with nothing to ask", len(got))
@@ -256,6 +257,136 @@ func TestARunOnAChannelWithNowhereToReplyAsksNothingInIt(t *testing.T) {
 	}
 	if got := a.prompts(t); len(got) != 0 {
 		t.Errorf("%d prompts", len(got))
+	}
+}
+
+// answered approves the run's request before it parks, as a person on the
+// dashboard can while the run still works.
+func (a waitingRun) answered(t *testing.T) {
+	t.Helper()
+	_, again, err := decideApproval(t.Context(), a.store, decision{
+		ID: a.req.ID, TeamID: a.run.TeamID, By: a.user, Status: "approved", Scope: "once", Via: "dashboard",
+		Allowed: func(db.Approval) error { return nil },
+	})
+	if err != nil || again != nil {
+		t.Fatalf("approve = %v, queued %v; want approved and nothing queued while the run is held", err, again)
+	}
+}
+
+func (a waitingRun) replyMode(t *testing.T, mode string) {
+	t.Helper()
+	if _, err := a.raw.Exec(t.Context(), `
+		UPDATE channels SET reply_mode = $2
+		WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, a.run.SessionID, mode); err != nil {
+		t.Fatalf("set the reply mode: %v", err)
+	}
+}
+
+type eventRow struct {
+	text string
+	seq  int32
+}
+
+func (a waitingRun) events(t *testing.T) []eventRow {
+	t.Helper()
+	rows, err := a.raw.Query(t.Context(),
+		`SELECT text, event_seq FROM replies WHERE run_id = $1 AND kind = 'event' ORDER BY id`, a.run.ID)
+	if err != nil {
+		t.Fatalf("read the events: %v", err)
+	}
+	defer rows.Close()
+	var out []eventRow
+	for rows.Next() {
+		var e eventRow
+		if err := rows.Scan(&e.text, &e.seq); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// A run whose every request was answered before it parked is queued again
+// at once, asking nothing; what it said still reaches its conversation,
+// whatever the channel's reply mode, keyed by the waiting event and returned
+// so it is kicked. The turn it resumes with takes those words as read: in
+// the incident they were the summary the person was waiting for.
+func TestARunQueuedAgainAtItsParkStillSaysWhatItSaid(t *testing.T) {
+	for _, mode := range []string{"final", "events"} {
+		t.Run(mode, func(t *testing.T) {
+			a := waitingIn(t, "member", false)
+			a.replyMode(t, mode)
+			a.answered(t)
+
+			said := "Here is the summary, and a draft reply for you to check."
+			parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`))
+			if err != nil || !parked || again == nil {
+				t.Fatalf("park = parked %v, queued %v, %v; want parked and queued again", parked, again, err)
+			}
+			got := a.events(t)
+			if len(got) != 1 || got[0].text != said || got[0].seq != asked || asked == 0 {
+				t.Errorf("events %+v, asked %d; want one holding what it said, keyed by the seq returned", got, asked)
+			}
+			if p := a.prompts(t); len(p) != 0 {
+				t.Errorf("%d prompts for a run that waits for nobody", len(p))
+			}
+		})
+	}
+}
+
+// What it said that cannot be written fails the park whole: the run is not
+// queued without its words, and stays as the worker held it, for the sweep
+// to take over.
+func TestARunWhoseWordsCannotBeWrittenIsNotQueuedWithoutThem(t *testing.T) {
+	a := waitingIn(t, "member", false)
+	if _, err := a.raw.Exec(t.Context(),
+		`ALTER TABLE replies ADD CONSTRAINT refuse_for_test CHECK (text <> 'refused')`); err != nil {
+		t.Fatalf("refuse the reply: %v", err)
+	}
+	a.answered(t)
+
+	said := "refused"
+	if _, _, _, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`)); err == nil {
+		t.Fatal("the park succeeded though what it said could not be written")
+	}
+	var status string
+	if err := a.raw.QueryRow(t.Context(), `SELECT status FROM runs WHERE id = $1`, a.run.ID).Scan(&status); err != nil {
+		t.Fatalf("read the run: %v", err)
+	}
+	if status != "running" {
+		t.Errorf("the run is %s; want it still running, nothing of the park kept", status)
+	}
+}
+
+// Queued again with nothing to say, or with no conversation to say it in,
+// it sends nothing: no line saying it waits, since it doesn't.
+func TestARunQueuedAgainAtItsParkWithNothingToSaySendsNothing(t *testing.T) {
+	space, summary := " \n ", "Here is the summary."
+	for name, c := range map[string]struct {
+		said    *string
+		channel bool
+	}{
+		"said nothing":       {nil, true},
+		"said only space":    {&space, true},
+		"answers no channel": {&summary, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := waitingIn(t, "member", false)
+			if !c.channel {
+				if _, err := a.raw.Exec(t.Context(), `UPDATE runs SET reply_to_channel = false WHERE id = $1`, a.run.ID); err != nil {
+					t.Fatalf("update: %v", err)
+				}
+			}
+			a.answered(t)
+
+			parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, c.said, waitsForPerson, []byte(`{}`))
+			if err != nil || !parked || again == nil {
+				t.Fatalf("park = parked %v, queued %v, %v; want parked and queued again", parked, again, err)
+			}
+			if got := a.events(t); len(got) != 0 || asked != 0 {
+				t.Errorf("events %+v, asked %d; want none", got, asked)
+			}
+		})
 	}
 }
 

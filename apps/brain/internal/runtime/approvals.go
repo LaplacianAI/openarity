@@ -41,9 +41,12 @@ type TxStore interface {
 // queued. Parked is false when this worker no longer held the run.
 //
 // A top-level run that now waits asks its conversation in the same
-// transaction: asked is the waiting event's seq when a prompt was queued,
-// which names it to the reply sender, and 0 when none was. One that waits
-// for nobody, only for sandbox room, tells its conversation what it said.
+// transaction: asked is the waiting event's seq when a reply was queued, a
+// prompt or what it said, which names it to the reply sender, and 0 when
+// none was. One that waits
+// for nobody, only for sandbox room, tells its conversation what it said,
+// and so does one queued again at once: its words were written for the
+// person, and the turn it resumes with takes them as read.
 func parkAndAsk(ctx context.Context, s TxStore, runID uuid.UUID, worker string, child bool, said *string, why waitsFor, payload []byte) (parked bool, again *Resumed, asked int32, err error) {
 	err = s.InTx(ctx, func(q *db.Queries) error {
 		if _, err := q.LockRunSession(ctx, runID); err != nil {
@@ -74,6 +77,16 @@ func parkAndAsk(ctx context.Context, s TxStore, runID uuid.UUID, worker string, 
 		switch {
 		case err == nil:
 			again = &row
+			if said == nil || strings.TrimSpace(*said) == "" {
+				return nil
+			}
+			n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: runID, EventSeq: seq, Text: *said})
+			if err != nil {
+				return fmt.Errorf("tell run %s's conversation what it said: %w", runID, err)
+			}
+			if n > 0 {
+				asked = seq
+			}
 			return nil
 		case !errors.Is(err, pgx.ErrNoRows):
 			return fmt.Errorf("queue run %s again: %w", runID, err)
