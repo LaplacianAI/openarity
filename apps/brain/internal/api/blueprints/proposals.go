@@ -379,6 +379,7 @@ func (h *handler) applyProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.lasting(w, r)
 	errGone := errors.New("the proposal was applied or superseded meanwhile")
 	err := h.write(r.Context(), teamID, &p, func(q Queries) error {
 		_, err := q.MarkProposalApplied(r.Context(), db.MarkProposalAppliedParams{ID: row.ID, AppliedBy: &u.ID})

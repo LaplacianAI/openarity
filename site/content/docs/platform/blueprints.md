@@ -170,7 +170,9 @@ not discovered linear: auth_secret_ref names a secret that is not in the secret 
 - **Applying discovers.** Each server the apply creates or changes is asked
   for its tools once the write commits, so an agent can use them at once. One
   that cannot be asked yet, such as one whose secret you have not set, says
-  why; the apply stands.
+  why; the apply stands. All of it fits in four and a quarter minutes, long
+  enough for a command server's sandbox room to start, and a server not
+  discovered by then is said to be; `oa apply` waits up to five.
 - **You apply, as yourself.** Applying plans the proposal again with your
   permissions and writes only the plan you were shown. A proposal is applied
   once; a newer one in the same conversation supersedes it.
@@ -218,8 +220,9 @@ skill the same draft creates.
 - **All or nothing.** Every row is written in one transaction. A changed
   skill's files are stored first, so a failure leaves at most files the reaper
   removes.
-- **No discovery, no secrets.** A new MCP server has no tools until
-  `oa mcp-servers discover`; put its secret in before applying.
+- **No secrets.** A blueprint names a server's secret and never holds it:
+  put the secret in before applying, or the server is not discovered until
+  you do and run `oa mcp-servers discover`.
 
 ## Who may apply one
 

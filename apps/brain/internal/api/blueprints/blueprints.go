@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -120,6 +121,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.lasting(w, r)
 	err := h.write(r.Context(), teamID, &p, nil)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
@@ -234,7 +236,17 @@ func writeServers(ctx context.Context, q Queries, teamID uuid.UUID, p *planned, 
 // applied is what an apply answers once it has committed: what it changed,
 // and what the servers it wrote said their tools are.
 func (h *handler) applied(ctx context.Context, p *planned) applied {
-	return applied{Changes: p.Changes, Discovered: discoverWritten(ctx, h.logger, h.refresh, p.written)}
+	return applied{Changes: p.Changes, Discovered: discoverWritten(ctx, h.logger, h.refresh, p.written, applyWindow)}
+}
+
+// lasting gives an apply's answer past the server's write timeout, which is
+// shorter than the discovery the apply does after it commits: the window
+// bounds the answer instead.
+func (h *handler) lasting(w http.ResponseWriter, r *http.Request) {
+	err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(applyWindow + writeBudget))
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		h.logger.WarnContext(r.Context(), "An apply's answer may be cut at the write timeout", "error", err)
+	}
 }
 
 func writeSkills(ctx context.Context, q Queries, teamID uuid.UUID, p *planned, keys [][]string, ids map[Kind]map[string]uuid.UUID) error {

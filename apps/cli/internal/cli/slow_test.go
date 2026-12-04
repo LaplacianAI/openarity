@@ -4,12 +4,15 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/cli/internal/cli"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/clitest"
+	"github.com/LaplacianAI/openarity/apps/cli/internal/command/blueprints"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/mcpservers"
 )
 
@@ -74,4 +77,70 @@ func TestDiscoverLooksTheServerUpWithTheOrdinaryTimeout(t *testing.T) {
 func timedOut(err error) bool {
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
+}
+
+const (
+	applyTeam     = "8b0b1a52-3c1f-4c55-9a8e-6f4e3f1d2a10"
+	applyProposal = "5e1f0c3a-2b4d-4e6f-8a9b-0c1d2e3f4a5b"
+	applyPlan     = `{"changes":[{"kind":"mcp_server","name":"helpdesk","action":"create"}],"refusals":[],"digest":"sha256:shown"}`
+	applyAnswer   = `{"changes":[{"kind":"mcp_server","name":"helpdesk","action":"create","id":"22222222-2222-2222-2222-222222222222"}],
+  "discovered":[{"server":"helpdesk","tools":["create_ticket"]}]}`
+	applyOpen = `{"id":"` + applyProposal + `","session_id":"` + slowServer + `","run_id":"` + slowServer + `",
+  "summary":"A helpdesk server","state":"open","created_at":"2026-11-11T10:00:01Z","plan":` + applyPlan + `}`
+)
+
+func applyFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "team.yaml")
+	if err := os.WriteFile(path, []byte("mcp_servers:\n  - name: helpdesk\n    url: https://helpdesk.example/mcp\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// An apply's answer comes after the brain discovers the servers it wrote, a
+// room's start included, so apply waits as discover does; the plan before
+// it is an ordinary request and gives up at the ordinary timeout. Not
+// parallel: it shortens both timeouts for the package.
+func TestApplyWaitsForTheDiscoveryItStartsButNotForItsPlan(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"POST /teams/{id}/blueprints/plan":  {Status: http.StatusOK, Body: applyPlan},
+		"POST /teams/{id}/blueprints/apply": {Status: http.StatusOK, Body: applyAnswer, Delay: testDelay},
+	})
+	commands := []clitest.Build{blueprints.NewApply}
+	out, err := clitest.Execute(t, commands, "apply", applyTeam, "-f", applyFile(t), "--yes")
+	if err != nil || !strings.Contains(out, "discovered helpdesk") {
+		t.Fatalf("apply gave up on its discovery: %v\n%s", err, out)
+	}
+
+	clitest.Routes(t, map[string]clitest.Reply{
+		"POST /teams/{id}/blueprints/plan":  {Status: http.StatusOK, Body: applyPlan, Delay: testDelay},
+		"POST /teams/{id}/blueprints/apply": {Status: http.StatusOK, Body: applyAnswer},
+	})
+	if _, err := clitest.Execute(t, commands, "apply", applyTeam, "-f", applyFile(t), "--yes"); !timedOut(err) {
+		t.Fatalf("the plan waited as long as the apply: %v", err)
+	}
+}
+
+// Applying a proposal waits as an apply does; reading it first does not.
+func TestApplyingAProposalWaitsForTheDiscoveryItStarts(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"GET /teams/{id}/proposals/{proposalID}":        {Status: http.StatusOK, Body: applyOpen},
+		"POST /teams/{id}/proposals/{proposalID}/apply": {Status: http.StatusOK, Body: applyAnswer, Delay: testDelay},
+	})
+	commands := []clitest.Build{blueprints.NewProposals}
+	out, err := clitest.Execute(t, commands, "proposals", "apply", applyTeam, applyProposal, "--yes")
+	if err != nil || !strings.Contains(out, "discovered helpdesk") {
+		t.Fatalf("applying a proposal gave up on its discovery: %v\n%s", err, out)
+	}
+
+	clitest.Routes(t, map[string]clitest.Reply{
+		"GET /teams/{id}/proposals/{proposalID}":        {Status: http.StatusOK, Body: applyOpen, Delay: testDelay},
+		"POST /teams/{id}/proposals/{proposalID}/apply": {Status: http.StatusOK, Body: applyAnswer},
+	})
+	if _, err := clitest.Execute(t, commands, "proposals", "apply", applyTeam, applyProposal, "--yes"); !timedOut(err) {
+		t.Fatalf("reading the proposal waited as long as applying it: %v", err)
+	}
 }

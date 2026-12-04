@@ -366,7 +366,12 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 					return err
 				}
 			}
-			res, err := api.ApplyProposalWithResponse(cmd.Context(), team, id, client.ProposalApply{PlanDigest: plan.Digest})
+			// As oa apply, only the apply waits for the servers' discovery.
+			slow, err := opts.SlowAPI(cmd.Context())
+			if err != nil {
+				return err
+			}
+			res, err := slow.ApplyProposalWithResponse(cmd.Context(), team, id, client.ProposalApply{PlanDigest: plan.Digest})
 			if err != nil {
 				return err
 			}

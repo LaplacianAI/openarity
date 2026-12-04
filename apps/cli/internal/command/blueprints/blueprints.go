@@ -141,7 +141,13 @@ func NewApply(opts *cli.Options) *cobra.Command {
 				}
 			}
 
-			res, err := api.ApplyBlueprintWithResponse(cmd.Context(), team,
+			// Only the apply waits: once it commits, the brain discovers the
+			// servers it wrote, a command server's room start included.
+			slow, err := opts.SlowAPI(cmd.Context())
+			if err != nil {
+				return err
+			}
+			res, err := slow.ApplyBlueprintWithResponse(cmd.Context(), team,
 				client.BlueprintApply{Blueprint: bp, PlanDigest: plan.Digest})
 			if err != nil {
 				return err

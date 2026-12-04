@@ -2408,7 +2408,8 @@ paths:
         As `POST /teams/{id}/blueprints/apply`, for the proposal's blueprint:
         planned again with the caller's permissions, written only if its
         digest is the one sent, and the proposal marked applied in the same
-        transaction, so it is applied once.
+        transaction, so it is applied once. Its servers are discovered as that
+        route's are, so the answer can take as long.
       requestBody:
         required: true
         content:
@@ -2459,8 +2460,15 @@ paths:
         Each write needs its own permission: `tool:write` for an MCP server,
         `skill:write` for a skill, `agent:write` for an agent and its grants.
         Changed skills' files are stored first, then every row is written in
-        one transaction, so a failure leaves nothing half-applied. MCP
-        discovery is not run, and no secret is written.
+        one transaction, so a failure leaves nothing half-applied. No secret
+        is written.
+
+        Once the write commits, every MCP server it created or changed is
+        asked for its tools, four at a time, all within 4 minutes 15 seconds:
+        long enough for a command server's sandbox room to start and list. A
+        server not discovered by then is said to be, and is not recorded as
+        failing. The answer can take that long, so a client, or a proxy in
+        front of the brain, should wait at least 5 minutes for it.
       requestBody:
         required: true
         content:
@@ -8053,7 +8061,11 @@ components:
             type: string
         error:
           type: string
-          description: Why the server has no tools yet, such as a secret not set; discover it again once fixed
+          description: |
+            Why the server has no tools yet, such as a secret not set; discover
+            it again once fixed. "it was not discovered in time; discover it
+            again" is the apply's window ending first, which says nothing about
+            the server.
 
     AgentPage:
       type: object

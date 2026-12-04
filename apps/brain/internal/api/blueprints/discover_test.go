@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -17,14 +21,27 @@ import (
 )
 
 // fakeRefresher answers for each server by name: its tools, or its error.
+// A server in hang never answers, as a room that will not start; delay is
+// how long every answer takes.
 type fakeRefresher struct {
 	mu    sync.Mutex
 	seen  []db.McpServer
 	tools map[string][]string
 	errs  map[string]error
+	hang  map[string]bool
+	delay time.Duration
 }
 
-func (f *fakeRefresher) Refresh(_ context.Context, row db.McpServer) ([]discovery.Tool, error) {
+func (f *fakeRefresher) Refresh(ctx context.Context, row db.McpServer) ([]discovery.Tool, error) {
+	if f.hang[row.Name] {
+		<-ctx.Done()
+		return nil, fmt.Errorf("starting the room: %w", ctx.Err())
+	}
+	select {
+	case <-time.After(f.delay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seen = append(f.seen, row)
@@ -187,5 +204,33 @@ func TestAnApplyThatFailsAsksNoServer(t *testing.T) {
 	}
 	if got := w.refresh.names(); len(got) != 0 {
 		t.Errorf("asked %v for servers that were rolled back", got)
+	}
+}
+
+// All an apply's discovery shares one window: a server still not answering
+// when it ends is said to be not discovered in time, and recorded nowhere,
+// while the others answer as ever.
+func TestTheApplysWindowEndsDiscoveryAndSaysSo(t *testing.T) {
+	t.Parallel()
+	rf := &fakeRefresher{tools: map[string][]string{"billing": {"refund"}}, hang: map[string]bool{"crm": true}}
+	rows := []db.McpServer{{Name: "billing"}, {Name: "crm"}}
+
+	got := discoverWritten(t.Context(), slog.New(slog.NewTextHandler(io.Discard, nil)), rf, rows, 200*time.Millisecond)
+	if !slices.Equal(got[0].Tools, []string{"refund"}) || got[0].Error != "" {
+		t.Errorf("billing = %+v, want its tools", got[0])
+	}
+	if got[1].Error != notInTime || len(got[1].Tools) != 0 {
+		t.Errorf("crm = %+v, want not discovered in time", got[1])
+	}
+}
+
+// A server's own timeout, with the window still open, is the server's:
+// said as the brain's failure to discover it, never as the window ending.
+func TestAServersOwnTimeoutIsNotTheWindowEnding(t *testing.T) {
+	t.Parallel()
+	rf := &fakeRefresher{errs: map[string]error{"crm": fmt.Errorf("listing: %w", context.DeadlineExceeded)}}
+	got := discoverWritten(t.Context(), slog.New(slog.NewTextHandler(io.Discard, nil)), rf, []db.McpServer{{Name: "crm"}}, time.Minute)
+	if got[0].Error == notInTime || got[0].Error == "" {
+		t.Errorf("crm = %+v, want its own failure, not the window's", got[0])
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -15,6 +16,19 @@ import (
 // discoverAtOnce bounds the servers asked for their tools at the same time
 // after an apply: each waits up to the discovery timeout.
 const discoverAtOnce = 4
+
+// applyWindow bounds all the discovery an apply does, however many servers
+// it wrote: long enough for one command server's room to start and list,
+// so the apply's answer has a fixed bound its caller can wait for. A server
+// not discovered by then is said, and discovered again by hand.
+const applyWindow = discovery.Budget + discovery.Timeout
+
+// writeBudget is the time to write an apply's answer once it has one.
+const writeBudget = 15 * time.Second
+
+// notInTime is a server the apply's window ended before: nothing is known
+// of it, so nothing is recorded on it.
+const notInTime = "it was not discovered in time; discover it again"
 
 // Refresher asks a server for its tools and records them: the MCP servers'
 // discover, run for each server an apply wrote.
@@ -32,11 +46,14 @@ type Discovered struct {
 
 // discoverWritten asks every server the apply wrote for its tools, so an
 // agent granted them can use them at once rather than after someone presses
-// discover. The apply has committed: a failure here is reported, never undone.
-func discoverWritten(ctx context.Context, logger *slog.Logger, rf Refresher, rows []db.McpServer) []Discovered {
+// discover, all within window. The apply has committed: a failure here is
+// reported, never undone.
+func discoverWritten(ctx context.Context, logger *slog.Logger, rf Refresher, rows []db.McpServer, window time.Duration) []Discovered {
 	out := make([]Discovered, len(rows))
-	// The write is done; a caller who leaves should not cut discovery short.
-	ctx = context.WithoutCancel(ctx)
+	// The write is done; a caller who leaves should not cut discovery short,
+	// but the window does, so the answer comes when it was promised.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), window)
+	defer cancel()
 	var g errgroup.Group
 	g.SetLimit(discoverAtOnce)
 	for i, row := range rows {
@@ -54,6 +71,10 @@ func discoverOne(ctx context.Context, logger *slog.Logger, rf Refresher, row db.
 	tools, err := rf.Refresh(ctx, row)
 	var f *mcpservers.Failure
 	switch {
+	case err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		// The window ended, which says nothing about the server; Refresh
+		// recorded nothing for the same reason.
+		d.Error = notInTime
 	case err == nil:
 		for _, t := range tools {
 			d.Tools = append(d.Tools, t.Name)

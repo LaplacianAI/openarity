@@ -23,9 +23,10 @@ import (
 
 // RoomStart is how long the brain waits for a command server's sandbox room
 // before it says the room did not start in time; then the server has 15
-// seconds to list its tools, and the brain 15 to answer. Keep it in step
-// with the brain's discovery.Budget and its discover route in openapi.yaml:
-// the modules share nothing else. SlowTimeout is a minute past it, so the
+// seconds to list its tools, and the brain 15 to answer; an apply shares
+// that window among the servers it wrote. Keep it in step with the brain's
+// discovery.Budget and its discover and apply routes in openapi.yaml: the
+// modules share nothing else. SlowTimeout is a minute past it, so the
 // brain's answer always comes first.
 const (
 	RoomStart   = 4 * time.Minute

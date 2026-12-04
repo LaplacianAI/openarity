@@ -203,6 +203,15 @@ func (w *world) call(t *testing.T, verb string, body any) *httptest.ResponseReco
 // serve sends a request as a member of the team, through the guard.
 func (w *world) serve(t *testing.T, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
+	rec := httptest.NewRecorder()
+	w.handler(t).ServeHTTP(rec, req)
+	return rec
+}
+
+// handler is the routes as a member of the team reaches them, through the
+// guard.
+func (w *world) handler(t *testing.T) http.Handler {
+	t.Helper()
 
 	rs := authz.NewRoutes()
 	for _, r := range []struct{ method, path string }{
@@ -221,13 +230,13 @@ func (w *world) serve(t *testing.T, req *http.Request) *httptest.ResponseRecorde
 	mux := http.NewServeMux()
 	New(logger, w, w.authz, &w.objects, &w.refresh, loops).Register(mux, api.NewGuard(rs, w.authz, liveTeams{}, logger))
 
-	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{
+	user := &auth.User{
 		ID: w.caller(), Issuer: "dev", Subject: "someone",
 		Teams: []auth.Membership{{TeamID: w.team, Name: "support", Role: "member"}},
-	}))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	return rec
+	}
+	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		mux.ServeHTTP(rw, req.WithContext(auth.WithUser(req.Context(), user)))
+	})
 }
 
 func (w *world) plan(t *testing.T, bp Blueprint) Plan {
