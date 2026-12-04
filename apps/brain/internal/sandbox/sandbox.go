@@ -74,6 +74,14 @@ func (i Image) Suffix() string {
 // ShimPort is where the shim listens in every room.
 const ShimPort = 8080
 
+// ShimExitFileEnv names where a room's shim leaves its exit code and last
+// output when it fails, and ShimExitFile is that place: read by a provider
+// that keeps nothing of a command once it ends. An older shim ignores it.
+const (
+	ShimExitFileEnv = "SHIM_EXIT_FILE"
+	ShimExitFile    = "/tmp/openarity-shim-exit.json"
+)
+
 // A HostPort is one place a room may connect to. It is stored as a command
 // MCP server's egress, in this shape.
 type HostPort struct {
@@ -182,9 +190,11 @@ type Rooms interface {
 
 // Exit is how a room's command ended.
 type Exit struct {
-	// Code is its exit code; OutOfMemory says it was killed for using more
-	// memory than the room has.
+	// Code is its exit code, unless NoCode: the provider no longer knew it.
+	// OutOfMemory says it was killed for using more memory than the room
+	// has.
 	Code        int
+	NoCode      bool
 	OutOfMemory bool
 	// Output is its last lines, as the provider read them. It may hold
 	// what the command printed of its environment, so it is told only once
@@ -206,7 +216,9 @@ func (e *ExitError) Error() string {
 	if e.OutOfMemory {
 		b.WriteString(", out of memory")
 	}
-	fmt.Fprintf(&b, " (exit code %d)", e.Code)
+	if !e.NoCode {
+		fmt.Fprintf(&b, " (exit code %d)", e.Code)
+	}
 	return b.String()
 }
 

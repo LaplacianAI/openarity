@@ -24,3 +24,22 @@ func TestAWantWithoutANetworkOrAWorkspaceHashesAsBefore(t *testing.T) {
 		}
 	}
 }
+
+// What Unhashed holds changes nothing the hash is made of, so a room made
+// before it was set is still the one wanted.
+func TestUnhashedIsLeftOutOfTheHash(t *testing.T) {
+	t.Parallel()
+	w := Want{Argv: []string{"sandbox", "shim"}, Env: map[string]string{"A": "1"}, Port: 8080}
+	before, err := specHash(w, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Unhashed = map[string]string{sandbox.ShimExitFileEnv: sandbox.ShimExitFile}
+	after, err := specHash(w, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Error("setting Unhashed changed the hash: every room would be replaced")
+	}
+}

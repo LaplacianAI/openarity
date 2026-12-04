@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/docker"
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/guard"
@@ -949,7 +950,7 @@ func (s *Service) State(ctx context.Context, id string) (State, error) {
 	}
 	// The line break ending the last line is not one before more text:
 	// trimmed first, a single line has none.
-	text := strings.TrimRight(strings.ToValidUTF8(string(out), "\uFFFD"), " \t\r\n")
+	text := strings.TrimRightFunc(strings.ToValidUTF8(string(out), "\uFFFD"), unicode.IsSpace)
 	if len(out) >= outputBytes {
 		// The cut may have landed inside a line, a secret in it among what
 		// is left: the line goes. A single line stays: the brain keeps only
