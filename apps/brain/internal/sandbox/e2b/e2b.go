@@ -188,12 +188,13 @@ func (c *Client) envdToken(ctx context.Context, r room) (string, error) {
 	return detail.EnvdAccessToken, nil
 }
 
-// Exited asks envd. Start runs one process in a sandbox, so a sandbox whose
-// envd lists none has had its command end; one Start ran before processes
-// were tagged is told so too. envd keeps nothing of an ended process but its
-// exit for a while (30 seconds), asked for by its tag, and nothing of what it
-// printed: the shim leaves that, and its own code, in its exit file. With
-// neither, the exit is told without a code.
+// Exited says whether the room's command has ended, asking envd. Start runs
+// one process in a sandbox, so a sandbox whose envd lists none has had its
+// command end, one an older brain started without a tag among them. envd
+// keeps an ended process's exit code for a while and nothing of what it
+// printed; the shim leaves both in its exit file as it fails. envd's code is
+// told if it still has one, else the file's; with neither, the exit is told
+// without a code.
 func (c *Client) Exited(ctx context.Context, roomID string) (*sandbox.Exit, error) {
 	r, err := decodeRoom(roomID)
 	if err != nil {
@@ -203,23 +204,22 @@ func (c *Client) Exited(ctx context.Context, roomID string) (*sandbox.Exit, erro
 	if err != nil {
 		return nil, err
 	}
-	running, err := c.anyProcess(ctx, r, token)
+	e := c.envdOf(r, token)
+	running, err := c.anyProcess(ctx, e)
 	if err != nil || running {
 		return nil, err
 	}
-	exit := &sandbox.Exit{NoCode: true}
-	end, err := c.endOf(ctx, r, token)
-	switch {
-	case err != nil:
+	state, code, err := c.stateOf(ctx, e)
+	if err != nil {
 		return nil, err
-	case end.running:
+	}
+	if state == processRunning {
 		// Started again between the two calls.
 		return nil, nil
-	case end.known:
-		exit.Code, exit.NoCode = end.code, false
 	}
+	exit := &sandbox.Exit{Code: code, NoCode: state == processForgotten}
 	// The exit is worth telling without the file, if that cannot be read.
-	if rec, err := c.exitFile(ctx, r, token); err == nil && rec != nil {
+	if rec, err := c.exitFile(ctx, e); err == nil && rec != nil {
 		exit.Output = rec.Output
 		if exit.NoCode {
 			exit.Code, exit.NoCode = rec.ExitCode, false

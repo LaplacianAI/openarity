@@ -5,54 +5,86 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 )
 
 // exitOutputBytes bounds the output kept for the exit file: the end of what
-// the server and the shim printed, which says why.
+// the server and the shim printed, which says why. The brain reads it with the
+// same bound (sandbox.ExitOutputBytes in apps/brain), and keeps less.
 const exitOutputBytes = 16 << 10
 
 // exitCode is what the shim exits with when it fails; main exits so.
 const exitCode = 1
 
-// tail keeps the last max bytes written to it.
+// tail keeps about the last limit bytes written to it. The server's stderr
+// copier writes to it as the shim's logger does; writeExit reads it after.
 type tail struct {
-	max int
-	b   []byte
+	mu    sync.Mutex
+	limit int
+	b     []byte
+	cut   bool
 }
 
 func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.b = append(t.b, p...)
-	if len(t.b) > 2*t.max {
-		t.b = append(t.b[:0], t.b[len(t.b)-t.max:]...)
+	if len(t.b) > t.limit {
+		t.cut = true
+		if len(t.b) > 2*t.limit {
+			t.b = append(t.b[:0], t.b[len(t.b)-t.limit:]...)
+		}
 	}
 	return len(p), nil
 }
 
+// String is the last limit bytes, without the line a cut landed in unless it
+// is the only one: the brain blanks secrets only where they are whole.
 func (t *tail) String() string {
-	return string(t.b[max(0, len(t.b)-t.max):])
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := string(t.b[max(0, len(t.b)-t.limit):])
+	if t.cut {
+		if i := strings.IndexByte(strings.TrimRight(s, "\n"), '\n'); i >= 0 {
+			s = s[i+1:]
+		}
+	}
+	return s
 }
 
 // exitRecord is the exit file: what a provider that keeps nothing of an
-// ended command reads in its place.
+// ended command reads in its place. The brain reads it as e2b.shimExit; a
+// test on each side reads the same example.
 type exitRecord struct {
 	ExitCode int    `json:"exit_code"`
 	Output   string `json:"output"`
 }
 
 // writeExit leaves how the shim ended at path: its exit code, and the end of
-// its output with the line main prints last. It is written whole or not at
-// all, so a reader never sees half of it. A failure is only logged: the
+// its output with the line main prints last. A failure is only logged: the
 // shim is failing anyway.
 func writeExit(path string, last *tail, end error, logger *slog.Logger) {
-	fmt.Fprintln(last, "sandbox:", end)
+	_, _ = fmt.Fprintln(last, "sandbox:", end)
 	b, err := json.Marshal(exitRecord{ExitCode: exitCode, Output: last.String()})
 	if err == nil {
-		tmp := path + ".tmp"
-		if err = os.WriteFile(tmp, b, 0o600); err == nil {
-			err = os.Rename(tmp, path)
-		}
+		err = writeFileAtomic(path, b)
 	}
 	if err != nil {
 		logger.Warn("writing the exit file", "path", path, "err", err.Error())
 	}
+}
+
+// writeFileAtomic writes b to path whole or not at all, so a reader never
+// sees half of it.
+func writeFileAtomic(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

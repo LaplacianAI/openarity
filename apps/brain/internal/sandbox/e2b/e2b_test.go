@@ -19,13 +19,12 @@ import (
 )
 
 const (
-	apiKey      = "e2b_key_SECRET1"
-	envdToken   = "envd-token-SECRET2"
-	trafficTok  = "traffic-token-SECRET3"
-	envSecret   = "hunter2-SECRET4"
-	sandboxID   = "isbx123abc"
-	templateID  = "tmpl_mail"
-	connectJSON = "application/connect+json"
+	apiKey     = "e2b_key_SECRET1"
+	envdToken  = "envd-token-SECRET2"
+	trafficTok = "traffic-token-SECRET3"
+	envSecret  = "hunter2-SECRET4"
+	sandboxID  = "isbx123abc"
+	templateID = "tmpl_mail"
 )
 
 // call is one request the fake saw.
@@ -415,7 +414,7 @@ func TestStartAsksForTheTokenThenSpeaksConnectToEnvd(t *testing.T) {
 	if err := json.Unmarshal(post.Body[5:], &msg); err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := []string{"-l", "-c", `exec 'sandbox' 'shim' '--listen' ':8080' '--' 'npx' '-y' 'it'\''s@2.1.3'`}
+	wantArgs := []string{"-l", "-c", `rm -f '/tmp/openarity-shim-exit.json'; exec 'sandbox' 'shim' '--listen' ':8080' '--' 'npx' '-y' 'it'\''s@2.1.3'`}
 	if msg.Process.Cmd != "/bin/bash" || strings.Join(msg.Process.Args, "\x00") != strings.Join(wantArgs, "\x00") {
 		t.Errorf("process = %+v", msg.Process)
 	}

@@ -190,7 +190,7 @@ func (c *Client) Start(ctx context.Context, room string, argv []string) error {
 	if len(argv) == 0 {
 		return errors.New("daytona: no command to start")
 	}
-	base, _, err := c.sessions(ctx, room)
+	base, _, err := c.sessionsURL(ctx, room)
 	if err != nil {
 		return err
 	}
@@ -202,9 +202,9 @@ func (c *Client) Start(ctx context.Context, room string, argv []string) error {
 	return c.do(ctx, http.MethodPost, base+"/"+sessionID+"/exec", body, nil, nil)
 }
 
-// sessions is the address of the room's process sessions in its toolbox,
-// and the sandbox as Daytona last showed it.
-func (c *Client) sessions(ctx context.Context, room string) (string, sandboxView, error) {
+// sessionsURL is the address of the room's process sessions in its
+// toolbox, and the sandbox as Daytona last showed it.
+func (c *Client) sessionsURL(ctx context.Context, room string) (string, sandboxView, error) {
 	var v sandboxView
 	if err := c.do(ctx, http.MethodGet, c.apiURL+"/sandbox/"+url.PathEscape(room), nil, &v, nil); err != nil {
 		return "", v, err
@@ -215,22 +215,39 @@ func (c *Client) sessions(ctx context.Context, room string) (string, sandboxView
 	return strings.TrimRight(v.ToolboxProxyURL, "/") + "/" + url.PathEscape(room) + "/process/session", v, nil
 }
 
-// sessionView is a process session as the toolbox shows it: each command,
-// its exit code there once it has ended.
-type sessionView struct {
-	Commands []struct {
-		ID       string `json:"id"`
-		ExitCode *int   `json:"exitCode"`
-	} `json:"commands"`
+// commandView is a command in a process session; ExitCode is there once it
+// has ended.
+type commandView struct {
+	ID       string `json:"id"`
+	ExitCode *int   `json:"exitCode"`
 }
 
-// Exited reads the room's session for the command Start ran there: once it
-// has an exit code, it has exited, and the end of its log says why. A sandbox
-// runs one command a start, as a stop clears its sessions with the rest of
-// its memory; were there more, the room runs until every one has ended. A
-// sandbox not started, or a session Daytona does not have, cannot tell.
+type sessionView struct {
+	Commands []commandView `json:"commands"`
+}
+
+// ended is the command whose exit is told: the last, once every one has
+// ended. nil while any runs, or with none.
+func (s sessionView) ended() *commandView {
+	for _, cmd := range s.Commands {
+		if cmd.ExitCode == nil {
+			return nil
+		}
+	}
+	if len(s.Commands) == 0 {
+		return nil
+	}
+	return &s.Commands[len(s.Commands)-1]
+}
+
+// Exited says whether the room's command has ended, reading the session
+// Start ran it in: Daytona keeps each command's exit code and its log. A
+// sandbox runs one command a start, as a stop clears its sessions with the
+// rest of its memory; were there more, the room runs until every one has
+// ended. A sandbox not started, or a session Daytona does not have, cannot
+// tell.
 func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error) {
-	base, v, err := c.sessions(ctx, room)
+	base, v, err := c.sessionsURL(ctx, room)
 	if err != nil {
 		return nil, err
 	}
@@ -245,18 +262,13 @@ func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error)
 	if err != nil {
 		return nil, err
 	}
-	if len(s.Commands) == 0 {
+	cmd := s.ended()
+	if cmd == nil {
 		return nil, nil
 	}
-	for _, cmd := range s.Commands {
-		if cmd.ExitCode == nil {
-			return nil, nil
-		}
-	}
-	last := s.Commands[len(s.Commands)-1]
-	exit := &sandbox.Exit{Code: *last.ExitCode}
+	exit := &sandbox.Exit{Code: *cmd.ExitCode}
 	// The exit is worth telling without its output, if that cannot be read.
-	exit.Output, _ = c.logs(ctx, base+"/"+sessionID+"/command/"+url.PathEscape(last.ID)+"/logs")
+	exit.Output, _ = c.logs(ctx, base+"/"+sessionID+"/command/"+url.PathEscape(cmd.ID)+"/logs")
 	return exit, nil
 }
 
@@ -264,20 +276,11 @@ func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error)
 // stdout and stderr together as plain text when the request names no SDK
 // version; only the end is kept as it is read.
 func (c *Client) logs(ctx context.Context, target string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody) //nolint:gosec // the toolbox address Daytona gave for the team's sandbox
+	resp, err := c.send(ctx, http.MethodGet, target, nil, "text/plain", nil)
 	if err != nil {
-		return "", fmt.Errorf("daytona: build request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("Accept", "text/plain")
-	resp, err := c.http.Do(req) //nolint:gosec // see above
-	if err != nil {
-		return "", fmt.Errorf("daytona: GET %s: %w", req.URL.Path, c.scrub(unwrapURL(err), nil))
+		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return "", &statusError{status: resp.StatusCode, method: http.MethodGet, path: req.URL.Path, msg: "the log was not read"}
-	}
 	return sandbox.ReadTail(resp.Body, sandbox.ExitOutputBytes)
 }
 
@@ -420,48 +423,61 @@ func isStatus(err error, status int) bool {
 	return errors.As(err, &se) && se.status == status
 }
 
-// do sends one call. secrets are values that must not appear in an error even
-// if Daytona echoes them back; the API key never does.
+// do sends one call and reads its JSON answer into out. secrets are values
+// that must not appear in an error even if Daytona echoes them back; the API
+// key never does.
 func (c *Client) do(ctx context.Context, method, target string, in, out any, secrets []string) error {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return fmt.Errorf("daytona: encode request: %w", err)
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body) //nolint:gosec // the address is the team's saved Daytona URL; the caller's http.Client decides what it may reach
+	resp, err := c.send(ctx, method, target, in, "application/json", secrets)
 	if err != nil {
-		return fmt.Errorf("daytona: build request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("Accept", "application/json")
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := c.http.Do(req) //nolint:gosec // see above
-	if err != nil {
-		return sandbox.Unanswered(ctx, fmt.Errorf("daytona: %s %s: %w", method, req.URL.Path, c.scrub(unwrapURL(err), secrets)))
+		return err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return fmt.Errorf("daytona: read %s %s: %w", method, req.URL.Path, err)
-	}
-	if resp.StatusCode/100 != 2 {
-		return &statusError{
-			status: resp.StatusCode, method: method, path: req.URL.Path,
-			msg: c.scrub(errors.New(daytonaMessage(raw)), secrets).Error(),
-		}
+		return fmt.Errorf("daytona: read %s %s: %w", method, resp.Request.URL.Path, err)
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("daytona: %s %s: unreadable answer: %w", method, req.URL.Path, err)
+		return fmt.Errorf("daytona: %s %s: unreadable answer: %w", method, resp.Request.URL.Path, err)
 	}
 	return nil
+}
+
+// send sends one call, in as JSON, asking for accept, and returns Daytona's
+// answer; anything but a 2xx is a *statusError. The caller closes the body.
+func (c *Client) send(ctx context.Context, method, target string, in any, accept string, secrets []string) (*http.Response, error) {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, fmt.Errorf("daytona: encode request: %w", err)
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, body) //nolint:gosec // the address is the team's saved Daytona URL, or the toolbox address Daytona gave; the caller's http.Client decides what it may reach
+	if err != nil {
+		return nil, fmt.Errorf("daytona: build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Accept", accept)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req) //nolint:gosec // see above
+	if err != nil {
+		return nil, sandbox.Unanswered(ctx, fmt.Errorf("daytona: %s %s: %w", method, req.URL.Path, c.scrub(unwrapURL(err), secrets)))
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+		return nil, &statusError{
+			status: resp.StatusCode, method: method, path: req.URL.Path,
+			msg: c.scrub(errors.New(daytonaMessage(raw)), secrets).Error(),
+		}
+	}
+	return resp, nil
 }
 
 // unwrapURL drops the *url.Error wrapper, whose text repeats the whole URL.

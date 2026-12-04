@@ -53,16 +53,20 @@ func run(ctx context.Context, args []string, env func(string) string, stderr io.
 	defer stop()
 	var last *tail
 	if cmd.exitFile != "" {
-		// One left by an earlier start is not this one's.
-		if err := os.Remove(cmd.exitFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("removing the old exit file: %w", err)
-		}
-		last = &tail{max: exitOutputBytes}
+		last = &tail{limit: exitOutputBytes}
 		stderr = io.MultiWriter(last, stderr)
 	}
 	// The shim's logs and the server's stderr share it, from two goroutines.
 	stderr = &lockedWriter{w: stderr}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	if last != nil {
+		// One left by an earlier start is not this one's. One that cannot be
+		// removed costs only the exit file: the server still starts.
+		if err := os.Remove(cmd.exitFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			logger.Warn("removing the old exit file; this start writes none", "path", cmd.exitFile, "err", err.Error())
+			last = nil
+		}
+	}
 
 	switch cmd.role {
 	case roleShim:

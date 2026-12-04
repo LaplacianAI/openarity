@@ -19,6 +19,8 @@ func TestReadTailKeepsTheEnd(t *testing.T) {
 		"cut in a line":          {long + "\nthe reason\n", "the reason"},
 		"one line":               {long + "the reason", strings.Repeat("x", 54) + "the reason"},
 		"one line and a newline": {long + "the reason\n", strings.Repeat("x", 53) + "the reason"},
+		"invalid bytes":          {"ok\xff\xfeend\n", "ok\uFFFDend"},
+		"a rune the cut splits":  {"é" + strings.Repeat("x", 63), "\uFFFD" + strings.Repeat("x", 63)},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -10,12 +10,21 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 )
 
-// room is envd as Exited meets it: its processes, how it answers a Connect
-// to the tagged one, and the shim's exit file, none when empty.
+// envdRoom is envd as Exited meets it: its processes, how it answers a
+// Connect to the tagged one, and the shim's exit file, none when empty, or
+// how it answers a read of it.
 type envdRoom struct {
-	processes string
+	processes func(w http.ResponseWriter)
 	connect   func(w http.ResponseWriter)
 	exitFile  string
+	files     func(w http.ResponseWriter)
+}
+
+func listed(body string) func(w http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}
 }
 
 func exitedWith(t *testing.T, e envdRoom) (*sandbox.Exit, *fake, error) {
@@ -31,11 +40,14 @@ func exitedWith(t *testing.T, e envdRoom) (*sandbox.Exit, *fake, error) {
 		envd: func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/process.Process/List":
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(e.processes))
+				e.processes(w)
 			case "/process.Process/Connect":
 				e.connect(w)
 			case "/files":
+				if e.files != nil {
+					e.files(w)
+					return
+				}
 				if e.exitFile == "" {
 					writeJSON(w, 404, map[string]any{"code": 404, "message": "path not found"})
 					return
@@ -61,7 +73,16 @@ func exitFileOf(code int, output string) string {
 	return string(b)
 }
 
-const noProcesses = `{"processes":[]}`
+var noProcesses = listed(`{"processes":[]}`)
+
+// forgot is envd past the time it keeps an exit, as an HTTP error.
+func forgot(w http.ResponseWriter) {
+	writeJSON(w, 404, map[string]any{"code": "not_found", "message": "process with tag openarity not found"})
+}
+
+// exampleExitFile is the exit file as the shim writes it: the shim's test
+// writes this same example, so the two sides keep to one JSON.
+const exampleExitFile = `{"exit_code":1,"output":"error: no such package mail-mcp-typo\n"}`
 
 // A room whose envd still runs a process has not exited, tagged or not: a
 // room an older brain started has no tag.
@@ -71,7 +92,12 @@ func TestExitedIsNothingWhileAProcessRuns(t *testing.T) {
 		"untagged": `{"processes":[{"config":{"cmd":"/bin/bash"},"pid":7}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			exit, _, err := exitedWith(t, envdRoom{processes: list, connect: func(http.ResponseWriter) { t.Error("connected to a running room's process") }})
+			// An exit file a run before left is never read while one runs.
+			exit, _, err := exitedWith(t, envdRoom{
+				processes: listed(list),
+				connect:   func(http.ResponseWriter) { t.Error("connected to a running room's process") },
+				files:     func(http.ResponseWriter) { t.Error("read the exit file of a running room") },
+			})
 			if exit != nil || err != nil {
 				t.Fatalf("Exited = %+v, %v; want nil, nil", exit, err)
 			}
@@ -115,9 +141,6 @@ func TestExitedIsEnvdsCodeAndTheShimsOutput(t *testing.T) {
 // Past the time envd keeps an exit, the shim's file has the code; with no
 // file either, the exit is told without one.
 func TestExitedAfterEnvdForgotIt(t *testing.T) {
-	forgot := func(w http.ResponseWriter) {
-		writeJSON(w, 404, map[string]any{"code": "not_found", "message": "process with tag openarity not found"})
-	}
 	exit, _, err := exitedWith(t, envdRoom{processes: noProcesses, connect: forgot, exitFile: exitFileOf(1, "the reason")})
 	if err != nil || exit == nil || exit.Code != 1 || exit.NoCode || exit.Output != "the reason" {
 		t.Fatalf("with the file: Exited = %+v, %v", exit, err)
@@ -161,5 +184,78 @@ func TestExitedOfAGoneSandboxIsErrNotFound(t *testing.T) {
 	c, room := createRoom(t, f)
 	if _, err := c.Exited(t.Context(), room); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// The exit file as the shim writes it reads as the shim meant it.
+func TestTheExitFileIsReadAsTheShimWritesIt(t *testing.T) {
+	exit, _, err := exitedWith(t, envdRoom{processes: noProcesses, connect: forgot, exitFile: exampleExitFile})
+	if err != nil || exit == nil || exit.Code != 1 || exit.NoCode || exit.Output != "error: no such package mail-mcp-typo" {
+		t.Fatalf("Exited = %+v, %v", exit, err)
+	}
+}
+
+// envd's code is the one told, when it has one; the output is still the
+// file's, and with no file there is none.
+func TestEnvdsCodeIsTheOneTold(t *testing.T) {
+	killed := func(w http.ResponseWriter) { connectStream(w, endEvent(137)) }
+	exit, _, err := exitedWith(t, envdRoom{processes: noProcesses, connect: killed, exitFile: exitFileOf(1, "the reason")})
+	if err != nil || exit == nil || exit.Code != 137 || exit.Output != "the reason" {
+		t.Fatalf("with a file: Exited = %+v, %v; want 137 and the file's output", exit, err)
+	}
+	exit, _, err = exitedWith(t, envdRoom{processes: noProcesses, connect: killed})
+	if err != nil || exit == nil || exit.Code != 137 || exit.NoCode || exit.Output != "" {
+		t.Fatalf("with none: Exited = %+v, %v; want 137 and no output", exit, err)
+	}
+	exit, _, err = exitedWith(t, envdRoom{processes: noProcesses, connect: forgot})
+	if err != nil || exit == nil || !exit.NoCode {
+		t.Fatalf("forgotten, with none: Exited = %+v, %v; want no code", exit, err)
+	}
+}
+
+// The exit file at its largest, every byte escaped as JSON writes it, is
+// read whole.
+func TestTheLargestExitFileIsReadWhole(t *testing.T) {
+	output := strings.Repeat("\x1b", sandbox.ExitOutputBytes-len("the reason")) + "the reason"
+	file := exitFileOf(1, output)
+	if len(file) < 5*sandbox.ExitOutputBytes {
+		t.Fatalf("the file is %d bytes, not the worst case", len(file))
+	}
+	exit, _, err := exitedWith(t, envdRoom{processes: noProcesses, connect: forgot, exitFile: file})
+	if err != nil || exit == nil || exit.NoCode || !strings.HasSuffix(exit.Output, "the reason") {
+		t.Fatalf("Exited = %+v, %v; want the file's code and output", exit != nil && !exit.NoCode, err)
+	}
+}
+
+// An exit file that cannot be read leaves the exit told without it.
+func TestAnExitFileThatCannotBeReadLeavesTheExit(t *testing.T) {
+	for name, files := range map[string]func(http.ResponseWriter){
+		"500":      func(w http.ResponseWriter) { writeJSON(w, 500, map[string]any{"message": "disk"}) },
+		"not JSON": func(w http.ResponseWriter) { _, _ = w.Write([]byte("<html>")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ended := func(w http.ResponseWriter) { connectStream(w, endEvent(2)) }
+			exit, _, err := exitedWith(t, envdRoom{processes: noProcesses, connect: ended, files: files})
+			if err != nil || exit == nil || exit.Code != 2 || exit.Output != "" {
+				t.Fatalf("Exited = %+v, %v; want code 2 and no output", exit, err)
+			}
+		})
+	}
+}
+
+// A List that fails is an error, which never carries a token, and no exit.
+func TestAListThatFailsIsAnError(t *testing.T) {
+	for name, list := range map[string]func(http.ResponseWriter){
+		"401": func(w http.ResponseWriter) {
+			writeJSON(w, 401, map[string]any{"code": "unauthenticated", "message": "bad " + envdToken})
+		},
+		"not JSON": func(w http.ResponseWriter) { _, _ = w.Write([]byte("<html>")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			exit, _, err := exitedWith(t, envdRoom{processes: list, connect: forgot})
+			if err == nil || exit != nil || strings.Contains(err.Error(), envdToken) {
+				t.Fatalf("Exited = %+v, %v; want an error without the token", exit, err)
+			}
+		})
 	}
 }

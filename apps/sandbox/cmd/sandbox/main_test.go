@@ -184,3 +184,57 @@ func TestTheShimFailsWhenItsServerCannotStart(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+// exampleExitFile is the exit file the brain's test reads (apps/brain,
+// internal/sandbox/e2b, exampleExitFile): the two sides keep to one JSON.
+const exampleExitFile = `{"exit_code":1,"output":"error: no such package mail-mcp-typo\n"}`
+
+func TestTheExitFileIsTheJSONTheBrainReads(t *testing.T) {
+	b, err := json.Marshal(exitRecord{ExitCode: 1, Output: "error: no such package mail-mcp-typo\n"})
+	if err != nil || string(b) != exampleExitFile {
+		t.Fatalf("exit file = %s, %v; want %s", b, err, exampleExitFile)
+	}
+}
+
+// The kept output is its end, without the line the cut lands in unless it is
+// the only one.
+func TestTheTailKeepsItsEndInWholeLines(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"short":         {"a\nb\n", "a\nb\n"},
+		"cut in a line": {strings.Repeat("x", 20) + "\nthe reason\n", "the reason\n"},
+		"one line":      {strings.Repeat("x", 20) + "the reason\n", strings.Repeat("x", 5) + "the reason\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tl := &tail{limit: 16}
+			for _, b := range []byte(c.in) {
+				_, _ = tl.Write([]byte{b})
+			}
+			if got := tl.String(); got != c.want {
+				t.Fatalf("tail = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// An old exit file that cannot be removed costs the exit file, not the
+// server: the shim still serves.
+func TestAnOldExitFileThatCannotBeRemovedStillStarts(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "exit.json")
+	if err := os.Mkdir(path, 0o700); err != nil { // a directory with a file in it: Remove fails
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	if err := run(ctx, []string{"shim", "--listen", freeAddr(t), "--", os.Args[0], "fake-mcp-server"},
+		env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: path}), &out); err != nil {
+		t.Fatalf("the shim did not serve: %v", err)
+	}
+	if !strings.Contains(out.String(), "removing the old exit file") {
+		t.Errorf("the failed removal was not said: %s", out.String())
+	}
+}

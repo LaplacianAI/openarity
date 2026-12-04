@@ -139,6 +139,11 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"message":"session not found"}`))
 			return
 		}
+		if session == "refuse" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"bad token ` + testKey + `"}`))
+			return
+		}
 		_, _ = w.Write([]byte(session))
 	case r.Method == http.MethodGet && r.URL.Path == "/toolbox/sb-1/process/session/openarity/command/c1/logs":
 		if f.failLogs {
@@ -885,5 +890,28 @@ func TestExitedOfAGoneSandboxIsErrNotFound(t *testing.T) {
 	f := newFake(t)
 	if _, err := f.client().Exited(t.Context(), "sb-gone"); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// Of several commands that have all ended, the last is the one told.
+func TestExitedOfSeveralEndedIsTheLast(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.session = `{"sessionId":"openarity","commands":[{"id":"c0","command":"a","exitCode":0},{"id":"c1","command":"b","exitCode":3}]}`
+	f.logs = "the reason\n"
+	exit, err := f.client().Exited(t.Context(), "sb-1")
+	if err != nil || exit == nil || exit.Code != 3 || exit.Output != "the reason" {
+		t.Fatalf("Exited = %+v, %v; want the last command's code and log", exit, err)
+	}
+}
+
+// A session Daytona refuses to show is an error, which never carries the key.
+func TestExitedOfASessionDaytonaRefusesIsAnError(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.session = "refuse"
+	exit, err := f.client().Exited(t.Context(), "sb-1")
+	if err == nil || exit != nil || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("Exited = %+v, %v; want an error without the key", exit, err)
 	}
 }
