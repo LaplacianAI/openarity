@@ -87,7 +87,7 @@ func TestTheCutDropsItsLineUnlessItIsTheOnlyOne(t *testing.T) {
 		"one line and a newline":   {long + "the reason\n", long[11:] + "the reason"},
 		"one line and a CRLF":      {long + "the reason\r\n", long[12:] + "the reason"},
 		"one line and blank lines": {long + "the reason\n\n \n", long[14:] + "the reason"},
-		"a short line, then long":  {"first\n" + long + "the reason\n", long[11:] + "the reason"},
+		"one line and a form feed": {long + "the reason\n\f", long[12:] + "the reason"},
 		"a long line, then short":  {long + "\nthe reason\n", "the reason"},
 	}
 	for name, c := range cases {

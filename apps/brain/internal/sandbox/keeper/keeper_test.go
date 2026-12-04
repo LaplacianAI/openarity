@@ -353,6 +353,35 @@ func TestASecretReachesTheRoom(t *testing.T) {
 	}
 }
 
+// Unhashed reaches the room's environment over the settings and secrets of
+// the same name, and a room already made is kept when it is first set.
+func TestUnhashedReachesTheRoomAndKeepsTheRoomsMadeBefore(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	k := w.keeper()
+	before := want()
+	before.Env["EXIT_FILE"] = "/server/own"
+	w.ensure(k, before)
+
+	ws := want()
+	ws.Env["EXIT_FILE"] = "/server/own"
+	ws.Unhashed = map[string]string{"EXIT_FILE": "/brain/own", tokenEnv: "forged"}
+	w.ensure(k, ws)
+	if n := len(w.rooms.Created()); n != 1 {
+		t.Fatalf("created %d rooms, want the first kept", n)
+	}
+
+	// A room made with it has it, over the server's own, and the token is
+	// still the room's.
+	w2 := newWorld(t)
+	w2.ensure(w2.keeper(), ws)
+	env := w2.rooms.Created()[0].Env
+	if env["EXIT_FILE"] != "/brain/own" || env[tokenEnv] == "forged" {
+		t.Errorf("env = %v, want Unhashed over the settings and the token the room's", env)
+	}
+}
+
 // The stored hash holds the secrets keyed by each room's own token, so two
 // rooms made from the same settings and password store different hashes, and
 // the database cannot be used to test a guess at the password.

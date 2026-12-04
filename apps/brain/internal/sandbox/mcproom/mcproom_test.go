@@ -59,6 +59,11 @@ func TestTheRoomRunsTheShimAroundTheCommand(t *testing.T) {
 	if w.Image != "" {
 		t.Errorf("image = %q, want the brain's own choice", w.Image)
 	}
+	// The shim is told where to leave how it ended, for a provider that
+	// keeps nothing of an ended command.
+	if w.Unhashed[sandbox.ShimExitFileEnv] != sandbox.ShimExitFile {
+		t.Errorf("%s = %q, want %q", sandbox.ShimExitFileEnv, w.Unhashed[sandbox.ShimExitFileEnv], sandbox.ShimExitFile)
+	}
 }
 
 // npx is told not to ask, check, audit or announce, because nobody is there
@@ -92,12 +97,13 @@ func TestNpxIsToldNotToAskAnything(t *testing.T) {
 }
 
 // The server's settings are its environment and its egress is its allow
-// list; the npm settings are set after, so a server cannot unset them.
+// list. The npm settings are set after, so a server cannot unset them, and
+// the keeper sets the shim's exit file over all of them.
 func TestTheServersSettingsAndEgressAreTheRoomsOwn(t *testing.T) {
 	t.Parallel()
 
 	s := server("npx", "pkg")
-	s.Vars = []byte(`{"IMAP_HOST":"imap.example","npm_config_yes":"false"}`)
+	s.Vars = []byte(`{"IMAP_HOST":"imap.example","npm_config_yes":"false","SHIM_EXIT_FILE":"/home/sandbox/elsewhere"}`)
 	s.Egress = []byte(`[{"host":"imap.example","port":993}]`)
 
 	w, err := Want(s)
@@ -110,6 +116,11 @@ func TestTheServersSettingsAndEgressAreTheRoomsOwn(t *testing.T) {
 	}
 	if w.Env["npm_config_yes"] != "true" {
 		t.Errorf("npm_config_yes = %q, want the brain's", w.Env["npm_config_yes"])
+	}
+	// The brain reads the exit file where it told the shim to leave it:
+	// the keeper sets Unhashed after the server's own.
+	if w.Unhashed[sandbox.ShimExitFileEnv] != sandbox.ShimExitFile {
+		t.Errorf("%s = %q, want the brain's", sandbox.ShimExitFileEnv, w.Unhashed[sandbox.ShimExitFileEnv])
 	}
 	if want := []sandbox.HostPort{{Host: "imap.example", Port: 993}}; !reflect.DeepEqual(w.Egress, want) {
 		t.Errorf("egress = %v, want %v", w.Egress, want)

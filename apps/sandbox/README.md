@@ -14,7 +14,11 @@ SHIM_TOKEN=… sandbox shim --listen :8080 -- npx --offline mcp-mail-server@2.1.
 - `GET /healthz`: `200` once the server has answered `initialize`.
 
 It starts the server once and shares it between every caller. It exits
-non-zero when the server does.
+non-zero when the server does. With `SHIM_EXIT_FILE` set to an absolute path,
+a shim that fails first writes there its exit code and the last 16 KiB of what
+it and the server printed, as JSON (`{"exit_code":1,"output":"…"}`), for a
+provider that keeps nothing of an ended command (E2B); it removes any file
+there as it starts.
 
 ## sandboxd
 
@@ -33,7 +37,8 @@ SANDBOXD_DOCKER_SOCKET=/run/user/1000/docker.sock sandbox serve --listen :9090
 `DELETE /v1/rooms/{id}` and `GET /healthz`. `GET /v1/rooms/{id}` says
 whether the room's command is `running`, `exited` or `not started`; an exited
 one comes with its exit code, whether it ran out of memory, and its last 100
-lines of output (16 KiB at most, without the line a cut lands in), which may
+lines of output (16 KiB at most, without the line a cut lands in unless it is
+the only one), which may
 hold what it printed of its environment: the brain blanks the room's secrets
 and keeps the last 4 KiB. A room's image must be under a repository prefix in
 `SANDBOXD_IMAGES` (default `ghcr.io/laplacianai/openarity-sandbox`), or the

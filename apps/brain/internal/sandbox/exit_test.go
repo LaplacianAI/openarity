@@ -19,6 +19,7 @@ func TestAnExitErrorSaysItsCodeAndOnlyDetailItsOutput(t *testing.T) {
 		{sandbox.Exit{Code: 1}, "the command in the sandbox room exited as it started (exit code 1)", ""},
 		{sandbox.Exit{Code: 137, OutOfMemory: true}, "the command in the sandbox room exited as it started, out of memory (exit code 137)", ""},
 		{sandbox.Exit{Code: 2, Output: "a\nb"}, "the command in the sandbox room exited as it started (exit code 2)", ". Its last output:\na\nb"},
+		{sandbox.Exit{NoCode: true, Output: "c"}, "the command in the sandbox room exited as it started", ". Its last output:\nc"},
 	} {
 		e := &sandbox.ExitError{Exit: tc.exit}
 		if got := e.Error(); got != tc.err {
