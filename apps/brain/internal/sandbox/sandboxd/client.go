@@ -140,6 +140,31 @@ func (c *Client) Resume(ctx context.Context, room string, _ []string) error {
 	return err
 }
 
+// Exited asks sandboxd how the room's command is doing. One from before it
+// could say, which has no such route, cannot tell.
+func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error) {
+	var out struct {
+		State       string `json:"state"`
+		ExitCode    int    `json:"exit_code"`
+		OutOfMemory bool   `json:"out_of_memory"`
+		Output      string `json:"output"`
+	}
+	err := c.do(ctx, http.MethodGet, roomPath(room), nil, http.StatusOK, &out)
+	switch {
+	case errors.Is(err, errNoRoute):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case out.State != "exited":
+		return nil, nil
+	}
+	return &sandbox.Exit{Code: out.ExitCode, OutOfMemory: out.OutOfMemory, Output: out.Output}, nil
+}
+
+// errNoRoute is a route this sandboxd does not have: it is older than the
+// brain.
+var errNoRoute = errors.New("sandboxd has no such route")
+
 func roomPath(room string) string { return "/v1/rooms/" + url.PathEscape(room) }
 
 func nonNil(m map[string]string) map[string]string {
@@ -209,6 +234,8 @@ func statusError(status int, raw []byte) error {
 		}
 	case http.StatusConflict:
 		return &conflict{msg: e.Error}
+	case http.StatusMethodNotAllowed:
+		return errNoRoute
 	}
 	var err error
 	if e.Error == "" {

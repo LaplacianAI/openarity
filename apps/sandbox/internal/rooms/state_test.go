@@ -1,0 +1,122 @@
+package rooms
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/sandbox/internal/docker"
+)
+
+// started is a room whose command was started, in a service on e.
+func started(t *testing.T) (*Service, *fakeEngine, string) {
+	t.Helper()
+	s, e, _ := service(DefaultLimits())
+	id, err := s.Create(t.Context(), Spec{Image: "room:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(t.Context(), id, []string{"sandbox", "shim"}); err != nil {
+		t.Fatal(err)
+	}
+	return s, e, id
+}
+
+func TestARoomWhoseCommandRunsSaysSo(t *testing.T) {
+	t.Parallel()
+	s, _, id := started(t)
+	st, err := s.State(t.Context(), id)
+	if err != nil || st != (State{Status: StateRunning}) {
+		t.Fatalf("State = %+v, %v; want running and nothing else", st, err)
+	}
+}
+
+func TestAnExitedCommandSaysItsCodeAndItsLastOutput(t *testing.T) {
+	t.Parallel()
+	s, e, id := started(t)
+	e.mu.Lock()
+	e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 1}}
+	e.logs = map[string][]byte{containerName(id): []byte("resolving\nNo solution found for linkedin-api-mcp\n")}
+	e.mu.Unlock()
+
+	st, err := s.State(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := State{Status: StateExited, ExitCode: 1, Output: "resolving\nNo solution found for linkedin-api-mcp"}
+	if st != want {
+		t.Fatalf("State = %+v, want %+v", st, want)
+	}
+}
+
+func TestACommandKilledForItsMemorySaysSo(t *testing.T) {
+	t.Parallel()
+	s, e, id := started(t)
+	e.mu.Lock()
+	e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 137, OOMKilled: true}}
+	e.mu.Unlock()
+	if st, _ := s.State(t.Context(), id); !st.OutOfMemory || st.ExitCode != 137 || st.Status != StateExited {
+		t.Fatalf("State = %+v, want exited out of memory with 137", st)
+	}
+}
+
+// Its output is at most outputBytes, the end of it, and never invalid UTF-8.
+func TestAnExitedCommandsOutputIsItsEndAndValidText(t *testing.T) {
+	t.Parallel()
+	s, e, id := started(t)
+	long := strings.Repeat("x", outputBytes) + "\xffthe reason"
+	e.mu.Lock()
+	e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 2}}
+	e.logs = map[string][]byte{containerName(id): []byte(long)}
+	e.mu.Unlock()
+	st, _ := s.State(t.Context(), id)
+	if !strings.HasSuffix(st.Output, "\uFFFDthe reason") || len(st.Output) > outputBytes+2 {
+		t.Fatalf("output is %d bytes ending %q", len(st.Output), st.Output[max(0, len(st.Output)-20):])
+	}
+}
+
+func TestAnExitIsToldEvenWhenItsOutputCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, e, id := started(t)
+	e.mu.Lock()
+	e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 3}}
+	e.logsErr = errors.New("daemon busy")
+	e.mu.Unlock()
+	st, err := s.State(t.Context(), id)
+	if err != nil || st.Status != StateExited || st.ExitCode != 3 || st.Output != "" {
+		t.Fatalf("State = %+v, %v; want exited with 3 and no output", st, err)
+	}
+}
+
+func TestARoomNeverStartedIsNotStarted(t *testing.T) {
+	t.Parallel()
+	s, _, _ := service(DefaultLimits())
+	id, err := s.Create(t.Context(), Spec{Image: "room:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.State(t.Context(), id); err != nil || st.Status != StateNotStarted {
+		t.Fatalf("State = %+v, %v; want not started", st, err)
+	}
+}
+
+func TestTheStateOfAnUnknownRoomIsNotFound(t *testing.T) {
+	t.Parallel()
+	s, _, _ := service(DefaultLimits())
+	if _, err := s.State(t.Context(), "nosuchroom"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("State = %v, want ErrNotFound", err)
+	}
+}
+
+// A container made and never run (its start failed after the create) has
+// exited nothing: its code is the daemon's zero, not the command's.
+func TestAContainerNeverRunIsNotStarted(t *testing.T) {
+	t.Parallel()
+	s, e, id := started(t)
+	e.mu.Lock()
+	e.exits = map[string]docker.Exit{containerName(id): {}}
+	e.mu.Unlock()
+	if st, err := s.State(t.Context(), id); err != nil || st.Status != StateNotStarted {
+		t.Fatalf("State = %+v, %v; want not started", st, err)
+	}
+}

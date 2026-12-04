@@ -188,6 +188,8 @@ type Engine interface {
 	StopContainer(ctx context.Context, name string, grace time.Duration) error
 	ContainerRunning(ctx context.Context, name string) (bool, error)
 	ContainerState(ctx context.Context, name string) (running bool, finishedAt time.Time, err error)
+	ContainerExit(ctx context.Context, name string) (docker.Exit, error)
+	ContainerLogs(ctx context.Context, name string, lines, limit int) ([]byte, error)
 	CreateVolume(ctx context.Context, name string, labels map[string]string) error
 	RemoveVolume(ctx context.Context, name string) error
 	VolumeSizes(ctx context.Context, label string) (map[string]int64, error)
@@ -887,6 +889,62 @@ var ErrNotStarted = errors.New("the room has not started")
 func (s *Service) Exists(ctx context.Context, id string) error {
 	_, _, err := s.room(ctx, id)
 	return err
+}
+
+// The states of a room's command.
+const (
+	StateRunning    = "running"
+	StateExited     = "exited"
+	StateNotStarted = "not started"
+)
+
+// outputLines and outputBytes bound the output an exited command is told
+// with: enough for the reason it gave, never its whole log.
+const (
+	outputLines = 20
+	outputBytes = 4 << 10
+)
+
+// State is how a room's command is doing.
+type State struct {
+	// Status is StateRunning, StateExited, or StateNotStarted for a room
+	// whose command was never started.
+	Status string
+	// ExitCode and OutOfMemory are an exited command's.
+	ExitCode    int
+	OutOfMemory bool
+	// Output is an exited command's last lines, its stdout and stderr
+	// together. It may hold what the command printed of its environment:
+	// the caller, who knows which values are secret, blanks them.
+	Output string
+}
+
+// State is how the room's command is doing. A room stopped by Stop reads as
+// exited, as its process was ended: only its caller knows it asked.
+func (s *Service) State(ctx context.Context, id string) (State, error) {
+	if _, _, err := s.room(ctx, id); err != nil {
+		return State{}, err
+	}
+	e, err := s.engine.ContainerExit(ctx, containerName(id))
+	switch {
+	case docker.IsNotFound(err):
+		return State{Status: StateNotStarted}, nil
+	case err != nil:
+		return State{}, err
+	case e.Running:
+		return State{Status: StateRunning}, nil
+	case !e.Started:
+		return State{Status: StateNotStarted}, nil
+	}
+	st := State{Status: StateExited, ExitCode: e.Code, OutOfMemory: e.OOMKilled}
+	out, err := s.engine.ContainerLogs(ctx, containerName(id), outputLines, outputBytes)
+	if err != nil {
+		// The exit is still worth telling without its output.
+		s.logger.Warn("reading an exited room's output", "room", id, "err", err.Error())
+		return st, nil
+	}
+	st.Output = strings.TrimSpace(strings.ToValidUTF8(string(out), "\uFFFD"))
+	return st, nil
 }
 
 // Delete removes the container, the network and the guard's listeners.

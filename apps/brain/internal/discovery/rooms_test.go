@@ -323,3 +323,26 @@ func TestARoomUpLateLeavesTheListingItsOwnTime(t *testing.T) {
 		t.Fatalf("tools %v, err %v: a room up in time was not given its listing", names(tools), err)
 	}
 }
+
+// A discovery tells how the command ended and what it last printed; a run,
+// whose error a guest may read, gets how it ended alone.
+func TestAnExitedCommandsOutputIsForDiscoveryAndNotARun(t *testing.T) {
+	t.Parallel()
+
+	exit := &sandbox.ExitError{Exit: sandbox.Exit{Code: 1, Output: "No solution found"}}
+	d := New(&fakeSecrets{}, Policy{Allow: allowAll}, time.Second).RunsCommandsIn(&fakeRooms{err: exit})
+
+	_, err := d.Discover(t.Context(), commandRow())
+	if !errors.Is(err, ErrRoom) || !strings.Contains(err.Error(), "No solution found") {
+		t.Errorf("Discover = %v, want ErrRoom with the output", err)
+	}
+
+	_, _, err = d.Reach(t.Context(), commandRow())
+	var e *sandbox.ExitError
+	if !errors.Is(err, ErrRoom) || !errors.As(err, &e) || e.Code != 1 {
+		t.Fatalf("Reach = %v, want ErrRoom with the exit", err)
+	}
+	if strings.Contains(err.Error(), "No solution found") {
+		t.Errorf("a run is told the output: %v", err)
+	}
+}

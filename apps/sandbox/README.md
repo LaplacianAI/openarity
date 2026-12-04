@@ -29,8 +29,12 @@ SANDBOXD_DOCKER_SOCKET=/run/user/1000/docker.sock sandbox serve --listen :9090
 
 `POST /v1/rooms`, `POST /v1/rooms/{id}/start`, `POST /v1/rooms/{id}/stop`,
 `POST /v1/rooms/{id}/resume`, `GET /v1/rooms/{id}/ports/{port}`,
-`ANY /v1/rooms/{id}/ports/{port}/proxy/...`, `DELETE /v1/rooms/{id}` and
-`GET /healthz`. A room's image must be under a repository prefix in
+`ANY /v1/rooms/{id}/ports/{port}/proxy/...`, `GET /v1/rooms/{id}`,
+`DELETE /v1/rooms/{id}` and `GET /healthz`. `GET /v1/rooms/{id}` says
+whether the room's command is `running`, `exited` or `not started`; an exited
+one comes with its exit code, whether it ran out of memory, and its last 20
+lines of output (4 KiB at most), which may hold what it printed of its
+environment. A room's image must be under a repository prefix in
 `SANDBOXD_IMAGES` (default `ghcr.io/laplacianai/openarity-sandbox`), or the
 create is refused with `422` before anything is made; sandboxd pulls an
 allowed image it does not have when the room starts, and answers `503`

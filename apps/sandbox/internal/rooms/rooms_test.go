@@ -50,6 +50,37 @@ type fakeEngine struct {
 	hookOn        string      // "container" or "volume"
 	honourCtx     bool        // when set, a removal with an ended context fails with its error
 	removeCtxEnds []time.Time // the deadline each removal's context had; zero for none
+
+	exits   map[string]docker.Exit // how each container's process ended; absent: as stopped says
+	logs    map[string][]byte      // each container's output
+	logsErr error                  // when set, ContainerLogs fails with it
+}
+
+func (f *fakeEngine) ContainerExit(_ context.Context, name string) (docker.Exit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if _, ok := f.containers[name]; !ok {
+		return docker.Exit{}, &docker.Error{Status: 404}
+	}
+	if e, ok := f.exits[name]; ok {
+		return e, nil
+	}
+	return docker.Exit{Running: !f.stopped[name], Started: true}, nil
+}
+
+func (f *fakeEngine) ContainerLogs(_ context.Context, name string, _, limit int) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.logsErr != nil {
+		return nil, f.logsErr
+	}
+	out := f.logs[name]
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
 }
 
 // beforeRemove is what a removal does first: the hook, once for its kind, then the

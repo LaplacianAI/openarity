@@ -35,6 +35,7 @@ type Rooms interface {
 	Resume(ctx context.Context, id string) error
 	Delete(ctx context.Context, id string) error
 	Exists(ctx context.Context, id string) error
+	State(ctx context.Context, id string) (rooms.State, error)
 	Target(ctx context.Context, id string, port int) (string, error)
 	Token(id string) string
 }
@@ -77,6 +78,7 @@ func New(r Rooms, token, publicURL string, logger *slog.Logger) *Handler {
 	h.mux.Handle("POST /v1/rooms/{id}/stop", h.bearer(h.stop))
 	h.mux.Handle("POST /v1/rooms/{id}/resume", h.bearer(h.resume))
 	h.mux.Handle("GET /v1/rooms/{id}/ports/{port}", h.bearer(h.port))
+	h.mux.Handle("GET /v1/rooms/{id}", h.bearer(h.state))
 	h.mux.Handle("DELETE /v1/rooms/{id}", h.bearer(h.remove))
 	h.mux.HandleFunc("/v1/rooms/{id}/ports/{port}/proxy", h.proxy)
 	h.mux.HandleFunc("/v1/rooms/{id}/ports/{port}/proxy/{rest...}", h.proxy)
@@ -229,6 +231,22 @@ func (h *Handler) port(w http.ResponseWriter, r *http.Request) {
 		"url":     h.publicURL + "/v1/rooms/" + url.PathEscape(id) + "/ports/" + strconv.Itoa(p) + "/proxy",
 		"headers": map[string]string{ProxyHeader: h.rooms.Token(id)},
 	})
+}
+
+// state says how the room's command is doing, and how an exited one ended.
+func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
+	st, err := h.rooms.State(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	body := map[string]any{"state": st.Status}
+	if st.Status == rooms.StateExited {
+		body["exit_code"] = st.ExitCode
+		body["out_of_memory"] = st.OutOfMemory
+		body["output"] = st.Output
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (h *Handler) forget(id string) {

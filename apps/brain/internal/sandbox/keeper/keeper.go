@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,10 @@ const (
 	StartTimeout = 3 * time.Minute
 	// PollEvery is how often a starting room is asked.
 	PollEvery = time.Second
+	// ExitedEvery is how often the provider is asked whether a starting
+	// room's command has exited, while the room does not answer: a call to
+	// the provider, so less often than the room is.
+	ExitedEvery = 5 * time.Second
 	// probeTimeout bounds one health check, of a room being reused or of
 	// one starting.
 	probeTimeout = 5 * time.Second
@@ -196,6 +201,7 @@ type Keeper struct {
 
 	startTimeout time.Duration
 	pollEvery    time.Duration
+	exitedEvery  time.Duration
 
 	local keyed
 }
@@ -209,14 +215,14 @@ func New(s Store, sec Secrets, connect Connect, probe *http.Client, images Image
 	}
 	return &Keeper{
 		store: s, secrets: sec, connect: connect, probe: probe, images: images, logger: logger,
-		startTimeout: StartTimeout, pollEvery: PollEvery,
+		startTimeout: StartTimeout, pollEvery: PollEvery, exitedEvery: ExitedEvery,
 	}
 }
 
-// Starting sets how long a new room has to answer, and how often it is
-// asked. It is for tests, which cannot wait StartTimeout.
+// Starting sets how long a new room has to answer, and how often it and its
+// provider are asked. It is for tests, which cannot wait StartTimeout.
 func (k *Keeper) Starting(timeout, every time.Duration) *Keeper {
-	k.startTimeout, k.pollEvery = timeout, every
+	k.startTimeout, k.pollEvery, k.exitedEvery = timeout, every, every
 	return k
 }
 
@@ -576,12 +582,15 @@ func (k *Keeper) create(ctx context.Context, rooms sandbox.Rooms, o Owner, team 
 	return roomID, nil
 }
 
-// await polls the room until it answers or the start timeout passes.
+// await polls the room until it answers or the start timeout passes. A room
+// whose command has exited is said at once, as an ExitError: it will not
+// answer however long it is waited on.
 func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, w Want, token string) (sandbox.Endpoint, error) {
 	ctx, cancel := context.WithTimeout(ctx, k.startTimeout)
 	defer cancel()
 
 	var last error
+	asked := time.Now()
 	for {
 		base, err := rooms.URL(ctx, roomID, w.Port)
 		if err == nil {
@@ -590,6 +599,21 @@ func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, 
 			}
 		} else {
 			last = err
+		}
+
+		if time.Since(asked) >= k.exitedEvery {
+			asked = time.Now()
+			e, err := rooms.Exited(ctx, roomID)
+			switch {
+			case err != nil && ctx.Err() == nil:
+				// Not knowing is waiting on, as before the provider was asked.
+				k.logger.InfoContext(ctx, "keeper: could not ask whether a room's command exited",
+					"room", roomID, "error", err)
+			case e != nil:
+				exit := *e
+				exit.Output = blank(exit.Output, w, token)
+				return sandbox.Endpoint{}, &sandbox.ExitError{Exit: exit}
+			}
 		}
 
 		select {
@@ -602,6 +626,29 @@ func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, 
 		case <-time.After(k.pollEvery):
 		}
 	}
+}
+
+// blank replaces every secret the room was given in what its command
+// printed: its token, and the values of w.Secrets. Longer ones go first, so
+// a secret that holds another is blanked whole.
+func blank(out string, w Want, token string) string {
+	if out == "" {
+		return out
+	}
+	values := make([]string, 0, len(w.Secrets)+1)
+	for _, v := range w.Secrets {
+		if v != "" {
+			values = append(values, v)
+		}
+	}
+	if token != "" {
+		values = append(values, token)
+	}
+	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	for _, v := range values {
+		out = strings.ReplaceAll(out, v, "[secret]")
+	}
+	return out
 }
 
 // healthy asks the room whether it is ready.

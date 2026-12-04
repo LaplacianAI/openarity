@@ -135,8 +135,17 @@ func New(sec Secrets, p Policy, timeout time.Duration) *Discoverer {
 // server is its URL. A command server is started in its team's sandbox, if it
 // is not running, and is that room's address, called with the headers the
 // provider and the room want.
+//
+// A command that exited is told without its output: a run's error is read
+// by everyone in its conversation, guests among them, and the output is for
+// the team, which a discovery tells it to.
 func (d *Discoverer) Reach(ctx context.Context, s db.McpServer) (string, *http.Client, error) {
 	room, err := d.room(ctx, s)
+	var exit *sandbox.ExitError
+	if errors.As(err, &exit) {
+		quiet := &sandbox.ExitError{Exit: sandbox.Exit{Code: exit.Code, OutOfMemory: exit.OutOfMemory}}
+		return "", nil, fmt.Errorf("%w: %w", ErrRoom, quiet)
+	}
 	if err != nil {
 		return "", nil, err
 	}

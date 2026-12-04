@@ -43,6 +43,11 @@ type Rooms struct {
 	CreateErr, StartErr, DeleteErr, StopErr, ResumeErr error
 	// NeverHealthy makes rooms that are started and never answer /healthz.
 	NeverHealthy bool
+	// Exit makes rooms whose command exits as it starts, so: they never
+	// answer, and Exited says how they ended.
+	Exit *sandbox.Exit
+	// exitedAsks counts the calls of Exited.
+	exitedAsks int
 	// CreateDelay holds Create, so concurrent callers overlap.
 	CreateDelay time.Duration
 
@@ -54,7 +59,8 @@ type room struct {
 	token   string
 	argv    []string
 	started bool
-	stopped bool // a stopped room answers nothing until it is resumed
+	stopped bool          // a stopped room answers nothing until it is resumed
+	exit    *sandbox.Exit // how its command ended, when it has
 	srv     *httptest.Server
 	rooms   *Rooms
 }
@@ -105,9 +111,28 @@ func (r *Rooms) Start(_ context.Context, id string, argv []string) error {
 	if !ok {
 		return sandbox.ErrNotFound
 	}
-	rm.started, rm.argv = true, argv
+	rm.started, rm.argv, rm.exit = true, argv, r.Exit
 	r.starts = append(r.starts, argv)
 	return nil
+}
+
+// Exited is how the room's command ended, if it has.
+func (r *Rooms) Exited(_ context.Context, id string) (*sandbox.Exit, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.exitedAsks++
+	rm, ok := r.rooms[id]
+	if !ok {
+		return nil, sandbox.ErrNotFound
+	}
+	return rm.exit, nil
+}
+
+// ExitedAsks is how many times Exited was called.
+func (r *Rooms) ExitedAsks() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.exitedAsks
 }
 
 func (r *Rooms) URL(_ context.Context, id string, _ int) (sandbox.Endpoint, error) {
@@ -199,7 +224,7 @@ func (r *Rooms) IsStopped(id string) bool {
 // ServeHTTP is the room: what the shim answers.
 func (rm *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	rm.rooms.mu.Lock()
-	up := rm.started && !rm.rooms.NeverHealthy
+	up := rm.started && !rm.rooms.NeverHealthy && rm.exit == nil
 	token, stopped := rm.token, rm.stopped
 	rm.rooms.mu.Unlock()
 	if stopped {

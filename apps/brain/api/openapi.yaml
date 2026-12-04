@@ -4654,12 +4654,18 @@ paths:
                 type: string
                 examples: ["the server offers something that cannot be stored: search is offered twice"]
         "502":
-          description: The server did not answer as an MCP server. The detail is logged.
+          description: |
+            The server did not answer as an MCP server, and the detail is
+            logged. Or a command server's command exited as its room
+            started: the answer says its exit code and its last lines of
+            output, with the secrets the room was given blanked.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["the server did not answer as an MCP server"]
+                examples:
+                  - "the server did not answer as an MCP server"
+                  - "the command in the sandbox room exited as it started (exit code 1). Its last output:\nerror: LINKEDIN_COOKIE is not set"
         "504":
           description: |
             The server did not finish answering within 15 seconds, or a
