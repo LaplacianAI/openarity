@@ -289,12 +289,15 @@ func maybeSent(err error) bool {
 // types), so they are told by what they say, as Go 1.27 says them.
 // TestARealHTTP2ResetMayHaveBeenWritten fails if a release rewords the
 // stream reset; the GOAWAY and lost-connection texts are copied from Go's
-// source, as nothing short of a hand-made server sends them. The request's
-// URL is left out of what is read.
+// source and are not pinned by a real error. The request's URL is left out
+// of what is read, and a url.Error with no cause is not a dropped stream.
 func http2Dropped(err error) bool {
 	cause := err
 	var ue *url.Error
-	if errors.As(err, &ue) && ue.Err != nil {
+	if errors.As(err, &ue) {
+		if ue.Err == nil {
+			return false
+		}
 		cause = ue.Err
 	}
 	s := cause.Error()
@@ -303,12 +306,18 @@ func http2Dropped(err error) bool {
 		strings.Contains(s, "http2: client connection lost")
 }
 
+// maybeWritten is what a lost answer says of the apply.
+const maybeWritten = "may have been written"
+
 // lostAnswer is an apply whose answer was lost: the brain may have written
-// it, and discovered its servers, without anyone hearing. next says how to
-// find out whether it was written.
+// it, and discovered its servers, without anyone hearing. next, when there
+// is one, says how to find out whether it was written.
 func lostAnswer(err error, team, next string) error {
-	return fmt.Errorf("the apply may have been written, though its answer did not come; %s, and "+
-		"oa mcp-servers discover %s <server> asks each server it wrote for its tools (%w)", next, cli.ShellWord(team), err)
+	how := "oa mcp-servers discover " + cli.ShellWord(team) + " <server> asks each server it wrote for its tools"
+	if next != "" {
+		how = next + ", and " + how
+	}
+	return fmt.Errorf("the apply "+maybeWritten+", though its answer did not come; %s (%w)", how, err)
 }
 
 // planHint is how to see what an apply of file to team left to change. A

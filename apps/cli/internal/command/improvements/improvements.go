@@ -270,16 +270,16 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params := &client.ListImprovementsParams{}
-			var checked []client.ImprovementFilter
+			var filters []client.ImprovementFilter
 			for _, s := range statuses {
 				status := client.ImprovementFilter(strings.ToLower(strings.TrimSpace(s)))
 				if !status.Valid() {
 					return fmt.Errorf("%q is not a status — %s", s, statusList)
 				}
-				checked = append(checked, status)
+				filters = append(filters, status)
 			}
-			if len(checked) > 0 {
-				params.Status = &checked
+			if len(filters) > 0 {
+				params.Status = &filters
 			}
 			query = strings.TrimSpace(query)
 			if query != "" {
@@ -317,7 +317,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Items:      views,
 				NextCursor: page.NextCursor,
 				Empty:      "no improvements",
-				More:       "oa improvements list " + cli.ShellWord(args[0]) + flagsOf(checked, agent, query),
+				More:       "oa improvements list " + cli.ShellWord(args[0]) + flagsOf(filters, agent, query),
 				Row: func(table *printer.Table, v view) {
 					table.Row(
 						opts.Styles.Value.Render(cli.Safe(v.Agent.Name)),

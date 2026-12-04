@@ -266,7 +266,7 @@ func TestAnInterruptedApplyMayHaveBeenWritten(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer time.AfterFunc(testDelay/2, cancel).Stop()
 	_, err := clitest.ExecuteContext(ctx, t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
-	if err == nil || !strings.Contains(err.Error(), "may have been written") {
+	if err == nil || !strings.Contains(err.Error(), maybeWritten) {
 		t.Errorf("interrupted: %v", err)
 	}
 }
@@ -289,16 +289,27 @@ func TestAnApplyFromStdinIsToldToPlanTheSameBlueprint(t *testing.T) {
 	}
 }
 
+// maybeWritten is what a lost answer says of the apply.
+const maybeWritten = "may have been written"
+
 // lost is whether err says an apply may have been written, with hint, the
 // command that finds out.
 func lost(err error, hint string) bool {
-	return err != nil && strings.Contains(err.Error(), "may have been written") && strings.Contains(err.Error(), hint)
+	return err != nil && strings.Contains(err.Error(), maybeWritten) && strings.Contains(err.Error(), hint)
 }
 
-// notLost is whether err is an error that does not say an apply may have
-// been written.
-func notLost(err error) bool {
-	return err != nil && !strings.Contains(err.Error(), "may have been written")
+// wantLost fails unless err, from what, is a lost answer naming hint when
+// wantIt, or an error that does not say an apply may have been written.
+func wantLost(t *testing.T, what string, err error, wantIt bool, hint string) {
+	t.Helper()
+	switch {
+	case err == nil:
+		t.Errorf("%s: no error", what)
+	case wantIt && !lost(err, hint):
+		t.Errorf("%s: %v; want a lost answer naming %q", what, err, hint)
+	case !wantIt && strings.Contains(err.Error(), maybeWritten):
+		t.Errorf("%s: %v; want it said as it came", what, err)
+	}
 }
 
 // A proxy in front of the brain giving up (502, 503, 504) is a lost answer,
@@ -308,8 +319,8 @@ func notLost(err error) bool {
 func TestAProxyGivingUpIsALostAnswer(t *testing.T) {
 	cli.SetTimeouts(t, testOrdinary, testSlow)
 	for _, tc := range []struct {
-		status int
-		lost   bool
+		status    int
+		lostReply bool
 	}{
 		{http.StatusBadGateway, true},
 		{http.StatusServiceUnavailable, true},
@@ -324,13 +335,9 @@ func TestAProxyGivingUpIsALostAnswer(t *testing.T) {
 				"POST /teams/{id}/proposals/{proposalID}/apply": {Status: tc.status, Body: "<html>gateway</html>"},
 			})
 			_, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
-			if tc.lost && !lost(err, "oa plan "+applyTeam) || !tc.lost && !notLost(err) {
-				t.Errorf("apply: %v; want lost %v", err, tc.lost)
-			}
+			wantLost(t, "apply", err, tc.lostReply, "oa plan "+applyTeam)
 			_, err = clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
-			if tc.lost && !lost(err, "oa proposals get "+applyTeam) || !tc.lost && !notLost(err) {
-				t.Errorf("proposals apply: %v; want lost %v", err, tc.lost)
-			}
+			wantLost(t, "proposals apply", err, tc.lostReply, "oa proposals get "+applyTeam)
 		})
 	}
 }

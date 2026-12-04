@@ -47,7 +47,7 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 		{"http2 connection lost", posted(errors.New("http2: client connection lost")), true},
 		{"not an http2 stream error", posted(errors.New("stream error: closed")), false},
 		{"http2 words in the url", &url.Error{Op: "Post", URL: "https://brain.example/stream error: stream ID 1", Err: errors.New("bad request")}, false},
-		{"a url error with no cause", &url.Error{Op: "Post", URL: "https://brain.example/apply"}, false},
+		{"a url error with no cause", &url.Error{Op: "Post", URL: "https://brain.example/stream error: stream ID 1"}, false},
 		{"refused", dial(os.NewSyscallError("connect", syscall.ECONNREFUSED)), false},
 		{"dial timed out", dial(timeout{}), false},
 		{"interrupted while dialing", dial(context.Canceled), false},
@@ -57,7 +57,7 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := unanswered(tc.err, "support", "oa plan support -f team.yaml shows what is left to change")
-			if may := strings.Contains(got.Error(), "may have been written"); may != tc.may {
+			if may := strings.Contains(got.Error(), maybeWritten); may != tc.may {
 				t.Errorf("%q, want may-have-been-written %v", got, tc.may)
 			}
 			if !errors.Is(got, tc.err) {
@@ -78,6 +78,19 @@ func TestAWaitIsSaidInMinutes(t *testing.T) {
 	}
 	if slowWait != "5 minutes" {
 		t.Errorf("slowWait = %q, want 5 minutes", slowWait)
+	}
+}
+
+// resetWait is how long the reset test waits for a reset that never comes.
+const resetWait = 10 * time.Second
+
+// A lost answer with nothing to say of how to find out still says how to
+// discover the servers, with no empty clause before it.
+func TestALostAnswerWithNoNextSaysOnlyTheDiscover(t *testing.T) {
+	t.Parallel()
+	got := lostAnswer(io.EOF, "support", "").Error()
+	if !strings.Contains(got, "did not come; oa mcp-servers discover support <server>") || strings.Contains(got, "; ,") {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -104,7 +117,7 @@ func TestARealHTTP2ResetMayHaveBeenWritten(t *testing.T) {
 			srv.EnableHTTP2 = true
 			srv.StartTLS()
 			t.Cleanup(srv.Close)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), resetWait)
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("{}"))
 			if err != nil {
@@ -120,8 +133,14 @@ func TestARealHTTP2ResetMayHaveBeenWritten(t *testing.T) {
 				}
 				_, err = io.ReadAll(resp.Body)
 			}
-			if err == nil || !http2Dropped(err) || !maybeSent(err) {
-				t.Errorf("%v: want it told as an HTTP/2 reset, and said as maybe sent", err)
+			if err == nil {
+				t.Fatal("the reset was not seen")
+			}
+			if !http2Dropped(err) {
+				t.Errorf("%v: not told as an HTTP/2 reset", err)
+			}
+			if !maybeSent(err) {
+				t.Errorf("%v: not said as maybe sent", err)
 			}
 		})
 	}
