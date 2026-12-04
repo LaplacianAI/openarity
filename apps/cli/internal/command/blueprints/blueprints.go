@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -223,7 +224,15 @@ func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse,
 }
 
 // slowWait is how long both applies wait, as their help and note say it.
-var slowWait = fmt.Sprint(int(cli.SlowTimeout.Minutes())) + " minutes"
+var slowWait = minutes(cli.SlowTimeout)
+
+// minutes is d in whole minutes, said as a person would.
+func minutes(d time.Duration) string {
+	if n := int(d.Minutes()); n != 1 {
+		return fmt.Sprint(n) + " minutes"
+	}
+	return "1 minute"
+}
 
 // waits is what both applies say of the discovery after the write.
 var waits = "Once it is written, the MCP servers it wrote are asked for their tools, and\n" +
@@ -268,9 +277,7 @@ func unanswered(err error, team, next string) error {
 // connection never made, or a name never resolved, sent nothing, whatever
 // ended it. It errs towards yes, which only costs a needless check: an
 // interrupt between the dial and the send, and a TLS handshake that timed
-// out, are said as maybe sent. An HTTP/2 stream reset or GOAWAY is left out:
-// the brain is reached over HTTP/1.1 unless a proxy speaks HTTP/2, and Go's
-// errors for them are not exported to tell them apart.
+// out, are said as maybe sent.
 func maybeSent(err error) bool {
 	var op *net.OpError
 	var dns *net.DNSError
@@ -280,7 +287,17 @@ func maybeSent(err error) bool {
 	var ne net.Error
 	return (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED)
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) || http2Dropped(err)
+}
+
+// http2Dropped is an HTTP/2 connection or stream ended under a request, as a
+// proxy that speaks HTTP/2 ends one. Go does not export these errors, so
+// they are told by what they say.
+func http2Dropped(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "stream error: stream ID ") ||
+		strings.Contains(s, "http2: server sent GOAWAY and closed the connection") ||
+		strings.Contains(s, "http2: client connection lost")
 }
 
 // lostAnswer is an apply whose answer was lost: the brain may have written

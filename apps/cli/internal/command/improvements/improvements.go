@@ -270,6 +270,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params := &client.ListImprovementsParams{}
+			var filters []string
 			for _, s := range statuses {
 				status := client.ImprovementFilter(strings.ToLower(strings.TrimSpace(s)))
 				if !status.Valid() {
@@ -279,6 +280,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					params.Status = &[]client.ImprovementFilter{}
 				}
 				*params.Status = append(*params.Status, status)
+				filters = append(filters, string(status))
 			}
 			query = strings.TrimSpace(query)
 			if query != "" {
@@ -316,7 +318,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Items:      views,
 				NextCursor: page.NextCursor,
 				Empty:      "no improvements",
-				More:       "oa improvements list " + cli.ShellWord(args[0]) + flagsOf(statuses, agent, query),
+				More:       "oa improvements list " + cli.ShellWord(args[0]) + flagsOf(filters, agent, query),
 				Row: func(table *printer.Table, v view) {
 					table.Row(
 						opts.Styles.Value.Render(cli.Safe(v.Agent.Name)),
@@ -341,11 +343,12 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 }
 
 // flagsOf rebuilds the filters the next-page hint must carry, since the
-// cursor alone would silently widen the listing.
+// cursor alone would silently widen the listing. statuses are the ones
+// checked, each a word of the API's, so none needs quoting.
 func flagsOf(statuses []string, agent, query string) string {
 	var b strings.Builder
 	for _, s := range statuses {
-		b.WriteString(" --status " + cli.ShellWord(s))
+		b.WriteString(" --status " + s)
 	}
 	if agent != "" {
 		b.WriteString(" --agent " + cli.ShellWord(agent))

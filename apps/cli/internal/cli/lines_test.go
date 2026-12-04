@@ -146,6 +146,8 @@ func TestShellWordIsReadBackAsOneWord(t *testing.T) {
 		"":                    "''",
 		"-rf":                 "'-rf'",
 		"=ls":                 "'=ls'",
+		"-":                   "'-'",
+		"=":                   "'='",
 		"a=b":                 "a=b",
 		"a-b":                 "a-b",
 		"hi!":                 "'hi!'",

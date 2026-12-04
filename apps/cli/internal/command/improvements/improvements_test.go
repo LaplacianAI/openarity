@@ -94,13 +94,13 @@ func TestListShowsAgentKindStatusScopeMarksAgeAndWhyOnOneLine(t *testing.T) {
 	}))
 
 	out, err := clitest.Execute(t, commands, "improvements", "list", "platform",
-		"--status", "waiting", "--status", "Applied", "--agent", "support-bot", "--query", " French ")
+		"--status", "waiting", "--status", " Applied ", "--agent", "support-bot", "--query", " French ")
 	if err != nil {
 		t.Fatalf("improvements list: %v", err)
 	}
 	contains(t, out, "support-bot", "instructions", "waiting", "invariant", "behaviour,cost",
 		"it kept answering in French to English speakers", propID,
-		"--cursor abc", "--status waiting", "--status Applied", "--agent support-bot", "--query French")
+		"--cursor abc", "--status waiting", "--status applied", "--agent support-bot", "--query French")
 
 	var query string
 	for _, e := range script.All() {

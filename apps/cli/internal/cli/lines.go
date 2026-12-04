@@ -146,8 +146,9 @@ func skipString(s string, i int) int {
 }
 
 // shellPlain is what a POSIX shell reads back as itself, with nothing to
-// expand, split or redirect. A word may not start with "-", which a command
-// reads as a flag, or "=", which zsh expands.
+// expand, split or redirect. A word may not start with "=", which zsh
+// expands, or "-", so a value that looks like a flag is seen to be one word;
+// quotes do not stop a command reading it as a flag, which only "--" does.
 var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+:,./][A-Za-z0-9_@%+=:,./-]*$`)
 
 // ShellWord is s as one shell word, for a POSIX shell, in a command oa

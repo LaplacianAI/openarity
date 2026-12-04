@@ -156,7 +156,7 @@ func conversations(cmd *cobra.Command, opts *cli.Options, teamRef string) error 
 	}
 	if len(views) == 0 {
 		opts.Out.Note(opts.Styles.Muted.Render("No conversations with the builder yet. Start one: oa build " +
-			cli.Line(teamRef) + " '<what you want>'"))
+			cli.ShellWord(teamRef) + " '<what you want>'"))
 	}
 	err = opts.Out.Print(views, printer.Options{Table: func(t *printer.Table) {
 		for _, v := range views {

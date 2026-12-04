@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 type timeout struct{}
@@ -39,6 +40,9 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 		{"reset", read(os.NewSyscallError("read", syscall.ECONNRESET)), true},
 		{"broken pipe", posted(&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}), true},
 		{"aborted", read(os.NewSyscallError("read", syscall.ECONNABORTED)), true},
+		{"http2 stream reset", posted(errors.New("stream error: stream ID 1; INTERNAL_ERROR; received from peer")), true},
+		{"http2 goaway", posted(errors.New(`http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=""`)), true},
+		{"http2 connection lost", posted(errors.New("http2: client connection lost")), true},
 		{"refused", dial(os.NewSyscallError("connect", syscall.ECONNREFUSED)), false},
 		{"dial timed out", dial(timeout{}), false},
 		{"interrupted while dialing", dial(context.Canceled), false},
@@ -58,5 +62,20 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 				t.Errorf("%q does not say the servers' tools were lost too", got)
 			}
 		})
+	}
+}
+
+// A wait is said in whole minutes, one of them singular.
+func TestAWaitIsSaidInMinutes(t *testing.T) {
+	t.Parallel()
+	for d, want := range map[time.Duration]string{
+		time.Minute:      "1 minute",
+		90 * time.Second: "1 minute",
+		5 * time.Minute:  "5 minutes",
+		30 * time.Second: "0 minutes",
+	} {
+		if got := minutes(d); got != want {
+			t.Errorf("minutes(%s) = %q, want %q", d, got, want)
+		}
 	}
 }
