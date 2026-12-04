@@ -246,7 +246,7 @@ func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string
 		in.Emit(ctx, agent.ToolCallEvent{ID: id, Name: s.Tool, Arguments: args})
 
 		started := time.Now()
-		out, failure, attach, suspended := invoke(ctx, byName, call)
+		out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
 		if len(attach) > 0 {
 			files.byCall[id] = attach
 			files.order = append(files.order, agent.ToolCall{ID: id, Name: s.Tool})

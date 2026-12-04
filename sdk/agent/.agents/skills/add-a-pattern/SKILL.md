@@ -86,7 +86,7 @@ carrying the first run's messages.
 ## Step 5 — a tool error is not a run error
 
 ```go
-out, failure, attach, suspended := invoke(ctx, byName, call)
+out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
 ```
 
 Every failure becomes text the model reads and can recover from: an unknown
@@ -109,7 +109,7 @@ here, ask me again later" (a person to approve it, a job to finish).
 `invoke` hands that back as its own value, never as result text:
 
 ```go
-out, failure, attach, suspended := invoke(ctx, byName, call)
+out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
 ```
 
 Check the context first, then the suspension: a run cancelled while a tool
@@ -185,7 +185,9 @@ At minimum:
 5. **`ErrTruncated`** — `FinishLength` *with* a tool call present, proving the
    call was not dispatched
 6. **Every `invoke` failure** — unknown tool, bad JSON, nil `Invoke`, tool error
-   — each producing a tool result rather than an error
+   — each producing a tool result rather than an error. Tell an unknown tool
+   with `in.Spec.NoSuchTool(name)`, not your own words: in code mode it says
+   how a script calls the tool
 7. **Cancellation mid-tool** — the run stops, the result carries what happened
 8. **The caller's slice is unchanged** — build it with spare capacity
    (`make([]Message, 1, 4)`) or the bug cannot reproduce

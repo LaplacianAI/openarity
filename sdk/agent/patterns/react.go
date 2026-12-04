@@ -175,7 +175,7 @@ func dispatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 		in.Emit(ctx, agent.ToolCallEvent{ID: call.ID, Name: shown.Name, Arguments: shown.Arguments})
 
 		started := time.Now()
-		out, failure, attach, suspended := invoke(ctx, byName, call)
+		out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
 
 		if ctx.Err() != nil {
 			return results, attached, ctx.Err()
@@ -201,12 +201,13 @@ func dispatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 
 // invoke makes one call. A tool's failure is text the model reads; a
 // suspension is not a failure, and comes back as an error of its own so that
-// no pattern turns it into a result.
-func invoke(ctx context.Context, byName map[string]agent.Tool, call agent.ToolCall,
+// no pattern turns it into a result. A tool the step lacks is told as the
+// spec says, which in code mode is where a script reaches it.
+func invoke(ctx context.Context, spec agent.Spec, byName map[string]agent.Tool, call agent.ToolCall,
 ) (out, failure string, attach []agent.Content, suspended error) {
 	t, ok := byName[call.Name]
 	if !ok {
-		return fmt.Sprintf("there is no tool named %q available in this step", call.Name), "unknown tool", nil, nil
+		return spec.NoSuchTool(call.Name), "unknown tool", nil, nil
 	}
 	if !json.Valid(call.Arguments) {
 		return "the arguments were not valid JSON; call the tool again with corrected arguments", "invalid arguments", nil, nil

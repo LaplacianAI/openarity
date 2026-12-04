@@ -40,8 +40,9 @@ func prelude(guest []Tool, search string) string {
 const codeListMax = 4096
 
 // codeBlock is what the system prompt says about run_code: what a script is,
-// and the tools it can call.
-func codeBlock(guest []Tool, search string, l CodeLimits) Content {
+// and the tools it can call. searchDirect is a search tool the model is
+// given as well.
+func codeBlock(guest []Tool, search string, searchDirect bool, l CodeLimits) Content {
 	var b strings.Builder
 	b.WriteString("You can write scripts. run_code runs JavaScript: the body of an async function, whose return " +
 		"value comes back to you with what it logged. Reach your tools from it, one call after another:\n")
@@ -66,7 +67,12 @@ func codeBlock(guest []Tool, search string, l CodeLimits) Content {
 		}
 		b.WriteString("\n")
 	}
-	if search != "" {
+	switch {
+	case search != "" && searchDirect:
+		fmt.Fprintf(&b, "Call %s yourself to find tools, or from a script as tools.search(args). The %s and %s "+
+			"named above are tools.describe(names) and tools.call(name, args) in a script, and a tool %s finds is "+
+			"called from a script too.\n", search, DescribeToolsName, CallToolName, search)
+	case search != "":
 		fmt.Fprintf(&b, "The %s, %s and %s named above are tools.search(args), tools.describe(names) and "+
 			"tools.call(name, args) in a script.\n", search, DescribeToolsName, CallToolName)
 	}
