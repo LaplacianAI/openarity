@@ -206,6 +206,10 @@ func (c *Client) Start(ctx context.Context, room string, argv []string) error {
 	return c.do(ctx, http.MethodPost, base+"/"+sessionID+"/exec", body, nil, nil)
 }
 
+// Exited cannot tell yet: a room's command that exits is waited on until
+// the keeper's start timeout, as before.
+func (c *Client) Exited(context.Context, string) (*sandbox.Exit, error) { return nil, nil }
+
 // URL is the preview address of port in the room, with the token Daytona wants
 // on every request to it.
 func (c *Client) URL(ctx context.Context, room string, port int) (sandbox.Endpoint, error) {

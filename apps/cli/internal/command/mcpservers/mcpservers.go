@@ -530,7 +530,13 @@ func printServer(opts *cli.Options, s *client.MCPServer, did string) error {
 				table.Row("trust hints", opts.Styles.Warn.Render("on"), "")
 			}
 			if s.LastDiscoveryError != nil && s.LastDiscoveryAt != nil {
-				table.Row("failed", cli.Safe(*s.LastDiscoveryError), s.LastDiscoveryAt.UTC().Format("2006-01-02 15:04"))
+				// A command that exited is told with its last lines, one row
+				// each, so none is quoted onto one line.
+				lines := strings.Split(*s.LastDiscoveryError, "\n")
+				table.Row("failed", cli.Safe(lines[0]), s.LastDiscoveryAt.UTC().Format("2006-01-02 15:04"))
+				for _, line := range lines[1:] {
+					table.Row("", cli.Safe(line), "")
+				}
 			}
 		},
 	})

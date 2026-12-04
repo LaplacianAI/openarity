@@ -26,7 +26,10 @@ type fakeRooms struct {
 	err     error
 	stopped []string
 	resumed []string
+	state   rooms.State
 }
+
+func (f *fakeRooms) State(context.Context, string) (rooms.State, error) { return f.state, f.err }
 
 func (f *fakeRooms) Create(_ context.Context, sp rooms.Spec) (string, error) {
 	if f.err != nil {
@@ -371,5 +374,39 @@ func TestStopAndResumeOfAnUnknownRoomAre404(t *testing.T) {
 		if resp, _ := call(t, "POST", s.URL+p, "Bearer "+token, ""); resp.StatusCode != 404 {
 			t.Errorf("%s = %d", p, resp.StatusCode)
 		}
+	}
+}
+
+func TestStateSaysHowAnExitedCommandEnded(t *testing.T) {
+	t.Parallel()
+	s := setup(t, &fakeRooms{state: rooms.State{Status: rooms.StateExited, ExitCode: 1, Output: "no such package"}})
+	resp, body := call(t, "GET", s.URL+"/v1/rooms/r1", "Bearer "+token, "")
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	want := `{"exit_code":1,"out_of_memory":false,"output":"no such package","state":"exited"}`
+	if strings.TrimSpace(body) != want {
+		t.Fatalf("body = %s, want %s", body, want)
+	}
+}
+
+func TestStateOfARunningCommandIsOnlyThat(t *testing.T) {
+	t.Parallel()
+	s := setup(t, &fakeRooms{state: rooms.State{Status: rooms.StateRunning}})
+	_, body := call(t, "GET", s.URL+"/v1/rooms/r1", "Bearer "+token, "")
+	if strings.TrimSpace(body) != `{"state":"running"}` {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestStateNeedsTheTokenAndARoom(t *testing.T) {
+	t.Parallel()
+	s := setup(t, &fakeRooms{state: rooms.State{Status: rooms.StateExited, Output: "secret-ish"}})
+	if resp, body := call(t, "GET", s.URL+"/v1/rooms/r1", "Bearer wrong", ""); resp.StatusCode != 401 || strings.Contains(body, "secret-ish") {
+		t.Fatalf("a wrong token = %d %s", resp.StatusCode, body)
+	}
+	gone := setup(t, &fakeRooms{err: rooms.ErrNotFound})
+	if resp, _ := call(t, "GET", gone.URL+"/v1/rooms/zz", "Bearer "+token, ""); resp.StatusCode != 404 {
+		t.Fatalf("an unknown room = %d", resp.StatusCode)
 	}
 }

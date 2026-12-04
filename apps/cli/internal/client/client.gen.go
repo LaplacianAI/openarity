@@ -3794,7 +3794,10 @@ type MCPServer struct {
 	// LastDiscoveryError Why the last discovery failed, in the words the caller was
 	// answered with; null when it succeeded or none has run. A server
 	// has failed when this is set. A failure that was the brain's own,
-	// such as the secret store being down, is not recorded. Always sent.
+	// such as the secret store being down, is not recorded. For a
+	// command server whose command exited as it started, it holds the
+	// command's last lines of output (4 KiB at most), the secrets it was
+	// given blanked; every member of the team reads it. Always sent.
 	LastDiscoveryError *string `json:"last_discovery_error,omitempty" yaml:"last_discovery_error,omitempty"`
 
 	// Name Unique within the team, case-insensitively. Each tool reaches the
