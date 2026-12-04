@@ -12,5 +12,8 @@
     "@types/node": "22.19.1",
     "tsx": "4.23.15",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "tar": "8.1.2"
   }
 }
