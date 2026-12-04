@@ -730,7 +730,7 @@ func blank(out string, w Want, token string) string {
 		return out
 	}
 	sort.Slice(olds, func(i, j int) bool { return len(olds[i]) > len(olds[j]) })
-	pairs := make([]string, 0, 2*len(olds))
+	var pairs []string
 	for _, o := range olds {
 		pairs = append(pairs, o, "[secret]")
 	}
