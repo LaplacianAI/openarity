@@ -15,11 +15,13 @@
 # ingress-nginx honours, and a keepalive every 15 seconds, inside any read
 # timeout.
 #
-# The read timeout is raised from the controller's 60 seconds to 300. A
+# The read timeout is raised from the controller's 60 seconds to 330. A
 # command server's first discovery waits up to four minutes for its sandbox
-# room and answers within half a minute of that, and an apply that writes
-# MCP servers discovers them and answers within 4 minutes 35 seconds; at 60 seconds nginx would
-# answer its own 504 first, and the brain's answer would be lost.
+# room and answers within half a minute of that. An apply that writes MCP
+# servers answers within 4 minutes 35 seconds of its write, and oa waits 5
+# minutes for it; nginx waits a little longer than oa, so oa's own message
+# is what the person sees. At 60 seconds nginx would answer its own 504
+# first, and the brain's answer would be lost.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -29,7 +31,7 @@ metadata:
     app.kubernetes.io/part-of: openarity
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "330"
 spec:
   ingressClassName: nginx
   tls:

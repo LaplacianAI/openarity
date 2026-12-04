@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/middleware"
 )
 
@@ -84,16 +86,24 @@ func TestAProposalAppliedLongerThanTheWriteTimeoutIsStillAnswered(t *testing.T) 
 	}
 }
 
-// deadlines records when an answer's write deadline was moved.
+// deadlines records when an answer's write deadline was moved, and how far:
+// each move's length from when it was made. err, when set, is its refusal.
 type deadlines struct {
 	*httptest.ResponseRecorder
-	at []time.Time
+	at    []time.Time
+	moves []time.Duration
+	err   error
 }
 
-func (d *deadlines) SetWriteDeadline(time.Time) error {
-	d.at = append(d.at, time.Now())
-	return nil
+func (d *deadlines) SetWriteDeadline(to time.Time) error {
+	now := time.Now()
+	d.at = append(d.at, now)
+	d.moves = append(d.moves, to.Sub(now))
+	return d.err
 }
+
+// about is whether a move of got is one of want, give or take a second.
+func about(got, want time.Duration) bool { return got > want-time.Second && got <= want }
 
 // The answer's deadline is moved once the apply has written, so the skill
 // files and the transaction before it do not spend the time to write the
@@ -118,43 +128,37 @@ func TestTheAnswersDeadlineIsMovedAfterTheCommit(t *testing.T) {
 	if committed := time.Unix(0, w.committed.Load()); rec.at[0].Before(committed) {
 		t.Errorf("the deadline was moved at %s, before the commit at %s", rec.at[0], committed)
 	}
-}
-
-func (w *world) request(t *testing.T, path string, body any) *http.Request {
-	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewReader(raw(t, body)))
-	req.Header.Set("Content-Type", "application/json")
-	return req
+	if !about(rec.moves[0], applyWindow+api.WriteBudget) {
+		t.Errorf("moved by %s, want the window and the time to write", rec.moves[0])
+	}
 }
 
 // Only an apply that reached its write moves the deadline: one refused
-// before it (no digest, refusals, a stale plan) keeps the server's own, and
-// one whose write failed, which may itself have taken long, is answered on
-// the moved deadline too.
+// before it (no digest, refusals) keeps the server's own, as a stale plan
+// does above. One
+// whose write failed, which may itself have taken long, is answered on a
+// moved deadline too, only as long as writing the answer takes: there is no
+// discovery to wait for.
 func TestTheDeadlineIsMovedOnlyOnceTheApplyHasWritten(t *testing.T) {
 	t.Parallel()
 	bp := withServers(Blueprint{}, "helpdesk")
+	planned := func(bp Blueprint) func(*testing.T, *world) applyRequest {
+		return func(t *testing.T, w *world) applyRequest {
+			return applyRequest{Blueprint: bp, PlanDigest: w.plan(t, bp).Digest}
+		}
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(*world)
 		body  func(*testing.T, *world) applyRequest
 		code  int
-		moved int
+		moved []time.Duration
 	}{
-		{"no digest", func(*world) {}, func(*testing.T, *world) applyRequest { return applyRequest{Blueprint: bp} }, http.StatusBadRequest, 0},
+		{"no digest", func(*world) {}, func(*testing.T, *world) applyRequest { return applyRequest{Blueprint: bp} }, http.StatusBadRequest, nil},
+		{"refused", func(w *world) { w.authz.holds["tool:write"] = false }, planned(bp), http.StatusUnprocessableEntity, nil},
 		{
-			"refused", func(w *world) { w.authz.holds["tool:write"] = false },
-			func(t *testing.T, w *world) applyRequest {
-				return applyRequest{Blueprint: bp, PlanDigest: w.plan(t, bp).Digest}
-			},
-			http.StatusUnprocessableEntity, 0,
-		},
-		{
-			"the write failed", func(w *world) { w.failOn = "delegates" },
-			func(t *testing.T, w *world) applyRequest {
-				return applyRequest{Blueprint: supportTeam(), PlanDigest: w.plan(t, supportTeam()).Digest}
-			},
-			http.StatusInternalServerError, 1,
+			"the write failed", func(w *world) { w.failOn = "delegates" }, planned(supportTeam()), http.StatusInternalServerError,
+			[]time.Duration{api.WriteBudget},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -164,9 +168,112 @@ func TestTheDeadlineIsMovedOnlyOnceTheApplyHasWritten(t *testing.T) {
 			tc.setup(w)
 			rec := &deadlines{ResponseRecorder: httptest.NewRecorder()}
 			w.handler(t).ServeHTTP(rec, w.request(t, "/teams/"+w.team.String()+"/blueprints/apply", body))
-			if rec.Code != tc.code || len(rec.at) != tc.moved {
-				t.Errorf("status %d, deadline moved %d times; want %d and %d: %s", rec.Code, len(rec.at), tc.code, tc.moved, rec.Body)
-			}
+			moved(t, rec, tc.code, tc.moved)
 		})
 	}
+}
+
+// moved fails unless rec answered code, its deadline moved by each of want.
+func moved(t *testing.T, rec *deadlines, code int, want []time.Duration) {
+	t.Helper()
+	if rec.Code != code || len(rec.moves) != len(want) {
+		t.Fatalf("status %d, deadline moved %v; want %d and %v: %s", rec.Code, rec.moves, code, want, rec.Body)
+	}
+	for i := range want {
+		if !about(rec.moves[i], want[i]) {
+			t.Errorf("moved by %s, want %s", rec.moves[i], want[i])
+		}
+	}
+}
+
+// A proposal applied moves the deadline as an apply does: not for a stale
+// plan, and only for writing the answer when its write failed.
+func TestAProposalsDeadlineIsMovedOnlyOnceItHasWritten(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		stale  bool
+		failOn string
+		code   int
+		moved  []time.Duration
+	}{
+		{"a stale plan", true, "", http.StatusConflict, nil},
+		{"the write failed", false, "delegates", http.StatusInternalServerError, []time.Duration{api.WriteBudget}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			got, err := w.propose(t, w.builderRun(t, "group", nil), delegatingTeam())
+			if err != nil {
+				t.Fatalf("propose: %v", err)
+			}
+			p, code := w.proposal(t, got.ID)
+			if code != http.StatusOK || p.Plan == nil {
+				t.Fatalf("proposal %d %+v has no plan", code, p)
+			}
+			digest := p.Plan.Digest
+			if tc.stale {
+				digest = "stale"
+			}
+			w.failOn = tc.failOn
+			rec := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+			w.handler(t).ServeHTTP(rec, w.request(t, "/teams/"+w.team.String()+"/proposals/"+got.ID.String()+"/apply",
+				applyProposal{PlanDigest: digest}))
+			moved(t, rec, tc.code, tc.moved)
+		})
+	}
+}
+
+// A deadline the connection will not move is logged on both apply routes,
+// and the apply goes ahead: the answer may be cut, the write is not undone.
+func TestARefusedDeadlineIsLoggedAndTheApplyStands(t *testing.T) {
+	t.Parallel()
+	closing := errors.New("the connection is closing")
+	w := newWorld(t)
+	w.logs = &syncBuffer{}
+	bp := withServers(Blueprint{}, "helpdesk")
+	rec := &deadlines{ResponseRecorder: httptest.NewRecorder(), err: closing}
+	w.handler(t).ServeHTTP(rec, w.request(t, "/teams/"+w.team.String()+"/blueprints/apply",
+		applyRequest{Blueprint: bp, PlanDigest: w.plan(t, bp).Digest}))
+	if rec.Code != http.StatusOK || !strings.Contains(w.logs.String(), "write timeout") {
+		t.Errorf("apply: status %d, logs %q; want 200 and the refusal logged", rec.Code, w.logs.String())
+	}
+
+	w.logs = &syncBuffer{}
+	got, err := w.propose(t, w.builderRun(t, "group", nil), builtTeam())
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	p, _ := w.proposal(t, got.ID)
+	rec = &deadlines{ResponseRecorder: httptest.NewRecorder(), err: closing}
+	w.handler(t).ServeHTTP(rec, w.request(t, "/teams/"+w.team.String()+"/proposals/"+got.ID.String()+"/apply",
+		applyProposal{PlanDigest: p.Plan.Digest}))
+	if rec.Code != http.StatusOK || !strings.Contains(w.logs.String(), "write timeout") {
+		t.Errorf("proposal: status %d, logs %q; want 200 and the refusal logged", rec.Code, w.logs.String())
+	}
+}
+
+func (w *world) request(t *testing.T, path string, body any) *http.Request {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewReader(raw(t, body)))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+// delegatingTeam is the builder's team with a delegate, so a failOn of
+// "delegates" fails its write.
+func delegatingTeam() map[string]any {
+	team := builtTeam()
+	agent := func(name string) map[string]any {
+		return map[string]any{
+			"name": name, "instructions": "Help.", "pattern": "react", "max_steps": 10,
+			"model": map[string]any{"name": "m", "max_tokens": 1024},
+		}
+	}
+	triage := agent("triage")
+	triage["skills"] = []string{"support-faq"}
+	triage["delegation"] = "listed"
+	triage["delegates"] = []string{"writer"}
+	team["agents"] = []any{triage, agent("writer")}
+	return team
 }

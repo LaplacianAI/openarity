@@ -374,8 +374,9 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 			}
 			discovering(opts, plan)
 			res, err := slow.ApplyProposalWithResponse(cmd.Context(), team, id, client.ProposalApply{PlanDigest: plan.Digest})
+			next := "oa proposals get " + cli.Line(args[0]) + " " + id.String() + " says whether it was applied"
 			if err != nil {
-				return unanswered(err, "oa proposals get "+cli.Line(args[0])+" "+id.String()+" says whether it was applied")
+				return unanswered(err, args[0], next)
 			}
 			if res.StatusCode() == http.StatusConflict && res.JSON409 == nil {
 				return cli.APIError(res.StatusCode(), res.Body)
@@ -383,7 +384,7 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 			return applied(opts, args[0], &client.ApplyBlueprintResponse{
 				Body: res.Body, HTTPResponse: res.HTTPResponse,
 				JSON200: res.JSON200, JSON409: res.JSON409, JSON422: res.JSON422,
-			})
+			}, next)
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "apply without asking")

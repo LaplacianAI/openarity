@@ -49,6 +49,26 @@ type world struct {
 	probe fakeDiscoverer
 	// committed is when the last transaction committed, in Unix nanoseconds.
 	committed atomic.Int64
+	// logs, when set, is where the routes log.
+	logs *syncBuffer
+}
+
+// syncBuffer is a log the routes and the test both reach.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func newWorld(t *testing.T) *world {
@@ -234,7 +254,11 @@ func (w *world) handler(t *testing.T) http.Handler {
 			t.Fatalf("route: %v", err)
 		}
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	out := io.Discard
+	if w.logs != nil {
+		out = w.logs
+	}
+	logger := slog.New(slog.NewTextHandler(out, nil))
 	mux := http.NewServeMux()
 	New(logger, w, w.authz, &w.objects, &w.refresh, loops).Register(mux, api.NewGuard(rs, w.authz, liveTeams{}, logger))
 
