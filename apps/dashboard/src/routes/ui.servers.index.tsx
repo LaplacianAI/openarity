@@ -547,7 +547,7 @@ function ServerDetail({
         ) : null}
         {server.last_discovery_error ? (
           // The brain's words, as the caller was told them.
-          <p className="rounded-lg bg-failed/8 px-3 py-2 font-mono text-xs text-failed">
+          <p className="whitespace-pre-wrap break-words rounded-lg bg-failed/8 px-3 py-2 font-mono text-xs text-failed">
             {server.last_discovery_error}
           </p>
         ) : null}

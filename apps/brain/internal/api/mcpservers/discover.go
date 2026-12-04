@@ -131,6 +131,13 @@ func (rf *Refresher) failure(row db.McpServer, err error) (f *Failure, ours bool
 			return nil, true
 		}
 		rf.logger.Warn("MCP server room failed", "server", row.ID, "error", err)
+		// How it ended, and its last output with the room's secrets blanked:
+		// the server's own reason, stored as its last error, which any
+		// member of the team reads.
+		var exit *sandbox.ExitError
+		if errors.As(err, &exit) {
+			return &Failure{exit.Detail(), http.StatusBadGateway}, false
+		}
 		if errors.Is(err, sandbox.ErrNotReady) {
 			return &Failure{"the server's sandbox room did not start in time", http.StatusGatewayTimeout}, false
 		}

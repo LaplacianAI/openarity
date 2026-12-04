@@ -180,6 +180,10 @@ func (c *Client) Start(ctx context.Context, roomID string, argv []string) error 
 	return c.startProcess(ctx, r, detail.EnvdAccessToken, argv)
 }
 
+// Exited cannot tell yet: a room's command that exits is waited on until
+// the keeper's start timeout, as before.
+func (c *Client) Exited(context.Context, string) (*sandbox.Exit, error) { return nil, nil }
+
 // URL is https://<port>-<id>.<domain>, with the traffic token the room was
 // made with.
 func (c *Client) URL(_ context.Context, roomID string, port int) (sandbox.Endpoint, error) {

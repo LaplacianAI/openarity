@@ -188,6 +188,11 @@ func TestEachDiscoveryFailureHasItsStatus(t *testing.T) {
 			fmt.Errorf("%w: %w: the room answered 503 from vault.corp", discovery.ErrRoom, sandbox.ErrNotReady),
 			http.StatusGatewayTimeout, "sandbox room did not start in time",
 		},
+		"a room whose command exited": {
+			fmt.Errorf("%w: making the room: %w", discovery.ErrRoom,
+				&sandbox.ExitError{Exit: sandbox.Exit{Code: 1, Output: "No solution found for linkedin-api-mcp"}}),
+			http.StatusBadGateway, "exited as it started (exit code 1). Its last output:\nNo solution found for linkedin-api-mcp",
+		},
 		"a sandbox still being prepared": {
 			fmt.Errorf("%w: %w", discovery.ErrRoom, sandbox.ErrPreparing),
 			http.StatusServiceUnavailable, "still being prepared",

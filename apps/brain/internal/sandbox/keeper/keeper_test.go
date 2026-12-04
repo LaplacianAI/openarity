@@ -945,3 +945,51 @@ func TestFindGivenUpOnIsNotARoomGone(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A room whose command exits as it starts is said at once, with how it
+// ended and its secrets blanked, not after the start timeout; it is deleted
+// as one that did not start is.
+func TestARoomWhoseCommandExitsIsSaidAtOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Exit = &sandbox.Exit{Code: 1, Output: "LINKEDIN_COOKIE=li_at-secret is not valid"}
+	k := w.keeper().Starting(5*time.Second, 10*time.Millisecond)
+	wt := want()
+	wt.Secrets = map[string]string{"LINKEDIN_COOKIE": "li_at-secret"}
+
+	began := time.Now()
+	_, err := k.Ensure(t.Context(), w.owner, w.team, wt)
+
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("it took %v, want well inside the 5s start timeout", took)
+	}
+	var e *sandbox.ExitError
+	if !errors.As(err, &e) || e.Code != 1 || e.Output != "LINKEDIN_COOKIE=[secret] is not valid" {
+		t.Fatalf("err = %v, want an ExitError with code 1 and the cookie blanked", err)
+	}
+	if w.rooms.Live() != 0 {
+		t.Errorf("%d rooms are still there, want the one that exited deleted", w.rooms.Live())
+	}
+	if n := countRows(t, w, `SELECT count(*) FROM sandbox_rooms`); n != 0 {
+		t.Errorf("%d rows were saved, want none", n)
+	}
+}
+
+// A provider that cannot tell is asked, and the room waited on as before.
+func TestARoomWhoseProviderCannotTellIsWaitedOn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.NeverHealthy = true
+	k := w.keeper().Starting(200*time.Millisecond, 10*time.Millisecond)
+
+	_, err := k.Ensure(t.Context(), w.owner, w.team, want())
+
+	if !errors.Is(err, sandbox.ErrNotReady) || errors.Is(err, sandbox.ErrExited) {
+		t.Fatalf("err = %v, want ErrNotReady", err)
+	}
+	if w.rooms.ExitedAsks() == 0 {
+		t.Error("the provider was never asked whether the command exited")
+	}
+}

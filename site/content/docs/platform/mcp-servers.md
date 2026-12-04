@@ -114,6 +114,18 @@ has two and a half minutes to start and finish the MCP `initialize` handshake;
 one that takes longer is stopped, and discovery says the room did not start in
 time.
 
+**A command that exits as it starts**, such as a package name mistyped or a
+variable it needs left unset, is said within seconds on sandboxd. Discovery
+answers with its exit code and the last lines it printed (4 KiB at most), and
+stores them as the server's last error, which the dashboard and
+`oa mcp-servers get` show. **Every member of the team can read that error**,
+not only those who may run a discovery. The secrets the server was given are
+blanked out of it, as given and in their JSON-escaped, URL-escaped and base64
+forms; anything else the command printed, its plain variables among it, is
+shown as it was. A run that calls the server hears only that it exited, with
+its code: a guest in the conversation may read a run's errors. On E2B and
+Daytona the discovery still waits the full start limit.
+
 **A file a command server saves** stays in its room. Some servers write a file
 to disk and answer with its path rather than its bytes, as `mcp-mail-server`'s
 `save_attachment` does. The agent keeps one with

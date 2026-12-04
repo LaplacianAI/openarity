@@ -276,6 +276,32 @@ func TestGetShowsTheLastFailedDiscovery(t *testing.T) {
 	}
 }
 
+// A failure of several lines, as a command that exited is told, prints one
+// row a line, each made safe: none is quoted onto one line.
+func TestGetShowsAFailureOfSeveralLinesARowEach(t *testing.T) {
+	failed := strings.Replace(github, `"discovered_at"`,
+		`"last_discovery_error":"the command exited (exit code 1). Its last output:\nerror: no such package\nbad\u001b[2J","last_discovery_at":"2026-11-04T09:30:00Z","discovered_at"`, 1)
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/mcp-servers/{serverID}": {Status: http.StatusOK, Body: failed},
+	}))
+
+	out, err := clitest.Execute(t, commands, "mcp-servers", "get", "platform", "github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, `\n`) || strings.Contains(out, "\x1b") {
+		t.Errorf("a line break was quoted, or an escape printed:\n%q", out)
+	}
+	for _, want := range []string{"Its last output:", "\n", "error: no such package"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "error: no such package") < strings.Index(out, "Its last output:") {
+		t.Errorf("the lines are out of order:\n%s", out)
+	}
+}
+
 func TestGetSaysNothingOfFailureWhenTheLastDiscoveryWorked(t *testing.T) {
 	clitest.Routes(t, routes(map[string]clitest.Reply{
 		"GET /teams/{id}/mcp-servers/{serverID}": {Status: http.StatusOK, Body: github},
