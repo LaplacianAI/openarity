@@ -11,11 +11,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -224,15 +224,7 @@ func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse,
 }
 
 // slowWait is how long both applies wait, as their help and note say it.
-var slowWait = minutes(cli.SlowTimeout)
-
-// minutes is d in whole minutes, said as a person would.
-func minutes(d time.Duration) string {
-	if n := int(d.Minutes()); n != 1 {
-		return fmt.Sprint(n) + " minutes"
-	}
-	return "1 minute"
-}
+var slowWait = count(int(cli.SlowTimeout.Minutes()), "minute")
 
 // waits is what both applies say of the discovery after the write.
 var waits = "Once it is written, the MCP servers it wrote are asked for their tools, and\n" +
@@ -273,11 +265,12 @@ func unanswered(err error, team, next string) error {
 }
 
 // maybeSent is whether a request that failed may have reached the brain: a
-// timeout, an interrupt or a dropped connection after it was dialed. A
-// connection never made, or a name never resolved, sent nothing, whatever
-// ended it. It errs towards yes, which only costs a needless check: an
-// interrupt between the dial and the send, and a TLS handshake that timed
-// out, are said as maybe sent.
+// timeout, an interrupt or a dropped connection after it was dialed. A dial
+// or a name lookup that failed sent nothing. Anything else it cannot tell
+// apart errs towards yes, which only costs a needless check: an interrupt
+// while waiting for a connection, a proxy's CONNECT or a TLS handshake that
+// timed out, and a stream the server refused or a GOAWAY for a request it
+// never took are said as maybe sent.
 func maybeSent(err error) bool {
 	var op *net.OpError
 	var dns *net.DNSError
@@ -291,9 +284,16 @@ func maybeSent(err error) bool {
 }
 
 // http2Dropped is an HTTP/2 connection or stream ended under a request, as a
-// proxy that speaks HTTP/2 ends one. Go does not export these errors, so
-// they are told by what they say.
+// proxy that speaks HTTP/2 ends one. net/http carries its own copy of
+// HTTP/2 and does not export its errors (golang.org/x/net/http2's are other
+// types), so they are told by what they say, as Go 1.27 says them;
+// TestARealHTTP2ResetMayHaveBeenWritten fails if a release rewords them.
+// The request's URL is left out of what is read.
 func http2Dropped(err error) bool {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
 	s := err.Error()
 	return strings.Contains(s, "stream error: stream ID ") ||
 		strings.Contains(s, "http2: server sent GOAWAY and closed the connection") ||

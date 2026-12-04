@@ -161,8 +161,11 @@ func TestShellWordIsReadBackAsOneWord(t *testing.T) {
 		"a\tb":                "'a    b'", // Line spaces the tab
 		"two\nlines":          "'two lines'",
 	} {
-		if got := ShellWord(in); got != want {
-			t.Errorf("ShellWord(%q) = %s, want %s", in, got, want)
-		}
+		t.Run(in, func(t *testing.T) {
+			t.Parallel()
+			if got := ShellWord(in); got != want {
+				t.Errorf("ShellWord(%q) = %s, want %s", in, got, want)
+			}
+		})
 	}
 }

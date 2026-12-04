@@ -5,12 +5,13 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 type timeout struct{}
@@ -43,6 +44,8 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 		{"http2 stream reset", posted(errors.New("stream error: stream ID 1; INTERNAL_ERROR; received from peer")), true},
 		{"http2 goaway", posted(errors.New(`http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=""`)), true},
 		{"http2 connection lost", posted(errors.New("http2: client connection lost")), true},
+		{"not an http2 stream error", posted(errors.New("stream error: closed")), false},
+		{"http2 words in the url", &url.Error{Op: "Post", URL: "https://brain.example/stream error: stream ID 1", Err: errors.New("bad request")}, false},
 		{"refused", dial(os.NewSyscallError("connect", syscall.ECONNREFUSED)), false},
 		{"dial timed out", dial(timeout{}), false},
 		{"interrupted while dialing", dial(context.Canceled), false},
@@ -65,17 +68,55 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 	}
 }
 
-// A wait is said in whole minutes, one of them singular.
+// The wait is said in minutes, one of them singular.
 func TestAWaitIsSaidInMinutes(t *testing.T) {
 	t.Parallel()
-	for d, want := range map[time.Duration]string{
-		time.Minute:      "1 minute",
-		90 * time.Second: "1 minute",
-		5 * time.Minute:  "5 minutes",
-		30 * time.Second: "0 minutes",
-	} {
-		if got := minutes(d); got != want {
-			t.Errorf("minutes(%s) = %q, want %q", d, got, want)
-		}
+	if got := count(1, "minute"); got != "1 minute" {
+		t.Errorf("count(1) = %q", got)
+	}
+	if slowWait != "5 minutes" {
+		t.Errorf("slowWait = %q, want 5 minutes", slowWait)
+	}
+}
+
+// An HTTP/2 stream the server resets, before its answer starts or partway
+// through it, may have been written: the error Go really gives, not a copy
+// of its text, so a release that rewords it fails here.
+func TestARealHTTP2ResetMayHaveBeenWritten(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		started bool
+	}{{"before the answer", false}, {"during the answer", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.started {
+					w.WriteHeader(http.StatusOK)
+					if err := http.NewResponseController(w).Flush(); err != nil {
+						t.Error(err)
+					}
+				}
+				panic(http.ErrAbortHandler)
+			}))
+			srv.EnableHTTP2 = true
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req)
+			if err == nil {
+				if resp.ProtoMajor != 2 {
+					t.Fatalf("spoke %s, want HTTP/2", resp.Proto)
+				}
+				_, err = io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+			}
+			if err == nil || !maybeSent(err) {
+				t.Errorf("%v: want it said as maybe sent", err)
+			}
+		})
 	}
 }

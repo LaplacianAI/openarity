@@ -295,16 +295,10 @@ func lost(err error, hint string) bool {
 	return err != nil && strings.Contains(err.Error(), "may have been written") && strings.Contains(err.Error(), hint)
 }
 
-// said is whether err is a lost answer with hint when want is true, and an
-// error that does not say it may have been written when it is false.
-func said(err error, hint string, want bool) bool {
-	if err == nil {
-		return false
-	}
-	if want {
-		return lost(err, hint)
-	}
-	return !strings.Contains(err.Error(), "may have been written")
+// notLost is whether err is an error that does not say an apply may have
+// been written. It takes a hint only to stand in for lost.
+func notLost(err error, _ string) bool {
+	return err != nil && !strings.Contains(err.Error(), "may have been written")
 }
 
 // A proxy in front of the brain giving up (502, 503, 504) is a lost answer,
@@ -315,12 +309,12 @@ func TestAProxyGivingUpIsALostAnswer(t *testing.T) {
 	cli.SetTimeouts(t, testOrdinary, testSlow)
 	for _, tc := range []struct {
 		status int
-		lost   bool
+		said   func(err error, hint string) bool
 	}{
-		{http.StatusBadGateway, true},
-		{http.StatusServiceUnavailable, true},
-		{http.StatusGatewayTimeout, true},
-		{http.StatusInternalServerError, false},
+		{http.StatusBadGateway, lost},
+		{http.StatusServiceUnavailable, lost},
+		{http.StatusGatewayTimeout, lost},
+		{http.StatusInternalServerError, notLost},
 	} {
 		t.Run(http.StatusText(tc.status), func(t *testing.T) {
 			clitest.Routes(t, map[string]clitest.Reply{
@@ -330,12 +324,12 @@ func TestAProxyGivingUpIsALostAnswer(t *testing.T) {
 				"POST /teams/{id}/proposals/{proposalID}/apply": {Status: tc.status, Body: "<html>gateway</html>"},
 			})
 			_, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
-			if !said(err, "oa plan "+applyTeam, tc.lost) {
-				t.Errorf("apply: %v; want lost %v", err, tc.lost)
+			if !tc.said(err, "oa plan "+applyTeam) {
+				t.Errorf("apply: %v", err)
 			}
 			_, err = clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
-			if !said(err, "oa proposals get "+applyTeam, tc.lost) {
-				t.Errorf("proposals apply: %v; want lost %v", err, tc.lost)
+			if !tc.said(err, "oa proposals get "+applyTeam) {
+				t.Errorf("proposals apply: %v", err)
 			}
 		})
 	}
