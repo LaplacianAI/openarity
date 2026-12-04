@@ -286,15 +286,18 @@ func maybeSent(err error) bool {
 // http2Dropped is an HTTP/2 connection or stream ended under a request, as a
 // proxy that speaks HTTP/2 ends one. net/http carries its own copy of
 // HTTP/2 and does not export its errors (golang.org/x/net/http2's are other
-// types), so they are told by what they say, as Go 1.27 says them;
-// TestARealHTTP2ResetMayHaveBeenWritten fails if a release rewords them.
-// The request's URL is left out of what is read.
+// types), so they are told by what they say, as Go 1.27 says them.
+// TestARealHTTP2ResetMayHaveBeenWritten fails if a release rewords the
+// stream reset; the GOAWAY and lost-connection texts are copied from Go's
+// source, as nothing short of a hand-made server sends them. The request's
+// URL is left out of what is read.
 func http2Dropped(err error) bool {
+	cause := err
 	var ue *url.Error
-	if errors.As(err, &ue) {
-		err = ue.Err
+	if errors.As(err, &ue) && ue.Err != nil {
+		cause = ue.Err
 	}
-	s := err.Error()
+	s := cause.Error()
 	return strings.Contains(s, "stream error: stream ID ") ||
 		strings.Contains(s, "http2: server sent GOAWAY and closed the connection") ||
 		strings.Contains(s, "http2: client connection lost")

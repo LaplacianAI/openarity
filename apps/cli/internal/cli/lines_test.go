@@ -162,7 +162,6 @@ func TestShellWordIsReadBackAsOneWord(t *testing.T) {
 		"two\nlines":          "'two lines'",
 	} {
 		t.Run(in, func(t *testing.T) {
-			t.Parallel()
 			if got := ShellWord(in); got != want {
 				t.Errorf("ShellWord(%q) = %s, want %s", in, got, want)
 			}

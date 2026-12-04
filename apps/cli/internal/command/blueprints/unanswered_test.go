@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 type timeout struct{}
@@ -46,6 +47,7 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 		{"http2 connection lost", posted(errors.New("http2: client connection lost")), true},
 		{"not an http2 stream error", posted(errors.New("stream error: closed")), false},
 		{"http2 words in the url", &url.Error{Op: "Post", URL: "https://brain.example/stream error: stream ID 1", Err: errors.New("bad request")}, false},
+		{"a url error with no cause", &url.Error{Op: "Post", URL: "https://brain.example/apply"}, false},
 		{"refused", dial(os.NewSyscallError("connect", syscall.ECONNREFUSED)), false},
 		{"dial timed out", dial(timeout{}), false},
 		{"interrupted while dialing", dial(context.Canceled), false},
@@ -102,20 +104,24 @@ func TestARealHTTP2ResetMayHaveBeenWritten(t *testing.T) {
 			srv.EnableHTTP2 = true
 			srv.StartTLS()
 			t.Cleanup(srv.Close)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader("{}"))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("{}"))
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The reset comes back from Do, or, once the answer has
+			// started, from reading its body.
 			resp, err := srv.Client().Do(req)
 			if err == nil {
+				defer func() { _ = resp.Body.Close() }()
 				if resp.ProtoMajor != 2 {
 					t.Fatalf("spoke %s, want HTTP/2", resp.Proto)
 				}
 				_, err = io.ReadAll(resp.Body)
-				_ = resp.Body.Close()
 			}
-			if err == nil || !maybeSent(err) {
-				t.Errorf("%v: want it said as maybe sent", err)
+			if err == nil || !http2Dropped(err) || !maybeSent(err) {
+				t.Errorf("%v: want it told as an HTTP/2 reset, and said as maybe sent", err)
 			}
 		})
 	}

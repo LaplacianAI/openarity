@@ -296,8 +296,8 @@ func lost(err error, hint string) bool {
 }
 
 // notLost is whether err is an error that does not say an apply may have
-// been written. It takes a hint only to stand in for lost.
-func notLost(err error, _ string) bool {
+// been written.
+func notLost(err error) bool {
 	return err != nil && !strings.Contains(err.Error(), "may have been written")
 }
 
@@ -309,12 +309,12 @@ func TestAProxyGivingUpIsALostAnswer(t *testing.T) {
 	cli.SetTimeouts(t, testOrdinary, testSlow)
 	for _, tc := range []struct {
 		status int
-		said   func(err error, hint string) bool
+		lost   bool
 	}{
-		{http.StatusBadGateway, lost},
-		{http.StatusServiceUnavailable, lost},
-		{http.StatusGatewayTimeout, lost},
-		{http.StatusInternalServerError, notLost},
+		{http.StatusBadGateway, true},
+		{http.StatusServiceUnavailable, true},
+		{http.StatusGatewayTimeout, true},
+		{http.StatusInternalServerError, false},
 	} {
 		t.Run(http.StatusText(tc.status), func(t *testing.T) {
 			clitest.Routes(t, map[string]clitest.Reply{
@@ -324,12 +324,12 @@ func TestAProxyGivingUpIsALostAnswer(t *testing.T) {
 				"POST /teams/{id}/proposals/{proposalID}/apply": {Status: tc.status, Body: "<html>gateway</html>"},
 			})
 			_, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
-			if !tc.said(err, "oa plan "+applyTeam) {
-				t.Errorf("apply: %v", err)
+			if tc.lost && !lost(err, "oa plan "+applyTeam) || !tc.lost && !notLost(err) {
+				t.Errorf("apply: %v; want lost %v", err, tc.lost)
 			}
 			_, err = clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
-			if !tc.said(err, "oa proposals get "+applyTeam) {
-				t.Errorf("proposals apply: %v", err)
+			if tc.lost && !lost(err, "oa proposals get "+applyTeam) || !tc.lost && !notLost(err) {
+				t.Errorf("proposals apply: %v; want lost %v", err, tc.lost)
 			}
 		})
 	}

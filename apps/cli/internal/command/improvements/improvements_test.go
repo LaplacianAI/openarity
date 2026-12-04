@@ -419,6 +419,27 @@ func TestLineDiffOfAnAddedFileBuildsNoTable(t *testing.T) {
 	}
 }
 
+// A listing with no status asked for names none on its next page, so the
+// next page lists what this one did.
+func TestTheNextPageHintCarriesNoStatusNotAskedFor(t *testing.T) {
+	script := clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/improvements": {Status: http.StatusOK, Body: `{"items":[` + proposal("waiting", "") + `],"next_cursor":"abc"}`},
+	}))
+	out, err := clitest.Execute(t, commands, "improvements", "list", "platform")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	contains(t, out, "oa improvements list platform --cursor abc")
+	if strings.Contains(out, "--status") {
+		t.Errorf("the hint names a status nobody asked for:\n%s", out)
+	}
+	for _, e := range script.All() {
+		if e.Path == "/teams/"+teamID+"/improvements" && strings.Contains(e.Query, "status") {
+			t.Errorf("asked with %q, want no status", e.Query)
+		}
+	}
+}
+
 // The next-page hints name the team as a shell reads it back, beside the
 // filters they already quote.
 func TestTheNextPageHintsQuoteTheTeam(t *testing.T) {
