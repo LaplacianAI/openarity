@@ -62,6 +62,7 @@ type fakeStore struct {
 	others        int64
 	othersErr     error
 	othersAsked   []db.CountOtherAgentsParams
+	mem           *fakeMemories
 }
 
 func (f *fakeStore) GetAgent(_ context.Context, id uuid.UUID) (db.Agent, error) {

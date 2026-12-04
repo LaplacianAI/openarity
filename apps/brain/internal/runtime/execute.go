@@ -41,6 +41,7 @@ type Store interface {
 	InsertEventReply(ctx context.Context, arg db.InsertEventReplyParams) (int64, error)
 	IdleSessionOf(ctx context.Context, runID uuid.UUID) (db.IdleSessionOfRow, error)
 	SessionIsIdle(ctx context.Context, sessionID uuid.UUID) (bool, error)
+	TouchMemories(ctx context.Context, ids []uuid.UUID) error
 	TxStore
 	ListRunApprovals(ctx context.Context, runID uuid.UUID) ([]db.Approval, error)
 	AdoptChild(ctx context.Context, arg db.AdoptChildParams) (db.Run, error)
@@ -407,13 +408,20 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	defer built.Close()
 	built.Spec = forChannel(row, built.Spec)
 	*model = built.Spec.Model.Name
+	if len(built.memories) > 0 {
+		// When each was last used, for the unused ones the improver proposes
+		// to drop; a run is not held up by it.
+		if err := e.store.TouchMemories(context.WithoutCancel(ctx), built.memories); err != nil {
+			e.logger.WarnContext(ctx, "memories' use not recorded", "run", row.ID, "err", err)
+		}
+	}
 	// Before a resume carries on the delegates its worker left, so a root
 	// already listens for them.
 	tell, known := e.tellerOf(context.WithoutCancel(ctx), row)
 	nudger, leave := e.nudgerFor(row, built, tell != nil, known)
 	defer leave()
 
-	resuming, msgs, err := e.begin(ctx, row, msgs)
+	resuming, msgs, err := e.begin(ctx, row, msgs, built.memory)
 	if err != nil {
 		return "", "", err
 	}

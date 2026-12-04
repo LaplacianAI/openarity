@@ -59,6 +59,8 @@ tags:
     description: Runs started on the clock, what each did, and a team's limits for them
   - name: watchers
     description: Runs started when a web page or a feed changes, and what each look saw
+  - name: memories
+    description: What a team's agents remember about the team, its agents, its conversations and each person
   - name: improvements
     description: Changes a team's agents propose to their own harness, and a person's decision on each
 
@@ -3142,6 +3144,415 @@ paths:
               schema:
                 $ref: "#/components/schemas/Approval"
 
+  /teams/{id}/memories:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: listMemories
+      tags: [memories]
+      summary: List one owner's memories
+      description: |
+        Requires `memory:read` in this team. The team's memories, or an
+        agent's (`agent`), or a group conversation's (`session`), which also
+        requires `session:read_all`. Newest first; active only unless
+        `status` asks for others. A person's own memory is never listed
+        here, for anyone: it is under `/me/memories`.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Query"
+        - name: scope
+          in: query
+          description: team, agent or conversation; inferred from `agent` or `session` when left out.
+          schema:
+            type: string
+            enum: [team, agent, conversation]
+        - name: agent
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: session
+          in: query
+          description: The group conversation.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/MemoryStatus"
+      responses:
+        "200":
+          description: A page of memories
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addMemory
+      tags: [memories]
+      summary: Add a memory
+      description: |
+        The team's requires `memory:write`, an agent's `agent:write`, and a
+        group conversation's `session:read_all`. The text is at most the
+        team's `memory_max_chars`, and any control or invisible character
+        refuses it. Marked `always`, it goes in every prompt of its owner's
+        runs, within the team's `memory_always_bytes`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddMemoryRequest"
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Refused as things stand: the owner's always block or count is
+            full (the message says how much is used), memory is off for the
+            team, or the memory's state does not allow it.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the team's always block would be 2100 bytes, over its 2048 (1900 used); take a memory out of it first"]
+  /teams/{id}/memories/{memoryID}:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: memoryID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getMemory
+      tags: [memories]
+      summary: Read a memory
+      description: Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+      responses:
+        "200":
+          description: The memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: editMemory
+      tags: [memories]
+      summary: Edit a memory
+      description: |
+        Takes the permission adding one of its scope takes. Each field left
+        out keeps what the memory holds; `valid_until` sent as null clears
+        it. The edit is a new memory that replaces this one, which is kept
+        as `replaced` and can be restored. Only an active memory is edited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EditMemoryRequest"
+      responses:
+        "200":
+          description: The memory that replaces it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Refused as things stand: the owner's always block or count is
+            full (the message says how much is used), memory is off for the
+            team, or the memory's state does not allow it.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the team's always block would be 2100 bytes, over its 2048 (1900 used); take a memory out of it first"]
+    delete:
+      operationId: dropMemory
+      tags: [memories]
+      summary: Drop a memory
+      description: Takes the permission adding one of its scope takes. The memory is kept as `dropped`, and can be restored.
+      responses:
+        "204":
+          description: Dropped
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Refused as things stand: the owner's always block or count is
+            full (the message says how much is used), memory is off for the
+            team, or the memory's state does not allow it.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the team's always block would be 2100 bytes, over its 2048 (1900 used); take a memory out of it first"]
+  /teams/{id}/memories/{memoryID}/history:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: memoryID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getMemoryHistory
+      tags: [memories]
+      summary: A memory's history
+      description: Every memory of its chain, newest first; the ones it replaced and the ones that replaced it.
+      responses:
+        "200":
+          description: The chain
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Memory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /teams/{id}/memories/{memoryID}/restore:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: memoryID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: restoreMemory
+      tags: [memories]
+      summary: Restore a memory
+      description: |
+        Takes the permission adding one of its scope takes. A dropped or
+        replaced memory is made active again; the active memory that
+        replaced it, if any, is replaced by it.
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Refused as things stand: the owner's always block or count is
+            full (the message says how much is used), memory is off for the
+            team, or the memory's state does not allow it.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the team's always block would be 2100 bytes, over its 2048 (1900 used); take a memory out of it first"]
+  /teams/{id}/me/memories:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: listMyMemories
+      tags: [memories]
+      summary: List what the team's agents remember about you
+      description: |
+        Any member. Only the caller's own: nobody else reads them, an admin
+        included. They are used only in runs for the caller alone.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Query"
+      responses:
+        "200":
+          description: A page of memories
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addMyMemory
+      tags: [memories]
+      summary: Add a memory about yourself
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyMemoryRequest"
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Refused as things stand: the owner's always block or count is
+            full (the message says how much is used), memory is off for the
+            team, or the memory's state does not allow it.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the team's always block would be 2100 bytes, over its 2048 (1900 used); take a memory out of it first"]
+    delete:
+      operationId: forgetMyMemories
+      tags: [memories]
+      summary: Forget everything the team's agents remember about you
+      description: Deletes every one of the caller's memories in the team. Nothing is kept.
+      responses:
+        "200":
+          description: How many were deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ForgottenMemories"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /teams/{id}/me/memories/{memoryID}:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: memoryID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: editMyMemory
+      tags: [memories]
+      summary: Edit a memory about yourself
+      description: Another person's memory is not found. The old text is deleted, not kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EditMemoryRequest"
+      responses:
+        "200":
+          description: The memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Memory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Refused as things stand: the owner's always block or count is
+            full (the message says how much is used), memory is off for the
+            team, or the memory's state does not allow it.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the team's always block would be 2100 bytes, over its 2048 (1900 used); take a memory out of it first"]
+    delete:
+      operationId: deleteMyMemory
+      tags: [memories]
+      summary: Delete a memory about yourself
+      description: Another person's memory is not found. Nothing is kept.
+      responses:
+        "204":
+          description: Deleted
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /teams/{id}/improvements:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -8263,6 +8674,36 @@ components:
           description: >-
             The tries a team runs a day (UTC); past it, a proposal's tries
             still to run are skipped, and not tried later. 40 until set.
+        memory:
+          type: boolean
+          description: |
+            Whether the team's agents remember: memories written by hand go
+            into their prompts. Off, memories are kept but none is used, and
+            none may be added or changed; a person may still delete their own.
+            On until set.
+        memory_user:
+          type: boolean
+          description: Whether people's own memory is kept and used; on until set.
+        memory_max_chars:
+          type: integer
+          format: int32
+          minimum: 100
+          maximum: 2000
+          description: The most characters a memory holds. 500 until set.
+        memory_always_bytes:
+          type: integer
+          format: int32
+          minimum: 512
+          maximum: 8192
+          description: >-
+            The most bytes of one owner's memories marked always, which go in
+            every prompt. A memory that would pass it is refused. 2048 until set.
+        memory_max_per_owner:
+          type: integer
+          format: int32
+          minimum: 10
+          maximum: 1000
+          description: The most memories one owner keeps (the team, one agent, one conversation, one person). 200 until set.
         improvement_since:
           type: string
           format: date-time
@@ -8615,6 +9056,30 @@ components:
           format: int32
           minimum: 1
           maximum: 500
+          description: Left out, the stored value stays.
+        memory:
+          type: boolean
+          description: Left out, the stored value stays.
+        memory_user:
+          type: boolean
+          description: Left out, the stored value stays.
+        memory_max_chars:
+          type: integer
+          format: int32
+          minimum: 100
+          maximum: 2000
+          description: Left out, the stored value stays.
+        memory_always_bytes:
+          type: integer
+          format: int32
+          minimum: 512
+          maximum: 8192
+          description: Left out, the stored value stays.
+        memory_max_per_owner:
+          type: integer
+          format: int32
+          minimum: 10
+          maximum: 1000
           description: Left out, the stored value stays.
         compaction_messages:
           type: integer
@@ -9654,6 +10119,140 @@ components:
           format: date-time
         waiting_change:
           $ref: "#/components/schemas/WaitingChange"
+
+    MemoryStatus:
+      type: string
+      enum: [active, replaced, dropped]
+
+    Memory:
+      type: object
+      required: [id, scope, text, always, ended, status, source, created_at, changed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope:
+          type: string
+          enum: [team, agent, conversation, user]
+        agent_id:
+          type: string
+          format: uuid
+          nullable: true
+        session_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The group conversation, for a conversation's memory.
+        text:
+          type: string
+        always:
+          type: boolean
+          description: In every prompt of its owner's runs, rather than only found by search.
+        valid_until:
+          type: string
+          format: date
+          nullable: true
+          description: The last day it holds. Past it, it is kept but in no prompt.
+        ended:
+          type: boolean
+          description: Past its valid_until.
+        status:
+          $ref: "#/components/schemas/MemoryStatus"
+        replaces:
+          type: string
+          format: uuid
+          nullable: true
+          description: The memory this one replaced.
+        source:
+          type: string
+          enum: [person, run, extractor, improver]
+        created_by:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        changed_by:
+          type: string
+          format: uuid
+          nullable: true
+        changed_at:
+          type: string
+          format: date-time
+        used_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it last went into a prompt, to the day.
+
+    MemoryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Memory"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+
+    AddMemoryRequest:
+      type: object
+      required: [scope, text]
+      properties:
+        scope:
+          type: string
+          enum: [team, agent, conversation]
+        agent_id:
+          type: string
+          format: uuid
+          description: For an agent's memory, and only then.
+        session_id:
+          type: string
+          format: uuid
+          description: For a group conversation's memory, and only then.
+        text:
+          type: string
+        always:
+          type: boolean
+        valid_until:
+          type: string
+          format: date
+
+    MyMemoryRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+        always:
+          type: boolean
+        valid_until:
+          type: string
+          format: date
+
+    EditMemoryRequest:
+      type: object
+      properties:
+        text:
+          type: string
+        always:
+          type: boolean
+        valid_until:
+          type: string
+          format: date
+          nullable: true
+          description: Null clears it; left out keeps it.
+
+    ForgottenMemories:
+      type: object
+      required: [deleted]
+      properties:
+        deleted:
+          type: integer
+          format: int64
 
     SchedulePage:
       type: object

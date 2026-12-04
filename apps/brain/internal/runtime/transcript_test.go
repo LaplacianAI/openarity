@@ -203,7 +203,7 @@ func TestEveryRunIsToldTodaysDateInItsMessage(t *testing.T) {
 		}
 	}
 
-	delegate, err := f.exec.firstMessage(t.Context(), db.Run{ID: uuid.New(), Input: "the brief"})
+	delegate, err := f.exec.firstMessage(t.Context(), db.Run{ID: uuid.New(), Input: "the brief"}, "")
 	if err != nil || delegate.Text() != dated("the brief") {
 		t.Errorf("a delegate's first message is %q, %v; want it dated", delegate.Text(), err)
 	}
@@ -328,7 +328,7 @@ func TestTheMarkKeepsWhatIsStoredAsItIs(t *testing.T) {
 		f := newExecFixture(t, newScripted(answer("unused", 1, 1)))
 		s := &fromStore{Store: f.sessions}
 		f.exec.sessions = s
-		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(closed)); err != nil {
+		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(closed), ""); err != nil {
 			t.Fatal(err)
 		}
 		if s.from != len(closed) || len(s.msgs) != len(closed)+1 || s.msgs[len(closed)].Clearing == nil {
@@ -339,7 +339,7 @@ func TestTheMarkKeepsWhatIsStoredAsItIs(t *testing.T) {
 		f := newExecFixture(t, newScripted(answer("unused", 1, 1)))
 		s := &fromStore{Store: f.sessions}
 		f.exec.sessions = s
-		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(open)); err != nil {
+		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(open), ""); err != nil {
 			t.Fatal(err)
 		}
 		if s.from != len(open)-1 || len(s.msgs) != len(open)+2 || s.msgs[len(open)].ToolCallID != "c2" || s.msgs[len(open)+1].Clearing == nil {
@@ -350,7 +350,7 @@ func TestTheMarkKeepsWhatIsStoredAsItIs(t *testing.T) {
 		f := newExecFixture(t, newScripted(answer("unused", 1, 1)))
 		s := &saveOnly{Store: f.sessions}
 		f.exec.sessions = s
-		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(closed)); err != nil {
+		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(closed), ""); err != nil {
 			t.Fatal(err)
 		}
 		if len(s.msgs) != len(closed)+1 || s.msgs[len(closed)].Clearing == nil {
@@ -360,7 +360,7 @@ func TestTheMarkKeepsWhatIsStoredAsItIs(t *testing.T) {
 	t.Run("a save that fails", func(t *testing.T) {
 		f := newExecFixture(t, newScripted(answer("unused", 1, 1)))
 		f.exec.sessions = &fromStore{Store: f.sessions, err: errors.New("connection reset")}
-		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(closed)); err == nil || !strings.Contains(err.Error(), "clearing the earlier runs' results") {
+		if _, _, err := f.exec.begin(t.Context(), f.row(t), slices.Clone(closed), ""); err == nil || !strings.Contains(err.Error(), "clearing the earlier runs' results") {
 			t.Errorf("begin = %v, want the mark's failure", err)
 		}
 		if from := f.row(t).TranscriptFrom; from != nil {
@@ -401,7 +401,7 @@ func TestTheMarkIsStoredBeforeTheRunsPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := f.exec.begin(t.Context(), row, slices.Clone(earlier)); err != nil {
+	if _, _, err := f.exec.begin(t.Context(), row, slices.Clone(earlier), ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -426,7 +426,7 @@ func TestTheMarkIsSavedBeforeThePlaceIsWritten(t *testing.T) {
 	}
 	s := &placeAtSave{Store: f.sessions, placed: func() bool { return f.row(t).TranscriptFrom != nil }}
 	f.exec.sessions = s
-	if _, _, err := f.exec.begin(t.Context(), row, bigResult("c1")); err != nil {
+	if _, _, err := f.exec.begin(t.Context(), row, bigResult("c1"), ""); err != nil {
 		t.Fatal(err)
 	}
 	if s.early {
@@ -452,7 +452,7 @@ func TestARunBegunAgainAfterItsMarkAddsNoSecond(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := f.exec.begin(t.Context(), row, msgs); err != nil {
+		if _, _, err := f.exec.begin(t.Context(), row, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 		// The worker stopped after the mark and before the place.
@@ -464,7 +464,7 @@ func TestARunBegunAgainAfterItsMarkAddsNoSecond(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.exec.begin(t.Context(), row, msgs); err != nil {
+	if _, _, err := f.exec.begin(t.Context(), row, msgs, ""); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := f.sessions.Messages(t.Context(), session)

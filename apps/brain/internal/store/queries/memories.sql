@@ -1,0 +1,111 @@
+-- name: InsertMemory :one
+INSERT INTO memories (
+    team_id, scope, agent_id, session_id, user_id,
+    text, always, valid_until, replaces, source, from_run_id, created_by, changed_by
+) VALUES (
+    sqlc.arg(team_id), sqlc.arg(scope), sqlc.narg(agent_id), sqlc.narg(session_id), sqlc.narg(user_id),
+    sqlc.arg(text), sqlc.arg(always), sqlc.narg(valid_until), sqlc.narg(replaces),
+    sqlc.arg(source), sqlc.narg(from_run_id), sqlc.narg(created_by), sqlc.narg(created_by)
+)
+RETURNING *;
+
+-- name: GetMemory :one
+SELECT * FROM memories WHERE team_id = $1 AND id = $2;
+
+-- name: LockMemory :one
+-- The row a write changes, held until its transaction ends.
+SELECT * FROM memories WHERE team_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: SetMemoryStatus :exec
+UPDATE memories
+SET status = sqlc.arg(status), changed_by = sqlc.narg(changed_by), changed_at = now()
+WHERE id = sqlc.arg(id);
+
+-- name: ActiveReplacementOf :many
+-- The active rows that replaced this one: at most one while the chain is kept
+-- whole, read as a list so a broken chain is seen rather than hidden.
+SELECT * FROM memories WHERE replaces = $1 AND status = 'active';
+
+-- name: OwnerMemoryUse :one
+-- What one owner holds now, for the limits: its active memories that have
+-- not ended, and the bytes of the ones always in the prompt.
+SELECT
+    count(*)::integer AS active,
+    COALESCE(sum(octet_length(text)) FILTER (WHERE always), 0)::integer AS always_bytes
+FROM memories
+WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope)
+  AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
+  AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
+  AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
+  AND status = 'active'
+  AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)
+  AND id <> COALESCE(sqlc.narg(leaving)::uuid, '00000000-0000-0000-0000-000000000000');
+
+-- name: ListMemories :many
+-- One owner's memories, newest first.
+SELECT * FROM memories
+WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope)
+  AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
+  AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
+  AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
+  AND status = ANY(sqlc.arg(statuses)::text[])
+  AND (sqlc.narg(q)::text IS NULL OR text ILIKE '%' || sqlc.narg(q)::text || '%')
+  AND (NOT sqlc.arg(use_cursor)::bool
+       OR (created_at, id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(page_size);
+
+-- name: MemoryHistory :many
+-- Every row of a memory's chain, newest first: the rows it replaced, and the
+-- rows that replaced it.
+WITH RECURSIVE older AS (
+    SELECT m.id, m.replaces FROM memories m WHERE m.team_id = sqlc.arg(team_id) AND m.id = sqlc.arg(id)
+    UNION
+    SELECT m.id, m.replaces FROM memories m JOIN older o ON m.id = o.replaces
+), newer AS (
+    SELECT m.id FROM memories m WHERE m.team_id = sqlc.arg(team_id) AND m.id = sqlc.arg(id)
+    UNION
+    SELECT m.id FROM memories m JOIN newer n ON m.replaces = n.id
+)
+SELECT * FROM memories
+WHERE memories.team_id = sqlc.arg(team_id)
+  AND memories.id IN (SELECT older.id FROM older UNION SELECT newer.id FROM newer)
+ORDER BY memories.created_at DESC, memories.id DESC
+LIMIT 200;
+
+-- name: DeleteUserMemory :execrows
+DELETE FROM memories WHERE team_id = $1 AND id = $2 AND scope = 'user' AND user_id = $3;
+
+-- name: ForgetUserMemories :execrows
+DELETE FROM memories WHERE team_id = $1 AND scope = 'user' AND user_id = $2;
+
+-- name: ListPromptMemories :many
+-- A run's always memories: the team's, and its agent's, its conversation's
+-- and its person's when the run may have them. Oldest first, so a block reads
+-- in the order it was written.
+SELECT id, scope, text FROM memories
+WHERE team_id = sqlc.arg(team_id) AND status = 'active' AND always
+  AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)
+  AND (scope = 'team'
+    OR (scope = 'agent'        AND agent_id   = sqlc.narg(agent_id))
+    OR (scope = 'conversation' AND session_id = sqlc.narg(session_id))
+    OR (scope = 'user'         AND user_id    = sqlc.narg(user_id)))
+ORDER BY scope, created_at, id;
+
+-- name: TouchMemories :exec
+-- When memories were last put in a prompt, at most once a day each.
+UPDATE memories SET used_at = now()
+WHERE id = ANY(sqlc.arg(ids)::uuid[])
+  AND (used_at IS NULL OR used_at < now() - interval '1 day');
+
+-- name: GetMemorySession :one
+-- A session's kind and person, for whether it holds conversation memory and
+-- whose direct chat it is.
+SELECT id, kind, user_id FROM sessions WHERE team_id = $1 AND id = $2;
+
+-- name: LockMemoryOwner :exec
+-- One owner's memories changed one write at a time, so two writes that each
+-- fit its limits alone cannot both land past them.
+SELECT pg_advisory_xact_lock(hashtext('memories'), hashtext(
+    sqlc.arg(team_id)::uuid::text || ':' || sqlc.arg(scope)::text || ':' ||
+    COALESCE(sqlc.narg(agent_id)::uuid::text, sqlc.narg(session_id)::uuid::text, sqlc.narg(user_id)::uuid::text, '')));

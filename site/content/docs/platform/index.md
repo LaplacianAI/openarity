@@ -46,6 +46,9 @@ a message on a channel.
   cron rule, or when a page, a feed or a webhook says something changed,
   answering in its own conversation, a chat, a channel or its maker's direct
   messages. See [Schedules and watchers](schedules.md).
+- **Memory**: short facts about the team, an agent's work, a group
+  conversation or one person, put into the prompts of the runs they reach;
+  a person's own only in runs for them alone. See [Memory](memory.md).
 - **The dashboard**, served by the brain at `/ui`: a home that says what needs
   you, runs, sessions, schedules, approvals, agents, skills, MCP servers,
   channels, teams, the graph and the team's settings, and a box to ask the team

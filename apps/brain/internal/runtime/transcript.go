@@ -36,13 +36,13 @@ func transcriptOf(row db.Run) string {
 // its message; when the earlier runs' results are cleared, the mark is saved
 // first and the place is after it. A run from before shared transcripts
 // resumes when its own has anything in it, as it always did.
-func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) (bool, []agent.Message, error) {
+func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message, remembered string) (bool, []agent.Message, error) {
 	if row.Transcript == nil { // a delegate, or a run from before shared transcripts
 		if len(msgs) > 0 {
 			closed, err := e.closeCalls(ctx, row, msgs)
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row)
+		first, err := e.firstMessage(ctx, row, remembered)
 		return false, []agent.Message{first}, err
 	}
 
@@ -52,11 +52,11 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 		if err != nil || len(msgs) > from {
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row)
+		first, err := e.firstMessage(ctx, row, remembered)
 		return true, append(closed, first), err
 	}
 
-	first, err := e.firstMessage(ctx, row)
+	first, err := e.firstMessage(ctx, row, remembered)
 	if err != nil {
 		return false, nil, err
 	}
@@ -96,14 +96,15 @@ func (e *Executor) saveFrom(ctx context.Context, session string, from int, msgs 
 	return e.sessions.Save(ctx, session, msgs)
 }
 
-// firstMessage is what a run adds to its transcript: the date, its input,
-// and for a channel's run what was said since the last one.
+// firstMessage is what a run adds to its transcript: the date, the person's
+// or the conversation's always memories, its input, and for a channel's run
+// what was said since the last one.
 //
 // The date is here, not in the system prompt, so every system block stays
 // cacheable: a block that changes daily would end the cached prefix there,
 // and everything after it, the conversation included, would miss. Each turn
 // keeps the date it was asked on, which is also the truth.
-func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message, error) {
+func (e *Executor) firstMessage(ctx context.Context, row db.Run, remembered string) (agent.Message, error) {
 	input := row.Input
 	if row.ReplyToChannel {
 		var err error
@@ -111,10 +112,15 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message,
 			return agent.Message{}, err
 		}
 	}
-	// Pinned, so a compaction that folds this turn still shows when it was asked.
+	head := today(e.now())
+	if remembered != "" {
+		head += "\n\n" + remembered
+	}
+	// Pinned, so a compaction that folds this turn still shows when it was
+	// asked, and what the run was told it remembers.
 	msg := agent.Message{
 		Role:    agent.RoleUser,
-		Content: []agent.Content{{Type: agent.ContentText, Text: today(e.now()) + "\n\n" + input}},
+		Content: []agent.Content{{Type: agent.ContentText, Text: head + "\n\n" + input}},
 		Pinned:  true,
 	}
 	if row.MessageID != nil {

@@ -41,6 +41,8 @@ type BuildStore interface {
 	ListSkillFiles(ctx context.Context, skillID uuid.UUID) ([]db.SkillFile, error)
 	GetTeamSettings(ctx context.Context, teamID uuid.UUID) (db.TeamSetting, error)
 	CountOtherAgents(ctx context.Context, arg db.CountOtherAgentsParams) (int64, error)
+	ListPromptMemories(ctx context.Context, arg db.ListPromptMemoriesParams) ([]db.ListPromptMemoriesRow, error)
+	GetMemorySession(ctx context.Context, arg db.GetMemorySessionParams) (db.GetMemorySessionRow, error)
 	AttachmentStore
 	HistoryStore
 }
@@ -180,6 +182,10 @@ type Built struct {
 	// nudge counts by (nudge.go). Nil for a replay and a run that answers
 	// nobody.
 	saying *replying
+	// memory is the person's or the conversation's always block, for the
+	// run's first message; memories is every memory the prompt carries.
+	memory   string
+	memories []uuid.UUID
 }
 
 // Close ends the sessions the run's calls opened. Safe to call twice, and on
@@ -311,6 +317,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 				return b.note(ctx, run.ID, l.Worker, kind, p)
 			}))
 		}
+	}
+	if err := b.remember(ctx, run, a, settings, &built); err != nil {
+		built.Close()
+		return Built{}, err
 	}
 
 	// Bound only where there is something to read, or may be: a run whose

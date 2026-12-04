@@ -95,6 +95,7 @@ apps/brain/
     approvals/         what agents asked a person: list, read, answer (through the runtime's Decide); a team's approval settings and rules
     improvements/      the routes for changes a team's agents propose to their own harness: list, read, approve, reject, revert, and the improver's passes
     teamsummary/       the Home counts: one statement, one snapshot
+    memories/          what a team's agents remember, by hand: the team's, an agent's and a group conversation's; and each person's own under /me, which nobody else reads
   internal/gateway/    a provider's webhook in, normalised messages out; replies back out
     providertest/      the conformance suite every adapter runs
     <provider>/        one package per platform; custom is the reference
@@ -128,6 +129,7 @@ apps/brain/
     job.go             the reaper as background work: SweepAll, and its Job
     rooms.go           the room effect: idle rooms expired, rooms deleted with the key that made them
   internal/improve/    with improvement on: each finished run judged in the background, the ones worth learning from digested into signatures; and the improver: patterns over the bar, a pass per agent that proposes changes, each screened before it is stored; a pass is one workflow, begun once, one running an agent, held to the team's tokens a pass and minutes a try, and failed when its worker goes silent; and the watch: each applied change's next ten judged runs against the ones before, flagged when worse than the agent's own noise or costlier; a model that asks to be left (a 429 or 503 that is not about quota) is waited out by a pass, as it asks (5 s to 10 min a wait, 2 min if it says nothing) with a durable sleep, up to 30 minutes, and leaves a check or digest for the next hour without spending its retries
+  internal/memory/     what a team's agents remember: the rules every write is held to in one transaction (the owner's lock, its count and always block, an edit a new row replacing the old, a person's own deleted rather than kept), and the blocks a run's prompt carries
   internal/purge/      erasing deleted teams once TEAM_PURGE_AFTER has passed
   internal/triggers/   runs nobody asked for just then: a person's schedules, their rules (limits, the minimum interval, confirming an agent's proposal), fired on a minute tick in a conversation of their own
     when/              a schedule's time rules, with no database: the next fire, what is due after a gap, the grace, the hour the clocks repeat
@@ -158,6 +160,7 @@ apps/brain/
     execute.go         one run: claim, heartbeat, run to the end, finish
     transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed, a script's with its record
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
+    remember.go        a run's always memories: its agent's and the team's in the system prompt, the person's (a run for them alone) or the conversation's in its first message
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
     job.go             the run queue, the sweep that takes over stale runs and expires unanswered requests, the Enqueuer

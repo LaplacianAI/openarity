@@ -1,0 +1,87 @@
+---
+title: Memory
+---
+
+An agent forgets everything between conversations unless it is told. **Memory**
+is what a team's agents are told every time: short facts about the team, about
+one agent's work, about one group conversation, or about one person, kept by
+the brain and put into the prompts of the runs they belong to.
+
+Memory holds **facts**. A procedure an agent should follow belongs in a
+[skill](skills.md).
+
+## The four kinds
+
+| Memory | What it holds | Who it reaches |
+| --- | --- | --- |
+| **The team's** | Facts every agent should know: "prod runs on GCP", "the on-call rota is in #oncall" | every run of every agent in the team |
+| **An agent's** | What one agent has learned doing its job: "the deploy repo is `infra-live`" | that agent's runs, and its runs as a delegate |
+| **A conversation's** | What one group chat or thread settled: "this thread is about release 3.2" | runs answering in that group conversation |
+| **Yours** | Facts and preferences about you: "prefers short answers", "works in IST" | only runs for you alone |
+
+**Yours is read only in runs for you alone**: your chats on the dashboard,
+your direct messages to the team on a channel, and your own schedules that
+answer you there. It is never used in a group, where others read the replies,
+never handed to an agent the team delegates to, and nobody else reads it: not
+another member, and not an admin.
+
+## Always, or found when needed
+
+A memory marked **always** goes into every prompt of the runs it reaches. Keep
+these few and short: each owner's always memories together are held to the
+team's `memory_always_bytes`, 2 KiB unless changed, and one that would pass it
+is refused until another is taken out. A memory is at most
+`memory_max_chars` characters, 500 unless changed.
+
+The team's and an agent's always memories sit in the system prompt, after the
+agent's instructions, so prompt caching keeps working: they change only when
+someone edits them. Yours, or the conversation's, sit in the first message of
+the run, beside the date, and are kept through compaction. When yours and the
+team's disagree, yours win; a conversation's win over the agent's and the
+team's.
+
+Memory not marked always is kept, but agents do not search it yet.
+
+## A date it ends
+
+A fact true only for a while carries **valid until**, the last day it holds:
+"Priya is on leave until 20 December". After that day it is left out of every
+prompt, and lists show it as ended.
+
+## Writing memory
+
+Memory is written by hand, through the API: `/teams/{id}/memories` for the
+team's, an agent's and a conversation's, and `/teams/{id}/me/memories` for
+your own.
+
+```sh
+curl -X POST "$BRAIN/teams/$TEAM/memories" -H "Authorization: Bearer $TOKEN" \
+  -d '{"scope": "team", "text": "Prod runs on GCP.", "always": true}'
+curl -X POST "$BRAIN/teams/$TEAM/me/memories" -H "Authorization: Bearer $TOKEN" \
+  -d '{"text": "I work in IST.", "always": true}'
+```
+
+- **The team's** takes `memory:write`, which admins, approvers and members
+  hold; guests do not.
+- **An agent's** takes `agent:write`, as changing the agent does.
+- **A conversation's** takes `session:read_all`, which only admins hold, since
+  it says what a group conversation settled.
+- **Yours** is yours to write, edit and delete.
+
+A memory is refused, never quietly cleaned, when it holds a control character
+or an invisible one (a zero-width space, a direction override), so what a
+person reads is what the agent reads.
+
+An edit keeps the old memory as **replaced**; dropping one keeps it as
+**dropped**. Either can be restored, and a memory's history lists every
+version. Your own memory is different: an edit replaces it, and deleting one,
+or forgetting everything, deletes it. Leaving a team deletes what its agents
+remember about you.
+
+## Settings
+
+Under the team's settings, an admin can turn memory off (`memory`), which keeps
+every memory but puts none in a prompt and refuses changes, or turn off
+people's own memory alone (`memory_user`). The three numbers are
+`memory_max_chars`, `memory_always_bytes` and `memory_max_per_owner`, the most
+memories one owner keeps, 200 unless changed.

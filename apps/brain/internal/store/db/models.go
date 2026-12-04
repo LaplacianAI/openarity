@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Agent struct {
@@ -417,6 +418,27 @@ type McpTool struct {
 	Annotations []byte
 }
 
+type Memory struct {
+	ID         uuid.UUID
+	TeamID     uuid.UUID
+	Scope      string
+	AgentID    *uuid.UUID
+	SessionID  *uuid.UUID
+	UserID     *uuid.UUID
+	Text       string
+	Always     bool
+	ValidUntil pgtype.Date
+	Status     string
+	Replaces   *uuid.UUID
+	Source     string
+	FromRunID  *uuid.UUID
+	CreatedBy  *uuid.UUID
+	CreatedAt  time.Time
+	ChangedBy  *uuid.UUID
+	ChangedAt  time.Time
+	UsedAt     *time.Time
+}
+
 type Message struct {
 	ID         uuid.UUID
 	ChannelID  uuid.UUID
@@ -824,6 +846,11 @@ type TeamSetting struct {
 	SchedulesPerTeam              int32
 	FiresPerHour                  int32
 	SandboxRoomImage              string
+	Memory                        bool
+	MemoryUser                    bool
+	MemoryMaxChars                int16
+	MemoryAlwaysBytes             int32
+	MemoryMaxPerOwner             int32
 }
 
 type User struct {

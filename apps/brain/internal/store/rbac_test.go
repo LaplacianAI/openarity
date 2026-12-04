@@ -311,8 +311,8 @@ func TestARoleInTheFileGetsExactlyTheGrantsItLists(t *testing.T) {
 	}
 
 	want := []string{
-		"agent:write", "approval:read", "approval:self", "run:write", "schedule:read", "schedule:write",
-		"skill:write", "tool:write",
+		"agent:write", "approval:read", "approval:self", "memory:read", "memory:write", "run:write",
+		"schedule:read", "schedule:write", "skill:write", "tool:write",
 	}
 	if got := grantsOf(t, s, "member"); !slices.Equal(got, want) {
 		t.Errorf("member grants = %v, want %v", got, want)
@@ -693,6 +693,24 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"POST /teams/{id}/mcp-servers/{serverID}/oauth/start":          "team tool:write",
 		"DELETE /teams/{id}/mcp-servers/{serverID}/oauth/registration": "team tool:write",
 		"PUT /teams/{id}/mcp-secrets/{name}":                           "team tool:write",
+
+		// Reading the team's, an agent's or a conversation's memory takes
+		// memory:read; the handler checks what each scope takes to write
+		// (memory:write, agent:write) and session:read_all for a group
+		// conversation's, to read it as well. A person's own is any member's,
+		// and only ever their own.
+		"GET /teams/{id}/memories":                     "team memory:read",
+		"POST /teams/{id}/memories":                    "team memory:read",
+		"GET /teams/{id}/memories/{memoryID}":          "team memory:read",
+		"GET /teams/{id}/memories/{memoryID}/history":  "team memory:read",
+		"PATCH /teams/{id}/memories/{memoryID}":        "team memory:read",
+		"DELETE /teams/{id}/memories/{memoryID}":       "team memory:read",
+		"POST /teams/{id}/memories/{memoryID}/restore": "team memory:read",
+		"GET /teams/{id}/me/memories":                  "member",
+		"POST /teams/{id}/me/memories":                 "member",
+		"DELETE /teams/{id}/me/memories":               "member",
+		"PATCH /teams/{id}/me/memories/{memoryID}":     "member",
+		"DELETE /teams/{id}/me/memories/{memoryID}":    "member",
 
 		"GET /users":  "any_team user:read",
 		"GET /whoami": "authenticated",
