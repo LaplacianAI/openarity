@@ -654,7 +654,7 @@ const toldBytes = 4 << 10
 // told is what an exited command printed, as the team may read it: no
 // control characters but line breaks and tabs (Postgres refuses a NUL), the
 // room's secrets blanked, and at most its last toldBytes, without the line
-// the cut lands in.
+// the cut lands in unless it is the only one.
 func told(out string, w Want, token string) string {
 	out = strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {

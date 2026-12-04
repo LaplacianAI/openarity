@@ -77,18 +77,33 @@ func TestAnExitedCommandsOutputIsItsEndAndValidText(t *testing.T) {
 	}
 }
 
-// Output of one line longer than the cut keeps its end: there is no whole
-// line to keep, and the brain keeps only its last few KiB.
-func TestASingleLongLineKeepsItsEnd(t *testing.T) {
+// When the cut lands in a line, that line goes, unless it is the only one:
+// then its end stays, whatever line break or blank lines end the log.
+func TestTheCutDropsItsLineUnlessItIsTheOnlyOne(t *testing.T) {
 	t.Parallel()
-	s, e, id := started(t)
-	e.mu.Lock()
-	e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 1}}
-	e.logs = map[string][]byte{containerName(id): []byte(strings.Repeat("x", outputBytes) + "the reason")}
-	e.mu.Unlock()
-	st, _ := s.State(t.Context(), id)
-	if !strings.HasSuffix(st.Output, "the reason") {
-		t.Fatalf("output is %d bytes ending %q, want its end", len(st.Output), st.Output[max(0, len(st.Output)-30):])
+	long := strings.Repeat("x", outputBytes)
+	cases := map[string]struct{ log, want string }{
+		"one line":                 {long + "the reason", long[10:] + "the reason"},
+		"one line and a newline":   {long + "the reason\n", long[11:] + "the reason"},
+		"one line and a CRLF":      {long + "the reason\r\n", long[12:] + "the reason"},
+		"one line and blank lines": {long + "the reason\n\n \n", long[14:] + "the reason"},
+		"a short line, then long":  {"first\n" + long + "the reason\n", long[11:] + "the reason"},
+		"a long line, then short":  {long + "\nthe reason\n", "the reason"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, e, id := started(t)
+			e.mu.Lock()
+			e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 1}}
+			e.logs = map[string][]byte{containerName(id): []byte(c.log)}
+			e.mu.Unlock()
+			st, _ := s.State(t.Context(), id)
+			if st.Output != c.want {
+				t.Fatalf("output is %d bytes ending %q, want %d ending %q",
+					len(st.Output), st.Output[max(0, len(st.Output)-20):], len(c.want), c.want[max(0, len(c.want)-20):])
+			}
+		})
 	}
 }
 

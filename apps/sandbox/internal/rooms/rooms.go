@@ -900,8 +900,10 @@ const (
 
 // outputLines and outputBytes bound the output an exited command is told
 // with: never its whole log. The brain, which knows the room's secrets,
-// blanks them and keeps the last 4 KiB; this is wider, so a secret the cut
-// would split is still whole when the brain blanks it.
+// blanks them and keeps only its last few KiB (keeper.toldBytes). This must
+// stay well wider than that plus the longest secret, so a secret this cut
+// would split is still whole when the brain blanks it, and the brain's own
+// cut lands far from this one.
 const (
 	outputLines = 100
 	outputBytes = 16 << 10
@@ -945,11 +947,14 @@ func (s *Service) State(ctx context.Context, id string) (State, error) {
 		s.logger.Warn("reading an exited room's output", "room", id, "err", err.Error())
 		return st, nil
 	}
-	text := strings.ToValidUTF8(string(out), "\uFFFD")
+	// The line break ending the last line is not one before more text:
+	// trimmed first, a single line has none.
+	text := strings.TrimRight(strings.ToValidUTF8(string(out), "\uFFFD"), " \t\r\n")
 	if len(out) >= outputBytes {
 		// The cut may have landed inside a line, a secret in it among what
 		// is left: the line goes. A single line stays: the brain keeps only
-		// its last 4 KiB, far from where this cut split anything.
+		// its last few KiB, far from where this cut split anything (see
+		// outputBytes).
 		if i := strings.IndexByte(text, '\n'); i >= 0 {
 			text = text[i+1:]
 		}
