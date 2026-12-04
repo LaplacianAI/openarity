@@ -35,7 +35,7 @@ func roomFixture(t *testing.T, model *scripted) (*execFixture, *fakeWorkspaces, 
 }
 
 // roomClient reaches the fake room, which is on loopback.
-func (*execFixture) roomClient() *http.Client { return http.DefaultClient }
+func (*execFixture) roomClient() *http.Client { return &http.Client{Transport: &http.Transport{}} }
 
 // wakes are the runs the sweep queued again.
 type wakes struct {

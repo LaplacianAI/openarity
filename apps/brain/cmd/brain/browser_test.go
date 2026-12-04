@@ -13,6 +13,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/browser"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets/static"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // The browser is dialed through the list MCP_PRIVATE_NETWORKS makes: a
@@ -58,7 +59,7 @@ func TestTheBrowsersClientHoldsAConnectionOpen(t *testing.T) {
 }
 
 func TestTheBrowsersAreBuiltFromTheTeamsProvider(t *testing.T) {
-	d := newBrowsers(static.New(), http.DefaultClient, reachable(nil), &fakeResolver{})
+	d := newBrowsers(static.New(), testhttp.IsolatedClient(t), reachable(nil), &fakeResolver{})
 	if _, err := d.New(browser.Kernel, "", ""); err == nil || !strings.Contains(err.Error(), "needs a key") {
 		t.Errorf("kernel with no key = %v", err)
 	}

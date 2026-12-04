@@ -19,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/roomfile"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // keptCount is the store's count of the files a run kept before.
@@ -106,7 +107,7 @@ func newKeepFixture(t *testing.T, work bool, commands ...string) *keepFixture {
 }
 
 func (k *keepFixture) withRoomFiles() *keepFixture {
-	k.builder.WithRoomFiles(RoomFiles{Store: &k.count, Servers: k.rooms, Client: http.DefaultClient})
+	k.builder.WithRoomFiles(RoomFiles{Store: &k.count, Servers: k.rooms, Client: &http.Client{Transport: &http.Transport{}}})
 	return k
 }
 
@@ -419,7 +420,7 @@ func TestAKeepWaitingItsTurnCanBeGivenUpOn(t *testing.T) {
 	rooms := newServerRooms(t)
 	k := &keepFile{
 		servers: map[string]db.McpServer{"mail": {Name: "mail"}},
-		rooms:   rooms, client: http.DefaultClient, one: make(chan struct{}, 1),
+		rooms:   rooms, client: testhttp.IsolatedClient(t), one: make(chan struct{}, 1),
 	}
 	k.one <- struct{}{} // another call is reading
 	ctx, cancel := context.WithCancel(t.Context())
@@ -500,7 +501,7 @@ func TestAFailureWhileStreamingSaysWhy(t *testing.T) {
 			k := &keepFile{
 				keep:    stubKeeper{err: tc.err, wait: tc.wait},
 				servers: map[string]db.McpServer{"mail": {Name: "mail"}},
-				rooms:   rooms, client: http.DefaultClient, one: make(chan struct{}, 1),
+				rooms:   rooms, client: testhttp.IsolatedClient(t), one: make(chan struct{}, 1),
 				timeout: 50 * time.Millisecond,
 			}
 			_, err := k.invoke(t.Context(), []byte(`{"path":"out.bin","server":"mail"}`))

@@ -20,6 +20,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/custom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets/static"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // hook posts one message to a custom channel's webhook, signed as the provider
@@ -40,7 +41,7 @@ func hook(t *testing.T, webhook string, channel uuid.UUID, secret string, msg ma
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(custom.HeaderTimestamp, ts)
 	req.Header.Set(custom.HeaderSignature, custom.Sign(secret, ts, body))
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.IsolatedClient(t).Do(req)
 	if err != nil {
 		t.Fatalf("POST hook: %v", err)
 	}

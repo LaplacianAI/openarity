@@ -18,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/custom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // vault is the secret store, in memory.
@@ -677,7 +678,7 @@ func TestTheSweepForgetsDeliveriesADayOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.exec(t, `UPDATE watcher_deliveries SET received_at = now() - interval '25 hours'`)
-	j := NewJob(h.store, nil, http.DefaultClient, quiet())
+	j := NewJob(h.store, nil, testhttp.IsolatedClient(t), quiet())
 	if err := j.sweepOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}

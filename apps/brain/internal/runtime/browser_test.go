@@ -20,6 +20,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/browser"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
@@ -86,7 +87,7 @@ func newBrowserFixture(provider, url, key string) *browserFixture {
 	}
 	o := &opened{opener: &fakeOpener{address: "ws://127.0.0.1:1"}}
 	f.builder.browsers = &BrowserDeps{
-		Secrets: sec, New: o.new, Client: http.DefaultClient,
+		Secrets: sec, New: o.new, Client: &http.Client{Transport: &http.Transport{}},
 		Public: func(context.Context, string) error { return nil },
 	}
 	return &browserFixture{fixture: f, secrets: sec, opened: o}
@@ -952,7 +953,7 @@ func toolsOn(t *testing.T, address string) {
 
 	b := newBrowserFixture("cdp", address, "")
 	b.builder.browsers.New = func(p browser.Provider, url, key string) (browser.Opener, error) {
-		return browser.New(p, url, key, http.DefaultClient)
+		return browser.New(p, url, key, testhttp.IsolatedClient(t))
 	}
 	b.builder.browsers.Public = func(_ context.Context, h string) error {
 		if h == host || (other != "" && h == other) {

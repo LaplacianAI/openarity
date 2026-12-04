@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/skill/hub"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // upstream is a site that counts its visitors and says what it was sent.
@@ -168,7 +169,7 @@ func TestOnlyProxyRequestsAreServed(t *testing.T) {
 	p, _ := proxied(t, true)
 	srv := httptest.NewServer(p)
 	t.Cleanup(srv.Close)
-	resp, err := http.Get(srv.URL + "/") //nolint:noctx // a test
+	resp, err := testhttp.IsolatedClient(t).Get(srv.URL + "/") //nolint:noctx // a test
 	if err != nil {
 		t.Fatal(err)
 	}

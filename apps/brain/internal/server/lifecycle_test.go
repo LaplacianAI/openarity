@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // freeAddr returns an address nothing is listening on.
@@ -50,7 +52,7 @@ func waitForHealthz(t *testing.T, addr string) {
 		if err != nil {
 			t.Fatalf("build request: %v", err)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.IsolatedClient(t).Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {

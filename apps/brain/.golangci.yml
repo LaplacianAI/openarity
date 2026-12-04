@@ -10,6 +10,7 @@ linters:
     - depguard # the packages the routes stand on import no route
     - errorlint # %w vs %v, errors.Is/As misuse
     - exhaustive # a new enum value must break every switch that ignores it
+    - forbidigo # in tests: no client on the shared transport (settings)
     - gocritic
     - gosec
     - misspell
@@ -46,6 +47,20 @@ linters:
     errcheck:
       check-type-assertions: true
 
+    # A test's request on http.DefaultTransport shares its connections with
+    # every parallel test, and httptest.Server.Close closes them: another
+    # test's server closing breaks this one's request mid-flight. Tests use
+    # testhttp.IsolatedClient(t); a client literal with no Transport, which
+    # lint cannot see, is refused by internal/testhttp's own test.
+    forbidigo:
+      forbid:
+        - pattern: ^http\.DefaultClient$
+          msg: "use testhttp.IsolatedClient(t): the default client shares its connections with every parallel test"
+        - pattern: ^http\.DefaultTransport$
+          msg: "use testhttp.IsolatedTransport(t): the default transport's connections are closed by any test's httptest server"
+        - pattern: ^http\.(Get|Head|Post|PostForm)$
+          msg: "use testhttp.IsolatedClient(t): these use the default client"
+
     revive:
       rules:
         # Initialisms keep one case: URL not Url, DSN not Dsn, API not Api.
@@ -62,6 +77,11 @@ linters:
         linters:
           - gosec
           - unparam
+      # The shared transport is refused in tests only: production code
+      # makes no httptest servers.
+      - path-except: _test\.go
+        linters:
+          - forbidigo
 
 formatters:
   enable:

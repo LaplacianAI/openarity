@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/contract"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // TestE2BKeepsTheWorkspaceContract runs the contract against E2B. It needs
@@ -21,6 +22,6 @@ func TestE2BKeepsTheWorkspaceContract(t *testing.T) {
 	if template == "" {
 		template = "openarity-sandbox"
 	}
-	hc := &http.Client{Timeout: time.Minute}
+	hc := &http.Client{Transport: testhttp.IsolatedTransport(t), Timeout: time.Minute}
 	contract.Workspace(t, New(key, hc), template, hc)
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
@@ -240,7 +240,7 @@ func TestALapsedChangeIsDroppedAndTheScheduleRunsOn(t *testing.T) {
 	w.exec(t, `UPDATE schedules SET pending_at = now() - interval '2 hours' WHERE id = $1`, v.ID)
 	says(t, w.call(t, w.yes(t, c), ScheduleToolName, map[string]any{"action": "confirm", "ref": "summary"}), "Refused:", "lapsed")
 
-	j := NewJob(w.store, nil, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	j := NewJob(w.store, nil, testhttp.IsolatedClient(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	j.now = time.Now
 	if err := j.sweepOnce(t.Context()); err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func TestAWatchersWaitingChangeIsReplacedOrDropped(t *testing.T) {
 
 	w.call(t, c.origin, WatchToolName, map[string]any{"action": "update", "ref": "prices", "every": "3h"})
 	w.exec(t, `UPDATE watchers SET pending_at = now() - interval '2 hours' WHERE id = $1`, v.ID)
-	j := NewJob(w.store, nil, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	j := NewJob(w.store, nil, testhttp.IsolatedClient(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	j.now = time.Now
 	if err := j.sweepOnce(t.Context()); err != nil {
 		t.Fatal(err)

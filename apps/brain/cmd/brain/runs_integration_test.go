@@ -21,6 +21,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/worker"
 )
 
@@ -324,7 +325,7 @@ func (b *brain) call(t *testing.T, method, path string, body any) (int, []byte) 
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer integration-token")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.IsolatedClient(t).Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -388,7 +389,7 @@ func (b *brain) follow(t *testing.T, id uuid.UUID, within time.Duration) []sseFr
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer integration-token")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.IsolatedClient(t).Do(req)
 	if err != nil {
 		t.Fatalf("GET events: %v", err)
 	}

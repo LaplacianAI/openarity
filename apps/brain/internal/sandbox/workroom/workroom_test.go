@@ -16,6 +16,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/keeper"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/workroom"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 func TestAWorkspaceIsAPublicWorkspaceRoomRunningTheRole(t *testing.T) {
@@ -179,7 +180,7 @@ func TestAnUnreachableRoomIsGoneAndItsAddressIsNotRepeated(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close()
-	c := workroom.NewClient(sandbox.Endpoint{URL: "http://" + addr + "/?token=provider-secret"}, http.DefaultClient)
+	c := workroom.NewClient(sandbox.Endpoint{URL: "http://" + addr + "/?token=provider-secret"}, testhttp.IsolatedClient(t))
 	_, err = c.Glob(t.Context(), "**", "")
 	if !errors.Is(err, workroom.ErrGone) {
 		t.Fatalf("err = %v, want ErrGone", err)

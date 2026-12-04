@@ -18,6 +18,7 @@ import (
 	"github.com/chromedp/cdproto"
 	"github.com/coder/websocket"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/websearch"
 )
 
@@ -184,7 +185,7 @@ func startOn(t *testing.T, address string, required bool) (*Page, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	return Start(ctx, Session{URL: address}, http.DefaultClient, anyHost, required)
+	return Start(ctx, Session{URL: address}, testhttp.IsolatedClient(t), anyHost, required)
 }
 
 // A browser of the team's own that will not have its requests checked is not
@@ -364,7 +365,7 @@ func TestClosingTwiceReleasesOnce(t *testing.T) {
 	p, err := Start(ctx, Session{URL: srv.URL, Release: func(context.Context) error {
 		released.Add(1)
 		return nil
-	}}, http.DefaultClient, anyHost, true)
+	}}, testhttp.IsolatedClient(t), anyHost, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +444,7 @@ func TestAMessageAsLargeAsAScreenshotIsRead(t *testing.T) {
 	f := &fakeCDP{send: []byte(`{"method":"Page.screencastFrame","params":{"data":"` + big + `"}}`)}
 	srv := f.serve(t)
 
-	c, err := dial(t.Context(), srv.URL, http.DefaultClient)
+	c, err := dial(t.Context(), srv.URL, testhttp.IsolatedClient(t))
 	if err != nil {
 		t.Fatal(err)
 	}

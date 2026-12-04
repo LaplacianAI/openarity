@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/websearch"
 )
 
@@ -58,7 +59,7 @@ func TestOnlyAProviderThatCanSearchIsBuilt(t *testing.T) {
 		{websearch.Searxng, "", "searxng needs the address of its instance"},
 		{websearch.FirecrawlOSS, "", "firecrawl-oss needs the address of its instance"},
 	} {
-		s, err := newSearchers(&http.Client{})(tc.p, tc.url, "")
+		s, err := newSearchers(testhttp.IsolatedClient(t))(tc.p, tc.url, "")
 		if err == nil || err.Error() != tc.want || s != nil {
 			t.Errorf("(%q, %q) = %v, %v; want %q", tc.p, tc.url, s, err, tc.want)
 		}

@@ -17,6 +17,8 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	pagepkg "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // Real browsers, at the addresses BRAIN_TEST_BROWSER_URL lists (comma
@@ -258,7 +260,7 @@ func start(t *testing.T, b realBrowser, s *served) *Page {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	p, err := Start(ctx, Session{URL: b.url}, http.DefaultClient, s.public, true)
+	p, err := Start(ctx, Session{URL: b.url}, testhttp.IsolatedClient(t), s.public, true)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -662,7 +664,7 @@ func TestRunsSharingABrowserStartAndReadApart(t *testing.T) {
 			wg.Go(func() {
 				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 				defer cancel()
-				pages[i], errs[i] = Start(ctx, Session{URL: b.url}, http.DefaultClient, srv.public, true)
+				pages[i], errs[i] = Start(ctx, Session{URL: b.url}, testhttp.IsolatedClient(t), srv.public, true)
 			})
 		}
 		wg.Wait()
@@ -765,7 +767,7 @@ func escapes(t *testing.T, pages ...string) {
 
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		open, err := Start(ctx, Session{URL: b.url}, http.DefaultClient, func(context.Context, string) error { return nil }, true)
+		open, err := Start(ctx, Session{URL: b.url}, testhttp.IsolatedClient(t), func(context.Context, string) error { return nil }, true)
 		if err != nil {
 			t.Fatal(err)
 		}

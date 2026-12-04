@@ -3,7 +3,6 @@ package reaper
 import (
 	"context"
 	"errors"
-	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 const (
@@ -83,7 +83,7 @@ func newRoomsWorld(t *testing.T) *roomsWorld {
 		defer w.mu.Unlock()
 		w.opened = append(w.opened, key)
 		return w.rooms, nil
-	}, http.DefaultClient, keeper.Images{}, discardLogger()).Starting(2*time.Second, 10*time.Millisecond)
+	}, testhttp.IsolatedClient(t), keeper.Images{}, discardLogger()).Starting(2*time.Second, 10*time.Millisecond)
 
 	w.key = w.saveSandbox("first-key")
 	w.server, err = s.CreateMCPServer(t.Context(), db.CreateMCPServerParams{

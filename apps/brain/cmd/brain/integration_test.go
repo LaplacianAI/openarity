@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // liveDSN returns a DSN for a real Postgres, or skips. CI sets
@@ -53,7 +55,7 @@ func waitForHealthz(t *testing.T, addr string) {
 		if err != nil {
 			t.Fatalf("build request: %v", err)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.IsolatedClient(t).Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -408,7 +410,7 @@ func probe(t *testing.T, addr, path string) int {
 		t.Fatalf("build request: %v", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.IsolatedClient(t).Do(req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}

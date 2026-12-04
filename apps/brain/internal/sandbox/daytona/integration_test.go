@@ -176,6 +176,7 @@ for t in ` + "%q" + `.split():
 // noRedirect is a client that reports a redirect to a sign-in page as one,
 // instead of following it to a 200 that proves nothing about the token.
 var noRedirect = &http.Client{
+	Transport:     &http.Transport{},
 	Timeout:       15 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }

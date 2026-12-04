@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 const secret = "sk-TEST-ONLY"
@@ -32,7 +34,7 @@ func TestNewRefusesABrowserItCannotReach(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := New(tc.p, tc.url, tc.key, http.DefaultClient)
+			_, err := New(tc.p, tc.url, tc.key, testhttp.IsolatedClient(t))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("New = %v, want an error saying %q", err, tc.want)
 			}
@@ -45,7 +47,7 @@ func TestASelfHostedBrowserNeedsNoKey(t *testing.T) {
 	t.Parallel()
 
 	for _, p := range []Provider{Browserless, Steel, Lightpanda, CDP} {
-		if _, err := New(p, "http://browser.internal:3000", "", http.DefaultClient); err != nil {
+		if _, err := New(p, "http://browser.internal:3000", "", testhttp.IsolatedClient(t)); err != nil {
 			t.Errorf("New(%s, a url, no key) = %v", p, err)
 		}
 	}
@@ -79,7 +81,7 @@ func TestABrowserAtOneAddress(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			o, err := New(tc.p, tc.url, tc.key, http.DefaultClient)
+			o, err := New(tc.p, tc.url, tc.key, testhttp.IsolatedClient(t))
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
@@ -98,7 +100,7 @@ func TestABrowserURLMustBeOneItCanDial(t *testing.T) {
 	t.Parallel()
 
 	for _, raw := range []string{"ftp://chrome:21", "chrome:9222", "://"} {
-		o, err := New(CDP, raw, "", http.DefaultClient)
+		o, err := New(CDP, raw, "", testhttp.IsolatedClient(t))
 		if err != nil {
 			continue
 		}
@@ -112,7 +114,7 @@ func TestABrowserURLMustBeOneItCanDial(t *testing.T) {
 func TestBrightDataIsReachedAsItsZone(t *testing.T) {
 	t.Parallel()
 
-	o, err := New(BrightData, "", "brd-customer-1-zone-z:p@ss/word", http.DefaultClient)
+	o, err := New(BrightData, "", "brd-customer-1-zone-z:p@ss/word", testhttp.IsolatedClient(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -125,7 +127,7 @@ func TestBrightDataIsReachedAsItsZone(t *testing.T) {
 	}
 
 	for _, key := range []string{"no-colon", ":pass", "user:"} {
-		if _, err := New(BrightData, "", key, http.DefaultClient); err == nil || strings.Contains(err.Error(), key) {
+		if _, err := New(BrightData, "", key, testhttp.IsolatedClient(t)); err == nil || strings.Contains(err.Error(), key) {
 			t.Errorf("New(brightdata, %q) = %v, want refused without echoing the key", key, err)
 		}
 	}
@@ -335,7 +337,7 @@ func TestEveryProviderIsKnownAndOpens(t *testing.T) {
 		if !p.Known() {
 			t.Errorf("%s is listed and not known", p)
 		}
-		_, err := open(p, "https://x.example", "u:p", http.DefaultClient)
+		_, err := open(p, "https://x.example", "u:p", testhttp.IsolatedClient(t))
 		if p == None {
 			if !errors.Is(err, ErrNoProvider) {
 				t.Errorf("open(none) = %v, want ErrNoProvider", err)

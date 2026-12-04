@@ -20,6 +20,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/workroom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // fakeRoom is a workspace that answers each route with what replies says,
@@ -138,7 +139,7 @@ func newWorkspaceFixture(t *testing.T, grant bool) (*fixture, *fakeWorkspaces) {
 	f.store.agents[f.agent.ID] = f.agent
 	f.run.Hub, f.run.AgentID, f.run.AgentName = false, &f.agent.ID, f.agent.Name
 	ws := &fakeWorkspaces{room: newFakeRoom(t)}
-	f.builder.WithWorkspaces(&WorkspaceDeps{Rooms: ws, Client: http.DefaultClient})
+	f.builder.WithWorkspaces(&WorkspaceDeps{Rooms: ws, Client: testhttp.IsolatedClient(t)})
 	return f, ws
 }
 
@@ -503,7 +504,7 @@ func newWaitingFixture(t *testing.T) (*fixture, *fakeWorkspaces, *waitsKept) {
 	t.Helper()
 	f, ws := newWorkspaceFixture(t, true)
 	waits := &waitsKept{}
-	f.builder.WithWorkspaces(&WorkspaceDeps{Rooms: ws, Client: http.DefaultClient, Waits: waits, Logger: quietLogger()})
+	f.builder.WithWorkspaces(&WorkspaceDeps{Rooms: ws, Client: testhttp.IsolatedClient(t), Waits: waits, Logger: quietLogger()})
 	return f, ws, waits
 }
 

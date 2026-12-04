@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +17,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/robfig/cron/v3"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -79,7 +80,7 @@ func TestTheJobsSchedulesAreWhatTheyClaim(t *testing.T) {
 
 func TestAJobWithNoStoreOrNoWayToRunRefuses(t *testing.T) {
 	t.Parallel()
-	for _, j := range []*Job{NewJob(nil, func(dbos.Client, uuid.UUID) error { return nil }, http.DefaultClient, quiet())} {
+	for _, j := range []*Job{NewJob(nil, func(dbos.Client, uuid.UUID) error { return nil }, testhttp.IsolatedClient(t), quiet())} {
 		if _, err := j.Register(nil); err == nil || !strings.Contains(err.Error(), "every fire would fail") {
 			t.Errorf("Register = %v", err)
 		}
@@ -122,7 +123,7 @@ func launch(t *testing.T) *launched {
 		t.Fatalf("dbos.NewContext: %v", err)
 	}
 	enqueued := &recorded{}
-	j := NewJob(w.store, func(_ dbos.Client, id uuid.UUID) error { return enqueued.Enqueue(t.Context(), id) }, http.DefaultClient, quiet())
+	j := NewJob(w.store, func(_ dbos.Client, id uuid.UUID) error { return enqueued.Enqueue(t.Context(), id) }, testhttp.IsolatedClient(t), quiet())
 	j.now = func() time.Time { return w.clock }
 	if _, err := j.Register(d); err != nil {
 		t.Fatalf("Register: %v", err)
