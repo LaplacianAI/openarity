@@ -665,10 +665,10 @@ func told(out string, w Want, token string) string {
 	out = strings.TrimSpace(blank(out, w, token))
 	if len(out) > toldBytes {
 		out = out[len(out)-toldBytes:]
+		// The line the cut lands in goes, unless it is the only one: what is
+		// left of it is already blanked, and its end is often the reason.
 		if i := strings.IndexByte(out, '\n'); i >= 0 {
 			out = out[i+1:]
-		} else {
-			out = ""
 		}
 	}
 	return strings.ToValidUTF8(out, "\uFFFD")

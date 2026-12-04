@@ -948,11 +948,10 @@ func (s *Service) State(ctx context.Context, id string) (State, error) {
 	text := strings.ToValidUTF8(string(out), "\uFFFD")
 	if len(out) >= outputBytes {
 		// The cut may have landed inside a line, a secret in it among what
-		// is left: the line goes.
+		// is left: the line goes. A single line stays: the brain keeps only
+		// its last 4 KiB, far from where this cut split anything.
 		if i := strings.IndexByte(text, '\n'); i >= 0 {
 			text = text[i+1:]
-		} else {
-			text = ""
 		}
 	}
 	st.Output = strings.TrimSpace(text)

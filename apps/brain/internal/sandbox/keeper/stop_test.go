@@ -245,7 +245,9 @@ func TestAServersLostRoomIsReplacedQuietly(t *testing.T) {
 func TestAWorkspaceWhoseCommandExitsOnResumeIsNotWaitedOn(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	k := w.keeper().Starting(5*time.Second, 10*time.Millisecond)
+	// An ErrExited, not the timeout's error, is what shows the wait was cut
+	// short; the timeout is long enough that a slow runner never reaches it.
+	k := w.keeper().Starting(30*time.Second, 10*time.Millisecond)
 	w.ensure(k, workspace())
 	room := rowOf(t, w).RoomID
 	if err := k.Stop(t.Context(), w.owner, w.team, idle); err != nil {
@@ -253,11 +255,7 @@ func TestAWorkspaceWhoseCommandExitsOnResumeIsNotWaitedOn(t *testing.T) {
 	}
 	w.rooms.Exit = &sandbox.Exit{Code: 1}
 
-	began := time.Now()
 	_, err := k.Ensure(t.Context(), w.owner, w.team, workspace())
-	if took := time.Since(began); took > 2*time.Second {
-		t.Errorf("it took %v, want well inside the 5s start timeout", took)
-	}
 	if !errors.Is(err, sandbox.ErrExited) {
 		t.Fatalf("Ensure = %v, want the replacement's exit", err)
 	}

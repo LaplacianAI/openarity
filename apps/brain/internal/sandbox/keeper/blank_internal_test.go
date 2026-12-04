@@ -93,6 +93,19 @@ func TestToldIsCleanAndBlankedBeforeItIsCut(t *testing.T) {
 	}
 }
 
+// Output of one line longer than the cut keeps its end, blanked: there is
+// no whole line to keep, and the end is where the reason is.
+func TestToldKeepsTheEndOfASingleLongLine(t *testing.T) {
+	t.Parallel()
+	secret := "SECRETVALUE-0123456789"
+	w := Want{Secrets: map[string]string{"S": secret}}
+	out := `{"error":"` + strings.Repeat("x", toldBytes) + secret + `","reason":"no such package"}`
+	got := told(out, w, "")
+	if len(got) != toldBytes || !strings.HasSuffix(got, `[secret]","reason":"no such package"}`) {
+		t.Fatalf("told is %d bytes ending %q, want the last %d, blanked", len(got), got[max(0, len(got)-50):], toldBytes)
+	}
+}
+
 // A provider that cannot be asked is waited on; an exit is told blanked.
 func TestExitedWaitsOnAFailedAskAndTellsAnExitBlanked(t *testing.T) {
 	t.Parallel()
