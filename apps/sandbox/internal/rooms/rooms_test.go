@@ -69,7 +69,7 @@ func (f *fakeEngine) ContainerExit(_ context.Context, name string) (docker.Exit,
 	return docker.Exit{Running: !f.stopped[name], Started: true}, nil
 }
 
-func (f *fakeEngine) ContainerLogs(_ context.Context, name string, _, limit int) ([]byte, error) {
+func (f *fakeEngine) ContainerLogs(_ context.Context, name string, _, maxBytes int) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -77,8 +77,8 @@ func (f *fakeEngine) ContainerLogs(_ context.Context, name string, _, limit int)
 		return nil, f.logsErr
 	}
 	out := f.logs[name]
-	if len(out) > limit {
-		out = out[len(out)-limit:]
+	if len(out) > maxBytes {
+		out = out[len(out)-maxBytes:]
 	}
 	return out, nil
 }

@@ -198,6 +198,8 @@ type ExitError struct {
 	Exit
 }
 
+// Error says how the command ended, never what it printed: an error reaches
+// whoever its caller tells, a run's guests among them.
 func (e *ExitError) Error() string {
 	var b strings.Builder
 	b.WriteString(ErrExited.Error())
@@ -205,11 +207,17 @@ func (e *ExitError) Error() string {
 		b.WriteString(", out of memory")
 	}
 	fmt.Fprintf(&b, " (exit code %d)", e.Code)
-	if e.Output != "" {
-		b.WriteString(". Its last output:\n")
-		b.WriteString(e.Output)
-	}
 	return b.String()
+}
+
+// Detail is Error and the command's last output, its secrets blanked, for
+// the team that set the command up: discovery tells it, and stores it as
+// the server's last error, which any member of the team reads.
+func (e *ExitError) Detail() string {
+	if e.Output == "" {
+		return e.Error()
+	}
+	return e.Error() + ". Its last output:\n" + e.Output
 }
 
 func (e *ExitError) Is(target error) bool { return target == ErrExited }

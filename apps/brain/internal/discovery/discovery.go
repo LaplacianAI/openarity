@@ -138,13 +138,15 @@ func New(sec Secrets, p Policy, timeout time.Duration) *Discoverer {
 //
 // A command that exited is told without its output: a run's error is read
 // by everyone in its conversation, guests among them, and the output is for
-// the team, which a discovery tells it to.
+// the team, which a discovery tells it to. Its Error never says the output;
+// the error a run gets does not carry it either.
 func (d *Discoverer) Reach(ctx context.Context, s db.McpServer) (string, *http.Client, error) {
 	room, err := d.room(ctx, s)
 	var exit *sandbox.ExitError
 	if errors.As(err, &exit) {
-		quiet := &sandbox.ExitError{Exit: sandbox.Exit{Code: exit.Code, OutOfMemory: exit.OutOfMemory}}
-		return "", nil, fmt.Errorf("%w: %w", ErrRoom, quiet)
+		quiet := *exit
+		quiet.Output = ""
+		return "", nil, fmt.Errorf("%w: %w", ErrRoom, &quiet)
 	}
 	if err != nil {
 		return "", nil, err

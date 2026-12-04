@@ -43,9 +43,11 @@ type Rooms struct {
 	CreateErr, StartErr, DeleteErr, StopErr, ResumeErr error
 	// NeverHealthy makes rooms that are started and never answer /healthz.
 	NeverHealthy bool
-	// Exit makes rooms whose command exits as it starts, so: they never
-	// answer, and Exited says how they ended.
+	// Exit makes rooms whose command exits as it starts or resumes, so:
+	// they never answer, and Exited says how they ended.
 	Exit *sandbox.Exit
+	// ExitedErr fails Exited.
+	ExitedErr error
 	// exitedAsks counts the calls of Exited.
 	exitedAsks int
 	// CreateDelay holds Create, so concurrent callers overlap.
@@ -121,6 +123,9 @@ func (r *Rooms) Exited(_ context.Context, id string) (*sandbox.Exit, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.exitedAsks++
+	if r.ExitedErr != nil {
+		return nil, r.ExitedErr
+	}
 	rm, ok := r.rooms[id]
 	if !ok {
 		return nil, sandbox.ErrNotFound
@@ -195,7 +200,7 @@ func (r *Rooms) Resume(_ context.Context, id string, _ []string) error {
 	if !ok {
 		return sandbox.ErrNotFound
 	}
-	rm.stopped = false
+	rm.stopped, rm.exit = false, r.Exit
 	r.resumes = append(r.resumes, id)
 	return nil
 }

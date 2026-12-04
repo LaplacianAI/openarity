@@ -2,6 +2,8 @@ package docker_test
 
 import (
 	"encoding/binary"
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -71,5 +73,38 @@ func TestContainerLogsOfAMissingContainerIsNotFound(t *testing.T) {
 	c, _ := daemon(t, func(call) (int, string) { return 404, `{"message":"No such container: room-a"}` })
 	if _, err := c.ContainerLogs(t.Context(), "room-a", 20, 1<<10); !docker.IsNotFound(err) {
 		t.Fatalf("ContainerLogs = %v, want not found", err)
+	}
+}
+
+// A frame the read limit cut short is kept as far as it goes.
+func TestContainerLogsKeepsAFrameCutShort(t *testing.T) {
+	t.Parallel()
+	whole := frame(2, "uv: No solution found\n")
+	c, _ := daemon(t, func(call) (int, string) { return 200, frame(1, "starting\n") + whole[:len(whole)-6] })
+	got, err := c.ContainerLogs(t.Context(), "room-a", 20, 1<<10)
+	if err != nil || string(got) != "starting\nuv: No solution " {
+		t.Fatalf("ContainerLogs = %q, %v; want what arrived", got, err)
+	}
+}
+
+// A container with a terminal sends its output raw, not in frames.
+func TestContainerLogsReadsARawStreamAsItIs(t *testing.T) {
+	t.Parallel()
+	c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
+		_, _ = io.WriteString(w, "plain output\nthe reason\n")
+	}))
+	got, err := c.ContainerLogs(t.Context(), "room-a", 20, 11)
+	if err != nil || string(got) != "the reason\n" {
+		t.Fatalf("ContainerLogs = %q, %v; want the last 11 bytes as written", got, err)
+	}
+}
+
+// An answer that is not frames is refused, not read as garbage.
+func TestContainerLogsRefusesWhatIsNotFrames(t *testing.T) {
+	t.Parallel()
+	c, _ := daemon(t, func(call) (int, string) { return 200, "this is not a frame header" })
+	if _, err := c.ContainerLogs(t.Context(), "room-a", 20, 1<<10); err == nil || !strings.Contains(err.Error(), "not a stream of frames") {
+		t.Fatalf("ContainerLogs = %v, want it refused", err)
 	}
 }

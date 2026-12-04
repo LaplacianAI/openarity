@@ -189,7 +189,7 @@ type Engine interface {
 	ContainerRunning(ctx context.Context, name string) (bool, error)
 	ContainerState(ctx context.Context, name string) (running bool, finishedAt time.Time, err error)
 	ContainerExit(ctx context.Context, name string) (docker.Exit, error)
-	ContainerLogs(ctx context.Context, name string, lines, limit int) ([]byte, error)
+	ContainerLogs(ctx context.Context, name string, lastLines, maxBytes int) ([]byte, error)
 	CreateVolume(ctx context.Context, name string, labels map[string]string) error
 	RemoveVolume(ctx context.Context, name string) error
 	VolumeSizes(ctx context.Context, label string) (map[string]int64, error)
@@ -899,10 +899,12 @@ const (
 )
 
 // outputLines and outputBytes bound the output an exited command is told
-// with: enough for the reason it gave, never its whole log.
+// with: never its whole log. The brain, which knows the room's secrets,
+// blanks them and keeps the last 4 KiB; this is wider, so a secret the cut
+// would split is still whole when the brain blanks it.
 const (
-	outputLines = 20
-	outputBytes = 4 << 10
+	outputLines = 100
+	outputBytes = 16 << 10
 )
 
 // State is how a room's command is doing.
@@ -943,7 +945,17 @@ func (s *Service) State(ctx context.Context, id string) (State, error) {
 		s.logger.Warn("reading an exited room's output", "room", id, "err", err.Error())
 		return st, nil
 	}
-	st.Output = strings.TrimSpace(strings.ToValidUTF8(string(out), "\uFFFD"))
+	text := strings.ToValidUTF8(string(out), "\uFFFD")
+	if len(out) >= outputBytes {
+		// The cut may have landed inside a line, a secret in it among what
+		// is left: the line goes.
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		} else {
+			text = ""
+		}
+	}
+	st.Output = strings.TrimSpace(text)
 	return st, nil
 }
 

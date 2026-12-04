@@ -333,8 +333,9 @@ func TestAnExitedCommandsOutputIsForDiscoveryAndNotARun(t *testing.T) {
 	d := New(&fakeSecrets{}, Policy{Allow: allowAll}, time.Second).RunsCommandsIn(&fakeRooms{err: exit})
 
 	_, err := d.Discover(t.Context(), commandRow())
-	if !errors.Is(err, ErrRoom) || !strings.Contains(err.Error(), "No solution found") {
-		t.Errorf("Discover = %v, want ErrRoom with the output", err)
+	var told *sandbox.ExitError
+	if !errors.Is(err, ErrRoom) || !errors.As(err, &told) || !strings.Contains(told.Detail(), "No solution found") {
+		t.Errorf("Discover = %v, want ErrRoom carrying the output", err)
 	}
 
 	_, _, err = d.Reach(t.Context(), commandRow())
@@ -342,7 +343,7 @@ func TestAnExitedCommandsOutputIsForDiscoveryAndNotARun(t *testing.T) {
 	if !errors.Is(err, ErrRoom) || !errors.As(err, &e) || e.Code != 1 {
 		t.Fatalf("Reach = %v, want ErrRoom with the exit", err)
 	}
-	if strings.Contains(err.Error(), "No solution found") {
-		t.Errorf("a run is told the output: %v", err)
+	if e.Output != "" || strings.Contains(err.Error(), "No solution found") {
+		t.Errorf("a run's error carries the output: %v, %q", err, e.Output)
 	}
 }

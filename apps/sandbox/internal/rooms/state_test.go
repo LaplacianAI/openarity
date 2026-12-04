@@ -60,18 +60,33 @@ func TestACommandKilledForItsMemorySaysSo(t *testing.T) {
 	}
 }
 
-// Its output is at most outputBytes, the end of it, and never invalid UTF-8.
+// Its output is the end of it, never invalid UTF-8, and when the cut had to
+// shorten it, without the line the cut landed in: a secret split there would
+// be past the brain's blanking.
 func TestAnExitedCommandsOutputIsItsEndAndValidText(t *testing.T) {
 	t.Parallel()
 	s, e, id := started(t)
-	long := strings.Repeat("x", outputBytes) + "\xffthe reason"
+	long := "TOKEN=" + strings.Repeat("s", outputBytes) + "\nnext \xffthe reason"
 	e.mu.Lock()
 	e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 2}}
 	e.logs = map[string][]byte{containerName(id): []byte(long)}
 	e.mu.Unlock()
 	st, _ := s.State(t.Context(), id)
-	if !strings.HasSuffix(st.Output, "\uFFFDthe reason") || len(st.Output) > outputBytes+2 {
-		t.Fatalf("output is %d bytes ending %q", len(st.Output), st.Output[max(0, len(st.Output)-20):])
+	if st.Output != "next \uFFFDthe reason" {
+		t.Fatalf("output is %d bytes ending %q, want the last line alone", len(st.Output), st.Output[max(0, len(st.Output)-30):])
+	}
+}
+
+// Output short of the cut keeps its first line.
+func TestShortOutputKeepsEveryLine(t *testing.T) {
+	t.Parallel()
+	s, e, id := started(t)
+	e.mu.Lock()
+	e.exits = map[string]docker.Exit{containerName(id): {Started: true, Code: 1}}
+	e.logs = map[string][]byte{containerName(id): []byte("first\nsecond\n")}
+	e.mu.Unlock()
+	if st, _ := s.State(t.Context(), id); st.Output != "first\nsecond" {
+		t.Fatalf("output = %q", st.Output)
 	}
 }
 

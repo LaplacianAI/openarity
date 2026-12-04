@@ -8,18 +8,24 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 )
 
-func TestAnExitErrorSaysItsCodeAndOutput(t *testing.T) {
+// Error says how the command ended and never its output, which only Detail
+// adds: an error reaches a run's guests.
+func TestAnExitErrorSaysItsCodeAndOnlyDetailItsOutput(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		exit sandbox.Exit
-		want string
+		exit         sandbox.Exit
+		err, details string
 	}{
-		{sandbox.Exit{Code: 1}, "the command in the sandbox room exited as it started (exit code 1)"},
-		{sandbox.Exit{Code: 137, OutOfMemory: true}, "the command in the sandbox room exited as it started, out of memory (exit code 137)"},
-		{sandbox.Exit{Code: 2, Output: "a\nb"}, "the command in the sandbox room exited as it started (exit code 2). Its last output:\na\nb"},
+		{sandbox.Exit{Code: 1}, "the command in the sandbox room exited as it started (exit code 1)", ""},
+		{sandbox.Exit{Code: 137, OutOfMemory: true}, "the command in the sandbox room exited as it started, out of memory (exit code 137)", ""},
+		{sandbox.Exit{Code: 2, Output: "a\nb"}, "the command in the sandbox room exited as it started (exit code 2)", ". Its last output:\na\nb"},
 	} {
-		if got := (&sandbox.ExitError{Exit: tc.exit}).Error(); got != tc.want {
-			t.Errorf("Error() = %q, want %q", got, tc.want)
+		e := &sandbox.ExitError{Exit: tc.exit}
+		if got := e.Error(); got != tc.err {
+			t.Errorf("Error() = %q, want %q", got, tc.err)
+		}
+		if got := e.Detail(); got != tc.err+tc.details {
+			t.Errorf("Detail() = %q, want %q", got, tc.err+tc.details)
 		}
 	}
 }

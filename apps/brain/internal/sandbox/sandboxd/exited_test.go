@@ -3,6 +3,7 @@ package sandboxd_test
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
@@ -50,5 +51,16 @@ func TestExitedOfAnUnknownRoomIsErrNotFound(t *testing.T) {
 	c := sandboxd.New(s.URL, "tok", s.Client())
 	if _, err := c.Exited(t.Context(), "gone"); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Only Exited reads a 405 as an older sandboxd; another call says what it
+// was answered.
+func TestA405ElsewhereIsAnError(t *testing.T) {
+	t.Parallel()
+	s := newServer(t, http.StatusMethodNotAllowed, "Method Not Allowed\n")
+	c := sandboxd.New(s.URL, "tok", s.Client())
+	if err := c.Start(t.Context(), "r1", []string{"x"}); err == nil || !strings.Contains(err.Error(), "answered 405") {
+		t.Fatalf("Start = %v, want an error saying 405", err)
 	}
 }

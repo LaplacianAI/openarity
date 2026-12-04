@@ -263,13 +263,7 @@ func (c *Client) pullImage(ctx context.Context, ref string, progress func()) err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		var e struct{ Message string }
-		_ = json.Unmarshal(raw, &e)
-		if e.Message == "" {
-			e.Message = strings.TrimSpace(string(raw))
-		}
-		return &Error{Status: resp.StatusCode, Message: e.Message}
+		return apiError(resp)
 	}
 	dec := json.NewDecoder(resp.Body)
 	for {
@@ -323,22 +317,28 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 		return fmt.Errorf("docker %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return apiError(resp)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return err
-	}
-	if resp.StatusCode/100 != 2 {
-		var e struct{ Message string }
-		_ = json.Unmarshal(raw, &e)
-		if e.Message == "" {
-			e.Message = strings.TrimSpace(string(raw))
-		}
-		return &Error{Status: resp.StatusCode, Message: e.Message}
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)
 	}
 	return nil
+}
+
+// apiError is the daemon's refusal: the message it gave, or its body.
+func apiError(resp *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var e struct{ Message string }
+	_ = json.Unmarshal(raw, &e)
+	if e.Message == "" {
+		e.Message = strings.TrimSpace(string(raw))
+	}
+	return &Error{Status: resp.StatusCode, Message: e.Message}
 }
 
 type networkJSON struct {
@@ -484,14 +484,16 @@ func (c *Client) ContainerExit(ctx context.Context, name string) (Exit, error) {
 	}
 	s := out.State
 	// A container never started has the daemon's zero time.
-	started := s.StartedAt != "" && !strings.HasPrefix(s.StartedAt, "0001-01-01")
+	at, err := time.Parse(time.RFC3339Nano, s.StartedAt)
+	started := err == nil && !at.IsZero()
 	return Exit{Running: s.Running, Started: started, Code: s.ExitCode, OOMKilled: s.OOMKilled}, nil
 }
 
 // ContainerLogs is the last lines the container's process wrote, its stdout
-// and stderr together, at most limit bytes of them.
-func (c *Client) ContainerLogs(ctx context.Context, name string, lines, limit int) ([]byte, error) {
-	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(lines)}}
+// and stderr together: at most lastLines of them, and of those the last
+// maxBytes.
+func (c *Client) ContainerLogs(ctx context.Context, name string, lastLines, maxBytes int) ([]byte, error) {
+	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(lastLines)}}
 	u := "http://docker/" + apiVersion + "/containers/" + url.PathEscape(name) + "/logs?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
@@ -503,47 +505,70 @@ func (c *Client) ContainerLogs(ctx context.Context, name string, lines, limit in
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-		var e struct{ Message string }
-		_ = json.Unmarshal(raw, &e)
-		if e.Message == "" {
-			e.Message = strings.TrimSpace(string(raw))
-		}
-		return nil, &Error{Status: resp.StatusCode, Message: e.Message}
+		return nil, apiError(resp)
 	}
-	return demux(io.LimitReader(resp.Body, 1<<20), limit)
+	body := io.LimitReader(resp.Body, maxLogStream)
+	if resp.Header.Get("Content-Type") == rawStream {
+		// A container with a terminal: its output as it was written.
+		raw, err := io.ReadAll(body)
+		if err != nil {
+			return nil, fmt.Errorf("reading the logs: %w", err)
+		}
+		return tail(raw, maxBytes), nil
+	}
+	return demux(body, maxBytes)
 }
 
-// maxLogFrame bounds one frame of a log stream.
-const maxLogFrame = 1 << 20
+const (
+	// maxLogStream bounds how much of a log stream is read, and so one frame.
+	maxLogStream = 1 << 20
+	// rawStream is the daemon's type for the logs of a container with a
+	// terminal, which are not split into frames.
+	rawStream = "application/vnd.docker.raw-stream"
+)
 
 // demux reads the daemon's log stream of a container with no terminal: each
-// frame is a byte naming the stream, three zero bytes, its length as four
-// big-endian bytes, then the bytes. Only the last limit bytes are kept.
+// frame is a byte naming the stream (0 stdin, 1 stdout, 2 stderr), three
+// zero bytes, its length as four big-endian bytes, then the bytes. Only the
+// last limit bytes are kept. A frame the read limit cut short is kept as far
+// as it goes: the end of the output is what is wanted.
 func demux(r io.Reader, limit int) ([]byte, error) {
 	var out []byte
 	head := make([]byte, 8)
 	for {
-		if _, err := io.ReadFull(r, head); errors.Is(err, io.EOF) {
-			return out, nil
-		} else if err != nil {
+		if _, err := io.ReadFull(r, head); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return out, nil
+			}
 			return nil, fmt.Errorf("reading the logs: %w", err)
 		}
+		if head[0] > 2 || head[1] != 0 || head[2] != 0 || head[3] != 0 {
+			return nil, errors.New("reading the logs: the daemon's answer is not a stream of frames")
+		}
 		n := binary.BigEndian.Uint32(head[4:])
-		if n > maxLogFrame {
-			// The stream is read through a 1 MiB limit, so a larger frame
+		if n > maxLogStream {
+			// The stream is read through that limit, so a larger frame
 			// cannot be read whole: it is not the daemon's.
 			return nil, fmt.Errorf("reading the logs: a frame of %d bytes", n)
 		}
 		chunk := make([]byte, n)
-		if _, err := io.ReadFull(r, chunk); err != nil {
+		got, err := io.ReadFull(r, chunk)
+		out = tail(append(out, chunk[:got]...), limit)
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return out, nil
+			}
 			return nil, fmt.Errorf("reading the logs: %w", err)
 		}
-		out = append(out, chunk...)
-		if len(out) > limit {
-			out = out[len(out)-limit:]
-		}
 	}
+}
+
+// tail is the last limit bytes of b.
+func tail(b []byte, limit int) []byte {
+	if len(b) > limit {
+		return b[len(b)-limit:]
+	}
+	return b
 }
 
 // VolumeSizes is the bytes each volume carrying the label holds, by name, as

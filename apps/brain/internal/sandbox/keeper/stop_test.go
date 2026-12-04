@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/keeper"
@@ -236,5 +237,34 @@ func TestAServersLostRoomIsReplacedQuietly(t *testing.T) {
 	w.ensure(k, want())
 	if len(w.rooms.Created()) != 2 || len(w.rooms.Resumes()) != 0 {
 		t.Fatalf("%d rooms, resumes %v", len(w.rooms.Created()), w.rooms.Resumes())
+	}
+}
+
+// A stopped workspace whose command exits as it resumes is not waited on: it
+// is replaced at once, and a replacement that exits too is said.
+func TestAWorkspaceWhoseCommandExitsOnResumeIsNotWaitedOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	k := w.keeper().Starting(5*time.Second, 10*time.Millisecond)
+	w.ensure(k, workspace())
+	room := rowOf(t, w).RoomID
+	if err := k.Stop(t.Context(), w.owner, w.team, idle); err != nil {
+		t.Fatal(err)
+	}
+	w.rooms.Exit = &sandbox.Exit{Code: 1}
+
+	began := time.Now()
+	_, err := k.Ensure(t.Context(), w.owner, w.team, workspace())
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("it took %v, want well inside the 5s start timeout", took)
+	}
+	if !errors.Is(err, sandbox.ErrExited) {
+		t.Fatalf("Ensure = %v, want the replacement's exit", err)
+	}
+	if r := w.rooms.Resumes(); len(r) != 1 || r[0] != room {
+		t.Fatalf("resumes = %v, want the stopped room tried once", r)
+	}
+	if w.rooms.Has(room) {
+		t.Error("the room that exited on resume is still there")
 	}
 }

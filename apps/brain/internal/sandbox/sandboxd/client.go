@@ -141,7 +141,8 @@ func (c *Client) Resume(ctx context.Context, room string, _ []string) error {
 }
 
 // Exited asks sandboxd how the room's command is doing. One from before it
-// could say, which has no such route, cannot tell.
+// could say has no such route, which Go's router answers with 405: it
+// cannot tell.
 func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error) {
 	var out struct {
 		State       string `json:"state"`
@@ -150,8 +151,9 @@ func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error)
 		Output      string `json:"output"`
 	}
 	err := c.do(ctx, http.MethodGet, roomPath(room), nil, http.StatusOK, &out)
+	var a *answered
 	switch {
-	case errors.Is(err, errNoRoute):
+	case errors.As(err, &a) && a.status == http.StatusMethodNotAllowed:
 		return nil, nil
 	case err != nil:
 		return nil, err
@@ -160,10 +162,6 @@ func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error)
 	}
 	return &sandbox.Exit{Code: out.ExitCode, OutOfMemory: out.OutOfMemory, Output: out.Output}, nil
 }
-
-// errNoRoute is a route this sandboxd does not have: it is older than the
-// brain.
-var errNoRoute = errors.New("sandboxd has no such route")
 
 func roomPath(room string) string { return "/v1/rooms/" + url.PathEscape(room) }
 
@@ -234,21 +232,28 @@ func statusError(status int, raw []byte) error {
 		}
 	case http.StatusConflict:
 		return &conflict{msg: e.Error}
-	case http.StatusMethodNotAllowed:
-		return errNoRoute
 	}
-	var err error
-	if e.Error == "" {
-		err = fmt.Errorf("sandboxd answered %d", status)
-	} else {
-		err = fmt.Errorf("sandboxd answered %d: %s", status, e.Error)
-	}
+	err := &answered{status: status, msg: e.Error}
 	// A gateway's answer, not sandboxd's: sandboxd says why it refuses, and
 	// what it says (an image it cannot pull) is not ended by waiting.
 	if sandbox.Down(status) && e.Error == "" {
 		return fmt.Errorf("%w: %w", sandbox.ErrUnavailable, err)
 	}
 	return err
+}
+
+// answered is any other status sandboxd, or a gateway in front of it, gave,
+// with what it said; a caller that knows what one means reads its status.
+type answered struct {
+	status int
+	msg    string
+}
+
+func (a *answered) Error() string {
+	if a.msg == "" {
+		return fmt.Sprintf("sandboxd answered %d", a.status)
+	}
+	return fmt.Sprintf("sandboxd answered %d: %s", a.status, a.msg)
 }
 
 // conflict is sandboxd's 409: a room started twice, or one not started yet.

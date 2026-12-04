@@ -18,16 +18,19 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -603,16 +606,8 @@ func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, 
 
 		if time.Since(asked) >= k.exitedEvery {
 			asked = time.Now()
-			e, err := rooms.Exited(ctx, roomID)
-			switch {
-			case err != nil && ctx.Err() == nil:
-				// Not knowing is waiting on, as before the provider was asked.
-				k.logger.InfoContext(ctx, "keeper: could not ask whether a room's command exited",
-					"room", roomID, "error", err)
-			case e != nil:
-				exit := *e
-				exit.Output = blank(exit.Output, w, token)
-				return sandbox.Endpoint{}, &sandbox.ExitError{Exit: exit}
+			if exit := k.exited(ctx, rooms, roomID, w, token); exit != nil {
+				return sandbox.Endpoint{}, exit
 			}
 		}
 
@@ -628,27 +623,118 @@ func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, 
 	}
 }
 
+// exited asks the provider whether the room's command has exited, as a
+// health probe is asked, within probeTimeout: nil while it runs, when the
+// provider cannot tell, and when the asking failed, which is waited on as
+// before the provider was asked.
+func (k *Keeper) exited(ctx context.Context, rooms sandbox.Rooms, roomID string, w Want, token string) *sandbox.ExitError {
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	e, err := rooms.Exited(pctx, roomID)
+	cancel()
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			k.logger.InfoContext(ctx, "keeper: could not ask whether a room's command exited",
+				"room", roomID, "error", err)
+		}
+		return nil
+	case e == nil:
+		return nil
+	}
+	exit := *e
+	exit.Output = told(exit.Output, w, token)
+	return &sandbox.ExitError{Exit: exit}
+}
+
+// toldBytes is the most of an exited command's output it is told with. The
+// provider sends more, so a secret its own cut would split is whole here,
+// where it is blanked before this cut.
+const toldBytes = 4 << 10
+
+// told is what an exited command printed, as the team may read it: no
+// control characters but line breaks and tabs (Postgres refuses a NUL), the
+// room's secrets blanked, and at most its last toldBytes, without the line
+// the cut lands in.
+func told(out string, w Want, token string) string {
+	out = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, out)
+	out = strings.TrimSpace(blank(out, w, token))
+	if len(out) > toldBytes {
+		out = out[len(out)-toldBytes:]
+		if i := strings.IndexByte(out, '\n'); i >= 0 {
+			out = out[i+1:]
+		} else {
+			out = ""
+		}
+	}
+	return strings.ToValidUTF8(out, "\uFFFD")
+}
+
+// minDerived is the shortest secret, or line of one, whose encoded forms are
+// blanked too: shorter, they match ordinary text (the base64 of "1" is "MQ").
+const minDerived = 6
+
 // blank replaces every secret the room was given in what its command
-// printed: its token, and the values of w.Secrets. Longer ones go first, so
-// a secret that holds another is blanked whole.
+// printed (its token and the values of w.Secrets) with [secret]: as given,
+// and in the forms a program prints one in (JSON-escaped, URL-escaped and
+// base64), and each line of one that has several. It is one pass, longest
+// first, so a secret that holds another is blanked whole and a [secret]
+// already written is not matched again. A secret printed in another form
+// still shows.
 func blank(out string, w Want, token string) string {
 	if out == "" {
 		return out
 	}
-	values := make([]string, 0, len(w.Secrets)+1)
-	for _, v := range w.Secrets {
-		if v != "" {
-			values = append(values, v)
+	seen := map[string]bool{}
+	var olds []string
+	add := func(v string) {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			olds = append(olds, v)
 		}
 	}
-	if token != "" {
-		values = append(values, token)
+	forms := func(v string) {
+		add(v)
+		if len(v) < minDerived {
+			return
+		}
+		if q, err := json.Marshal(v); err == nil {
+			add(string(q[1 : len(q)-1]))
+		}
+		add(url.QueryEscape(v))
+		add(url.PathEscape(v))
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+			add(enc.EncodeToString([]byte(v)))
+		}
 	}
-	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	values := make([]string, 0, len(w.Secrets)+1)
+	for _, v := range w.Secrets {
+		values = append(values, v)
+	}
+	values = append(values, token)
 	for _, v := range values {
-		out = strings.ReplaceAll(out, v, "[secret]")
+		forms(v)
+		if strings.Contains(v, "\n") {
+			for _, line := range strings.Split(v, "\n") {
+				if l := strings.TrimSpace(line); len(l) >= minDerived {
+					forms(l)
+				}
+			}
+		}
 	}
-	return out
+	if len(olds) == 0 {
+		return out
+	}
+	sort.Slice(olds, func(i, j int) bool { return len(olds[i]) > len(olds[j]) })
+	pairs := make([]string, 0, 2*len(olds))
+	for _, o := range olds {
+		pairs = append(pairs, o, "[secret]")
+	}
+	return strings.NewReplacer(pairs...).Replace(out)
 }
 
 // healthy asks the room whether it is ready.
