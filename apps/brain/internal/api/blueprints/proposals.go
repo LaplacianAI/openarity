@@ -379,7 +379,6 @@ func (h *handler) applyProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.lasting(w, r)
 	errGone := errors.New("the proposal was applied or superseded meanwhile")
 	err := h.write(r.Context(), teamID, &p, func(q Queries) error {
 		_, err := q.MarkProposalApplied(r.Context(), db.MarkProposalAppliedParams{ID: row.ID, AppliedBy: &u.ID})
@@ -395,7 +394,7 @@ func (h *handler) applyProposal(w http.ResponseWriter, r *http.Request) {
 	if h.writeFailed(w, u, err) {
 		return
 	}
-	api.WriteJSON(w, h.logger, http.StatusOK, h.applied(r.Context(), &p))
+	api.WriteJSON(w, h.logger, http.StatusOK, h.applied(w, r, &p))
 }
 
 // writeFailed answers a failed apply the way the blueprint apply does: a

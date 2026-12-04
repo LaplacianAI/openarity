@@ -79,3 +79,46 @@ func TestAProposalAppliedLongerThanTheWriteTimeoutIsStillAnswered(t *testing.T) 
 		t.Fatalf("status %d, body %q; want the applied answer with the tools", code, body)
 	}
 }
+
+// deadlines records when an answer's write deadline was moved.
+type deadlines struct {
+	*httptest.ResponseRecorder
+	at []time.Time
+}
+
+func (d *deadlines) SetWriteDeadline(time.Time) error {
+	d.at = append(d.at, time.Now())
+	return nil
+}
+
+// The answer's deadline is moved once the apply has committed, so the skill
+// files and the transaction before it do not spend the time to write the
+// answer; an apply refused before it writes keeps the server's own.
+func TestTheAnswersDeadlineIsMovedAfterTheCommit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	bp := withServers(Blueprint{}, "helpdesk")
+	path := "/teams/" + w.team.String() + "/blueprints/apply"
+
+	stale := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+	w.handler(t).ServeHTTP(stale, w.request(t, path, applyRequest{Blueprint: bp, PlanDigest: "stale"}))
+	if stale.Code != http.StatusConflict || len(stale.at) != 0 {
+		t.Fatalf("a stale plan: status %d, deadline moved %d times; want 409 and the server's own", stale.Code, len(stale.at))
+	}
+
+	rec := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+	w.handler(t).ServeHTTP(rec, w.request(t, path, applyRequest{Blueprint: bp, PlanDigest: w.plan(t, bp).Digest}))
+	if rec.Code != http.StatusOK || len(rec.at) != 1 {
+		t.Fatalf("status %d, deadline moved %d times; want 200 and once", rec.Code, len(rec.at))
+	}
+	if committed := time.Unix(0, w.committed.Load()); rec.at[0].Before(committed) {
+		t.Errorf("the deadline was moved at %s, before the commit at %s", rec.at[0], committed)
+	}
+}
+
+func (w *world) request(t *testing.T, path string, body any) *http.Request {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewReader(raw(t, body)))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}

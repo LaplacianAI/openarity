@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -97,8 +98,7 @@ func NewApply(opts *cli.Options) *cobra.Command {
 			"in between, nothing is written and the new plan is shown. Each write needs\n" +
 			"its own permission: tool:write for an MCP server, skill:write for a skill,\n" +
 			"agent:write for an agent. Everything is written together or not at all.\n" +
-			"MCP servers are not discovered and no secret is written: run\n" +
-			"oa mcp-servers discover afterwards, and put secrets in first.\n\n" + rules + "\n\n" +
+			waits + "\n\n" + rules + "\n\n" +
 			"    oa apply support -f team.yaml\n" +
 			"    oa apply support -f team.yaml --yes   # no question, for a script",
 		Args: cobra.ExactArgs(1),
@@ -147,10 +147,11 @@ func NewApply(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			discovering(opts, plan)
 			res, err := slow.ApplyBlueprintWithResponse(cmd.Context(), team,
 				client.BlueprintApply{Blueprint: bp, PlanDigest: plan.Digest})
 			if err != nil {
-				return err
+				return unanswered(err, "oa plan "+cli.Line(args[0])+" -f "+cli.Line(name)+" shows what is left to change")
 			}
 			return applied(opts, args[0], res)
 		},
@@ -211,6 +212,38 @@ func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse)
 	return cli.APIError(res.StatusCode(), res.Body)
 }
 
+// waits is what both applies say of the discovery after the write.
+const waits = "Once it is written, the MCP servers it wrote are asked for their tools, and\n" +
+	"apply waits up to 5 minutes for that. One not discovered is reported, and\n" +
+	"apply still succeeds; oa mcp-servers discover asks it again. No secret is\n" +
+	"written: put secrets in first, or a server that needs one is not discovered."
+
+// notInTime is the brain's error for a server its apply ran out of time
+// for, as openapi.yaml's BlueprintDiscovered says: nothing is wrong with the
+// server, so there is nothing to fix first.
+const notInTime = "it was not discovered in time; discover it again"
+
+// discovering says, before the wait, why an apply that writes MCP servers
+// may take minutes, so the terminal does not look hung.
+func discovering(opts *cli.Options, plan *client.BlueprintPlan) {
+	for _, c := range plan.Changes {
+		if c.Kind == client.BlueprintChangeKindMcpServer && c.Action != client.Unchanged {
+			opts.Out.Note(opts.Styles.Muted.Render("Applying. The MCP servers it writes are discovered next, which can take up to 5 minutes."))
+			return
+		}
+	}
+}
+
+// unanswered is an apply oa stopped waiting for: the brain may have written
+// it all the same, and next says how to find out.
+func unanswered(err error, next string) error {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return fmt.Errorf("no answer came in time, but the apply may have been written: %s: %w", next, err)
+	}
+	return err
+}
+
 // discovered says what each server the apply wrote answered when asked for
 // its tools, and how to ask again one that could not be.
 func discovered(opts *cli.Options, team string, servers []client.BlueprintDiscovered) {
@@ -221,8 +254,14 @@ func discovered(opts *cli.Options, team string, servers []client.BlueprintDiscov
 			opts.Out.Note(s.OK.Render("discovered") + " " + fmt.Sprintf("%s: %s.", name, count(len(d.Tools), "tool")))
 			continue
 		}
-		opts.Out.Note(s.Warn.Render("not discovered") + " " + name + ": " + cli.Line(*d.Error))
-		opts.Out.Note(s.Muted.Render("  Once that is fixed: oa mcp-servers discover " + cli.Line(team) + " " + name))
+		hint := "  Once that is fixed: oa mcp-servers discover "
+		if *d.Error == notInTime {
+			opts.Out.Note(s.Warn.Render("not discovered in time") + " " + name)
+			hint = "  Run: oa mcp-servers discover "
+		} else {
+			opts.Out.Note(s.Warn.Render("not discovered") + " " + name + ": " + cli.Line(*d.Error))
+		}
+		opts.Out.Note(s.Muted.Render(hint + cli.Line(team) + " " + name))
 	}
 }
 

@@ -582,6 +582,46 @@ func TestARoomThatNeverAnswersIsDeletedAndTheCallFails(t *testing.T) {
 	}
 }
 
+// A caller whose own time ends while the room starts hears its own
+// deadline, not a room that did not start: nothing is known of the room,
+// and a discovery that reported ErrNotReady would record it against a
+// server that was never at fault. Only the start timeout, with the caller
+// still waiting, is ErrNotReady. Either way the room is deleted.
+func TestACallersDeadlineDuringAStartIsNotARoomThatDidNotStart(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name          string
+		start, caller time.Duration
+		notReady      bool
+	}{
+		{"the caller's deadline first", 5 * time.Second, 300 * time.Millisecond, false},
+		{"the start timeout first", 200 * time.Millisecond, 5 * time.Second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.rooms.NeverHealthy = true
+			k := w.keeper().Starting(tc.start, 10*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), tc.caller)
+			defer cancel()
+
+			_, err := k.Ensure(ctx, w.owner, w.team, want())
+
+			if got := errors.Is(err, sandbox.ErrNotReady); got != tc.notReady {
+				t.Fatalf("err = %v: ErrNotReady %v, want %v", err, got, tc.notReady)
+			}
+			if !tc.notReady && !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("err = %v, want the caller's own deadline", err)
+			}
+			if w.rooms.Live() != 0 {
+				t.Errorf("%d rooms are still there, want the one that failed deleted", w.rooms.Live())
+			}
+		})
+	}
+}
+
 // A start the provider refuses, or a command it cannot start, leaves nothing.
 func TestAFailedStartLeavesNothingBehind(t *testing.T) {
 	t.Parallel()

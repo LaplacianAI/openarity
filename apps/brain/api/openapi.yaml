@@ -2464,9 +2464,10 @@ paths:
         is written.
 
         Once the write commits, every MCP server it created or changed is
-        asked for its tools, four at a time, all within 4 minutes 15 seconds:
+        asked for its tools, four at a time, all within 4 minutes 20 seconds:
         long enough for a command server's sandbox room to start and list. A
-        server not discovered by then is said to be, and is not recorded as
+        server not discovered by then, including one still waiting for its
+        turn, is reported as not discovered in time, and is not recorded as
         failing. The answer can take that long, so a client, or a proxy in
         front of the brain, should wait at least 5 minutes for it.
       requestBody:

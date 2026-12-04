@@ -323,7 +323,8 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 		Short: "Apply a proposal, as yourself, after showing its plan",
 		Long: "Plans the proposal again as you, shows it, asks, then applies exactly that\n" +
 			"plan. Each write needs its own permission, as oa apply's do. If the team\n" +
-			"changed in between, nothing is written and the new plan is shown.\n\n" + rules,
+			"changed in between, nothing is written and the new plan is shown.\n" +
+			waits + "\n\n" + rules,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			table := isTable(opts)
@@ -371,9 +372,10 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			discovering(opts, plan)
 			res, err := slow.ApplyProposalWithResponse(cmd.Context(), team, id, client.ProposalApply{PlanDigest: plan.Digest})
 			if err != nil {
-				return err
+				return unanswered(err, "oa proposals get "+cli.Line(args[0])+" "+id.String()+" says whether it was applied")
 			}
 			if res.StatusCode() == http.StatusConflict && res.JSON409 == nil {
 				return cli.APIError(res.StatusCode(), res.Body)

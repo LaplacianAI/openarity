@@ -68,7 +68,7 @@ func (rf *Refresher) Refresh(ctx context.Context, row db.McpServer) ([]discovery
 	tools, err := rf.discoverer.Discover(ctx, row)
 	// Nothing was learned about the server, so nothing is recorded against
 	// it: its room "could not run the server" only because it was stopped.
-	if gaveUp(ctx, err) {
+	if GaveUp(ctx, err) {
 		return nil, err
 	}
 	// A server that signs in and is not signed in, or a command server, was
@@ -93,10 +93,10 @@ func (rf *Refresher) Refresh(ctx context.Context, row db.McpServer) ([]discovery
 	return tools, nil
 }
 
-// gaveUp reports whether err is the caller's ctx ending, not the server
+// GaveUp reports whether err is the caller's ctx ending, not the server
 // failing: an error that happens to arrive after the caller left is still
-// the server's.
-func gaveUp(ctx context.Context, err error) bool {
+// the server's. Refresh records nothing when it holds.
+func GaveUp(ctx context.Context, err error) bool {
 	return err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
 }
 
@@ -158,8 +158,9 @@ func (rf *Refresher) record(ctx context.Context, row db.McpServer, f *Failure) {
 	}
 }
 
-// writeBudget is the time to write a discovery's answer once it has one.
-const writeBudget = 15 * time.Second
+// WriteBudget is the time to write a discovery's answer once it has one: a
+// discover's, or an apply's.
+const WriteBudget = 15 * time.Second
 
 // statusClientClosed is nginx's "client closed request": no standard
 // status says the caller left before the reply.
@@ -180,15 +181,11 @@ func (h *handler) discover(w http.ResponseWriter, r *http.Request) {
 
 	// The server's write timeout is shorter than a command server's first
 	// start; the discovery's own budget and timeout bound this instead.
-	longest := discovery.Budget + discovery.Timeout + writeBudget
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(longest)); err != nil &&
-		!errors.Is(err, http.ErrNotSupported) {
-		h.logger.WarnContext(r.Context(), "A discovery's answer may be cut at the write timeout", "err", err)
-	}
+	api.ExtendWriteDeadline(w, r, h.logger, discovery.Budget+discovery.Timeout+WriteBudget)
 	tools, err := h.refresher.Refresh(r.Context(), row)
 	var f *Failure
 	switch {
-	case gaveUp(r.Context(), err):
+	case GaveUp(r.Context(), err):
 		// No one is left to read it; the status is for the access log.
 		h.logger.Info("MCP discovery abandoned: the caller went away before the server answered", "server", row.ID, "error", err)
 		w.WriteHeader(statusClientClosed)

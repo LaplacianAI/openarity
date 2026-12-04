@@ -188,8 +188,9 @@ func (o *Options) API(ctx context.Context) (*client.ClientWithResponses, error) 
 }
 
 // SlowAPI is API for a request the brain may take minutes to answer, because
-// it starts a sandbox room first. Giving up sooner does not save the wait: the
-// brain ends the room with the request, and the work is lost.
+// it starts a sandbox room first. Giving up sooner does not save the wait: a
+// discover ends the room with the request, and its work is lost; an apply
+// goes on without its caller, who then loses only the answer.
 func (o *Options) SlowAPI(ctx context.Context) (*client.ClientWithResponses, error) {
 	return o.authenticated(ctx, &http.Client{Timeout: slowRequestTimeout})
 }

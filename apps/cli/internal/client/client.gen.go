@@ -6736,9 +6736,10 @@ type ClientInterface interface {
 	// is written.
 	//
 	// Once the write commits, every MCP server it created or changed is
-	// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 	// long enough for a command server's sandbox room to start and list. A
-	// server not discovered by then is said to be, and is not recorded as
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
 	// failing. The answer can take that long, so a client, or a proxy in
 	// front of the brain, should wait at least 5 minutes for it.
 	//
@@ -6757,9 +6758,10 @@ type ClientInterface interface {
 	// is written.
 	//
 	// Once the write commits, every MCP server it created or changed is
-	// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 	// long enough for a command server's sandbox room to start and list. A
-	// server not discovered by then is said to be, and is not recorded as
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
 	// failing. The answer can take that long, so a client, or a proxy in
 	// front of the brain, should wait at least 5 minutes for it.
 	//
@@ -9383,9 +9385,10 @@ func (c *Client) ExportBlueprint(ctx context.Context, id TeamID, params *ExportB
 // is written.
 //
 // Once the write commits, every MCP server it created or changed is
-// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 // long enough for a command server's sandbox room to start and list. A
-// server not discovered by then is said to be, and is not recorded as
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
 // failing. The answer can take that long, so a client, or a proxy in
 // front of the brain, should wait at least 5 minutes for it.
 //
@@ -9414,9 +9417,10 @@ func (c *Client) ApplyBlueprintWithBody(ctx context.Context, id TeamID, contentT
 // is written.
 //
 // Once the write commits, every MCP server it created or changed is
-// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 // long enough for a command server's sandbox room to start and list. A
-// server not discovered by then is said to be, and is not recorded as
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
 // failing. The answer can take that long, so a client, or a proxy in
 // front of the brain, should wait at least 5 minutes for it.
 //
@@ -19505,9 +19509,10 @@ type ClientWithResponsesInterface interface {
 	// is written.
 	//
 	// Once the write commits, every MCP server it created or changed is
-	// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 	// long enough for a command server's sandbox room to start and list. A
-	// server not discovered by then is said to be, and is not recorded as
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
 	// failing. The answer can take that long, so a client, or a proxy in
 	// front of the brain, should wait at least 5 minutes for it.
 	//
@@ -19526,9 +19531,10 @@ type ClientWithResponsesInterface interface {
 	// is written.
 	//
 	// Once the write commits, every MCP server it created or changed is
-	// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+	// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 	// long enough for a command server's sandbox room to start and list. A
-	// server not discovered by then is said to be, and is not recorded as
+	// server not discovered by then, including one still waiting for its
+	// turn, is reported as not discovered in time, and is not recorded as
 	// failing. The answer can take that long, so a client, or a proxy in
 	// front of the brain, should wait at least 5 minutes for it.
 	//
@@ -27889,9 +27895,10 @@ func (c *ClientWithResponses) ExportBlueprintWithResponse(ctx context.Context, i
 // is written.
 //
 // Once the write commits, every MCP server it created or changed is
-// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 // long enough for a command server's sandbox room to start and list. A
-// server not discovered by then is said to be, and is not recorded as
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
 // failing. The answer can take that long, so a client, or a proxy in
 // front of the brain, should wait at least 5 minutes for it.
 //
@@ -27916,9 +27923,10 @@ func (c *ClientWithResponses) ApplyBlueprintWithBodyWithResponse(ctx context.Con
 // is written.
 //
 // Once the write commits, every MCP server it created or changed is
-// asked for its tools, four at a time, all within 4 minutes 15 seconds:
+// asked for its tools, four at a time, all within 4 minutes 20 seconds:
 // long enough for a command server's sandbox room to start and list. A
-// server not discovered by then is said to be, and is not recorded as
+// server not discovered by then, including one still waiting for its
+// turn, is reported as not discovered in time, and is not recorded as
 // failing. The answer can take that long, so a client, or a proxy in
 // front of the brain, should wait at least 5 minutes for it.
 //

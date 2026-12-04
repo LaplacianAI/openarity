@@ -14,17 +14,17 @@ import (
 )
 
 // discoverAtOnce bounds the servers asked for their tools at the same time
-// after an apply: each waits up to the discovery timeout.
+// after an apply: each holds its place until it answers or the window ends.
 const discoverAtOnce = 4
 
 // applyWindow bounds all the discovery an apply does, however many servers
 // it wrote: long enough for one command server's room to start and list,
-// so the apply's answer has a fixed bound its caller can wait for. A server
-// not discovered by then is said, and discovered again by hand.
-const applyWindow = discovery.Budget + discovery.Timeout
-
-// writeBudget is the time to write an apply's answer once it has one.
-const writeBudget = 15 * time.Second
+// and a little over, so a server's own timeout ends before the window does
+// and is said as the server's. The apply's answer then has a fixed bound
+// its caller can wait for. A server not discovered by then is said, and
+// discovered again by hand. Keep the answer, applyWindow and
+// mcpservers.WriteBudget, under oa's cli.SlowTimeout.
+const applyWindow = discovery.Budget + discovery.Timeout + 5*time.Second
 
 // notInTime is a server the apply's window ended before: nothing is known
 // of it, so nothing is recorded on it.
@@ -68,10 +68,15 @@ func discoverWritten(ctx context.Context, logger *slog.Logger, rf Refresher, row
 
 func discoverOne(ctx context.Context, logger *slog.Logger, rf Refresher, row db.McpServer) Discovered {
 	d := Discovered{Server: row.Name, Tools: []string{}}
+	// A server that waited for its turn past the window is not asked.
+	if ctx.Err() != nil {
+		d.Error = notInTime
+		return d
+	}
 	tools, err := rf.Refresh(ctx, row)
 	var f *mcpservers.Failure
 	switch {
-	case err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
+	case mcpservers.GaveUp(ctx, err):
 		// The window ended, which says nothing about the server; Refresh
 		// recorded nothing for the same reason.
 		d.Error = notInTime

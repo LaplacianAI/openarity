@@ -144,3 +144,68 @@ func TestApplyingAProposalWaitsForTheDiscoveryItStarts(t *testing.T) {
 		t.Fatalf("reading the proposal waited as long as applying it: %v", err)
 	}
 }
+
+const applyNotInTime = `{"changes":[{"kind":"mcp_server","name":"helpdesk","action":"create","id":"22222222-2222-2222-2222-222222222222"}],
+  "discovered":[{"server":"helpdesk","tools":[],"error":"it was not discovered in time; discover it again"}]}`
+
+// A server the apply ran out of time for has nothing to fix: apply says so
+// once, tells the person what to run, and still succeeds. Under -o json the
+// brain's error is in the document as it came.
+func TestAServerNotDiscoveredInTimeIsToldToDiscoverItAgain(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"POST /teams/{id}/blueprints/plan":  {Status: http.StatusOK, Body: applyPlan},
+		"POST /teams/{id}/blueprints/apply": {Status: http.StatusOK, Body: applyNotInTime},
+	})
+	commands := []clitest.Build{blueprints.NewApply}
+
+	out, err := clitest.Execute(t, commands, "apply", applyTeam, "-f", applyFile(t), "--yes")
+	if err != nil {
+		t.Fatalf("apply: %v\n%s", err, out)
+	}
+	for _, want := range []string{"not discovered in time helpdesk", "Run: oa mcp-servers discover " + applyTeam + " helpdesk", "up to 5 minutes"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Once that is fixed") || strings.Count(out, "discover it again") != 0 {
+		t.Errorf("a server with nothing wrong was told to fix it, or told twice:\n%s", out)
+	}
+
+	out, err = clitest.Execute(t, commands, "apply", applyTeam, "-f", applyFile(t), "--yes", "-o", "json")
+	if err != nil || !strings.Contains(out, `"error": "it was not discovered in time; discover it again"`) {
+		t.Errorf("json: %v\n%s", err, out)
+	}
+}
+
+// oa giving up on an apply does not stop the brain writing it: the error says
+// the apply may have been written, and how to find out. Not parallel.
+func TestAnApplyOaStoppedWaitingForMayHaveBeenWritten(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testOrdinary)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"POST /teams/{id}/blueprints/plan":              {Status: http.StatusOK, Body: applyPlan},
+		"POST /teams/{id}/blueprints/apply":             {Status: http.StatusOK, Body: applyAnswer, Delay: testDelay},
+		"GET /teams/{id}/proposals/{proposalID}":        {Status: http.StatusOK, Body: applyOpen},
+		"POST /teams/{id}/proposals/{proposalID}/apply": {Status: http.StatusOK, Body: applyAnswer, Delay: testDelay},
+	})
+
+	_, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
+	if !timedOut(err) || !strings.Contains(err.Error(), "may have been written: oa plan "+applyTeam) {
+		t.Errorf("apply: %v", err)
+	}
+	_, err = clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
+	if !timedOut(err) || !strings.Contains(err.Error(), "may have been written: oa proposals get "+applyTeam+" "+applyProposal) {
+		t.Errorf("proposals apply: %v", err)
+	}
+}
+
+// Both applies' help says they discover and wait, not that discovery is the
+// person's to run.
+func TestTheAppliesHelpSaysTheyWaitForDiscovery(t *testing.T) {
+	for _, args := range [][]string{{"apply", "--help"}, {"proposals", "apply", "--help"}} {
+		out, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply, blueprints.NewProposals}, args...)
+		if err != nil || !strings.Contains(out, "waits up to 5 minutes") || strings.Contains(out, "are not discovered") {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+}

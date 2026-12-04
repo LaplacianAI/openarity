@@ -114,7 +114,7 @@ func (h *handler) sync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) fetch(w http.ResponseWriter, r *http.Request, source string) (hub.Import, bool) {
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(importBudget + writeBudget))
+	api.ExtendWriteDeadline(w, r, h.logger, importBudget+writeBudget)
 
 	ctx, cancel := context.WithTimeout(r.Context(), importBudget)
 	defer cancel()

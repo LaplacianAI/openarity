@@ -12,7 +12,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -45,6 +47,8 @@ type world struct {
 	refresh fakeRefresher
 	// probe answers the builder's list_mcp_tools.
 	probe fakeDiscoverer
+	// committed is when the last transaction committed, in Unix nanoseconds.
+	committed atomic.Int64
 }
 
 func newWorld(t *testing.T) *world {
@@ -79,7 +83,11 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) InTx(ctx context.Context, fn func(Queries) error) error {
-	return w.store.InTx(ctx, func(q *db.Queries) error { return fn(failing{q, w.failOn}) })
+	err := w.store.InTx(ctx, func(q *db.Queries) error { return fn(failing{q, w.failOn}) })
+	if err == nil {
+		w.committed.Store(time.Now().UnixNano())
+	}
+	return err
 }
 
 func (w *world) ReserveObjects(ctx context.Context, arg db.ReserveObjectsParams) error {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,9 +31,11 @@ type fakeRefresher struct {
 	errs  map[string]error
 	hang  map[string]bool
 	delay time.Duration
+	asked atomic.Int32
 }
 
 func (f *fakeRefresher) Refresh(ctx context.Context, row db.McpServer) ([]discovery.Tool, error) {
+	f.asked.Add(1)
 	if f.hang[row.Name] {
 		<-ctx.Done()
 		return nil, fmt.Errorf("starting the room: %w", ctx.Err())
@@ -224,13 +227,107 @@ func TestTheApplysWindowEndsDiscoveryAndSaysSo(t *testing.T) {
 	}
 }
 
-// A server's own timeout, with the window still open, is the server's:
-// said as the brain's failure to discover it, never as the window ending.
+// discoverer answers as discovery does: err after delay, or err once ctx
+// ends when hang is set, wrapped as a room start wraps its caller's end.
+type discoverer struct {
+	err  error
+	hang bool
+}
+
+func (d discoverer) Discover(ctx context.Context, _ db.McpServer) ([]discovery.Tool, error) {
+	if d.hang {
+		<-ctx.Done()
+		return nil, fmt.Errorf("%w: %w", discovery.ErrRoom, ctx.Err())
+	}
+	return nil, d.err
+}
+
+// failures counts what Refresh records against a server.
+type failures struct {
+	mu       sync.Mutex
+	recorded []string
+}
+
+func (f *failures) RecordMCPServerDiscoveryFailure(_ context.Context, arg db.RecordMCPServerDiscoveryFailureParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recorded = append(f.recorded, arg.Error)
+	return 1, nil
+}
+
+func (f *failures) InTx(context.Context, func(mcpservers.Queries) error) error {
+	return errors.New("no tools are recorded here")
+}
+
+func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// A server's own timeout, with the window still open, is the server's: said
+// and recorded as the server not answering in time, never as the window
+// ending.
 func TestAServersOwnTimeoutIsNotTheWindowEnding(t *testing.T) {
 	t.Parallel()
-	rf := &fakeRefresher{errs: map[string]error{"crm": fmt.Errorf("listing: %w", context.DeadlineExceeded)}}
-	got := discoverWritten(t.Context(), slog.New(slog.NewTextHandler(io.Discard, nil)), rf, []db.McpServer{{Name: "crm"}}, time.Minute)
-	if got[0].Error == notInTime || got[0].Error == "" {
-		t.Errorf("crm = %+v, want its own failure, not the window's", got[0])
+	store := &failures{}
+	rf := mcpservers.NewRefresher(discard(), discoverer{err: fmt.Errorf("listing: %w", context.DeadlineExceeded)}, store)
+
+	got := discoverWritten(t.Context(), discard(), rf, []db.McpServer{{Name: "crm"}}, time.Minute)
+
+	const want = "the server did not answer in time"
+	if got[0].Error != want {
+		t.Errorf("crm = %+v, want %q", got[0], want)
+	}
+	if !slices.Equal(store.recorded, []string{want}) {
+		t.Errorf("recorded %q, want the server's own failure", store.recorded)
+	}
+}
+
+// The window ending during a room start, through the real Refresher, is
+// said as not in time and recorded nowhere: nothing was learned of the
+// server.
+func TestTheWindowEndingRecordsNothingAgainstTheServer(t *testing.T) {
+	t.Parallel()
+	store := &failures{}
+	rf := mcpservers.NewRefresher(discard(), discoverer{hang: true}, store)
+
+	got := discoverWritten(t.Context(), discard(), rf, []db.McpServer{{Name: "crm"}}, 100*time.Millisecond)
+
+	if got[0].Error != notInTime {
+		t.Errorf("crm = %+v, want not discovered in time", got[0])
+	}
+	if len(store.recorded) != 0 {
+		t.Errorf("recorded %q against a server the window ended on", store.recorded)
+	}
+}
+
+// A server that waited for its turn until the window ended is not asked at
+// all: it is said as not in time with no Refresh begun on a dead window.
+func TestAServerQueuedPastTheWindowIsNotAsked(t *testing.T) {
+	t.Parallel()
+	names := []string{"a", "b", "c", "d", "e", "f"}
+	rf := &fakeRefresher{hang: map[string]bool{}}
+	rows := make([]db.McpServer, len(names))
+	for i, n := range names {
+		rf.hang[n] = true
+		rows[i] = db.McpServer{Name: n}
+	}
+
+	got := discoverWritten(t.Context(), discard(), rf, rows, 100*time.Millisecond)
+
+	if n := rf.asked.Load(); n != discoverAtOnce {
+		t.Errorf("%d servers asked, want the %d in flight when the window ended", n, discoverAtOnce)
+	}
+	for _, d := range got {
+		if d.Error != notInTime || d.Tools == nil {
+			t.Errorf("%s = %+v, want not discovered in time and an empty list", d.Server, d)
+		}
+	}
+}
+
+// The answer is written within the apply's window and its write budget,
+// which oa's cli.SlowTimeout of 5 minutes must outlast.
+func TestAnApplysAnswerComesBeforeOaGivesUp(t *testing.T) {
+	t.Parallel()
+	const slowTimeout = 5 * time.Minute // oa's cli.SlowTimeout
+	if longest := applyWindow + mcpservers.WriteBudget; longest >= slowTimeout {
+		t.Errorf("an apply may take %s, and oa gives up at %s", longest, slowTimeout)
 	}
 }
