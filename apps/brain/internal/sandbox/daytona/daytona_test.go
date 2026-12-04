@@ -47,6 +47,10 @@ type fake struct {
 	// shown is the state the last GET answered; a start is refused while
 	// it is on its way somewhere else, as Daytona refuses one.
 	shown string
+	// session is what GET of the openarity session answers, a 404 when
+	// empty; logs is command c1's log, failLogs refuses to read it.
+	session, logs string
+	failLogs      bool
 }
 
 func newFake(t *testing.T) *fake {
@@ -126,6 +130,23 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"cmdId":"c1"}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/toolbox/sb-1/process/session/openarity":
+		f.mu.Lock()
+		session := f.session
+		f.mu.Unlock()
+		if session == "" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"session not found"}`))
+			return
+		}
+		_, _ = w.Write([]byte(session))
+	case r.Method == http.MethodGet && r.URL.Path == "/toolbox/sb-1/process/session/openarity/command/c1/logs":
+		if f.failLogs {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte(f.logs))
 	case r.Method == http.MethodPost && r.URL.Path == "/api/sandbox/sb-1/stop":
 		if f.failStop {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -794,5 +815,75 @@ func TestADaytonaThatIsDownIsUnavailable(t *testing.T) {
 	gone.Close()
 	if _, err := New(gone.URL, testKey, gone.Client()).URL(t.Context(), "sb-1", 8080); !errors.Is(err, sandbox.ErrUnavailable) {
 		t.Errorf("no answer: err = %v, want ErrUnavailable", err)
+	}
+}
+
+// A command still running, or one of several, is no exit; a session Daytona
+// does not have, or a sandbox not started, cannot tell.
+func TestExitedIsNothingUntilTheCommandHasEnded(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ state, session string }{
+		"running":            {"started", `{"sessionId":"openarity","commands":[{"id":"c1","command":"sandbox shim"}]}`},
+		"one of two running": {"started", `{"sessionId":"openarity","commands":[{"id":"c0","command":"a","exitCode":0},{"id":"c1","command":"b"}]}`},
+		"no commands":        {"started", `{"sessionId":"openarity","commands":[]}`},
+		"no session":         {"started", ""},
+		"stopped":            {"stopped", `{"sessionId":"openarity","commands":[{"id":"c1","command":"b","exitCode":1}]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.states, f.session = []string{c.state}, c.session
+			exit, err := f.client().Exited(t.Context(), "sb-1")
+			if err != nil || exit != nil {
+				t.Fatalf("Exited = %+v, %v; want nil, nil", exit, err)
+			}
+		})
+	}
+}
+
+// An ended command is its exit code and the end of its log, read as plain
+// text, both streams together.
+func TestExitedIsTheCodeAndTheEndOfTheLog(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.session = `{"sessionId":"openarity","commands":[{"id":"c1","command":"sandbox shim","exitCode":1}]}`
+	f.logs = strings.Repeat("noise\n", 10000) + "error: no such package\nsandbox: the MCP server exited\n"
+	exit, err := f.client().Exited(t.Context(), "sb-1")
+	if err != nil || exit == nil {
+		t.Fatalf("Exited = %+v, %v", exit, err)
+	}
+	if exit.Code != 1 || exit.NoCode || len(exit.Output) > sandbox.ExitOutputBytes ||
+		!strings.HasSuffix(exit.Output, "error: no such package\nsandbox: the MCP server exited") {
+		t.Fatalf("exit = code %d, %d bytes ending %q", exit.Code, len(exit.Output), exit.Output[max(0, len(exit.Output)-60):])
+	}
+	logs := f.last(http.MethodGet)
+	if logs.Path != "/toolbox/sb-1/process/session/openarity/command/c1/logs" || logs.Header.Get("Authorization") != "Bearer "+testKey {
+		t.Fatalf("last call = %s with %v", logs.Path, logs.Header)
+	}
+	// Named, an SDK version gets JSON with the streams apart.
+	for name := range logs.Header {
+		if strings.Contains(strings.ToLower(name), "version") {
+			t.Errorf("the logs request names a version: %s", name)
+		}
+	}
+}
+
+// An exit whose log cannot be read is still told, without its output.
+func TestExitedWithALogThatCannotBeReadIsStillTold(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.session = `{"sessionId":"openarity","commands":[{"id":"c1","command":"b","exitCode":2}]}`
+	f.failLogs = true
+	exit, err := f.client().Exited(t.Context(), "sb-1")
+	if err != nil || exit == nil || exit.Code != 2 || exit.Output != "" {
+		t.Fatalf("Exited = %+v, %v; want code 2 and no output", exit, err)
+	}
+}
+
+func TestExitedOfAGoneSandboxIsErrNotFound(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	if _, err := f.client().Exited(t.Context(), "sb-gone"); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }

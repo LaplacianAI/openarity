@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,10 @@ import (
 // TestMain runs this binary as a minimal stdio MCP server when asked: it
 // answers initialize, then either waits for stdin to close or exits.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == "fake-mcp-server" && os.Args[2] == "fail-at-start" {
+		os.Stderr.WriteString(strings.Repeat("noise\n", 4000) + "error: no such package mail-mcp-typo\n")
+		os.Exit(3)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "fake-mcp-server" {
 		in := bufio.NewScanner(os.Stdin)
 		for in.Scan() {
@@ -65,6 +72,7 @@ func TestParse(t *testing.T) {
 		{"no command", []string{"shim"}, withToken, "command after --"},
 		{"an unknown flag", []string{"shim", "--nope", "--", "x"}, withToken, "nope"},
 		{"no token", []string{"shim", "--", "x"}, env(nil), "SHIM_TOKEN"},
+		{"relative exit file", []string{"shim", "--", "x"}, env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: "exit.json"}), ShimExitFileEnv},
 	} {
 		t.Run(bad.name, func(t *testing.T) {
 			_, err := parse(bad.args, bad.env)
@@ -122,6 +130,50 @@ func TestTheShimFailsWhenItsServerExits(t *testing.T) {
 		env(map[string]string{"SHIM_TOKEN": "t"}), &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "exited") {
 		t.Errorf("error = %v, want the server's exit", err)
+	}
+}
+
+// A shim given an exit file leaves its code and the end of its output there
+// when it fails, the server's own last line and its own reason among it.
+func TestAFailingShimLeavesItsExitFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "exit.json")
+	if err := os.WriteFile(path, []byte(`{"exit_code":9,"output":"an earlier start"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := run(t.Context(), []string{"shim", "--listen", freeAddr(t), "--", os.Args[0], "fake-mcp-server", "fail-at-start"},
+		env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: path}), &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("the shim did not fail")
+	}
+	raw, rerr := os.ReadFile(path)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	var got exitRecord
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ExitCode != exitCode || len(got.Output) > exitOutputBytes ||
+		!strings.Contains(got.Output, "error: no such package mail-mcp-typo") ||
+		!strings.HasSuffix(got.Output, "sandbox: "+err.Error()+"\n") {
+		t.Errorf("exit file = code %d, %d bytes ending %q", got.ExitCode, len(got.Output), got.Output[max(0, len(got.Output)-120):])
+	}
+}
+
+// A shim told to stop leaves no exit file, and none from before.
+func TestAShimToldToStopLeavesNoExitFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "exit.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := run(ctx, []string{"shim", "--listen", freeAddr(t), "--", os.Args[0], "fake-mcp-server"},
+		env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: path}), &bytes.Buffer{}); err != nil {
+		t.Fatalf("a shim told to stop returned %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("exit file: %v, want none", err)
 	}
 }
 

@@ -59,6 +59,11 @@ func TestTheRoomRunsTheShimAroundTheCommand(t *testing.T) {
 	if w.Image != "" {
 		t.Errorf("image = %q, want the brain's own choice", w.Image)
 	}
+	// The shim is told where to leave how it ended, for a provider that
+	// keeps nothing of an ended command.
+	if w.Env[sandbox.ShimExitFileEnv] != sandbox.ShimExitFile {
+		t.Errorf("%s = %q, want %q", sandbox.ShimExitFileEnv, w.Env[sandbox.ShimExitFileEnv], sandbox.ShimExitFile)
+	}
 }
 
 // npx is told not to ask, check, audit or announce, because nobody is there
@@ -76,6 +81,7 @@ func TestNpxIsToldNotToAskAnything(t *testing.T) {
 			"npm_config_fund":            "false",
 			"npm_config_audit":           "false",
 			"npm_config_yes":             "true",
+			sandbox.ShimExitFileEnv:      sandbox.ShimExitFile,
 		}
 		if !reflect.DeepEqual(w.Env, want) {
 			t.Errorf("%s: env = %v, want %v", command, w.Env, want)
@@ -86,8 +92,8 @@ func TestNpxIsToldNotToAskAnything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(w.Env) != 0 {
-		t.Errorf("uvx: env = %v, want none", w.Env)
+	if len(w.Env) != 1 {
+		t.Errorf("uvx: env = %v, want only the shim's exit file", w.Env)
 	}
 }
 

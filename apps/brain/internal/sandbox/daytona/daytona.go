@@ -190,15 +190,11 @@ func (c *Client) Start(ctx context.Context, room string, argv []string) error {
 	if len(argv) == 0 {
 		return errors.New("daytona: no command to start")
 	}
-	var v sandboxView
-	if err := c.do(ctx, http.MethodGet, c.apiURL+"/sandbox/"+url.PathEscape(room), nil, &v, nil); err != nil {
+	base, _, err := c.sessions(ctx, room)
+	if err != nil {
 		return err
 	}
-	if v.ToolboxProxyURL == "" {
-		return errors.New("daytona: sandbox has no toolbox URL")
-	}
-	base := strings.TrimRight(v.ToolboxProxyURL, "/") + "/" + url.PathEscape(room) + "/process/session"
-	err := c.do(ctx, http.MethodPost, base, map[string]string{"sessionId": sessionID}, nil, nil)
+	err = c.do(ctx, http.MethodPost, base, map[string]string{"sessionId": sessionID}, nil, nil)
 	if err != nil && !isStatus(err, http.StatusConflict) {
 		return err
 	}
@@ -206,9 +202,84 @@ func (c *Client) Start(ctx context.Context, room string, argv []string) error {
 	return c.do(ctx, http.MethodPost, base+"/"+sessionID+"/exec", body, nil, nil)
 }
 
-// Exited cannot tell yet: a room's command that exits is waited on until
-// the keeper's start timeout, as before.
-func (c *Client) Exited(context.Context, string) (*sandbox.Exit, error) { return nil, nil }
+// sessions is the address of the room's process sessions in its toolbox,
+// and the sandbox as Daytona last showed it.
+func (c *Client) sessions(ctx context.Context, room string) (string, sandboxView, error) {
+	var v sandboxView
+	if err := c.do(ctx, http.MethodGet, c.apiURL+"/sandbox/"+url.PathEscape(room), nil, &v, nil); err != nil {
+		return "", v, err
+	}
+	if v.ToolboxProxyURL == "" {
+		return "", v, errors.New("daytona: sandbox has no toolbox URL")
+	}
+	return strings.TrimRight(v.ToolboxProxyURL, "/") + "/" + url.PathEscape(room) + "/process/session", v, nil
+}
+
+// sessionView is a process session as the toolbox shows it: each command,
+// its exit code there once it has ended.
+type sessionView struct {
+	Commands []struct {
+		ID       string `json:"id"`
+		ExitCode *int   `json:"exitCode"`
+	} `json:"commands"`
+}
+
+// Exited reads the room's session for the command Start ran there: once it
+// has an exit code, it has exited, and the end of its log says why. A sandbox
+// runs one command a start, as a stop clears its sessions with the rest of
+// its memory; were there more, the room runs until every one has ended. A
+// sandbox not started, or a session Daytona does not have, cannot tell.
+func (c *Client) Exited(ctx context.Context, room string) (*sandbox.Exit, error) {
+	base, v, err := c.sessions(ctx, room)
+	if err != nil {
+		return nil, err
+	}
+	if v.State != "started" {
+		return nil, nil
+	}
+	var s sessionView
+	err = c.do(ctx, http.MethodGet, base+"/"+sessionID, nil, &s, nil)
+	if isStatus(err, http.StatusNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(s.Commands) == 0 {
+		return nil, nil
+	}
+	for _, cmd := range s.Commands {
+		if cmd.ExitCode == nil {
+			return nil, nil
+		}
+	}
+	last := s.Commands[len(s.Commands)-1]
+	exit := &sandbox.Exit{Code: *last.ExitCode}
+	// The exit is worth telling without its output, if that cannot be read.
+	exit.Output, _ = c.logs(ctx, base+"/"+sessionID+"/command/"+url.PathEscape(last.ID)+"/logs")
+	return exit, nil
+}
+
+// logs is the end of a command's log. Daytona answers the whole of it, its
+// stdout and stderr together as plain text when the request names no SDK
+// version; only the end is kept as it is read.
+func (c *Client) logs(ctx context.Context, target string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody) //nolint:gosec // the toolbox address Daytona gave for the team's sandbox
+	if err != nil {
+		return "", fmt.Errorf("daytona: build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Accept", "text/plain")
+	resp, err := c.http.Do(req) //nolint:gosec // see above
+	if err != nil {
+		return "", fmt.Errorf("daytona: GET %s: %w", req.URL.Path, c.scrub(unwrapURL(err), nil))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return "", &statusError{status: resp.StatusCode, method: http.MethodGet, path: req.URL.Path, msg: "the log was not read"}
+	}
+	return sandbox.ReadTail(resp.Body, sandbox.ExitOutputBytes)
+}
 
 // URL is the preview address of port in the room, with the token Daytona wants
 // on every request to it.
