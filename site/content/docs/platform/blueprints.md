@@ -175,7 +175,12 @@ not discovered linear: auth_secret_ref names a secret that is not in the secret 
   server not discovered by then, such as a fifth still waiting for its turn
   behind four slow ones, is reported as not discovered in time, and
   `oa mcp-servers discover` asks it again. `oa apply` and
-  `oa proposals apply` wait up to 5 minutes for the answer.
+  `oa proposals apply` wait up to 5 minutes for the answer. If the answer
+  never comes (oa gives up, you press Ctrl-C, the connection drops, or a
+  proxy in front of the brain answers 502, 503 or 504), oa says the apply
+  may have been written: `oa plan` with the same file shows what is left to
+  change (`oa proposals get` says whether a proposal was applied), and
+  `oa mcp-servers discover` asks each server it wrote for its tools.
 - **You apply, as yourself.** Applying plans the proposal again with your
   permissions and writes only the plan you were shown. A proposal is applied
   once; a newer one in the same conversation supersedes it.

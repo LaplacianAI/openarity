@@ -37,6 +37,8 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 		{"closed", posted(io.EOF), true},
 		{"cut", posted(io.ErrUnexpectedEOF), true},
 		{"reset", read(os.NewSyscallError("read", syscall.ECONNRESET)), true},
+		{"broken pipe", posted(&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}), true},
+		{"aborted", read(os.NewSyscallError("read", syscall.ECONNABORTED)), true},
 		{"refused", dial(os.NewSyscallError("connect", syscall.ECONNREFUSED)), false},
 		{"dial timed out", dial(timeout{}), false},
 		{"interrupted while dialing", dial(context.Canceled), false},
@@ -56,22 +58,5 @@ func TestAnApplyWhoseAnswerNeverCameMayHaveBeenWritten(t *testing.T) {
 				t.Errorf("%q does not say the servers' tools were lost too", got)
 			}
 		})
-	}
-}
-
-// A path is put back as the shell would read it: plain when it can be,
-// quoted when it holds a space, a quote or something the shell expands.
-func TestAPathIsSaidAsTheShellReadsIt(t *testing.T) {
-	t.Parallel()
-	for path, want := range map[string]string{
-		"team.yaml":           "team.yaml",
-		"my team/team.yaml":   "'my team/team.yaml'",
-		"it's.yaml":           `'it'\''s.yaml'`,
-		"$HOME/team.yaml":     "'$HOME/team.yaml'",
-		"/abs/path/team.yaml": "/abs/path/team.yaml",
-	} {
-		if got := shellWord(path); got != want {
-			t.Errorf("shellWord(%q) = %s, want %s", path, got, want)
-		}
 	}
 }

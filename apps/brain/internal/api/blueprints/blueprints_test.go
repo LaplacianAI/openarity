@@ -39,7 +39,8 @@ type world struct {
 	authz   *fakeAuthz
 	objects stored
 	// failOn makes that write fail inside the transaction, as a database
-	// that drops the connection halfway would.
+	// that drops the connection halfway would: "delegates", or "superseded"
+	// for a proposal taken meanwhile.
 	failOn string
 	// user is who calls; a fresh id when unset.
 	user uuid.UUID
@@ -181,6 +182,15 @@ func (f failing) AddAgentDelegates(ctx context.Context, arg db.AddAgentDelegates
 		return errDropped
 	}
 	return f.Queries.AddAgentDelegates(ctx, arg)
+}
+
+// MarkProposalApplied finds no open proposal when on is "superseded", as a
+// proposal applied or superseded by another caller meanwhile.
+func (f failing) MarkProposalApplied(ctx context.Context, arg db.MarkProposalAppliedParams) (db.Proposal, error) {
+	if f.on == "superseded" {
+		return db.Proposal{}, pgx.ErrNoRows
+	}
+	return f.Queries.MarkProposalApplied(ctx, arg)
 }
 
 // stored is an object store that keeps what it is given.

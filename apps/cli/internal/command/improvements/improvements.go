@@ -348,19 +348,12 @@ func flagsOf(statuses []string, agent, query string) string {
 		b.WriteString(" --status " + s)
 	}
 	if agent != "" {
-		b.WriteString(" --agent " + shellWord(agent))
+		b.WriteString(" --agent " + cli.ShellWord(agent))
 	}
 	if query != "" {
-		b.WriteString(" --query " + shellWord(query))
+		b.WriteString(" --query " + cli.ShellWord(query))
 	}
 	return b.String()
-}
-
-func shellWord(s string) string {
-	if strings.ContainsAny(s, " \t'\"\\$`") {
-		return "'" + strings.ReplaceAll(cli.Line(s), "'", `'\''`) + "'"
-	}
-	return cli.Line(s)
 }
 
 func newShowCmd(opts *cli.Options) *cobra.Command {

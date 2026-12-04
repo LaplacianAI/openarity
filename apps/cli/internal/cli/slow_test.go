@@ -164,7 +164,7 @@ func TestAServerNotDiscoveredInTimeIsToldToDiscoverItAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
-	for _, want := range []string{"not discovered in time helpdesk", "Run: oa mcp-servers discover " + applyTeam + " helpdesk", "oa waits up to 5."} {
+	for _, want := range []string{"not discovered in time helpdesk", "Run: oa mcp-servers discover " + applyTeam + " helpdesk", "oa waits up to 5 minutes."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}
@@ -272,7 +272,7 @@ func TestAnInterruptedApplyMayHaveBeenWritten(t *testing.T) {
 }
 
 // A blueprint from stdin cannot be read again, so the hint asks for the same
-// one rather than -f -.
+// one rather than -f -. Not parallel.
 func TestAnApplyFromStdinIsToldToPlanTheSameBlueprint(t *testing.T) {
 	cli.SetTimeouts(t, testOrdinary, testOrdinary)
 	clitest.Routes(t, map[string]clitest.Reply{
@@ -291,33 +291,64 @@ func TestAnApplyFromStdinIsToldToPlanTheSameBlueprint(t *testing.T) {
 
 // A proxy in front of the brain giving up (502, 503, 504) is a lost answer,
 // not a refusal: said as an apply that may have been written, on both
-// applies. Not parallel.
+// applies. A 500 is the brain's own answer, and says nothing was written.
+// Not parallel.
 func TestAProxyGivingUpIsALostAnswer(t *testing.T) {
 	cli.SetTimeouts(t, testOrdinary, testSlow)
-	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
-		clitest.Routes(t, map[string]clitest.Reply{
-			"POST /teams/{id}/blueprints/plan":              {Status: http.StatusOK, Body: applyPlan},
-			"POST /teams/{id}/blueprints/apply":             {Status: status, Body: "<html>gateway</html>"},
-			"GET /teams/{id}/proposals/{proposalID}":        {Status: http.StatusOK, Body: applyOpen},
-			"POST /teams/{id}/proposals/{proposalID}/apply": {Status: status, Body: "<html>gateway</html>"},
+	for _, tc := range []struct {
+		status int
+		lost   bool
+	}{
+		{http.StatusBadGateway, true},
+		{http.StatusServiceUnavailable, true},
+		{http.StatusGatewayTimeout, true},
+		{http.StatusInternalServerError, false},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			clitest.Routes(t, map[string]clitest.Reply{
+				"POST /teams/{id}/blueprints/plan":              {Status: http.StatusOK, Body: applyPlan},
+				"POST /teams/{id}/blueprints/apply":             {Status: tc.status, Body: "<html>gateway</html>"},
+				"GET /teams/{id}/proposals/{proposalID}":        {Status: http.StatusOK, Body: applyOpen},
+				"POST /teams/{id}/proposals/{proposalID}/apply": {Status: tc.status, Body: "<html>gateway</html>"},
+			})
+			_, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
+			if err == nil || strings.Contains(err.Error(), "may have been written") != tc.lost ||
+				(tc.lost && !strings.Contains(err.Error(), "oa plan "+applyTeam)) {
+				t.Errorf("apply: %v", err)
+			}
+			_, err = clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
+			if err == nil || strings.Contains(err.Error(), "may have been written") != tc.lost ||
+				(tc.lost && !strings.Contains(err.Error(), "oa proposals get")) {
+				t.Errorf("proposals apply: %v", err)
+			}
 		})
-		_, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
-		if err == nil || !strings.Contains(err.Error(), "may have been written") || !strings.Contains(err.Error(), "oa plan "+applyTeam) {
-			t.Errorf("%d apply: %v", status, err)
-		}
-		_, err = clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
-		if err == nil || !strings.Contains(err.Error(), "may have been written") || !strings.Contains(err.Error(), "oa proposals get") {
-			t.Errorf("%d proposals apply: %v", status, err)
-		}
 	}
-	// A 500 is the brain's own answer: nothing hints it may be written.
+}
+
+// A team whose name a shell would split is quoted in every command oa
+// suggests, so the suggestion runs as written. Not parallel.
+func TestATeamNameIsQuotedInTheCommandsSuggested(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	const teams = `{"items":[{"id":"` + applyTeam + `","name":"ops (eu)","role":"admin"}]}`
 	clitest.Routes(t, map[string]clitest.Reply{
+		"GET /teams":                        {Status: http.StatusOK, Body: teams},
 		"POST /teams/{id}/blueprints/plan":  {Status: http.StatusOK, Body: applyPlan},
-		"POST /teams/{id}/blueprints/apply": {Status: http.StatusInternalServerError, Body: "failed to apply blueprint"},
+		"POST /teams/{id}/blueprints/apply": {Status: http.StatusOK, Body: applyNotInTime},
 	})
-	if _, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes"); err == nil ||
-		strings.Contains(err.Error(), "may have been written") {
-		t.Errorf("500: %v", err)
+	out, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", "ops (eu)", "-f", applyFile(t), "--yes")
+	if err != nil || !strings.Contains(out, "Run: oa mcp-servers discover 'ops (eu)' helpdesk") {
+		t.Errorf("discover hint: %v\n%s", err, out)
+	}
+
+	clitest.Routes(t, map[string]clitest.Reply{
+		"GET /teams":                        {Status: http.StatusOK, Body: teams},
+		"POST /teams/{id}/blueprints/plan":  {Status: http.StatusOK, Body: applyPlan},
+		"POST /teams/{id}/blueprints/apply": {Status: http.StatusGatewayTimeout, Body: "gateway"},
+	})
+	_, err = clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", "ops (eu)", "-f", applyFile(t), "--yes")
+	if err == nil || !strings.Contains(err.Error(), "oa plan 'ops (eu)' -f ") ||
+		!strings.Contains(err.Error(), "oa mcp-servers discover 'ops (eu)' <server>") {
+		t.Errorf("lost answer: %v", err)
 	}
 }
 
@@ -335,7 +366,8 @@ func TestAProposalsReasonIsInItsJSON(t *testing.T) {
 }
 
 // The note before the wait is for an apply that writes MCP servers, said to
-// a person: not for one that writes only skills, and not under -o json.
+// a person, by both applies: not for one that writes only skills, and not
+// under -o json.
 func TestTheNoteIsOnlyForAnApplyThatDiscovers(t *testing.T) {
 	cli.SetTimeouts(t, testOrdinary, testSlow)
 	const skillsOnly = `{"changes":[{"kind":"skill","name":"faq","action":"create"}],"refusals":[],"digest":"sha256:shown"}`
@@ -355,5 +387,13 @@ func TestTheNoteIsOnlyForAnApplyThatDiscovers(t *testing.T) {
 	if out, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes", "-o", "json"); err != nil ||
 		strings.Contains(out, "Applying.") {
 		t.Errorf("json: %v\n%s", err, out)
+	}
+	clitest.Routes(t, map[string]clitest.Reply{
+		"GET /teams/{id}/proposals/{proposalID}":        {Status: http.StatusOK, Body: applyOpen},
+		"POST /teams/{id}/proposals/{proposalID}/apply": {Status: http.StatusOK, Body: applyAnswer},
+	})
+	if out, err := clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes"); err != nil ||
+		!strings.Contains(out, "Applying.") {
+		t.Errorf("proposals apply: %v\n%s", err, out)
 	}
 }

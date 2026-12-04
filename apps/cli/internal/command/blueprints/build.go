@@ -374,7 +374,7 @@ func newProposalsApply(opts *cli.Options) *cobra.Command {
 			}
 			discovering(opts, plan)
 			res, err := slow.ApplyProposalWithResponse(cmd.Context(), team, id, client.ProposalApply{PlanDigest: plan.Digest})
-			next := "oa proposals get " + cli.Line(args[0]) + " " + id.String() + " says whether it was applied"
+			next := "oa proposals get " + cli.ShellWord(args[0]) + " " + id.String() + " says whether it was applied"
 			if err != nil {
 				return unanswered(err, args[0], next)
 			}

@@ -125,3 +125,29 @@ func TestLineKeepsAValueToOneLine(t *testing.T) {
 		t.Errorf("Line = %q", got)
 	}
 }
+
+// A suggested command reads back as the value it names: plain characters
+// bare, anything a shell would expand, split, glob or redirect quoted.
+func TestShellWordIsReadBackAsOneWord(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"team.yaml":           "team.yaml",
+		"/abs/path/team.yaml": "/abs/path/team.yaml",
+		"support-team_2":      "support-team_2",
+		"my team/team.yaml":   "'my team/team.yaml'",
+		"it's.yaml":           `'it'\''s.yaml'`,
+		"$HOME/team.yaml":     "'$HOME/team.yaml'",
+		"a&b.yaml":            "'a&b.yaml'",
+		"my(team).yaml":       "'my(team).yaml'",
+		"a;b.yaml":            "'a;b.yaml'",
+		"*.yaml":              "'*.yaml'",
+		"~/team.yaml":         "'~/team.yaml'",
+		"a|b>c":               "'a|b>c'",
+		"":                    "''",
+		"two\nlines":          "'two lines'",
+	} {
+		if got := ShellWord(in); got != want {
+			t.Errorf("ShellWord(%q) = %s, want %s", in, got, want)
+		}
+	}
+}

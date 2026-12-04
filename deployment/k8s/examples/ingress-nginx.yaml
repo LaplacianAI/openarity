@@ -19,9 +19,10 @@
 # command server's first discovery waits up to four minutes for its sandbox
 # room and answers within half a minute of that. An apply that writes MCP
 # servers answers within 4 minutes 35 seconds of its write, and oa waits 5
-# minutes for it; nginx waits a little longer than oa, so oa's own message
-# is what the person sees. At 60 seconds nginx would answer its own 504
-# first, and the brain's answer would be lost.
+# minutes for it (cli.SlowTimeout). Keep this above that: nginx then waits a
+# little longer than oa, so oa's own message is what the person sees. At
+# 60 seconds nginx would answer its own 504 first, and the brain's answer
+# would be lost.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

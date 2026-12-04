@@ -152,10 +152,7 @@ func NewApply(opts *cli.Options) *cobra.Command {
 			discovering(opts, plan)
 			res, err := slow.ApplyBlueprintWithResponse(cmd.Context(), team,
 				client.BlueprintApply{Blueprint: bp, PlanDigest: plan.Digest})
-			next := "oa plan " + cli.Line(args[0]) + " -f " + shellWord(name) + " shows what is left to change"
-			if name == "-" {
-				next = "oa plan " + cli.Line(args[0]) + " -f <the same blueprint> shows what is left to change"
-			}
+			next := planHint(args[0], name)
 			if err != nil {
 				return unanswered(err, args[0], next)
 			}
@@ -220,7 +217,7 @@ func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse,
 		res.StatusCode() == http.StatusGatewayTimeout:
 		// A proxy in front of the brain answered: the brain's own answer
 		// was lost, not refused.
-		return mayHaveBeenWritten(team, next, cli.APIError(res.StatusCode(), res.Body))
+		return lostAnswer(cli.APIError(res.StatusCode(), res.Body), team, next)
 	}
 	return cli.APIError(res.StatusCode(), res.Body)
 }
@@ -250,7 +247,7 @@ func discovering(opts *cli.Options, plan *client.BlueprintPlan) {
 	for _, c := range plan.Changes {
 		if c.Kind == client.BlueprintChangeKindMcpServer && c.Action != client.Unchanged {
 			opts.Out.Note(opts.Styles.Muted.Render("Applying. The MCP servers it writes are discovered next; a command " +
-				"server's first start can take minutes, and oa waits up to " + slowMinutes + "."))
+				"server's first start can take minutes, and oa waits up to " + slowMinutes + " minutes."))
 			return
 		}
 	}
@@ -263,7 +260,7 @@ func unanswered(err error, team, next string) error {
 	if !maybeSent(err) {
 		return err
 	}
-	return mayHaveBeenWritten(team, next, err)
+	return lostAnswer(err, team, next)
 }
 
 // maybeSent is whether a request that failed may have reached the brain: a
@@ -279,24 +276,26 @@ func maybeSent(err error) bool {
 	}
 	var ne net.Error
 	return (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED)
 }
 
-// mayHaveBeenWritten is an apply whose answer was lost: the brain may have
-// written it, and discovered its servers, without anyone hearing.
-func mayHaveBeenWritten(team, next string, err error) error {
+// lostAnswer is an apply whose answer was lost: the brain may have written
+// it, and discovered its servers, without anyone hearing. next says how to
+// find out whether it was written.
+func lostAnswer(err error, team, next string) error {
 	return fmt.Errorf("the apply may have been written, though its answer did not come; %s, and "+
-		"oa mcp-servers discover %s <server> asks each server it wrote for its tools (%w)", next, cli.Line(team), err)
+		"oa mcp-servers discover %s <server> asks each server it wrote for its tools (%w)", next, cli.ShellWord(team), err)
 }
 
-// shellWord is path as a shell reads it back: quoted when it holds a space,
-// a quote or something the shell expands.
-func shellWord(path string) string {
-	path = cli.Line(path)
-	if !strings.ContainsAny(path, " \t'\"\\$`") {
-		return path
+// planHint is how to see what an apply of file to team left to change. A
+// blueprint read from stdin cannot be named, so the same one is asked for.
+func planHint(team, file string) string {
+	f := cli.ShellWord(file)
+	if file == "-" {
+		f = "<the same blueprint>"
 	}
-	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	return "oa plan " + cli.ShellWord(team) + " -f " + f + " shows what is left to change"
 }
 
 // discovered says what each server the apply wrote answered when asked for
@@ -319,7 +318,7 @@ func discovered(opts *cli.Options, team string, servers []client.BlueprintDiscov
 		if retry {
 			hint = "  Run: oa mcp-servers discover "
 		}
-		opts.Out.Note(s.Muted.Render(hint + cli.Line(team) + " " + name))
+		opts.Out.Note(s.Muted.Render(hint + cli.ShellWord(team) + " " + cli.ShellWord(d.Server)))
 	}
 }
 
