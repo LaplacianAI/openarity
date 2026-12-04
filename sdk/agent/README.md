@@ -451,6 +451,13 @@ told as a `ToolCallEvent` whose `ParentID` is the script's call, and, with a
 whose call suspended the run is run again on resume, and the calls it already
 made return what they returned without running. `Skill`, `SkillResource`,
 `read_output` and the tools named in `CodeMode.Direct` stay beside `run_code`.
+A `Discovery.Search` tool named in `Direct` is, in a run that finds tools by
+search, the model's and a script's both: the model finds tools as it would
+without code mode, a script still finds them as `tools.search`, and the
+tool's description says a tool it finds is called from a script
+(`tools.call(name, args)`). Not named, it is a script's alone. In a run that
+sends every tool, it is a direct tool like any other. Either way, a direct call to a tool that is a script's is told
+how a script calls it (`Spec.NoSuchTool`), not just that there is none.
 Without a journal a script cannot wait: a call that asks to fails the script
 rather than being made twice on a resume, so a gated tool parks the run from a
 script only when there is one; name it in `Direct` otherwise. The JavaScript that defines `tools`
