@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/webfetch"
 )
 
@@ -537,7 +538,7 @@ func TestADeletedWatcherLetsGoOfItsAddress(t *testing.T) {
 	if status != "closed" {
 		t.Errorf("its conversation is %s, want closed and kept", status)
 	}
-	j := NewJob(w.store, nil, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	j := NewJob(w.store, nil, testhttp.IsolatedClient(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	j.now = func() time.Time { return w.clock }
 	if err := j.sweepOnce(t.Context()); err != nil {
 		t.Fatal(err)

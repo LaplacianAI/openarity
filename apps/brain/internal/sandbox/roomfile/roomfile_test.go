@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // room answers /file as the handler says, recording the path and token it was
@@ -43,7 +44,7 @@ func TestAFileIsReadWhole(t *testing.T) {
 		path, auth = r.URL.Query().Get("path"), r.Header.Get("Authorization")
 		_, _ = w.Write([]byte("%PDF-1.7\n"))
 	})
-	got, err := get(t.Context(), http.DefaultClient, ep, "mail/a b&c.pdf")
+	got, err := get(t.Context(), testhttp.IsolatedClient(t), ep, "mail/a b&c.pdf")
 	if err != nil || string(got) != "%PDF-1.7\n" {
 		t.Fatalf("Get = %q, %v", got, err)
 	}
@@ -61,14 +62,14 @@ func TestARefusalIsTheRoomsOrTheProviders(t *testing.T) {
 		w.Header().Set(problemHeader, "1")
 		http.Error(w, "mail/x.pdf does not exist", http.StatusNotFound)
 	})
-	_, err := get(t.Context(), http.DefaultClient, refused, "mail/x.pdf")
+	_, err := get(t.Context(), testhttp.IsolatedClient(t), refused, "mail/x.pdf")
 	var p *Problem
 	if !errors.As(err, &p) || p.Msg != "mail/x.pdf does not exist" {
 		t.Errorf("a refusal = %v, want the room's words", err)
 	}
 
 	gone := room(t, func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
-	if _, err := get(t.Context(), http.DefaultClient, gone, "x"); !errors.Is(err, ErrGone) {
+	if _, err := get(t.Context(), testhttp.IsolatedClient(t), gone, "x"); !errors.Is(err, ErrGone) {
 		t.Errorf("an unmarked 404 = %v, want ErrGone", err)
 	}
 }
@@ -83,7 +84,7 @@ func TestNobodyListeningIsAGoneRoom(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close()
-	_, err = get(t.Context(), http.DefaultClient, sandbox.Endpoint{URL: "http://" + addr + Route}, "x")
+	_, err = get(t.Context(), testhttp.IsolatedClient(t), sandbox.Endpoint{URL: "http://" + addr + Route}, "x")
 	if !errors.Is(err, ErrGone) {
 		t.Errorf("Get = %v, want ErrGone", err)
 	}
@@ -100,7 +101,7 @@ func TestAFileTooLargeOrCutShortIsRefused(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 	var p *Problem
-	if _, err := get(t.Context(), http.DefaultClient, said, "big.zip"); !errors.As(err, &p) || !strings.Contains(p.Msg, strconv.Itoa(Max+1)) {
+	if _, err := get(t.Context(), testhttp.IsolatedClient(t), said, "big.zip"); !errors.As(err, &p) || !strings.Contains(p.Msg, strconv.Itoa(Max+1)) {
 		t.Errorf("a length over the most = %v", err)
 	}
 
@@ -108,7 +109,7 @@ func TestAFileTooLargeOrCutShortIsRefused(t *testing.T) {
 		w.Header().Set("Transfer-Encoding", "chunked")
 		_, _ = w.Write(make([]byte, Max+1))
 	})
-	if _, err := get(t.Context(), http.DefaultClient, sent, "big.zip"); !errors.As(err, &p) {
+	if _, err := get(t.Context(), testhttp.IsolatedClient(t), sent, "big.zip"); !errors.As(err, &p) {
 		t.Errorf("a body over the most = %v", err)
 	}
 
@@ -117,7 +118,7 @@ func TestAFileTooLargeOrCutShortIsRefused(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("abc"))
 	})
-	if _, err := get(t.Context(), http.DefaultClient, short, "x"); err == nil || errors.As(err, &p) {
+	if _, err := get(t.Context(), testhttp.IsolatedClient(t), short, "x"); err == nil || errors.As(err, &p) {
 		t.Errorf("a body cut short = %v, want a failure of the room's", err)
 	}
 }
@@ -128,7 +129,7 @@ func TestAnErrorNamesNoAddress(t *testing.T) {
 
 	ep := room(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	ep.URL = strings.Replace(ep.URL, "http://", "http://secret-key@", 1)
-	_, err := get(t.Context(), http.DefaultClient, ep, "x")
+	_, err := get(t.Context(), testhttp.IsolatedClient(t), ep, "x")
 	if err == nil || strings.Contains(err.Error(), "secret-key") {
 		t.Errorf("Get = %v", err)
 	}
@@ -145,7 +146,7 @@ func TestThePathJoinsTheAddresssQuery(t *testing.T) {
 		_, _ = w.Write([]byte("x"))
 	})
 	ep.URL += "?sig=abc&path=old"
-	if _, err := get(t.Context(), http.DefaultClient, ep, "a&b=c#d.txt"); err != nil {
+	if _, err := get(t.Context(), testhttp.IsolatedClient(t), ep, "a&b=c#d.txt"); err != nil {
 		t.Fatalf("Get: %v", err)
 	}
 	if query.Get("sig") != "abc" || len(query["path"]) != 1 || query.Get("path") != "a&b=c#d.txt" {
@@ -153,7 +154,7 @@ func TestThePathJoinsTheAddresssQuery(t *testing.T) {
 	}
 
 	// An address that is not one says so, without the address.
-	_, err := get(t.Context(), http.DefaultClient, sandbox.Endpoint{URL: "http://secret-key@a b\x7f"}, "x")
+	_, err := get(t.Context(), testhttp.IsolatedClient(t), sandbox.Endpoint{URL: "http://secret-key@a b\x7f"}, "x")
 	if err == nil || strings.Contains(err.Error(), "secret-key") {
 		t.Errorf("a bad address = %v", err)
 	}

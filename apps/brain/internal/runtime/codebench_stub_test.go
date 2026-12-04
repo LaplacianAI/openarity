@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/agent/examples/gateway"
 )
@@ -51,7 +52,7 @@ func benchMeter(t *testing.T, turns []gateway.Turn) *benchMetered {
 			return
 		}
 		req.Header = r.Header.Clone()
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.IsolatedClient(t).Do(req)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -574,7 +575,7 @@ func benchGateway(t *testing.T, turns []gateway.Turn, delay time.Duration, answe
 			return
 		}
 		req.Header = r.Header.Clone()
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testhttp.IsolatedClient(t).Do(req)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

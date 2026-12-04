@@ -27,6 +27,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/agent/models/openaicompat"
 	"github.com/LaplacianAI/openarity/sdk/agent/stores/postgres"
@@ -202,7 +203,7 @@ func (f *execFixture) executor(t *testing.T, clients agent.ClientFactory, endpoi
 	if err != nil {
 		t.Fatalf("agent.New: %v", err)
 	}
-	builder := NewBuilder(f.store, f.objects, &fakeClients{client: &http.Client{}},
+	builder := NewBuilder(f.store, f.objects, &fakeClients{client: testhttp.IsolatedClient(t)},
 		&GraphDeps{Search: f.graph, Embed: &fakeEmbedder{}, Store: f.store}, f.search, nil).
 		WithToolFiles(ToolFiles{Store: f.store, Objects: f.objects, Logger: quietLogger()})
 	e := NewExecutor(f.store, builder, runner, endpoint, f.sessions, quietLogger()).WithClock(func() time.Time { return fixedNow })
@@ -1947,7 +1948,7 @@ func TestTheDelegatedEventWaitsForItsCall(t *testing.T) {
 		t.Fatalf("agent.New: %v", err)
 	}
 	slow := slowToolCalls{Store: f.store, delay: 150 * time.Millisecond}
-	builder := NewBuilder(f.store, &fakeObjects{data: map[string]string{}}, &fakeClients{client: &http.Client{}},
+	builder := NewBuilder(f.store, &fakeObjects{data: map[string]string{}}, &fakeClients{client: testhttp.IsolatedClient(t)},
 		&GraphDeps{Search: f.graph, Embed: &fakeEmbedder{}, Store: f.store}, nil, nil)
 	f.exec = NewExecutor(slow, builder, runner, agent.Endpoint{BaseURL: "http://model.test"}, f.sessions, quietLogger())
 	f.exec.every = 20 * time.Millisecond

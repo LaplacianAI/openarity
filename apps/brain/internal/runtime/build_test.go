@@ -273,8 +273,12 @@ func (d *deadlines) RoundTrip(r *http.Request) (*http.Response, error) {
 		d.seen = append(d.seen, dl)
 		d.mu.Unlock()
 	}
-	return http.DefaultTransport.RoundTrip(r)
+	return deadlinesNext.RoundTrip(r)
 }
+
+// deadlinesNext is the transport deadlines passes requests on to: one of its
+// own, so no other test's server closing breaks them (testhttp).
+var deadlinesNext = &http.Transport{}
 
 func (d *deadlines) reset() {
 	d.mu.Lock()
@@ -431,7 +435,7 @@ func newFixture() *fixture {
 	f := &fixture{
 		store:   &fakeStore{agents: map[uuid.UUID]db.Agent{a.ID: a}, files: map[uuid.UUID][]db.SkillFile{}},
 		objects: &fakeObjects{data: map[string]string{}},
-		clients: &fakeClients{client: &http.Client{}},
+		clients: &fakeClients{client: &http.Client{Transport: &http.Transport{}}},
 		agent:   a,
 		run:     db.Run{ID: uuid.New(), TeamID: teamID, AgentID: &a.ID, AgentName: a.Name},
 	}

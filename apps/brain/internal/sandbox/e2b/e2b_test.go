@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 const (
@@ -585,7 +586,7 @@ func TestAgainstE2B(t *testing.T) {
 	}
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ep.URL, nil)
 	req.Header = ep.Header.Clone()
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.IsolatedClient(t).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,7 +595,7 @@ func TestAgainstE2B(t *testing.T) {
 		t.Fatalf("with the token: %d", resp.StatusCode)
 	}
 	bare, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ep.URL, nil)
-	resp2, err := http.DefaultClient.Do(bare)
+	resp2, err := testhttp.IsolatedClient(t).Do(bare)
 	if err != nil {
 		t.Fatal(err)
 	}

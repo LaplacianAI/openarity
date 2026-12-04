@@ -152,7 +152,7 @@ func (e *benchEnv) benchBuild(ctx context.Context, model string, task benchTask,
 		ids[i] = r.ID
 	}
 	ix := newBenchIndex(rows)
-	builder := NewBuilder(store, &fakeObjects{data: map[string]string{}}, &fakeClients{client: &http.Client{}},
+	builder := NewBuilder(store, &fakeObjects{data: map[string]string{}}, &fakeClients{client: &http.Client{Transport: &http.Transport{}}},
 		&GraphDeps{Search: ix, Embed: ix, Store: &fakeReach{tools: ids}}, nil, nil).
 		WithApprovals(benchApprovals{}).
 		WithCode(e.pool.Memory())

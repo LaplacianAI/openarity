@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/contract"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // TestDaytonaKeepsTheWorkspaceContract runs the contract against Daytona
@@ -20,5 +21,5 @@ func TestDaytonaKeepsTheWorkspaceContract(t *testing.T) {
 	}
 	c := New("", key, nil)
 	c.StartTimeout = 10 * time.Minute
-	contract.Workspace(t, c, image, &http.Client{Timeout: time.Minute})
+	contract.Workspace(t, c, image, &http.Client{Transport: testhttp.IsolatedTransport(t), Timeout: time.Minute})
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // sized answers every request with the number of bytes its path names.
@@ -45,7 +47,7 @@ func open(t *testing.T, c *http.Client, srv *httptest.Server, method string, n i
 func TestAnAnswerPastTheCapFails(t *testing.T) {
 	t.Parallel()
 	srv := sized(t)
-	c := cappedClient(&http.Client{}, make(chan struct{}, 1))
+	c := cappedClient(testhttp.IsolatedClient(t), make(chan struct{}, 1))
 
 	at := open(t, c, srv, http.MethodPost, maxAnswerBytes)
 	if b, err := io.ReadAll(at.Body); err != nil || len(b) != maxAnswerBytes {
@@ -66,7 +68,7 @@ func TestALargeAnswerWaitsForTheWorkersSlot(t *testing.T) {
 	t.Parallel()
 	srv := sized(t)
 	large := make(chan struct{}, 1)
-	c := cappedClient(&http.Client{}, large)
+	c := cappedClient(testhttp.IsolatedClient(t), large)
 
 	// Read past the line and not to its end, so it holds the slot.
 	first := open(t, c, srv, http.MethodPost, 2*largeAnswer)
@@ -123,7 +125,7 @@ func TestAnAnswerReadToItsEndGivesTheSlotBack(t *testing.T) {
 	t.Parallel()
 	srv := sized(t)
 	large := make(chan struct{}, 1)
-	c := cappedClient(&http.Client{}, large)
+	c := cappedClient(testhttp.IsolatedClient(t), large)
 
 	resp := open(t, c, srv, http.MethodPost, 2*largeAnswer)
 	t.Cleanup(func() { _ = resp.Body.Close() })
@@ -144,7 +146,7 @@ func TestAnAnswerReadToItsEndGivesTheSlotBack(t *testing.T) {
 func TestNoSlotIsNoWait(t *testing.T) {
 	t.Parallel()
 	srv := sized(t)
-	resp := open(t, cappedClient(&http.Client{}, nil), srv, http.MethodPost, 2*largeAnswer)
+	resp := open(t, cappedClient(testhttp.IsolatedClient(t), nil), srv, http.MethodPost, 2*largeAnswer)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	if b, err := io.ReadAll(resp.Body); err != nil || len(b) != 2*largeAnswer {
 		t.Errorf("read %d, err %v; want all of it", len(b), err)
@@ -157,7 +159,7 @@ func TestAWaitingAnswerGivesUpWithItsRequest(t *testing.T) {
 	srv := sized(t)
 	large := make(chan struct{}, 1)
 	large <- struct{}{} // held by another answer
-	c := cappedClient(&http.Client{}, large)
+	c := cappedClient(testhttp.IsolatedClient(t), large)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -226,7 +228,7 @@ func TestClosingAnAnswerThatWaitsForTheSlotFreesIt(t *testing.T) {
 	srv := sized(t)
 	for range 50 {
 		large := make(chan struct{}, 1)
-		c := cappedClient(&http.Client{}, large)
+		c := cappedClient(testhttp.IsolatedClient(t), large)
 
 		a := open(t, c, srv, http.MethodPost, 2*largeAnswer)
 		t.Cleanup(func() { _ = a.Body.Close() })

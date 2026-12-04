@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/keeper"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // e2bBuilds is E2B's template API: each build it is asked for, and what it
@@ -96,7 +96,7 @@ func e2bWorld(t *testing.T) (*world, *e2bBuilds, *keeper.Templates, *clock) {
 func (w *world) e2bKeeper(tpl *keeper.Templates) *keeper.Keeper {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return keeper.New(w.store, w.secrets, func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil },
-		http.DefaultClient, keeper.Images{Commit: "abc1234"}, logger).
+		testhttp.IsolatedClient(w.t), keeper.Images{Commit: "abc1234"}, logger).
 		Starting(2*time.Second, 10*time.Millisecond).Building(tpl)
 }
 

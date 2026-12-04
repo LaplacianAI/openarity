@@ -23,6 +23,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
@@ -122,7 +123,7 @@ func (w *world) keeper() *keeper.Keeper {
 		return w.rooms, nil
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return keeper.New(w.store, w.secrets, connect, http.DefaultClient, keeper.Images{}, logger).
+	return keeper.New(w.store, w.secrets, connect, testhttp.IsolatedClient(w.t), keeper.Images{}, logger).
 		Starting(2*time.Second, 10*time.Millisecond)
 }
 
@@ -154,7 +155,7 @@ func call(t *testing.T, ep sandbox.Endpoint) int {
 	for name, vs := range ep.Header {
 		req.Header[name] = vs
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testhttp.IsolatedClient(t).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +498,7 @@ func TestCallersInOneBrainWaitInTheProcess(t *testing.T) {
 	cs := &countingStore{Store: w.store}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	k := keeper.New(cs, w.secrets, func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil },
-		http.DefaultClient, keeper.Images{}, logger).Starting(2*time.Second, 10*time.Millisecond)
+		testhttp.IsolatedClient(t), keeper.Images{}, logger).Starting(2*time.Second, 10*time.Millisecond)
 
 	var wg sync.WaitGroup
 	for range 8 {
@@ -736,7 +737,7 @@ func TestARoomStartsFromTheChosenImage(t *testing.T) {
 	w := newWorld(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	k := keeper.New(w.store, w.secrets, func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil },
-		http.DefaultClient, keeper.Images{Commit: "abc1234"}, logger)
+		testhttp.IsolatedClient(t), keeper.Images{Commit: "abc1234"}, logger)
 
 	w.ensure(k, want())
 
@@ -754,7 +755,7 @@ func TestATeamsRoomImageIsWhatItsRoomsStartFrom(t *testing.T) {
 	w := newWorld(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	k := keeper.New(w.store, w.secrets, func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil },
-		http.DefaultClient, keeper.Images{Commit: "abc1234"}, logger)
+		testhttp.IsolatedClient(t), keeper.Images{Commit: "abc1234"}, logger)
 
 	w.ensure(k, want())
 	if _, err := w.store.Pool().Exec(t.Context(),

@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 const page = `{"servers":[
@@ -108,7 +110,7 @@ func TestAnUnreachableRegistryIsAnError(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close()
-	c := New("http://"+addr, http.DefaultClient)
+	c := New("http://"+addr, testhttp.IsolatedClient(t))
 	if _, err := c.Search(t.Context(), "x", 3); !errors.Is(err, ErrRegistry) {
 		t.Errorf("%v, want ErrRegistry", err)
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets/static"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
 // The commit the image build names is the commit the room image is tagged
@@ -92,7 +92,7 @@ func TestReplacingOneRoomImageAloneIsWarnedOf(t *testing.T) {
 func TestEachSandboxProviderIsOpenedWithTheTeamsKey(t *testing.T) {
 	t.Parallel()
 
-	connect := newSandboxConnect(http.DefaultClient)
+	connect := newSandboxConnect(testhttp.IsolatedClient(t))
 
 	e, err := connect(sandbox.E2B, "", "key")
 	if _, ok := e.(*e2b.Client); !ok || err != nil {

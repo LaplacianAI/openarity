@@ -57,7 +57,7 @@ func TestLiveClientDoesNotShareTheDefaultTransport(t *testing.T) {
 		t.Error("liveClient has no transport of its own, so it uses " +
 			"http.DefaultTransport — which httptest.Server.Close closes " +
 			"idle connections on, mid-request")
-	case http.DefaultTransport:
+	case http.DefaultTransport: //nolint:forbidigo // what is asserted is that it is not this one
 		t.Error("liveClient shares http.DefaultTransport with the stub tests, " +
 			"so httptest.Server.Close will close its idle connections")
 	}

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/websearch"
 )
 
@@ -50,7 +51,7 @@ func TestOnlyAFirecrawlHasAScraper(t *testing.T) {
 }
 
 func TestASelfHostedFirecrawlWithNoAddressHasNoScraper(t *testing.T) {
-	f, err := newScrapers(&http.Client{})(websearch.FirecrawlOSS, "", "")
+	f, err := newScrapers(testhttp.IsolatedClient(t))(websearch.FirecrawlOSS, "", "")
 	if f != nil || err == nil || err.Error() != "firecrawl-oss needs the address of its instance" {
 		t.Errorf("scraper %v, err %v", f, err)
 	}
@@ -144,7 +145,7 @@ func TestTheWiredFetchReachesPublicAddressesOnly(t *testing.T) {
 		_, _ = io.WriteString(w, "inside")
 	}))
 	t.Cleanup(srv.Close)
-	everything := &http.Client{}
+	everything := testhttp.IsolatedClient(t)
 
 	fetch := newFetch(everything, &fakeResolver{})
 

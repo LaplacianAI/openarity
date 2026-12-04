@@ -82,7 +82,11 @@ func staticKey(key string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) { return key, nil }
 }
 
-func client() *http.Client { return &http.Client{Timeout: 10 * time.Second} }
+// client has a transport of its own, so no other test's server closing
+// breaks its requests (testhttp).
+func client() *http.Client {
+	return &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second}
+}
 
 // --- the request ---
 
