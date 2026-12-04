@@ -271,6 +271,14 @@ func newSending(t *testing.T, providers ...Provider) *sending {
 	return s
 }
 
+// ownClient is a client with a transport of its own, for a test that posts
+// without newSending's: httptest.Server.Close closes the idle connections of
+// http.DefaultTransport, which &http.Client{} shares with every parallel
+// test, so another test's receiver closing breaks this one's post.
+func ownClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second}
+}
+
 func due(url string, attempts int32) db.ClaimDueRepliesRow {
 	ref, msg := "D-asha", "m-1"
 	return db.ClaimDueRepliesRow{
@@ -1249,7 +1257,7 @@ func TestAFileNobodyHereCanSendIsGivenUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.store.due = []db.ClaimDueRepliesRow{row}
-		sender := senderWith(t, s, reg, HTTPPoster(&http.Client{}), Scope{}).WithFiles(objs)
+		sender := senderWith(t, s, reg, HTTPPoster(ownClient()), Scope{}).WithFiles(objs)
 		if _, err := sender.Drain(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -1265,7 +1273,7 @@ func TestAFileNobodyHereCanSendIsGivenUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.store.due = []db.ClaimDueRepliesRow{row}
-		sender := senderWith(t, s, reg, HTTPPoster(&http.Client{}), Scope{})
+		sender := senderWith(t, s, reg, HTTPPoster(ownClient()), Scope{})
 		if _, err := sender.Drain(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -1768,7 +1776,7 @@ func TestAWholeFileProviderIsHandedTheBytes(t *testing.T) {
 				f.SizeBytes = size
 				s.store.files[id] = f
 			}
-			sender := senderWith(t, s, reg, HTTPPoster(&http.Client{}), Scope{}).WithFiles(objs)
+			sender := senderWith(t, s, reg, HTTPPoster(ownClient()), Scope{}).WithFiles(objs)
 			if _, err := sender.Drain(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -1900,7 +1908,7 @@ func TestARequestWithNoFileToStreamIsRefused(t *testing.T) {
 	t.Parallel()
 
 	rcv := newReceiver(t, http.StatusOK)
-	err := HTTPPoster(&http.Client{}).Post(t.Context(), uuid.New(), OutboundRequest{URL: rcv.URL, Stream: &Stream{Size: 3}})
+	err := HTTPPoster(ownClient()).Post(t.Context(), uuid.New(), OutboundRequest{URL: rcv.URL, Stream: &Stream{Size: 3}})
 	if !errors.Is(err, ErrUnsendable) || rcv.got() != 0 {
 		t.Errorf("Post = %v, posted %d", err, rcv.got())
 	}
@@ -2023,7 +2031,7 @@ func TestADrainHoldsEachRowsLeaseBeforeSendingIt(t *testing.T) {
 		a.ID, b.ID = 1, 2
 		s.store.due = []db.ClaimDueRepliesRow{a, b}
 		h := &heldOrder{outbox: s.store}
-		s.sender = NewSender(h, s.sender.secrets, s.sender.reg, orderedPoster{h, HTTPPoster(&http.Client{})}, Scope{}, discardLogger())
+		s.sender = NewSender(h, s.sender.secrets, s.sender.reg, orderedPoster{h, HTTPPoster(ownClient())}, Scope{}, discardLogger())
 		return s, h, rcv
 	}
 
