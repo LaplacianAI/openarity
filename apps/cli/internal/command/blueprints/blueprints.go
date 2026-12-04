@@ -222,12 +222,12 @@ func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse,
 	return cli.APIError(res.StatusCode(), res.Body)
 }
 
-// slowMinutes is how long both applies wait, as their help and note say it.
-var slowMinutes = fmt.Sprint(int(cli.SlowTimeout.Minutes()))
+// slowWait is how long both applies wait, as their help and note say it.
+var slowWait = fmt.Sprint(int(cli.SlowTimeout.Minutes())) + " minutes"
 
 // waits is what both applies say of the discovery after the write.
 var waits = "Once it is written, the MCP servers it wrote are asked for their tools, and\n" +
-	"apply waits up to " + slowMinutes + " minutes for that. One not discovered is reported, and\n" +
+	"apply waits up to " + slowWait + " for that. One not discovered is reported, and\n" +
 	"apply still succeeds and exits 0; oa mcp-servers discover asks it again. No\n" +
 	"secret is written: put secrets in first, or a server that needs one is not\n" +
 	"discovered."
@@ -247,7 +247,7 @@ func discovering(opts *cli.Options, plan *client.BlueprintPlan) {
 	for _, c := range plan.Changes {
 		if c.Kind == client.BlueprintChangeKindMcpServer && c.Action != client.Unchanged {
 			opts.Out.Note(opts.Styles.Muted.Render("Applying. The MCP servers it writes are discovered next; a command " +
-				"server's first start can take minutes, and oa waits up to " + slowMinutes + " minutes."))
+				"server's first start can take minutes, and oa waits up to " + slowWait + "."))
 			return
 		}
 	}
@@ -266,8 +266,11 @@ func unanswered(err error, team, next string) error {
 // maybeSent is whether a request that failed may have reached the brain: a
 // timeout, an interrupt or a dropped connection after it was dialed. A
 // connection never made, or a name never resolved, sent nothing, whatever
-// ended it. It errs towards yes: an interrupt between the dial and the send
-// is said as maybe sent, which only costs a needless check.
+// ended it. It errs towards yes, which only costs a needless check: an
+// interrupt between the dial and the send, and a TLS handshake that timed
+// out, are said as maybe sent. An HTTP/2 stream reset or GOAWAY is left out:
+// the brain is reached over HTTP/1.1 unless a proxy speaks HTTP/2, and Go's
+// errors for them are not exported to tell them apart.
 func maybeSent(err error) bool {
 	var op *net.OpError
 	var dns *net.DNSError
@@ -291,9 +294,9 @@ func lostAnswer(err error, team, next string) error {
 // planHint is how to see what an apply of file to team left to change. A
 // blueprint read from stdin cannot be named, so the same one is asked for.
 func planHint(team, file string) string {
-	f := cli.ShellWord(file)
-	if file == "-" {
-		f = "<the same blueprint>"
+	f := "<the same blueprint>"
+	if file != "-" {
+		f = cli.ShellWord(file)
 	}
 	return "oa plan " + cli.ShellWord(team) + " -f " + f + " shows what is left to change"
 }

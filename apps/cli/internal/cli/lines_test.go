@@ -144,6 +144,19 @@ func TestShellWordIsReadBackAsOneWord(t *testing.T) {
 		"~/team.yaml":         "'~/team.yaml'",
 		"a|b>c":               "'a|b>c'",
 		"":                    "''",
+		"-rf":                 "'-rf'",
+		"=ls":                 "'=ls'",
+		"a=b":                 "a=b",
+		"a-b":                 "a-b",
+		"hi!":                 "'hi!'",
+		"#tag":                "'#tag'",
+		"what?":               "'what?'",
+		"[a]":                 "'[a]'",
+		"{a,b}":               "'{a,b}'",
+		`say "hi"`:            `'say "hi"'`,
+		`a\b`:                 `'a\b'`,
+		"a<b":                 "'a<b'",
+		"a\tb":                "'a    b'", // Line spaces the tab
 		"two\nlines":          "'two lines'",
 	} {
 		if got := ShellWord(in); got != want {

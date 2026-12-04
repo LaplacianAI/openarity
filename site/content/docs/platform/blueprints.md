@@ -180,7 +180,11 @@ not discovered linear: auth_secret_ref names a secret that is not in the secret 
   proxy in front of the brain answers 502, 503 or 504), oa says the apply
   may have been written: `oa plan` with the same file shows what is left to
   change (`oa proposals get` says whether a proposal was applied), and
-  `oa mcp-servers discover` asks each server it wrote for its tools.
+  `oa mcp-servers discover` asks each server it wrote for its tools. A
+  blueprint read from stdin cannot be named, so oa asks for the same one
+  again. A 500 is the brain's own answer: nothing was written. While it
+  waits, oa says "Applying." when the apply writes MCP servers, and the
+  commands it suggests are quoted for a POSIX shell.
 - **You apply, as yourself.** Applying plans the proposal again with your
   permissions and writes only the plan you were shown. A proposal is applied
   once; a newer one in the same conversation supersedes it.

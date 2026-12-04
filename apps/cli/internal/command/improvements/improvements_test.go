@@ -418,3 +418,26 @@ func TestLineDiffOfAnAddedFileBuildsNoTable(t *testing.T) {
 		t.Errorf("an added file = %d lines", len(d))
 	}
 }
+
+// The next-page hints name the team as a shell reads it back, beside the
+// filters they already quote.
+func TestTheNextPageHintsQuoteTheTeam(t *testing.T) {
+	team := `{"items":[{"id":"` + teamID + `","name":"ops (eu)","role":"admin"}]}`
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams":                   {Status: http.StatusOK, Body: team},
+		"GET /teams/{id}/improvements": {Status: http.StatusOK, Body: `{"items":[` + proposal("waiting", "") + `],"next_cursor":"abc"}`},
+		passesRoute:                    {Status: http.StatusOK, Body: `{"items":[` + pass(passA, "daily", "done", "") + `],"next_cursor":"abc"}`},
+	}))
+
+	out, err := clitest.Execute(t, commands, "improvements", "list", "ops (eu)", "--status", "waiting")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	contains(t, out, "oa improvements list 'ops (eu)' --status waiting")
+
+	out, err = clitest.Execute(t, commands, "improvements", "passes", "ops (eu)")
+	if err != nil {
+		t.Fatalf("passes: %v", err)
+	}
+	contains(t, out, "oa improvements passes 'ops (eu)'")
+}

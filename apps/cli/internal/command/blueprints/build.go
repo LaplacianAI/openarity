@@ -167,7 +167,7 @@ func conversations(cmd *cobra.Command, opts *cli.Options, teamRef string) error 
 	if err != nil || len(views) == 0 {
 		return err
 	}
-	opts.Out.Note(opts.Styles.Muted.Render("Carry one on: oa build " + cli.Line(teamRef) + " '<your message>' --session <session>"))
+	opts.Out.Note(opts.Styles.Muted.Render("Carry one on: oa build " + cli.ShellWord(teamRef) + " '<your message>' --session <session>"))
 	return nil
 }
 
@@ -196,7 +196,7 @@ func proposed(cmd *cobra.Command, opts *cli.Options, api *client.ClientWithRespo
 			break
 		}
 	}
-	more := "oa build " + cli.Line(teamRef) + " '<your answer>' --session " + session.String()
+	more := "oa build " + cli.ShellWord(teamRef) + " '<your answer>' --session " + session.String()
 	if latest == nil {
 		opts.Out.Note(opts.Styles.Muted.Render("No proposal yet. Answer with: " + more))
 		return nil
@@ -211,7 +211,7 @@ func proposed(cmd *cobra.Command, opts *cli.Options, api *client.ClientWithRespo
 			return err
 		}
 	}
-	opts.Out.Note(opts.Styles.Muted.Render("Apply it: oa proposals apply " + cli.Line(teamRef) + " " + latest.ID.String() +
+	opts.Out.Note(opts.Styles.Muted.Render("Apply it: oa proposals apply " + cli.ShellWord(teamRef) + " " + latest.ID.String() +
 		"\nChange it: " + more))
 	return nil
 }
@@ -261,7 +261,7 @@ func newProposalsList(opts *cli.Options) *cobra.Command {
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
 				Empty:      "no proposals yet — oa build asks the builder for one",
-				More:       "oa proposals list " + args[0],
+				More:       "oa proposals list " + cli.ShellWord(args[0]),
 				Row: func(table *printer.Table, p client.Proposal) {
 					table.Row(opts.Styles.Value.Render(string(p.State)), cli.Safe(p.Summary),
 						opts.Styles.Muted.Render(p.CreatedAt.Format("2006-01-02 15:04")), opts.Styles.Muted.Render(p.ID.String()))

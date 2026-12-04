@@ -146,13 +146,15 @@ func skipString(s string, i int) int {
 }
 
 // shellPlain is what a POSIX shell reads back as itself, with nothing to
-// expand, split or redirect.
-var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+// expand, split or redirect. A word may not start with "-", which a command
+// reads as a flag, or "=", which zsh expands.
+var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+:,./][A-Za-z0-9_@%+=:,./-]*$`)
 
-// ShellWord is s as one shell word for a command oa suggests running, made
-// a single line by Line: bare when every character is plain, otherwise in
-// single quotes, an empty value as ”. An allowlist, so a character not
-// thought of is quoted rather than run.
+// ShellWord is s as one shell word, for a POSIX shell, in a command oa
+// suggests running. It is made a single line by Line, then left bare when
+// every character is plain, and otherwise put in single quotes; an empty
+// value is two single quotes. An allowlist, so a character not thought of
+// is quoted rather than run.
 func ShellWord(s string) string {
 	s = Line(s)
 	if shellPlain.MatchString(s) {

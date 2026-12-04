@@ -71,16 +71,9 @@ func TestAProposalAppliedLongerThanTheWriteTimeoutIsStillAnswered(t *testing.T) 
 	srv := w.slowServer(t)
 	team := builtTeam()
 	team["mcp_servers"] = []any{map[string]any{"name": "helpdesk", "url": "https://helpdesk.example/mcp"}}
-	got, err := w.propose(t, w.builderRun(t, "group", nil), team)
-	if err != nil {
-		t.Fatalf("propose: %v", err)
-	}
-	p, _ := w.proposal(t, got.ID)
-	if p.Plan == nil {
-		t.Fatalf("proposal %+v has no plan", p)
-	}
+	path, digest := w.proposed(t, team)
 
-	code, body := post(t, srv, "/teams/"+w.team.String()+"/proposals/"+got.ID.String()+"/apply", applyProposal{PlanDigest: p.Plan.Digest})
+	code, body := post(t, srv, path, applyProposal{PlanDigest: digest})
 	if code != http.StatusOK || !strings.Contains(body, "create_ticket") {
 		t.Fatalf("status %d, body %q; want the applied answer with the tools", code, body)
 	}
@@ -102,9 +95,9 @@ func (d *deadlines) SetWriteDeadline(to time.Time) error {
 	return d.err
 }
 
-// about is whether a move of got is want, measured a moment after it was
-// asked for: at most want, and less by under a second.
-func about(got, want time.Duration) bool { return got > want-time.Second && got <= want }
+// movedBy is whether a move of got is want, measured a moment after it was
+// asked for: in (want-1s, want].
+func movedBy(got, want time.Duration) bool { return got > want-time.Second && got <= want }
 
 // The answer's deadline is moved once the apply has written, so the skill
 // files and the transaction before it do not spend the time to write the
@@ -129,17 +122,16 @@ func TestTheAnswersDeadlineIsMovedAfterTheCommit(t *testing.T) {
 	if committed := time.Unix(0, w.committed.Load()); rec.at[0].Before(committed) {
 		t.Errorf("the deadline was moved at %s, before the commit at %s", rec.at[0], committed)
 	}
-	if !about(rec.moves[0], applyWindow+api.WriteBudget) {
+	if !movedBy(rec.moves[0], applyWindow+api.WriteBudget) {
 		t.Errorf("moved by %s, want the window and the time to write", rec.moves[0])
 	}
 }
 
 // Only an apply that reached its write moves the deadline: one refused
 // before it (no digest, refusals) keeps the server's own, as a stale plan
-// does above. One
-// whose write failed, which may itself have taken long, is answered on a
-// moved deadline too, only as long as writing the answer takes: there is no
-// discovery to wait for.
+// does above. One whose write failed, which may itself have taken long, is
+// answered on a moved deadline too, only as long as writing the answer
+// takes: there is no discovery to wait for.
 func TestTheDeadlineIsMovedOnlyOnceTheApplyHasWritten(t *testing.T) {
 	t.Parallel()
 	bp := withServers(Blueprint{}, "helpdesk")
@@ -181,7 +173,7 @@ func moved(t *testing.T, rec *deadlines, code int, want []time.Duration) {
 		t.Fatalf("status %d, deadline moved %v; want %d and %v: %s", rec.Code, rec.moves, code, want, rec.Body)
 	}
 	for i := range want {
-		if !about(rec.moves[i], want[i]) {
+		if !movedBy(rec.moves[i], want[i]) {
 			t.Errorf("moved by %s, want %s", rec.moves[i], want[i])
 		}
 	}
@@ -208,21 +200,13 @@ func TestAProposalsDeadlineIsMovedOnlyOnceItHasWritten(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			got, err := w.propose(t, w.builderRun(t, "group", nil), delegatingTeam())
-			if err != nil {
-				t.Fatalf("propose: %v", err)
-			}
-			p, code := w.proposal(t, got.ID)
-			if code != http.StatusOK || p.Plan == nil {
-				t.Fatalf("proposal %d %+v has no plan", code, p)
-			}
-			digest := p.Plan.Digest
+			path, digest := w.proposed(t, delegatingTeam())
 			if tc.stale {
 				digest = "stale"
 			}
 			w.failOn = tc.failOn
 			rec := &deadlines{ResponseRecorder: httptest.NewRecorder()}
-			w.handler(t).ServeHTTP(rec, w.request(t, "/teams/"+w.team.String()+"/proposals/"+got.ID.String()+"/apply",
+			w.handler(t).ServeHTTP(rec, w.request(t, path,
 				applyProposal{PlanDigest: digest}))
 			moved(t, rec, tc.code, tc.moved)
 		})
@@ -243,12 +227,8 @@ func TestARefusedDeadlineIsLoggedAndTheApplyStands(t *testing.T) {
 			return "/teams/" + w.team.String() + "/blueprints/apply", applyRequest{Blueprint: bp, PlanDigest: w.plan(t, bp).Digest}
 		}},
 		{"proposal", func(t *testing.T, w *world) (string, any) {
-			got, err := w.propose(t, w.builderRun(t, "group", nil), builtTeam())
-			if err != nil {
-				t.Fatalf("propose: %v", err)
-			}
-			p, _ := w.proposal(t, got.ID)
-			return "/teams/" + w.team.String() + "/proposals/" + got.ID.String() + "/apply", applyProposal{PlanDigest: p.Plan.Digest}
+			path, digest := w.proposed(t, builtTeam())
+			return path, applyProposal{PlanDigest: digest}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -288,4 +268,19 @@ func delegatingTeam() map[string]any {
 	triage["delegates"] = []string{"writer"}
 	team["agents"] = []any{triage, agent("writer")}
 	return team
+}
+
+// proposed has the builder propose team, and returns the route that applies
+// the proposal and the digest of the plan it was shown.
+func (w *world) proposed(t *testing.T, team any) (path, digest string) {
+	t.Helper()
+	got, err := w.propose(t, w.builderRun(t, "group", nil), team)
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	p, code := w.proposal(t, got.ID)
+	if code != http.StatusOK || p.Plan == nil {
+		t.Fatalf("proposal %d %+v has no plan", code, p)
+	}
+	return "/teams/" + w.team.String() + "/proposals/" + got.ID.String() + "/apply", p.Plan.Digest
 }

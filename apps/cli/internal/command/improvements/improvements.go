@@ -316,7 +316,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Items:      views,
 				NextCursor: page.NextCursor,
 				Empty:      "no improvements",
-				More:       "oa improvements list " + args[0] + flagsOf(statuses, agent, query),
+				More:       "oa improvements list " + cli.ShellWord(args[0]) + flagsOf(statuses, agent, query),
 				Row: func(table *printer.Table, v view) {
 					table.Row(
 						opts.Styles.Value.Render(cli.Safe(v.Agent.Name)),
@@ -345,7 +345,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 func flagsOf(statuses []string, agent, query string) string {
 	var b strings.Builder
 	for _, s := range statuses {
-		b.WriteString(" --status " + s)
+		b.WriteString(" --status " + cli.ShellWord(s))
 	}
 	if agent != "" {
 		b.WriteString(" --agent " + cli.ShellWord(agent))

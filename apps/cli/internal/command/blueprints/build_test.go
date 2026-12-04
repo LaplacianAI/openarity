@@ -263,3 +263,27 @@ func TestBuildSaysWhyTheBuilderWillNotAnswer(t *testing.T) {
 		t.Errorf("made %d requests, want only the message", n)
 	}
 }
+
+// The commands the builder's hints suggest name the team as a shell reads
+// it back.
+func TestTheBuildersHintsQuoteTheTeam(t *testing.T) {
+	teams := `{"items":[{"id":"` + teamID + `","name":"ops (eu)","role":"admin"}]}`
+	routes := buildRoutes(`{"items":[` + openProposal + `],"next_cursor":"abc"}`)
+	routes["GET /teams"] = clitest.Reply{Status: http.StatusOK, Body: teams}
+	routes["GET /teams/{id}/runs"] = clitest.Reply{Status: http.StatusOK, Body: `{"items":[` + finishedBuilder + `]}`}
+	clitest.Routes(t, routes)
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"build", "ops (eu)", "An agent that triages email."}, "Apply it: oa proposals apply 'ops (eu)' " + aProposal},
+		{[]string{"build", "ops (eu)"}, "Carry one on: oa build 'ops (eu)' '<your message>'"},
+		{[]string{"proposals", "list", "ops (eu)"}, "oa proposals list 'ops (eu)'"},
+	} {
+		out, err := clitest.Execute(t, buildCommands, tc.args...)
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Errorf("%v: %v, want %q in:\n%s", tc.args, err, tc.want, out)
+		}
+	}
+}

@@ -152,7 +152,7 @@ func newPassesCmd(opts *cli.Options) *cobra.Command {
 				return cli.Needs(err, passesPermission)
 			}
 
-			more := "oa improvements passes " + args[0]
+			more := "oa improvements passes " + cli.ShellWord(args[0])
 			if agent != "" {
 				more += " --agent " + cli.ShellWord(agent)
 			}

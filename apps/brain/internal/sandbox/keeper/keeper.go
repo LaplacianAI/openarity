@@ -616,8 +616,8 @@ func (k *Keeper) await(parent context.Context, rooms sandbox.Rooms, roomID strin
 			// The caller going away, cancelled or out of its own time, is
 			// theirs to hear: only the start timeout, with the caller still
 			// there, says the room did not start.
-			if err := parent.Err(); err != nil {
-				return sandbox.Endpoint{}, err
+			if gone := parent.Err(); gone != nil {
+				return sandbox.Endpoint{}, gone
 			}
 			return sandbox.Endpoint{}, fmt.Errorf("%w: %w", sandbox.ErrNotReady, last)
 		case <-time.After(k.pollEvery):
