@@ -1,5 +1,7 @@
 package agent
 
+import "fmt"
+
 type PatternName string
 
 const (
@@ -36,6 +38,35 @@ type Spec struct {
 	// Code puts the tools behind run_code, for scripts to call; nil leaves
 	// it off. Any pattern runs with it.
 	Code *CodeMode
+
+	// codeNames is set by code mode on the spec a pattern runs: how a script
+	// names each tool the model is not given, and the tool it finds tools
+	// with, so a call to one says where it is (NoSuchTool).
+	codeNames *codeNames
+}
+
+type codeNames struct {
+	access map[string]string // a script's name for each of its tools
+	search string            // the tool that finds tools, empty when none
+}
+
+// NoSuchTool is what a pattern tells the model of a call to a tool it was
+// not given in this step. In code mode most tools are a script's, so it
+// says how a script calls the one named, or how it calls a tool found by
+// search.
+func (s Spec) NoSuchTool(name string) string {
+	if s.codeNames == nil {
+		return fmt.Sprintf("there is no tool named %q available in this step", name)
+	}
+	if access, ok := s.codeNames.access[name]; ok {
+		return fmt.Sprintf("%s is not called directly here: call it from %s, in a script, as %s(args)",
+			name, RunCodeToolName, access)
+	}
+	if s.codeNames.search != "" {
+		return fmt.Sprintf("there is no tool named %q among your tools. A tool found with %s is called from %s, "+
+			"in a script, as tools.call(name, args)", name, s.codeNames.search, RunCodeToolName)
+	}
+	return fmt.Sprintf("there is no tool named %q among your tools or a script's", name)
 }
 
 func System(prompt string) []Content {

@@ -12,14 +12,17 @@ import (
 // code sandbox: too little memory for one child, or none started.
 var errNoCodeSandbox = errors.New("this agent is in code mode, and this worker cannot run code: it has too little memory for the code sandbox")
 
-// codeDirect are the tools a script never reaches, beside the SDK's own
-// (its skills and read_output): they talk to the person, hand over or show
-// a file (a script drops a call's files), read the conversation back, or
-// start a run, which does not belong in a timed script.
+// codeDirect are the tools the model is given beside run_code, beside the
+// SDK's own (its skills and read_output). Most a script never reaches: they
+// talk to the person, hand over or show a file (a script drops a call's
+// files), read the conversation back, or start a run, which does not belong
+// in a timed script. graph is the model's as well as a script's: it only
+// reads, and the model searches with it as it does out of code mode, while a
+// script still finds tools with it as tools.search.
 var codeDirect = []string{
 	DelegateToolName, ReplyToolName, AskToolName, SendFileToolName,
 	HistoryToolName, AttachmentsToolName, ReadAttachmentToolName,
-	PlanToolName, BrowserScreenshotToolName,
+	PlanToolName, BrowserScreenshotToolName, GraphToolName,
 }
 
 // codeLimits are code mode's caps, constants until a benchmark shows better

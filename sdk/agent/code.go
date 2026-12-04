@@ -24,7 +24,9 @@ type CodeMode struct {
 	Limits CodeLimits
 	// Direct are tools kept beside run_code rather than in scripts, besides
 	// Skill, SkillResource and read_output, which always are. A name no tool
-	// of the run has is passed over, so one list serves every run.
+	// of the run has is passed over, so one list serves every run. The
+	// Discovery.Search tool named here is the model's and a script's both:
+	// a script still finds tools with it, as tools.search.
 	Direct []string
 }
 
@@ -224,13 +226,20 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 
 	direct := slices.Concat(alwaysDirect, spec.Code.Direct)
 	var shown, guest []Tool
+	var finder *Tool
 	for _, t := range spec.Tools {
 		if t.Name == RunCodeToolName {
 			return Spec{}, fmt.Errorf("a tool is already named %q, which is the name code mode writes scripts with", t.Name)
 		}
-		if slices.Contains(direct, t.Name) {
+		switch {
+		case search != "" && t.Name == search && slices.Contains(direct, t.Name):
+			// A search tool the caller keeps direct is the model's, and a
+			// script's still, as tools.search.
+			finder = &t
+			shown = append(shown, withScriptNote(t))
+		case slices.Contains(direct, t.Name):
 			shown = append(shown, t)
-		} else {
+		default:
 			guest = append(guest, t)
 		}
 	}
@@ -243,15 +252,30 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 		}
 	}
 
-	c := &coder{rt: rt, limits: spec.Code.Limits, search: search, emit: emit, byName: make(map[string]Tool, len(guest))}
+	c := &coder{rt: rt, limits: spec.Code.Limits, search: search, emit: emit, byName: make(map[string]Tool, len(guest)+1)}
+	sc := &codeNames{access: make(map[string]string, len(guest)), search: search}
 	for _, t := range guest {
 		c.byName[t.Name] = t
+		sc.access[t.Name] = jsAccess(t.Name)
+	}
+	if finder != nil {
+		c.byName[finder.Name] = *finder
 	}
 	c.prelude = prelude(guest, search)
 
 	spec.Tools = slices.Concat(shown, wrap([]Tool{c.tool()}))
-	spec.System = append(slices.Clone(spec.System), codeBlock(guest, search, spec.Code.Limits))
+	spec.System = append(slices.Clone(spec.System), codeBlock(guest, search, finder != nil, spec.Code.Limits))
+	spec.codeNames = sc
 	return spec, nil
+}
+
+// withScriptNote is the search tool as the model is given it in code mode:
+// what it finds is a script's to call, which its description says, or the
+// model calls a found tool directly and is told there is none.
+func withScriptNote(t Tool) Tool {
+	t.Description = strings.TrimRight(t.Description, " \n") + "\n\nCall a tool it finds from " + RunCodeToolName +
+		", in a script: tools.<name>(args) for one listed there, tools.call(name, args) for any other."
+	return t
 }
 
 // helperNames are the script's own names for the tools that find tools,

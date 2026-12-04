@@ -185,7 +185,9 @@ At minimum:
 5. **`ErrTruncated`** — `FinishLength` *with* a tool call present, proving the
    call was not dispatched
 6. **Every `invoke` failure** — unknown tool, bad JSON, nil `Invoke`, tool error
-   — each producing a tool result rather than an error
+   — each producing a tool result rather than an error. Tell an unknown tool
+   with `in.Spec.NoSuchTool(name)`, not your own words: in code mode it says
+   how a script calls the tool
 7. **Cancellation mid-tool** — the run stops, the result carries what happened
 8. **The caller's slice is unchanged** — build it with spare capacity
    (`make([]Message, 1, 4)`) or the bug cannot reproduce

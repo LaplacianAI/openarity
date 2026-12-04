@@ -55,7 +55,7 @@ func TestAnAgentInCodeModeIsBuiltWithItsLimits(t *testing.T) {
 			}
 			for _, name := range []string{
 				DelegateToolName, ReplyToolName, AskToolName, SendFileToolName, HistoryToolName,
-				AttachmentsToolName, ReadAttachmentToolName, PlanToolName, BrowserScreenshotToolName,
+				AttachmentsToolName, ReadAttachmentToolName, PlanToolName, BrowserScreenshotToolName, GraphToolName,
 			} {
 				if !slices.Contains(code.Direct, name) {
 					t.Errorf("%s is not kept beside run_code", name)
