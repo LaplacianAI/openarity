@@ -40,7 +40,7 @@ const startup = 2*time.Minute + 30*time.Second
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "sandbox:", err)
-		os.Exit(1)
+		os.Exit(exitCode)
 	}
 }
 
@@ -51,13 +51,27 @@ func run(ctx context.Context, args []string, env func(string) string, stderr io.
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var last *tail
+	if cmd.exitFile != "" {
+		last = &tail{limit: exitOutputBytes}
+		stderr = io.MultiWriter(last, stderr)
+	}
 	// The shim's logs and the server's stderr share it, from two goroutines.
 	stderr = &lockedWriter{w: stderr}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	if last != nil {
+		if err := clearExitFile(cmd.exitFile); err != nil {
+			return err
+		}
+	}
 
 	switch cmd.role {
 	case roleShim:
-		return runShim(ctx, cmd, logger, stderr)
+		err := runShim(ctx, cmd, logger, stderr)
+		if err != nil && last != nil {
+			writeExit(cmd.exitFile, last, err, logger)
+		}
+		return err
 	case roleServe:
 		return runServe(ctx, cmd, logger)
 	case roleWorkspace:

@@ -6,6 +6,7 @@ package docker
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -262,13 +263,7 @@ func (c *Client) pullImage(ctx context.Context, ref string, progress func()) err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		var e struct{ Message string }
-		_ = json.Unmarshal(raw, &e)
-		if e.Message == "" {
-			e.Message = strings.TrimSpace(string(raw))
-		}
-		return &Error{Status: resp.StatusCode, Message: e.Message}
+		return apiError(resp)
 	}
 	dec := json.NewDecoder(resp.Body)
 	for {
@@ -322,22 +317,28 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 		return fmt.Errorf("docker %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return apiError(resp)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return err
-	}
-	if resp.StatusCode/100 != 2 {
-		var e struct{ Message string }
-		_ = json.Unmarshal(raw, &e)
-		if e.Message == "" {
-			e.Message = strings.TrimSpace(string(raw))
-		}
-		return &Error{Status: resp.StatusCode, Message: e.Message}
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)
 	}
 	return nil
+}
+
+// apiError is the daemon's refusal: the message it gave, or its body.
+func apiError(resp *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var e struct{ Message string }
+	_ = json.Unmarshal(raw, &e)
+	if e.Message == "" {
+		e.Message = strings.TrimSpace(string(raw))
+	}
+	return &Error{Status: resp.StatusCode, Message: e.Message}
 }
 
 type networkJSON struct {
@@ -456,6 +457,118 @@ func (c *Client) ContainerState(ctx context.Context, name string) (running bool,
 		return false, time.Time{}, fmt.Errorf("the container's finish time %q: %w", out.State.FinishedAt, err)
 	}
 	return out.State.Running, t, nil
+}
+
+// Exit is how a container's process ended, as the daemon reports it.
+type Exit struct {
+	Running bool
+	// Started is false for a container created and never run.
+	Started   bool
+	Code      int
+	OOMKilled bool
+}
+
+// ContainerExit reports whether the container's process runs, and how it
+// ended if it does not. One that does not exist is an IsNotFound error.
+func (c *Client) ContainerExit(ctx context.Context, name string) (Exit, error) {
+	var out struct {
+		State struct {
+			Running   bool
+			ExitCode  int
+			OOMKilled bool
+			StartedAt string
+		}
+	}
+	if err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/json", nil, nil, &out); err != nil {
+		return Exit{}, err
+	}
+	s := out.State
+	// A container never started has the daemon's zero time.
+	at, err := time.Parse(time.RFC3339Nano, s.StartedAt)
+	started := err == nil && !at.IsZero()
+	return Exit{Running: s.Running, Started: started, Code: s.ExitCode, OOMKilled: s.OOMKilled}, nil
+}
+
+// ContainerLogs is the last lines the container's process wrote, its stdout
+// and stderr together: at most lastLines of them, and of those the last
+// maxBytes.
+func (c *Client) ContainerLogs(ctx context.Context, name string, lastLines, maxBytes int) ([]byte, error) {
+	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(lastLines)}}
+	u := "http://docker/" + apiVersion + "/containers/" + url.PathEscape(name) + "/logs?" + q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("docker GET /containers/%s/logs: %w", name, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return nil, apiError(resp)
+	}
+	body := io.LimitReader(resp.Body, maxLogStream)
+	if resp.Header.Get("Content-Type") == rawStream {
+		// A container with a terminal: its output as it was written.
+		raw, err := io.ReadAll(body)
+		if err != nil {
+			return nil, fmt.Errorf("reading the logs: %w", err)
+		}
+		return tail(raw, maxBytes), nil
+	}
+	return demux(body, maxBytes)
+}
+
+const (
+	// maxLogStream bounds how much of a log stream is read, and so one frame.
+	maxLogStream = 1 << 20
+	// rawStream is the daemon's type for the logs of a container with a
+	// terminal, which are not split into frames.
+	rawStream = "application/vnd.docker.raw-stream"
+)
+
+// demux reads the daemon's log stream of a container with no terminal: each
+// frame is a byte naming the stream (0 stdin, 1 stdout, 2 stderr), three
+// zero bytes, its length as four big-endian bytes, then the bytes. Only the
+// last limit bytes are kept. A frame the read limit cut short is kept as far
+// as it goes: the end of the output is what is wanted.
+func demux(r io.Reader, limit int) ([]byte, error) {
+	var out []byte
+	head := make([]byte, 8)
+	for {
+		if _, err := io.ReadFull(r, head); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return out, nil
+			}
+			return nil, fmt.Errorf("reading the logs: %w", err)
+		}
+		if head[0] > 2 || head[1] != 0 || head[2] != 0 || head[3] != 0 {
+			return nil, errors.New("reading the logs: the daemon's answer is not a stream of frames")
+		}
+		n := binary.BigEndian.Uint32(head[4:])
+		if n > maxLogStream {
+			// The stream is read through that limit, so a larger frame
+			// cannot be read whole: it is not the daemon's.
+			return nil, fmt.Errorf("reading the logs: a frame of %d bytes", n)
+		}
+		chunk := make([]byte, n)
+		got, err := io.ReadFull(r, chunk)
+		out = tail(append(out, chunk[:got]...), limit)
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return out, nil
+			}
+			return nil, fmt.Errorf("reading the logs: %w", err)
+		}
+	}
+}
+
+// tail is the last limit bytes of b.
+func tail(b []byte, limit int) []byte {
+	if len(b) > limit {
+		return b[len(b)-limit:]
+	}
+	return b
 }
 
 // VolumeSizes is the bytes each volume carrying the label holds, by name, as

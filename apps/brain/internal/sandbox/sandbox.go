@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 )
 
 type Provider string
@@ -72,6 +73,14 @@ func (i Image) Suffix() string {
 
 // ShimPort is where the shim listens in every room.
 const ShimPort = 8080
+
+// ShimExitFileEnv names where a room's shim leaves its exit code and last
+// output when it fails, and ShimExitFile is that place: read by a provider
+// that keeps nothing of a command once it ends. An older shim ignores it.
+const (
+	ShimExitFileEnv = "SHIM_EXIT_FILE"
+	ShimExitFile    = "/tmp/openarity-shim-exit.json"
+)
 
 // A HostPort is one place a room may connect to. It is stored as a command
 // MCP server's egress, in this shape.
@@ -172,7 +181,58 @@ type Rooms interface {
 	// gone is ErrNotFound, and one the provider has no room for now is
 	// ErrFull.
 	Resume(ctx context.Context, room string, argv []string) error
+	// Exited is how the room's command ended, if the provider can tell it
+	// has: nil while it runs, and from a provider that cannot tell. A room
+	// stopped by Stop reads as exited, so it is asked only of a room just
+	// started or resumed.
+	Exited(ctx context.Context, room string) (*Exit, error)
 }
+
+// Exit is how a room's command ended.
+type Exit struct {
+	// Code is its exit code, unless NoCode: the provider no longer knew it.
+	// OutOfMemory says it was killed for using more memory than the room
+	// has.
+	Code        int
+	NoCode      bool
+	OutOfMemory bool
+	// Output is its last lines, as the provider read them. It may hold
+	// what the command printed of its environment, so it is told only once
+	// the room's secrets are blanked from it.
+	Output string
+}
+
+// ExitError is a room whose command exited before it answered: waiting
+// longer would not help, so it is said at once. The room is deleted.
+type ExitError struct {
+	Exit
+}
+
+// Error says how the command ended, never what it printed: an error reaches
+// whoever its caller tells, a run's guests among them.
+func (e *ExitError) Error() string {
+	var b strings.Builder
+	b.WriteString(ErrExited.Error())
+	if e.OutOfMemory {
+		b.WriteString(", out of memory")
+	}
+	if !e.NoCode {
+		fmt.Fprintf(&b, " (exit code %d)", e.Code)
+	}
+	return b.String()
+}
+
+// Detail is Error and the command's last output, its secrets blanked, for
+// the team that set the command up: discovery tells it, and stores it as
+// the server's last error, which any member of the team reads.
+func (e *ExitError) Detail() string {
+	if e.Output == "" {
+		return e.Error()
+	}
+	return e.Error() + ". Its last output:\n" + e.Output
+}
+
+func (e *ExitError) Is(target error) bool { return target == ErrExited }
 
 var (
 	// ErrNotFound is a room the provider no longer has.
@@ -185,6 +245,9 @@ var (
 	// ErrNotReady is a room that was made and did not answer in time. The
 	// room is deleted, and the next call starts another.
 	ErrNotReady = errors.New("the sandbox room did not start in time")
+	// ErrExited is a room whose command exited as it started; an ExitError
+	// says how.
+	ErrExited = errors.New("the command in the sandbox room exited as it started")
 	// ErrReplaced is a workspace room that could not be used as it was (it
 	// was lost, did not come back from a stop, or was made at another size)
 	// and was replaced by a fresh one, without its files. The call that found

@@ -31,6 +31,9 @@ type command struct {
 	token  string
 	argv   []string
 	root   string // workspace
+	// exitFile is where the shim leaves how it ended when it fails, for a
+	// provider that keeps nothing of a command once it is gone (shim only).
+	exitFile string
 
 	// serve
 	serve serveSettings
@@ -67,7 +70,9 @@ const usage = `usage: sandbox shim [--listen ADDR] -- COMMAND [ARGS...]
          sandboxd pulls an allowed image it does not have
 
   shim   serve an MCP server that speaks stdio over Streamable HTTP, at /mcp;
-         SHIM_TOKEN is the bearer token every caller must send
+         SHIM_TOKEN is the bearer token every caller must send; SHIM_EXIT_FILE
+         (optional, an absolute path) is where it writes its exit code and last
+         output when it fails
 
   workspace  serve an agent's Bash, Read, Write, Edit, Glob and Grep in this
          room, rooted at --root (default /workspace); WORKSPACE_TOKEN is the
@@ -107,8 +112,17 @@ func parseShim(args []string, env func(string) string) (command, error) {
 	if c.token == "" {
 		return command{}, errors.New("SHIM_TOKEN is required: every caller must send it")
 	}
+	// From the environment, not a flag: a room's image is built into an E2B
+	// template once, and an older shim must start when a newer brain sets it.
+	c.exitFile = env(ShimExitFileEnv)
+	if c.exitFile != "" && !filepath.IsAbs(c.exitFile) {
+		return command{}, fmt.Errorf("%s must be an absolute path, not %q", ShimExitFileEnv, c.exitFile)
+	}
 	return c, nil
 }
+
+// ShimExitFileEnv is where the shim reads the path of its exit file from.
+const ShimExitFileEnv = "SHIM_EXIT_FILE"
 
 // WorkspaceTokenEnv is where the workspace reads its bearer token from.
 const WorkspaceTokenEnv = "WORKSPACE_TOKEN"

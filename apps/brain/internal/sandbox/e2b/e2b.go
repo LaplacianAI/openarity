@@ -164,20 +164,68 @@ func (c *Client) Start(ctx context.Context, roomID string, argv []string) error 
 	if len(argv) == 0 {
 		return errors.New("e2b: nothing to start")
 	}
-	// The envd token is asked for rather than carried in the room: it is
-	// only needed here, and a room that is stored should hold as little as
-	// it can. The same call tells a room that is gone.
+	token, err := c.envdToken(ctx, r)
+	if err != nil {
+		return err
+	}
+	return c.startProcess(ctx, r, token, argv)
+}
+
+// envdToken is the sandbox's envd access token. It is asked for rather than
+// carried in the room: a room that is stored should hold as little as it
+// can. The same call tells a room that is gone.
+func (c *Client) envdToken(ctx context.Context, r room) (string, error) {
 	var detail struct {
 		EnvdAccessToken string `json:"envdAccessToken"`
 	}
 	if _, err := c.api(ctx, http.MethodGet, "/sandboxes/"+url.PathEscape(r.ID), nil, &detail, []string{c.apiKey}); err != nil {
-		return err
+		return "", err
 	}
 	if detail.EnvdAccessToken == "" {
 		// A secure sandbox always has one; one without is not the room made.
-		return errors.New("e2b: the sandbox has no envd access token, so it was not made secure")
+		return "", errors.New("e2b: the sandbox has no envd access token, so it was not made secure")
 	}
-	return c.startProcess(ctx, r, detail.EnvdAccessToken, argv)
+	return detail.EnvdAccessToken, nil
+}
+
+// Exited says whether the room's command has ended, asking envd. Start runs
+// one process in a sandbox, so a sandbox whose envd lists none has had its
+// command end, one an older brain started without a tag among them. envd
+// keeps an ended process's exit code for a while and nothing of what it
+// printed; the shim leaves both in its exit file as it fails. envd's code is
+// told if it still has one, else the file's; with neither, the exit is told
+// without a code.
+func (c *Client) Exited(ctx context.Context, roomID string) (*sandbox.Exit, error) {
+	r, err := decodeRoom(roomID)
+	if err != nil {
+		return nil, err
+	}
+	token, err := c.envdToken(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	e := c.envdOf(r, token)
+	running, err := e.anyProcess(ctx)
+	if err != nil || running {
+		return nil, err
+	}
+	state, code, err := e.stateOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if state == processRunning {
+		// Started again between the two calls.
+		return nil, nil
+	}
+	exit := &sandbox.Exit{Code: code, NoCode: state == processForgotten}
+	// The exit is worth telling without the file, if that cannot be read.
+	if rec, err := e.exitFile(ctx); err == nil && rec != nil {
+		exit.Output = rec.Output
+		if exit.NoCode {
+			exit.Code, exit.NoCode = rec.ExitCode, false
+		}
+	}
+	return exit, nil
 }
 
 // URL is https://<port>-<id>.<domain>, with the traffic token the room was

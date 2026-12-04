@@ -18,15 +18,19 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -47,6 +51,10 @@ const (
 	StartTimeout = 3 * time.Minute
 	// PollEvery is how often a starting room is asked.
 	PollEvery = time.Second
+	// ExitedEvery is how often the provider is asked whether a starting
+	// room's command has exited, while the room does not answer: a call to
+	// the provider, so less often than the room is.
+	ExitedEvery = 5 * time.Second
 	// probeTimeout bounds one health check, of a room being reused or of
 	// one starting.
 	probeTimeout = 5 * time.Second
@@ -72,7 +80,7 @@ type Owner struct {
 }
 
 // A Want is what an owner needs of its room. Changing any of it gives the
-// owner a new room.
+// owner a new room, but for Unhashed.
 type Want struct {
 	// Image is what to start from, in the provider's own words. Empty is the
 	// brain's room image, which every caller so far wants.
@@ -86,7 +94,14 @@ type Want struct {
 	// an HMAC keyed by the room's own token, never as a digest anyone with
 	// the database could test a guessed password against.
 	Secrets map[string]string `json:"-"`
-	Egress  []sandbox.HostPort
+	// Unhashed is more of the environment that does not make a room another
+	// one. It is left out of the hash, so a room made before it was set, or
+	// with another value, is still the one wanted: a value reaches only the
+	// rooms made after it. It is set over Env and Secrets, and the token over
+	// it. Never a secret: it is neither blanked from a room's output nor
+	// rotated with the room.
+	Unhashed map[string]string `json:"-"`
+	Egress   []sandbox.HostPort
 	// Network and Workspace are the room's, as sandbox.Spec has them. They
 	// are left out of the hash when unset, so a room made before they
 	// existed is still the one wanted.
@@ -196,6 +211,7 @@ type Keeper struct {
 
 	startTimeout time.Duration
 	pollEvery    time.Duration
+	exitedEvery  time.Duration
 
 	local keyed
 }
@@ -209,14 +225,14 @@ func New(s Store, sec Secrets, connect Connect, probe *http.Client, images Image
 	}
 	return &Keeper{
 		store: s, secrets: sec, connect: connect, probe: probe, images: images, logger: logger,
-		startTimeout: StartTimeout, pollEvery: PollEvery,
+		startTimeout: StartTimeout, pollEvery: PollEvery, exitedEvery: ExitedEvery,
 	}
 }
 
-// Starting sets how long a new room has to answer, and how often it is
-// asked. It is for tests, which cannot wait StartTimeout.
+// Starting sets how long a new room has to answer, and how often it and its
+// provider are asked. It is for tests, which cannot wait StartTimeout.
 func (k *Keeper) Starting(timeout, every time.Duration) *Keeper {
-	k.startTimeout, k.pollEvery = timeout, every
+	k.startTimeout, k.pollEvery, k.exitedEvery = timeout, every, every
 	return k
 }
 
@@ -546,11 +562,14 @@ func (k *Keeper) start(
 }
 
 func (k *Keeper) create(ctx context.Context, rooms sandbox.Rooms, o Owner, team uuid.UUID, w Want, token string) (string, error) {
-	env := make(map[string]string, len(w.Env)+len(w.Secrets)+1)
+	env := make(map[string]string, len(w.Env)+len(w.Secrets)+len(w.Unhashed)+1)
 	for name, v := range w.Env {
 		env[name] = v
 	}
 	for name, v := range w.Secrets {
+		env[name] = v
+	}
+	for name, v := range w.Unhashed {
 		env[name] = v
 	}
 	// Set last, so nothing a caller passes can replace it.
@@ -576,12 +595,15 @@ func (k *Keeper) create(ctx context.Context, rooms sandbox.Rooms, o Owner, team 
 	return roomID, nil
 }
 
-// await polls the room until it answers or the start timeout passes.
+// await polls the room until it answers or the start timeout passes. A room
+// whose command has exited is said at once, as an ExitError: it will not
+// answer however long it is waited on.
 func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, w Want, token string) (sandbox.Endpoint, error) {
 	ctx, cancel := context.WithTimeout(ctx, k.startTimeout)
 	defer cancel()
 
 	var last error
+	asked := time.Now()
 	for {
 		base, err := rooms.URL(ctx, roomID, w.Port)
 		if err == nil {
@@ -590,6 +612,13 @@ func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, 
 			}
 		} else {
 			last = err
+		}
+
+		if time.Since(asked) >= k.exitedEvery {
+			asked = time.Now()
+			if exit := k.exited(ctx, rooms, roomID, w, token); exit != nil {
+				return sandbox.Endpoint{}, exit
+			}
 		}
 
 		select {
@@ -602,6 +631,120 @@ func (k *Keeper) await(ctx context.Context, rooms sandbox.Rooms, roomID string, 
 		case <-time.After(k.pollEvery):
 		}
 	}
+}
+
+// exited asks the provider whether the room's command has exited, as a
+// health probe is asked, within probeTimeout: nil while it runs, when the
+// provider cannot tell, and when the asking failed, which is waited on as
+// before the provider was asked.
+func (k *Keeper) exited(ctx context.Context, rooms sandbox.Rooms, roomID string, w Want, token string) *sandbox.ExitError {
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	e, err := rooms.Exited(pctx, roomID)
+	cancel()
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			k.logger.InfoContext(ctx, "keeper: could not ask whether a room's command exited",
+				"room", roomID, "error", err)
+		}
+		return nil
+	case e == nil:
+		return nil
+	}
+	exit := *e
+	exit.Output = told(exit.Output, w, token)
+	return &sandbox.ExitError{Exit: exit}
+}
+
+// toldBytes is the most of an exited command's output it is told with. The
+// provider sends more, so a secret its own cut would split is whole here,
+// where it is blanked before this cut.
+const toldBytes = 4 << 10
+
+// told is what an exited command printed, as the team may read it: no
+// control characters but line breaks and tabs (Postgres refuses a NUL), the
+// room's secrets blanked, and at most its last toldBytes, without the line
+// the cut lands in unless it is the only one.
+func told(out string, w Want, token string) string {
+	out = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, out)
+	out = strings.TrimSpace(blank(out, w, token))
+	if len(out) > toldBytes {
+		out = out[len(out)-toldBytes:]
+		// The line the cut lands in goes, unless it is the only one: what is
+		// left of it is already blanked, and its end is often the reason.
+		if i := strings.IndexByte(out, '\n'); i >= 0 {
+			out = out[i+1:]
+		}
+	}
+	return strings.ToValidUTF8(out, "\uFFFD")
+}
+
+// minDerived is the shortest secret, or line of one, whose encoded forms are
+// blanked too: shorter, they match ordinary text (the base64 of "1" is "MQ").
+const minDerived = 6
+
+// blank replaces every secret the room was given in what its command
+// printed (its token and the values of w.Secrets) with [secret]: as given,
+// and in the forms a program prints one in (JSON-escaped, URL-escaped and
+// base64), and each line of one that has several. It is one pass, longest
+// first, so a secret that holds another is blanked whole and a [secret]
+// already written is not matched again. A secret printed in another form
+// still shows.
+func blank(out string, w Want, token string) string {
+	if out == "" {
+		return out
+	}
+	seen := map[string]bool{}
+	var olds []string
+	add := func(v string) {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			olds = append(olds, v)
+		}
+	}
+	forms := func(v string) {
+		add(v)
+		if len(v) < minDerived {
+			return
+		}
+		if q, err := json.Marshal(v); err == nil {
+			add(string(q[1 : len(q)-1]))
+		}
+		add(url.QueryEscape(v))
+		add(url.PathEscape(v))
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+			add(enc.EncodeToString([]byte(v)))
+		}
+	}
+	values := make([]string, 0, len(w.Secrets)+1)
+	for _, v := range w.Secrets {
+		values = append(values, v)
+	}
+	values = append(values, token)
+	for _, v := range values {
+		forms(v)
+		if strings.Contains(v, "\n") {
+			for _, line := range strings.Split(v, "\n") {
+				if l := strings.TrimSpace(line); len(l) >= minDerived {
+					forms(l)
+				}
+			}
+		}
+	}
+	if len(olds) == 0 {
+		return out
+	}
+	sort.Slice(olds, func(i, j int) bool { return len(olds[i]) > len(olds[j]) })
+	var pairs []string
+	for _, o := range olds {
+		pairs = append(pairs, o, "[secret]")
+	}
+	return strings.NewReplacer(pairs...).Replace(out)
 }
 
 // healthy asks the room whether it is ready.
