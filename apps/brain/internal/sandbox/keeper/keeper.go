@@ -80,7 +80,7 @@ type Owner struct {
 }
 
 // A Want is what an owner needs of its room. Changing any of it gives the
-// owner a new room.
+// owner a new room, but for Unhashed.
 type Want struct {
 	// Image is what to start from, in the provider's own words. Empty is the
 	// brain's room image, which every caller so far wants.
@@ -95,8 +95,11 @@ type Want struct {
 	// the database could test a guessed password against.
 	Secrets map[string]string `json:"-"`
 	// Unhashed is more of the environment that does not make a room another
-	// one: it is set after Env and Secrets and left out of the hash, so a
-	// room made before it was set is still the one wanted.
+	// one. It is left out of the hash, so a room made before it was set, or
+	// with another value, is still the one wanted: a value reaches only the
+	// rooms made after it. It is set over Env and Secrets, and the token over
+	// it. Never a secret: it is neither blanked from a room's output nor
+	// rotated with the room.
 	Unhashed map[string]string `json:"-"`
 	Egress   []sandbox.HostPort
 	// Network and Workspace are the room's, as sandbox.Spec has them. They

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -256,5 +257,19 @@ func TestAnOldExitFileIsRemovedOrEmptiedOrTheStartFails(t *testing.T) {
 		env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: stuck}), &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "neither removed") {
 		t.Fatalf("err = %v, want the start refused", err)
+	}
+}
+
+// A file that cannot be removed and is not there to empty, as a read-only
+// filesystem may answer, is no reason to refuse the start.
+func TestAnExitFileGoneWhenItIsEmptiedIsCleared(t *testing.T) {
+	readOnly := func(string) error { return syscall.EROFS }
+	gone := func(string, int64) error { return fs.ErrNotExist }
+	if err := clearWith("/tmp/x", readOnly, gone); err != nil {
+		t.Fatalf("clear = %v, want nothing to clear", err)
+	}
+	stuck := func(string, int64) error { return syscall.EROFS }
+	if err := clearWith("/tmp/x", readOnly, stuck); err == nil {
+		t.Fatal("a file neither removed nor emptied was cleared")
 	}
 }

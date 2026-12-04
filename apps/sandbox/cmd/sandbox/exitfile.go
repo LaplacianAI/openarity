@@ -79,17 +79,26 @@ func writeExit(path string, last *tail, end error, logger *slog.Logger) {
 
 // clearExitFile removes an exit file an earlier start left, which is not this
 // one's. One that cannot be removed is emptied, which the brain reads as no
-// file; one that cannot be emptied either fails the start, as the brain
-// would read it as this one's.
+// file. One that can be neither fails the start, so that it is not missed:
+// the brain still reads that file then, an earlier run's output as this
+// one's, which takes a file in the room's own /tmp its user cannot write.
 func clearExitFile(path string) error {
-	err := os.Remove(path)
+	return clearWith(path, os.Remove, os.Truncate)
+}
+
+// clearWith is clearExitFile with the calls it makes, for its test. A file
+// gone by the time it is emptied, as a read-only filesystem may answer, is
+// as good as removed.
+func clearWith(path string, remove func(string) error, truncate func(string, int64) error) error {
+	err := remove(path)
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if terr := os.Truncate(path, 0); terr != nil {
-		return fmt.Errorf("an old exit file at %s can be neither removed (%w) nor emptied (%w)", path, err, terr)
+	terr := truncate(path, 0)
+	if terr == nil || errors.Is(terr, fs.ErrNotExist) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("an old exit file at %s can be neither removed (%w) nor emptied (%w)", path, err, terr)
 }
 
 // writeFileAtomic writes b to path whole or not at all, so a reader never

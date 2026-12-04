@@ -97,8 +97,8 @@ func TestNpxIsToldNotToAskAnything(t *testing.T) {
 }
 
 // The server's settings are its environment and its egress is its allow
-// list; the npm settings, and the keeper the shim's exit file, are set after,
-// so a server cannot unset them.
+// list. The npm settings are set after, so a server cannot unset them, and
+// the keeper sets the shim's exit file over all of them.
 func TestTheServersSettingsAndEgressAreTheRoomsOwn(t *testing.T) {
 	t.Parallel()
 
