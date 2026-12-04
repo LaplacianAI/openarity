@@ -205,11 +205,11 @@ func (c *Client) Exited(ctx context.Context, roomID string) (*sandbox.Exit, erro
 		return nil, err
 	}
 	e := c.envdOf(r, token)
-	running, err := c.anyProcess(ctx, e)
+	running, err := e.anyProcess(ctx)
 	if err != nil || running {
 		return nil, err
 	}
-	state, code, err := c.stateOf(ctx, e)
+	state, code, err := e.stateOf(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +219,7 @@ func (c *Client) Exited(ctx context.Context, roomID string) (*sandbox.Exit, erro
 	}
 	exit := &sandbox.Exit{Code: code, NoCode: state == processForgotten}
 	// The exit is worth telling without the file, if that cannot be read.
-	if rec, err := c.exitFile(ctx, e); err == nil && rec != nil {
+	if rec, err := e.exitFile(ctx); err == nil && rec != nil {
 		exit.Output = rec.Output
 		if exit.NoCode {
 			exit.Code, exit.NoCode = rec.ExitCode, false

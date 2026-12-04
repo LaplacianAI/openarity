@@ -216,25 +216,45 @@ func TestTheTailKeepsItsEndInWholeLines(t *testing.T) {
 	}
 }
 
-// An old exit file that cannot be removed costs the exit file, not the
-// server: the shim still serves.
-func TestAnOldExitFileThatCannotBeRemovedStillStarts(t *testing.T) {
+// An old exit file that cannot be removed is emptied, which the brain reads
+// as none, and the shim serves; one that can be neither removed nor emptied
+// fails the start, rather than be read as this start's.
+func TestAnOldExitFileIsRemovedOrEmptiedOrTheStartFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes a file from a directory it may not write")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "exit.json")
-	if err := os.Mkdir(path, 0o700); err != nil { // a directory with a file in it: Remove fails
+	if err := os.WriteFile(path, []byte(`{"exit_code":9,"output":"an earlier start"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(path, "x"), nil, 0o600); err != nil {
+	if err := os.Chmod(dir, 0o500); err != nil { // the file stays writable; removing it is refused
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	var out bytes.Buffer
 	if err := run(ctx, []string{"shim", "--listen", freeAddr(t), "--", os.Args[0], "fake-mcp-server"},
-		env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: path}), &out); err != nil {
+		env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: path}), &bytes.Buffer{}); err != nil {
 		t.Fatalf("the shim did not serve: %v", err)
 	}
-	if !strings.Contains(out.String(), "removing the old exit file") {
-		t.Errorf("the failed removal was not said: %s", out.String())
+	if b, err := os.ReadFile(path); err != nil || len(b) != 0 {
+		t.Errorf("old exit file = %q, %v; want it emptied", b, err)
+	}
+
+	stuck := filepath.Join(t.TempDir(), "exit.json")
+	if err := os.Mkdir(stuck, 0o700); err != nil { // a directory with a file in it: neither works
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuck, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Bounded, so a shim that serves anyway ends the test, which then fails.
+	ctx2, cancel2 := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel2()
+	err := run(ctx2, []string{"shim", "--listen", freeAddr(t), "--", os.Args[0], "fake-mcp-server"},
+		env(map[string]string{"SHIM_TOKEN": "t", ShimExitFileEnv: stuck}), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "neither removed") {
+		t.Fatalf("err = %v, want the start refused", err)
 	}
 }

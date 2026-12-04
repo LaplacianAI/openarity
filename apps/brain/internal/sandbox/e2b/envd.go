@@ -211,7 +211,7 @@ func (e *envdError) Unwrap() error { return e.err }
 const codeNotFound = "not_found"
 
 // anyProcess is whether envd lists a process running in the room.
-func (c *Client) anyProcess(ctx context.Context, e envd) (bool, error) {
+func (e envd) anyProcess(ctx context.Context) (bool, error) {
 	resp, err := e.call(ctx, "list the room's processes", "/process.Process/List", "application/json", []byte(`{}`))
 	if err != nil {
 		return false, err
@@ -230,16 +230,16 @@ func (c *Client) anyProcess(ctx context.Context, e envd) (bool, error) {
 type processState int
 
 const (
-	processRunning   processState = iota // its events still come
-	processEnded                         // ended, with its exit code
-	processForgotten                     // ended too long ago, or never tagged
+	processRunning   processState = iota + 1 // its events still come
+	processEnded                             // ended, with its exit code
+	processForgotten                         // ended too long ago, or never tagged
 )
 
 // stateOf connects to the room's process by its tag and reads the first
 // message: an end event, an end of stream, or any event of a process that
 // runs. envd keeps an ended process's end event for a while (30 seconds) and
 // answers not_found after.
-func (c *Client) stateOf(ctx context.Context, e envd) (processState, int, error) {
+func (e envd) stateOf(ctx context.Context) (processState, int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	resp, err := e.call(ctx, "connect to the room's process", "/process.Process/Connect", connectJSON,
@@ -288,8 +288,10 @@ const maxExitFile = 6*sandbox.ExitOutputBytes + 4096
 
 // exitFile reads the shim's exit file through envd's files API: nil when
 // there is none, as in a room the shim does not run in, or one an older shim
-// runs in. Its output is cut as every provider's is.
-func (c *Client) exitFile(ctx context.Context, e envd) (*shimExit, error) {
+// runs in. An empty one, as a shim that could not remove an earlier one
+// leaves it, is an error, and Exited tells the exit without it. Its output
+// is cut as every provider's is.
+func (e envd) exitFile(ctx context.Context) (*shimExit, error) {
 	q := url.Values{"path": {sandbox.ShimExitFile}, "username": {defaultUser}}
 	resp, err := e.call(ctx, "read the exit file", "/files?"+q.Encode(), "", nil)
 	if errors.Is(err, sandbox.ErrNotFound) {

@@ -94,7 +94,11 @@ type Want struct {
 	// an HMAC keyed by the room's own token, never as a digest anyone with
 	// the database could test a guessed password against.
 	Secrets map[string]string `json:"-"`
-	Egress  []sandbox.HostPort
+	// Unhashed is more of the environment that does not make a room another
+	// one: it is set after Env and Secrets and left out of the hash, so a
+	// room made before it was set is still the one wanted.
+	Unhashed map[string]string `json:"-"`
+	Egress   []sandbox.HostPort
 	// Network and Workspace are the room's, as sandbox.Spec has them. They
 	// are left out of the hash when unset, so a room made before they
 	// existed is still the one wanted.
@@ -555,11 +559,14 @@ func (k *Keeper) start(
 }
 
 func (k *Keeper) create(ctx context.Context, rooms sandbox.Rooms, o Owner, team uuid.UUID, w Want, token string) (string, error) {
-	env := make(map[string]string, len(w.Env)+len(w.Secrets)+1)
+	env := make(map[string]string, len(w.Env)+len(w.Secrets)+len(w.Unhashed)+1)
 	for name, v := range w.Env {
 		env[name] = v
 	}
 	for name, v := range w.Secrets {
+		env[name] = v
+	}
+	for name, v := range w.Unhashed {
 		env[name] = v
 	}
 	// Set last, so nothing a caller passes can replace it.

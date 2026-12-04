@@ -117,14 +117,14 @@ func Want(s db.McpServer) (keeper.Want, error) {
 		env["npm_config_yes"] = "true"
 	}
 
-	// Where the shim leaves how it ended, for a provider that keeps
-	// nothing of an ended command.
-	env[sandbox.ShimExitFileEnv] = sandbox.ShimExitFile
-
 	argv := append([]string{"sandbox", "shim", "--listen", fmt.Sprintf(":%d", sandbox.ShimPort), "--"}, s.Command...)
 	return keeper.Want{
 		Argv: argv, Env: env, Egress: egress,
-		Port: sandbox.ShimPort, Path: mcpPath, HealthPath: healthPath, TokenEnv: TokenEnv,
+		// Where the shim leaves how it ended, for a provider that keeps
+		// nothing of an ended command. Unhashed, so the rooms made before
+		// it are kept.
+		Unhashed: map[string]string{sandbox.ShimExitFileEnv: sandbox.ShimExitFile},
+		Port:     sandbox.ShimPort, Path: mcpPath, HealthPath: healthPath, TokenEnv: TokenEnv,
 	}, nil
 }
 

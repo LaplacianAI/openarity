@@ -61,8 +61,8 @@ func TestTheRoomRunsTheShimAroundTheCommand(t *testing.T) {
 	}
 	// The shim is told where to leave how it ended, for a provider that
 	// keeps nothing of an ended command.
-	if w.Env[sandbox.ShimExitFileEnv] != sandbox.ShimExitFile {
-		t.Errorf("%s = %q, want %q", sandbox.ShimExitFileEnv, w.Env[sandbox.ShimExitFileEnv], sandbox.ShimExitFile)
+	if w.Unhashed[sandbox.ShimExitFileEnv] != sandbox.ShimExitFile {
+		t.Errorf("%s = %q, want %q", sandbox.ShimExitFileEnv, w.Unhashed[sandbox.ShimExitFileEnv], sandbox.ShimExitFile)
 	}
 }
 
@@ -81,7 +81,6 @@ func TestNpxIsToldNotToAskAnything(t *testing.T) {
 			"npm_config_fund":            "false",
 			"npm_config_audit":           "false",
 			"npm_config_yes":             "true",
-			sandbox.ShimExitFileEnv:      sandbox.ShimExitFile,
 		}
 		if !reflect.DeepEqual(w.Env, want) {
 			t.Errorf("%s: env = %v, want %v", command, w.Env, want)
@@ -92,14 +91,14 @@ func TestNpxIsToldNotToAskAnything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(w.Env) != 1 {
-		t.Errorf("uvx: env = %v, want only the shim's exit file", w.Env)
+	if len(w.Env) != 0 {
+		t.Errorf("uvx: env = %v, want none", w.Env)
 	}
 }
 
 // The server's settings are its environment and its egress is its allow
-// list; the npm settings and the shim's exit file are set after, so a server
-// cannot unset them.
+// list; the npm settings, and the keeper the shim's exit file, are set after,
+// so a server cannot unset them.
 func TestTheServersSettingsAndEgressAreTheRoomsOwn(t *testing.T) {
 	t.Parallel()
 
@@ -118,9 +117,10 @@ func TestTheServersSettingsAndEgressAreTheRoomsOwn(t *testing.T) {
 	if w.Env["npm_config_yes"] != "true" {
 		t.Errorf("npm_config_yes = %q, want the brain's", w.Env["npm_config_yes"])
 	}
-	// The brain reads the exit file where it told the shim to leave it.
-	if w.Env[sandbox.ShimExitFileEnv] != sandbox.ShimExitFile {
-		t.Errorf("%s = %q, want the brain's", sandbox.ShimExitFileEnv, w.Env[sandbox.ShimExitFileEnv])
+	// The brain reads the exit file where it told the shim to leave it:
+	// the keeper sets Unhashed after the server's own.
+	if w.Unhashed[sandbox.ShimExitFileEnv] != sandbox.ShimExitFile {
+		t.Errorf("%s = %q, want the brain's", sandbox.ShimExitFileEnv, w.Unhashed[sandbox.ShimExitFileEnv])
 	}
 	if want := []sandbox.HostPort{{Host: "imap.example", Port: 993}}; !reflect.DeepEqual(w.Egress, want) {
 		t.Errorf("egress = %v, want %v", w.Egress, want)

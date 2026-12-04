@@ -218,12 +218,12 @@ func TestEnvdsCodeIsTheOneTold(t *testing.T) {
 func TestTheLargestExitFileIsReadWhole(t *testing.T) {
 	output := strings.Repeat("\x1b", sandbox.ExitOutputBytes-len("the reason")) + "the reason"
 	file := exitFileOf(1, output)
-	if len(file) < 5*sandbox.ExitOutputBytes {
+	if len(file) < 6*(sandbox.ExitOutputBytes-len("the reason")) {
 		t.Fatalf("the file is %d bytes, not the worst case", len(file))
 	}
 	exit, _, err := exitedWith(t, envdRoom{processes: noProcesses, connect: forgot, exitFile: file})
 	if err != nil || exit == nil || exit.NoCode || !strings.HasSuffix(exit.Output, "the reason") {
-		t.Fatalf("Exited = %+v, %v; want the file's code and output", exit != nil && !exit.NoCode, err)
+		t.Fatalf("Exited = %+v, %v; want the file's code and output", exit, err)
 	}
 }
 
@@ -232,6 +232,7 @@ func TestAnExitFileThatCannotBeReadLeavesTheExit(t *testing.T) {
 	for name, files := range map[string]func(http.ResponseWriter){
 		"500":      func(w http.ResponseWriter) { writeJSON(w, 500, map[string]any{"message": "disk"}) },
 		"not JSON": func(w http.ResponseWriter) { _, _ = w.Write([]byte("<html>")) },
+		"empty":    func(w http.ResponseWriter) { w.WriteHeader(200) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			ended := func(w http.ResponseWriter) { connectStream(w, endEvent(2)) }
