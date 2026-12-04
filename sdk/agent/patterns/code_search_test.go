@@ -166,3 +166,25 @@ func TestAnUnknownToolWithoutCodeModeIsToldAsBefore(t *testing.T) {
 		t.Errorf("told %q", got)
 	}
 }
+
+// In a run that sends every tool, a search tool named in Direct is a direct
+// tool like any other: no note, and no tools.search for a script.
+func TestADirectSearchToolInARunThatSendsEveryToolIsPlain(t *testing.T) {
+	t.Parallel()
+
+	var c counted
+	s := codeSpec(agent.PatternReAct, c.tool("graph", `[]`), c.tool("lookup", "found"))
+	s.Code.Direct = []string{"graph"}
+	rt := &codetest.Runtime{}
+	run := runCode(t, rt, s, ask("x"), answered(calling("graph", `{"query":"x"}`)), answered(text("done")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	graph, ok := toolNamed(run.model.calls[0].Tools, "graph")
+	if !ok || strings.Contains(graph.Description, "run_code") {
+		t.Fatalf("graph = %+v, want it given with its own description", graph)
+	}
+	if got := toolText(run.result.Messages, "call_1"); got != `[]` || c.n() != 1 {
+		t.Errorf("graph answered %q after %d calls", got, c.n())
+	}
+}

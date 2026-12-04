@@ -40,13 +40,15 @@ type Spec struct {
 	Code *CodeMode
 
 	// codeNames is set by code mode on the spec a pattern runs: how a script
-	// names each tool the model is not given, and the tool it finds tools
-	// with, so a call to one says where it is (NoSuchTool).
+	// calls each tool the model is not given, and the tool it finds tools
+	// with, so a call to one says where it is (NoSuchTool). They are the
+	// run's: a pattern that runs a step with fewer tools tells a tool it left
+	// out as the run has it.
 	codeNames *codeNames
 }
 
 type codeNames struct {
-	access map[string]string // a script's name for each of its tools
+	access map[string]string // how a script calls each of its tools
 	search string            // the tool that finds tools, empty when none
 }
 
@@ -59,7 +61,7 @@ func (s Spec) NoSuchTool(name string) string {
 		return fmt.Sprintf("there is no tool named %q available in this step", name)
 	}
 	if access, ok := s.codeNames.access[name]; ok {
-		return fmt.Sprintf("%s is not called directly here: call it from %s, in a script, as %s(args)",
+		return fmt.Sprintf("%s is not called directly here: call it from %s, in a script, as %s",
 			name, RunCodeToolName, access)
 	}
 	if s.codeNames.search != "" {

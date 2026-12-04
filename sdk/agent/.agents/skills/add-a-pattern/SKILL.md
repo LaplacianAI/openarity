@@ -86,7 +86,7 @@ carrying the first run's messages.
 ## Step 5 — a tool error is not a run error
 
 ```go
-out, failure, attach, suspended := invoke(ctx, byName, call)
+out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
 ```
 
 Every failure becomes text the model reads and can recover from: an unknown
@@ -109,7 +109,7 @@ here, ask me again later" (a person to approve it, a job to finish).
 `invoke` hands that back as its own value, never as result text:
 
 ```go
-out, failure, attach, suspended := invoke(ctx, byName, call)
+out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
 ```
 
 Check the context first, then the suspension: a run cancelled while a tool

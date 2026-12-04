@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -25,8 +26,9 @@ type CodeMode struct {
 	// Direct are tools kept beside run_code rather than in scripts, besides
 	// Skill, SkillResource and read_output, which always are. A name no tool
 	// of the run has is passed over, so one list serves every run. The
-	// Discovery.Search tool named here is the model's and a script's both:
-	// a script still finds tools with it, as tools.search.
+	// Discovery.Search tool named here is, in a run that finds tools by
+	// search, the model's and a script's both: a script still finds tools
+	// with it, as tools.search.
 	Direct []string
 }
 
@@ -226,7 +228,8 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 
 	direct := slices.Concat(alwaysDirect, spec.Code.Direct)
 	var shown, guest []Tool
-	var finder *Tool
+	var finder Tool
+	searchDirect := false
 	for _, t := range spec.Tools {
 		if t.Name == RunCodeToolName {
 			return Spec{}, fmt.Errorf("a tool is already named %q, which is the name code mode writes scripts with", t.Name)
@@ -234,8 +237,9 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 		switch {
 		case search != "" && t.Name == search && slices.Contains(direct, t.Name):
 			// A search tool the caller keeps direct is the model's, and a
-			// script's still, as tools.search.
-			finder = &t
+			// script's still, as tools.search. In a run that does not find
+			// tools by search it is a direct tool like any other.
+			finder, searchDirect = t, true
 			shown = append(shown, withScriptNote(t))
 		case slices.Contains(direct, t.Name):
 			shown = append(shown, t)
@@ -256,26 +260,40 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 	sc := &codeNames{access: make(map[string]string, len(guest)), search: search}
 	for _, t := range guest {
 		c.byName[t.Name] = t
-		sc.access[t.Name] = jsAccess(t.Name)
+		sc.access[t.Name] = scriptCall(t.Name, search)
 	}
-	if finder != nil {
-		c.byName[finder.Name] = *finder
+	if searchDirect {
+		c.byName[finder.Name] = finder
 	}
 	c.prelude = prelude(guest, search)
 
 	spec.Tools = slices.Concat(shown, wrap([]Tool{c.tool()}))
-	spec.System = append(slices.Clone(spec.System), codeBlock(guest, search, finder != nil, spec.Code.Limits))
+	spec.System = append(slices.Clone(spec.System), codeBlock(guest, search, searchDirect, spec.Code.Limits))
 	spec.codeNames = sc
 	return spec, nil
 }
 
-// withScriptNote is the search tool as the model is given it in code mode:
-// what it finds is a script's to call, which its description says, or the
-// model calls a found tool directly and is told there is none.
+// withScriptNote is the search tool as the model is given it in code mode.
+// A tool it finds is run only from a script, so its description says so:
+// without the note the model calls a found tool directly, and is told
+// there is none.
 func withScriptNote(t Tool) Tool {
-	t.Description = strings.TrimRight(t.Description, " \n") + "\n\nCall a tool it finds from " + RunCodeToolName +
-		", in a script: tools.<name>(args) for one listed there, tools.call(name, args) for any other."
+	t.Description = strings.TrimRightFunc(t.Description, unicode.IsSpace) + "\n\nCall a tool it finds from " +
+		RunCodeToolName + ", in a script: as tools.<name>(args) if run_code lists it, or as tools.call(name, args)."
 	return t
+}
+
+// scriptCall is how a script calls a tool, for telling the model that
+// called it directly: the helpers for describe_tools and call_tool, which
+// the code block names, or the tool's own binding.
+func scriptCall(name, search string) string {
+	switch {
+	case search != "" && name == DescribeToolsName:
+		return "tools.describe(names)"
+	case search != "" && name == CallToolName:
+		return "tools.call(name, args)"
+	}
+	return jsAccess(name) + "(args)"
 }
 
 // helperNames are the script's own names for the tools that find tools,
