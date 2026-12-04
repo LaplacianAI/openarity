@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
@@ -158,10 +157,6 @@ func (rf *Refresher) record(ctx context.Context, row db.McpServer, f *Failure) {
 	}
 }
 
-// WriteBudget is the time to write a discovery's answer once it has one: a
-// discover's, or an apply's.
-const WriteBudget = 15 * time.Second
-
 // statusClientClosed is nginx's "client closed request": no standard
 // status says the caller left before the reply.
 const statusClientClosed = 499
@@ -181,7 +176,7 @@ func (h *handler) discover(w http.ResponseWriter, r *http.Request) {
 
 	// The server's write timeout is shorter than a command server's first
 	// start; the discovery's own budget and timeout bound this instead.
-	api.ExtendWriteDeadline(w, r, h.logger, discovery.Budget+discovery.Timeout+WriteBudget)
+	api.ExtendWriteDeadline(w, r, h.logger, discovery.Budget+discovery.Timeout+api.WriteBudget)
 	tools, err := h.refresher.Refresh(r.Context(), row)
 	var f *Failure
 	switch {

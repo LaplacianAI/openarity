@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/middleware"
 )
 
 // slowServer is the routes behind a server whose write timeout is shorter
@@ -16,7 +18,9 @@ import (
 func (w *world) slowServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	w.refresh.delay = 300 * time.Millisecond
-	srv := httptest.NewUnstartedServer(w.handler(t))
+	// Through the request log, as server.New mounts the routes: its writer
+	// must let the deadline through.
+	srv := httptest.NewUnstartedServer(middleware.LogRequests(discard())(w.handler(t)))
 	srv.Config.WriteTimeout = 100 * time.Millisecond
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -91,7 +95,7 @@ func (d *deadlines) SetWriteDeadline(time.Time) error {
 	return nil
 }
 
-// The answer's deadline is moved once the apply has committed, so the skill
+// The answer's deadline is moved once the apply has written, so the skill
 // files and the transaction before it do not spend the time to write the
 // answer; an apply refused before it writes keeps the server's own.
 func TestTheAnswersDeadlineIsMovedAfterTheCommit(t *testing.T) {
@@ -121,4 +125,48 @@ func (w *world) request(t *testing.T, path string, body any) *http.Request {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewReader(raw(t, body)))
 	req.Header.Set("Content-Type", "application/json")
 	return req
+}
+
+// Only an apply that reached its write moves the deadline: one refused
+// before it (no digest, refusals, a stale plan) keeps the server's own, and
+// one whose write failed, which may itself have taken long, is answered on
+// the moved deadline too.
+func TestTheDeadlineIsMovedOnlyOnceTheApplyHasWritten(t *testing.T) {
+	t.Parallel()
+	bp := withServers(Blueprint{}, "helpdesk")
+	for _, tc := range []struct {
+		name  string
+		setup func(*world)
+		body  func(*testing.T, *world) applyRequest
+		code  int
+		moved int
+	}{
+		{"no digest", func(*world) {}, func(*testing.T, *world) applyRequest { return applyRequest{Blueprint: bp} }, http.StatusBadRequest, 0},
+		{
+			"refused", func(w *world) { w.authz.holds["tool:write"] = false },
+			func(t *testing.T, w *world) applyRequest {
+				return applyRequest{Blueprint: bp, PlanDigest: w.plan(t, bp).Digest}
+			},
+			http.StatusUnprocessableEntity, 0,
+		},
+		{
+			"the write failed", func(w *world) { w.failOn = "delegates" },
+			func(t *testing.T, w *world) applyRequest {
+				return applyRequest{Blueprint: supportTeam(), PlanDigest: w.plan(t, supportTeam()).Digest}
+			},
+			http.StatusInternalServerError, 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			body := tc.body(t, w)
+			tc.setup(w)
+			rec := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+			w.handler(t).ServeHTTP(rec, w.request(t, "/teams/"+w.team.String()+"/blueprints/apply", body))
+			if rec.Code != tc.code || len(rec.at) != tc.moved {
+				t.Errorf("status %d, deadline moved %d times; want %d and %d: %s", rec.Code, len(rec.at), tc.code, tc.moved, rec.Body)
+			}
+		})
+	}
 }

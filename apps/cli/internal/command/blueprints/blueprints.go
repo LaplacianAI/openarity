@@ -5,6 +5,7 @@ package blueprints
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -151,7 +153,11 @@ func NewApply(opts *cli.Options) *cobra.Command {
 			res, err := slow.ApplyBlueprintWithResponse(cmd.Context(), team,
 				client.BlueprintApply{Blueprint: bp, PlanDigest: plan.Digest})
 			if err != nil {
-				return unanswered(err, "oa plan "+cli.Line(args[0])+" -f "+cli.Line(name)+" shows what is left to change")
+				file := cli.Line(name)
+				if name == "-" {
+					file = "<the same blueprint>"
+				}
+				return unanswered(err, "oa plan "+cli.Line(args[0])+" -f "+file+" shows what is left to change")
 			}
 			return applied(opts, args[0], res)
 		},
@@ -212,36 +218,48 @@ func applied(opts *cli.Options, team string, res *client.ApplyBlueprintResponse)
 	return cli.APIError(res.StatusCode(), res.Body)
 }
 
-// waits is what both applies say of the discovery after the write.
-const waits = "Once it is written, the MCP servers it wrote are asked for their tools, and\n" +
-	"apply waits up to 5 minutes for that. One not discovered is reported, and\n" +
-	"apply still succeeds; oa mcp-servers discover asks it again. No secret is\n" +
-	"written: put secrets in first, or a server that needs one is not discovered."
+// slowMinutes is how long both applies wait, as their help and note say it.
+var slowMinutes = fmt.Sprint(int(cli.SlowTimeout.Minutes()))
 
-// notInTime is the brain's error for a server its apply ran out of time
-// for, as openapi.yaml's BlueprintDiscovered says: nothing is wrong with the
-// server, so there is nothing to fix first.
-const notInTime = "it was not discovered in time; discover it again"
+// waits is what both applies say of the discovery after the write.
+var waits = "Once it is written, the MCP servers it wrote are asked for their tools, and\n" +
+	"apply waits up to " + slowMinutes + " minutes for that. One not discovered is reported, and\n" +
+	"apply still succeeds and exits 0; oa mcp-servers discover asks it again. No\n" +
+	"secret is written: put secrets in first, or a server that needs one is not\n" +
+	"discovered."
+
+// again ends a reason the brain gives that needs nothing fixed first, only
+// another discover, as openapi.yaml's BlueprintDiscovered says; notInTime is
+// the apply's window ending, which says nothing about the server.
+const (
+	again     = "; discover it again"
+	notInTime = "it was not discovered in time"
+)
 
 // discovering says, before the wait, why an apply that writes MCP servers
 // may take minutes, so the terminal does not look hung.
 func discovering(opts *cli.Options, plan *client.BlueprintPlan) {
 	for _, c := range plan.Changes {
 		if c.Kind == client.BlueprintChangeKindMcpServer && c.Action != client.Unchanged {
-			opts.Out.Note(opts.Styles.Muted.Render("Applying. The MCP servers it writes are discovered next, which can take up to 5 minutes."))
+			opts.Out.Note(opts.Styles.Muted.Render("Applying. The MCP servers it writes are discovered next; a command " +
+				"server's first start can take up to " + slowMinutes + " minutes."))
 			return
 		}
 	}
 }
 
-// unanswered is an apply oa stopped waiting for: the brain may have written
-// it all the same, and next says how to find out.
+// unanswered is an apply whose answer never came: oa stopped waiting, the
+// wait was interrupted, or the connection dropped. The request was sent, so
+// the brain may have written it all the same, and next says how to find
+// out. A connection never made sent nothing, and is said as it is.
 func unanswered(err error, next string) error {
 	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return fmt.Errorf("no answer came in time, but the apply may have been written: %s: %w", next, err)
+	cut := (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
+	if !cut {
+		return err
 	}
-	return err
+	return fmt.Errorf("the apply may have been written, though its answer did not come; %s (%w)", next, err)
 }
 
 // discovered says what each server the apply wrote answered when asked for
@@ -255,11 +273,15 @@ func discovered(opts *cli.Options, team string, servers []client.BlueprintDiscov
 			continue
 		}
 		hint := "  Once that is fixed: oa mcp-servers discover "
-		if *d.Error == notInTime {
+		reason, retry := strings.CutSuffix(*d.Error, again)
+		switch {
+		case retry && reason == notInTime:
 			opts.Out.Note(s.Warn.Render("not discovered in time") + " " + name)
+		default:
+			opts.Out.Note(s.Warn.Render("not discovered") + " " + name + ": " + cli.Line(reason))
+		}
+		if retry {
 			hint = "  Run: oa mcp-servers discover "
-		} else {
-			opts.Out.Note(s.Warn.Render("not discovered") + " " + name + ": " + cli.Line(*d.Error))
 		}
 		opts.Out.Note(s.Muted.Render(hint + cli.Line(team) + " " + name))
 	}

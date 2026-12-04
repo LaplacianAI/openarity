@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpservers"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
@@ -122,6 +121,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err := h.write(r.Context(), teamID, &p, nil)
+	h.answering(w, r)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
 		http.Error(w, "the team changed while this was applied: plan again", http.StatusConflict)
@@ -131,7 +131,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, u, "failed to apply blueprint", err)
 		return
 	}
-	api.WriteJSON(w, h.logger, http.StatusOK, h.applied(w, r, &p))
+	api.WriteJSON(w, h.logger, http.StatusOK, h.applied(r.Context(), &p))
 }
 
 func withinLimits(w http.ResponseWriter, bp Blueprint) bool {
@@ -233,13 +233,18 @@ func writeServers(ctx context.Context, q Queries, teamID uuid.UUID, p *planned, 
 }
 
 // applied is what an apply answers once it has committed: what it changed,
-// and what the servers it wrote said their tools are. The answer is given
-// past the server's write timeout, which is shorter than that discovery,
-// from now, after the commit: the skill files and the transaction before it
-// do not spend the time to write it.
-func (h *handler) applied(w http.ResponseWriter, r *http.Request, p *planned) applied {
-	api.ExtendWriteDeadline(w, r, h.logger, applyWindow+mcpservers.WriteBudget)
-	return applied{Changes: p.Changes, Discovered: discoverWritten(r.Context(), h.logger, h.refresh, p.written, applyWindow)}
+// and what the servers it wrote said their tools are.
+func (h *handler) applied(ctx context.Context, p *planned) applied {
+	return applied{Changes: p.Changes, Discovered: discoverWritten(ctx, h.logger, h.refresh, p.written, applyWindow)}
+}
+
+// answering gives an apply's answer, whatever the write came to, its time
+// from now: past the server's write timeout, which is shorter than the
+// discovery after a commit, and not spent by the skill files and the
+// transaction, which may themselves have run past it. An apply refused
+// before it writes keeps the server's own.
+func (h *handler) answering(w http.ResponseWriter, r *http.Request) {
+	api.ExtendWriteDeadline(w, r, h.logger, applyWindow+api.WriteBudget)
 }
 
 func writeSkills(ctx context.Context, q Queries, teamID uuid.UUID, p *planned, keys [][]string, ids map[Kind]map[string]uuid.UUID) error {

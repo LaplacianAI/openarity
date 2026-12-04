@@ -387,6 +387,7 @@ func (h *handler) applyProposal(w http.ResponseWriter, r *http.Request) {
 		}
 		return err
 	})
+	h.answering(w, r)
 	if errors.Is(err, errGone) {
 		http.Error(w, errGone.Error()+": nothing was applied", http.StatusConflict)
 		return
@@ -394,7 +395,7 @@ func (h *handler) applyProposal(w http.ResponseWriter, r *http.Request) {
 	if h.writeFailed(w, u, err) {
 		return
 	}
-	api.WriteJSON(w, h.logger, http.StatusOK, h.applied(w, r, &p))
+	api.WriteJSON(w, h.logger, http.StatusOK, h.applied(r.Context(), &p))
 }
 
 // writeFailed answers a failed apply the way the blueprint apply does: a

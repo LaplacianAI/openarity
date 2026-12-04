@@ -18,17 +18,22 @@ import (
 const discoverAtOnce = 4
 
 // applyWindow bounds all the discovery an apply does, however many servers
-// it wrote: long enough for one command server's room to start and list,
-// and a little over, so a server's own timeout ends before the window does
-// and is said as the server's. The apply's answer then has a fixed bound
-// its caller can wait for. A server not discovered by then is said, and
-// discovered again by hand. Keep the answer, applyWindow and
-// mcpservers.WriteBudget, under oa's cli.SlowTimeout.
+// it wrote. It is long enough for one command server's room to start and
+// list its tools, plus 5 seconds, so a server's own timeout ends first and
+// is reported as the server's. A server not discovered by then is reported,
+// and discovered again by hand. The answer comes within applyWindow +
+// api.WriteBudget, which must stay under oa's cli.SlowTimeout: a test pins
+// it.
 const applyWindow = discovery.Budget + discovery.Timeout + 5*time.Second
 
+// again ends every reason that needs nothing fixed first, only another
+// discover; oa reads it to say what to run, as openapi.yaml documents.
+const again = "; discover it again"
+
 // notInTime is a server the apply's window ended before: nothing is known
-// of it, so nothing is recorded on it.
-const notInTime = "it was not discovered in time; discover it again"
+// of it, so nothing is recorded on it. oa prints it as "not discovered in
+// time", so it is fixed too.
+const notInTime = "it was not discovered in time" + again
 
 // Refresher asks a server for its tools and records them: the MCP servers'
 // discover, run for each server an apply wrote.
@@ -87,10 +92,10 @@ func discoverOne(ctx context.Context, logger *slog.Logger, rf Refresher, row db.
 	case errors.As(err, &f):
 		d.Error = f.Message
 	case errors.Is(err, mcpservers.ErrChanged):
-		d.Error = "the server changed while it was being discovered; discover it again"
+		d.Error = "the server changed while it was being discovered" + again
 	default:
 		logger.ErrorContext(ctx, "failed to discover an applied MCP server", "server", row.ID, "error", err)
-		d.Error = "the brain could not discover it; discover it again"
+		d.Error = "the brain could not discover it" + again
 	}
 	return d
 }

@@ -160,17 +160,20 @@ func TestExtendWriteDeadlineMovesItAndSaysARefusal(t *testing.T) {
 		}, true},
 		{"not supported", func() http.ResponseWriter { return httptest.NewRecorder() }, false},
 	} {
-		logger, buf := recordingLogger()
-		w := tc.writer()
-		before := time.Now()
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logger, buf := recordingLogger()
+			w := tc.writer()
+			before := time.Now()
 
-		ExtendWriteDeadline(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", http.NoBody), logger, time.Minute)
+			ExtendWriteDeadline(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", http.NoBody), logger, time.Minute)
 
-		if got := strings.Contains(buf.String(), "write timeout"); got != tc.logged {
-			t.Errorf("%s: logged %v, want %v: %s", tc.name, got, tc.logged, buf.String())
-		}
-		if d, ok := w.(*deadlineWriter); ok && (d.set.Before(before.Add(time.Minute)) || d.set.After(time.Now().Add(time.Minute))) {
-			t.Errorf("%s: deadline %s, want a minute from now", tc.name, d.set)
-		}
+			if got := strings.Contains(buf.String(), "write timeout"); got != tc.logged {
+				t.Errorf("logged %v, want %v: %s", got, tc.logged, buf.String())
+			}
+			if d, ok := w.(*deadlineWriter); ok && (d.set.Before(before.Add(time.Minute)) || d.set.After(time.Now().Add(time.Minute))) {
+				t.Errorf("deadline %s, want a minute from now", d.set)
+			}
+		})
 	}
 }

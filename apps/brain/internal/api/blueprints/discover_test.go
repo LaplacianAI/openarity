@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpservers"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -327,7 +329,24 @@ func TestAServerQueuedPastTheWindowIsNotAsked(t *testing.T) {
 func TestAnApplysAnswerComesBeforeOaGivesUp(t *testing.T) {
 	t.Parallel()
 	const slowTimeout = 5 * time.Minute // oa's cli.SlowTimeout
-	if longest := applyWindow + mcpservers.WriteBudget; longest >= slowTimeout {
+	if longest := applyWindow + api.WriteBudget; longest >= slowTimeout {
 		t.Errorf("an apply may take %s, and oa gives up at %s", longest, slowTimeout)
+	}
+}
+
+// oa reads these reasons: one ending in again is told to discover the
+// server again with nothing to fix, and notInTime is printed as "not
+// discovered in time". Rewording them changes what oa says.
+func TestTheReasonsOaReadsAreFixed(t *testing.T) {
+	t.Parallel()
+	if notInTime != "it was not discovered in time; discover it again" {
+		t.Errorf("notInTime = %q; oa matches the old text", notInTime)
+	}
+	for _, err := range []error{mcpservers.ErrChanged, errors.New("the brain's own")} {
+		rf := &fakeRefresher{errs: map[string]error{"crm": err}}
+		got := discoverWritten(t.Context(), discard(), rf, []db.McpServer{{Name: "crm"}}, time.Minute)
+		if !strings.HasSuffix(got[0].Error, "; discover it again") {
+			t.Errorf("%v: %q does not end as oa reads it", err, got[0].Error)
+		}
 	}
 }

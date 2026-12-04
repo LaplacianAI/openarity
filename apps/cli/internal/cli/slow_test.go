@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -190,11 +191,11 @@ func TestAnApplyOaStoppedWaitingForMayHaveBeenWritten(t *testing.T) {
 	})
 
 	_, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
-	if !timedOut(err) || !strings.Contains(err.Error(), "may have been written: oa plan "+applyTeam) {
+	if !timedOut(err) || !strings.Contains(err.Error(), "its answer did not come; oa plan "+applyTeam) {
 		t.Errorf("apply: %v", err)
 	}
 	_, err = clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
-	if !timedOut(err) || !strings.Contains(err.Error(), "may have been written: oa proposals get "+applyTeam+" "+applyProposal) {
+	if !timedOut(err) || !strings.Contains(err.Error(), "its answer did not come; oa proposals get "+applyTeam+" "+applyProposal) {
 		t.Errorf("proposals apply: %v", err)
 	}
 }
@@ -207,5 +208,73 @@ func TestTheAppliesHelpSaysTheyWaitForDiscovery(t *testing.T) {
 		if err != nil || !strings.Contains(out, "waits up to 5 minutes") || strings.Contains(out, "are not discovered") {
 			t.Errorf("%v: %v\n%s", args, err, out)
 		}
+	}
+}
+
+// Applying a proposal says a server not discovered in time as apply does.
+func TestAProposalsServerNotDiscoveredInTimeIsToldToDiscoverItAgain(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"GET /teams/{id}/proposals/{proposalID}":        {Status: http.StatusOK, Body: applyOpen},
+		"POST /teams/{id}/proposals/{proposalID}/apply": {Status: http.StatusOK, Body: applyNotInTime},
+	})
+	out, err := clitest.Execute(t, []clitest.Build{blueprints.NewProposals}, "proposals", "apply", applyTeam, applyProposal, "--yes")
+	if err != nil || !strings.Contains(out, "not discovered in time helpdesk") ||
+		!strings.Contains(out, "Run: oa mcp-servers discover "+applyTeam+" helpdesk") || strings.Contains(out, "Once that is fixed") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// Every reason that ends "; discover it again" needs nothing fixed, so it is
+// told to run discover, said once; a reason that needs fixing still says so.
+func TestOnlyAReasonToFixIsToldToFixIt(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"POST /teams/{id}/blueprints/plan": {Status: http.StatusOK, Body: applyPlan},
+		"POST /teams/{id}/blueprints/apply": {Status: http.StatusOK, Body: `{"changes":[],"discovered":[
+  {"server":"notes","tools":[],"error":"the server changed while it was being discovered; discover it again"},
+  {"server":"crm","tools":[],"error":"auth_secret_ref names a secret that is not in the secret store, or is empty"}]}`},
+	})
+	out, err := clitest.Execute(t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"not discovered notes: the server changed while it was being discovered\n",
+		"Run: oa mcp-servers discover " + applyTeam + " notes",
+		"Once that is fixed: oa mcp-servers discover " + applyTeam + " crm",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "discover it again") {
+		t.Errorf("the reason was said twice:\n%s", out)
+	}
+}
+
+// Ctrl-C during the wait does not stop the brain writing: it is said as an
+// apply that may have been written. A blueprint from stdin cannot be read
+// again, so the hint asks for the same one rather than -f -.
+func TestAnInterruptedApplyFromStdinMayHaveBeenWritten(t *testing.T) {
+	cli.SetTimeouts(t, testOrdinary, testSlow)
+	clitest.Routes(t, map[string]clitest.Reply{
+		"POST /teams/{id}/blueprints/plan":  {Status: http.StatusOK, Body: applyPlan},
+		"POST /teams/{id}/blueprints/apply": {Status: http.StatusOK, Body: applyAnswer, Delay: testDelay},
+	})
+	// Cancelled, as main cancels on SIGINT: not a deadline, which is a
+	// timeout already.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer time.AfterFunc(testDelay/2, cancel).Stop()
+	_, err := clitest.ExecuteContext(ctx, t, []clitest.Build{blueprints.NewApply}, "apply", applyTeam, "-f", applyFile(t), "--yes")
+	if err == nil || !strings.Contains(err.Error(), "may have been written") {
+		t.Errorf("interrupted: %v", err)
+	}
+
+	cli.SetTimeouts(t, testOrdinary, testOrdinary)
+	blueprint, _ := os.ReadFile(applyFile(t))
+	_, err = clitest.ExecuteWithStdin(t, []clitest.Build{blueprints.NewApply}, string(blueprint), "apply", applyTeam, "-f", "-", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "-f <the same blueprint> shows") || strings.Contains(err.Error(), "-f - ") {
+		t.Errorf("stdin: %v", err)
 	}
 }

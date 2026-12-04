@@ -2486,9 +2486,10 @@ type BlueprintChangeKind string
 // BlueprintDiscovered defines model for BlueprintDiscovered.
 type BlueprintDiscovered struct {
 	// Error Why the server has no tools yet, such as a secret not set; discover
-	// it again once fixed. "it was not discovered in time; discover it
-	// again" is the apply's window ending first, which says nothing about
-	// the server.
+	// it again once fixed. A reason that ends "; discover it again" needs
+	// nothing fixed first, only another discover. "it was not discovered
+	// in time; discover it again" is the apply's window ending first,
+	// which says nothing about the server.
 	Error  *string  `json:"error,omitempty" yaml:"error,omitempty"`
 	Server string   `json:"server" yaml:"server"`
 	Tools  []string `json:"tools" yaml:"tools"`

@@ -17,7 +17,8 @@
 #
 # The read timeout is raised from the controller's 60 seconds to 300. A
 # command server's first discovery waits up to four minutes for its sandbox
-# room and answers within half a minute of that; at 60 seconds nginx would
+# room and answers within half a minute of that, and an apply that writes
+# MCP servers discovers them and answers within 4 minutes 35 seconds; at 60 seconds nginx would
 # answer its own 504 first, and the brain's answer would be lost.
 apiVersion: networking.k8s.io/v1
 kind: Ingress

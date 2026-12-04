@@ -27,7 +27,9 @@ import (
 // that window among the servers it wrote. Keep it in step with the brain's
 // discovery.Budget and its discover and apply routes in openapi.yaml: the
 // modules share nothing else. SlowTimeout is a minute past it, so the
-// brain's answer always comes first.
+// brain's answer always comes first. It counts from when the request is
+// sent, so for an apply it covers the write before the discovery too: the
+// brain answers within 4m35s of its write, leaving about 25 seconds for it.
 const (
 	RoomStart   = 4 * time.Minute
 	SlowTimeout = RoomStart + time.Minute
