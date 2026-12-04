@@ -166,6 +166,13 @@ Python's and Node's Playwright must use the same Chromium revision (each
 lists it in its `browsers.json`), or the smoke test fails on the one whose
 browser is missing. `../vendor-skills <commit>` moves the skills.
 
+Both `package.json` files hold an `overrides` entry for a dependency whose
+range in its parent still allows a vulnerable release: `image-size` here,
+which `pptxgenjs` lists but never loads, and `tar` in `e2b/`, which `e2b`
+loads only to upload a template's local files, which ours does not copy.
+Keep each until its parent's own range excludes the vulnerable releases, then
+drop it and regenerate the lockfile.
+
 ## Which image a room starts from
 
 The brain's choice, never a team's: a team picks a provider, its address and
