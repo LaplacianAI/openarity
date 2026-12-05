@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,11 +36,7 @@ func TestARunQueuedAgainAtItsParkStillSaysWhatItSaid(t *testing.T) {
 			a.answered(t)
 
 			said := "Here is the summary, and a draft reply for you to check."
-			after, err := parkAndReply(t.Context(), a.store, a.parking(said))
-			if err != nil || after == nil || after.again == nil {
-				t.Fatalf("park = %v, %v; want parked and queued again", after, err)
-			}
-			reply := after.reply
+			reply := mustPark(t, a.store, a.parking(said), true).reply
 			if reply == nil || reply.runID != a.run.ID {
 				t.Fatalf("reply %+v; want the run's waiting event, so the reply is kicked", reply)
 			}
@@ -194,19 +192,19 @@ func TestAParkThatCannotTakeItsSessionKeepsNothing(t *testing.T) {
 func TestARunQueuedAgainAtItsParkWithNothingToSaySendsNothing(t *testing.T) {
 	const summary = "Here is the summary."
 	for name, c := range map[string]struct {
-		said   string
-		output *string
-		setup  func(*testing.T, waitingRun)
+		said  string
+		kept  bool
+		setup func(*testing.T, waitingRun)
 	}{
 		"said nothing":    {said: ""},
 		"said only space": {said: " \n "},
-		"answers no channel": {summary, new(summary), func(t *testing.T, a waitingRun) {
+		"answers no channel": {said: summary, kept: true, setup: func(t *testing.T, a waitingRun) {
 			a.exec(t, `UPDATE runs SET reply_to_channel = false WHERE id = $1`, a.run.ID)
 		}},
-		"custom with no reply url": {summary, new(summary), func(t *testing.T, a waitingRun) {
+		"custom with no reply url": {said: summary, kept: true, setup: func(t *testing.T, a waitingRun) {
 			a.channel(t, `provider = 'custom'`)
 		}},
-		"a conversation of no channel": {summary, new(summary), func(t *testing.T, a waitingRun) {
+		"a conversation of no channel": {said: summary, kept: true, setup: func(t *testing.T, a waitingRun) {
 			a.exec(t, `UPDATE sessions SET channel_id = NULL, provider_ref = NULL WHERE id = $1`, a.run.SessionID)
 		}},
 	} {
@@ -217,18 +215,15 @@ func TestARunQueuedAgainAtItsParkWithNothingToSaySendsNothing(t *testing.T) {
 			}
 			a.answered(t)
 
-			after, err := parkAndReply(t.Context(), a.store, a.parking(c.said))
-			if err != nil || after == nil || after.again == nil {
-				t.Fatalf("park = %v, %v; want parked and queued again", after, err)
-			}
+			after := mustPark(t, a.store, a.parking(c.said), true)
 			if got := a.stepReplies(t); len(got) != 0 {
 				t.Errorf("step replies %+v; want none", got)
 			}
 			if after.reply != nil {
 				t.Errorf("reply %+v; want none, nothing to kick", after.reply)
 			}
-			if out := a.output(t, a.run.ID); !sameText(out, c.output) {
-				t.Errorf("the run's output %v; want %v", show(out), show(c.output))
+			if out, want := a.output(t, a.run.ID), keptAs(c.said, c.kept); !reflect.DeepEqual(out, want) {
+				t.Errorf("the run's output %v; want %v", show(out), show(want))
 			}
 		})
 	}
@@ -241,11 +236,11 @@ func TestARunQueuedAgainAtItsParkWithNothingToSaySendsNothing(t *testing.T) {
 // is kept as it was said.
 func TestADelegateParkedWithEverythingAnsweredSendsNothing(t *testing.T) {
 	for name, c := range map[string]struct {
-		said   string
-		output *string
+		said string
+		kept bool
 	}{
-		"said":                   {"The disk is full of logs.", new("The disk is full of logs.")},
-		"said with space around": {"  The disk is full.\n", new("  The disk is full.\n")},
+		"said":                   {said: "The disk is full of logs.", kept: true},
+		"said with space around": {said: "  The disk is full.\n", kept: true},
 		"said nothing":           {said: ""},
 		"said only space":        {said: " \n "},
 	} {
@@ -265,8 +260,8 @@ func TestADelegateParkedWithEverythingAnsweredSendsNothing(t *testing.T) {
 			if got := a.runStatus(t, child); got != "waiting" {
 				t.Errorf("the delegate is %s; want waiting for its parent", got)
 			}
-			if out := a.output(t, child); !sameText(out, c.output) {
-				t.Errorf("the delegate's output %v; want %v, for its parent", show(out), show(c.output))
+			if out, want := a.output(t, child), keptAs(c.said, c.kept); !reflect.DeepEqual(out, want) {
+				t.Errorf("the delegate's output %v; want %v, for its parent", show(out), show(want))
 			}
 			if got := a.replies(t, child); got != 0 {
 				t.Errorf("%d replies for a delegate; want none", got)
@@ -399,41 +394,80 @@ func TestAParkThatParksNothingKicksAndEnqueuesNothing(t *testing.T) {
 }
 
 // A top-level run that says something with space around it keeps its words
-// as it said them, and its conversation is sent them trimmed, whether it is
-// queued again or asks.
+// as it said them, in its output and its waiting event, and its conversation
+// is sent them trimmed: queued again, asking for an approval, waiting for
+// room, or asking a question.
 func TestARunThatSaysWithSpaceAroundKeepsItAndSendsItTrimmed(t *testing.T) {
 	const said, trimmed = "  Here is the summary.\n\n", "Here is the summary."
+	firstStep := func(t *testing.T, a waitingRun) string {
+		got := a.stepReplies(t)
+		if len(got) != 1 {
+			t.Fatalf("step replies %+v; want one", got)
+		}
+		first, _, _ := strings.Cut(got[0].text, "\n\n")
+		return first
+	}
 	for name, c := range map[string]struct {
-		answered bool
-		sent     func(*testing.T, waitingRun) string
+		queued bool
+		why    waitsFor
+		setup  func(*testing.T, waitingRun)
+		sent   func(*testing.T, waitingRun) string
 	}{
-		"queued again": {answered: true, sent: func(t *testing.T, a waitingRun) string {
-			got := a.stepReplies(t)
-			if len(got) != 1 {
-				t.Fatalf("step replies %+v; want one", got)
-			}
-			return got[0].text
-		}},
-		"asking": {sent: func(t *testing.T, a waitingRun) string {
-			got := a.prompts(t)
-			if len(got) != 1 {
-				t.Fatalf("prompts %+v; want one", got)
-			}
-			first, _, _ := strings.Cut(got[0].text, "\n\n")
-			return first
-		}},
+		"queued again": {
+			queued: true, why: waitsForPerson,
+			setup: func(t *testing.T, a waitingRun) { a.answered(t) },
+			sent:  firstStep,
+		},
+		"asking for an approval": {
+			why: waitsForPerson,
+			sent: func(t *testing.T, a waitingRun) string {
+				got := a.prompts(t)
+				if len(got) != 1 {
+					t.Fatalf("prompts %+v; want one", got)
+				}
+				first, _, _ := strings.Cut(got[0].text, "\n\n")
+				return first
+			},
+		},
+		"waiting for room": {
+			why: waitsForRoom,
+			setup: func(t *testing.T, a waitingRun) {
+				a.exec(t, `DELETE FROM approvals WHERE run_id = $1`, a.run.ID)
+				if _, err := a.store.WaitForRoom(t.Context(), a.run.ID, "it is full", 60); err != nil {
+					t.Fatalf("WaitForRoom: %v", err)
+				}
+			},
+			sent: firstStep,
+		},
+		"asking a question": {
+			why: waitsForQuestion,
+			setup: func(t *testing.T, a waitingRun) {
+				a.exec(t, `DELETE FROM approvals WHERE run_id = $1`, a.run.ID)
+				if _, err := a.store.InsertQuestion(t.Context(), db.InsertQuestionParams{
+					RunID: a.run.ID, CallID: "q1", Question: "Which repository?", TtlSeconds: 3600,
+				}); err != nil {
+					t.Fatalf("InsertQuestion: %v", err)
+				}
+			},
+			sent: firstStep,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := waitingIn(t, "member", false)
-			if c.answered {
-				a.answered(t)
+			if c.setup != nil {
+				c.setup(t, a)
 			}
+			p := a.parking(said)
+			p.why = c.why
 
-			if after, err := parkAndReply(t.Context(), a.store, a.parking(said)); err != nil || after == nil || after.reply == nil {
-				t.Fatalf("park = %v, %v; want parked with a reply", after, err)
+			if after := mustPark(t, a.store, p, c.queued); after.reply == nil {
+				t.Fatalf("park = %v; want a reply", after)
 			}
-			if out := a.output(t, a.run.ID); !sameText(out, new(said)) {
+			if out := a.output(t, a.run.ID); !reflect.DeepEqual(out, new(said)) {
 				t.Errorf("the run's output %v; want what it said, %q", show(out), said)
+			}
+			if got := a.waitingSaid(t); got != said {
+				t.Errorf("the waiting event says %q; want what it said, %q", got, said)
 			}
 			if got := c.sent(t, a); got != trimmed {
 				t.Errorf("sent %q; want %q", got, trimmed)
@@ -442,19 +476,40 @@ func TestARunThatSaysWithSpaceAroundKeepsItAndSendsItTrimmed(t *testing.T) {
 	}
 }
 
+// A park retried, as a worker that took the run over long after would, finds
+// the run parked and no longer its own: it parks nothing more, and the run
+// keeps one waiting event and one reply.
+func TestAParkRetriedParksNothingMore(t *testing.T) {
+	a := waitingIn(t, "member", false)
+	a.answered(t)
+	p := a.parking("Here is the summary.")
+	mustPark(t, a.store, p, true)
+
+	if after, err := parkAndReply(t.Context(), a.store, p); err != nil || after != nil {
+		t.Fatalf("the retry = %v, %v; want nothing parked", after, err)
+	}
+	if got := a.waitingEvents(t, a.run.ID); got != 1 {
+		t.Errorf("%d waiting events; want one", got)
+	}
+	if got := a.replies(t, a.run.ID); got != 1 {
+		t.Errorf("%d replies; want one", got)
+	}
+}
+
 // A waiting reply is named by its waiting event, so a park that queues it a
 // second time, as a park retried does, queues nothing more.
 func TestAWaitingReplyQueuedTwiceIsSentOnce(t *testing.T) {
 	a := waitingIn(t, "member", false)
 	a.answered(t)
-	after, err := parkAndReply(t.Context(), a.store, a.parking("Here is the summary."))
-	if err != nil || after == nil || after.reply == nil {
-		t.Fatalf("park = %v, %v; want parked with a reply", after, err)
+	after := mustPark(t, a.store, a.parking("Here is the summary."), true)
+	if after.reply == nil {
+		t.Fatalf("park = %v; want a reply", after)
 	}
 
 	var again *waitEvent
 	if err := a.store.InTx(t.Context(), func(q *db.Queries) error {
-		again, err = sendSaid(t.Context(), q, *after.reply, "Here is the summary.")
+		reply, err := sendSaid(t.Context(), q, *after.reply, "Here is the summary.")
+		again = reply
 		return err
 	}); err != nil {
 		t.Fatalf("queue it again: %v", err)
@@ -467,12 +522,33 @@ func TestAWaitingReplyQueuedTwiceIsSentOnce(t *testing.T) {
 	}
 }
 
-// sameText is whether two outputs are the same: both none, or the same text.
-func sameText(got, want *string) bool {
-	if got == nil || want == nil {
-		return got == want
+// mustPark parks p as a top-level run's park does and fails the test unless
+// it parked, queued again or left waiting as queued says.
+func mustPark(t *testing.T, s TxStore, p parking, queued bool) *afterPark {
+	t.Helper()
+	after, err := parkAndReply(t.Context(), s, p)
+	if err != nil || after == nil || (after.again != nil) != queued {
+		t.Fatalf("park = %v, %v; want parked, queued again %t", after, err, queued)
 	}
-	return *got == *want
+	return after
+}
+
+// String is how a test failure shows a park: what it left to do, or that it
+// parked nothing.
+func (p *afterPark) String() string {
+	if p == nil {
+		return "nothing parked"
+	}
+	return fmt.Sprintf("queued again %t, reply %+v", p.again != nil, p.reply)
+}
+
+// keptAs is the output a run keeps of what it said: the words, when kept is
+// set, and none otherwise.
+func keptAs(said string, kept bool) *string {
+	if !kept {
+		return nil
+	}
+	return &said
 }
 
 // show is an output as a failure says it.

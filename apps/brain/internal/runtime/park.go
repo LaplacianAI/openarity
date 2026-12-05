@@ -17,7 +17,8 @@ import (
 
 // waitingPayload is the waiting event: why the run waits, and what it said
 // about it in its own words, for the stream and the channel to show beside
-// the request.
+// the request. Said is kept as the run said it, as its output is; only what
+// its conversation is sent is trimmed (sendSaid, approval.PromptText).
 type waitingPayload struct {
 	Reason string `json:"reason"`
 	Said   string `json:"said,omitempty"`
@@ -46,23 +47,23 @@ var errNotHeld = errors.New("the run is no longer this worker's to park")
 // park ends a run's attempt without finishing it: its turn ended with a
 // person still to answer, or with an answer it has not been told, with
 // sandbox room still to come, or with a child that waits. What it said is
-// kept as its output, the transcript is saved, and it waits holding no
-// worker. A root whose answers all came before it parked goes straight back
+// kept as its output, and it waits holding no worker. A root whose answers all came before it parked goes straight back
 // to the queue; a delegate is left for its parent, which reads what it said
 // as its report and waits in turn.
 func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string, why waitsFor) error {
 	ctx = context.WithoutCancel(ctx)
 	p := parking{runID: row.ID, worker: l.Worker, why: why, said: said}
+	var after *afterPark
+	var err error
 	if row.ParentRunID != nil {
-		if err := parkChild(ctx, e.store, p); err != nil {
-			return fmt.Errorf("parking run %s: %w", row.ID, err)
-		}
-		return nil
+		err = parkChild(ctx, e.store, p)
+	} else {
+		after, err = parkAndReply(ctx, e.store, p)
 	}
-	after, err := parkAndReply(ctx, e.store, p)
 	if err != nil {
 		return fmt.Errorf("parking run %s: %w", row.ID, err)
 	}
+	// A delegate leaves nothing to do, and so does a run no longer held.
 	if after == nil {
 		return nil
 	}
@@ -106,8 +107,10 @@ func blank(said string) bool {
 	return strings.TrimSpace(said) == ""
 }
 
-// waitEvent is the waiting event a parked run's reply is named by, so the
-// reply sender is kicked by it and a park retried sends it once.
+// waitEvent is the waiting event a parked run's reply is named by: the reply
+// sender is kicked by it, and a reply queued twice for one event is one row.
+// A park retried never gets that far, since the run is no longer held and
+// the retry rolls back (errNotHeld); the key is what holds if it ever did.
 type waitEvent struct {
 	runID uuid.UUID
 	seq   int32
@@ -230,7 +233,7 @@ func recordWaiting(ctx context.Context, q *db.Queries, p parking) (int32, error)
 func requeueOrAsk(ctx context.Context, q *db.Queries, at waitEvent, said string) (*Resumed, *waitEvent, error) {
 	row, err := q.RequeueAnswered(ctx, at.runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		reply, err := ask(ctx, q, at, said)
+		reply, err := queuePrompt(ctx, q, at, said)
 		return nil, reply, err
 	}
 	if err != nil {
@@ -243,12 +246,11 @@ func requeueOrAsk(ctx context.Context, q *db.Queries, at waitEvent, said string)
 	return &row, reply, err
 }
 
-// ask queues the prompt a waiting top-level run's conversation is sent: what
-// the run said, then the brain's footer for each request its tree still
-// asks. Its person is asked to answer in the chat only where they may approve
-// their own; otherwise the chat is told an approver was asked. A run that
-// answers no channel inserts nothing, and returns nil.
-func ask(ctx context.Context, q *db.Queries, at waitEvent, said string) (*waitEvent, error) {
+// queuePrompt queues the prompt a waiting top-level run's conversation is
+// sent: what the run said, then the brain's footer for each request its tree
+// still asks (promptRequests). A run that answers no channel inserts
+// nothing, and returns nil.
+func queuePrompt(ctx context.Context, q *db.Queries, at waitEvent, said string) (*waitEvent, error) {
 	pending, err := q.ListTreePending(ctx, at.runID)
 	if err != nil {
 		return nil, fmt.Errorf("list what it asks: %w", err)
@@ -264,6 +266,27 @@ func ask(ctx context.Context, q *db.Queries, at waitEvent, said string) (*waitEv
 	if len(pending) == 0 {
 		return tellWaiting(ctx, q, at, said)
 	}
+	reqs, err := promptRequests(ctx, q, pending)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := json.Marshal(approval.Prompt{Requests: reqs})
+	if err != nil {
+		return nil, fmt.Errorf("encode the prompt: %w", err)
+	}
+	n, err := q.InsertApprovalPrompt(ctx, db.InsertApprovalPromptParams{
+		RunID: at.runID, EventSeq: at.seq, Text: approval.PromptText(said, reqs, time.Now()), Detail: detail,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ask its conversation: %w", err)
+	}
+	return at.ifQueued(n), nil
+}
+
+// promptRequests is each pending request as its prompt carries it. Its
+// person is asked to answer in the chat only where they may approve their
+// own; otherwise the chat is told an approver was asked.
+func promptRequests(ctx context.Context, q *db.Queries, pending []db.Approval) ([]approval.PromptRequest, error) {
 	maySelf := map[uuid.UUID]bool{}
 	reqs := make([]approval.PromptRequest, len(pending))
 	for i, a := range pending {
@@ -271,6 +294,7 @@ func ask(ctx context.Context, q *db.Queries, at waitEvent, said string) (*waitEv
 		if a.RequestedFor != nil {
 			may, seen := maySelf[*a.RequestedFor]
 			if !seen {
+				var err error
 				if may, err = q.MemberMay(ctx, db.MemberMayParams{
 					TeamID: a.TeamID, UserID: *a.RequestedFor, Action: "approval:self",
 				}); err != nil {
@@ -289,17 +313,7 @@ func ask(ctx context.Context, q *db.Queries, at waitEvent, said string) (*waitEv
 		}
 		reqs[i] = r
 	}
-	detail, err := json.Marshal(approval.Prompt{Requests: reqs})
-	if err != nil {
-		return nil, fmt.Errorf("encode the prompt: %w", err)
-	}
-	n, err := q.InsertApprovalPrompt(ctx, db.InsertApprovalPromptParams{
-		RunID: at.runID, EventSeq: at.seq, Text: approval.PromptText(said, reqs, time.Now()), Detail: detail,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("ask its conversation: %w", err)
-	}
-	return at.ifQueued(n), nil
+	return reqs, nil
 }
 
 // withQuestions is what a run said as it parked, with each question its tree
@@ -310,8 +324,8 @@ func withQuestions(said string, questions []db.ListTreePendingQuestionsRow) stri
 		return said
 	}
 	var b strings.Builder
-	if s := strings.TrimSpace(said); s != "" {
-		b.WriteString(s + "\n\n")
+	if !blank(said) {
+		b.WriteString(strings.TrimSpace(said) + "\n\n")
 	}
 	for i, q := range questions {
 		if len(questions) > 1 {
@@ -343,7 +357,8 @@ func tellWaiting(ctx context.Context, q *db.Queries, at waitEvent, said string) 
 // conversation, trimmed as a prompt is, whatever the channel's reply mode.
 // It is named by its waiting event, returned, so a park retried sends it
 // once. A run that answers no channel it can post to inserts nothing, and
-// returns nil.
+// returns nil. said is never blank: its callers send nothing for that, or
+// the waiting line.
 func sendSaid(ctx context.Context, q *db.Queries, at waitEvent, said string) (*waitEvent, error) {
 	n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: at.runID, EventSeq: at.seq, Text: strings.TrimSpace(said)})
 	if err != nil {

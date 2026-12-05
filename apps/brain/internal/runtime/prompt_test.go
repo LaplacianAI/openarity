@@ -71,10 +71,7 @@ func TestARunAnsweredBeforeItParksAsksNothing(t *testing.T) {
 	a.exec(t, `UPDATE approvals SET status = 'approved', decided_at = now(), decided_via = 'dashboard', decided_by = $2, decision_scope = 'once' WHERE id = $1`,
 		a.req.ID, a.user)
 	said := "I'd like to open an issue."
-	after, err := parkAndReply(t.Context(), a.store, a.parking(said))
-	if err != nil || after == nil || after.again == nil {
-		t.Fatalf("park = %v, %v; want queued again", after, err)
-	}
+	mustPark(t, a.store, a.parking(said), true)
 	if got := a.prompts(t); len(got) != 0 {
 		t.Errorf("%d prompts for a run with nothing to ask", len(got))
 	}

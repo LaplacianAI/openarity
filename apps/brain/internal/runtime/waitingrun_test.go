@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -90,10 +89,7 @@ func waitingIn(t *testing.T, role string, requireOther bool) waitingRun {
 // reply was queued.
 func (a waitingRun) park(t *testing.T, said string) int32 {
 	t.Helper()
-	after, err := parkAndReply(t.Context(), a.store, a.parking(said))
-	if err != nil || after == nil || after.again != nil {
-		t.Fatalf("park = %v, %v; want parked and waiting", after, err)
-	}
+	after := mustPark(t, a.store, a.parking(said), false)
 	if after.reply == nil {
 		return 0
 	}
@@ -110,15 +106,6 @@ func (a waitingRun) parking(said string) parking {
 // included, by the worker that holds them.
 func (a waitingRun) parkingOf(id uuid.UUID, said string) parking {
 	return parking{runID: id, worker: worker, why: waitsForPerson, said: said}
-}
-
-// String is how a test failure shows a park: what it left to do, or that it
-// parked nothing.
-func (p *afterPark) String() string {
-	if p == nil {
-		return "nothing parked"
-	}
-	return fmt.Sprintf("queued again %t, reply %+v", p.again != nil, p.reply)
 }
 
 // promptRow is an approval prompt sent to the run's conversation: its text,
@@ -185,6 +172,17 @@ func (a waitingRun) output(t *testing.T, id uuid.UUID) *string {
 		t.Fatalf("read run %s: %v", id, err)
 	}
 	return out
+}
+
+// waitingSaid is what the run's waiting event says it said.
+func (a waitingRun) waitingSaid(t *testing.T) string {
+	t.Helper()
+	var said string
+	if err := a.raw.QueryRow(t.Context(),
+		`SELECT coalesce(payload->>'said', '') FROM run_events WHERE run_id = $1 AND kind = 'waiting'`, a.run.ID).Scan(&said); err != nil {
+		t.Fatalf("read the waiting event: %v", err)
+	}
+	return said
 }
 
 // waitingEvents is how many waiting events a run has recorded.
@@ -347,7 +345,8 @@ func (a waitingRun) executor(kickErr error) recordingExecutor {
 	runs := &enqueues{}
 	return recordingExecutor{
 		Executor: &Executor{store: a.store, logger: quietLogger(), kickEvent: k.kick, enqueue: runs.enqueue},
-		kicks:    k, runs: runs,
+		kicks:    k,
+		runs:     runs,
 	}
 }
 

@@ -54,9 +54,9 @@ func TestAnAnswerThatBeatsTheParkQueuesTheRunAtThePark(t *testing.T) {
 	if again, err := f.decide(t, a, "approved", nil); err != nil || again != nil {
 		t.Fatalf("an answer while the run is held = %v, queued %v; want no requeue yet", err, again)
 	}
-	after, err := parkAndReply(t.Context(), f.store, parking{runID: f.run, worker: worker, why: waitsForPerson})
-	if err != nil || after == nil || after.again == nil || after.again.Attempt != 1 {
-		t.Fatalf("park = %v, %v; want parked and queued again at attempt 1", after, err)
+	after := mustPark(t, f.store, parking{runID: f.run, worker: worker, why: waitsForPerson}, true)
+	if after.again.Attempt != 1 {
+		t.Fatalf("queued again at attempt %d; want 1", after.again.Attempt)
 	}
 	if row := f.row(t); row.Status != "queued" || row.WaitingSince != nil || row.Worker != nil {
 		t.Errorf("the run is %s, waiting since %v, worker %v; want queued", row.Status, row.WaitingSince, row.Worker)
@@ -67,9 +67,7 @@ func TestAnAnswerThatBeatsTheParkQueuesTheRunAtThePark(t *testing.T) {
 func TestARunWaitsForEveryRequestOfItsTree(t *testing.T) {
 	f := newExecFixture(t, newScripted())
 	asked := f.held(t, "c1", "c2")
-	if after, err := parkAndReply(t.Context(), f.store, parking{runID: f.run, worker: worker, why: waitsForPerson}); err != nil || after == nil || after.again != nil {
-		t.Fatalf("park = %v, %v; want parked and waiting", after, err)
-	}
+	mustPark(t, f.store, parking{runID: f.run, worker: worker, why: waitsForPerson}, false)
 
 	if again, err := f.decide(t, asked[0], "approved", nil); err != nil || again != nil {
 		t.Fatalf("the first answer: %v, queued %v; want still waiting on the second", err, again)
