@@ -11,20 +11,22 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// Silent is the whole answer of a run a schedule started that has nothing to
-// say: no reply is sent, and nobody is told.
+// Silent is the whole answer, once trimmed and as written (case counts), of
+// a run a schedule or watcher started that has nothing to say: no reply is
+// sent, and nobody is told.
 const Silent = "[silent]"
 
 // PauseAfter is how many of a schedule's fires in a row may fail before it
 // pauses itself: a run that failed, or a fire that could not be tried.
 const PauseAfter = 5
 
-// finishFired records how a run a schedule or a watcher started ended, on its
-// fire or check, and counts it on the schedule or watcher: a success clears its failures, a failure adds
-// one and the fifth pauses it, a cancelled run is neither. It says whether the
-// run was silent, so no reply is written for it. A run no schedule started
-// changes nothing, and nor does an end already recorded: a finish that comes
-// twice counts once.
+// finishFired records how a run a schedule or a watcher started ended, on
+// its fire or check, and counts it on the schedule or watcher: a success
+// clears its failures, a failure adds one and the fifth pauses it, a
+// cancelled run is neither. It says whether the run was silent, so no reply
+// is written for it. A run no schedule or watcher started changes nothing,
+// and nor does an end already recorded: a finish that comes twice counts
+// once.
 func finishFired(ctx context.Context, q *db.Queries, run db.Run, finish db.FinishRunParams) (bool, error) {
 	if run.ParentRunID != nil {
 		return false, nil
