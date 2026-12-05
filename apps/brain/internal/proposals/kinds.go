@@ -33,7 +33,18 @@ const (
 	KindLimits       Kind = "limits"
 	KindDelegation   Kind = "delegation"
 	KindPattern      Kind = "pattern"
+	// A fact for the team, an agent or a group conversation to remember: a
+	// new one, one that replaces another, or one taken out of use.
+	KindMemoryNew  Kind = "memory_new"
+	KindMemoryEdit Kind = "memory_edit"
+	KindMemoryDrop Kind = "memory_drop"
 )
+
+// IsMemory is whether a kind is a memory proposal, which changes no agent's
+// harness.
+func IsMemory(k Kind) bool {
+	return k == KindMemoryNew || k == KindMemoryEdit || k == KindMemoryDrop
+}
 
 // Marks say what kind of change it is beyond its kind: computed from the
 // states by the brain, never taken from whoever proposed it.
@@ -191,6 +202,12 @@ func Check(kind Kind, before, after Snapshot) error {
 	if kind == KindSkillEdit {
 		return checkSkillEdit(before, after)
 	}
+	if IsMemory(kind) {
+		return checkMemory(kind, before, after)
+	}
+	if before.Memory != nil || after.Memory != nil {
+		return refuse("only a memory proposal carries a memory")
+	}
 
 	allowed, ok := agentKinds[kind]
 	if !ok {
@@ -276,6 +293,8 @@ func checkAgentKind(kind Kind, b, a AgentState) error {
 		// it to the same bounds a person's edit meets.
 	case KindSkillNew, KindSkillEdit:
 		// Checked before this, on the skill they carry.
+	case KindMemoryNew, KindMemoryEdit, KindMemoryDrop:
+		// Checked before this, by checkMemory.
 	}
 	return nil
 }
@@ -542,6 +561,12 @@ func Marks(kind Kind, before, after Snapshot) []string {
 		}
 		if hasScripts(before.Skill.Files, after.Skill.Files) {
 			out = append(out, MarkChangesCode)
+		}
+	case KindMemoryNew, KindMemoryEdit, KindMemoryDrop:
+		// A memory in every prompt is something every run reaching it is
+		// told; one found by search is told only when it is asked for.
+		if (before.Memory != nil && before.Memory.Always) || (after.Memory != nil && after.Memory.Always) {
+			out = append(out, MarkChangesBehaviour)
 		}
 	case KindSkillGrant, KindSkillDrop, KindServerDrop, KindToolsNarrow:
 		// They narrow what the agent holds, or grant a skill the team has.

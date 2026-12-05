@@ -74,12 +74,12 @@ func New(opts *cli.Options) *cobra.Command {
 // times as null.
 type view struct {
 	ID         string       `json:"id" yaml:"id"`
-	Agent      ref          `json:"agent" yaml:"agent"`
+	Agent      *ref         `json:"agent" yaml:"agent"`
 	Skill      *ref         `json:"skill" yaml:"skill"`
 	PassID     *string      `json:"pass_id" yaml:"pass_id"`
 	Kind       string       `json:"kind" yaml:"kind"`
 	Status     string       `json:"status" yaml:"status"`
-	Scope      string       `json:"scope" yaml:"scope"`
+	Scope      *string      `json:"scope" yaml:"scope"`
 	Goal       string       `json:"goal" yaml:"goal"`
 	Saves      []string     `json:"saves" yaml:"saves"`
 	Marks      []string     `json:"marks" yaml:"marks"`
@@ -96,6 +96,16 @@ type view struct {
 	CreatedAt  time.Time    `json:"created_at" yaml:"created_at"`
 	Watch      *watchView   `json:"watch" yaml:"watch"`
 	Replay     *replayView  `json:"replay" yaml:"replay"`
+	// The scope of a memory proposal's memory, for the owner it names when
+	// it has no agent.
+	memoryScope string
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 type ref struct {
@@ -117,6 +127,19 @@ type changeView struct {
 
 func refOf(r client.NamedRef) ref { return ref{ID: r.ID.String(), Name: r.Name} }
 
+// owner is whose the proposal is: the agent it changes, or for a memory
+// proposal with none, whose memory it is.
+func (v view) owner() string {
+	switch {
+	case v.Agent != nil:
+		return v.Agent.Name
+	case v.memoryScope != "":
+		return v.memoryScope
+	default:
+		return ""
+	}
+}
+
 func idOrNil(id *uuid.UUID) *string {
 	if id == nil || *id == uuid.Nil {
 		return nil
@@ -127,14 +150,25 @@ func idOrNil(id *uuid.UUID) *string {
 
 func viewOf(p *client.Improvement) view {
 	v := view{
-		ID: p.ID.String(), Agent: refOf(p.Agent), Kind: string(p.Kind), Status: string(p.Status),
-		Scope: string(p.Scope), Marks: make([]string, 0, len(p.Marks)), Why: p.Why, Hypothesis: p.Hypothesis,
+		ID: p.ID.String(), Kind: string(p.Kind), Status: string(p.Status),
+		Marks: make([]string, 0, len(p.Marks)), Why: p.Why, Hypothesis: p.Hypothesis,
 		Reaches: make([]ref, 0, len(p.Reaches)), Changes: make([]changeView, 0, len(p.Changes)),
 		Runs: make([]runView, 0, len(p.Runs)), Outsider: p.Outsider,
 		DecidedBy: idOrNil(p.DecidedBy), DecidedAt: p.DecidedAt,
 		RevertedBy: idOrNil(p.RevertedBy), RevertedAt: p.RevertedAt, CreatedAt: p.CreatedAt,
 		PassID: idOrNil(p.PassID), Watch: watchOf(p.Watch), Replay: replayOf(p.Replay),
 		Goal: string(p.Goal), Saves: make([]string, 0, len(p.Saves)),
+	}
+	if p.Agent != nil {
+		a := refOf(*p.Agent)
+		v.Agent = &a
+	}
+	if p.Scope != nil {
+		sc := string(*p.Scope)
+		v.Scope = &sc
+	}
+	if p.Memory != nil {
+		v.memoryScope = string(p.Memory.Scope)
 	}
 	for _, s := range p.Saves {
 		v.Saves = append(v.Saves, string(s))
@@ -320,10 +354,10 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				More:       "oa improvements list " + cli.ShellWord(args[0]) + flagsOf(filters, agent, query),
 				Row: func(table *printer.Table, v view) {
 					table.Row(
-						opts.Styles.Value.Render(cli.Safe(v.Agent.Name)),
+						opts.Styles.Value.Render(cli.Safe(v.owner())),
 						cli.Safe(v.Kind),
 						statusCell(opts, v.Status),
-						v.Scope,
+						deref(v.Scope),
 						marksCell(v.Marks),
 						opts.Styles.Muted.Render(age(now.Sub(v.CreatedAt))),
 						cli.Safe(oneLine(v.Why, maxWhy)),
@@ -432,12 +466,18 @@ func printOne(opts *cli.Options, v view, did string) error {
 				head = opts.Styles.OK.Render(did)
 			}
 			table.Row(head, opts.Styles.Value.Render(cli.Safe(v.Kind)), opts.Styles.Muted.Render(v.ID))
-			table.Row("agent", cli.Safe(v.Agent.Name), "")
+			if v.Agent != nil {
+				table.Row("agent", cli.Safe(v.Agent.Name), "")
+			} else if v.memoryScope != "" {
+				table.Row("owner", cli.Safe(v.memoryScope), "")
+			}
 			if v.Skill != nil {
 				table.Row("skill", cli.Safe(v.Skill.Name), "")
 			}
 			table.Row("status", statusCell(opts, v.Status), "")
-			table.Row("scope", scopeText(v.Scope), "")
+			if v.Scope != nil {
+				table.Row("scope", scopeText(*v.Scope), "")
+			}
 			if len(v.Saves) > 0 {
 				table.Row("goal", "efficiency: saves "+strings.Join(v.Saves, " and "), "")
 			}

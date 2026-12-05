@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/skill"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -34,12 +36,19 @@ type Decider struct {
 	store   Store
 	objects Objects
 	loops   []string
+	memory  *memory.Service
 }
 
 // NewDecider decides proposals in s, with o for skill files and the loops an
 // agent may use.
 func NewDecider(s Store, o Objects, loops []string) Decider {
-	return Decider{store: s, objects: o, loops: loops}
+	return Decider{store: s, objects: o, loops: loops, memory: memory.New(s)}
+}
+
+// WithClock is the decider with its memory rules on another clock, for tests.
+func (d Decider) WithClock(now func() time.Time) Decider {
+	d.memory = d.memory.WithClock(now)
+	return d
 }
 
 // errState is a decision the proposal's status does not allow.
@@ -130,24 +139,34 @@ func (d Decider) Decide(ctx context.Context, teamID, id, by uuid.UUID, action st
 			if err := Check(Kind(row.Kind), p.Before, p.After); err != nil {
 				return err
 			}
-			if err := d.apply(ctx, q, p, dir, keys); err != nil {
+			if err := d.apply(ctx, q, p, dir, keys, by); err != nil {
 				return err
 			}
 			if out, err = q.DecideImprovementProposal(ctx, db.DecideImprovementProposalParams{ID: id, Status: "applied", By: &by}); err != nil {
 				return err
 			}
+			if IsMemory(Kind(row.Kind)) {
+				// A memory reaches every run of its owner, not one agent's
+				// next ten, so no watch follows it.
+				if p.Before.Memory == nil {
+					return nil
+				}
+				return q.WithdrawMemoryProposals(ctx, db.WithdrawMemoryProposalsParams{
+					AppliedID: &id, TeamID: teamID, MemoryID: *p.Before.Memory.ID,
+				})
+			}
 			if err := startWatch(ctx, q, row); err != nil {
 				return err
 			}
 			return q.WithdrawImprovementProposals(ctx, db.WithdrawImprovementProposalsParams{
-				AppliedID: &id, TeamID: teamID, AgentID: row.AgentID, SkillID: row.SkillID,
+				AppliedID: &id, TeamID: teamID, AgentID: *row.AgentID, SkillID: row.SkillID,
 			})
 
 		case ActionRevert:
 			if row.Status != "applied" {
 				return errState{row.Status}
 			}
-			if err := d.revert(ctx, q, p, dir, keys); err != nil {
+			if err := d.revert(ctx, q, p, dir, keys, by); err != nil {
 				return err
 			}
 			if out, err = q.RevertImprovementProposal(ctx, db.RevertImprovementProposalParams{ID: id, By: &by}); err != nil {
@@ -168,17 +187,31 @@ func statusFor(action string) string {
 	return "waiting"
 }
 
-// lockTarget holds the agent or skill a proposal changes: the skill for a
-// skill_edit, the agent for everything else.
+// lockTarget holds the agent, skill or memory owner a proposal changes: the
+// skill for a skill_edit, the owner's memories for a memory proposal, the
+// agent for everything else.
 func lockTarget(ctx context.Context, q *db.Queries, teamID, id uuid.UUID) error {
 	row, err := q.GetImprovementProposal(ctx, db.GetImprovementProposalParams{ID: id, TeamID: teamID})
 	if err != nil {
 		return err
 	}
-	if Kind(row.Kind) == KindSkillEdit && row.SkillID != nil {
+	switch {
+	case IsMemory(Kind(row.Kind)):
+		p, err := Decode(row)
+		if err != nil {
+			return err
+		}
+		m := MemoryOf(p.Before, p.After)
+		if m == nil {
+			return refuse("the proposal carries no memory")
+		}
+		return lockMemoryOwner(ctx, q, teamID, *m)
+	case Kind(row.Kind) == KindSkillEdit && row.SkillID != nil:
 		_, err = q.LockSkill(ctx, db.LockSkillParams{ID: *row.SkillID, TeamID: teamID})
-	} else {
-		_, err = q.LockAgent(ctx, db.LockAgentParams{ID: row.AgentID, TeamID: teamID})
+	case row.AgentID != nil:
+		_, err = q.LockAgent(ctx, db.LockAgentParams{ID: *row.AgentID, TeamID: teamID})
+	default:
+		return errors.New("a proposal with no target")
 	}
 	return mapChanged(err)
 }
@@ -239,9 +272,12 @@ func (d Decider) prepareSkill(ctx context.Context, teamID, id uuid.UUID, action 
 	return &dir, keys, nil
 }
 
-func (d Decider) apply(ctx context.Context, q *db.Queries, p Proposal, dir *skill.Directory, keys []string) error {
+func (d Decider) apply(ctx context.Context, q *db.Queries, p Proposal, dir *skill.Directory, keys []string, by uuid.UUID) error {
 	row := p.Row
 	switch Kind(row.Kind) {
+	case KindMemoryNew, KindMemoryEdit, KindMemoryDrop:
+		return d.applyMemory(ctx, q, p, by)
+
 	case KindSkillEdit:
 		return d.writeSkill(ctx, q, row, *p.Before.Skill, dir, keys)
 
@@ -280,9 +316,12 @@ func (d Decider) apply(ctx context.Context, q *db.Queries, p Proposal, dir *skil
 	return fmt.Errorf("unknown kind %q", row.Kind)
 }
 
-func (d Decider) revert(ctx context.Context, q *db.Queries, p Proposal, dir *skill.Directory, keys []string) error {
+func (d Decider) revert(ctx context.Context, q *db.Queries, p Proposal, dir *skill.Directory, keys []string, by uuid.UUID) error {
 	row := p.Row
 	switch Kind(row.Kind) {
+	case KindMemoryNew, KindMemoryEdit, KindMemoryDrop:
+		return d.revertMemory(ctx, q, p, by)
+
 	case KindSkillEdit:
 		return d.writeSkill(ctx, q, row, *p.After.Skill, dir, keys)
 
@@ -330,7 +369,10 @@ func (d Decider) revert(ctx context.Context, q *db.Queries, p Proposal, dir *ski
 
 // lockAgent holds the proposal's agent and checks it is still expect.
 func (d Decider) lockAgent(ctx context.Context, q *db.Queries, row db.ImprovementProposal, expect AgentState) (db.Agent, error) {
-	agent, err := q.LockAgent(ctx, db.LockAgentParams{ID: row.AgentID, TeamID: row.TeamID})
+	if row.AgentID == nil {
+		return db.Agent{}, errors.New("an agent proposal without its agent")
+	}
+	agent, err := q.LockAgent(ctx, db.LockAgentParams{ID: *row.AgentID, TeamID: row.TeamID})
 	if err != nil {
 		return db.Agent{}, mapChanged(err)
 	}
@@ -397,7 +439,10 @@ func HashText(s string) string {
 // startWatch watches a change just applied, on the agents it reaches: the
 // agent for every kind, and every agent holding the skill for a skill edit.
 func startWatch(ctx context.Context, q *db.Queries, row db.ImprovementProposal) error {
-	agents := []uuid.UUID{row.AgentID}
+	if row.AgentID == nil {
+		return errors.New("a watched proposal without its agent")
+	}
+	agents := []uuid.UUID{*row.AgentID}
 	if Kind(row.Kind) == KindSkillEdit && row.SkillID != nil {
 		holders, err := q.ListSkillHolders(ctx, *row.SkillID)
 		if err != nil {

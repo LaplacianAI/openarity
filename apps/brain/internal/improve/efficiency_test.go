@@ -324,6 +324,20 @@ func TestQualityComesBeforeAnEfficiencyPass(t *testing.T) {
 	}
 }
 
+// A memory proposal for the agent is what it remembers, not its harness: one
+// waiting for a person does not hold its efficiency pass back.
+func TestAWaitingMemoryDoesNotHoldBackAnEfficiencyPass(t *testing.T) {
+	w := newWorld(t)
+	im := w.improver(t)
+	w.exec(t, `UPDATE team_settings SET improvement_efficiency = true WHERE team_id = $1`, w.team)
+	w.spreadRuns(t, 20)
+	w.exec(t, `INSERT INTO improvement_proposals (team_id, agent_id, kind, why, hypothesis, before, after)
+		VALUES ($1, $2, 'memory_new', 'w', 'h', '{}', '{}')`, w.team, w.agent)
+	if got := w.plans(t, im); len(got) != 1 {
+		t.Errorf("with a waiting memory: %+v, want the pass planned", got)
+	}
+}
+
 // efficiencyPass begins an efficiency pass on the agent's runs.
 func (w *world) efficiencyPass(t *testing.T, im *Improver) (db.ImproverPass, []uuid.UUID) {
 	t.Helper()

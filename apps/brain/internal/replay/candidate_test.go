@@ -21,7 +21,7 @@ func (w *world) candidateFor(t *testing.T, after proposals.Snapshot, skill *uuid
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := candidateOf(w.store, w.store, w.objects, db.ImprovementProposal{ID: uuid.New(), TeamID: w.team, AgentID: w.agent, SkillID: skill, After: raw}, db.Run{CreatedAt: time.Now()}, 1<<62)
+	c, err := candidateOf(w.store, w.store, w.objects, db.ImprovementProposal{ID: uuid.New(), TeamID: w.team, AgentID: &w.agent, SkillID: skill, After: raw}, db.Run{CreatedAt: time.Now()}, 1<<62)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestACandidateSeesOnlyFilesSentBeforeTheRun(t *testing.T) {
 	w := newWorld(t)
 	began := time.Now().Add(-time.Hour)
 	session, before, after := w.sessionWithFiles(t, began)
-	c, err := candidateOf(w.store, w.store, w.objects, db.ImprovementProposal{ID: uuid.New(), TeamID: w.team, AgentID: w.agent, After: []byte(`{}`)},
+	c, err := candidateOf(w.store, w.store, w.objects, db.ImprovementProposal{ID: uuid.New(), TeamID: w.team, AgentID: &w.agent, After: []byte(`{}`)},
 		db.Run{CreatedAt: began.Add(-time.Minute), StartedAt: &began}, 1<<62)
 	if err != nil {
 		t.Fatal(err)

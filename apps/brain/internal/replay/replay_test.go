@@ -332,6 +332,23 @@ func TestNothingIsChosenWithReplayOffOrDecided(t *testing.T) {
 	}
 }
 
+// A memory proposal changes no agent, so it has nothing to try on an
+// agent's past runs: it is marked chosen, with no tries.
+func TestAMemoryProposalIsNeverTried(t *testing.T) {
+	w := newWorld(t)
+	bad := w.past(t, w.session(t), "1 hour", "not_done")
+	var p uuid.UUID
+	w.scan(t, &p, `INSERT INTO improvement_proposals (team_id, kind, why, hypothesis, run_ids, before, after)
+		VALUES ($1, 'memory_new', 'w', 'h', ARRAY[$2]::uuid[], '{}', '{"memory": {"scope": "team", "text": "Prod runs on GKE."}}')
+		RETURNING id`, w.team, bad)
+	if err := w.replays.Choose(t.Context(), p, w.team); err != nil || len(w.tried(t, p)) != 0 {
+		t.Errorf("a memory proposal: %v, %v", err, w.tried(t, p))
+	}
+	if !w.chosen(t, p) {
+		t.Error("a memory proposal is not marked chosen")
+	}
+}
+
 func (w *world) chosen(t *testing.T, proposal uuid.UUID) bool {
 	t.Helper()
 	var at *time.Time
