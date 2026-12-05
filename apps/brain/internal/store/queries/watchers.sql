@@ -44,6 +44,13 @@ SELECT id FROM watchers
 WHERE team_id = sqlc.arg('team_id') AND created_by = sqlc.arg('maker')::uuid
   AND lower(name) = lower(sqlc.arg('name')) AND status <> 'deleted';
 
+-- The maker's watchers waiting on a yes code, as ScheduleIDsByYesCode.
+-- name: WatcherIDsByYesCode :many
+SELECT id FROM watchers
+WHERE team_id = sqlc.arg('team_id') AND created_by = sqlc.arg('maker')::uuid
+  AND yes_code = sqlc.arg('code')::text AND status <> 'deleted'
+LIMIT 2;
+
 -- Every column a change or a check may move, written back whole after the
 -- caller locked the row and worked out what it becomes.
 -- name: SaveWatcher :one

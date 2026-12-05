@@ -42,6 +42,15 @@ const (
 // itself (ToolRun.NoteRead).
 var ReadsNothing = []string{ScheduleToolName, WatchToolName, PlanToolName}
 
+// quietCalls are the calls a run records that read nothing, besides the two
+// tools' quiet actions: plan, and a code-mode script's own call, run_code.
+// A script reads nothing itself: each call it makes is recorded as a call of
+// its own, with the script as its parent, and judged like any other. The
+// runtime never marks run_code, as it is no tool the run is built with: the
+// agent SDK makes it from Spec.Code, and a script's calls go through the
+// run's marked tools.
+var quietCalls = []string{PlanToolName, agent.RunCodeToolName}
+
 // quietActions are the actions of the two tools that read nothing.
 var quietActions = []string{"create", "update", "pause", askResume, askDelete, askRunNow, "confirm"}
 
@@ -161,6 +170,14 @@ type ops struct {
 	pause   func(ctx context.Context, t heldRun, ref Ref) (string, error)
 	ask     func(ctx context.Context, t heldRun, ref Ref, action string) (held, error)
 	confirm func(ctx context.Context, t heldRun, ref Ref) (string, error)
+	// resolve finds one by its id or name.
+	resolve func(ctx context.Context, who Who, ref Ref) (uuid.UUID, error)
+	// byCode finds the maker's ones waiting on a yes code: two at most, as
+	// more than one is refused.
+	byCode func(ctx context.Context, who Who, code string) ([]uuid.UUID, error)
+	// noun is what the tool holds, said in a refusal; other is the tool
+	// that holds the rest.
+	noun, other string
 }
 
 // held is what an update or an ask left waiting for the person's yes.
@@ -239,6 +256,9 @@ func (s *Service) dispatch(ctx context.Context, t heldRun, o ops, a toolArgs) (s
 		if err := s.confirmable(ctx, t); err != nil {
 			return "", err
 		}
+		if ref, err = confirmRef(ctx, t.who, o, ref); err != nil {
+			return "", err
+		}
 		return o.confirm(ctx, t, ref)
 	}
 	return "", refuse(Invalid, "action is create, list, update, pause, resume, delete, run_now or confirm")
@@ -247,13 +267,18 @@ func (s *Service) dispatch(ctx context.Context, t heldRun, o ops, a toolArgs) (s
 // confirmable refuses a confirm in a run that has read what someone else
 // wrote: a page, a file, a server's answer, another agent's or a list of what
 // earlier runs wrote could be the text that says to confirm (*user*,
-// 2026-11-27).
+// 2026-11-27). The run's own flag sees every call this build of it made,
+// whenever its record is written; what it called before a wait, in another
+// build or on another worker, is read from what it recorded, quietCalls
+// aside. Together they see every call, so a script that read anything still
+// refuses.
 func (s *Service) confirmable(ctx context.Context, t heldRun) error {
 	read := t.ReadOutside != nil && t.ReadOutside()
 	if !read {
 		var err error
 		if read, err = s.store.RunCalledOtherThan(ctx, db.RunCalledOtherThanParams{
-			RunID: t.Run, Quiet: []string{PlanToolName}, Acts: []string{ScheduleToolName, WatchToolName}, Actions: quietActions,
+			RunID: t.Run, Quiet: quietCalls,
+			Acts: []string{ScheduleToolName, WatchToolName}, Actions: quietActions,
 		}); err != nil {
 			return fmt.Errorf("read what the run called: %w", err)
 		}
@@ -263,6 +288,44 @@ func (s *Service) confirmable(ctx context.Context, t heldRun) error {
 			"ask the person to reply with the code again, and confirm first in the run their reply starts")
 	}
 	return nil
+}
+
+// confirmRef is the one a confirm names: by id, then by name, and, when a
+// ref with a yes code's shape names nothing, by that code, which is what the
+// person was told to send back. A name always wins; a code more than one of
+// the maker's waits on is refused rather than guessed.
+func confirmRef(ctx context.Context, who Who, o ops, ref Ref) (Ref, error) {
+	if ref.ID != uuid.Nil || !codeShaped(ref.Name) {
+		return ref, nil
+	}
+	id, err := o.resolve(ctx, who, ref)
+	if err == nil {
+		return Ref{ID: id}, nil
+	}
+	if KindOf(err) != NotFound {
+		return ref, err
+	}
+	ids, err := o.byCode(ctx, who, ref.Name)
+	if err != nil {
+		return ref, fmt.Errorf("find what waits on a yes code: %w", err)
+	}
+	switch len(ids) {
+	case 0:
+		return ref, refuse(NotFound, "no %s of yours is named %q or waits on that code; a code may be another tool's: try %s",
+			o.noun, ref.Name, o.other)
+	case 1:
+		return Ref{ID: ids[0]}, nil
+	default:
+		return ref, refuse(Conflict, "more than one of yours waits on the code %s; say which, by its name", ref.Name)
+	}
+}
+
+func (s *Service) schedulesByCode(ctx context.Context, who Who, code string) ([]uuid.UUID, error) {
+	return s.store.ScheduleIDsByYesCode(ctx, db.ScheduleIDsByYesCodeParams{TeamID: who.Team, Maker: who.User, Code: code})
+}
+
+func (s *Service) watchersByCode(ctx context.Context, who Who, code string) ([]uuid.UUID, error) {
+	return s.store.WatcherIDsByYesCode(ctx, db.WatcherIDsByYesCodeParams{TeamID: who.Team, Maker: who.User, Code: code})
 }
 
 // said is a refusal passed to the model as the tool's answer, to relay or act
@@ -298,6 +361,10 @@ func (s *Service) scheduleOps() ops {
 			v, err := s.ProposeScheduleAction(ctx, t.who, t.origin(), ref, action)
 			return heldOf(v.Name, v.YesCode, false, v.Status == Deleted, ""), err
 		},
+		resolve: s.resolve,
+		byCode:  s.schedulesByCode,
+		noun:    "schedule",
+		other:   WatchToolName,
 		confirm: func(ctx context.Context, t heldRun, ref Ref) (string, error) {
 			v, err := s.Confirm(ctx, t.who, t.origin(), ref)
 			if err != nil {
@@ -334,6 +401,10 @@ func (s *Service) watcherOps() ops {
 			v, err := s.ProposeWatcherAction(ctx, t.who, t.origin(), ref, action)
 			return heldOf(v.Name, v.YesCode, false, v.Status == Deleted, ""), err
 		},
+		resolve: s.resolveWatcher,
+		byCode:  s.watchersByCode,
+		noun:    "watcher",
+		other:   ScheduleToolName,
 		confirm: func(ctx context.Context, t heldRun, ref Ref) (string, error) {
 			v, err := s.Watcher(ctx, t.who, ref)
 			if err != nil {

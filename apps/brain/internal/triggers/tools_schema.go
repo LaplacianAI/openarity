@@ -7,7 +7,7 @@ import "github.com/LaplacianAI/openarity/apps/brain/internal/store"
 // so the model does not waste a turn being refused.
 
 const actionsSchema = `"action": {"type": "string", "enum": ["create", "list", "update", "pause", "resume", "delete", "run_now", "confirm"]},
-    "ref": {"type": "string", "description": "Which one, by its name or id, for every action but create and list."},
+    "ref": {"type": "string", "description": "Which one, by its name or id, for every action but create and list; for confirm, the yes code the person sent works too."},
     "name": {"type": "string", "description": "A short name, unique among the person's own."},
     "objective": {"type": "string", "description": "What the run is to do, in the person's words: it is the run's whole instruction."},
     "agent": {"type": "string", "description": "The agent that runs it, by name: you unless you name one you may hand work to."},
