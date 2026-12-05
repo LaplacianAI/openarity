@@ -410,7 +410,7 @@ func TestARunWaitingForRoomTellsItsConversation(t *testing.T) {
 		if _, err := a.store.WaitForRoom(t.Context(), a.run.ID, "it is full", 60); err != nil {
 			t.Fatal(err)
 		}
-		parked, again, replied, err := parkAndReply(t.Context(), a.store, a.run.ID, worker, &said, waitsForRoom, []byte(`{}`))
+		parked, again, replied, err := parkAndReply(t.Context(), a.store, parking{run: a.run.ID, worker: worker, why: waitsForRoom, said: said})
 		if err != nil || !parked || again != nil || replied == 0 {
 			t.Fatalf("park = parked %v, queued %v, replied %d, %v; want parked, waiting, its conversation told", parked, again, replied, err)
 		}

@@ -32,6 +32,28 @@ type TxStore interface {
 	InTx(ctx context.Context, fn func(*db.Queries) error) error
 }
 
+// parking is a run's park as its turn ended: the run, the worker that holds
+// it, what it waits for and what it said. Its waiting event carries the last
+// two; what it said is also kept as its output, NULL when it said nothing.
+type parking struct {
+	run    uuid.UUID
+	worker string
+	why    waitsFor
+	said   string
+}
+
+func (p parking) output() *string {
+	if p.said == "" {
+		return nil
+	}
+	return &p.said
+}
+
+// errNotHeld rolls back a park that finds the run no longer its worker's to
+// park: another worker took it, or it was cancelled while this one held it.
+// Nothing of the park is kept, its waiting event included.
+var errNotHeld = errors.New("the run is no longer this worker's to park")
+
 // parkAndReply parks a top-level run whose turn ended waiting: its waiting
 // event, then the run set waiting with no worker, what it said as its output.
 // A decision can land before the run has parked; if nothing of the tree is
@@ -40,66 +62,78 @@ type TxStore interface {
 // written in that transaction too (requeueOrAsk). Parked is false when this
 // worker no longer held the run; replied is the waiting event's seq when a
 // reply was queued, which names it to the reply sender, and 0 when none was.
-func parkAndReply(ctx context.Context, s TxStore, runID uuid.UUID, worker string, said *string, why waitsFor, payload []byte) (parked bool, again *Resumed, replied int32, err error) {
-	text := ""
-	if said != nil {
-		text = *said
-	}
+func parkAndReply(ctx context.Context, s TxStore, p parking) (parked bool, again *Resumed, replied int32, err error) {
 	err = s.InTx(ctx, func(q *db.Queries) error {
-		seq, err := parkHeld(ctx, q, runID, worker, payload, func() (int64, error) {
-			return q.ParkRun(ctx, db.ParkRunParams{ID: runID, Worker: worker, Said: said, WaitingFor: string(why)})
-		})
-		if err != nil || seq == 0 {
+		seq, err := recordWaiting(ctx, q, p)
+		if err != nil {
 			return err
 		}
-		parked = true
+		n, err := q.ParkRun(ctx, db.ParkRunParams{ID: p.run, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)})
+		if err != nil {
+			return fmt.Errorf("set it waiting: %w", err)
+		}
+		if n == 0 {
+			return errNotHeld
+		}
 		var sent bool
-		again, sent, err = requeueOrAsk(ctx, q, runID, seq, text)
+		again, sent, err = requeueOrAsk(ctx, q, p.run, seq, p.said)
 		if sent {
 			replied = seq
 		}
 		return err
 	})
+	if errors.Is(err, errNotHeld) {
+		return false, nil, 0, nil
+	}
 	if err != nil {
 		return false, nil, 0, err
 	}
-	return parked, again, replied, nil
+	return true, again, replied, nil
 }
 
 // parkChild parks a delegate the same way, what it said kept as its report.
 // It is never queued and replies to nobody: its parent's call takes it up
 // again, and the root is what is queued. A delegate this worker no longer
 // holds is left as it is.
-func parkChild(ctx context.Context, s TxStore, runID uuid.UUID, worker string, said *string, why waitsFor, payload []byte) error {
-	return s.InTx(ctx, func(q *db.Queries) error {
-		_, err := parkHeld(ctx, q, runID, worker, payload, func() (int64, error) {
-			return q.ParkChild(ctx, db.ParkChildParams{ID: runID, Worker: worker, Said: said, WaitingFor: string(why)})
-		})
-		return err
+func parkChild(ctx context.Context, s TxStore, p parking) error {
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if _, err := recordWaiting(ctx, q, p); err != nil {
+			return err
+		}
+		n, err := q.ParkChild(ctx, db.ParkChildParams{ID: p.run, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)})
+		if err != nil {
+			return fmt.Errorf("set it waiting: %w", err)
+		}
+		if n == 0 {
+			return errNotHeld
+		}
+		return nil
 	})
+	if errors.Is(err, errNotHeld) {
+		return nil
+	}
+	return err
 }
 
-// parkHeld takes the run's session, as every writer of its events does,
-// records its waiting event and parks it with park. Seq is the waiting
-// event, and 0 when this worker no longer held the run.
-func parkHeld(ctx context.Context, q *db.Queries, runID uuid.UUID, worker string, payload []byte, park func() (int64, error)) (int32, error) {
-	if _, err := q.LockRunSession(ctx, runID); err != nil {
-		return 0, fmt.Errorf("lock the session of run %s: %w", runID, err)
+// recordWaiting takes the run's session, as every writer of its events does,
+// and appends its waiting event: why it waits and what it said, for the
+// stream and the channel to show beside the request. errNotHeld when this
+// worker no longer holds the run.
+func recordWaiting(ctx context.Context, q *db.Queries, p parking) (int32, error) {
+	if _, err := q.LockRunSession(ctx, p.run); err != nil {
+		return 0, fmt.Errorf("lock its session: %w", err)
+	}
+	payload, err := json.Marshal(waitingPayload{Reason: string(p.why), Said: p.said})
+	if err != nil {
+		return 0, fmt.Errorf("encode the waiting event: %w", err)
 	}
 	seq, err := q.AppendRunEvent(ctx, db.AppendRunEventParams{
-		RunID: runID, Worker: worker, Kind: "waiting", Payload: payload,
+		RunID: p.run, Worker: p.worker, Kind: "waiting", Payload: payload,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil // no longer ours
+		return 0, errNotHeld
 	} else if err != nil {
-		return 0, fmt.Errorf("record that run %s is waiting: %w", runID, err)
-	}
-	n, err := park()
-	if err != nil {
-		return 0, fmt.Errorf("park run %s: %w", runID, err)
-	}
-	if n == 0 {
-		return 0, nil
+		return 0, fmt.Errorf("record that it waits: %w", err)
 	}
 	return seq, nil
 }
@@ -117,7 +151,7 @@ func requeueOrAsk(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32
 		return nil, sent, err
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("queue run %s again: %w", runID, err)
+		return nil, false, fmt.Errorf("queue it again: %w", err)
 	}
 	if strings.TrimSpace(said) == "" {
 		return &row, false, nil
@@ -229,7 +263,7 @@ func tellWaiting(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32,
 func sendSaid(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (bool, error) {
 	n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: runID, EventSeq: seq, Text: said})
 	if err != nil {
-		return false, fmt.Errorf("queue run %s's waiting reply: %w", runID, err)
+		return false, fmt.Errorf("queue its waiting reply: %w", err)
 	}
 	return n > 0, nil
 }

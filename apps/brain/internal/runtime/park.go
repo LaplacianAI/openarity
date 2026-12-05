@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -39,21 +38,14 @@ const (
 // as its report and waits in turn.
 func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string, why waitsFor) error {
 	ctx = context.WithoutCancel(ctx)
-	payload, err := json.Marshal(waitingPayload{Reason: string(why), Said: said})
-	if err != nil {
-		return fmt.Errorf("encoding the waiting event: %w", err)
-	}
-	var output *string
-	if said != "" {
-		output = &said
-	}
+	p := parking{run: row.ID, worker: l.Worker, why: why, said: said}
 	if row.ParentRunID != nil {
-		if err := parkChild(ctx, e.store, row.ID, l.Worker, output, why, payload); err != nil {
+		if err := parkChild(ctx, e.store, p); err != nil {
 			return fmt.Errorf("parking run %s: %w", row.ID, err)
 		}
 		return nil
 	}
-	parked, again, replied, err := parkAndReply(ctx, e.store, row.ID, l.Worker, output, why, payload)
+	parked, again, replied, err := parkAndReply(ctx, e.store, p)
 	if err != nil {
 		return fmt.Errorf("parking run %s: %w", row.ID, err)
 	}
