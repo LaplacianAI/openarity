@@ -34,6 +34,7 @@ nav = [
     "docs/platform/web.md",
     "docs/platform/workspaces.md",
     "docs/platform/schedules.md",
+    "docs/platform/memory.md",
     "docs/platform/dashboard.md",
   ] },
   { "Agent SDK" = [

@@ -192,6 +192,14 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 	// Held to their ranges by checkReplay, so each fits what keeps it.
 	p.ImprovementReplayRuns, p.ImprovementReplayTokens = narrow(req.ImprovementReplayRuns), req.ImprovementReplayTokens
 	p.ImprovementReplayMinutes, p.ImprovementReplayDaily = narrow(req.ImprovementReplayMinutes), narrow(req.ImprovementReplayDaily)
+	if req.Memory != nil {
+		p.Memory = pgtype.Bool{Bool: *req.Memory, Valid: true}
+	}
+	if req.MemoryUser != nil {
+		p.MemoryUser = pgtype.Bool{Bool: *req.MemoryUser, Valid: true}
+	}
+	// Held to their ranges by checkMemory, so each fits what keeps it.
+	p.MemoryMaxChars, p.MemoryAlwaysBytes, p.MemoryMaxPerOwner = narrow(req.MemoryMaxChars), req.MemoryAlwaysBytes, req.MemoryMaxPerOwner
 	p.SandboxProvider, p.SandboxUrl, p.SandboxTemplate, p.SandboxSecretID = box.provider, box.url, box.template, box.secretID
 	lifecycle(&p, req.Sandbox, stored)
 	p.BrowserProvider, p.BrowserUrl, p.BrowserSecretID = web.provider, web.url, web.secretID
@@ -446,6 +454,12 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 		ImprovementReplayMinutes:      row.ImprovementReplayMinutes,
 		ImprovementReplayDaily:        row.ImprovementReplayDaily,
 
+		Memory:            row.Memory,
+		MemoryUser:        row.MemoryUser,
+		MemoryMaxChars:    row.MemoryMaxChars,
+		MemoryAlwaysBytes: row.MemoryAlwaysBytes,
+		MemoryMaxPerOwner: row.MemoryMaxPerOwner,
+
 		CompactionMessages:  row.CompactionMessages,
 		CompactionTokensMin: row.CompactionTokensMin,
 		CompactionTokensMax: row.CompactionTokensMax,
@@ -481,6 +495,11 @@ func defaults() settings {
 		ImprovementReplayTokens:       defaultReplayTokens,
 		ImprovementReplayMinutes:      defaultReplayMinutes,
 		ImprovementReplayDaily:        defaultReplayDaily,
+		Memory:                        true,
+		MemoryUser:                    true,
+		MemoryMaxChars:                defaultMemoryMaxChars,
+		MemoryAlwaysBytes:             defaultMemoryAlwaysBytes,
+		MemoryMaxPerOwner:             defaultMemoryMaxPerOwner,
 		CompactionMessages:            defaultCompaction,
 		CompactionTokensMin:           defaultCompactionTokensMin,
 		CompactionTokensMax:           defaultCompactionTokensMax,

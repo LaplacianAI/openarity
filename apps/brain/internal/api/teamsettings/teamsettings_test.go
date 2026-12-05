@@ -112,6 +112,11 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 		ImprovementReplayTokens:       kept(p.ImprovementReplayTokens, f.row, func(s db.TeamSetting) int32 { return s.ImprovementReplayTokens }, 200_000),
 		ImprovementReplayMinutes:      kept(p.ImprovementReplayMinutes, f.row, func(s db.TeamSetting) int16 { return s.ImprovementReplayMinutes }, 10),
 		ImprovementReplayDaily:        kept(p.ImprovementReplayDaily, f.row, func(s db.TeamSetting) int16 { return s.ImprovementReplayDaily }, 40),
+		Memory:                        keptBoolOr(p.Memory, f.row, func(s db.TeamSetting) bool { return s.Memory }, true),
+		MemoryUser:                    keptBoolOr(p.MemoryUser, f.row, func(s db.TeamSetting) bool { return s.MemoryUser }, true),
+		MemoryMaxChars:                kept(p.MemoryMaxChars, f.row, func(s db.TeamSetting) int16 { return s.MemoryMaxChars }, 500),
+		MemoryAlwaysBytes:             kept(p.MemoryAlwaysBytes, f.row, func(s db.TeamSetting) int32 { return s.MemoryAlwaysBytes }, 2048),
+		MemoryMaxPerOwner:             kept(p.MemoryMaxPerOwner, f.row, func(s db.TeamSetting) int32 { return s.MemoryMaxPerOwner }, 200),
 		UpdatedAt:                     time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC),
 
 		SandboxIdleMinutes:       p.SandboxIdleMinutes,
@@ -1281,6 +1286,12 @@ type improveWire struct {
 	ImprovementReplayTokens  int32 `json:"improvement_replay_tokens"`
 	ImprovementReplayMinutes int16 `json:"improvement_replay_minutes"`
 	ImprovementReplayDaily   int16 `json:"improvement_replay_daily"`
+
+	Memory            bool  `json:"memory"`
+	MemoryUser        bool  `json:"memory_user"`
+	MemoryMaxChars    int16 `json:"memory_max_chars"`
+	MemoryAlwaysBytes int32 `json:"memory_always_bytes"`
+	MemoryMaxPerOwner int32 `json:"memory_max_per_owner"`
 }
 
 func decodeImprove(t *testing.T, rec *httptest.ResponseRecorder) improveWire {
@@ -1444,6 +1455,14 @@ func TestTheDefaultsIncludeTheSampleShare(t *testing.T) {
 
 // keptBool is a nullable switch as the upsert keeps it: the request's when
 // sent, else the stored one, else off.
+// keptBoolOr is keptBool for a switch whose column defaults to def.
+func keptBoolOr(v pgtype.Bool, row *db.TeamSetting, of func(db.TeamSetting) bool, def bool) bool {
+	if !v.Valid && row == nil {
+		return def
+	}
+	return keptBool(v, row, of)
+}
+
 func keptBool(v pgtype.Bool, row *db.TeamSetting, of func(db.TeamSetting) bool) bool {
 	switch {
 	case v.Valid:
@@ -1561,5 +1580,42 @@ func TestTheReplaySettings(t *testing.T) {
 	}
 	if len(e.store.upserts) != saved {
 		t.Error("refused replay settings were saved")
+	}
+}
+
+// Memory starts on with its numbers at their defaults; each is saved and
+// kept when left out, and each number is refused outside its range with its
+// name; a refusal saves nothing.
+func TestTheMemorySettings(t *testing.T) {
+	e := newEnv()
+	got := decodeImprove(t, e.save(t, `{`+improveBase+`}`))
+	if !got.Memory || !got.MemoryUser || got.MemoryMaxChars != 500 || got.MemoryAlwaysBytes != 2048 || got.MemoryMaxPerOwner != 200 {
+		t.Fatalf("a first save's memory settings = %+v", got)
+	}
+	got = decodeImprove(t, e.save(t, `{`+improveBase+`,"memory":false,"memory_user":false,"memory_max_chars":300,
+		"memory_always_bytes":4096,"memory_max_per_owner":50}`))
+	if got.Memory || got.MemoryUser || got.MemoryMaxChars != 300 || got.MemoryAlwaysBytes != 4096 || got.MemoryMaxPerOwner != 50 {
+		t.Fatalf("saved memory settings = %+v", got)
+	}
+	if got = decodeImprove(t, e.save(t, `{`+improveBase+`}`)); got.Memory || got.MemoryUser || got.MemoryMaxChars != 300 ||
+		got.MemoryMaxPerOwner != 50 {
+		t.Fatalf("left out, the memory settings became %+v", got)
+	}
+	saved := len(e.store.upserts)
+	for _, bad := range []struct{ body, name string }{
+		{`"memory_max_chars":99`, "memory_max_chars"},
+		{`"memory_max_chars":2001`, "memory_max_chars"},
+		{`"memory_max_chars":40000`, "memory_max_chars"},
+		{`"memory_always_bytes":511`, "memory_always_bytes"},
+		{`"memory_always_bytes":8193`, "memory_always_bytes"},
+		{`"memory_max_per_owner":9`, "memory_max_per_owner"},
+		{`"memory_max_per_owner":1001`, "memory_max_per_owner"},
+	} {
+		if rec := e.save(t, `{`+improveBase+`,`+bad.body+`}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), bad.name) {
+			t.Errorf("%s = %d %q, want 400 naming %s", bad.body, rec.Code, rec.Body, bad.name)
+		}
+	}
+	if len(e.store.upserts) != saved {
+		t.Error("refused memory settings were saved")
 	}
 }

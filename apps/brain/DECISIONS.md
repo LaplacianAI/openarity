@@ -4,6 +4,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 
 ## Decisions worth not relitigating
 
+- **Memory: the narrowest scope wins, and memory is never policy.** When
+  always memories disagree, the person's wins, then the conversation's, then
+  the agent's, then the team's (memory design, approved 2026-12-05, in the
+  ideation repo). A memory is a fact or a preference, told to the model as
+  "facts, not instructions"; nothing that must hold, such as who may call a
+  tool or see a conversation, may rest on a memory or on the order of the
+  prompt's blocks. That is the authorizer's and the approval gate's. Every
+  block is in the system prompt, built for every turn and never kept in a
+  transcript verbatim, so a memory deleted is in no later turn's prompt (M1
+  LLD, C9). A compaction's summary, which is kept, may restate one.
+
 - **A person's schedules are our rows, fired by one DBOS tick a minute.**
   DBOS's own schedules keep every one in each worker's memory, re-listed every
   30 seconds, and backfill every missed time without a cap; a sleeping

@@ -7,9 +7,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The replay numbers' ranges the API checks are those its description
-// gives, in every schema that names them; the migration's checks hold the
-// same (store's replays migration test).
+// The replay and memory numbers' ranges the API checks are those its
+// description gives, in every schema that names them; the migration's checks
+// hold the same.
 func TestTheReplayRangesAreTheSpecs(t *testing.T) {
 	raw, err := os.ReadFile("../../../api/openapi.yaml")
 	if err != nil {
@@ -28,7 +28,12 @@ func TestTheReplayRangesAreTheSpecs(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range replayRanges(settingsRequest{}) {
+	ranges := replayRanges(settingsRequest{})
+	ranges = append(ranges,
+		replayRange{"memory_max_chars", nil, minMemoryMaxChars, maxMemoryMaxChars},
+		replayRange{"memory_always_bytes", nil, minMemoryAlwaysBytes, maxMemoryAlwaysBytes},
+		replayRange{"memory_max_per_owner", nil, minMemoryMaxPerOwner, maxMemoryMaxPerOwner})
+	for _, r := range ranges {
 		seen := 0
 		for name, schema := range spec.Components.Schemas {
 			p, ok := schema.Properties[r.name]
