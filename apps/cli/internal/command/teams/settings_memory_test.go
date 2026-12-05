@@ -1,0 +1,81 @@
+package teams
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/cli/internal/clitest"
+)
+
+const memorySaved = `{"model":{"name":"gpt-5","max_tokens":4096},"judge_model":null,
+  "search":{"provider":"none","url":null,"key_set":false},
+  "improvement":false,"compaction_messages":100,
+  "memory":true,"memory_user":false,"memory_max_chars":500,"memory_always_bytes":2048,"memory_max_per_owner":200,
+  "updated_at":"2026-12-05T09:00:00Z"}`
+
+func TestSettingsShowDisplaysMemory(t *testing.T) {
+	settingsRoutes(t, memorySaved, http.StatusOK)
+	out, err := clitest.Execute(t, commands, "teams", "settings", "show", teamID)
+	if err != nil {
+		t.Fatalf("show: %v", err)
+	}
+	for _, want := range []string{"memory", "people's own off", "500 characters a memory", "2048 bytes always", "200 an owner"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTheMemorySettingsAreSentOnlyWhenGiven(t *testing.T) {
+	body, _, err := set(t, memorySaved, "--improvement", "on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range body {
+		if strings.HasPrefix(k, "memory") {
+			t.Errorf("%s sent without a flag", k)
+		}
+	}
+	body, _, err = set(t, memorySaved, "--memory", "off", "--memory-user", "on", "--memory-max-chars", "800",
+		"--memory-always-bytes", "4096", "--memory-max-per-owner", "50")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"memory": false, "memory_user": true, "memory_max_chars": float64(800),
+		"memory_always_bytes": float64(4096), "memory_max_per_owner": float64(50),
+	}
+	for k, v := range want {
+		if body[k] != v {
+			t.Errorf("%s = %v, want %v", k, body[k], v)
+		}
+	}
+}
+
+func TestTheMemorySettingsOutOfRangeRefuseBeforeSending(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"--memory", "yes"}, "on or off"},
+		{[]string{"--memory-user", "no"}, "on or off"},
+		{[]string{"--memory-max-chars", "99"}, "100 to 2000"},
+		{[]string{"--memory-max-chars", "2001"}, "100 to 2000"},
+		{[]string{"--memory-always-bytes", "511"}, "512 to 8192"},
+		{[]string{"--memory-always-bytes", "8193"}, "512 to 8192"},
+		{[]string{"--memory-max-per-owner", "9"}, "10 to 1000"},
+		{[]string{"--memory-max-per-owner", "1001"}, "10 to 1000"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			script := settingsRoutes(t, memorySaved, http.StatusOK)
+			_, err := clitest.Execute(t, commands, append([]string{"teams", "settings", "set", teamID}, tc.args...)...)
+			if err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("err = %v, want %q", err, tc.says)
+			}
+			if len(script.All()) != 0 {
+				t.Errorf("a refused flag made %d requests", len(script.All()))
+			}
+		})
+	}
+}
