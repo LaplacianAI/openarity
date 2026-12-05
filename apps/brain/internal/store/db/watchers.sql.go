@@ -1467,6 +1467,39 @@ func (q *Queries) WatcherIDByName(ctx context.Context, arg WatcherIDByNameParams
 	return id, err
 }
 
+const watcherIDsByYesCode = `-- name: WatcherIDsByYesCode :many
+SELECT id FROM watchers
+WHERE team_id = $1 AND created_by = $2::uuid
+  AND yes_code = $3::text AND status <> 'deleted'
+`
+
+type WatcherIDsByYesCodeParams struct {
+	TeamID uuid.UUID
+	Maker  uuid.UUID
+	Code   string
+}
+
+// The maker's watchers waiting on a yes code, as ScheduleIDsByYesCode.
+func (q *Queries) WatcherIDsByYesCode(ctx context.Context, arg WatcherIDsByYesCodeParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, watcherIDsByYesCode, arg.TeamID, arg.Maker, arg.Code)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchersReadyToRelease = `-- name: WatchersReadyToRelease :many
 SELECT w.id, w.team_id FROM watchers w
 WHERE w.source = 'webhook' AND w.status = 'active' AND w.id > $1::uuid

@@ -1148,6 +1148,40 @@ func (q *Queries) ScheduleIDByName(ctx context.Context, arg ScheduleIDByNamePara
 	return id, err
 }
 
+const scheduleIDsByYesCode = `-- name: ScheduleIDsByYesCode :many
+SELECT id FROM schedules
+WHERE team_id = $1 AND created_by = $2::uuid
+  AND yes_code = $3::text AND status <> 'deleted'
+`
+
+type ScheduleIDsByYesCodeParams struct {
+	TeamID uuid.UUID
+	Maker  uuid.UUID
+	Code   string
+}
+
+// The maker's schedules waiting on a yes code: a proposal, or a change held
+// for their yes. A confirm may name one by the code the person was told.
+func (q *Queries) ScheduleIDsByYesCode(ctx context.Context, arg ScheduleIDsByYesCodeParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, scheduleIDsByYesCode, arg.TeamID, arg.Maker, arg.Code)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setFireOutcome = `-- name: SetFireOutcome :one
 UPDATE schedule_fires SET outcome = $1
 WHERE run_id = $2 AND outcome IN ('started', 'late', 'catch_up')

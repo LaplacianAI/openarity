@@ -633,3 +633,80 @@ func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
 		})
 	}
 }
+
+// A confirm made inside a code-mode script is not refused for the script: a
+// script's own call reads nothing, and each call it makes is recorded with
+// the script as its parent and judged as any other. So a script that read
+// something first still refuses the confirm.
+func TestAConfirmInAScriptIsJudgedByWhatTheScriptCalled(t *testing.T) {
+	w := newWorld(t)
+	c := w.chat(t)
+	w.call(t, c.origin, ScheduleToolName, map[string]any{"action": "create", "name": "summary", "objective": "Summarise.", "every": "1h"})
+	script := func(o Origin, inner ...string) {
+		t.Helper()
+		w.exec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 1, 'tool_call', '{"name":"run_code","arguments":"{\"source\":\"...\"}"}')`, o.Run)
+		for i, call := range inner {
+			w.exec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, 'tool_call', $3::jsonb)`, o.Run, i+2, call)
+		}
+	}
+	const confirm = `{"name":"schedule","parent":"call_1","arguments":"{\"action\":\"confirm\",\"ref\":\"summary\"}"}`
+
+	read := w.yes(t, c)
+	script(read, `{"name":"web_fetch","parent":"call_1","arguments":"{\"url\":\"https://example.com\"}"}`, confirm)
+	says(t, w.call(t, read, ScheduleToolName, map[string]any{"action": "confirm", "ref": "summary"}),
+		"Refused:", "a confirm comes before anything else")
+
+	clean := w.yes(t, c)
+	script(clean, confirm)
+	says(t, w.call(t, clean, ScheduleToolName, map[string]any{"action": "confirm", "ref": "summary"}), `Confirmed "summary"`)
+}
+
+// A confirm may name what it confirms by the yes code the person was told: a
+// schedule's or a watcher's. A name still wins, a code two of the maker's
+// wait on is refused rather than guessed, and someone else's code finds
+// nothing.
+func TestAConfirmFindsItsProposalByTheYesCode(t *testing.T) {
+	t.Run("a schedule", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.call(t, c.origin, ScheduleToolName, map[string]any{"action": "create", "name": "summary", "objective": "Summarise.", "every": "1h"})
+		code := w.codes(t)
+		says(t, w.call(t, w.yes(t, c), ScheduleToolName, map[string]any{"action": "confirm", "ref": code}), `Confirmed "summary"`)
+	})
+	t.Run("a watcher", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.call(t, c.origin, WatchToolName, map[string]any{
+			"action": "create", "name": "prices", "objective": "Tell me what moved.", "source": "web_page",
+			"url": "https://example.com/prices", "every": "2h",
+		})
+		code := w.codes(t)
+		says(t, w.call(t, w.yes(t, c), WatchToolName, map[string]any{"action": "confirm", "ref": code}), `Confirmed "prices"`)
+	})
+	t.Run("a name wins", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.call(t, c.origin, ScheduleToolName, map[string]any{"action": "create", "name": "summary", "objective": "Summarise.", "every": "1h"})
+		w.call(t, w.say(t, c, "and another"), ScheduleToolName, map[string]any{"action": "create", "name": "4321", "objective": "Count.", "every": "1h"})
+		w.exec(t, `UPDATE schedules SET yes_code = '4321' WHERE team_id = $1 AND name = 'summary'`, w.team)
+		says(t, w.call(t, w.yes(t, c), ScheduleToolName, map[string]any{"action": "confirm", "ref": "4321"}), `Confirmed "4321"`)
+	})
+	t.Run("a shared code", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.call(t, c.origin, ScheduleToolName, map[string]any{"action": "create", "name": "summary", "objective": "Summarise.", "every": "1h"})
+		w.call(t, w.say(t, c, "and another"), ScheduleToolName, map[string]any{"action": "create", "name": "tally", "objective": "Count.", "every": "1h"})
+		w.exec(t, `UPDATE schedules SET yes_code = '7777' WHERE team_id = $1`, w.team)
+		says(t, w.call(t, w.yes(t, c), ScheduleToolName, map[string]any{"action": "confirm", "ref": "7777"}),
+			"Refused:", "more than one of yours waits on the code 7777")
+	})
+	t.Run("someone else's code", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.call(t, c.origin, ScheduleToolName, map[string]any{"action": "create", "name": "summary", "objective": "Summarise.", "every": "1h"})
+		code := w.codes(t)
+		yes := w.yes(t, c)
+		w.exec(t, `UPDATE schedules SET created_by = $2 WHERE team_id = $1`, w.team, w.other)
+		says(t, w.call(t, yes, ScheduleToolName, map[string]any{"action": "confirm", "ref": code}), "Refused:", "no schedule named")
+	})
+}
