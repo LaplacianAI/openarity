@@ -105,16 +105,18 @@ FROM run_feedback WHERE run_id = $1;
 -- name: GetRunFinishedSeq :one
 SELECT session_seq FROM run_events WHERE run_id = $1 AND kind = 'finished';
 
--- What people said in a session before a point, newest first.
+-- What people said in a session before a point, newest first, with how
+-- their mentions are shown to a model.
 -- name: ListMessagesBefore :many
-SELECT sender_name, text, user_id, session_seq FROM messages
+SELECT sender_name, text, mentions, user_id, session_seq FROM messages
 WHERE session_id = sqlc.arg(session_id) AND NOT answer AND session_seq < sqlc.arg(before)::bigint
 ORDER BY session_seq DESC
 LIMIT sqlc.arg(page_size);
 
--- What people said in a session after a point, oldest first.
+-- What people said in a session after a point, oldest first, with how
+-- their mentions are shown to a model.
 -- name: ListMessagesAfter :many
-SELECT sender_name, text, user_id, session_seq FROM messages
+SELECT sender_name, text, mentions, user_id, session_seq FROM messages
 WHERE session_id = sqlc.arg(session_id) AND NOT answer AND session_seq > sqlc.arg(after)::bigint
 ORDER BY session_seq
 LIMIT sqlc.arg(page_size);

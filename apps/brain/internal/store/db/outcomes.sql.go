@@ -227,7 +227,7 @@ func (q *Queries) GetRunOutcomeView(ctx context.Context, arg GetRunOutcomeViewPa
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT sender_name, text, user_id, session_seq FROM messages
+SELECT sender_name, text, mentions, user_id, session_seq FROM messages
 WHERE session_id = $1 AND NOT answer AND session_seq > $2::bigint
 ORDER BY session_seq
 LIMIT $3
@@ -242,11 +242,13 @@ type ListMessagesAfterParams struct {
 type ListMessagesAfterRow struct {
 	SenderName string
 	Text       string
+	Mentions   []byte
 	UserID     uuid.UUID
 	SessionSeq *int64
 }
 
-// What people said in a session after a point, oldest first.
+// What people said in a session after a point, oldest first, with how
+// their mentions are shown to a model.
 func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]ListMessagesAfterRow, error) {
 	rows, err := q.db.Query(ctx, listMessagesAfter, arg.SessionID, arg.After, arg.PageSize)
 	if err != nil {
@@ -259,6 +261,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 		if err := rows.Scan(
 			&i.SenderName,
 			&i.Text,
+			&i.Mentions,
 			&i.UserID,
 			&i.SessionSeq,
 		); err != nil {
@@ -273,7 +276,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const listMessagesBefore = `-- name: ListMessagesBefore :many
-SELECT sender_name, text, user_id, session_seq FROM messages
+SELECT sender_name, text, mentions, user_id, session_seq FROM messages
 WHERE session_id = $1 AND NOT answer AND session_seq < $2::bigint
 ORDER BY session_seq DESC
 LIMIT $3
@@ -288,11 +291,13 @@ type ListMessagesBeforeParams struct {
 type ListMessagesBeforeRow struct {
 	SenderName string
 	Text       string
+	Mentions   []byte
 	UserID     uuid.UUID
 	SessionSeq *int64
 }
 
-// What people said in a session before a point, newest first.
+// What people said in a session before a point, newest first, with how
+// their mentions are shown to a model.
 func (q *Queries) ListMessagesBefore(ctx context.Context, arg ListMessagesBeforeParams) ([]ListMessagesBeforeRow, error) {
 	rows, err := q.db.Query(ctx, listMessagesBefore, arg.SessionID, arg.Before, arg.PageSize)
 	if err != nil {
@@ -305,6 +310,7 @@ func (q *Queries) ListMessagesBefore(ctx context.Context, arg ListMessagesBefore
 		if err := rows.Scan(
 			&i.SenderName,
 			&i.Text,
+			&i.Mentions,
 			&i.UserID,
 			&i.SessionSeq,
 		); err != nil {

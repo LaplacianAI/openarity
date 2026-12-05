@@ -856,7 +856,8 @@ func (q *Queries) IdleSessionOf(ctx context.Context, id uuid.UUID) (IdleSessionO
 
 const listMessagesSinceLastRun = `-- name: ListMessagesSinceLastRun :many
 SELECT m.text, m.received_at AS at,
-       coalesce(nullif(m.sender_name, ''), u.email, '')::text AS author
+       coalesce(nullif(m.sender_name, ''), u.email, '')::text AS author,
+       m.mentions
 FROM messages m
 LEFT JOIN users u ON u.id = m.user_id
 WHERE m.session_id = $1::uuid
@@ -881,9 +882,10 @@ type ListMessagesSinceLastRunParams struct {
 }
 
 type ListMessagesSinceLastRunRow struct {
-	Text   string
-	At     time.Time
-	Author string
+	Text     string
+	At       time.Time
+	Author   string
+	Mentions []byte
 }
 
 // What a session's people said since its previous top-level run finished, for
@@ -905,7 +907,12 @@ func (q *Queries) ListMessagesSinceLastRun(ctx context.Context, arg ListMessages
 	var items []ListMessagesSinceLastRunRow
 	for rows.Next() {
 		var i ListMessagesSinceLastRunRow
-		if err := rows.Scan(&i.Text, &i.At, &i.Author); err != nil {
+		if err := rows.Scan(
+			&i.Text,
+			&i.At,
+			&i.Author,
+			&i.Mentions,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -40,6 +40,17 @@ type Mention struct {
 	SenderRef   string
 	DisplayName string
 	IsUs        bool
+	// Token is the text the message names them by, exactly as it appears in
+	// Text; empty when the platform keeps no such text. Only a mention with
+	// one is shown to a model by name. One that is not in the text, or is too
+	// long, is dropped as the message is kept (mention.Keep), never the
+	// message.
+	Token string
+	// Handle is what a model is shown to name them back by: @ and letters or
+	// digits. It must never be a phone number: a provider that knows only
+	// the number leaves it empty, and the person is shown by name. Only the
+	// provider can tell a number from an id, so the gateway trusts it here.
+	Handle string
 }
 
 type Attachment struct {

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/workroom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -119,14 +120,14 @@ func gather(ctx context.Context, r Reads, runID uuid.UUID, full bool) (evidence,
 		}
 		slices.Reverse(prior)
 		for _, m := range prior {
-			ev.context = append(ev.context, speaker(m.SenderName)+": "+clip(m.Text, contextChars))
+			ev.context = append(ev.context, speaker(m.SenderName)+": "+clip(mention.Render(m.Text, m.Mentions), contextChars))
 		}
 		later, err := r.ListMessagesAfter(ctx, db.ListMessagesAfterParams{SessionID: root.SessionID, After: *seq, PageSize: after})
 		if err != nil {
 			return evidence{}, fmt.Errorf("reading what came after the run: %w", err)
 		}
 		for _, m := range later {
-			ev.next = append(ev.next, speaker(m.SenderName)+": "+clip(m.Text, nextChars))
+			ev.next = append(ev.next, speaker(m.SenderName)+": "+clip(mention.Render(m.Text, m.Mentions), nextChars))
 		}
 	}
 
