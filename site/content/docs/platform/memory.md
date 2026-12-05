@@ -74,8 +74,9 @@ conversation's, and `/teams/{id}/me/memories` for your own.
 - **The team's** takes `memory:write`, which admins, approvers and members
   hold; guests do not.
 - **An agent's** takes `agent:write`, as changing the agent does.
-- **A conversation's** takes `session:read_all`, which only admins hold, since
-  it says what a group conversation settled.
+- **A conversation's** takes `memory:write` and `session:read_all`, which only
+  admins hold, since it says what a group conversation settled; reading it
+  takes `session:read_all` too.
 - **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
   guest keeps none; any member may read and delete their own.
 

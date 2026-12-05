@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -67,7 +68,7 @@ type owner struct {
 func (o *owner) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&o.agent, "agent", "", "an agent's memory, by name or id")
 	cmd.Flags().StringVar(&o.conversation, "conversation", "", "a group conversation's memory, by id")
-	cmd.Flags().BoolVar(&o.mine, "mine", false, "your own memory; a list cuts each to a line, and -o json shows it whole")
+	cmd.Flags().BoolVar(&o.mine, "mine", false, "your own memory")
 	cmd.MarkFlagsMutuallyExclusive("agent", "conversation", "mine")
 }
 
@@ -108,7 +109,7 @@ func (r resolved) needs(write bool) string {
 		if write {
 			return writePermission + " and session:read_all"
 		}
-		return "session:read_all"
+		return readPermission + " and session:read_all"
 	case client.AddMemoryRequestScopeTeam:
 	}
 	if write {
@@ -206,6 +207,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 		},
 	}
 	o.bind(cmd)
+	cmd.Flags().Lookup("mine").Usage = "your own memory; each is cut to a line, and -o json shows it whole"
 	paging.Flags(cmd)
 	cmd.Flags().BoolVar(&dropped, "dropped", false, "the dropped and replaced ones too")
 	cmd.Flags().StringVar(&query, "query", "", "only those whose text holds this, ignoring case")
@@ -248,23 +250,36 @@ func alwaysWord(cmd *cobra.Command, text []string) error {
 		return nil
 	}
 	for _, w := range text {
-		if s := strings.ToLower(strings.TrimSpace(w)); s == "true" || s == "false" {
-			return fmt.Errorf("--always takes =true or =false; write --always=%s (a text of only %q is refused with --always)", s, s)
+		if v, err := strconv.ParseBool(strings.TrimSpace(w)); err == nil {
+			return fmt.Errorf("%q beside --always reads as its value, which takes =: write --always=%t, "+
+				"or quote the text if %q belongs in it", w, v, w)
 		}
 	}
 	return nil
 }
 
+// ownWrite is what a write by id may need: only memory:write for your own.
+func ownWrite(mine bool) string {
+	if mine {
+		return writePermission
+	}
+	return writeByID
+}
+
 // mineHint adds to a memory not found where else it may be: your own are
 // reached only with --mine, and the team's only without it.
-func mineHint(err error, mine bool) error {
+func mineHint(err error, mine, takesMine bool) error {
 	if err == nil || !strings.Contains(err.Error(), "memory not found") {
 		return err
 	}
-	if mine {
+	switch {
+	case mine:
 		return fmt.Errorf("%w; --mine reaches only your own memory", err)
+	case takesMine:
+		return fmt.Errorf("%w; your own memory is reached with --mine", err)
+	default:
+		return fmt.Errorf("%w; your own memory is not read here: `oa memory list <team> --mine -o json` shows it whole", err)
 	}
-	return fmt.Errorf("%w; your own memory is reached with --mine (edit and rm only)", err)
 }
 
 // row is one memory in a list: its id, whether it is always in the prompt,
@@ -322,7 +337,7 @@ func newAddCmd(opts *cli.Options) *cobra.Command {
 				return errors.New("a memory needs some text")
 			}
 			var valid *openapi_types.Date
-			if date != "" {
+			if cmd.Flags().Changed("until") {
 				var err error
 				if valid, err = until(date); err != nil {
 					return err
@@ -373,7 +388,7 @@ func newGetCmd(opts *cli.Options) *cobra.Command {
 			}
 			m, err := cli.Result(api.GetMemoryWithResponse(cmd.Context(), team, id))
 			if err != nil {
-				return mineHint(cli.Needs(err, readByID), false)
+				return mineHint(cli.Needs(err, readByID), false, false)
 			}
 			return printMemory(opts, m, "")
 		},
@@ -443,7 +458,7 @@ func newEditCmd(opts *cli.Options) *cobra.Command {
 					"application/json", bytes.NewReader(raw)))
 			}
 			if err != nil {
-				return mineHint(cli.Needs(err, writeByID), mine)
+				return mineHint(cli.Needs(err, ownWrite(mine)), mine, true)
 			}
 			return printMemory(opts, m, "edited")
 		},
@@ -475,7 +490,7 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 				err = cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id))
 			}
 			if err != nil {
-				return mineHint(cli.Needs(err, writeByID), mine)
+				return mineHint(cli.Needs(err, ownWrite(mine)), mine, true)
 			}
 			return opts.Out.Print(map[string]string{"id": id.String(), "status": did}, printer.Options{
 				Table: func(table *printer.Table) {
@@ -501,7 +516,7 @@ func newRestoreCmd(opts *cli.Options) *cobra.Command {
 			}
 			m, err := cli.Result(api.RestoreMemoryWithResponse(cmd.Context(), team, id))
 			if err != nil {
-				return mineHint(cli.Needs(err, writeByID), false)
+				return mineHint(cli.Needs(err, writeByID), false, false)
 			}
 			return printMemory(opts, m, "restored")
 		},
@@ -520,7 +535,7 @@ func newHistoryCmd(opts *cli.Options) *cobra.Command {
 			}
 			got, err := cli.Result(api.GetMemoryHistoryWithResponse(cmd.Context(), team, id))
 			if err != nil {
-				return mineHint(cli.Needs(err, readByID), false)
+				return mineHint(cli.Needs(err, readByID), false, false)
 			}
 			versions := make([]client.Memory, 0, len(*got))
 			versions = append(versions, *got...)

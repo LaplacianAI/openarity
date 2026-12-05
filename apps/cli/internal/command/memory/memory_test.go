@@ -174,6 +174,8 @@ func TestARefusedCommandSendsNothing(t *testing.T) {
 		"edit always false":   {"edit", "acme", memoryID, "--always", "false"},
 		"edit always TRUE":    {"edit", "acme", memoryID, "--always", "TRUE"},
 		"edit mine always":    {"edit", "acme", memoryID, "--mine", "--always", "false"},
+		"add until empty":     {"add", "acme", "x", "--until", ""},
+		"edit always 0":       {"edit", "acme", memoryID, "--always", "0"},
 		"until empty":         {"edit", "acme", memoryID, "--until", "", "--always=true"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -301,16 +303,22 @@ func TestARefusalNamesWhatEachOwnerNeeds(t *testing.T) {
 		args []string
 		want string
 	}{
-		"the team's":         {[]string{"add", "acme", "Prod runs on GCP."}, "memory:write in that team"},
-		"an agent's":         {[]string{"add", "acme", "--agent", "deployer", "Infra-live."}, "memory:write and agent:write"},
-		"a conversation's":   {[]string{"list", "acme", "--conversation", sessionID}, "session:read_all"},
-		"reading the team's": {[]string{"list", "acme"}, "memory:read"},
-		"a conversation add": {[]string{"add", "acme", "--conversation", sessionID, "Release 3.2."}, "memory:write and session:read_all"},
+		"the team's":          {[]string{"add", "acme", "Prod runs on GCP."}, "memory:write in that team"},
+		"an agent's":          {[]string{"add", "acme", "--agent", "deployer", "Infra-live."}, "memory:write and agent:write"},
+		"reading the team's":  {[]string{"list", "acme"}, "memory:read"},
+		"a conversation add":  {[]string{"add", "acme", "--conversation", sessionID, "Release 3.2."}, "memory:write and session:read_all"},
+		"a conversation read": {[]string{"list", "acme", "--conversation", sessionID}, "memory:read and session:read_all"},
+		"an edit by id":       {[]string{"edit", "acme", memoryID, "x"}, "agent:write as well for an agent's"},
+		"your own edit":       {[]string{"edit", "acme", memoryID, "--mine", "x"}, "memory:write in that team"},
+		"a get by id":         {[]string{"get", "acme", memoryID}, "session:read_all for a conversation's"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clitest.Routes(t, routes(map[string]clitest.Reply{
-				"POST /teams/{id}/memories": forbidden,
-				"GET /teams/{id}/memories":  forbidden,
+				"POST /teams/{id}/memories":           forbidden,
+				"GET /teams/{id}/memories":            forbidden,
+				"PATCH /teams/{id}/memories/{mid}":    forbidden,
+				"PATCH /teams/{id}/me/memories/{mid}": forbidden,
+				"GET /teams/{id}/memories/{mid}":      forbidden,
 			}))
 			_, err := clitest.Execute(t, commands, append([]string{"memory"}, c.args...)...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -434,4 +442,26 @@ func TestForgetWithoutATerminalNeedsYes(t *testing.T) {
 		t.Errorf("err = %v, want it to ask for --yes", err)
 	}
 	nothingWritten(t, script)
+}
+
+// A quoted text that holds a true or false word is the person's text, and
+// kept; only a word of its own beside --always is taken for the flag's value.
+func TestAQuotedTextWithABoolWordIsKept(t *testing.T) {
+	script := clitest.Routes(t, routes(nil))
+	if _, err := clitest.Execute(t, commands, "memory", "add", "acme", "The flag is false in prod.", "--always"); err != nil {
+		t.Fatal(err)
+	}
+	if body := sent(t, script, http.MethodPost, teamPath); body["text"] != "The flag is false in prod." || body["always"] != true {
+		t.Errorf("sent %v, want the quoted text kept and always", body)
+	}
+}
+
+func TestRmHasNoDeleteAlias(t *testing.T) {
+	out, err := clitest.Execute(t, commands, "memory", "rm", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Aliases:\n  rm, drop\n") {
+		t.Errorf("rm's aliases are not rm and drop alone:\n%s", out)
+	}
 }
