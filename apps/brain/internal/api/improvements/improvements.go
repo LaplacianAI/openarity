@@ -603,8 +603,10 @@ func withMemory(v *view, row db.ImprovementProposal, p proposals.Proposal, f mem
 			if a.SessionID != nil {
 				v.Conversation = f.conversation(*a.SessionID)
 			}
-			open := v.Conversation == nil || v.Conversation.Readable
-			if a.SpeakerID != nil && (f.approver || open || *a.SpeakerID == f.viewer) {
+			// A request asked in a conversation that could not be read is
+			// treated as closed, not open.
+			conversationOpen := a.SessionID == nil || (v.Conversation != nil && v.Conversation.Readable)
+			if a.SpeakerID != nil && (f.approver || conversationOpen || *a.SpeakerID == f.viewer) {
 				v.Speaker = &ref{ID: *a.SpeakerID, Name: a.SpeakerName}
 			}
 		}

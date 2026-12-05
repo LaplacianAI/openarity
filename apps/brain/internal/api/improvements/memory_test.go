@@ -683,6 +683,18 @@ func TestTheSpeakerIsToldOnlyToWhoMayKnow(t *testing.T) {
 	if s := speaker(); s == nil || s.Name != "Priya" {
 		t.Errorf("an approver: speaker = %+v, want Priya", s)
 	}
+
+	// The speaker themself, holding nothing, is told it was them.
+	if _, err := w.raw.Exec(t.Context(), `UPDATE memory_requests SET user_id = $1 WHERE id = $2`, w.user, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, w.team, w.user); err != nil {
+		t.Fatal(err)
+	}
+	w.holds = map[authz.Action]bool{}
+	if s := speaker(); s == nil || s.ID != w.user {
+		t.Errorf("the speaker themself: speaker = %+v, want them", s)
+	}
 }
 
 // The same fact is the same text, in every prompt or not, until the same
@@ -693,10 +705,21 @@ func TestTheSameFactIsTheWholeFact(t *testing.T) {
 	plain := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, teamFact("Prod runs on GKE."))
 	always := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, &proposals.MemoryState{Scope: "team", Text: "Prod runs on GKE.", Always: true})
 	ending := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, &proposals.MemoryState{Scope: "team", Text: "Prod runs on GKE.", ValidUntil: &until})
+	twin := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, &proposals.MemoryState{Scope: "team", Text: "Prod runs on GKE.", Always: true})
 	w.mustDecide(t, plain.ID, "approve")
-	for _, id := range []uuid.UUID{always.ID, ending.ID} {
+	for _, id := range []uuid.UUID{always.ID, ending.ID, twin.ID} {
 		if s := w.status(t, id); s != "waiting" {
 			t.Errorf("proposal %s is %s, want still waiting", id, s)
 		}
+	}
+
+	// Approving the always one withdraws its exact twin, and still leaves
+	// the one with an end day.
+	w.mustDecide(t, always.ID, "approve")
+	if s := w.status(t, twin.ID); s != "withdrawn" {
+		t.Errorf("the exact twin is %s, want withdrawn", s)
+	}
+	if s := w.status(t, ending.ID); s != "waiting" {
+		t.Errorf("the one with an end day is %s, want still waiting", s)
 	}
 }

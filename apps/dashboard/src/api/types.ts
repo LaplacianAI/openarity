@@ -1301,7 +1301,10 @@ export type Improvement = {
   replay?: ImprovementReplay | null;
   /** A memory proposal's memory: the one it makes, or the one it drops. Null for every other kind. */
   memory?: ImprovementMemory | null;
-  /** Who asked for a memory proposal's memory, while still a member; null for someone who has left. */
+  /**
+   * Who asked for a memory proposal's memory, while still a member; null for someone who has left.
+   * Someone who may not approve is told only when they may open the conversation it was asked in, or asked it themselves.
+   */
   speaker?: NamedRef | null;
   /** Where a memory proposal's memory was asked for, or the conversation whose memory it is. */
   conversation?: ImprovementConversation | null;
