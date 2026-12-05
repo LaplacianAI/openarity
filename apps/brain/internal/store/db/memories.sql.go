@@ -131,7 +131,8 @@ func (q *Queries) GetMemory(ctx context.Context, arg GetMemoryParams) (Memory, e
 }
 
 const getMemorySession = `-- name: GetMemorySession :one
-SELECT id, kind, user_id FROM sessions WHERE team_id = $1 AND id = $2
+SELECT id, kind, user_id, (schedule_id IS NOT NULL OR watcher_id IS NOT NULL)::bool AS automated
+FROM sessions WHERE team_id = $1 AND id = $2
 `
 
 type GetMemorySessionParams struct {
@@ -140,17 +141,24 @@ type GetMemorySessionParams struct {
 }
 
 type GetMemorySessionRow struct {
-	ID     uuid.UUID
-	Kind   string
-	UserID *uuid.UUID
+	ID        uuid.UUID
+	Kind      string
+	UserID    *uuid.UUID
+	Automated bool
 }
 
 // A session's kind and person, for whether it holds conversation memory and
-// whose direct chat it is.
+// whose direct chat it is; and whether a schedule or a watcher runs in it,
+// where nobody is there to ask for their own memory.
 func (q *Queries) GetMemorySession(ctx context.Context, arg GetMemorySessionParams) (GetMemorySessionRow, error) {
 	row := q.db.QueryRow(ctx, getMemorySession, arg.TeamID, arg.ID)
 	var i GetMemorySessionRow
-	err := row.Scan(&i.ID, &i.Kind, &i.UserID)
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.UserID,
+		&i.Automated,
+	)
 	return i, err
 }
 

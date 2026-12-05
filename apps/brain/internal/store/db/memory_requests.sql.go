@@ -7,9 +7,131 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const claimMemoryRequest = `-- name: ClaimMemoryRequest :one
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
+`
+
+// A queued request held while it is finished, so two workers finish it
+// once: the second finds it held, or no longer queued.
+func (q *Queries) ClaimMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryRequest, error) {
+	row := q.db.QueryRow(ctx, claimMemoryRequest, id)
+	var i MemoryRequest
+	err := row.Scan(
+		&i.ID,
+		&i.TeamID,
+		&i.RunID,
+		&i.SessionID,
+		&i.AgentID,
+		&i.UserID,
+		&i.Scope,
+		&i.Text,
+		&i.Always,
+		&i.Correction,
+		&i.Outsider,
+		&i.Status,
+		&i.MemoryID,
+		&i.ProposalID,
+		&i.DuplicateOf,
+		&i.Reason,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const countRunMemoryRequests = `-- name: CountRunMemoryRequests :one
+SELECT count(*)::int FROM memory_requests WHERE run_id = $1::uuid
+`
+
+// How many times a run has asked, against its cap.
+func (q *Queries) CountRunMemoryRequests(ctx context.Context, runID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countRunMemoryRequests, runID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const finishMemoryRequest = `-- name: FinishMemoryRequest :exec
+UPDATE memory_requests
+SET status = $1, memory_id = $2, proposal_id = $3,
+    duplicate_of = $4, reason = $5, finished_at = now()
+WHERE id = $6 AND status = 'queued'
+`
+
+type FinishMemoryRequestParams struct {
+	Status      string
+	MemoryID    *uuid.UUID
+	ProposalID  *uuid.UUID
+	DuplicateOf *uuid.UUID
+	Reason      *string
+	ID          uuid.UUID
+}
+
+func (q *Queries) FinishMemoryRequest(ctx context.Context, arg FinishMemoryRequestParams) error {
+	_, err := q.db.Exec(ctx, finishMemoryRequest,
+		arg.Status,
+		arg.MemoryID,
+		arg.ProposalID,
+		arg.DuplicateOf,
+		arg.Reason,
+		arg.ID,
+	)
+	return err
+}
+
+const getMemoryRequest = `-- name: GetMemoryRequest :one
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at FROM memory_requests WHERE id = $1
+`
+
+func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryRequest, error) {
+	row := q.db.QueryRow(ctx, getMemoryRequest, id)
+	var i MemoryRequest
+	err := row.Scan(
+		&i.ID,
+		&i.TeamID,
+		&i.RunID,
+		&i.SessionID,
+		&i.AgentID,
+		&i.UserID,
+		&i.Scope,
+		&i.Text,
+		&i.Always,
+		&i.Correction,
+		&i.Outsider,
+		&i.Status,
+		&i.MemoryID,
+		&i.ProposalID,
+		&i.DuplicateOf,
+		&i.Reason,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const getMemoryRequestInput = `-- name: GetMemoryRequestInput :one
+SELECT r.input, coalesce(u.name, u.email, '')::text AS speaker
+FROM runs r LEFT JOIN users u ON u.id = r.user_id
+WHERE r.id = $1
+`
+
+type GetMemoryRequestInputRow struct {
+	Input   string
+	Speaker string
+}
+
+// What the run was asked, for making a request clear on its own.
+func (q *Queries) GetMemoryRequestInput(ctx context.Context, id uuid.UUID) (GetMemoryRequestInputRow, error) {
+	row := q.db.QueryRow(ctx, getMemoryRequestInput, id)
+	var i GetMemoryRequestInputRow
+	err := row.Scan(&i.Input, &i.Speaker)
+	return i, err
+}
 
 const getMemoryRequestRun = `-- name: GetMemoryRequestRun :one
 SELECT run_id FROM memory_requests WHERE id = $1 AND team_id = $2
@@ -26,4 +148,182 @@ func (q *Queries) GetMemoryRequestRun(ctx context.Context, arg GetMemoryRequestR
 	var run_id *uuid.UUID
 	err := row.Scan(&run_id)
 	return run_id, err
+}
+
+const getMemorySortSettings = `-- name: GetMemorySortSettings :one
+SELECT coalesce(ts.memory, true)::bool AS memory, coalesce(ts.memory_user, true)::bool AS memory_user,
+       coalesce(ts.memory_max_chars, 500)::int AS max_chars,
+       coalesce(ts.memory_max_per_owner, 200)::int AS max_per_owner,
+       coalesce(ts.timezone, 'UTC')::text AS timezone,
+       ts.model_name, ts.model_max_tokens, ts.model_temperature,
+       ts.judge_model_name, ts.judge_model_max_tokens, ts.judge_model_temperature
+FROM teams t LEFT JOIN team_settings ts ON ts.team_id = t.id
+WHERE t.id = $1
+`
+
+type GetMemorySortSettingsRow struct {
+	Memory                bool
+	MemoryUser            bool
+	MaxChars              int32
+	MaxPerOwner           int32
+	Timezone              string
+	ModelName             *string
+	ModelMaxTokens        *int32
+	ModelTemperature      *float64
+	JudgeModelName        *string
+	JudgeModelMaxTokens   *int32
+	JudgeModelTemperature *float64
+}
+
+// What sorting a request reads: the team's settings for memory, its model
+// and its zone, and the run's input.
+func (q *Queries) GetMemorySortSettings(ctx context.Context, id uuid.UUID) (GetMemorySortSettingsRow, error) {
+	row := q.db.QueryRow(ctx, getMemorySortSettings, id)
+	var i GetMemorySortSettingsRow
+	err := row.Scan(
+		&i.Memory,
+		&i.MemoryUser,
+		&i.MaxChars,
+		&i.MaxPerOwner,
+		&i.Timezone,
+		&i.ModelName,
+		&i.ModelMaxTokens,
+		&i.ModelTemperature,
+		&i.JudgeModelName,
+		&i.JudgeModelMaxTokens,
+		&i.JudgeModelTemperature,
+	)
+	return i, err
+}
+
+const insertMemoryRequest = `-- name: InsertMemoryRequest :one
+INSERT INTO memory_requests (
+    team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9, $10
+) RETURNING id
+`
+
+type InsertMemoryRequestParams struct {
+	TeamID     uuid.UUID
+	RunID      *uuid.UUID
+	SessionID  *uuid.UUID
+	AgentID    *uuid.UUID
+	UserID     *uuid.UUID
+	Scope      string
+	Text       string
+	Always     bool
+	Correction bool
+	Outsider   bool
+}
+
+// A run's ask to remember something, queued for the memory job.
+func (q *Queries) InsertMemoryRequest(ctx context.Context, arg InsertMemoryRequestParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertMemoryRequest,
+		arg.TeamID,
+		arg.RunID,
+		arg.SessionID,
+		arg.AgentID,
+		arg.UserID,
+		arg.Scope,
+		arg.Text,
+		arg.Always,
+		arg.Correction,
+		arg.Outsider,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const listOwnerActiveMemories = `-- name: ListOwnerActiveMemories :many
+SELECT id, text FROM memories
+WHERE team_id = $1 AND scope = $2 AND status = 'active'
+  AND agent_id IS NOT DISTINCT FROM $3
+  AND session_id IS NOT DISTINCT FROM $4
+  AND user_id IS NOT DISTINCT FROM $5
+ORDER BY created_at, id
+LIMIT $6
+`
+
+type ListOwnerActiveMemoriesParams struct {
+	TeamID    uuid.UUID
+	Scope     string
+	AgentID   *uuid.UUID
+	SessionID *uuid.UUID
+	UserID    *uuid.UUID
+	PageSize  int32
+}
+
+type ListOwnerActiveMemoriesRow struct {
+	ID   uuid.UUID
+	Text string
+}
+
+// An owner's active memories, which a request is compared with.
+func (q *Queries) ListOwnerActiveMemories(ctx context.Context, arg ListOwnerActiveMemoriesParams) ([]ListOwnerActiveMemoriesRow, error) {
+	rows, err := q.db.Query(ctx, listOwnerActiveMemories,
+		arg.TeamID,
+		arg.Scope,
+		arg.AgentID,
+		arg.SessionID,
+		arg.UserID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOwnerActiveMemoriesRow
+	for rows.Next() {
+		var i ListOwnerActiveMemoriesRow
+		if err := rows.Scan(&i.ID, &i.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnstartedMemoryRequests = `-- name: ListUnstartedMemoryRequests :many
+SELECT id, created_at FROM memory_requests
+WHERE status = 'queued' AND created_at < now() - make_interval(secs => $1::int)
+ORDER BY created_at
+LIMIT $2
+`
+
+type ListUnstartedMemoryRequestsParams struct {
+	AfterSeconds int32
+	PageSize     int32
+}
+
+type ListUnstartedMemoryRequestsRow struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+}
+
+// Requests still queued a while after they were asked: a kick that was
+// lost, or a try that ended without finishing. Oldest first.
+func (q *Queries) ListUnstartedMemoryRequests(ctx context.Context, arg ListUnstartedMemoryRequestsParams) ([]ListUnstartedMemoryRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listUnstartedMemoryRequests, arg.AfterSeconds, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnstartedMemoryRequestsRow
+	for rows.Next() {
+		var i ListUnstartedMemoryRequestsRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

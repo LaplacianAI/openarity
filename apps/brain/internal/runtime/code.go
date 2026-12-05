@@ -16,13 +16,13 @@ var errNoCodeSandbox = errors.New("this agent is in code mode, and this worker c
 // the SDK's own (its skills and read_output). Most a script never reaches:
 // they talk to the person, hand over or show a file (a script drops a call's
 // files), read the conversation back, or start a run, which does not belong
-// in a timed script. graph only reads, so the model searches with it as it
+// in a timed script, or ask to remember, which is said to a person. graph only reads, so the model searches with it as it
 // does out of code mode; in a run that finds tools by search, a script
 // still finds them with it too, as tools.search.
 var codeDirect = []string{
 	DelegateToolName, ReplyToolName, AskToolName, SendFileToolName,
 	HistoryToolName, AttachmentsToolName, ReadAttachmentToolName,
-	PlanToolName, BrowserScreenshotToolName, GraphToolName,
+	PlanToolName, BrowserScreenshotToolName, GraphToolName, RememberToolName,
 }
 
 // codeLimits are code mode's caps, constants until a benchmark shows better
