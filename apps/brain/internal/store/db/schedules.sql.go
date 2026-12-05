@@ -1152,6 +1152,7 @@ const scheduleIDsByYesCode = `-- name: ScheduleIDsByYesCode :many
 SELECT id FROM schedules
 WHERE team_id = $1 AND created_by = $2::uuid
   AND yes_code = $3::text AND status <> 'deleted'
+LIMIT 2
 `
 
 type ScheduleIDsByYesCodeParams struct {

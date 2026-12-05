@@ -1471,6 +1471,7 @@ const watcherIDsByYesCode = `-- name: WatcherIDsByYesCode :many
 SELECT id FROM watchers
 WHERE team_id = $1 AND created_by = $2::uuid
   AND yes_code = $3::text AND status <> 'deleted'
+LIMIT 2
 `
 
 type WatcherIDsByYesCodeParams struct {

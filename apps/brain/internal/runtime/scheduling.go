@@ -102,7 +102,10 @@ func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, bui
 
 // noteReads has every tool the run holds but those that read nothing mark
 // the run as having read, once Build has given it all of them: found ones
-// too, which the graph hands it from Discovery.
+// too, which the graph hands it from Discovery. run_code is never among
+// them: the agent SDK makes it from Spec.Code, after this, and each call a
+// script makes is a call of these marked tools, so a script marks the run
+// only by what it calls (triggers.quietCalls says the same of the record).
 func (built *Built) noteReads() {
 	if built.outside == nil {
 		return
