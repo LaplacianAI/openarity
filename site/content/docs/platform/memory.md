@@ -33,10 +33,11 @@ team's `memory_always_bytes`, 2 KiB unless changed, and one that would pass it
 is refused until another is taken out. A memory is at most
 `memory_max_chars` characters, 500 unless changed.
 
-The team's and an agent's always memories sit in the system prompt, after the
-agent's instructions, so prompt caching keeps working: they change only when
-someone edits them. Yours, or the conversation's, sit in the first message of
-the run, beside the date, and are kept through compaction. When yours and the
+Always memories sit in the system prompt, after the agent's instructions: the
+team's and the agent's first, then yours or the conversation's. The system
+prompt is built afresh for every turn and never kept in the conversation, so
+what changes in memory reaches the next turn, and prompt caching keeps
+working, since memory changes only when someone edits it. When yours and the
 team's disagree, yours win; a conversation's win over the agent's and the
 team's.
 
@@ -80,11 +81,10 @@ version. Your own memory is different: an edit replaces it, and deleting one,
 or forgetting everything, deletes it. Leaving a team deletes what its agents
 remember about you.
 
-A run keeps its first message in the conversation's transcript, and yours or
-the conversation's memory is part of it. Editing, dropping or deleting a memory
-keeps it out of every run that starts afterwards, but the turns already in a
-conversation still hold what they were given, and a later turn of that
-conversation can still read them.
+Since memory is never kept in the conversation, editing, dropping or deleting
+a memory takes it out of the next turn, in that conversation as in any other.
+What a person said in a conversation is another thing: it stays in that
+conversation's history, as every message does.
 
 ## Settings
 

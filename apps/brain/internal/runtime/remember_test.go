@@ -108,25 +108,49 @@ func systemText(b Built) string {
 	return strings.Join(parts, "\n---\n")
 }
 
+// shared is the system prompt every run of the agent is given alike: its
+// cacheable blocks.
+func shared(b Built) string {
+	var parts []string
+	for _, c := range b.Spec.System {
+		if c.Cacheable {
+			parts = append(parts, c.Text)
+		}
+	}
+	return strings.Join(parts, "\n---\n")
+}
+
+// own is the person's or the conversation's block: the system prompt's last,
+// and not cacheable.
+func own(b Built) string {
+	if n := len(b.Spec.System); n > 0 && !b.Spec.System[n-1].Cacheable {
+		return b.Spec.System[n-1].Text
+	}
+	return ""
+}
+
 func TestADirectRunCarriesItsAgentsTheTeamsAndItsPersonsMemory(t *testing.T) {
 	f := newMemoryFixture()
 	f.runIn(f.direct, &f.person)
 
 	b := f.build(t)
 
-	sys := systemText(b)
+	sys := shared(b)
 	for _, want := range []string{"The deploy repo is infra-live.", "Prod runs on GCP."} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt lacks %q:\n%s", want, sys)
 		}
 	}
-	for _, never := range []string{"Another agent's fact.", "Prefers short answers.", "Searched for", "Dropped."} {
-		if strings.Contains(sys, never) {
-			t.Errorf("system prompt holds %q:\n%s", never, sys)
+	for _, never := range []string{"Another agent's fact.", "Searched for", "Dropped."} {
+		if strings.Contains(systemText(b), never) {
+			t.Errorf("system prompt holds %q:\n%s", never, systemText(b))
 		}
 	}
-	if !strings.Contains(b.memory, "Prefers short answers.") || strings.Contains(b.memory, "Someone else's") {
-		t.Errorf("first message's memory = %q, want only the person's own", b.memory)
+	if strings.Contains(sys, "Prefers short answers.") {
+		t.Errorf("the person's memory is in a block every run of the agent shares:\n%s", sys)
+	}
+	if !strings.Contains(own(b), "Prefers short answers.") || strings.Contains(own(b), "Someone else's") {
+		t.Errorf("own memory block = %q, want only the person's own", own(b))
 	}
 	if len(b.memories) != 3 {
 		t.Errorf("memories used = %d, want 3", len(b.memories))
@@ -140,7 +164,7 @@ func TestTheAgentsAndTheTeamsMemoryIsOneCacheableBlock(t *testing.T) {
 	f := newMemoryFixture()
 	f.agent.Instructions = "You deploy things."
 	f.store.agents[f.agent.ID] = f.agent
-	f.runIn(f.direct, &f.person)
+	f.runIn(f.direct, nil) // nobody's chat: the shared blocks alone
 
 	b := f.build(t)
 
@@ -163,11 +187,11 @@ func TestAGroupRunCarriesTheConversationsMemoryAndNoPersons(t *testing.T) {
 
 	b := f.build(t)
 
-	if !strings.Contains(b.memory, "release 3.2") {
-		t.Errorf("first message's memory = %q, want the conversation's", b.memory)
+	if !strings.Contains(own(b), "release 3.2") {
+		t.Errorf("own memory block = %q, want the conversation's", own(b))
 	}
-	if strings.Contains(b.memory, "Prefers short answers.") {
-		t.Errorf("a group run was given a person's memory: %q", b.memory)
+	if strings.Contains(own(b), "Prefers short answers.") {
+		t.Errorf("a group run was given a person's memory: %q", own(b))
 	}
 }
 
@@ -177,8 +201,8 @@ func TestOnlyThePersonWhoseDirectChatItIsGetsTheirMemory(t *testing.T) {
 
 	b := f.build(t)
 
-	if b.memory != "" {
-		t.Errorf("first message's memory = %q, want none", b.memory)
+	if own(b) != "" {
+		t.Errorf("own memory block = %q, want none", own(b))
 	}
 }
 
@@ -193,8 +217,8 @@ func TestTheHubAtTheTopOfADirectChatGetsThePersonsMemory(t *testing.T) {
 
 	b := f.build(t)
 
-	if !strings.Contains(b.memory, "Prefers short answers.") {
-		t.Errorf("the hub's first message memory = %q, want the person's", b.memory)
+	if !strings.Contains(own(b), "Prefers short answers.") {
+		t.Errorf("the hub's own memory block = %q, want the person's", own(b))
 	}
 }
 
@@ -211,8 +235,8 @@ func TestADelegateGetsNoPersonsOrConversationsMemory(t *testing.T) {
 
 			b := f.build(t)
 
-			if b.memory != "" {
-				t.Errorf("a delegate's first message memory = %q, want none", b.memory)
+			if own(b) != "" {
+				t.Errorf("a delegate's own memory block = %q, want none", own(b))
 			}
 			if !strings.Contains(systemText(b), "infra-live") {
 				t.Errorf("a delegate lost its own agent's memory")
@@ -236,8 +260,8 @@ func TestTheBuilderRemembersNothing(t *testing.T) {
 		t.Fatalf("remember: %v", err)
 	}
 
-	if b.memory != "" || len(b.Spec.System) != 0 {
-		t.Errorf("the builder was given memory: %q / %q", b.memory, systemText(b))
+	if own(b) != "" || len(b.Spec.System) != 0 {
+		t.Errorf("the builder was given memory: %q / %q", own(b), systemText(b))
 	}
 	if n := len(f.store.memories().asked); n != 0 {
 		t.Errorf("the builder read memories %d times", n)
@@ -253,8 +277,8 @@ func TestMemoryOffLeavesEveryBlockOut(t *testing.T) {
 
 	b := f.build(t)
 
-	if b.memory != "" || strings.Contains(systemText(b), "GCP") {
-		t.Errorf("memory off still gave %q / %q", b.memory, systemText(b))
+	if own(b) != "" || strings.Contains(systemText(b), "GCP") {
+		t.Errorf("memory off still gave %q / %q", own(b), systemText(b))
 	}
 }
 
@@ -267,8 +291,8 @@ func TestPeoplesMemoryOffLeavesOnlyThePersonsOut(t *testing.T) {
 
 	b := f.build(t)
 
-	if b.memory != "" {
-		t.Errorf("people's memory off still gave %q", b.memory)
+	if own(b) != "" {
+		t.Errorf("people's memory off still gave %q", own(b))
 	}
 	if !strings.Contains(systemText(b), "GCP") {
 		t.Errorf("people's memory off took the team's out too")
@@ -293,15 +317,46 @@ func TestAnEndedMemoryIsLeftOut(t *testing.T) {
 	}
 }
 
-func TestTheFirstMessageCarriesThePersonsMemoryBetweenTheDateAndTheInput(t *testing.T) {
-	e := &Executor{now: func() time.Time { return time.Date(2026, 12, 5, 10, 12, 0, 0, time.UTC) }}
+// The person's block is the system prompt's last, after the blocks every run
+// of the agent shares, and not marked for the cache: it differs from one
+// conversation to the next.
+func TestThePersonsMemoryIsTheLastSystemBlockAndNotCached(t *testing.T) {
+	f := newMemoryFixture()
+	f.agent.Instructions = "You deploy things."
+	f.store.agents[f.agent.ID] = f.agent
+	f.runIn(f.direct, &f.person)
 
-	msg, err := e.firstMessage(t.Context(), db.Run{ID: uuid.New(), Input: "deploy it"}, "What you know about the person…\n- Works in IST.")
-	if err != nil {
-		t.Fatalf("firstMessage: %v", err)
+	b := f.build(t)
+
+	if len(b.Spec.System) != 3 {
+		t.Fatalf("system blocks = %d, want the instructions, the shared memory, then the person's", len(b.Spec.System))
 	}
-	want := "Now: Saturday, 5 December 2026, 10:12 UTC.\n\nWhat you know about the person…\n- Works in IST.\n\ndeploy it"
-	if msg.Text() != want || !msg.Pinned {
-		t.Errorf("first message = %q, pinned %v; want %q, pinned", msg.Text(), msg.Pinned, want)
+	last := b.Spec.System[2]
+	if last.Cacheable || !strings.HasPrefix(last.Text, "What you know about the person") || !strings.Contains(last.Text, "Prefers short answers.") {
+		t.Errorf("last block = %+v, want the person's memory, not cacheable", last)
+	}
+}
+
+// The system prompt is built for every turn and never kept, so a memory
+// deleted between two turns is in the second no more.
+func TestAMemoryDeletedIsInTheNextTurnNoMore(t *testing.T) {
+	f := newMemoryFixture()
+	f.runIn(f.direct, &f.person)
+	if !strings.Contains(own(f.build(t)), "Prefers short answers.") {
+		t.Fatal("the first turn lacks the person's memory")
+	}
+	m := f.store.memories()
+	kept := m.rows[:0]
+	for _, r := range m.rows {
+		if r.Text != "Prefers short answers." {
+			kept = append(kept, r)
+		}
+	}
+	m.rows = kept
+
+	b := f.build(t)
+
+	if strings.Contains(systemText(b), "Prefers short answers.") {
+		t.Errorf("a deleted memory is still in the next turn's prompt:\n%s", systemText(b))
 	}
 }

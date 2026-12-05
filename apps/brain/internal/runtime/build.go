@@ -182,9 +182,7 @@ type Built struct {
 	// nudge counts by (nudge.go). Nil for a replay and a run that answers
 	// nobody.
 	saying *replying
-	// memory is the person's or the conversation's always block, for the
-	// run's first message; memories is every memory the prompt carries.
-	memory   string
+	// memories is every memory the prompt carries.
 	memories []uuid.UUID
 }
 

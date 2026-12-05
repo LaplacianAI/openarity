@@ -421,7 +421,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	nudger, leave := e.nudgerFor(row, built, tell != nil, known)
 	defer leave()
 
-	resuming, msgs, err := e.begin(ctx, row, msgs, built.memory)
+	resuming, msgs, err := e.begin(ctx, row, msgs)
 	if err != nil {
 		return "", "", err
 	}

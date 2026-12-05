@@ -15,10 +15,13 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
-// remember puts the run's always memories in its prompt: its agent's and the
-// team's after the system prompt, together one cacheable block, and the
-// person's or the conversation's for its first message. The builder has
-// none; a delegate has its agent's and the team's.
+// remember puts the run's always memories in its system prompt: its agent's
+// and the team's together, one cacheable block shared by every run of the
+// agent, then the person's or the conversation's, a block of its own and not
+// marked, since it differs from one conversation to the next. The system
+// prompt is built for every turn and never kept in the transcript, so a
+// memory deleted is in no later turn. The builder has none; a delegate has
+// its agent's and the team's.
 func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, settings db.TeamSetting, built *Built) error {
 	if run.Builder || !settings.Memory {
 		return nil
@@ -53,7 +56,10 @@ func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, settings
 		built.Spec.System = append(built.Spec.System,
 			agent.Content{Type: agent.ContentText, Text: strings.Join(kept, "\n\n"), Cacheable: true})
 	}
-	built.memory, built.memories = blocks.FirstMessage(), blocks.IDs
+	if own := blocks.Own(); own != "" {
+		built.Spec.System = append(built.Spec.System, agent.Content{Type: agent.ContentText, Text: own})
+	}
+	built.memories = blocks.IDs
 	return nil
 }
 

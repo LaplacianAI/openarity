@@ -25,8 +25,8 @@ func TestEachScopeIsABlockOfItsOwnAndAMemoryOneLine(t *testing.T) {
 	if !strings.Contains(b.Team, "this team") || !strings.HasSuffix(b.Team, "- Prod runs on GCP.") {
 		t.Errorf("team block = %q", b.Team)
 	}
-	if b.FirstMessage() != b.Person || !strings.HasSuffix(b.Person, "theirs wins.") {
-		t.Errorf("first message = %q, want the person's block with its order", b.FirstMessage())
+	if b.Own() != b.Person || !strings.HasSuffix(b.Person, "theirs wins.") {
+		t.Errorf("own block = %q, want the person's block with its order", b.Own())
 	}
 	if b.Conversation != "" {
 		t.Errorf("conversation block = %q, want none", b.Conversation)
@@ -42,7 +42,7 @@ func TestEachScopeIsABlockOfItsOwnAndAMemoryOneLine(t *testing.T) {
 }
 
 func TestNoMemoriesIsNoBlocks(t *testing.T) {
-	if b := BlocksOf(nil); b.Agent != "" || b.Team != "" || b.FirstMessage() != "" {
+	if b := BlocksOf(nil); b.Agent != "" || b.Team != "" || b.Own() != "" {
 		t.Errorf("blocks of nothing = %+v", b)
 	}
 }

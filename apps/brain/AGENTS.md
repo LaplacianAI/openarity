@@ -160,7 +160,7 @@ apps/brain/
     execute.go         one run: claim, heartbeat, run to the end, finish
     transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed, a script's with its record
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
-    remember.go        a run's always memories: its agent's and the team's in the system prompt, the person's (a run for them alone) or the conversation's in its first message
+    remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
     job.go             the run queue, the sweep that takes over stale runs and expires unanswered requests, the Enqueuer

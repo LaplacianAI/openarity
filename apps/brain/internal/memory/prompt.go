@@ -8,9 +8,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// Blocks are a run's always memories as its prompt carries them: the agent's
-// and the team's in the system prompt, the person's or the conversation's in
-// the first message. An empty block is left out.
+// Blocks are a run's always memories as its system prompt carries them: the
+// agent's and the team's, then the person's or the conversation's. An empty
+// block is left out.
 type Blocks struct {
 	Agent, Team, Person, Conversation string
 	// IDs are every memory in the blocks, for when they were last used.
@@ -46,9 +46,9 @@ func BlocksOf(rows []db.ListPromptMemoriesRow) Blocks {
 	return b
 }
 
-// FirstMessage is what goes into the first message beside the date: the
-// person's block, or the conversation's.
-func (b Blocks) FirstMessage() string {
+// Own is the block that differs from one conversation to the next: the
+// person's, or the conversation's.
+func (b Blocks) Own() string {
 	if b.Person != "" {
 		return b.Person
 	}
