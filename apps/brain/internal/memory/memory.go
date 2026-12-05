@@ -174,14 +174,14 @@ type Settings struct {
 
 // The columns' defaults, which a team that never saved its settings has.
 const (
-	defaultMaxChars    = 500
-	defaultAlwaysBytes = 2048
-	defaultMaxPerOwner = 200
+	DefaultMaxChars    = 500
+	DefaultAlwaysBytes = 2048
+	DefaultMaxPerOwner = 200
 )
 
 // DefaultSettings are a team's before it saves any.
 func DefaultSettings() Settings {
-	return Settings{On: true, User: true, MaxChars: defaultMaxChars, AlwaysBytes: defaultAlwaysBytes, MaxPerOwner: defaultMaxPerOwner}
+	return Settings{On: true, User: true, MaxChars: DefaultMaxChars, AlwaysBytes: DefaultAlwaysBytes, MaxPerOwner: DefaultMaxPerOwner}
 }
 
 // SettingsOf reads a team's stored settings.

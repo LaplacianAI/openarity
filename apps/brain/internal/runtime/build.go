@@ -106,6 +106,11 @@ type Builder struct {
 	// codeMemory is what a code sandbox child holds, the cap of a script's
 	// memory: zero when the worker has no sandbox (code.go).
 	codeMemory int64
+	// memoryRequests is how a run asks to remember something
+	// (remembertool.go); without it no run is given remember. kickMemory has
+	// the memory job sort a request now, rather than at its sweep.
+	memoryRequests MemoryRequestStore
+	kickMemory     func(id uuid.UUID)
 }
 
 func NewBuilder(s BuildStore, o Objects, m MCPClients, g *GraphDeps, search *SearchDeps, fetch *FetchDeps) *Builder {
@@ -317,9 +322,20 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			}))
 		}
 	}
-	if err := b.remember(ctx, run, a, settings, &built); err != nil {
+	sess, err := b.memorySession(ctx, run, settings)
+	if err != nil {
 		built.Close()
 		return Built{}, err
+	}
+	if err := b.remember(ctx, run, a, sess, settings, &built); err != nil {
+		built.Close()
+		return Built{}, err
+	}
+	// Not gated: what it asks for is sorted by the memory job, and only a
+	// person's own memory, asked for in their own chat, is kept without a
+	// person approving it.
+	if t, ok := b.rememberFor(run, a, sess, settings); ok {
+		built.Spec.Tools = append(built.Spec.Tools, t)
 	}
 
 	// Bound only where there is something to read, or may be: a run whose

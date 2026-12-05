@@ -14,6 +14,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/improve"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory/requests"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/purge"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/reaper"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/replay"
@@ -110,6 +111,7 @@ func newJobs(
 		return nil, nil, err
 	}
 	judging := newImproveJob(cfg, logger, dbStore)
+	remembering := newMemoryJob(cfg, logger, dbStore)
 	templates := keeper.TemplatesJob(newTemplates(cfg, logger, dbStore, secretStore))
 	watching := improve.NewWatchJob(improve.NewWatcher(dbStore, logger))
 	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRun, webfetch.NewClient(hub.Public), logger)
@@ -124,7 +126,7 @@ func newJobs(
 		return nil, nil, err
 	}
 	jobs := append([]worker.Job{sweep, teamPurge, replies}, running...)
-	jobs = append(append(append(jobs, judging), improving...), watching, scheduling, retaining, templates)
+	jobs = append(append(append(jobs, judging, remembering), improving...), watching, scheduling, retaining, templates)
 	return jobs, func() { closeGraph(); deps.close() }, nil
 }
 
@@ -145,7 +147,7 @@ func runJobs(
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile)},
+		return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile).RemembersWith(requests.Kick)},
 			[]worker.Job{improver, replaying}, func() {}, nil
 	}
 
@@ -165,7 +167,7 @@ func runJobs(
 		return nil, nil, nil, err
 	}
 	projector := graph.NewProjector(dbStore, g, embedder, logger)
-	return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile), graph.DrainJob(projector, logger)},
+	return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile).RemembersWith(requests.Kick), graph.DrainJob(projector, logger)},
 		[]worker.Job{improver, replaying}, closeGraph, nil
 }
 
@@ -210,6 +212,13 @@ func newImproverJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Stor
 
 // newImproveJob judges a team's finished runs and digests them, on the same
 // model endpoint the runs use.
+// newMemoryJob sorts what runs ask to remember, with the team's judge model
+// or its own, through the same endpoint runs use.
+func newMemoryJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Store) *requests.Job {
+	model := requests.NewModel(openaicompat.Factory(), agent.Endpoint{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey})
+	return requests.NewJob(requests.NewSorter(dbStore, model, logger))
+}
+
 func newImproveJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Store) *improve.Job {
 	judge := improve.NewJudge(openaicompat.Factory(), agent.Endpoint{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey})
 	return improve.NewJob(improve.NewChecker(dbStore, judge, logger), dbStore)

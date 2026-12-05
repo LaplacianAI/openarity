@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -89,9 +90,13 @@ func defaultTeamSettings() db.TeamSetting {
 		// The column's default: a question asked waits this long for its
 		// answer, as a request would were approvals on.
 		ApprovalTtlMinutes: defaultApprovalTTLMinutes,
-		// The columns' defaults: memory on, people's own included.
-		Memory:     true,
-		MemoryUser: true,
+		// The columns' defaults: memory on, people's own included, held to
+		// the memory rules' own defaults.
+		Memory:            true,
+		MemoryUser:        true,
+		MemoryMaxChars:    memory.DefaultMaxChars,
+		MemoryAlwaysBytes: memory.DefaultAlwaysBytes,
+		MemoryMaxPerOwner: memory.DefaultMaxPerOwner,
 	}
 }
 

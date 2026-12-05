@@ -52,6 +52,8 @@ type Job struct {
 	kick      func(dbos.Client, uuid.UUID) error
 	kickEvent func(dbos.Client, uuid.UUID, int32) error
 	kickFile  func(dbos.Client, uuid.UUID, string) error
+	// kickMemory has a run's memory request sorted now (RemembersWith).
+	kickMemory func(dbos.Client, uuid.UUID) error
 	// wakeBudget is how long a sweep starts tries for room: roomWakeBudget.
 	wakeBudget time.Duration
 }
@@ -73,6 +75,13 @@ func (j *Job) SendsReplies(
 	kickFile func(dbos.Client, uuid.UUID, string) error,
 ) *Job {
 	j.kick, j.kickEvent, j.kickFile = kick, kickEvent, kickFile
+	return j
+}
+
+// RemembersWith has each memory request a run makes sorted as soon as it is
+// made, through kick. Without it requests wait for the memory job's sweep.
+func (j *Job) RemembersWith(kick func(dbos.Client, uuid.UUID) error) *Job {
+	j.kickMemory = kick
 	return j
 }
 
@@ -98,6 +107,9 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	}
 	if j.kickFile != nil {
 		j.executor.kickFile = func(id uuid.UUID, call string) error { return j.kickFile(d, id, call) }
+	}
+	if j.kickMemory != nil {
+		j.executor.kickMemory = func(id uuid.UUID) error { return j.kickMemory(d, id) }
 	}
 
 	return []dbos.ScheduleSpec{j.schedule()}, nil
