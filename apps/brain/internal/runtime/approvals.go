@@ -21,12 +21,6 @@ var (
 	// ErrExpired is a request answered after its time: it is marked expired
 	// rather than decided, and its run is resumed with that.
 	ErrExpired = errors.New("the request expired before it was answered")
-	// errNotHeld rolls back a park that finds the run no longer its worker's
-	// to park: another worker took it, it was cancelled while this one held
-	// it, or it is gone. Nothing of the park is kept, its waiting event
-	// included. It never leaves parkAndReply or parkChild, which report it as
-	// nothing parked.
-	errNotHeld = errors.New("the run is no longer this worker's to park")
 )
 
 // Resumed is a run queued again because nothing of its tree waits any more:
@@ -36,142 +30,6 @@ type Resumed = db.RequeueAnsweredRow
 // TxStore runs a function in one transaction; *store.Store is one.
 type TxStore interface {
 	InTx(ctx context.Context, fn func(*db.Queries) error) error
-}
-
-// parking is a run's park as its turn ended: the run, the worker that holds
-// it, what it waits for and what it said. Its waiting event carries the last
-// two; what it said is also kept as its output.
-type parking struct {
-	runID  uuid.UUID
-	worker string
-	why    waitsFor
-	said   string
-}
-
-// output is what the run keeps as its output: what it said, or NULL when it
-// said nothing but space, as requeueOrAsk then sends nothing.
-func (p parking) output() *string {
-	if strings.TrimSpace(p.said) == "" {
-		return nil
-	}
-	return &p.said
-}
-
-// waitEvent is the waiting event a parked run's reply is named by, so the
-// reply sender is kicked by it and a park retried sends it once.
-type waitEvent struct {
-	runID uuid.UUID
-	seq   int32
-}
-
-// parkAndReply parks a top-level run whose turn ended waiting: its waiting
-// event, then the run set waiting with no worker, what it said as its output.
-// A decision can land before the run has parked; if nothing of the tree is
-// pending any more, it is queued again in the same transaction rather than
-// left waiting for an answer already given. Its conversation's reply is
-// written in that transaction too (requeueOrAsk). Parked is false when this
-// worker no longer held the run; replied is the waiting event's seq when a
-// reply was queued, which names it to the reply sender, and 0 when none was.
-func parkAndReply(ctx context.Context, s TxStore, p parking) (parked bool, again *Resumed, replied int32, err error) {
-	err = s.InTx(ctx, func(q *db.Queries) error {
-		seq, err := recordWaiting(ctx, q, p)
-		if err != nil {
-			return err
-		}
-		if err := stillHeld(q.ParkRun(ctx, db.ParkRunParams{ID: p.runID, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)})); err != nil {
-			return err
-		}
-		var sent bool
-		again, sent, err = requeueOrAsk(ctx, q, waitEvent{p.runID, seq}, p.said)
-		if sent {
-			replied = seq
-		}
-		return err
-	})
-	if errors.Is(err, errNotHeld) {
-		return false, nil, 0, nil
-	}
-	if err != nil {
-		return false, nil, 0, err
-	}
-	return true, again, replied, nil
-}
-
-// parkChild parks a delegate the same way, what it said kept as its report.
-// It is never queued and replies to nobody: its parent's call takes it up
-// again, and the root is what is queued. A delegate this worker no longer
-// holds is left as it is.
-func parkChild(ctx context.Context, s TxStore, p parking) error {
-	err := s.InTx(ctx, func(q *db.Queries) error {
-		if _, err := recordWaiting(ctx, q, p); err != nil {
-			return err
-		}
-		return stillHeld(q.ParkChild(ctx, db.ParkChildParams{ID: p.runID, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)}))
-	})
-	if errors.Is(err, errNotHeld) {
-		return nil
-	}
-	return err
-}
-
-// stillHeld is the outcome of setting a held run waiting: errNotHeld when no row
-// was, so the park rolls back.
-func stillHeld(n int64, err error) error {
-	if err != nil {
-		return fmt.Errorf("set it waiting: %w", err)
-	}
-	if n == 0 {
-		return errNotHeld
-	}
-	return nil
-}
-
-// recordWaiting takes the run's session, as every writer of its events does,
-// and appends its waiting event: why it waits and what it said, for the
-// stream and the channel to show beside the request. errNotHeld when this
-// worker no longer holds the run.
-func recordWaiting(ctx context.Context, q *db.Queries, p parking) (int32, error) {
-	if _, err := q.LockRunSession(ctx, p.runID); errors.Is(err, pgx.ErrNoRows) {
-		return 0, errNotHeld
-	} else if err != nil {
-		return 0, fmt.Errorf("lock its session: %w", err)
-	}
-	payload, err := json.Marshal(waitingPayload{Reason: string(p.why), Said: p.said})
-	if err != nil {
-		return 0, fmt.Errorf("encode the waiting event: %w", err)
-	}
-	seq, err := q.AppendRunEvent(ctx, db.AppendRunEventParams{
-		RunID: p.runID, Worker: p.worker, Kind: "waiting", Payload: payload,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, errNotHeld
-	}
-	if err != nil {
-		return 0, fmt.Errorf("record that it waits: %w", err)
-	}
-	return seq, nil
-}
-
-// requeueOrAsk follows a top-level run's park. With nothing of its tree
-// pending any more it is queued again, and what it said still goes to its
-// conversation: those words were written for the person, and the turn it
-// resumes with takes them as read. Blank, nothing is sent, not even the
-// waiting line, since it does not wait. With something pending, its
-// conversation is asked. Sent is whether a reply was queued.
-func requeueOrAsk(ctx context.Context, q *db.Queries, at waitEvent, said string) (*Resumed, bool, error) {
-	row, err := q.RequeueAnswered(ctx, at.runID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		sent, err := ask(ctx, q, at, said)
-		return nil, sent, err
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("queue it again: %w", err)
-	}
-	if strings.TrimSpace(said) == "" {
-		return &row, false, nil
-	}
-	sent, err := sendSaid(ctx, q, at, said)
-	return &row, sent, err
 }
 
 // ask queues the prompt a waiting top-level run's conversation is sent: what
@@ -264,7 +122,7 @@ func withQuestions(said string, questions []db.ListTreePendingQuestionsRow) stri
 // tellWaiting sends a run's conversation what it said as it parked to wait
 // for sandbox room or an answer, or, when it said nothing, that it waits.
 func tellWaiting(ctx context.Context, q *db.Queries, at waitEvent, said string) (bool, error) {
-	if strings.TrimSpace(said) == "" {
+	if blank(said) {
 		said = waitingQuietly
 	}
 	return sendSaid(ctx, q, at, said)

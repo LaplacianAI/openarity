@@ -299,7 +299,7 @@ func TestANewRunIsToldWhatTheRunThatCalledTheScriptDid(t *testing.T) {
 	}
 	f.recordStopped(t, called, "c1")
 	f.nextRun(t) // queued, then cancelled before it started: no place
-	f.mustExec(t, `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = $1`, f.run)
+	f.mustExec(t, cancelHeld, f.run)
 	f.nextRun(t)
 
 	f.mustExecute(t)

@@ -24,6 +24,9 @@ type waitingRun struct {
 	req   db.Approval
 }
 
+// waitingIn builds a waitingRun in a database of the test's own: a team, a
+// Telegram channel and its conversation, the run held by worker for a
+// member of the given role, and the request asked for them.
 func waitingIn(t *testing.T, role string, requireOther bool) waitingRun {
 	t.Helper()
 	s, raw, _ := liveSchema(t)
@@ -81,11 +84,14 @@ func waitingIn(t *testing.T, role string, requireOther bool) waitingRun {
 // park parks the run with what it said, as the executor does.
 func (a waitingRun) park(t *testing.T, said string) int32 {
 	t.Helper()
-	parked, again, replied, err := parkAndReply(t.Context(), a.store, parking{runID: a.run.ID, worker: worker, why: waitsForPerson, said: said})
+	parked, again, reply, err := parkAndReply(t.Context(), a.store, parking{runID: a.run.ID, worker: worker, why: waitsForPerson, said: said})
 	if err != nil || !parked || again != nil {
 		t.Fatalf("park = parked %v, queued %v, %v; want parked and waiting", parked, again, err)
 	}
-	return replied
+	if reply == nil {
+		return 0
+	}
+	return reply.seq
 }
 
 // promptRow is an approval prompt sent to the run's conversation: its text,
@@ -181,9 +187,7 @@ func (a waitingRun) answered(t *testing.T) {
 // replyMode sets how the run's channel is sent its steps: final or events.
 func (a waitingRun) replyMode(t *testing.T, mode string) {
 	t.Helper()
-	a.exec(t, `
-		UPDATE channels SET reply_mode = $2
-		WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, a.run.SessionID, mode)
+	a.channel(t, `reply_mode = '`+mode+`'`)
 }
 
 // stepReply is a reply sent as a step is: its text and the run event it is
@@ -199,16 +203,16 @@ func (a waitingRun) stepReplies(t *testing.T) []stepReply {
 	rows, err := a.raw.Query(t.Context(),
 		`SELECT text, event_seq FROM replies WHERE run_id = $1 AND kind = 'event' ORDER BY id`, a.run.ID)
 	if err != nil {
-		t.Fatalf("read the events: %v", err)
+		t.Fatalf("read the step replies: %v", err)
 	}
 	defer rows.Close()
 	var out []stepReply
 	for rows.Next() {
-		var e stepReply
-		if err := rows.Scan(&e.text, &e.seq); err != nil {
+		var r stepReply
+		if err := rows.Scan(&r.text, &r.seq); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
-		out = append(out, e)
+		out = append(out, r)
 	}
 	return out
 }
@@ -239,9 +243,9 @@ func (a waitingRun) watched(t *testing.T) {
 }
 
 // refuseReplies makes the replies table refuse any reply holding the given
-// text, a prompt that quotes it included, in this
-// test's own database (liveSchema copies a template per test), so a reply
-// can be made to fail to be written.
+// text, a prompt quoting it included. It is altered in this test's own
+// database (liveSchema copies a template per test), so no other test sees
+// it.
 func (a waitingRun) refuseReplies(t *testing.T, text string) {
 	t.Helper()
 	a.exec(t, `ALTER TABLE replies ADD CONSTRAINT refuse_for_test CHECK (strpos(text, '`+text+`') = 0)`)
@@ -272,27 +276,37 @@ func (a waitingRun) approvalStatus(t *testing.T) string {
 	return status
 }
 
-// parked is an executor over the run's store whose reply kicks and
-// enqueues are recorded, as the workers would take them.
-type parked struct {
+// recordingExecutor is an executor over the run's store that records the
+// replies it kicks and the runs it enqueues, as the workers would take them.
+type recordingExecutor struct {
 	*Executor
-	kicks    *stepKicks
-	enqueued *[]uuid.UUID
+	kicks *stepKicks
+	runs  *[]uuid.UUID
 }
 
-// executor is an executor for the run's store that records what it kicks,
-// failing each kick with kickErr, and what it enqueues.
-func (a waitingRun) executor(kickErr error) parked {
+// executor is a recordingExecutor for the run's store, failing each kick with
+// kickErr.
+func (a waitingRun) executor(kickErr error) recordingExecutor {
 	k := &stepKicks{err: kickErr}
-	enqueued := &[]uuid.UUID{}
-	return parked{
+	runs := &[]uuid.UUID{}
+	return recordingExecutor{
 		Executor: &Executor{
 			store: a.store, logger: quietLogger(), kickEvent: k.kick,
-			enqueue: func(id uuid.UUID, _ int32) error { *enqueued = append(*enqueued, id); return nil },
+			enqueue: func(id uuid.UUID, _ int32) error { *runs = append(*runs, id); return nil },
 		},
-		kicks: k, enqueued: enqueued,
+		kicks: k, runs: runs,
 	}
 }
+
+// kicked is the waiting events it kicked, in order.
+func (r recordingExecutor) kicked() []int32 {
+	r.kicks.mu.Lock()
+	defer r.kicks.mu.Unlock()
+	return append([]int32(nil), r.kicks.seqs...)
+}
+
+// enqueued is the runs it enqueued, in order.
+func (r recordingExecutor) enqueued() []uuid.UUID { return *r.runs }
 
 // replies is how many replies of any kind a run has queued.
 func (a waitingRun) replies(t *testing.T, id uuid.UUID) int {
@@ -308,5 +322,9 @@ func (a waitingRun) replies(t *testing.T, id uuid.UUID) int {
 // lands mid-turn.
 func (a waitingRun) cancel(t *testing.T, id uuid.UUID) {
 	t.Helper()
-	a.exec(t, `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = $1`, id)
+	a.exec(t, cancelHeld, id)
 }
+
+// cancelHeld cancels a run whose worker still holds it, as a person's cancel
+// lands mid-turn.
+const cancelHeld = `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = $1`
