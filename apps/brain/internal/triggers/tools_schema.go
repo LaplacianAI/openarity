@@ -1,5 +1,7 @@
 package triggers
 
+import "github.com/LaplacianAI/openarity/apps/brain/internal/store"
+
 // What the model is told of the schedule and watch tools. The rules a person
 // relies on are kept by the service, not by these words; the words say them
 // so the model does not waste a turn being refused.
@@ -9,12 +11,12 @@ const actionsSchema = `"action": {"type": "string", "enum": ["create", "list", "
     "name": {"type": "string", "description": "A short name, unique among the person's own."},
     "objective": {"type": "string", "description": "What the run is to do, in the person's words: it is the run's whole instruction."},
     "agent": {"type": "string", "description": "The agent that runs it, by name: you unless you name one you may hand work to."},
-    "target": {"type": "string", "enum": ["here", "me"], "description": "Where it answers: here (the default), this conversation, a group included, which needs the person's channel:write; or me, the person's direct messages with the bot."}`
+    "target": {"type": "string", "enum": ["here", "me"], "description": "Where it answers: here (the default), this conversation, where a group needs the person's channel:write; or me, the person's direct messages with the bot."}`
 
 // answerRules stops the model searching for a tool that sends: a run's
 // answer is already the message. Shared by both tools, as confirmRules is.
-const answerRules = "On a chat channel, each run's answer is posted where it answers, as a message, unless it answers exactly [silent], " +
-	"which posts nothing: to say something at a time or on a change, make the objective what to say; no tool is needed to send it."
+const answerRules = "On a chat channel it can post to, each run's answer is posted where it answers, as a message, unless it answers only " +
+	store.Silent + ", which posts nothing: to say something at a time or on a change, make the objective what to say; no tool is needed to send it."
 
 // confirmRules is how a yes works, for both tools.
 const confirmRules = "Nothing you ask takes effect until the person confirms it: create proposes, and update, resume, delete and run_now " +

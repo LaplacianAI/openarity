@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -584,11 +585,13 @@ func TestTheToolsReadLengthsAndTimes(t *testing.T) {
 }
 
 // Both tools tell the model where a run's answer goes, as a run holds them
-// and as a replay does: that on a chat channel it is the message, so no
-// tool is needed to send it, and that here includes a group. Without it, an
-// agent asked to say something on a schedule searched for a tool that
-// sends, found none, and told the person it could not. Their schemas still
-// parse, and target still offers only here and me.
+// and as a replay does: on a chat channel it can post to, the answer is the
+// message, so no tool is needed to send it, and an answer of only
+// store.Silent posts nothing; here is this conversation, where a group needs
+// the person's channel:write. Without it, an agent asked to say something
+// on a schedule searched for a tool that sends, found none, and told the
+// person it could not. Their schemas still parse, and target still offers
+// only here and me.
 func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
 	w := newWorld(t)
 	held := w.tools(t, w.chat(t).origin)
@@ -596,21 +599,17 @@ func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
 	for _, tool := range w.service.StandIns() {
 		standIn[tool.Name] = tool
 	}
-	type seen struct {
+	type toolCase struct {
 		where string
 		tool  agent.Tool
 	}
-	var tools []seen
+	var cases []toolCase
 	for _, name := range []string{ScheduleToolName, WatchToolName} {
-		tools = append(tools, seen{"held " + name, held[name]}, seen{"replayed " + name, standIn[name]})
+		cases = append(cases, toolCase{"held " + name, held[name]}, toolCase{"replayed " + name, standIn[name]})
 	}
-	for _, c := range tools {
+	for _, c := range cases {
 		t.Run(c.where, func(t *testing.T) {
-			for _, want := range []string{"each run's answer is posted where it answers, as a message", "[silent]", "no tool is needed to send it"} {
-				if !strings.Contains(c.tool.Description, want) {
-					t.Errorf("the description %q; want it to say %q", c.tool.Description, want)
-				}
-			}
+			says(t, c.tool.Description, "chat channel", "answers only "+store.Silent, "no tool is needed to send it")
 			var schema struct {
 				Properties struct {
 					Target struct {
@@ -626,9 +625,7 @@ func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
 			if !slices.Equal(target.Enum, []string{"here", "me"}) {
 				t.Errorf("target offers %v; want here and me", target.Enum)
 			}
-			if !strings.Contains(target.Description, "this conversation, a group included") {
-				t.Errorf("target reads %q; want here to say a group is included", target.Description)
-			}
+			says(t, target.Description, "this conversation", "a group needs the person's channel:write")
 		})
 	}
 }
