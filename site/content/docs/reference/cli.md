@@ -114,7 +114,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa setup skills`             | Install oa's [agent skills](../platform/blueprints.md#building-with-a-coding-agent) for Claude Code, Codex, Cursor, Copilot, Gemini CLI and others; `--project`, `--dir` |
 | `oa users list [subject]`      | List users, or find one by subject                       |
 
-`list` accepts `ls`, `delete` and `remove` accept `rm`, and `mcp-servers` accepts `mcp`.
+`list` accepts `ls`, `delete` and `remove` accept `rm`, and `mcp-servers` accepts `mcp`. `oa memory rm` is a verb of its own, which drops, with `drop` as its alias.
 
 Anywhere a command takes `<team>`, `<channel>`, `<user>`, `<agent>`, `<skill>`,
 `<server>`, `<schedule>` or `<watcher>`, a name works as well as an id. A uuid is used as given and never
