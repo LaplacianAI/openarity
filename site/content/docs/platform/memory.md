@@ -98,6 +98,39 @@ it may restate what the agent knew at the time, a memory included.
 What a person said in a conversation is another thing: it stays in that
 conversation's history, as every message does.
 
+## When an agent asks to remember
+
+An agent can ask to remember something itself, with its `remember` tool: a
+fact it heard, a decision, or a correction of something it was told. It says
+whose memory it should be, and the answer comes at once:
+
+- **Your own**, asked in your own chat with the agent, is kept for you
+  without anyone approving it. Nowhere else can an agent ask for your memory:
+  not in a group, not in someone else's chat, not in a schedule's.
+- **The team's, an agent's or a group conversation's** waits under
+  **Improvements** until someone approves it. Deciding it takes
+  `improvement:approve` and what writing that memory by hand takes, above; a
+  conversation's is shown only to who holds `session:read_all`. The card says
+  who asked, where, and whether someone outside the team spoke there.
+
+Each request is sorted in the background by one call to the team's judge
+model, or its model if it has none:
+
+- **Screened.** It is refused if it looks like a key or a token, holds an
+  invisible character, is not a lasting fact, or tells the model what to do
+  rather than stating something.
+- **Made clear on its own.** It is written as a sentence a later reader
+  understands, with every date made absolute in the team's time zone:
+  "tomorrow" becomes the date it means, and "until Friday" its last day.
+- **Compared with what its owner already remembers.** A duplicate is not kept
+  twice, and a fact that replaces or corrects one edits that memory rather
+  than adding another. A correction with nothing true to keep drops the
+  memory.
+
+A run asks at most 10 times. A team with no model can have nothing sorted, so
+the agent is told why and can say so. The agent is not told later when a
+request was refused.
+
 ## Settings
 
 Under the team's settings, an admin can turn memory off (`--memory off`),
