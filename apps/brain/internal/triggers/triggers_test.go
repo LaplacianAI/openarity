@@ -863,11 +863,14 @@ func TestACancelledRunIsNeitherAFailureNorNews(t *testing.T) {
 }
 
 // Only the whole answer, once trimmed and as written, of a run that
-// succeeded is silent: not another case of it, not more after it, and not a
-// failed run's.
-func TestOnlyAnExactSilentAnswerIsSilent(t *testing.T) {
+// succeeded is silent: space around it is trimmed, but not another case of
+// it, not more after it, and not a failed run's. A watcher's run is silent
+// the same way (TestAWatchersRunsAreCountedAsASchedulesAre).
+func TestOnlyTheWholeSilentAnswerIsSilent(t *testing.T) {
 	w := newWorld(t)
 	for _, c := range []struct{ status, output, want string }{
+		{"succeeded", " [silent]\n", "silent"},
+		{"succeeded", "\t[silent]  ", "silent"},
 		{"succeeded", "[SILENT]", "answered"},
 		{"succeeded", "[silent] but here is more", "answered"},
 		{"failed", "[silent]", "failed"},

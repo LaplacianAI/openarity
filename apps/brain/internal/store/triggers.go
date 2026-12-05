@@ -20,12 +20,12 @@ const Silent = "[silent]"
 // pauses itself: a run that failed, or a fire that could not be tried.
 const PauseAfter = 5
 
-// finishFired records how a run a schedule or a watcher started ended, on its
-// fire or check, and counts it on the schedule or watcher: a success clears its failures, a failure adds
-// one and the fifth pauses it, a cancelled run is neither. It says whether the
-// run was silent, so no reply is written for it. A run no schedule started
-// changes nothing, and nor does an end already recorded: a finish that comes
-// twice counts once.
+// finishFired records how a run a schedule or a watcher started ended, on
+// its fire or check, and counts it on the schedule or watcher: a success
+// clears its failures, a failure adds one and the fifth pauses it, a
+// cancelled run is neither. It says whether the run was silent, so no reply
+// is written for it. A run no schedule started changes nothing, and nor does
+// an end already recorded: a finish that comes twice counts once.
 func finishFired(ctx context.Context, q *db.Queries, run db.Run, finish db.FinishRunParams) (bool, error) {
 	if run.ParentRunID != nil {
 		return false, nil
