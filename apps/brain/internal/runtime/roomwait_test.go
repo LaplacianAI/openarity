@@ -410,9 +410,9 @@ func TestARunWaitingForRoomTellsItsConversation(t *testing.T) {
 		if _, err := a.store.WaitForRoom(t.Context(), a.run.ID, "it is full", 60); err != nil {
 			t.Fatal(err)
 		}
-		parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForRoom, []byte(`{}`))
-		if err != nil || !parked || again != nil || asked == 0 {
-			t.Fatalf("park = parked %v, queued %v, asked %d, %v; want parked, waiting, its conversation told", parked, again, asked, err)
+		parked, again, reply, err := parkAndReply(t.Context(), a.store, parking{runID: a.run.ID, worker: worker, why: waitsForRoom, said: said})
+		if err != nil || !parked || again != nil || reply == nil {
+			t.Fatalf("park = parked %v, queued %v, reply %+v, %v; want parked, waiting, its conversation told", parked, again, reply, err)
 		}
 		var kind, text string
 		var seq int32
@@ -420,8 +420,8 @@ func TestARunWaitingForRoomTellsItsConversation(t *testing.T) {
 			Scan(&kind, &text, &seq); err != nil {
 			t.Fatalf("read the reply: %v", err)
 		}
-		if kind != "event" || text != want || seq != asked {
-			t.Errorf("reply = %s %q at %d, want an event saying %q at %d", kind, text, seq, want, asked)
+		if kind != "event" || text != want || seq != reply.seq {
+			t.Errorf("reply = %s %q at %d, want an event saying %q at %d", kind, text, seq, want, reply.seq)
 		}
 		if got := a.prompts(t); len(got) != 0 {
 			t.Errorf("prompts = %+v, want nobody asked", got)
