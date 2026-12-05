@@ -21,6 +21,12 @@ var (
 	// ErrExpired is a request answered after its time: it is marked expired
 	// rather than decided, and its run is resumed with that.
 	ErrExpired = errors.New("the request expired before it was answered")
+	// errNotHeld rolls back a park that finds the run no longer its worker's
+	// to park: another worker took it, it was cancelled while this one held
+	// it, or it is gone. Nothing of the park is kept, its waiting event
+	// included. It never leaves parkAndReply or parkChild, which report it as
+	// nothing parked.
+	errNotHeld = errors.New("the run is no longer this worker's to park")
 )
 
 // Resumed is a run queued again because nothing of its tree waits any more:
@@ -34,25 +40,29 @@ type TxStore interface {
 
 // parking is a run's park as its turn ended: the run, the worker that holds
 // it, what it waits for and what it said. Its waiting event carries the last
-// two; what it said is also kept as its output, NULL when it said nothing.
+// two; what it said is also kept as its output.
 type parking struct {
-	run    uuid.UUID
+	runID  uuid.UUID
 	worker string
 	why    waitsFor
 	said   string
 }
 
+// output is what the run keeps as its output: what it said, or NULL when it
+// said nothing but space, as requeueOrAsk then sends nothing.
 func (p parking) output() *string {
-	if p.said == "" {
+	if strings.TrimSpace(p.said) == "" {
 		return nil
 	}
 	return &p.said
 }
 
-// errNotHeld rolls back a park that finds the run no longer its worker's to
-// park: another worker took it, or it was cancelled while this one held it.
-// Nothing of the park is kept, its waiting event included.
-var errNotHeld = errors.New("the run is no longer this worker's to park")
+// waitEvent is the waiting event a parked run's reply is named by, so the
+// reply sender is kicked by it and a park retried sends it once.
+type waitEvent struct {
+	runID uuid.UUID
+	seq   int32
+}
 
 // parkAndReply parks a top-level run whose turn ended waiting: its waiting
 // event, then the run set waiting with no worker, what it said as its output.
@@ -68,15 +78,11 @@ func parkAndReply(ctx context.Context, s TxStore, p parking) (parked bool, again
 		if err != nil {
 			return err
 		}
-		n, err := q.ParkRun(ctx, db.ParkRunParams{ID: p.run, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)})
-		if err != nil {
-			return fmt.Errorf("set it waiting: %w", err)
-		}
-		if n == 0 {
-			return errNotHeld
+		if err := stillHeld(q.ParkRun(ctx, db.ParkRunParams{ID: p.runID, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)})); err != nil {
+			return err
 		}
 		var sent bool
-		again, sent, err = requeueOrAsk(ctx, q, p.run, seq, p.said)
+		again, sent, err = requeueOrAsk(ctx, q, waitEvent{p.runID, seq}, p.said)
 		if sent {
 			replied = seq
 		}
@@ -100,14 +106,7 @@ func parkChild(ctx context.Context, s TxStore, p parking) error {
 		if _, err := recordWaiting(ctx, q, p); err != nil {
 			return err
 		}
-		n, err := q.ParkChild(ctx, db.ParkChildParams{ID: p.run, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)})
-		if err != nil {
-			return fmt.Errorf("set it waiting: %w", err)
-		}
-		if n == 0 {
-			return errNotHeld
-		}
-		return nil
+		return stillHeld(q.ParkChild(ctx, db.ParkChildParams{ID: p.runID, Worker: p.worker, Said: p.output(), WaitingFor: string(p.why)}))
 	})
 	if errors.Is(err, errNotHeld) {
 		return nil
@@ -115,12 +114,26 @@ func parkChild(ctx context.Context, s TxStore, p parking) error {
 	return err
 }
 
+// stillHeld is the outcome of setting a held run waiting: errNotHeld when no row
+// was, so the park rolls back.
+func stillHeld(n int64, err error) error {
+	if err != nil {
+		return fmt.Errorf("set it waiting: %w", err)
+	}
+	if n == 0 {
+		return errNotHeld
+	}
+	return nil
+}
+
 // recordWaiting takes the run's session, as every writer of its events does,
 // and appends its waiting event: why it waits and what it said, for the
 // stream and the channel to show beside the request. errNotHeld when this
 // worker no longer holds the run.
 func recordWaiting(ctx context.Context, q *db.Queries, p parking) (int32, error) {
-	if _, err := q.LockRunSession(ctx, p.run); err != nil {
+	if _, err := q.LockRunSession(ctx, p.runID); errors.Is(err, pgx.ErrNoRows) {
+		return 0, errNotHeld
+	} else if err != nil {
 		return 0, fmt.Errorf("lock its session: %w", err)
 	}
 	payload, err := json.Marshal(waitingPayload{Reason: string(p.why), Said: p.said})
@@ -128,11 +141,12 @@ func recordWaiting(ctx context.Context, q *db.Queries, p parking) (int32, error)
 		return 0, fmt.Errorf("encode the waiting event: %w", err)
 	}
 	seq, err := q.AppendRunEvent(ctx, db.AppendRunEventParams{
-		RunID: p.run, Worker: p.worker, Kind: "waiting", Payload: payload,
+		RunID: p.runID, Worker: p.worker, Kind: "waiting", Payload: payload,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errNotHeld
-	} else if err != nil {
+	}
+	if err != nil {
 		return 0, fmt.Errorf("record that it waits: %w", err)
 	}
 	return seq, nil
@@ -144,10 +158,10 @@ func recordWaiting(ctx context.Context, q *db.Queries, p parking) (int32, error)
 // resumes with takes them as read. Blank, nothing is sent, not even the
 // waiting line, since it does not wait. With something pending, its
 // conversation is asked. Sent is whether a reply was queued.
-func requeueOrAsk(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (*Resumed, bool, error) {
-	row, err := q.RequeueAnswered(ctx, runID)
+func requeueOrAsk(ctx context.Context, q *db.Queries, at waitEvent, said string) (*Resumed, bool, error) {
+	row, err := q.RequeueAnswered(ctx, at.runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		sent, err := ask(ctx, q, runID, seq, said)
+		sent, err := ask(ctx, q, at, said)
 		return nil, sent, err
 	}
 	if err != nil {
@@ -156,7 +170,7 @@ func requeueOrAsk(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32
 	if strings.TrimSpace(said) == "" {
 		return &row, false, nil
 	}
-	sent, err := sendSaid(ctx, q, runID, seq, said)
+	sent, err := sendSaid(ctx, q, at, said)
 	return &row, sent, err
 }
 
@@ -165,21 +179,21 @@ func requeueOrAsk(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32
 // asks. Its person is asked to answer in the chat only where they may approve
 // their own; otherwise the chat is told an approver was asked. A run that
 // answers no channel inserts nothing.
-func ask(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (bool, error) {
-	pending, err := q.ListTreePending(ctx, runID)
+func ask(ctx context.Context, q *db.Queries, at waitEvent, said string) (bool, error) {
+	pending, err := q.ListTreePending(ctx, at.runID)
 	if err != nil {
-		return false, fmt.Errorf("list what run %s asks: %w", runID, err)
+		return false, fmt.Errorf("list what it asks: %w", err)
 	}
-	questions, err := q.ListTreePendingQuestions(ctx, runID)
+	questions, err := q.ListTreePendingQuestions(ctx, at.runID)
 	if err != nil {
-		return false, fmt.Errorf("list what run %s asks its person: %w", runID, err)
+		return false, fmt.Errorf("list what it asks its person: %w", err)
 	}
 	said = withQuestions(said, questions)
 	// Empty only when what the tree waits for is sandbox room or an answer:
 	// a run that has just parked goes back to the queue when nothing of its
 	// tree is pending and no room is still waited for.
 	if len(pending) == 0 {
-		return tellWaiting(ctx, q, runID, seq, said)
+		return tellWaiting(ctx, q, at, said)
 	}
 	maySelf := map[uuid.UUID]bool{}
 	reqs := make([]approval.PromptRequest, len(pending))
@@ -211,10 +225,10 @@ func ask(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said st
 		return false, fmt.Errorf("encode the prompt: %w", err)
 	}
 	n, err := q.InsertApprovalPrompt(ctx, db.InsertApprovalPromptParams{
-		RunID: runID, EventSeq: seq, Text: approval.PromptText(said, reqs, time.Now()), Detail: detail,
+		RunID: at.runID, EventSeq: at.seq, Text: approval.PromptText(said, reqs, time.Now()), Detail: detail,
 	})
 	if err != nil {
-		return false, fmt.Errorf("ask run %s's conversation: %w", runID, err)
+		return false, fmt.Errorf("ask its conversation: %w", err)
 	}
 	return n > 0, nil
 }
@@ -249,19 +263,19 @@ func withQuestions(said string, questions []db.ListTreePendingQuestionsRow) stri
 
 // tellWaiting sends a run's conversation what it said as it parked to wait
 // for sandbox room or an answer, or, when it said nothing, that it waits.
-func tellWaiting(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (bool, error) {
+func tellWaiting(ctx context.Context, q *db.Queries, at waitEvent, said string) (bool, error) {
 	if strings.TrimSpace(said) == "" {
 		said = waitingQuietly
 	}
-	return sendSaid(ctx, q, runID, seq, said)
+	return sendSaid(ctx, q, at, said)
 }
 
 // sendSaid queues what a top-level run said as it parked for its
 // conversation, whatever the channel's reply mode, named by its waiting event
 // so a park retried sends it once. A run that answers no channel it can post
 // to inserts nothing.
-func sendSaid(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (bool, error) {
-	n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: runID, EventSeq: seq, Text: said})
+func sendSaid(ctx context.Context, q *db.Queries, at waitEvent, said string) (bool, error) {
+	n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: at.runID, EventSeq: at.seq, Text: said})
 	if err != nil {
 		return false, fmt.Errorf("queue its waiting reply: %w", err)
 	}

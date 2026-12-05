@@ -38,7 +38,7 @@ const (
 // as its report and waits in turn.
 func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string, why waitsFor) error {
 	ctx = context.WithoutCancel(ctx)
-	p := parking{run: row.ID, worker: l.Worker, why: why, said: said}
+	p := parking{runID: row.ID, worker: l.Worker, why: why, said: said}
 	if row.ParentRunID != nil {
 		if err := parkChild(ctx, e.store, p); err != nil {
 			return fmt.Errorf("parking run %s: %w", row.ID, err)
