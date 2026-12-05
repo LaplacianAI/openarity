@@ -18,6 +18,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AddMemoryRequestScope.
+const (
+	AddMemoryRequestScopeAgent        AddMemoryRequestScope = "agent"
+	AddMemoryRequestScopeConversation AddMemoryRequestScope = "conversation"
+	AddMemoryRequestScopeTeam         AddMemoryRequestScope = "team"
+)
+
+// Valid indicates whether the value is a known member of the AddMemoryRequestScope enum.
+func (e AddMemoryRequestScope) Valid() bool {
+	switch e {
+	case AddMemoryRequestScopeAgent:
+		return true
+	case AddMemoryRequestScopeConversation:
+		return true
+	case AddMemoryRequestScopeTeam:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AnswersIn.
 const (
 	AnswersInDirect     AnswersIn = "direct"
@@ -1170,6 +1191,75 @@ func (e MCPServerRequestAuthKind) Valid() bool {
 	}
 }
 
+// Defines values for MemoryScope.
+const (
+	MemoryScopeAgent        MemoryScope = "agent"
+	MemoryScopeConversation MemoryScope = "conversation"
+	MemoryScopeTeam         MemoryScope = "team"
+	MemoryScopeUser         MemoryScope = "user"
+)
+
+// Valid indicates whether the value is a known member of the MemoryScope enum.
+func (e MemoryScope) Valid() bool {
+	switch e {
+	case MemoryScopeAgent:
+		return true
+	case MemoryScopeConversation:
+		return true
+	case MemoryScopeTeam:
+		return true
+	case MemoryScopeUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemorySource.
+const (
+	MemorySourceExtractor MemorySource = "extractor"
+	MemorySourceImprover  MemorySource = "improver"
+	MemorySourcePerson    MemorySource = "person"
+	MemorySourceRun       MemorySource = "run"
+)
+
+// Valid indicates whether the value is a known member of the MemorySource enum.
+func (e MemorySource) Valid() bool {
+	switch e {
+	case MemorySourceExtractor:
+		return true
+	case MemorySourceImprover:
+		return true
+	case MemorySourcePerson:
+		return true
+	case MemorySourceRun:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryStatus.
+const (
+	MemoryStatusActive   MemoryStatus = "active"
+	MemoryStatusDropped  MemoryStatus = "dropped"
+	MemoryStatusReplaced MemoryStatus = "replaced"
+)
+
+// Valid indicates whether the value is a known member of the MemoryStatus enum.
+func (e MemoryStatus) Valid() bool {
+	switch e {
+	case MemoryStatusActive:
+		return true
+	case MemoryStatusDropped:
+		return true
+	case MemoryStatusReplaced:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PairChannelRequestMethod.
 const (
 	PairChannelRequestMethodCode PairChannelRequestMethod = "code"
@@ -1833,6 +1923,27 @@ func (e WhoamiKind) Valid() bool {
 	}
 }
 
+// Defines values for ListMemoriesParamsScope.
+const (
+	ListMemoriesParamsScopeAgent        ListMemoriesParamsScope = "agent"
+	ListMemoriesParamsScopeConversation ListMemoriesParamsScope = "conversation"
+	ListMemoriesParamsScopeTeam         ListMemoriesParamsScope = "team"
+)
+
+// Valid indicates whether the value is a known member of the ListMemoriesParamsScope enum.
+func (e ListMemoriesParamsScope) Valid() bool {
+	switch e {
+	case ListMemoriesParamsScopeAgent:
+		return true
+	case ListMemoriesParamsScopeConversation:
+		return true
+	case ListMemoriesParamsScopeTeam:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListScheduleTargetsParamsKind.
 const (
 	ListScheduleTargetsParamsKindChannel ListScheduleTargetsParamsKind = "channel"
@@ -1942,6 +2053,22 @@ type AddMemberRequest struct {
 	// the same subject. `GET /users` is where one comes from.
 	UserID *openapi_types.UUID `json:"user_id,omitempty" yaml:"user_id,omitempty"`
 }
+
+// AddMemoryRequest defines model for AddMemoryRequest.
+type AddMemoryRequest struct {
+	// AgentID For an agent's memory, and only then.
+	AgentID *openapi_types.UUID   `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	Always  *bool                 `json:"always,omitempty" yaml:"always,omitempty"`
+	Scope   AddMemoryRequestScope `json:"scope" yaml:"scope"`
+
+	// SessionID For a group conversation's memory, and only then.
+	SessionID  *openapi_types.UUID `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	Text       string              `json:"text" yaml:"text"`
+	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
+}
+
+// AddMemoryRequestScope defines model for AddMemoryRequest.Scope.
+type AddMemoryRequestScope string
 
 // Agent defines model for Agent.
 type Agent struct {
@@ -3109,6 +3236,15 @@ type CreatedChannelReplyMode string
 // agent works alone, and a PUT replaces the whole agent.
 type Delegation string
 
+// EditMemoryRequest defines model for EditMemoryRequest.
+type EditMemoryRequest struct {
+	Always *bool   `json:"always,omitempty" yaml:"always,omitempty"`
+	Text   *string `json:"text,omitempty" yaml:"text,omitempty"`
+
+	// ValidUntil Null clears it; left out keeps it.
+	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
+}
+
 // Egress defines model for Egress.
 type Egress struct {
 	// Host A host name, or a public address; never private, loopback or link-local
@@ -3118,6 +3254,11 @@ type Egress struct {
 
 	// Port Examples: 993
 	Port int `json:"port" yaml:"port"`
+}
+
+// ForgottenMemories defines model for ForgottenMemories.
+type ForgottenMemories struct {
+	Deleted int64 `json:"deleted" yaml:"deleted"`
 }
 
 // GraphEdge defines model for GraphEdge.
@@ -4009,6 +4150,55 @@ type Membership struct {
 	Role string `json:"role" yaml:"role"`
 }
 
+// Memory defines model for Memory.
+type Memory struct {
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// Always In every prompt of its owner's runs, rather than only found by search.
+	Always    bool                `json:"always" yaml:"always"`
+	ChangedAt time.Time           `json:"changed_at" yaml:"changed_at"`
+	ChangedBy *openapi_types.UUID `json:"changed_by,omitempty" yaml:"changed_by,omitempty"`
+	CreatedAt time.Time           `json:"created_at" yaml:"created_at"`
+	CreatedBy *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
+
+	// Ended Past its valid_until.
+	Ended bool               `json:"ended" yaml:"ended"`
+	ID    openapi_types.UUID `json:"id" yaml:"id"`
+
+	// Replaces The memory this one replaced.
+	Replaces *openapi_types.UUID `json:"replaces,omitempty" yaml:"replaces,omitempty"`
+	Scope    MemoryScope         `json:"scope" yaml:"scope"`
+
+	// SessionID The group conversation, for a conversation's memory.
+	SessionID *openapi_types.UUID `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	Source    MemorySource        `json:"source" yaml:"source"`
+	Status    MemoryStatus        `json:"status" yaml:"status"`
+	Text      string              `json:"text" yaml:"text"`
+
+	// UsedAt When it last went into a prompt, to the day.
+	UsedAt *time.Time `json:"used_at,omitempty" yaml:"used_at,omitempty"`
+
+	// ValidUntil The last day it holds. Past it, it is kept but in no prompt.
+	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
+}
+
+// MemoryScope defines model for Memory.Scope.
+type MemoryScope string
+
+// MemorySource defines model for Memory.Source.
+type MemorySource string
+
+// MemoryPage defines model for MemoryPage.
+type MemoryPage struct {
+	Items []Memory `json:"items" yaml:"items"`
+
+	// NextCursor Absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
+// MemoryStatus defines model for MemoryStatus.
+type MemoryStatus string
+
 // Message defines model for Message.
 type Message struct {
 	// ExternalID The provider's own id for this message, unique within its channel
@@ -4049,6 +4239,13 @@ type ModelRef struct {
 	// Examples: anthropic/claude-opus-5
 	Name        string   `json:"name" yaml:"name"`
 	Temperature *float64 `json:"temperature,omitempty" yaml:"temperature,omitempty"`
+}
+
+// MyMemoryRequest defines model for MyMemoryRequest.
+type MyMemoryRequest struct {
+	Always     *bool               `json:"always,omitempty" yaml:"always,omitempty"`
+	Text       string              `json:"text" yaml:"text"`
+	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
 }
 
 // NamedRef defines model for NamedRef.
@@ -5344,6 +5541,24 @@ type TeamSettings struct {
 	// JudgeModel The model that judges and digests runs; null means the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
 
+	// Memory Whether the team's agents remember: memories written by hand go
+	// into their prompts. Off, memories are kept but none is used, and
+	// none may be added or changed; a person may still delete their own.
+	// On until set.
+	Memory *bool `json:"memory,omitempty" yaml:"memory,omitempty"`
+
+	// MemoryAlwaysBytes The most bytes of one owner's memories marked always, which go in every prompt. A memory that would pass it is refused. 2048 until set.
+	MemoryAlwaysBytes *int32 `json:"memory_always_bytes,omitempty" yaml:"memory_always_bytes,omitempty"`
+
+	// MemoryMaxChars The most characters a memory holds. 500 until set.
+	MemoryMaxChars *int32 `json:"memory_max_chars,omitempty" yaml:"memory_max_chars,omitempty"`
+
+	// MemoryMaxPerOwner The most memories one owner keeps (the team, one agent, one conversation, one person). 200 until set.
+	MemoryMaxPerOwner *int32 `json:"memory_max_per_owner,omitempty" yaml:"memory_max_per_owner,omitempty"`
+
+	// MemoryUser Whether people's own memory is kept and used; on until set.
+	MemoryUser *bool `json:"memory_user,omitempty" yaml:"memory_user,omitempty"`
+
 	// Model The model the team's built-in agents run on. Null until chosen, and until then they do not run.
 	Model *ModelRef `json:"model,omitempty" yaml:"model,omitempty"`
 
@@ -5431,6 +5646,21 @@ type TeamSettingsRequest struct {
 	// JudgeModel Left out, the stored judge model stays; null clears it, so runs are
 	// judged on the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
+
+	// Memory Left out, the stored value stays.
+	Memory *bool `json:"memory,omitempty" yaml:"memory,omitempty"`
+
+	// MemoryAlwaysBytes Left out, the stored value stays.
+	MemoryAlwaysBytes *int32 `json:"memory_always_bytes,omitempty" yaml:"memory_always_bytes,omitempty"`
+
+	// MemoryMaxChars Left out, the stored value stays.
+	MemoryMaxChars *int32 `json:"memory_max_chars,omitempty" yaml:"memory_max_chars,omitempty"`
+
+	// MemoryMaxPerOwner Left out, the stored value stays.
+	MemoryMaxPerOwner *int32 `json:"memory_max_per_owner,omitempty" yaml:"memory_max_per_owner,omitempty"`
+
+	// MemoryUser Left out, the stored value stays.
+	MemoryUser *bool `json:"memory_user,omitempty" yaml:"memory_user,omitempty"`
 
 	// Model Null or absent for no model, which stops the built-in agents running.
 	Model *ModelRef `json:"model,omitempty" yaml:"model,omitempty"`
@@ -5968,6 +6198,24 @@ type SetMCPServerTrustHintsJSONBody struct {
 	Trust bool `json:"trust" yaml:"trust"`
 }
 
+// ListMyMemoriesParams defines parameters for ListMyMemories.
+type ListMyMemoriesParams struct {
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+
+	// Q Only the rows whose name contains this, ignoring case. It is taken
+	// literally, so `%` and `_` are characters, not wildcards. Spaces around
+	// it are dropped, and an empty one lists everything. A cursor from a
+	// search goes on within the same search.
+	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
+}
+
 // ListTeamMembersParams defines parameters for ListTeamMembers.
 type ListTeamMembersParams struct {
 	// Limit Rows per page. A value above the maximum is clamped rather than
@@ -5979,6 +6227,35 @@ type ListTeamMembersParams struct {
 	// been altered is a 400 rather than a silent restart.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
 }
+
+// ListMemoriesParams defines parameters for ListMemories.
+type ListMemoriesParams struct {
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+
+	// Q Only the rows whose name contains this, ignoring case. It is taken
+	// literally, so `%` and `_` are characters, not wildcards. Spaces around
+	// it are dropped, and an empty one lists everything. A cursor from a
+	// search goes on within the same search.
+	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
+
+	// Scope team, agent or conversation; inferred from `agent` or `session` when left out.
+	Scope *ListMemoriesParamsScope `form:"scope,omitempty" json:"scope,omitempty" yaml:"scope,omitempty"`
+	Agent *openapi_types.UUID      `form:"agent,omitempty" json:"agent,omitempty" yaml:"agent,omitempty"`
+
+	// Session The group conversation.
+	Session *openapi_types.UUID `form:"session,omitempty" json:"session,omitempty" yaml:"session,omitempty"`
+	Status  *[]MemoryStatus     `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
+}
+
+// ListMemoriesParamsScope defines parameters for ListMemories.
+type ListMemoriesParamsScope string
 
 // ListProposalsParams defines parameters for ListProposals.
 type ListProposalsParams struct {
@@ -6280,11 +6557,23 @@ type UpdateMCPServerJSONRequestBody = MCPServerRequest
 // SetMCPServerTrustHintsJSONRequestBody defines body for SetMCPServerTrustHints for application/json ContentType.
 type SetMCPServerTrustHintsJSONRequestBody SetMCPServerTrustHintsJSONBody
 
+// AddMyMemoryJSONRequestBody defines body for AddMyMemory for application/json ContentType.
+type AddMyMemoryJSONRequestBody = MyMemoryRequest
+
+// EditMyMemoryJSONRequestBody defines body for EditMyMemory for application/json ContentType.
+type EditMyMemoryJSONRequestBody = EditMemoryRequest
+
 // AddTeamMemberJSONRequestBody defines body for AddTeamMember for application/json ContentType.
 type AddTeamMemberJSONRequestBody = AddMemberRequest
 
 // UpdateTeamMemberJSONRequestBody defines body for UpdateTeamMember for application/json ContentType.
 type UpdateTeamMemberJSONRequestBody = UpdateMemberRequest
+
+// AddMemoryJSONRequestBody defines body for AddMemory for application/json ContentType.
+type AddMemoryJSONRequestBody = AddMemoryRequest
+
+// EditMemoryJSONRequestBody defines body for EditMemory for application/json ContentType.
+type EditMemoryJSONRequestBody = EditMemoryRequest
 
 // ApplyProposalJSONRequestBody defines body for ApplyProposal for application/json ContentType.
 type ApplyProposalJSONRequestBody = ProposalApply
@@ -7502,6 +7791,66 @@ type ClientInterface interface {
 	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/trust-hints (the `SetMCPServerTrustHints` operationId).
 	SetMCPServerTrustHints(ctx context.Context, id TeamID, serverID ServerID, body SetMCPServerTrustHintsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ForgetMyMemories Forget everything the team's agents remember about you
+	//
+	// Deletes every one of the caller's memories in the team. Nothing is kept.
+	//
+	// Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
+	ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListMyMemories List what the team's agents remember about you
+	//
+	// Any member. Only the caller's own: nobody else reads them, an admin
+	// included. They are used only in runs for the caller alone.
+	//
+	// Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
+	ListMyMemories(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddMyMemoryWithBody Add a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+	AddMyMemoryWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddMyMemory Add a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+	AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteMyMemory Delete a memory about yourself
+	//
+	// Another person's memory is not found. Nothing is kept.
+	//
+	// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
+	DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditMyMemoryWithBody Edit a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+	EditMyMemoryWithBody(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditMyMemory Edit a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+	EditMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTeamMembers List a team's members
 	//
 	// A read, so seeing the team is enough — no action is required.
@@ -7573,6 +7922,97 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /teams/{id}/members/{userID} (the `UpdateTeamMember` operationId).
 	UpdateTeamMember(ctx context.Context, id TeamID, userID openapi_types.UUID, body UpdateTeamMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListMemories List one owner's memories
+	//
+	// Requires `memory:read` in this team. The team's memories, or an
+	// agent's (`agent`), or a group conversation's (`session`), which also
+	// requires `session:read_all`. Newest first; active only unless
+	// `status` asks for others. A person's own memory is never listed
+	// here, for anyone: it is under `/me/memories`.
+	//
+	// Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
+	ListMemories(ctx context.Context, id TeamID, params *ListMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddMemoryWithBody Add a memory
+	//
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
+	// team's `memory_max_chars`, and any control or invisible character
+	// refuses it. Marked `always`, it goes in every prompt of its owner's
+	// runs, within the team's `memory_always_bytes`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+	AddMemoryWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddMemory Add a memory
+	//
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
+	// team's `memory_max_chars`, and any control or invisible character
+	// refuses it. Marked `always`, it goes in every prompt of its owner's
+	// runs, within the team's `memory_always_bytes`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+	AddMemory(ctx context.Context, id TeamID, body AddMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DropMemory Drop a memory
+	//
+	// Takes the permission adding one of its scope takes. The memory is kept as `dropped`, and can be restored.
+	//
+	// Corresponds with DELETE /teams/{id}/memories/{memoryID} (the `DropMemory` operationId).
+	DropMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetMemory Read a memory
+	//
+	// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+	//
+	// Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
+	GetMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditMemoryWithBody Edit a memory
+	//
+	// Takes the permission adding one of its scope takes. Each field left
+	// out keeps what the memory holds; `valid_until` sent as null clears
+	// it. The edit is a new memory that replaces this one, which is kept
+	// as `replaced` and can be restored. Only an active memory is edited.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+	EditMemoryWithBody(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditMemory Edit a memory
+	//
+	// Takes the permission adding one of its scope takes. Each field left
+	// out keeps what the memory holds; `valid_until` sent as null clears
+	// it. The edit is a new memory that replaces this one, which is kept
+	// as `replaced` and can be restored. Only an active memory is edited.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+	EditMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetMemoryHistory A memory's history
+	//
+	// Every memory of its chain, newest first; the ones it replaced and the ones that replaced it.
+	//
+	// Corresponds with GET /teams/{id}/memories/{memoryID}/history (the `GetMemoryHistory` operationId).
+	GetMemoryHistory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreMemory Restore a memory
+	//
+	// Takes the permission adding one of its scope takes. A dropped or
+	// replaced memory is made active again; the active memory that
+	// replaced it, if any, is replaced by it.
+	//
+	// Corresponds with POST /teams/{id}/memories/{memoryID}/restore (the `RestoreMemory` operationId).
+	RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTeamPermissions What the caller may do in a team
 	//
@@ -10581,6 +11021,136 @@ func (c *Client) SetMCPServerTrustHints(ctx context.Context, id TeamID, serverID
 	return c.Client.Do(req)
 }
 
+// ForgetMyMemories Forget everything the team's agents remember about you
+//
+// Deletes every one of the caller's memories in the team. Nothing is kept.
+//
+// Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
+func (c *Client) ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewForgetMyMemoriesRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListMyMemories List what the team's agents remember about you
+//
+// Any member. Only the caller's own: nobody else reads them, an admin
+// included. They are used only in runs for the caller alone.
+//
+// Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
+func (c *Client) ListMyMemories(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMyMemoriesRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddMyMemoryWithBody Add a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+func (c *Client) AddMyMemoryWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddMyMemoryRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddMyMemory Add a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+func (c *Client) AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddMyMemoryRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteMyMemory Delete a memory about yourself
+//
+// Another person's memory is not found. Nothing is kept.
+//
+// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
+func (c *Client) DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteMyMemoryRequest(c.Server, id, memoryID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditMyMemoryWithBody Edit a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+func (c *Client) EditMyMemoryWithBody(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditMyMemoryRequestWithBody(c.Server, id, memoryID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditMyMemory Edit a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+func (c *Client) EditMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditMyMemoryRequest(c.Server, id, memoryID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListTeamMembers List a team's members
 //
 // A read, so seeing the team is enough — no action is required.
@@ -10703,6 +11273,187 @@ func (c *Client) UpdateTeamMemberWithBody(ctx context.Context, id TeamID, userID
 // Corresponds with PATCH /teams/{id}/members/{userID} (the `UpdateTeamMember` operationId).
 func (c *Client) UpdateTeamMember(ctx context.Context, id TeamID, userID openapi_types.UUID, body UpdateTeamMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateTeamMemberRequest(c.Server, id, userID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListMemories List one owner's memories
+//
+// Requires `memory:read` in this team. The team's memories, or an
+// agent's (`agent`), or a group conversation's (`session`), which also
+// requires `session:read_all`. Newest first; active only unless
+// `status` asks for others. A person's own memory is never listed
+// here, for anyone: it is under `/me/memories`.
+//
+// Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
+func (c *Client) ListMemories(ctx context.Context, id TeamID, params *ListMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMemoriesRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddMemoryWithBody Add a memory
+//
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
+// team's `memory_max_chars`, and any control or invisible character
+// refuses it. Marked `always`, it goes in every prompt of its owner's
+// runs, within the team's `memory_always_bytes`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+func (c *Client) AddMemoryWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddMemoryRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddMemory Add a memory
+//
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
+// team's `memory_max_chars`, and any control or invisible character
+// refuses it. Marked `always`, it goes in every prompt of its owner's
+// runs, within the team's `memory_always_bytes`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+func (c *Client) AddMemory(ctx context.Context, id TeamID, body AddMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddMemoryRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DropMemory Drop a memory
+//
+// Takes the permission adding one of its scope takes. The memory is kept as `dropped`, and can be restored.
+//
+// Corresponds with DELETE /teams/{id}/memories/{memoryID} (the `DropMemory` operationId).
+func (c *Client) DropMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDropMemoryRequest(c.Server, id, memoryID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetMemory Read a memory
+//
+// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+//
+// Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
+func (c *Client) GetMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMemoryRequest(c.Server, id, memoryID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditMemoryWithBody Edit a memory
+//
+// Takes the permission adding one of its scope takes. Each field left
+// out keeps what the memory holds; `valid_until` sent as null clears
+// it. The edit is a new memory that replaces this one, which is kept
+// as `replaced` and can be restored. Only an active memory is edited.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+func (c *Client) EditMemoryWithBody(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditMemoryRequestWithBody(c.Server, id, memoryID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditMemory Edit a memory
+//
+// Takes the permission adding one of its scope takes. Each field left
+// out keeps what the memory holds; `valid_until` sent as null clears
+// it. The edit is a new memory that replaces this one, which is kept
+// as `replaced` and can be restored. Only an active memory is edited.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+func (c *Client) EditMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditMemoryRequest(c.Server, id, memoryID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetMemoryHistory A memory's history
+//
+// Every memory of its chain, newest first; the ones it replaced and the ones that replaced it.
+//
+// Corresponds with GET /teams/{id}/memories/{memoryID}/history (the `GetMemoryHistory` operationId).
+func (c *Client) GetMemoryHistory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMemoryHistoryRequest(c.Server, id, memoryID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestoreMemory Restore a memory
+//
+// Takes the permission adding one of its scope takes. A dropped or
+// replaced memory is made active again; the active memory that
+// replaced it, if any, is replaced by it.
+//
+// Corresponds with POST /teams/{id}/memories/{memoryID}/restore (the `RestoreMemory` operationId).
+func (c *Client) RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreMemoryRequest(c.Server, id, memoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -15550,6 +16301,267 @@ func NewSetMCPServerTrustHintsRequestWithBody(server string, id TeamID, serverID
 	return req, nil
 }
 
+// NewForgetMyMemoriesRequest constructs an http.Request for the ForgetMyMemories method
+func NewForgetMyMemoriesRequest(server string, id TeamID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListMyMemoriesRequest constructs an http.Request for the ListMyMemories method
+func NewListMyMemoriesRequest(server string, id TeamID, params *ListMyMemoriesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddMyMemoryRequest calls the generic AddMyMemory builder with application/json body
+func NewAddMyMemoryRequest(server string, id TeamID, body AddMyMemoryJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddMyMemoryRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewAddMyMemoryRequestWithBody constructs an http.Request for the AddMyMemory method, with any body, and a specified content type
+func NewAddMyMemoryRequestWithBody(server string, id TeamID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteMyMemoryRequest constructs an http.Request for the DeleteMyMemory method
+func NewDeleteMyMemoryRequest(server string, id TeamID, memoryID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "memoryID", memoryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewEditMyMemoryRequest calls the generic EditMyMemory builder with application/json body
+func NewEditMyMemoryRequest(server string, id TeamID, memoryID openapi_types.UUID, body EditMyMemoryJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEditMyMemoryRequestWithBody(server, id, memoryID, "application/json", bodyReader)
+}
+
+// NewEditMyMemoryRequestWithBody constructs an http.Request for the EditMyMemory method, with any body, and a specified content type
+func NewEditMyMemoryRequestWithBody(server string, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "memoryID", memoryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/me/memories/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListTeamMembersRequest constructs an http.Request for the ListTeamMembers method
 func NewListTeamMembersRequest(server string, id TeamID, params *ListTeamMembersParams) (*http.Request, error) {
 	var err error
@@ -15761,6 +16773,404 @@ func NewUpdateTeamMemberRequestWithBody(server string, id TeamID, userID openapi
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListMemoriesRequest constructs an http.Request for the ListMemories method
+func NewListMemoriesRequest(server string, id TeamID, params *ListMemoriesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/memories", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Agent != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Session != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "session", *params.Session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddMemoryRequest calls the generic AddMemory builder with application/json body
+func NewAddMemoryRequest(server string, id TeamID, body AddMemoryJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddMemoryRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewAddMemoryRequestWithBody constructs an http.Request for the AddMemory method, with any body, and a specified content type
+func NewAddMemoryRequestWithBody(server string, id TeamID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/memories", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDropMemoryRequest constructs an http.Request for the DropMemory method
+func NewDropMemoryRequest(server string, id TeamID, memoryID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "memoryID", memoryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/memories/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetMemoryRequest constructs an http.Request for the GetMemory method
+func NewGetMemoryRequest(server string, id TeamID, memoryID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "memoryID", memoryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/memories/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewEditMemoryRequest calls the generic EditMemory builder with application/json body
+func NewEditMemoryRequest(server string, id TeamID, memoryID openapi_types.UUID, body EditMemoryJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEditMemoryRequestWithBody(server, id, memoryID, "application/json", bodyReader)
+}
+
+// NewEditMemoryRequestWithBody constructs an http.Request for the EditMemory method, with any body, and a specified content type
+func NewEditMemoryRequestWithBody(server string, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "memoryID", memoryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/memories/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetMemoryHistoryRequest constructs an http.Request for the GetMemoryHistory method
+func NewGetMemoryHistoryRequest(server string, id TeamID, memoryID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "memoryID", memoryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/memories/%s/history", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRestoreMemoryRequest constructs an http.Request for the RestoreMemory method
+func NewRestoreMemoryRequest(server string, id TeamID, memoryID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "memoryID", memoryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/memories/%s/restore", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -20317,6 +21727,72 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/trust-hints (the `SetMCPServerTrustHints` operationId).
 	SetMCPServerTrustHintsWithResponse(ctx context.Context, id TeamID, serverID ServerID, body SetMCPServerTrustHintsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMCPServerTrustHintsResponse, error)
 
+	// ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
+	//
+	// Deletes every one of the caller's memories in the team. Nothing is kept.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
+	ForgetMyMemoriesWithResponse(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*ForgetMyMemoriesResponse, error)
+
+	// ListMyMemoriesWithResponse List what the team's agents remember about you
+	//
+	// Any member. Only the caller's own: nobody else reads them, an admin
+	// included. They are used only in runs for the caller alone.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
+	ListMyMemoriesWithResponse(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*ListMyMemoriesResponse, error)
+
+	// AddMyMemoryWithBodyWithResponse Add a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+	AddMyMemoryWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddMyMemoryResponse, error)
+
+	// AddMyMemoryWithResponse Add a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+	AddMyMemoryWithResponse(ctx context.Context, id TeamID, body AddMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*AddMyMemoryResponse, error)
+
+	// DeleteMyMemoryWithResponse Delete a memory about yourself
+	//
+	// Another person's memory is not found. Nothing is kept.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
+	DeleteMyMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteMyMemoryResponse, error)
+
+	// EditMyMemoryWithBodyWithResponse Edit a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+	EditMyMemoryWithBodyWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EditMyMemoryResponse, error)
+
+	// EditMyMemoryWithResponse Edit a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+	EditMyMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*EditMyMemoryResponse, error)
+
 	// ListTeamMembersWithResponse List a team's members
 	//
 	// A read, so seeing the team is enough — no action is required.
@@ -20392,6 +21868,107 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /teams/{id}/members/{userID} (the `UpdateTeamMember` operationId).
 	UpdateTeamMemberWithResponse(ctx context.Context, id TeamID, userID openapi_types.UUID, body UpdateTeamMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTeamMemberResponse, error)
+
+	// ListMemoriesWithResponse List one owner's memories
+	//
+	// Requires `memory:read` in this team. The team's memories, or an
+	// agent's (`agent`), or a group conversation's (`session`), which also
+	// requires `session:read_all`. Newest first; active only unless
+	// `status` asks for others. A person's own memory is never listed
+	// here, for anyone: it is under `/me/memories`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
+	ListMemoriesWithResponse(ctx context.Context, id TeamID, params *ListMemoriesParams, reqEditors ...RequestEditorFn) (*ListMemoriesResponse, error)
+
+	// AddMemoryWithBodyWithResponse Add a memory
+	//
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
+	// team's `memory_max_chars`, and any control or invisible character
+	// refuses it. Marked `always`, it goes in every prompt of its owner's
+	// runs, within the team's `memory_always_bytes`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+	AddMemoryWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddMemoryResponse, error)
+
+	// AddMemoryWithResponse Add a memory
+	//
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
+	// team's `memory_max_chars`, and any control or invisible character
+	// refuses it. Marked `always`, it goes in every prompt of its owner's
+	// runs, within the team's `memory_always_bytes`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+	AddMemoryWithResponse(ctx context.Context, id TeamID, body AddMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*AddMemoryResponse, error)
+
+	// DropMemoryWithResponse Drop a memory
+	//
+	// Takes the permission adding one of its scope takes. The memory is kept as `dropped`, and can be restored.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /teams/{id}/memories/{memoryID} (the `DropMemory` operationId).
+	DropMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DropMemoryResponse, error)
+
+	// GetMemoryWithResponse Read a memory
+	//
+	// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
+	GetMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetMemoryResponse, error)
+
+	// EditMemoryWithBodyWithResponse Edit a memory
+	//
+	// Takes the permission adding one of its scope takes. Each field left
+	// out keeps what the memory holds; `valid_until` sent as null clears
+	// it. The edit is a new memory that replaces this one, which is kept
+	// as `replaced` and can be restored. Only an active memory is edited.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+	EditMemoryWithBodyWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EditMemoryResponse, error)
+
+	// EditMemoryWithResponse Edit a memory
+	//
+	// Takes the permission adding one of its scope takes. Each field left
+	// out keeps what the memory holds; `valid_until` sent as null clears
+	// it. The edit is a new memory that replaces this one, which is kept
+	// as `replaced` and can be restored. Only an active memory is edited.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+	EditMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*EditMemoryResponse, error)
+
+	// GetMemoryHistoryWithResponse A memory's history
+	//
+	// Every memory of its chain, newest first; the ones it replaced and the ones that replaced it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/memories/{memoryID}/history (the `GetMemoryHistory` operationId).
+	GetMemoryHistoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetMemoryHistoryResponse, error)
+
+	// RestoreMemoryWithResponse Restore a memory
+	//
+	// Takes the permission adding one of its scope takes. A dropped or
+	// replaced memory is made active again; the active memory that
+	// replaced it, if any, is replaced by it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/memories/{memoryID}/restore (the `RestoreMemory` operationId).
+	RestoreMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*RestoreMemoryResponse, error)
 
 	// GetTeamPermissionsWithResponse What the caller may do in a team
 	//
@@ -24194,6 +25771,239 @@ func (r SetMCPServerTrustHintsResponse) ContentType() string {
 	return ""
 }
 
+// ForgetMyMemoriesResponse401Headers the declared response headers of an HTTP 401 response for ForgetMyMemories
+type ForgetMyMemoriesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ForgetMyMemoriesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ForgottenMemories
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ForgetMyMemoriesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ForgetMyMemoriesResponse) GetJSON200() *ForgottenMemories {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ForgetMyMemoriesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ForgetMyMemoriesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ForgetMyMemoriesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ForgetMyMemoriesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListMyMemoriesResponse401Headers the declared response headers of an HTTP 401 response for ListMyMemories
+type ListMyMemoriesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListMyMemoriesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MemoryPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListMyMemoriesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMyMemoriesResponse) GetJSON200() *MemoryPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMyMemoriesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMyMemoriesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMyMemoriesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMyMemoriesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// AddMyMemoryResponse401Headers the declared response headers of an HTTP 401 response for AddMyMemory
+type AddMyMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type AddMyMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Memory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *AddMyMemoryResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddMyMemoryResponse) GetJSON201() *Memory {
+	return r.JSON201
+}
+
+// GetBody returns the raw response body bytes
+func (r AddMyMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddMyMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddMyMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddMyMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// DeleteMyMemoryResponse401Headers the declared response headers of an HTTP 401 response for DeleteMyMemory
+type DeleteMyMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type DeleteMyMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *DeleteMyMemoryResponse401Headers
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteMyMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteMyMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteMyMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteMyMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// EditMyMemoryResponse401Headers the declared response headers of an HTTP 401 response for EditMyMemory
+type EditMyMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type EditMyMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Memory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *EditMyMemoryResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EditMyMemoryResponse) GetJSON200() *Memory {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r EditMyMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EditMyMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EditMyMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EditMyMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListTeamMembersResponse401Headers the declared response headers of an HTTP 401 response for ListTeamMembers
 type ListTeamMembersResponse401Headers struct {
 	WWWAuthenticate *string
@@ -24359,6 +26169,335 @@ func (r UpdateTeamMemberResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateTeamMemberResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListMemoriesResponse401Headers the declared response headers of an HTTP 401 response for ListMemories
+type ListMemoriesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListMemoriesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MemoryPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListMemoriesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMemoriesResponse) GetJSON200() *MemoryPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMemoriesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMemoriesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMemoriesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMemoriesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// AddMemoryResponse401Headers the declared response headers of an HTTP 401 response for AddMemory
+type AddMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type AddMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Memory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *AddMemoryResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddMemoryResponse) GetJSON201() *Memory {
+	return r.JSON201
+}
+
+// GetBody returns the raw response body bytes
+func (r AddMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// DropMemoryResponse401Headers the declared response headers of an HTTP 401 response for DropMemory
+type DropMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type DropMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *DropMemoryResponse401Headers
+}
+
+// GetBody returns the raw response body bytes
+func (r DropMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DropMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DropMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DropMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetMemoryResponse401Headers the declared response headers of an HTTP 401 response for GetMemory
+type GetMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Memory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetMemoryResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMemoryResponse) GetJSON200() *Memory {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// EditMemoryResponse401Headers the declared response headers of an HTTP 401 response for EditMemory
+type EditMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type EditMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Memory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *EditMemoryResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EditMemoryResponse) GetJSON200() *Memory {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r EditMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EditMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EditMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EditMemoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetMemoryHistoryResponse401Headers the declared response headers of an HTTP 401 response for GetMemoryHistory
+type GetMemoryHistoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetMemoryHistoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]Memory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetMemoryHistoryResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMemoryHistoryResponse) GetJSON200() *[]Memory {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMemoryHistoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMemoryHistoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMemoryHistoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMemoryHistoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RestoreMemoryResponse401Headers the declared response headers of an HTTP 401 response for RestoreMemory
+type RestoreMemoryResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type RestoreMemoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Memory
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *RestoreMemoryResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RestoreMemoryResponse) GetJSON200() *Memory {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r RestoreMemoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreMemoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreMemoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestoreMemoryResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -28961,6 +31100,114 @@ func (c *ClientWithResponses) SetMCPServerTrustHintsWithResponse(ctx context.Con
 	return ParseSetMCPServerTrustHintsResponse(rsp)
 }
 
+// ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
+//
+// Deletes every one of the caller's memories in the team. Nothing is kept.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
+func (c *ClientWithResponses) ForgetMyMemoriesWithResponse(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*ForgetMyMemoriesResponse, error) {
+	rsp, err := c.ForgetMyMemories(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseForgetMyMemoriesResponse(rsp)
+}
+
+// ListMyMemoriesWithResponse List what the team's agents remember about you
+//
+// Any member. Only the caller's own: nobody else reads them, an admin
+// included. They are used only in runs for the caller alone.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
+func (c *ClientWithResponses) ListMyMemoriesWithResponse(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*ListMyMemoriesResponse, error) {
+	rsp, err := c.ListMyMemories(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMyMemoriesResponse(rsp)
+}
+
+// AddMyMemoryWithBodyWithResponse Add a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+func (c *ClientWithResponses) AddMyMemoryWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddMyMemoryResponse, error) {
+	rsp, err := c.AddMyMemoryWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddMyMemoryResponse(rsp)
+}
+
+// AddMyMemoryWithResponse Add a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
+func (c *ClientWithResponses) AddMyMemoryWithResponse(ctx context.Context, id TeamID, body AddMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*AddMyMemoryResponse, error) {
+	rsp, err := c.AddMyMemory(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddMyMemoryResponse(rsp)
+}
+
+// DeleteMyMemoryWithResponse Delete a memory about yourself
+//
+// Another person's memory is not found. Nothing is kept.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
+func (c *ClientWithResponses) DeleteMyMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteMyMemoryResponse, error) {
+	rsp, err := c.DeleteMyMemory(ctx, id, memoryID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteMyMemoryResponse(rsp)
+}
+
+// EditMyMemoryWithBodyWithResponse Edit a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+func (c *ClientWithResponses) EditMyMemoryWithBodyWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EditMyMemoryResponse, error) {
+	rsp, err := c.EditMyMemoryWithBody(ctx, id, memoryID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEditMyMemoryResponse(rsp)
+}
+
+// EditMyMemoryWithResponse Edit a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /teams/{id}/me/memories/{memoryID} (the `EditMyMemory` operationId).
+func (c *ClientWithResponses) EditMyMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMyMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*EditMyMemoryResponse, error) {
+	rsp, err := c.EditMyMemory(ctx, id, memoryID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEditMyMemoryResponse(rsp)
+}
+
 // ListTeamMembersWithResponse List a team's members
 //
 // A read, so seeing the team is enough — no action is required.
@@ -29071,6 +31318,161 @@ func (c *ClientWithResponses) UpdateTeamMemberWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseUpdateTeamMemberResponse(rsp)
+}
+
+// ListMemoriesWithResponse List one owner's memories
+//
+// Requires `memory:read` in this team. The team's memories, or an
+// agent's (`agent`), or a group conversation's (`session`), which also
+// requires `session:read_all`. Newest first; active only unless
+// `status` asks for others. A person's own memory is never listed
+// here, for anyone: it is under `/me/memories`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
+func (c *ClientWithResponses) ListMemoriesWithResponse(ctx context.Context, id TeamID, params *ListMemoriesParams, reqEditors ...RequestEditorFn) (*ListMemoriesResponse, error) {
+	rsp, err := c.ListMemories(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMemoriesResponse(rsp)
+}
+
+// AddMemoryWithBodyWithResponse Add a memory
+//
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
+// team's `memory_max_chars`, and any control or invisible character
+// refuses it. Marked `always`, it goes in every prompt of its owner's
+// runs, within the team's `memory_always_bytes`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+func (c *ClientWithResponses) AddMemoryWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddMemoryResponse, error) {
+	rsp, err := c.AddMemoryWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddMemoryResponse(rsp)
+}
+
+// AddMemoryWithResponse Add a memory
+//
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
+// team's `memory_max_chars`, and any control or invisible character
+// refuses it. Marked `always`, it goes in every prompt of its owner's
+// runs, within the team's `memory_always_bytes`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/memories (the `AddMemory` operationId).
+func (c *ClientWithResponses) AddMemoryWithResponse(ctx context.Context, id TeamID, body AddMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*AddMemoryResponse, error) {
+	rsp, err := c.AddMemory(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddMemoryResponse(rsp)
+}
+
+// DropMemoryWithResponse Drop a memory
+//
+// Takes the permission adding one of its scope takes. The memory is kept as `dropped`, and can be restored.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /teams/{id}/memories/{memoryID} (the `DropMemory` operationId).
+func (c *ClientWithResponses) DropMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DropMemoryResponse, error) {
+	rsp, err := c.DropMemory(ctx, id, memoryID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDropMemoryResponse(rsp)
+}
+
+// GetMemoryWithResponse Read a memory
+//
+// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
+func (c *ClientWithResponses) GetMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetMemoryResponse, error) {
+	rsp, err := c.GetMemory(ctx, id, memoryID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMemoryResponse(rsp)
+}
+
+// EditMemoryWithBodyWithResponse Edit a memory
+//
+// Takes the permission adding one of its scope takes. Each field left
+// out keeps what the memory holds; `valid_until` sent as null clears
+// it. The edit is a new memory that replaces this one, which is kept
+// as `replaced` and can be restored. Only an active memory is edited.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+func (c *ClientWithResponses) EditMemoryWithBodyWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EditMemoryResponse, error) {
+	rsp, err := c.EditMemoryWithBody(ctx, id, memoryID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEditMemoryResponse(rsp)
+}
+
+// EditMemoryWithResponse Edit a memory
+//
+// Takes the permission adding one of its scope takes. Each field left
+// out keeps what the memory holds; `valid_until` sent as null clears
+// it. The edit is a new memory that replaces this one, which is kept
+// as `replaced` and can be restored. Only an active memory is edited.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /teams/{id}/memories/{memoryID} (the `EditMemory` operationId).
+func (c *ClientWithResponses) EditMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, body EditMemoryJSONRequestBody, reqEditors ...RequestEditorFn) (*EditMemoryResponse, error) {
+	rsp, err := c.EditMemory(ctx, id, memoryID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEditMemoryResponse(rsp)
+}
+
+// GetMemoryHistoryWithResponse A memory's history
+//
+// Every memory of its chain, newest first; the ones it replaced and the ones that replaced it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/memories/{memoryID}/history (the `GetMemoryHistory` operationId).
+func (c *ClientWithResponses) GetMemoryHistoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetMemoryHistoryResponse, error) {
+	rsp, err := c.GetMemoryHistory(ctx, id, memoryID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMemoryHistoryResponse(rsp)
+}
+
+// RestoreMemoryWithResponse Restore a memory
+//
+// Takes the permission adding one of its scope takes. A dropped or
+// replaced memory is made active again; the active memory that
+// replaced it, if any, is replaced by it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/memories/{memoryID}/restore (the `RestoreMemory` operationId).
+func (c *ClientWithResponses) RestoreMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*RestoreMemoryResponse, error) {
+	rsp, err := c.RestoreMemory(ctx, id, memoryID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreMemoryResponse(rsp)
 }
 
 // GetTeamPermissionsWithResponse What the caller may do in a team
@@ -32787,6 +35189,191 @@ func ParseSetMCPServerTrustHintsResponse(rsp *http.Response) (*SetMCPServerTrust
 	return response, nil
 }
 
+// ParseForgetMyMemoriesResponse parses an HTTP response from a ForgetMyMemoriesWithResponse call
+func ParseForgetMyMemoriesResponse(rsp *http.Response) (*ForgetMyMemoriesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ForgetMyMemoriesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ForgottenMemories
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ForgetMyMemoriesResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListMyMemoriesResponse parses an HTTP response from a ListMyMemoriesWithResponse call
+func ParseListMyMemoriesResponse(rsp *http.Response) (*ListMyMemoriesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMyMemoriesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MemoryPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListMyMemoriesResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseAddMyMemoryResponse parses an HTTP response from a AddMyMemoryWithResponse call
+func ParseAddMyMemoryResponse(rsp *http.Response) (*AddMyMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddMyMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Memory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers AddMyMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseDeleteMyMemoryResponse parses an HTTP response from a DeleteMyMemoryWithResponse call
+func ParseDeleteMyMemoryResponse(rsp *http.Response) (*DeleteMyMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteMyMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers DeleteMyMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseEditMyMemoryResponse parses an HTTP response from a EditMyMemoryWithResponse call
+func ParseEditMyMemoryResponse(rsp *http.Response) (*EditMyMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EditMyMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Memory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers EditMyMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseListTeamMembersResponse parses an HTTP response from a ListTeamMembersWithResponse call
 func ParseListTeamMembersResponse(rsp *http.Response) (*ListTeamMembersResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -32900,6 +35487,269 @@ func ParseUpdateTeamMemberResponse(rsp *http.Response) (*UpdateTeamMemberRespons
 	switch {
 	case rsp.StatusCode == 401:
 		var headers UpdateTeamMemberResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListMemoriesResponse parses an HTTP response from a ListMemoriesWithResponse call
+func ParseListMemoriesResponse(rsp *http.Response) (*ListMemoriesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMemoriesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MemoryPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListMemoriesResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseAddMemoryResponse parses an HTTP response from a AddMemoryWithResponse call
+func ParseAddMemoryResponse(rsp *http.Response) (*AddMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Memory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers AddMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseDropMemoryResponse parses an HTTP response from a DropMemoryWithResponse call
+func ParseDropMemoryResponse(rsp *http.Response) (*DropMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DropMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers DropMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetMemoryResponse parses an HTTP response from a GetMemoryWithResponse call
+func ParseGetMemoryResponse(rsp *http.Response) (*GetMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Memory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseEditMemoryResponse parses an HTTP response from a EditMemoryWithResponse call
+func ParseEditMemoryResponse(rsp *http.Response) (*EditMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EditMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Memory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers EditMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetMemoryHistoryResponse parses an HTTP response from a GetMemoryHistoryWithResponse call
+func ParseGetMemoryHistoryResponse(rsp *http.Response) (*GetMemoryHistoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMemoryHistoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Memory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetMemoryHistoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseRestoreMemoryResponse parses an HTTP response from a RestoreMemoryWithResponse call
+func ParseRestoreMemoryResponse(rsp *http.Response) (*RestoreMemoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreMemoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Memory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers RestoreMemoryResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

@@ -94,7 +94,15 @@ type settings struct {
 	ImprovementReplayMinutes int16 `json:"improvement_replay_minutes"`
 	ImprovementReplayDaily   int16 `json:"improvement_replay_daily"`
 	// When the switch last went on; runs before it are never judged.
-	ImprovementSince    *time.Time `json:"improvement_since"`
+	ImprovementSince *time.Time `json:"improvement_since"`
+	// What the team's agents remember: the switch, people's own memory's
+	// switch, a memory's most characters, an always block's most bytes, and
+	// the most memories one owner keeps.
+	Memory              bool       `json:"memory"`
+	MemoryUser          bool       `json:"memory_user"`
+	MemoryMaxChars      int16      `json:"memory_max_chars"`
+	MemoryAlwaysBytes   int32      `json:"memory_always_bytes"`
+	MemoryMaxPerOwner   int32      `json:"memory_max_per_owner"`
 	CompactionMessages  int32      `json:"compaction_messages"`
 	CompactionTokensMin int32      `json:"compaction_tokens_min"`
 	CompactionTokensMax int32      `json:"compaction_tokens_max"`
@@ -184,7 +192,14 @@ type settingsRequest struct {
 	ImprovementReplayTokens  *int32 `json:"improvement_replay_tokens"`
 	ImprovementReplayMinutes *int32 `json:"improvement_replay_minutes"`
 	ImprovementReplayDaily   *int32 `json:"improvement_replay_daily"`
-	CompactionMessages       int32  `json:"compaction_messages"`
+	// Memory's switches and numbers; each left out keeps what is stored.
+	// Read wider than kept, so a number too large is refused with its range.
+	Memory             *bool  `json:"memory"`
+	MemoryUser         *bool  `json:"memory_user"`
+	MemoryMaxChars     *int32 `json:"memory_max_chars"`
+	MemoryAlwaysBytes  *int32 `json:"memory_always_bytes"`
+	MemoryMaxPerOwner  *int32 `json:"memory_max_per_owner"`
+	CompactionMessages int32  `json:"compaction_messages"`
 	// Left out, the stored value stays, as a sandbox does.
 	CompactionTokensMin *int32  `json:"compaction_tokens_min"`
 	CompactionTokensMax *int32  `json:"compaction_tokens_max"`

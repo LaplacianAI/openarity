@@ -62,12 +62,16 @@ func tidy(ctx context.Context, q *db.Queries, moved bool, from *uuid.UUID, to uu
 	return nil
 }
 
-// RemoveMember takes a user out of a team, and deletes them when they are a
-// channel user, who exists for that team alone.
+// RemoveMember takes a user out of a team with what the team's agents
+// remember about them, and deletes them when they are a channel user, who
+// exists for that team alone.
 func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
 		if err := q.RemoveTeamMember(ctx, db.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
+		}
+		if _, err := q.ForgetUserMemories(ctx, db.ForgetUserMemoriesParams{TeamID: teamID, UserID: &userID}); err != nil {
+			return fmt.Errorf("forgetting what the team remembers about them: %w", err)
 		}
 		return q.DeleteChannelUser(ctx, userID)
 	})

@@ -20,6 +20,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/loops"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpoauth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpservers"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/memories"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/runs"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/schedules"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
@@ -35,6 +36,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
@@ -91,6 +93,7 @@ func newRouters(
 			gateway.NewChats(secretStore, registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))).
 			WithSecrets(channelSecrets{secretStore, secretWriter}), cfg.WebhookPublicURL),
 		improvements.New(logger, dbStore, authorizer, proposals.NewDecider(dbStore, attachments, runtime.Loops())),
+		memories.New(logger, dbStore, authorizer, memory.New(dbStore)),
 		teamgraph.New(logger, graphs),
 		teamsummary.New(logger, dbStore, authorizer),
 		teamsettings.New(logger, dbStore, secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, dbStore, secretStore)),

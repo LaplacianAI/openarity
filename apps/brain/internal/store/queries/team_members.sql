@@ -31,6 +31,11 @@ LIMIT sqlc.arg('page_size');
 -- name: FindTeamMember :one
 SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2;
 
+-- name: ShareTeamMember :one
+-- A membership held until the transaction ends, so a write for the member
+-- lands before their removal or not at all.
+SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE;
+
 -- LockTeamMembership serialises changes to one team's roles: demoting the
 -- last admin is refused by counting the admins, and two demotions counted at
 -- once would each see the other still there.

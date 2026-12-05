@@ -87,6 +87,9 @@ func validate(req settingsRequest, stored *db.TeamSetting, allow func(netip.Addr
 	if err := checkReplay(req); err != nil {
 		return err
 	}
+	if err := checkMemory(req); err != nil {
+		return err
+	}
 	if req.CompactionMessages < minCompaction || req.CompactionMessages > maxCompaction {
 		return fmt.Errorf("compaction_messages must be between %d and %d", minCompaction, maxCompaction)
 	}
@@ -492,6 +495,38 @@ func checkEfficiency(req settingsRequest, stored *db.TeamSetting) error {
 	}
 	if marks > runs {
 		return fmt.Errorf("improvement_efficiency_mark_runs, %d, must not be above improvement_efficiency_runs, %d", marks, runs)
+	}
+	return nil
+}
+
+// The memory numbers' ranges and defaults: the migration's checks and the
+// API's description hold the same.
+const (
+	defaultMemoryMaxChars    = 500
+	defaultMemoryAlwaysBytes = 2048
+	defaultMemoryMaxPerOwner = 200
+	minMemoryMaxChars        = 100
+	maxMemoryMaxChars        = 2000
+	minMemoryAlwaysBytes     = 512
+	maxMemoryAlwaysBytes     = 8192
+	minMemoryMaxPerOwner     = 10
+	maxMemoryMaxPerOwner     = 1000
+)
+
+// checkMemory holds each memory number a request sends to its range.
+func checkMemory(req settingsRequest) error {
+	for _, v := range []struct {
+		name     string
+		value    *int32
+		min, max int32
+	}{
+		{"memory_max_chars", req.MemoryMaxChars, minMemoryMaxChars, maxMemoryMaxChars},
+		{"memory_always_bytes", req.MemoryAlwaysBytes, minMemoryAlwaysBytes, maxMemoryAlwaysBytes},
+		{"memory_max_per_owner", req.MemoryMaxPerOwner, minMemoryMaxPerOwner, maxMemoryMaxPerOwner},
+	} {
+		if v.value != nil && (*v.value < v.min || *v.value > v.max) {
+			return fmt.Errorf("%s must be between %d and %d", v.name, v.min, v.max)
+		}
 	}
 	return nil
 }

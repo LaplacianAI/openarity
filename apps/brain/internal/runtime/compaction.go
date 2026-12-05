@@ -89,6 +89,9 @@ func defaultTeamSettings() db.TeamSetting {
 		// The column's default: a question asked waits this long for its
 		// answer, as a request would were approvals on.
 		ApprovalTtlMinutes: defaultApprovalTTLMinutes,
+		// The columns' defaults: memory on, people's own included.
+		Memory:     true,
+		MemoryUser: true,
 	}
 }
 
