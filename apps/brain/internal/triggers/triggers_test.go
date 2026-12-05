@@ -297,7 +297,7 @@ func TestAFireStartsOneRunInTheSchedulesConversationAsItsMaker(t *testing.T) {
 		t.Errorf("run in %s as %s hub=%v reply=%v; want the schedule's conversation, as its maker, by the hub, answered in its stream", session, user, hub, reply)
 	}
 	if !strings.Contains(input, `scheduled run of "summary"`) || !strings.Contains(input, "Summarise what changed.") ||
-		!strings.Contains(input, "[silent]") {
+		!strings.Contains(input, store.Silent) {
 		t.Errorf("input = %q", input)
 	}
 	if w.runs.count() != 1 {
@@ -862,7 +862,9 @@ func TestACancelledRunIsNeitherAFailureNorNews(t *testing.T) {
 	}
 }
 
-// Only the whole answer, exactly, is silent; and only a schedule's run.
+// Only the whole answer, once trimmed and as written, of a run that
+// succeeded is silent: not another case of it, not more after it, and not a
+// failed run's.
 func TestOnlyAnExactSilentAnswerIsSilent(t *testing.T) {
 	w := newWorld(t)
 	for _, c := range []struct{ status, output, want string }{

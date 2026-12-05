@@ -105,9 +105,9 @@ func (w *world) call(t *testing.T, o Origin, tool string, args map[string]any) s
 
 func says(t *testing.T, got string, want ...string) {
 	t.Helper()
-	for _, w := range want {
-		if !strings.Contains(got, w) {
-			t.Errorf("the tool said %q, want it to say %q", got, w)
+	for _, phrase := range want {
+		if !strings.Contains(got, phrase) {
+			t.Errorf("got %q; want it to say %q", got, phrase)
 		}
 	}
 }
@@ -585,12 +585,16 @@ func TestTheToolsReadLengthsAndTimes(t *testing.T) {
 }
 
 // Both tools tell the model where a run's answer goes, as a run holds them
-// and as a replay does: on a chat channel it can post to, the answer is the
+// and as a replay does. Without it, an agent asked to say something on a
+// schedule searched for a tool that sends, found none, and told the person
+// it could not.
+//
+// The answer rule: on a chat channel the run can post to, the answer is the
 // message, so no tool is needed to send it, and an answer of only
-// store.Silent posts nothing; here is this conversation, where a group needs
-// the person's channel:write. Without it, an agent asked to say something
-// on a schedule searched for a tool that sends, found none, and told the
-// person it could not. Their schemas still parse, and target still offers
+// store.Silent posts nothing.
+//
+// The target rule: here is this conversation, where a group needs the
+// person's channel:write. Each schema still parses, and target still offers
 // only here and me.
 func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
 	w := newWorld(t)
@@ -609,7 +613,7 @@ func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.where, func(t *testing.T) {
-			says(t, c.tool.Description, "chat channel", "answers only "+store.Silent, "no tool is needed to send it")
+			says(t, c.tool.Description, "chat channel the run can post to", "answers only "+store.Silent, "no tool is needed to send it")
 			var schema struct {
 				Properties struct {
 					Target struct {

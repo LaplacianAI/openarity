@@ -15,7 +15,7 @@ const actionsSchema = `"action": {"type": "string", "enum": ["create", "list", "
 
 // answerRules stops the model searching for a tool that sends: a run's
 // answer is already the message. Shared by both tools, as confirmRules is.
-const answerRules = "On a chat channel it can post to, each run's answer is posted where it answers, as a message, unless it answers only " +
+const answerRules = "On a chat channel the run can post to, each run's answer is posted where it answers, as a message, unless it answers only " +
 	store.Silent + ", which posts nothing: to say something at a time or on a change, make the objective what to say; no tool is needed to send it."
 
 // confirmRules is how a yes works, for both tools.

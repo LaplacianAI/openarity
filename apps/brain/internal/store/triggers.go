@@ -11,8 +11,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// Silent is the whole answer of a run a schedule started that has nothing to
-// say: no reply is sent, and nobody is told.
+// Silent is the whole answer, once trimmed and as written (case counts), of
+// a run a schedule or watcher started that has nothing to say: no reply is
+// sent, and nobody is told.
 const Silent = "[silent]"
 
 // PauseAfter is how many of a schedule's fires in a row may fail before it
