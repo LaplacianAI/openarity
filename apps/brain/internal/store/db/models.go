@@ -453,7 +453,8 @@ type Message struct {
 	ConsumedBy *uuid.UUID
 	SenderName string
 	// An answer to a request (a tap, a vote, a typed code), not something said: every read of the conversation must leave it out.
-	Answer bool
+	Answer   bool
+	Mentions []byte
 }
 
 type Notice struct {

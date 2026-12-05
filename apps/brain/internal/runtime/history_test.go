@@ -353,3 +353,15 @@ func TestMorePostsThanAPageHoldsAreSaid(t *testing.T) {
 		}
 	}
 }
+
+// history() reads a message's mentions by name, as the message keeps them.
+func TestHistoryReadsWhoAMessageMentions(t *testing.T) {
+	t.Parallel()
+
+	row := spoke(1, "asha", "ask @919876543210 too")
+	row.Mentions = []byte(`[{"token":"@919876543210","name":"Dheekshitha","handle":"@180204043514073"}]`)
+	page := historyOf([]db.ListSessionHistoryRow{row}, historyPage)
+	if len(page.Messages) != 1 || page.Messages[0].Text != "ask Dheekshitha (@180204043514073) too" {
+		t.Errorf("history = %+v; want the mention by name and no number", page.Messages)
+	}
+}

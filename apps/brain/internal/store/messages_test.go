@@ -2,12 +2,14 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -404,4 +406,30 @@ func externalIDs(rows []db.Message) []string {
 		out[i] = row.ExternalID
 	}
 	return out
+}
+
+// A message keeps how its mentions are shown beside its text: none is an
+// empty list, never NULL, and what was written reads back.
+func TestAMessageKeepsItsMentions(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	ch, session, user := seedInbox(t, s, "mentions")
+
+	insertMessage(t, s, message(ch, session, user, "m-1", "hello"))
+	named := []mention.Named{{Token: "@919876543210", Name: "Dheekshitha", Handle: "@180204043514073"}}
+	with := message(ch, session, user, "m-2", "ask @919876543210")
+	with.Mentions = mention.Encode(named)
+	insertMessage(t, s, with)
+
+	got := map[string][]byte{}
+	for _, m := range listMessages(t, s, session.ID, 10) {
+		got[m.ExternalID] = m.Mentions
+	}
+	if string(got["m-1"]) != "[]" {
+		t.Errorf("a message with no mentions keeps %q; want []", got["m-1"])
+	}
+	if back := mention.Decode(got["m-2"]); !slices.Equal(back, named) {
+		t.Errorf("read back %+v; want %+v", back, named)
+	}
 }

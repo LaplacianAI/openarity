@@ -24,8 +24,8 @@ func (q *Queries) CountMessagesBySession(ctx context.Context, sessionID uuid.UUI
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::jsonb, '[]'))
 ON CONFLICT (channel_id, external_id) DO NOTHING
 RETURNING id
 `
@@ -39,6 +39,7 @@ type InsertMessageParams struct {
 	SentAt     *time.Time
 	SenderName string
 	Answer     bool
+	Mentions   []byte
 }
 
 // InsertMessage returns the id it wrote, and no row at all for a replay. Both
@@ -66,6 +67,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (u
 		arg.SentAt,
 		arg.SenderName,
 		arg.Answer,
+		arg.Mentions,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -73,7 +75,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (u
 }
 
 const listMessagesBySession = `-- name: ListMessagesBySession :many
-SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer FROM messages
+SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions FROM messages
 WHERE session_id = $1 AND NOT answer
   AND (NOT $2::bool
    OR (received_at, id) < ($3::timestamptz, $4::uuid))
@@ -118,6 +120,7 @@ func (q *Queries) ListMessagesBySession(ctx context.Context, arg ListMessagesByS
 			&i.ConsumedBy,
 			&i.SenderName,
 			&i.Answer,
+			&i.Mentions,
 		); err != nil {
 			return nil, err
 		}

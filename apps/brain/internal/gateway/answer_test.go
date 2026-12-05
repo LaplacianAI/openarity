@@ -471,8 +471,9 @@ func TestAMessageAnswersAnAutomationsQuestionInTheChat(t *testing.T) {
 	}
 }
 
-// A steer names its sender by ref when the provider gave no display name.
-func TestASteerFallsBackToTheSendersRef(t *testing.T) {
+// A steer from a sender with no name says someone in the chat sent it,
+// never their ref: on WhatsApp that is their phone number.
+func TestASteerFromANamelessSenderNeverShowsTheirAddress(t *testing.T) {
 	t.Parallel()
 
 	a := newAnswering()
@@ -484,8 +485,8 @@ func TestASteerFallsBackToTheSendersRef(t *testing.T) {
 	if err := a.deliver(t, d); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
-	if got := a.store.steers[a.store.created[0].ID]; len(got) != 1 || got[0] != "u-1: second" {
-		t.Errorf("steers = %q, want the ref when there is no name", got)
+	if got := a.store.steers[a.store.created[0].ID]; len(got) != 1 || got[0] != "Someone in the chat: second" {
+		t.Errorf("steers = %q, want someone in the chat, never the ref", got)
 	}
 }
 

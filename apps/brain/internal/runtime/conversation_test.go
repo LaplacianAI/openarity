@@ -141,3 +141,16 @@ func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
 		t.Errorf("conversation = %q, want %q", got, want)
 	}
 }
+
+// What was said since the last answer shows who each message mentions, as
+// the message keeps them, and never the number written for one.
+func TestHistoryShowsWhoAMessageMentions(t *testing.T) {
+	t.Parallel()
+
+	m := said("ask @919876543210 too", "asha")
+	m.Mentions = []byte(`[{"token":"@919876543210","name":"Dheekshitha","handle":"@180204043514073"}]`)
+	got := withHistory([]db.ListMessagesSinceLastRunRow{m}, "and now?")
+	if !strings.Contains(got, "asha: ask Dheekshitha (@180204043514073) too") || strings.Contains(got, "919876543210") {
+		t.Errorf("history = %q; want the mention by name and no number", got)
+	}
+}

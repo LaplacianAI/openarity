@@ -174,10 +174,13 @@ func answersHere(a Answering, kind SessionKind, in Inbound) bool {
 	return a.Where != AnswersInDirect
 }
 
+// steer is a message as the run it steers reads it, with who sent it: by
+// their name, or as someone in the chat, never by their address, which on
+// some platforms is their phone number.
 func steer(m Delivery) string {
-	who := m.Author.DisplayName
+	who := CleanName(m.Author.DisplayName)
 	if who == "" {
-		who = m.Author.Ref
+		who = "Someone in the chat"
 	}
 	said := who + ": " + inputOf(m)
 	if len(m.Files) == 0 {
@@ -201,7 +204,7 @@ func steer(m Delivery) string {
 // A file sent and not kept is said after it, so the run can tell the person
 // what it never saw rather than answer as if it had.
 func inputOf(m Delivery) string {
-	said := m.Text
+	said := shownText(m)
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) > 0 {
 		said = "The message is the files sent with it."
 	}

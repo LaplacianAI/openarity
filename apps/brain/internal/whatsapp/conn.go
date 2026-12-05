@@ -150,6 +150,22 @@ func (c *conn) device() *store.Device {
 	return c.dev
 }
 
+// directory is what the linked device knows of people, nil before it is
+// linked.
+func (c *conn) directory() directory {
+	dev := c.device()
+	if dev == nil || dev.Contacts == nil || dev.LIDs == nil {
+		return nil
+	}
+	return deviceDirectory{dev.Contacts, dev.LIDs}
+}
+
+// deviceDirectory is a device's contacts and LID map, as one directory.
+type deviceDirectory struct {
+	store.ContactStore
+	store.LIDStore
+}
+
 // close lets the connection go, leaving the device linked: another role may
 // take the channel over and connect it.
 func (c *conn) close() {
@@ -191,6 +207,7 @@ func (c *conn) handle(ctx context.Context, evt any) {
 		if !ok {
 			return
 		}
+		nameMentions(ctx, c.directory(), &in, log)
 		c.remember(e)
 		c.receive(ctx, []gateway.Inbound{in}, func(ctx context.Context, _ gateway.Attachment) ([]byte, error) {
 			return c.client().DownloadAny(ctx, e.Message)
@@ -346,7 +363,7 @@ func (c *conn) receive(ctx context.Context, msgs []gateway.Inbound, get func(con
 // the newest of each, never answered, and without their files, which are
 // often gone from WhatsApp's servers by now.
 func (c *conn) history(ctx context.Context, e *events.HistorySync) {
-	cli, self := c.client(), c.self()
+	cli, self, dir := c.client(), c.self(), c.directory()
 	trigger, shared, answers := c.words()
 	if !answers {
 		return
@@ -369,6 +386,7 @@ func (c *conn) history(ctx context.Context, e *events.HistorySync) {
 			// matters on a shared number, where it is what everyone's needs.
 			if in, ok := gwa.Map(m, self, trigger, true, shared); ok {
 				in.Attachments = nil
+				nameMentions(ctx, dir, &in, c.a.logger.With("channel_id", c.channel.ID))
 				msgs = append(msgs, in)
 			}
 		}

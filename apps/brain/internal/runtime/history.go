@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -138,7 +139,7 @@ func historyOf(rows []db.ListSessionHistoryRow, limit int) historyPageOut {
 	for i, r := range rows {
 		line := historyLine{
 			N: r.Seq, At: r.At.UTC().Format(time.RFC3339),
-			From: speaker(r), Text: cutAt(r.Text, historyText), Files: r.Files,
+			From: speaker(r), Text: cutAt(mention.Shown(r.Text, mention.Decode(r.Mentions)), historyText), Files: r.Files,
 		}
 		b, err := json.Marshal(line)
 		if err == nil && size+len(b) > historyPageSize && i > 0 {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -19,6 +20,9 @@ const (
 const (
 	SenderRefMax  = 256
 	SessionRefMax = 256
+	// MentionTokenMax bounds a mention's Token and Handle, which name one
+	// person: an address, never a sentence.
+	MentionTokenMax = 64
 )
 
 type Session struct {
@@ -40,6 +44,13 @@ type Mention struct {
 	SenderRef   string
 	DisplayName string
 	IsUs        bool
+	// Token is the text the message names them by, exactly as it appears in
+	// Text; empty when the platform keeps no such text. Only a mention with
+	// one is shown to a model by name.
+	Token string
+	// Handle is what a model is shown to name them back by: empty when it
+	// may be shown none, as a phone number never is.
+	Handle string
 }
 
 type Attachment struct {
@@ -150,6 +161,10 @@ func (in Inbound) Validate() error {
 		case utf8.RuneCountInString(m.SenderRef) > SenderRefMax:
 			return fmt.Errorf("mention %d has a SenderRef of %d characters, over the %d allowed",
 				i, utf8.RuneCountInString(m.SenderRef), SenderRefMax)
+		case utf8.RuneCountInString(m.Token) > MentionTokenMax || utf8.RuneCountInString(m.Handle) > MentionTokenMax:
+			return fmt.Errorf("mention %d has a Token or Handle over the %d characters allowed", i, MentionTokenMax)
+		case m.Token != "" && !strings.Contains(in.Text, m.Token):
+			return fmt.Errorf("mention %d's Token %q is not in the text", i, m.Token)
 		}
 	}
 	return nil

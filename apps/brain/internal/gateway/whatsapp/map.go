@@ -102,9 +102,24 @@ func Map(m *events.Message, self Self, trigger string, historical, shared bool) 
 		if err != nil || j.User == "" || (j.Server != types.DefaultUserServer && j.Server != types.HiddenUserServer) {
 			continue
 		}
-		in.Mentions = append(in.Mentions, gateway.Mention{SenderRef: j.ToNonAD().String(), IsUs: self.is(j)})
+		in.Mentions = append(in.Mentions, mentionOf(j.ToNonAD(), text, self))
 	}
 	return in, true
+}
+
+// mentionOf is a person a message mentions. WhatsApp writes them into the
+// text as @ and their address's user part: a LID, which may be shown, or a
+// phone number, which may not, so a number's handle is left for the holder,
+// which knows the LID it maps to.
+func mentionOf(j types.JID, text string, self Self) gateway.Mention {
+	m := gateway.Mention{SenderRef: j.String(), IsUs: self.is(j)}
+	if token := "@" + j.User; strings.Contains(text, token) {
+		m.Token = token
+		if j.Server == types.HiddenUserServer {
+			m.Handle = token
+		}
+	}
+	return m
 }
 
 // place is the session a message belongs to: a group by its address, a

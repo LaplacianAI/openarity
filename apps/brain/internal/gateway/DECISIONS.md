@@ -500,6 +500,28 @@ A message the owner types on the phone is dropped for now: storing it needs
 an approved sender, and a dedicated number makes it rare. History WhatsApp
 sends on linking is stored as `Historical` and never answered.
 
+## A model is shown who a message mentions, never a phone number
+
+WhatsApp writes a mention into the text as `@` and the person's address: a
+LID (`@55293492875486`), its privacy id, or, in some chats, their phone
+number. Read raw, the model learns nobody's name, and the people in a group
+would have their numbers put in front of it.
+
+So a `Mention` carries the `Token` the text names it by and the `Handle` a
+model may be shown for them. The WhatsApp holder fills both from the linked
+device, after the pure `Map`: the name its owner saved, else the name the
+person set, and, for a number, the LID it maps to. The gateway keeps them
+beside the text as `messages.mentions`; the text stays exactly as sent. Every
+place a model reads a message (a run's input, a steer, an answer to its
+question, what was said since its last answer, `history()`) shows it through
+`mention.Shown`: `Dharshini (@55293492875486)`, a number with no LID by name
+alone, and with neither as someone. A steer from a sender with no name says
+"Someone in the chat", never their ref, which on WhatsApp is their number.
+
+Rewriting the text as it arrives was smaller and was refused: the stored
+message would no longer say what was sent. Filling `Enrichment.Replace`
+would have put how a name is shown inside WhatsApp's code.
+
 ## Settled: who may read a direct session
 
 **Its participant, plus anyone holding `session:read_all` in the team.** A

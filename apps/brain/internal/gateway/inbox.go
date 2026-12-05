@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -262,6 +263,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 		SentAt:     sentAt,
 		SenderName: CleanName(m.Author.DisplayName),
 		Answer:     m.Answer != nil,
+		Mentions:   mention.Encode(named(m.Mentions)),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

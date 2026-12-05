@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -61,7 +62,7 @@ func withHistory(said []db.ListMessagesSinceLastRunRow, input string) string {
 		if m.Author != "" {
 			who = m.Author
 		}
-		line := who + ": " + m.Text
+		line := who + ": " + mention.Shown(m.Text, mention.Decode(m.Mentions))
 		if size+len(line) > historyBytes {
 			break
 		}
