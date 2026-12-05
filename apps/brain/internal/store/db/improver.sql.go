@@ -147,7 +147,7 @@ const countPassProposalsOnTarget = `-- name: CountPassProposalsOnTarget :one
 SELECT count(*)::int FROM improvement_proposals
 WHERE pass_id = $1
   AND CASE WHEN $2::uuid IS NULL
-           THEN kind <> 'skill_edit' AND agent_id = $3
+           THEN kind <> 'skill_edit' AND agent_id = $3::uuid
            ELSE skill_id = $2::uuid END
 `
 
@@ -331,7 +331,9 @@ SELECT p.id, p.kind, p.signature, p.status, p.why, p.hypothesis, p.created_at, p
        w.before_work_ms AS watch_before_work_ms, w.after_work_ms AS watch_after_work_ms
 FROM improvement_proposals p
 LEFT JOIN improvement_watches w ON w.proposal_id = p.id
-WHERE p.agent_id = $1
+WHERE p.agent_id = $1::uuid
+  -- What it remembers is not its harness.
+  AND p.kind NOT IN ('memory_new', 'memory_edit', 'memory_drop')
 ORDER BY p.created_at DESC, p.id DESC
 LIMIT $2
 `
@@ -858,7 +860,8 @@ func (q *Queries) ListRunsUse(ctx context.Context, arg ListRunsUseParams) ([]Lis
 const listTeamAppliedElsewhere = `-- name: ListTeamAppliedElsewhere :many
 SELECT p.kind, p.why, a.name AS agent
 FROM improvement_proposals p JOIN agents a ON a.id = p.agent_id
-WHERE p.team_id = $1 AND p.agent_id <> $2 AND p.status = 'applied'
+WHERE p.team_id = $1 AND p.agent_id <> $2::uuid AND p.status = 'applied'
+  AND p.kind NOT IN ('memory_new', 'memory_edit', 'memory_drop')
 ORDER BY p.decided_at DESC, p.id DESC
 LIMIT $3
 `
@@ -1094,7 +1097,7 @@ func (q *Queries) TouchImproverPass(ctx context.Context, arg TouchImproverPassPa
 const withdrawSupersededProposals = `-- name: WithdrawSupersededProposals :exec
 UPDATE improvement_proposals
 SET status = 'withdrawn', withdrawn_by = $1
-WHERE team_id = $2 AND agent_id = $3 AND status = 'waiting'
+WHERE team_id = $2 AND agent_id = $3::uuid AND status = 'waiting'
   AND id <> $1 AND pass_id IS NOT NULL
   AND kind = $4 AND signature = $5
   AND skill_id IS NOT DISTINCT FROM $6::uuid

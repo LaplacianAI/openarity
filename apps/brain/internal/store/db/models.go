@@ -222,31 +222,33 @@ type GraphOutbox struct {
 }
 
 type ImprovementProposal struct {
-	ID             uuid.UUID
-	TeamID         uuid.UUID
-	AgentID        uuid.UUID
-	SkillID        *uuid.UUID
-	Kind           string
-	Status         string
-	Why            string
-	Hypothesis     string
-	Scope          string
-	Signature      *string
-	RunIds         []uuid.UUID
-	Outsider       bool
-	Marks          []string
-	Before         []byte
-	After          []byte
-	CreatedAt      time.Time
-	DecidedBy      *uuid.UUID
-	DecidedAt      *time.Time
-	RevertedBy     *uuid.UUID
-	RevertedAt     *time.Time
-	WithdrawnBy    *uuid.UUID
-	PassID         *uuid.UUID
-	Goal           string
-	Saves          []string
-	ReplayChosenAt *time.Time
+	ID              uuid.UUID
+	TeamID          uuid.UUID
+	AgentID         *uuid.UUID
+	SkillID         *uuid.UUID
+	Kind            string
+	Status          string
+	Why             string
+	Hypothesis      string
+	Scope           *string
+	Signature       *string
+	RunIds          []uuid.UUID
+	Outsider        bool
+	Marks           []string
+	Before          []byte
+	After           []byte
+	CreatedAt       time.Time
+	DecidedBy       *uuid.UUID
+	DecidedAt       *time.Time
+	RevertedBy      *uuid.UUID
+	RevertedAt      *time.Time
+	WithdrawnBy     *uuid.UUID
+	PassID          *uuid.UUID
+	Goal            string
+	Saves           []string
+	ReplayChosenAt  *time.Time
+	SessionID       *uuid.UUID
+	MemoryRequestID *uuid.UUID
 }
 
 type ImprovementReplay struct {
@@ -437,6 +439,27 @@ type Memory struct {
 	ChangedBy  *uuid.UUID
 	ChangedAt  time.Time
 	UsedAt     *time.Time
+}
+
+type MemoryRequest struct {
+	ID          uuid.UUID
+	TeamID      uuid.UUID
+	RunID       *uuid.UUID
+	SessionID   *uuid.UUID
+	AgentID     *uuid.UUID
+	UserID      *uuid.UUID
+	Scope       string
+	Text        string
+	Always      bool
+	Correction  bool
+	Outsider    bool
+	Status      string
+	MemoryID    *uuid.UUID
+	ProposalID  *uuid.UUID
+	DuplicateOf *uuid.UUID
+	Reason      *string
+	CreatedAt   time.Time
+	FinishedAt  *time.Time
 }
 
 type Message struct {

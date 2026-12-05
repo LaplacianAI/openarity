@@ -27,7 +27,9 @@ func (r *Replays) Choose(ctx context.Context, proposalID, teamID uuid.UUID) erro
 	if !s.Improvement || !s.ImprovementReplay {
 		return nil
 	}
-	if p.Status != proposalWaiting {
+	// A memory proposal changes what runs are told, not an agent's harness:
+	// there is nothing of it to try on an agent's past runs.
+	if p.Status != proposalWaiting || p.AgentID == nil {
 		return r.markChosen(ctx, p)
 	}
 	n := int(s.ImprovementReplayRuns)
@@ -41,7 +43,7 @@ func (r *Replays) Choose(ctx context.Context, proposalID, teamID uuid.UUID) erro
 	if err != nil {
 		return err
 	}
-	picks, skipped := pick(cited, good, p.AgentID, n)
+	picks, skipped := pick(cited, good, *p.AgentID, n)
 	for i, c := range picks {
 		if err := r.store.InsertReplay(ctx, db.InsertReplayParams{
 			ProposalID: p.ID, TeamID: teamID, SourceRunID: c.run.Run.ID, Position: int16(i), //nolint:gosec // at most ten
@@ -72,10 +74,9 @@ func (r *Replays) markChosen(ctx context.Context, p db.ImprovementProposal) erro
 }
 
 func (r *Replays) goodRuns(ctx context.Context, p db.ImprovementProposal, n int) ([]db.ListReplayRunsRow, error) {
-	agentID := p.AgentID
 	// More than are needed: some may not be replayable.
 	ids, err := r.store.ListReplayGoodRunIDs(ctx, db.ListReplayGoodRunIDsParams{
-		TeamID: p.TeamID, AgentID: &agentID, Since: r.now().Add(-goodWithin), Exclude: p.RunIds, PageSize: int32(n * 3), //nolint:gosec // at most thirty
+		TeamID: p.TeamID, AgentID: p.AgentID, Since: r.now().Add(-goodWithin), Exclude: p.RunIds, PageSize: int32(n * 3), //nolint:gosec // at most thirty
 	})
 	if err != nil || len(ids) == 0 {
 		return nil, err

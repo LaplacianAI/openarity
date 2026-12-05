@@ -19,7 +19,9 @@ SELECT a.id, a.team_id, a.max_steps,
 FROM agents a
 JOIN team_settings ts ON ts.team_id = a.team_id AND ts.improvement AND ts.improvement_efficiency
 WHERE a.kind = 'custom'
-  AND NOT EXISTS (SELECT 1 FROM improvement_proposals p WHERE p.agent_id = a.id AND p.status = 'waiting')
+  AND NOT EXISTS (SELECT 1 FROM improvement_proposals p
+                  WHERE p.agent_id = a.id AND p.status = 'waiting'
+                    AND p.kind NOT IN ('memory_new', 'memory_edit', 'memory_drop'))
   AND NOT EXISTS (SELECT 1 FROM improvement_watches w
                   WHERE w.status IN ('watching', 'flagged') AND a.id = ANY (w.agent_ids))
 ORDER BY a.team_id, a.id

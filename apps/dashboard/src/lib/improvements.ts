@@ -4,6 +4,7 @@ import type {
   ImprovementFilter,
   ImprovementKind,
   ImprovementMark,
+  ImprovementMemory,
   ImprovementReplay,
   ImprovementReplayOutcome,
   ImprovementReplayRun,
@@ -31,6 +32,9 @@ export const KIND_WORDS: Record<ImprovementKind, string> = {
   limits: "Limits",
   delegation: "Delegation",
   pattern: "Loop",
+  memory_new: "New memory",
+  memory_edit: "Memory edit",
+  memory_drop: "Memory dropped",
 };
 
 export const MARK_WORDS: Record<ImprovementMark, string> = {
@@ -47,20 +51,47 @@ export function kindWords(kind: string): string {
   return KIND_WORDS[kind as ImprovementKind] ?? kind.replace(/_/g, " ");
 }
 
+/** "general" or "domain"; nothing for a memory proposal, which has no scope of weakness. */
 export function scopeWords(scope: Improvement["scope"]): string {
+  if (scope === null) return "";
   return scope === "invariant" ? "general" : "domain";
 }
 
-/** What deciding a proposal of this kind needs, beyond improvement:approve. */
-export function writesNeeded(kind: ImprovementKind): string[] {
-  if (kind === "skill_edit") return ["skill:write"];
-  if (kind === "skill_new") return ["agent:write", "skill:write"];
+export function isMemoryKind(kind: string): boolean {
+  return kind === "memory_new" || kind === "memory_edit" || kind === "memory_drop";
+}
+
+const OWNER_WORDS: Record<ImprovementMemory["scope"], string> = {
+  team: "The team's memory",
+  agent: "An agent's memory",
+  conversation: "A conversation's memory",
+};
+
+/** Whose the proposal is: the agent it changes, or whose memory it becomes. */
+export function ownerWords(item: Pick<Improvement, "agent" | "memory">): string {
+  if (item.agent) return item.agent.name;
+  return item.memory ? OWNER_WORDS[item.memory.scope] : "";
+}
+
+/**
+ * What deciding a proposal needs, beyond improvement:approve: what making
+ * the change by hand needs. A memory's is memory:write, with agent:write for
+ * an agent's; a conversation's is shown only to who may read every one.
+ */
+export function writesNeeded(item: Pick<Improvement, "kind" | "agent">): string[] {
+  if (isMemoryKind(item.kind))
+    return item.agent ? ["memory:write", "agent:write"] : ["memory:write"];
+  if (item.kind === "skill_edit") return ["skill:write"];
+  if (item.kind === "skill_new") return ["agent:write", "skill:write"];
   return ["agent:write"];
 }
 
-/** The write permissions of the kind that the caller does not hold. */
-export function missingWrites(kind: ImprovementKind, can: (p: string) => boolean): string[] {
-  return writesNeeded(kind).filter((p) => !can(p));
+/** The write permissions the proposal needs that the caller does not hold. */
+export function missingWrites(
+  item: Pick<Improvement, "kind" | "agent">,
+  can: (p: string) => boolean,
+): string[] {
+  return writesNeeded(item).filter((p) => !can(p));
 }
 
 /** Whether a changed field is a skill's script, which is shown in full and never folded. */
