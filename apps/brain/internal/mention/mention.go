@@ -1,8 +1,9 @@
+// Package mention is how a message's mentions are shown to a model: by
+// name, with a handle to name them back by, and never a phone number.
 package mention
 
 import (
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -16,22 +17,35 @@ const (
 	// KeptMax is how many of a message's mentions are kept with it. Past it
 	// a mention is not kept, and Show hides it if it looks like a number.
 	KeptMax = 32
+	// NumberDigits is how many digits make something look like a phone
+	// number: a phone number has at least seven, a LID thirteen or more.
+	NumberDigits = 7
+	// readMax bounds how many mentions Keep reads of one message.
+	readMax = 1000
 )
 
 // Named is one person a message mentions, as a model is shown them. Token is
 // the text the message names them by, exactly as sent ("@55293492875486").
 // Name is who they are, empty when nobody knows. Handle is what the model is
 // shown to name them back by, empty when it may be shown none: a phone
-// number never is.
+// number never is, and a provider that knows only a number leaves it empty.
+// Self is the account itself, shown as "you".
 type Named struct {
 	Token  string `json:"token"`
 	Name   string `json:"name,omitempty"`
 	Handle string `json:"handle,omitempty"`
+	Self   bool   `json:"self,omitempty"`
 }
+
+// Mentions are a message's mentions once Keep has held them to its rules:
+// the only mentions Show takes.
+type Mentions []Named
 
 // shown is what a model reads in place of the token.
 func (n Named) shown() string {
 	switch {
+	case n.Self:
+		return "you"
 	case n.Name != "" && n.Handle != "":
 		return n.Name + " (" + n.Handle + ")"
 	case n.Name != "":
@@ -43,32 +57,36 @@ func (n Named) shown() string {
 	}
 }
 
-// Kept is what a message keeps of the mentions named in it: each whose
-// token stands whole in text and is no longer than TokenMax, once per token,
-// its name made plain and its handle kept only if it is one, at most
-// KeptMax. A mention with no name is kept too, so Show knows its token is a
-// handle it may show and not a number to hide.
-func Kept(text string, named []Named) []Named {
-	var out []Named
+// Keep is what a message keeps of the mentions named in it: of the first
+// readMax, each whose token stands whole in text and is no longer than
+// TokenMax, once per token, its name made plain and its handle kept only if
+// it is one, at most KeptMax. A mention with no name is kept too, so Show
+// knows its token is a handle it may show and not a number to hide.
+func Keep(text string, named []Named) Mentions {
+	var out Mentions
 	seen := map[string]bool{}
-	for _, n := range named {
+	for _, n := range named[:min(len(named), readMax)] {
+		if len(out) == KeptMax {
+			break
+		}
 		if n.Token == "" || utf8.RuneCountInString(n.Token) > TokenMax || seen[n.Token] || !InText(text, n.Token) {
 			continue
 		}
 		seen[n.Token] = true
-		if len(out) == KeptMax {
-			break
+		n.Handle = handleOrNone(n.Handle)
+		if !n.Self {
+			n.Name = plainName(n.Name)
 		}
-		n.Name, n.Handle = plainName(n.Name), handleOrNone(n.Handle)
 		out = append(out, n)
 	}
 	return out
 }
 
-// plainName is a name with nothing in it that reads as a handle or a number:
-// brackets and @ are taken out, so "Boss (@555)" cannot pose as a mention,
-// and a name that is mostly a number (a contact saved as "+91 98765 43210")
-// is no name at all.
+// plainName is a name with nothing in it that reads as a handle, a number or
+// the account: brackets and @ are taken out, so "Boss (@555)" cannot pose as
+// a mention; a name holding NumberDigits digits in a row, spaces and + - .
+// between them aside, is no name at all, so "Alexander 98765 43210" does not
+// carry a number in; and "you" is the account's alone.
 func plainName(name string) string {
 	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if r == '(' || r == ')' || r == '@' {
@@ -76,19 +94,28 @@ func plainName(name string) string {
 		}
 		return r
 	}, name)), " ")
-	digits, letters := 0, 0
-	for _, r := range name {
-		switch {
-		case unicode.IsDigit(r):
-			digits++
-		case unicode.IsLetter(r):
-			letters++
-		}
-	}
-	if digits >= 5 && digits > letters {
+	if strings.EqualFold(name, "you") || holdsNumber(name) {
 		return ""
 	}
 	return name
+}
+
+// holdsNumber is whether s has NumberDigits digits in a row, spaces and
+// + - . between them aside.
+func holdsNumber(s string) bool {
+	run := 0
+	for _, r := range s {
+		switch {
+		case unicode.IsDigit(r):
+			if run++; run == NumberDigits {
+				return true
+			}
+		case r == ' ' || r == '+' || r == '-' || r == '.':
+		default:
+			run = 0
+		}
+	}
+	return false
 }
 
 // handleOrNone is a handle that is @ and letters or digits only, within
@@ -105,43 +132,45 @@ func handleOrNone(handle string) string {
 	return handle
 }
 
-// numberLike is a token that may be a phone number: @ and five or more
-// digits.
-var numberLike = regexp.MustCompile(`@[0-9]{5,}`)
-
-// Show is text as a model is shown it: each mention kept replaced by who it
-// names, and any other token that may be a phone number (one past
-// KeptMax, one in a message kept before its mentions were, one kept in a form
-// that does not read) shown as someone. A token is replaced only where it
-// stands whole, with no letter or digit on either side, so "@123" is never
-// found inside "@1234" or "user@12345.com"; where tokens share a start, the
-// longest is tried first. A replacement is never read again, so a name that
-// holds a token is shown as it is, and a token right after one still
-// stands whole.
-func Show(text string, kept []Named) string {
-	named := slices.Clone(kept)
-	known := map[string]bool{}
-	for _, n := range named {
-		known[n.Token] = true
+// Show is text as a model is shown it, in one pass:
+//
+//   - an @ followed by NumberDigits or more digits is a kept mention's, shown
+//     by who it names, or, kept by none, someone: it may be a phone number,
+//     so it is hidden whatever text touches it, unless a domain follows it
+//     ("user@1234567.com" is an address, left as it is);
+//   - any other kept mention's token is replaced where it stands whole, with
+//     no letter or digit on either side, the longest first where tokens
+//     share a start.
+//
+// A replacement is never read again, so a name that holds a token is shown
+// as it is, and a token right after one still stands whole.
+func Show(text string, kept Mentions) string {
+	byToken := make(map[string]Named, len(kept))
+	for _, n := range kept {
+		byToken[n.Token] = n
 	}
-	for _, t := range numberLike.FindAllString(text, -1) {
-		if !known[t] {
-			known[t] = true
-			named = append(named, Named{Token: t})
-		}
-	}
-	if len(named) == 0 {
-		return text
-	}
-	slices.SortStableFunc(named, func(a, b Named) int { return len(b.Token) - len(a.Token) })
+	others := slices.Clone(kept)
+	slices.SortStableFunc(others, func(a, b Named) int { return len(b.Token) - len(a.Token) })
 	var b strings.Builder
 	prev := rune(-1)
 	for i := 0; i < len(text); {
-		if n, ok := tokenAt(text, i, prev, named); ok {
-			b.WriteString(n.shown())
-			prev = -1
-			i += len(n.Token)
-			continue
+		if text[i] == '@' {
+			if tok, ok := numberAt(text, i); ok {
+				if n, kept := byToken[tok]; kept {
+					b.WriteString(n.shown())
+				} else {
+					b.WriteString("someone")
+				}
+				prev = -1
+				i += len(tok)
+				continue
+			}
+			if n, ok := tokenAt(text, i, prev, others); ok {
+				b.WriteString(n.shown())
+				prev = -1
+				i += len(n.Token)
+				continue
+			}
 		}
 		r, size := utf8.DecodeRuneInString(text[i:])
 		b.WriteString(text[i : i+size])
@@ -149,6 +178,28 @@ func Show(text string, kept []Named) string {
 		i += size
 	}
 	return b.String()
+}
+
+// numberAt is the token at text[i:], an @ there, when it may be a phone
+// number: @ and NumberDigits or more digits, not followed by a domain.
+func numberAt(text string, i int) (string, bool) {
+	end := i + 1
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
+	}
+	if end-i-1 < NumberDigits || domainAt(text, end) {
+		return "", false
+	}
+	return text[i:end], true
+}
+
+// domainAt is whether a domain starts at text[i:]: a dot, then a letter.
+func domainAt(text string, i int) bool {
+	if i+1 >= len(text) || text[i] != '.' {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(text[i+1:])
+	return unicode.IsLetter(r)
 }
 
 // Render is a message's text as a model is shown it, from its mentions as
@@ -170,9 +221,6 @@ func InText(text, token string) bool {
 		}
 		at := i + j
 		prev, _ := utf8.DecodeLastRuneInString(text[:at])
-		if at == 0 {
-			prev = -1
-		}
 		if _, ok := tokenAt(text, at, prev, []Named{{Token: token}}); ok {
 			return true
 		}
@@ -181,7 +229,7 @@ func InText(text, token string) bool {
 }
 
 // tokenAt is the mention whose token stands whole at text[i:], prev being the
-// rune before it (-1 for none).
+// rune before it.
 func tokenAt(text string, i int, prev rune, named []Named) (Named, bool) {
 	if isWordRune(prev) {
 		return Named{}, false
@@ -205,8 +253,8 @@ func isWordRune(r rune) bool {
 }
 
 // Encode is kept mentions as a message stores them, nil for none.
-// json.Marshal cannot fail on a slice of string fields.
-func Encode(kept []Named) []byte {
+// json.Marshal cannot fail on a slice of string and bool fields.
+func Encode(kept Mentions) []byte {
 	if len(kept) == 0 {
 		return nil
 	}
@@ -214,9 +262,10 @@ func Encode(kept []Named) []byte {
 	return b
 }
 
-// decode is what a message stores, read back: nil when nothing reads.
-func decode(stored []byte) []Named {
-	var named []Named
+// decode is what a message stores, read back: none when nothing reads. What
+// it stored was kept by Keep when it was written.
+func decode(stored []byte) Mentions {
+	var named Mentions
 	if err := json.Unmarshal(stored, &named); err != nil {
 		return nil
 	}

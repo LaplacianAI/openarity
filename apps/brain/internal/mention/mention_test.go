@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var (
@@ -37,7 +38,7 @@ func TestAMentionIsShownByWhoItNames(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := Show(c.text, c.named); got != c.want {
+			if got := Show(c.text, Mentions(c.named)); got != c.want {
 				t.Errorf("Show = %q; want %q", got, c.want)
 			}
 		})
@@ -50,13 +51,16 @@ func TestAMentionIsShownByWhoItNames(t *testing.T) {
 func TestANumberNoMentionNamesIsShownAsSomeone(t *testing.T) {
 	for text, want := range map[string]string{
 		"call @919876543210 now":                "call someone now",
-		"@11111@22222":                          "someonesomeone",
+		"@1111111@2222222":                      "someonesomeone",
+		"sell @45000 and <@12345>":              "sell @45000 and <@12345>",
+		"tag@1234567 and @5511999999999hello":   "tagsomeone and someonehello",
+		"user@1234567.com":                      "user@1234567.com",
 		"user@12345.com":                        "user@12345.com",
 		"@1234 is a ticket":                     "@1234 is a ticket",
-		"@919876543210x":                        "@919876543210x",
+		"@919876543210x":                        "someonex",
 		"ask @55293492875486 and @919876543210": "ask Dharshini (@55293492875486) and someone",
 	} {
-		if got := Show(text, []Named{dharshini}); got != want {
+		if got := Show(text, Mentions{dharshini}); got != want {
 			t.Errorf("Show(%q) = %q; want %q", text, got, want)
 		}
 	}
@@ -71,7 +75,7 @@ func TestRenderFailsClosed(t *testing.T) {
 			t.Errorf("Render(%q) = %q; want every number hidden", stored, got)
 		}
 	}
-	if got := Render(text, Encode([]Named{dharshini, byNumber})); got != "ask Dharshini (@55293492875486) and Dheekshitha (@180204043514073)" {
+	if got := Render(text, Encode(Mentions{dharshini, byNumber})); got != "ask Dharshini (@55293492875486) and Dheekshitha (@180204043514073)" {
 		t.Errorf("Render of what was kept = %q", got)
 	}
 }
@@ -81,12 +85,12 @@ func TestRenderFailsClosed(t *testing.T) {
 func TestATokenIsReplacedOnlyWhereItStandsWhole(t *testing.T) {
 	short := Named{Token: "@123", Name: "Asha"}
 	for _, text := range []string{"@1234", "mail a@123", "@123x", "x@123", "é@123"} {
-		if got := Show(text, []Named{short}); got != text {
+		if got := Show(text, Mentions{short}); got != text {
 			t.Errorf("Show(%q) = %q; want it untouched", text, got)
 		}
 	}
 	for text, want := range map[string]string{"@123": "Asha", "(@123)": "(Asha)", "@123, hi": "Asha, hi", "hi @123\n": "hi Asha\n"} {
-		if got := Show(text, []Named{short}); got != want {
+		if got := Show(text, Mentions{short}); got != want {
 			t.Errorf("Show(%q) = %q; want %q", text, got, want)
 		}
 	}
@@ -96,7 +100,7 @@ func TestATokenIsReplacedOnlyWhereItStandsWhole(t *testing.T) {
 // word the next token touches.
 func TestAdjacentTokensAreEachReplaced(t *testing.T) {
 	named := []Named{{Token: "@111", Name: "Asha"}, {Token: "@222"}}
-	if got := Show("hi @111@222 x", named); got != "hi Ashasomeone x" {
+	if got := Show("hi @111@222 x", Mentions(named)); got != "hi Ashasomeone x" {
 		t.Errorf("Show = %q; want both replaced", got)
 	}
 }
@@ -106,11 +110,11 @@ func TestAdjacentTokensAreEachReplaced(t *testing.T) {
 // is.
 func TestTheLongestTokenWinsAndANameIsNotReadAgain(t *testing.T) {
 	named := []Named{{Token: "@12", Name: "Short"}, {Token: "@12-3", Name: "Long"}}
-	if got := Show("@12-3 @12", named); got != "Long Short" {
+	if got := Show("@12-3 @12", Mentions(named)); got != "Long Short" {
 		t.Errorf("Show = %q; want the longest token first", got)
 	}
 	sly := []Named{{Token: "@111", Name: "call @222"}, {Token: "@222", Name: "Ravi"}}
-	if got := Show("@111", sly); got != "call @222" {
+	if got := Show("@111", Mentions(sly)); got != "call @222" {
 		t.Errorf("Show = %q; want the name as it is, not read again", got)
 	}
 }
@@ -122,7 +126,7 @@ func TestTheLongestTokenWinsAndANameIsNotReadAgain(t *testing.T) {
 func TestWhatAMessageKeeps(t *testing.T) {
 	long := "@" + strings.Repeat("9", TokenMax)
 	text := "ask @55293492875486, @919876543210 and @777, not " + long
-	got := Kept(text, []Named{
+	got := Keep(text, []Named{
 		{Token: "@55293492875486", Handle: "@55293492875486"},
 		{Token: "@55293492875486", Name: "twice"},
 		{Token: "@919876543210", Name: "Boss (@555)", Handle: "@1 2"},
@@ -131,7 +135,7 @@ func TestWhatAMessageKeeps(t *testing.T) {
 		{Token: "@1234", Name: "inside a longer token"},
 		{Token: long, Name: "too long"},
 	})
-	want := []Named{
+	want := Mentions{
 		{Token: "@55293492875486", Handle: "@55293492875486"},
 		{Token: "@919876543210", Name: "Boss 555"},
 		{Token: "@777"},
@@ -147,11 +151,11 @@ func TestMentionsPastTheCapAreShownAsSomeone(t *testing.T) {
 	var many []Named
 	var b strings.Builder
 	for i := range KeptMax + 5 {
-		n := Named{Token: fmt.Sprintf("@%d", 10000+i), Name: "Ravi"}
+		n := Named{Token: fmt.Sprintf("@%d", 10000000+i), Name: "Ravi"}
 		many = append(many, n)
 		b.WriteString(n.Token + " ")
 	}
-	kept := Kept(b.String(), many)
+	kept := Keep(b.String(), many)
 	if len(kept) != KeptMax {
 		t.Fatalf("kept %d; want %d", len(kept), KeptMax)
 	}
@@ -173,10 +177,79 @@ func TestInTextFindsOnlyAWholeToken(t *testing.T) {
 // the row keeps as [].
 func TestWhatAMessageKeepsReadsBack(t *testing.T) {
 	named := []Named{dharshini, byNumber}
-	if got := decode(Encode(named)); !slices.Equal(got, named) {
+	if got := decode(Encode(Mentions(named))); !slices.Equal(got, Mentions(named)) {
 		t.Errorf("read back %+v; want %+v", got, named)
 	}
 	if Encode(nil) != nil {
 		t.Error("none encodes as something; want nil")
+	}
+}
+
+// A name holding a phone number's digits in a row, spaces and + - . between
+// them aside, is no name; a name with a few digits is kept. Another person's
+// name of "you" is no name: "you" is the account's alone.
+func TestANameThatHoldsANumberOrPosesAsYouIsNoName(t *testing.T) {
+	text := "@1001 @1002 @1003 @1004 @1005 @1006"
+	got := Keep(text, []Named{
+		{Token: "@1001", Name: "Alexander Hamilton 9876543210"},
+		{Token: "@1002", Name: "Asha +91 98765-43210"},
+		{Token: "@1003", Name: "Bob 12345"},
+		{Token: "@1004", Name: "Agent 007"},
+		{Token: "@1005", Name: "You"},
+		{Token: "@1006", Self: true},
+	})
+	want := Mentions{
+		{Token: "@1001"},
+		{Token: "@1002"},
+		{Token: "@1003", Name: "Bob 12345"},
+		{Token: "@1004", Name: "Agent 007"},
+		{Token: "@1005"},
+		{Token: "@1006", Self: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Keep = %+v; want %+v", got, want)
+	}
+	if shown := Show(text, got); shown != "someone someone Bob 12345 Agent 007 someone you" {
+		t.Errorf("Show = %q", shown)
+	}
+}
+
+// Keep reads no more than readMax mentions of one message.
+func TestKeepReadsABoundedNumberOfMentions(t *testing.T) {
+	var named []Named
+	for range readMax + 50 {
+		named = append(named, Named{Token: "@absent"})
+	}
+	named = append(named, Named{Token: "@here", Name: "Asha"})
+	if got := Keep("hi @here", named); len(got) != 0 {
+		t.Errorf("Keep = %+v; want nothing read past readMax", got)
+	}
+}
+
+// A handle is shown as the provider gave it: only the provider can tell a
+// number from an id, so a handle of digits is its word that it is no phone
+// number (the WhatsApp holder gives a LID, never a number).
+func TestAHandleOfDigitsIsTheProvidersWord(t *testing.T) {
+	kept := Keep("ask @55293492875486", []Named{{Token: "@55293492875486", Handle: "@55293492875486"}})
+	if got := Show("ask @55293492875486", kept); got != "ask @55293492875486" {
+		t.Errorf("Show = %q; want the handle as given", got)
+	}
+}
+
+// Show takes time in proportion to the text, not to the square of the
+// tokens in it: 20,000 distinct numbers render quickly.
+func TestShowIsLinearInTheText(t *testing.T) {
+	var b strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&b, "@%d ", 90000000+i)
+	}
+	text := b.String()
+	start := time.Now()
+	shown := Show(text, Mentions{dharshini})
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("Show took %v for %d bytes; want well under a second", took, len(text))
+	}
+	if strings.Count(shown, "someone") != 20000 {
+		t.Errorf("hid %d; want every number hidden", strings.Count(shown, "someone"))
 	}
 }

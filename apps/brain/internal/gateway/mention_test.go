@@ -101,3 +101,18 @@ func TestABadMentionIsDroppedNotTheMessage(t *testing.T) {
 		t.Errorf("kept %s; want nothing", got)
 	}
 }
+
+// The account's own mention is shown as "you", whatever name it carries, and
+// nobody else's name may be "you".
+func TestTheAccountIsShownAsYou(t *testing.T) {
+	t.Parallel()
+
+	d := delivery("m-1", "@111111 ask @222222222 now")
+	d.Mentions = []Mention{
+		{SenderRef: "us", DisplayName: "Shrijeeth", IsUs: true, Token: "@111111"},
+		{SenderRef: "them", DisplayName: "you", Token: "@222222222"},
+	}
+	if got := mention.Show(d.Text, kept(d)); got != "you ask someone now" {
+		t.Errorf("shown %q; want the account as you, and nobody else", got)
+	}
+}

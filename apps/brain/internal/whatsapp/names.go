@@ -26,7 +26,8 @@ type directory interface {
 // for a mention written as a phone number the LID it maps to as its handle,
 // so a model is shown who they are and never their number. It looks up no
 // more than a message keeps (mention.KeptMax), skips the account itself,
-// which Map named, and says once what the device could not read. What it
+// which a model is shown as "you", and says once what the device could not
+// read. What it
 // cannot say is left unnamed, and the message is delivered all the same.
 func nameMentions(ctx context.Context, dir directory, ms []gateway.Mention, logger *slog.Logger) []gateway.Mention {
 	out := slices.Clone(ms)

@@ -111,8 +111,8 @@ func Map(m *events.Message, self Self, trigger string, historical, shared bool) 
 // mentionOf is a person a message mentions. WhatsApp writes them into the
 // text as @ and their address's user part: a LID, which may be shown, or a
 // phone number, which may not, so a number's handle is left for the holder,
-// which knows the LID it maps to. The account itself is "you", so a model
-// knows it was the one addressed.
+// which knows the LID it maps to. The account itself is IsUs, which a model
+// is shown as "you", so it knows it was the one addressed.
 func mentionOf(j types.JID, text string, self Self) gateway.Mention {
 	m := gateway.Mention{SenderRef: j.String(), IsUs: self.is(j)}
 	if token := "@" + j.User; mention.InText(text, token) {
@@ -120,9 +120,6 @@ func mentionOf(j types.JID, text string, self Self) gateway.Mention {
 		if j.Server == types.HiddenUserServer {
 			m.Handle = HandleOf(j)
 		}
-	}
-	if m.IsUs {
-		m.DisplayName = "you"
 	}
 	return m
 }
