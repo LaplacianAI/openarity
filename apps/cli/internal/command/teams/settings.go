@@ -34,6 +34,7 @@ var settingFlags = []string{
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
 	"room-image",
 	"browser", "browser-url", "browser-key-stdin", "no-browser-key",
+	"memory", "memory-user", "memory-max-chars", "memory-always-bytes", "memory-max-per-owner",
 }
 
 // sandboxFlags are the ones that send a sandbox at all. Without any, the
@@ -127,6 +128,12 @@ type settingsFlags struct {
 	tokensMax  int32
 	hub        string
 	noHub      bool
+
+	memory            string
+	memoryUser        string
+	memoryMaxChars    int32
+	memoryAlwaysBytes int32
+	memoryMaxPerOwner int32
 
 	sandbox         string
 	sandboxURL      string
@@ -322,6 +329,14 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 		"the most a run's next request may read before it compacts, 30000 to 1000000")
 	cmd.Flags().StringVar(&f.hub, "hub", "", "the agent every message reaches first, by name")
 	cmd.Flags().BoolVar(&f.noHub, "no-hub", false, "return the team to the built-in orchestrator")
+	cmd.Flags().StringVar(&f.memory, "memory", "",
+		"on or off: off keeps every memory but puts none in a prompt and refuses changes")
+	cmd.Flags().StringVar(&f.memoryUser, "memory-user", "", "on or off: the same, for people's own memory alone")
+	cmd.Flags().Int32Var(&f.memoryMaxChars, "memory-max-chars", 0, "the most characters a memory holds, 100 to 2000")
+	cmd.Flags().Int32Var(&f.memoryAlwaysBytes, "memory-always-bytes", 0,
+		"the most bytes of one owner's always memories, which go in every prompt, 512 to 8192")
+	cmd.Flags().Int32Var(&f.memoryMaxPerOwner, "memory-max-per-owner", 0,
+		"the most memories one owner keeps (the team, an agent, a conversation, a person), 10 to 1000")
 	return cmd
 }
 
@@ -405,6 +420,16 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 		return errors.New("--no-workspace-size cannot be combined with a workspace size")
 	case slices.ContainsFunc(sizeFlags, changed) && (!changed("workspace-memory-mb") || !changed("workspace-cpus") || !changed("workspace-disk-mb")):
 		return errors.New("a workspace size is --workspace-memory-mb, --workspace-cpus and --workspace-disk-mb together")
+	case changed("memory") && f.memory != "on" && f.memory != "off":
+		return fmt.Errorf("--memory takes on or off, not %q", f.memory)
+	case changed("memory-user") && f.memoryUser != "on" && f.memoryUser != "off":
+		return fmt.Errorf("--memory-user takes on or off, not %q", f.memoryUser)
+	case changed("memory-max-chars") && (f.memoryMaxChars < 100 || f.memoryMaxChars > 2000):
+		return fmt.Errorf("--memory-max-chars is 100 to 2000, not %d", f.memoryMaxChars)
+	case changed("memory-always-bytes") && (f.memoryAlwaysBytes < 512 || f.memoryAlwaysBytes > 8192):
+		return fmt.Errorf("--memory-always-bytes is 512 to 8192, not %d", f.memoryAlwaysBytes)
+	case changed("memory-max-per-owner") && (f.memoryMaxPerOwner < 10 || f.memoryMaxPerOwner > 1000):
+		return fmt.Errorf("--memory-max-per-owner is 10 to 1000, not %d", f.memoryMaxPerOwner)
 	case changed("hub") && f.noHub:
 		return errors.New("--hub and --no-hub contradict each other")
 	case changed("hub") && strings.TrimSpace(f.hub) == "":
@@ -518,6 +543,7 @@ func (f *settingsFlags) apply(changed func(string) bool, cur *client.TeamSetting
 	}
 	f.applyEfficiency(changed, &req)
 	f.applyReplay(changed, &req)
+	f.applyMemory(changed, &req)
 	req.Sandbox = f.applySandbox(changed, cur.Sandbox, k.sandbox)
 	req.Browser = f.applyBrowser(changed, cur.Browser, k.browser)
 	return req
@@ -720,6 +746,7 @@ func printSettings(opts *cli.Options, s *client.TeamSettings) error {
 			}
 			printJudge(table, opts, s)
 			table.Row(label("compaction"), value(compactionLine(s)))
+			printMemory(table, opts, s)
 			if s.Hub == nil {
 				table.Row(label("hub"), muted("orchestrator (built in)"))
 			} else {
@@ -751,6 +778,57 @@ func (f *settingsFlags) applyEfficiency(changed func(string) bool, req *client.T
 			*v.to = v.from
 		}
 	}
+}
+
+// applyMemory sends the memory settings given; each left out keeps what is
+// stored.
+func (f *settingsFlags) applyMemory(changed func(string) bool, req *client.TeamSettingsRequest) {
+	if changed("memory") {
+		on := f.memory == "on"
+		req.Memory = &on
+	}
+	if changed("memory-user") {
+		on := f.memoryUser == "on"
+		req.MemoryUser = &on
+	}
+	for _, v := range []struct {
+		flag string
+		from *int32
+		to   **int32
+	}{
+		{"memory-max-chars", &f.memoryMaxChars, &req.MemoryMaxChars},
+		{"memory-always-bytes", &f.memoryAlwaysBytes, &req.MemoryAlwaysBytes},
+		{"memory-max-per-owner", &f.memoryMaxPerOwner, &req.MemoryMaxPerOwner},
+	} {
+		if changed(v.flag) {
+			*v.to = v.from
+		}
+	}
+}
+
+// printMemory prints whether the team's agents remember, and its limits;
+// nothing for a brain that predates memory.
+func printMemory(table *printer.Table, opts *cli.Options, s *client.TeamSettings) {
+	if s.Memory == nil {
+		return
+	}
+	label, value := opts.Styles.Label.Render, opts.Styles.Value.Render
+	if !*s.Memory {
+		table.Row(label("memory"), opts.Styles.Muted.Render("off"))
+		return
+	}
+	n := func(p *int32) string {
+		if p == nil {
+			return "?"
+		}
+		return strconv.Itoa(int(*p))
+	}
+	people := "people's own on"
+	if s.MemoryUser != nil && !*s.MemoryUser {
+		people = "people's own off"
+	}
+	table.Row(label("memory"), value("on · "+people+" · "+n(s.MemoryMaxChars)+" characters a memory · "+
+		n(s.MemoryAlwaysBytes)+" bytes always · "+n(s.MemoryMaxPerOwner)+" an owner"))
 }
 
 // applyReplay sends the replay settings given; each left out keeps what is
