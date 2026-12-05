@@ -53,22 +53,30 @@ prompt, and lists show it as ended.
 
 ## Writing memory
 
-Memory is written by hand, through the API: `/teams/{id}/memories` for the
-team's, an agent's and a conversation's, and `/teams/{id}/me/memories` for
-your own.
+Memory is written by hand, with `oa memory`. With no owner flag a memory is
+the team's; `--agent` makes it one agent's, `--conversation` a group
+conversation's, and `--mine` yours.
 
 ```sh
-curl -X POST "$BRAIN/teams/$TEAM/memories" -H "Authorization: Bearer $TOKEN" \
-  -d '{"scope": "team", "text": "Prod runs on GCP.", "always": true}'
-curl -X POST "$BRAIN/teams/$TEAM/me/memories" -H "Authorization: Bearer $TOKEN" \
-  -d '{"text": "I work in IST.", "always": true}'
+oa memory add acme "Prod runs on GCP." --always
+oa memory add acme --agent deployer "The deploy repo is infra-live."
+oa memory add acme --mine "I work in IST." --always --until 2026-12-31
+oa memory list acme
+oa memory edit acme <memory> "Prod runs on GKE."
+oa memory rm acme <memory>          # dropped, so restore can bring it back
+oa memory history acme <memory>
+oa memory forget acme --mine        # every memory of yours, for good
 ```
+
+The API is `/teams/{id}/memories` for the team's, an agent's and a
+conversation's, and `/teams/{id}/me/memories` for your own.
 
 - **The team's** takes `memory:write`, which admins, approvers and members
   hold; guests do not.
 - **An agent's** takes `agent:write`, as changing the agent does.
-- **A conversation's** takes `session:read_all`, which only admins hold, since
-  it says what a group conversation settled.
+- **A conversation's** takes `memory:write` and `session:read_all`, which only
+  admins hold, since it says what a group conversation settled; reading it
+  takes `session:read_all` too.
 - **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
   guest keeps none; any member may read and delete their own.
 
@@ -92,9 +100,13 @@ conversation's history, as every message does.
 
 ## Settings
 
-Under the team's settings, an admin can turn memory off (`memory`), which keeps
-every memory but puts none in a prompt and refuses changes (you may still
-delete your own), or turn off
-people's own memory alone (`memory_user`). The three numbers are
-`memory_max_chars`, `memory_always_bytes` and `memory_max_per_owner`, the most
-memories one owner keeps, 200 unless changed.
+Under the team's settings, an admin can turn memory off (`--memory off`),
+which keeps every memory but puts none in a prompt and refuses changes (you
+may still delete your own), or turn off people's own memory alone
+(`--memory-user off`). The three numbers are `--memory-max-chars`,
+`--memory-always-bytes` and `--memory-max-per-owner`, the most memories one
+owner keeps, 200 unless changed.
+
+```sh
+oa teams settings set acme --memory-always-bytes 4096
+```

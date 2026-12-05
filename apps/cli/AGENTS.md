@@ -83,10 +83,12 @@ apps/cli/
     config/            oa config show|set|unset|path
     context/           oa context list|use|create|rename|delete
     teams/             oa teams list|create|delete|restore, oa teams members list|add|remove,
-                       oa teams settings show|set (--improvement turns self-improvement on or off; --judge-model, --judge-max-tokens, --judge-temperature, --no-judge-model and --sample-share tune what judges runs; --daily-passes caps the improver's passes a day; --pass-tokens caps a pass's tokens across its tries, --pass-minutes each try)
+                       oa teams settings show|set (--improvement turns self-improvement on or off; --judge-model, --judge-max-tokens, --judge-temperature, --no-judge-model and --sample-share tune what judges runs; --daily-passes caps the improver's passes a day; --pass-tokens caps a pass's tokens across its tries, --pass-minutes each try; --memory and --memory-user turn memory on or off, --memory-max-chars, --memory-always-bytes and --memory-max-per-owner are its limits)
     channels/          oa channels list|create|update|delete|pair (pair draws a WhatsApp QR or shows a code and waits until linked; create takes --secret-stdin or --secret-file PATH, --credential-stdin NAME, --answers-in, --trigger-word and --no-notify-strangers; update takes --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in and --trigger-word), oa channels senders …
     sessions/          oa sessions list|get|read|feedback — the conversations, their messages, and your 👍/👎 on a run (up|down [--note], or --clear)
     runs/              oa runs start|list|get|events|cancel — events is an SSE stream; get shows the judge's outcome and your feedback
+    memory/            oa memory list|add|get|edit|rm|restore|history|forget — --agent, --conversation or --mine for the owner,
+                       the team's without; edit's --no-until sends a null the generated request cannot; forget asks for the team's name
     schedules/         oa schedules list|get|create|update|pause|resume|delete|run|fires|confirm|take-over|places|settings show|set —
                        --at/--every/--cron, --tz, --agent or --hub, --target own|chat:<session>|channel:<channel>:<ref>|direct:<channel>;
     watchers/          oa watchers list|get|create|update|pause|resume|delete|run|checks|confirm|take-over|secret — --source
