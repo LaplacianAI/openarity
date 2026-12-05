@@ -55,7 +55,7 @@ WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
   AND status = 'active'
   AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)
-  AND id <> COALESCE(sqlc.narg(leaving)::uuid, '00000000-0000-0000-0000-000000000000');
+  AND id <> ALL(sqlc.arg(leaving)::uuid[]);
 
 -- name: ListMemories :many
 -- One owner's memories, newest first.

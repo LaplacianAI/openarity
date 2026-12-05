@@ -491,7 +491,7 @@ WHERE team_id = $1 AND scope = $2
   AND user_id IS NOT DISTINCT FROM $5
   AND status = 'active'
   AND (valid_until IS NULL OR valid_until >= $6::date)
-  AND id <> COALESCE($7::uuid, '00000000-0000-0000-0000-000000000000')
+  AND id <> ALL($7::uuid[])
 `
 
 type OwnerMemoryUseParams struct {
@@ -501,7 +501,7 @@ type OwnerMemoryUseParams struct {
 	SessionID *uuid.UUID
 	UserID    *uuid.UUID
 	Today     pgtype.Date
-	Leaving   *uuid.UUID
+	Leaving   []uuid.UUID
 }
 
 type OwnerMemoryUseRow struct {

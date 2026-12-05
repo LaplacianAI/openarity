@@ -253,7 +253,7 @@ func (s *Service) Edit(ctx context.Context, team, id uuid.UUID, d Draft, by uuid
 		if err != nil {
 			return err
 		}
-		if err := s.fits(ctx, q, team, o, set, d.Always, text, &old.ID); err != nil {
+		if err := s.fits(ctx, q, team, o, set, d.Always, text, []uuid.UUID{old.ID}); err != nil {
 			return err
 		}
 		if o.Scope == User {
@@ -327,11 +327,7 @@ func (s *Service) Restore(ctx context.Context, team, id, by uuid.UUID) (db.Memor
 		if err != nil {
 			return fmt.Errorf("reading the memory's chain: %w", err)
 		}
-		var leaving *uuid.UUID
-		if len(newer) > 0 {
-			leaving = &newer[0]
-		}
-		if err := s.fits(ctx, q, team, o, set, m.Always, m.Text, leaving); err != nil {
+		if err := s.fits(ctx, q, team, o, set, m.Always, m.Text, newer); err != nil {
 			return err
 		}
 		for _, n := range newer {
@@ -427,8 +423,10 @@ func (s *Service) check(set Settings, d Draft) (string, pgtype.Date, error) {
 }
 
 // fits holds the owner to its count and its always block, under the owner's
-// lock, with leaving the memory the write takes the place of.
-func (s *Service) fits(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, set Settings, always bool, text string, leaving *uuid.UUID) error {
+// lock, with leaving the memories the write takes the place of. The owner's
+// lock is the one lock() took already, for a write to an existing memory;
+// taken twice in a transaction, it is held once.
+func (s *Service) fits(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, set Settings, always bool, text string, leaving []uuid.UUID) error {
 	agent, session, user := o.IDs()
 	err := q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user})
 	if err != nil {
@@ -436,7 +434,7 @@ func (s *Service) fits(ctx context.Context, q *db.Queries, team uuid.UUID, o Own
 	}
 	use, err := q.OwnerMemoryUse(ctx, db.OwnerMemoryUseParams{
 		TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user,
-		Today: Today(s.now()), Leaving: leaving,
+		Today: Today(s.now()), Leaving: append([]uuid.UUID{}, leaving...),
 	})
 	if err != nil {
 		return fmt.Errorf("counting the memories: %w", err)

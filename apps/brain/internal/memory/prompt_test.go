@@ -22,8 +22,8 @@ func TestEachScopeIsABlockOfItsOwnAndAMemoryOneLine(t *testing.T) {
 	if !strings.HasSuffix(b.Agent, "\n- The deploy repo is infra-live.") {
 		t.Errorf("agent block = %q, want the memory on one line", b.Agent)
 	}
-	if !strings.Contains(b.Team, "this team") || !strings.HasSuffix(b.Team, "- Prod runs on GCP.") {
-		t.Errorf("team block = %q", b.Team)
+	if !strings.Contains(b.Team, "this team") || !strings.HasSuffix(b.Team, "- Prod runs on GCP.\nWhen this disagrees with your own memory, yours wins.") {
+		t.Errorf("team block = %q, want its memory then the agent's own over it", b.Team)
 	}
 	if b.Own() != b.Person || !strings.HasSuffix(b.Person, "theirs wins.") {
 		t.Errorf("own block = %q, want the person's block with its order", b.Own())

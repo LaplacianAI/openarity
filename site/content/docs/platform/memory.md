@@ -34,10 +34,12 @@ is refused until another is taken out. A memory is at most
 `memory_max_chars` characters, 500 unless changed.
 
 Always memories sit in the system prompt, after the agent's instructions: the
-team's and the agent's first, then yours or the conversation's. The system
+agent's and the team's first, then yours or the conversation's. The system
 prompt is built afresh for every turn and never kept in the conversation, so
-what changes in memory reaches the next turn, and prompt caching keeps
-working, since memory changes only when someone edits it. When yours and the
+what changes in memory reaches the next turn. The instructions and the
+agent's and team's memory are cached across every run of the agent; yours or
+the conversation's ends that shared part, so what follows it is cached for
+one conversation at a time. When yours and the
 team's disagree, yours win; a conversation's win over the agent's and the
 team's.
 
@@ -83,6 +85,8 @@ remember about you.
 
 Since memory is never kept in the conversation, editing, dropping or deleting
 a memory takes it out of the next turn, in that conversation as in any other.
+One exception: when a long conversation is compacted, its summary is kept, and
+it may restate what the agent knew at the time, a memory included.
 What a person said in a conversation is another thing: it stays in that
 conversation's history, as every message does.
 
