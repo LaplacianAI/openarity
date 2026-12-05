@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,7 +16,7 @@ import (
 )
 
 // remember puts the run's always memories in its prompt: its agent's and the
-// team's after the system prompt, each a cacheable block of its own, and the
+// team's after the system prompt, together one cacheable block, and the
 // person's or the conversation's for its first message. The builder has
 // none; a delegate has its agent's and the team's.
 func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, settings db.TeamSetting, built *Built) error {
@@ -40,10 +41,17 @@ func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, settings
 		return fmt.Errorf("reading the run's memories: %w", err)
 	}
 	blocks := memory.BlocksOf(rows)
+	// One block, not one each: a request may mark four breakpoints, and the
+	// instructions, skills and discovery already take three.
+	var kept []string
 	for _, text := range []string{blocks.Agent, blocks.Team} {
 		if text != "" {
-			built.Spec.System = append(built.Spec.System, agent.Content{Type: agent.ContentText, Text: text, Cacheable: true})
+			kept = append(kept, text)
 		}
+	}
+	if len(kept) > 0 {
+		built.Spec.System = append(built.Spec.System,
+			agent.Content{Type: agent.ContentText, Text: strings.Join(kept, "\n\n"), Cacheable: true})
 	}
 	built.memory, built.memories = blocks.FirstMessage(), blocks.IDs
 	return nil
@@ -57,7 +65,7 @@ func reachOfMemory(run db.Run, sess db.GetMemorySessionRow, user bool) (session,
 	if memory.GroupKind(sess.Kind) {
 		return &sess.ID, nil
 	}
-	alone := sess.Kind == "direct" && sess.UserID != nil && run.UserID != nil && *sess.UserID == *run.UserID
+	alone := memory.DirectKind(sess.Kind) && sess.UserID != nil && run.UserID != nil && *sess.UserID == *run.UserID
 	if alone && user {
 		return nil, run.UserID
 	}

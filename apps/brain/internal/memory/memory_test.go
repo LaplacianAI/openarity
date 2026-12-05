@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -117,6 +118,7 @@ func TestAMemoryIsRefusedForWhatAPersonWouldNotSeeInIt(t *testing.T) {
 		"control":         "Prod\x07 runs on GCP.",
 		"invalid utf-8":   "Prod \xff runs",
 		"byte order mark": "\ufeffProd runs on GCP.",
+		"carriage return": "Prod runs\ron GCP.",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := w.service.Add(t.Context(), w.team, w.teamOwner(), Draft{Text: text}, w.person)
@@ -133,6 +135,16 @@ func TestAMemoryKeepsANewlineAndIsTrimmed(t *testing.T) {
 	m := w.add(t, w.teamOwner(), Draft{Text: "  Prod runs on GCP.\nStaging too.  "})
 	if m.Text != "Prod runs on GCP.\nStaging too." {
 		t.Errorf("text = %q", m.Text)
+	}
+}
+
+// A line ending written on Windows is a newline, and a tab is whitespace a
+// person sees; neither refuses a memory.
+func TestALineEndingFromWindowsAndATabAreKept(t *testing.T) {
+	w := newWorld(t)
+	m := w.add(t, w.teamOwner(), Draft{Text: "Prod runs on GCP.\r\nStaging:\tGKE."})
+	if m.Text != "Prod runs on GCP.\nStaging:\tGKE." {
+		t.Errorf("text = %q, want the CRLF a newline and the tab kept", m.Text)
 	}
 }
 
@@ -262,6 +274,88 @@ func TestAnEditKeepsTheOldOneAsReplacedAndRestoreTurnsItBack(t *testing.T) {
 	history, err := w.store.MemoryHistory(t.Context(), db.MemoryHistoryParams{TeamID: w.team, ID: old.ID})
 	if err != nil || len(history) != 2 {
 		t.Errorf("history = %d rows, %v; want both", len(history), err)
+	}
+}
+
+// A chain may run through several edits, and branch where an old row was
+// restored and edited again; restoring any row of it leaves that row the one
+// active.
+func TestRestoreLeavesOneActiveRowWhateverTheChainsShape(t *testing.T) {
+	w := newWorld(t)
+	edit := func(id uuid.UUID, text string) db.Memory {
+		t.Helper()
+		m, err := w.service.Edit(t.Context(), w.team, id, Draft{Text: text}, w.person)
+		if err != nil {
+			t.Fatalf("Edit: %v", err)
+		}
+		return m
+	}
+	restore := func(id uuid.UUID) {
+		t.Helper()
+		if _, err := w.service.Restore(t.Context(), w.team, id, w.person); err != nil {
+			t.Fatalf("Restore: %v", err)
+		}
+	}
+	active := func() []uuid.UUID {
+		t.Helper()
+		rows, err := w.raw.Query(t.Context(), `SELECT id FROM memories WHERE team_id = $1 AND status = 'active'`, w.team)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+
+	first := w.add(t, w.teamOwner(), Draft{Text: "Billing is Alice."})
+	second := edit(first.ID, "Billing is Bob.")
+	edit(second.ID, "Billing is Carol.")
+	restore(first.ID)
+	if got := active(); len(got) != 1 || got[0] != first.ID {
+		t.Errorf("after restoring two edits back, active = %v, want only %s", got, first.ID)
+	}
+
+	branch := edit(first.ID, "Billing is Dan.")
+	restore(second.ID)
+	if got := active(); len(got) != 1 || got[0] != second.ID {
+		t.Errorf("after restoring across a branch, active = %v, want only %s (not %s)", got, second.ID, branch.ID)
+	}
+}
+
+// An edit of the newer row and a restore of the older at once take the
+// owner's lock in the same order, so neither deadlocks, and the chain ends
+// with one active row.
+func TestAnEditAndARestoreAtOnceLeaveOneActiveRow(t *testing.T) {
+	w := newWorld(t)
+	for i := range 20 {
+		old := w.add(t, w.teamOwner(), Draft{Text: fmt.Sprintf("Fact %d, first.", i)})
+		newer, err := w.service.Edit(t.Context(), w.team, old.ID, Draft{Text: fmt.Sprintf("Fact %d, second.", i)}, w.person)
+		if err != nil {
+			t.Fatalf("Edit: %v", err)
+		}
+		ctx := context.WithoutCancel(t.Context())
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, errs[0] = w.service.Edit(ctx, w.team, newer.ID, Draft{Text: fmt.Sprintf("Fact %d, third.", i)}, w.person)
+		}()
+		go func() {
+			defer wg.Done()
+			_, errs[1] = w.service.Restore(ctx, w.team, old.ID, w.person)
+		}()
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil && KindOf(err) != Conflict {
+				t.Fatalf("round %d: %v", i, err)
+			}
+		}
+		if n := w.count(t, `SELECT count(*) FROM memories WHERE team_id = $1 AND status = 'active'`, w.team); n != i+1 {
+			t.Fatalf("round %d: active rows = %d, want one a chain (%d)", i, n, i+1)
+		}
 	}
 }
 

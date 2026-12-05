@@ -133,7 +133,10 @@ func TestADirectRunCarriesItsAgentsTheTeamsAndItsPersonsMemory(t *testing.T) {
 	}
 }
 
-func TestTheAgentsAndTheTeamsBlocksAreCacheableAndOfTheirOwn(t *testing.T) {
+// The agent's and the team's memory are one cacheable block: the SDK marks
+// the instructions, the skills and discovery already, and a request may mark
+// four breakpoints at most.
+func TestTheAgentsAndTheTeamsMemoryIsOneCacheableBlock(t *testing.T) {
 	f := newMemoryFixture()
 	f.agent.Instructions = "You deploy things."
 	f.store.agents[f.agent.ID] = f.agent
@@ -141,17 +144,16 @@ func TestTheAgentsAndTheTeamsBlocksAreCacheableAndOfTheirOwn(t *testing.T) {
 
 	b := f.build(t)
 
-	if len(b.Spec.System) != 3 {
-		t.Fatalf("system blocks = %d, want the instructions then two memory blocks", len(b.Spec.System))
+	if len(b.Spec.System) != 2 {
+		t.Fatalf("system blocks = %d, want the instructions then one memory block", len(b.Spec.System))
 	}
 	if b.Spec.System[0].Text != "You deploy things." {
 		t.Errorf("first block = %q, want the instructions", b.Spec.System[0].Text)
 	}
-	for i, want := range []string{"your own work", "this team"} {
-		c := b.Spec.System[i+1]
-		if !c.Cacheable || c.Type != agent.ContentText || !strings.Contains(c.Text, want) {
-			t.Errorf("block %d = %+v, want a cacheable text block about %s", i+1, c, want)
-		}
+	c := b.Spec.System[1]
+	own, team := strings.Index(c.Text, "What you remember about your own work"), strings.Index(c.Text, "What you know about this team")
+	if !c.Cacheable || c.Type != agent.ContentText || own != 0 || team <= own {
+		t.Errorf("memory block = %+v, want one cacheable text block, the agent's first and then the team's", c)
 	}
 }
 

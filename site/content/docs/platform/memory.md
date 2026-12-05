@@ -66,11 +66,13 @@ curl -X POST "$BRAIN/teams/$TEAM/me/memories" -H "Authorization: Bearer $TOKEN" 
 - **An agent's** takes `agent:write`, as changing the agent does.
 - **A conversation's** takes `session:read_all`, which only admins hold, since
   it says what a group conversation settled.
-- **Yours** is yours to write, edit and delete.
+- **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
+  guest keeps none; any member may read and delete their own.
 
 A memory is refused, never quietly cleaned, when it holds a control character
 or an invisible one (a zero-width space, a direction override), so what a
-person reads is what the agent reads.
+person reads is what the agent reads. A newline and a tab are kept, and a
+Windows line ending is kept as a newline.
 
 An edit keeps the old memory as **replaced**; dropping one keeps it as
 **dropped**. Either can be restored, and a memory's history lists every
@@ -78,10 +80,17 @@ version. Your own memory is different: an edit replaces it, and deleting one,
 or forgetting everything, deletes it. Leaving a team deletes what its agents
 remember about you.
 
+A run keeps its first message in the conversation's transcript, and yours or
+the conversation's memory is part of it. Editing, dropping or deleting a memory
+keeps it out of every run that starts afterwards, but the turns already in a
+conversation still hold what they were given, and a later turn of that
+conversation can still read them.
+
 ## Settings
 
 Under the team's settings, an admin can turn memory off (`memory`), which keeps
-every memory but puts none in a prompt and refuses changes, or turn off
+every memory but puts none in a prompt and refuses changes (you may still
+delete your own), or turn off
 people's own memory alone (`memory_user`). The three numbers are
 `memory_max_chars`, `memory_always_bytes` and `memory_max_per_owner`, the most
 memories one owner keeps, 200 unless changed.

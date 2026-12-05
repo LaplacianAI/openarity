@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -22,6 +23,10 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
+
+// later is a day a year from now: a fixed date would pass, and the add
+// would be refused.
+var later = time.Now().UTC().AddDate(1, 0, 0).Format(time.DateOnly)
 
 func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
 
@@ -174,8 +179,8 @@ func (w *world) add(t *testing.T, body map[string]any) view {
 
 func TestTheTeamsMemoryIsAddedListedAndReadBack(t *testing.T) {
 	w := newWorld(t)
-	m := w.add(t, map[string]any{"scope": "team", "text": "Prod runs on GCP.", "always": true, "valid_until": "2027-01-31"})
-	if m.Scope != "team" || !m.Always || m.ValidUntil == nil || *m.ValidUntil != "2027-01-31" || m.Source != "person" {
+	m := w.add(t, map[string]any{"scope": "team", "text": "Prod runs on GCP.", "always": true, "valid_until": later})
+	if m.Scope != "team" || !m.Always || m.ValidUntil == nil || *m.ValidUntil != later || m.Source != "person" {
 		t.Errorf("added %+v", m)
 	}
 	page := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/memories", nil))
@@ -285,7 +290,7 @@ func TestAPersonEditsDeletesAndForgetsTheirOwn(t *testing.T) {
 
 func TestAnEditDropAndRestoreKeepTheHistory(t *testing.T) {
 	w := newWorld(t)
-	m := w.add(t, map[string]any{"scope": "team", "text": "Alice is on billing.", "valid_until": "2027-01-31"})
+	m := w.add(t, map[string]any{"scope": "team", "text": "Alice is on billing.", "valid_until": later})
 
 	rec := w.serve(t, w.person, "PATCH", "/memories/"+m.ID.String(), map[string]any{"text": "Alice moved to payments.", "valid_until": nil})
 	want(t, rec, http.StatusOK, "")

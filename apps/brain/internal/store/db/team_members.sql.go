@@ -257,3 +257,21 @@ func (q *Queries) SetTeamMemberRole(ctx context.Context, arg SetTeamMemberRolePa
 	_, err := q.db.Exec(ctx, setTeamMemberRole, arg.TeamID, arg.UserID, arg.Role)
 	return err
 }
+
+const shareTeamMember = `-- name: ShareTeamMember :one
+SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE
+`
+
+type ShareTeamMemberParams struct {
+	TeamID uuid.UUID
+	UserID uuid.UUID
+}
+
+// A membership held until the transaction ends, so a write for the member
+// lands before their removal or not at all.
+func (q *Queries) ShareTeamMember(ctx context.Context, arg ShareTeamMemberParams) (string, error) {
+	row := q.db.QueryRow(ctx, shareTeamMember, arg.TeamID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}

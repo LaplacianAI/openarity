@@ -19,12 +19,28 @@ SELECT * FROM memories WHERE team_id = $1 AND id = $2 FOR UPDATE;
 -- name: SetMemoryStatus :exec
 UPDATE memories
 SET status = sqlc.arg(status), changed_by = sqlc.narg(changed_by), changed_at = now()
-WHERE id = sqlc.arg(id);
+WHERE team_id = sqlc.arg(team_id) AND id = sqlc.arg(id);
 
--- name: ActiveReplacementOf :many
--- The active rows that replaced this one: at most one while the chain is kept
--- whole, read as a list so a broken chain is seen rather than hidden.
-SELECT * FROM memories WHERE replaces = $1 AND status = 'active';
+-- name: ActiveInChain :many
+-- The active rows of this one's chain other than itself: every row reached
+-- from its first along replaces, branches included, since restoring an old
+-- row and editing it again starts a second branch from it. At most one while
+-- the chain is kept whole, read as a list so a broken chain is seen and
+-- mended rather than hidden.
+WITH RECURSIVE up AS (
+    SELECT m.id, m.replaces FROM memories m WHERE m.team_id = sqlc.arg(team_id) AND m.id = sqlc.arg(id)
+    UNION
+    SELECT m.id, m.replaces FROM memories m JOIN up u ON m.id = u.replaces
+), down AS (
+    SELECT up.id FROM up WHERE up.replaces IS NULL
+    UNION
+    SELECT m.id FROM memories m JOIN down d ON m.replaces = d.id
+)
+SELECT memories.id FROM memories
+WHERE memories.team_id = sqlc.arg(team_id)
+  AND memories.id IN (SELECT down.id FROM down)
+  AND memories.status = 'active'
+  AND memories.id <> sqlc.arg(id);
 
 -- name: OwnerMemoryUse :one
 -- What one owner holds now, for the limits: its active memories that have
@@ -49,7 +65,7 @@ WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope)
   AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
   AND status = ANY(sqlc.arg(statuses)::text[])
-  AND (sqlc.narg(q)::text IS NULL OR text ILIKE '%' || sqlc.narg(q)::text || '%')
+  AND (sqlc.narg(q)::text IS NULL OR strpos(lower(text), lower(sqlc.narg(q)::text)) > 0)
   AND (NOT sqlc.arg(use_cursor)::bool
        OR (created_at, id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
 ORDER BY created_at DESC, id DESC

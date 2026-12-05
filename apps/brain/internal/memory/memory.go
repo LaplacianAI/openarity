@@ -263,7 +263,7 @@ func (s *Service) Edit(ctx context.Context, team, id uuid.UUID, d Draft, by uuid
 			out, err = insert(ctx, q, team, o, text, d.Always, until, nil, by)
 			return err
 		}
-		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{ID: old.ID, Status: Replaced, ChangedBy: &by}); err != nil {
+		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: old.ID, Status: Replaced, ChangedBy: &by}); err != nil {
 			return fmt.Errorf("marking the memory replaced: %w", err)
 		}
 		out, err = insert(ctx, q, team, o, text, d.Always, until, &old.ID, by)
@@ -286,16 +286,16 @@ func (s *Service) Drop(ctx context.Context, team, id, by uuid.UUID) error {
 		if m.Status != Active {
 			return refuse(Conflict, "the memory is already %s", m.Status)
 		}
-		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{ID: m.ID, Status: Dropped, ChangedBy: &by}); err != nil {
+		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: m.ID, Status: Dropped, ChangedBy: &by}); err != nil {
 			return fmt.Errorf("dropping the memory: %w", err)
 		}
 		return nil
 	})
 }
 
-// Restore makes a dropped or replaced memory active again. The memory that
-// replaced it, if active, is replaced by it, so one memory of a chain is
-// active at most.
+// Restore makes a dropped or replaced memory active again. Any other active
+// memory of its chain, on whichever branch, is replaced by it, so one memory
+// of a chain is active at most.
 func (s *Service) Restore(ctx context.Context, team, id, by uuid.UUID) (db.Memory, error) {
 	var out db.Memory
 	err := s.store.InTx(ctx, func(q *db.Queries) error {
@@ -320,23 +320,23 @@ func (s *Service) Restore(ctx context.Context, team, id, by uuid.UUID) (db.Memor
 		if m.ValidUntil.Valid && m.ValidUntil.Time.Before(s.today()) {
 			return refuse(Invalid, "the memory ended on %s: edit its date to keep it", m.ValidUntil.Time.Format(time.DateOnly))
 		}
-		newer, err := q.ActiveReplacementOf(ctx, &m.ID)
+		newer, err := q.ActiveInChain(ctx, db.ActiveInChainParams{TeamID: team, ID: m.ID})
 		if err != nil {
-			return fmt.Errorf("reading what replaced the memory: %w", err)
+			return fmt.Errorf("reading the memory's chain: %w", err)
 		}
 		var leaving *uuid.UUID
 		if len(newer) > 0 {
-			leaving = &newer[0].ID
+			leaving = &newer[0]
 		}
 		if err := s.fits(ctx, q, team, o, set, m.Always, m.Text, leaving); err != nil {
 			return err
 		}
 		for _, n := range newer {
-			if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{ID: n.ID, Status: Replaced, ChangedBy: &by}); err != nil {
+			if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: n, Status: Replaced, ChangedBy: &by}); err != nil {
 				return fmt.Errorf("replacing the newer memory: %w", err)
 			}
 		}
-		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{ID: m.ID, Status: Active, ChangedBy: &by}); err != nil {
+		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: m.ID, Status: Active, ChangedBy: &by}); err != nil {
 			return fmt.Errorf("restoring the memory: %w", err)
 		}
 		out, err = q.GetMemory(ctx, db.GetMemoryParams{TeamID: team, ID: m.ID})
@@ -397,7 +397,7 @@ func Today(now time.Time) pgtype.Date {
 // keep. A text with anything a person would not see in it is refused rather
 // than cleaned, so what a person reads is what the model reads.
 func (s *Service) check(set Settings, d Draft) (string, pgtype.Date, error) {
-	text := strings.TrimSpace(d.Text)
+	text := strings.TrimSpace(strings.ReplaceAll(d.Text, "\r\n", "\n"))
 	if text == "" {
 		return "", pgtype.Date{}, refuse(Invalid, "a memory needs some text")
 	}
@@ -408,7 +408,7 @@ func (s *Service) check(set Settings, d Draft) (string, pgtype.Date, error) {
 		return "", pgtype.Date{}, refuse(Invalid, "a memory is at most %d characters; this one is %d", set.MaxChars, n)
 	}
 	for _, r := range text {
-		if (unicode.IsControl(r) && r != '\n') || unicode.Is(unicode.Cf, r) {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) {
 			return "", pgtype.Date{}, refuse(Invalid, "a memory cannot hold control or invisible characters (found %U)", r)
 		}
 	}
@@ -499,7 +499,9 @@ func ownerIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error 
 		}
 		return nil
 	case User:
-		_, err := q.FindTeamMember(ctx, db.FindTeamMemberParams{TeamID: team, UserID: o.UserID})
+		// Held until the write commits, so a removal that forgets the
+		// member's memories cannot land between this check and the insert.
+		_, err := q.ShareTeamMember(ctx, db.ShareTeamMemberParams{TeamID: team, UserID: o.UserID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return refuse(NotFound, "member not found")
 		}
@@ -512,6 +514,12 @@ func ownerIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error 
 	}
 }
 
+// DirectKind is whether a session of this kind is one person's own
+// conversation with the team.
+func DirectKind(kind string) bool {
+	return kind == "direct"
+}
+
 // GroupKind is whether a session of this kind is a group conversation, which
 // holds conversation memory.
 func GroupKind(kind string) bool {
@@ -519,7 +527,21 @@ func GroupKind(kind string) bool {
 }
 
 func lock(ctx context.Context, q *db.Queries, team, id uuid.UUID) (db.Memory, error) {
-	m, err := q.LockMemory(ctx, db.LockMemoryParams{TeamID: team, ID: id})
+	m, err := q.GetMemory(ctx, db.GetMemoryParams{TeamID: team, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Memory{}, refuse(NotFound, "memory not found")
+	}
+	if err != nil {
+		return db.Memory{}, fmt.Errorf("reading the memory: %w", err)
+	}
+	// The owner's lock before the row's, in every write: a write that took
+	// them the other way round would deadlock with one that did not.
+	agent, session, user := OwnerOf(m).IDs()
+	err = q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: m.Scope, AgentID: agent, SessionID: session, UserID: user})
+	if err != nil {
+		return db.Memory{}, fmt.Errorf("locking the memories: %w", err)
+	}
+	m, err = q.LockMemory(ctx, db.LockMemoryParams{TeamID: team, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return db.Memory{}, refuse(NotFound, "memory not found")
 	}

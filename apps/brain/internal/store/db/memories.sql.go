@@ -13,44 +13,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const activeReplacementOf = `-- name: ActiveReplacementOf :many
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at FROM memories WHERE replaces = $1 AND status = 'active'
+const activeInChain = `-- name: ActiveInChain :many
+WITH RECURSIVE up AS (
+    SELECT m.id, m.replaces FROM memories m WHERE m.team_id = $1 AND m.id = $2
+    UNION
+    SELECT m.id, m.replaces FROM memories m JOIN up u ON m.id = u.replaces
+), down AS (
+    SELECT up.id FROM up WHERE up.replaces IS NULL
+    UNION
+    SELECT m.id FROM memories m JOIN down d ON m.replaces = d.id
+)
+SELECT memories.id FROM memories
+WHERE memories.team_id = $1
+  AND memories.id IN (SELECT down.id FROM down)
+  AND memories.status = 'active'
+  AND memories.id <> $2
 `
 
-// The active rows that replaced this one: at most one while the chain is kept
-// whole, read as a list so a broken chain is seen rather than hidden.
-func (q *Queries) ActiveReplacementOf(ctx context.Context, replaces *uuid.UUID) ([]Memory, error) {
-	rows, err := q.db.Query(ctx, activeReplacementOf, replaces)
+type ActiveInChainParams struct {
+	TeamID uuid.UUID
+	ID     uuid.UUID
+}
+
+// The active rows of this one's chain other than itself: every row reached
+// from its first along replaces, branches included, since restoring an old
+// row and editing it again starts a second branch from it. At most one while
+// the chain is kept whole, read as a list so a broken chain is seen and
+// mended rather than hidden.
+func (q *Queries) ActiveInChain(ctx context.Context, arg ActiveInChainParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, activeInChain, arg.TeamID, arg.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Memory
+	var items []uuid.UUID
 	for rows.Next() {
-		var i Memory
-		if err := rows.Scan(
-			&i.ID,
-			&i.TeamID,
-			&i.Scope,
-			&i.AgentID,
-			&i.SessionID,
-			&i.UserID,
-			&i.Text,
-			&i.Always,
-			&i.ValidUntil,
-			&i.Status,
-			&i.Replaces,
-			&i.Source,
-			&i.FromRunID,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.ChangedBy,
-			&i.ChangedAt,
-			&i.UsedAt,
-		); err != nil {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -225,7 +227,7 @@ WHERE team_id = $1 AND scope = $2
   AND session_id IS NOT DISTINCT FROM $4
   AND user_id IS NOT DISTINCT FROM $5
   AND status = ANY($6::text[])
-  AND ($7::text IS NULL OR text ILIKE '%' || $7::text || '%')
+  AND ($7::text IS NULL OR strpos(lower(text), lower($7::text)) > 0)
   AND (NOT $8::bool
        OR (created_at, id) < ($9::timestamptz, $10::uuid))
 ORDER BY created_at DESC, id DESC
@@ -527,17 +529,23 @@ func (q *Queries) OwnerMemoryUse(ctx context.Context, arg OwnerMemoryUseParams) 
 const setMemoryStatus = `-- name: SetMemoryStatus :exec
 UPDATE memories
 SET status = $1, changed_by = $2, changed_at = now()
-WHERE id = $3
+WHERE team_id = $3 AND id = $4
 `
 
 type SetMemoryStatusParams struct {
 	Status    string
 	ChangedBy *uuid.UUID
+	TeamID    uuid.UUID
 	ID        uuid.UUID
 }
 
 func (q *Queries) SetMemoryStatus(ctx context.Context, arg SetMemoryStatusParams) error {
-	_, err := q.db.Exec(ctx, setMemoryStatus, arg.Status, arg.ChangedBy, arg.ID)
+	_, err := q.db.Exec(ctx, setMemoryStatus,
+		arg.Status,
+		arg.ChangedBy,
+		arg.TeamID,
+		arg.ID,
+	)
 	return err
 }
 

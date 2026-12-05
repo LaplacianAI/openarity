@@ -94,11 +94,11 @@
     },
     {
       "name": "memory:read",
-      "description": "Read what a team's agents remember about the team, its agents and its conversations"
+      "description": "Read what a team's agents remember about the team and its agents; a group conversation's memory also takes session:read_all"
     },
     {
       "name": "memory:write",
-      "description": "Add, edit, drop and restore what a team's agents remember about the team"
+      "description": "Add, edit, drop and restore what a team's agents remember, and keep memories about yourself; an agent's memory also takes agent:write, a group conversation's session:read_all"
     }
   ],
   "roles": [
@@ -833,7 +833,7 @@
       "method": "POST",
       "path": "/teams/{id}/memories",
       "scope": "team",
-      "permission": "memory:read"
+      "permission": "memory:write"
     },
     {
       "method": "GET",
@@ -851,19 +851,19 @@
       "method": "PATCH",
       "path": "/teams/{id}/memories/{memoryID}",
       "scope": "team",
-      "permission": "memory:read"
+      "permission": "memory:write"
     },
     {
       "method": "DELETE",
       "path": "/teams/{id}/memories/{memoryID}",
       "scope": "team",
-      "permission": "memory:read"
+      "permission": "memory:write"
     },
     {
       "method": "POST",
       "path": "/teams/{id}/memories/{memoryID}/restore",
       "scope": "team",
-      "permission": "memory:read"
+      "permission": "memory:write"
     },
     {
       "method": "GET",
@@ -873,7 +873,8 @@
     {
       "method": "POST",
       "path": "/teams/{id}/me/memories",
-      "scope": "member"
+      "scope": "team",
+      "permission": "memory:write"
     },
     {
       "method": "DELETE",
@@ -883,7 +884,8 @@
     {
       "method": "PATCH",
       "path": "/teams/{id}/me/memories/{memoryID}",
-      "scope": "member"
+      "scope": "team",
+      "permission": "memory:write"
     },
     {
       "method": "DELETE",
