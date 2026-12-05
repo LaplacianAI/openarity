@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -103,9 +105,9 @@ func (w *world) call(t *testing.T, o Origin, tool string, args map[string]any) s
 
 func says(t *testing.T, got string, want ...string) {
 	t.Helper()
-	for _, w := range want {
-		if !strings.Contains(got, w) {
-			t.Errorf("the tool said %q, want it to say %q", got, w)
+	for _, phrase := range want {
+		if !strings.Contains(got, phrase) {
+			t.Errorf("got %q; want it to say %q", got, phrase)
 		}
 	}
 }
@@ -579,5 +581,55 @@ func TestTheToolsReadLengthsAndTimes(t *testing.T) {
 		if got := lengthSays(d); got != want {
 			t.Errorf("lengthSays(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// Both tools tell the model where a run's answer goes, as a run holds them
+// and as a replay does. Without it, an agent asked to say something on a
+// schedule searched for a tool that sends, found none, and told the person
+// it could not.
+//
+// The answer rule: on a chat channel the run can post to, the answer is the
+// message, so no tool is needed to send it, and an answer of only
+// store.Silent posts nothing.
+//
+// The target rule: here is this conversation, where a group needs the
+// person's channel:write. Each schema still parses, and target still offers
+// only here and me.
+func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
+	w := newWorld(t)
+	held := w.tools(t, w.chat(t).origin)
+	standIn := map[string]agent.Tool{}
+	for _, tool := range w.service.StandIns() {
+		standIn[tool.Name] = tool
+	}
+	type toolCase struct {
+		where string
+		tool  agent.Tool
+	}
+	var cases []toolCase
+	for _, name := range []string{ScheduleToolName, WatchToolName} {
+		cases = append(cases, toolCase{"held " + name, held[name]}, toolCase{"replayed " + name, standIn[name]})
+	}
+	for _, c := range cases {
+		t.Run(c.where, func(t *testing.T) {
+			says(t, c.tool.Description, "chat channel the run can post to", "answers only "+store.Silent, "no tool is needed to send it")
+			var schema struct {
+				Properties struct {
+					Target struct {
+						Enum        []string `json:"enum"`
+						Description string   `json:"description"`
+					} `json:"target"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(c.tool.Schema, &schema); err != nil {
+				t.Fatalf("the schema does not parse: %v", err)
+			}
+			target := schema.Properties.Target
+			if !slices.Equal(target.Enum, []string{"here", "me"}) {
+				t.Errorf("target offers %v; want here and me", target.Enum)
+			}
+			says(t, target.Description, "this conversation", "a group needs the person's channel:write")
+		})
 	}
 }

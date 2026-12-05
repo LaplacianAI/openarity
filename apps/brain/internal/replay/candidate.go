@@ -56,6 +56,9 @@ type candidate struct {
 func candidateOf(base runtime.BuildStore, reads CandidateReads, objects runtime.Objects,
 	p db.ImprovementProposal, run db.Run, before int64,
 ) (*candidate, error) {
+	if p.AgentID == nil {
+		return nil, fmt.Errorf("proposal %s changes no agent, so it cannot be tried on one", p.ID)
+	}
 	var after proposals.Snapshot
 	if err := json.Unmarshal(p.After, &after); err != nil {
 		return nil, fmt.Errorf("reading proposal %s's change: %w", p.ID, err)
@@ -65,7 +68,7 @@ func candidateOf(base runtime.BuildStore, reads CandidateReads, objects runtime.
 		began = *run.StartedAt
 	}
 	c := &candidate{
-		BuildStore: base, reads: reads, objects: objects, teamID: p.TeamID, agentID: p.AgentID,
+		BuildStore: base, reads: reads, objects: objects, teamID: p.TeamID, agentID: *p.AgentID,
 		agent: after.Agent, skill: after.Skill, before: before, filesBefore: began,
 	}
 	switch {

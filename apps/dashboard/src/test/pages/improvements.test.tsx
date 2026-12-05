@@ -799,3 +799,29 @@ describe("tried on past runs", () => {
     expect(within(card).queryByText("Worse on past runs")).toBeNull();
   });
 });
+
+describe("a memory proposal", () => {
+  it("renders with no agent and no scope, naming whose memory it becomes", async () => {
+    brain({
+      ...team([...APPROVER, "memory:write"]),
+      ...lists([
+        proposal("m1", {
+          kind: "memory_new",
+          agent: null,
+          scope: null,
+          why: "Said in the release thread.",
+          changes: [{ field: "text", type: "text", before: null, after: "Prod runs on GKE." }],
+          memory: { scope: "team", owner: null, always: true, valid_until: null },
+          speaker: { id: "u1", name: "Priya" },
+          conversation: { id: "s1", kind: "group", channel: "#release", readable: true },
+        }),
+      ]),
+    });
+    at();
+    await screen.findByText(/Said in the release thread/);
+    expect(screen.getByText("The team's memory")).toBeTruthy();
+    expect(screen.getByText(/New memory/)).toBeTruthy();
+    expect(screen.queryByText(/general/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Approve/ })).toBeTruthy();
+  });
+});

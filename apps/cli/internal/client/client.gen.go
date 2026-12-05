@@ -724,6 +724,9 @@ const (
 	ImprovementKindDescription  ImprovementKind = "description"
 	ImprovementKindInstructions ImprovementKind = "instructions"
 	ImprovementKindLimits       ImprovementKind = "limits"
+	ImprovementKindMemoryDrop   ImprovementKind = "memory_drop"
+	ImprovementKindMemoryEdit   ImprovementKind = "memory_edit"
+	ImprovementKindMemoryNew    ImprovementKind = "memory_new"
 	ImprovementKindPattern      ImprovementKind = "pattern"
 	ImprovementKindServerDrop   ImprovementKind = "server_drop"
 	ImprovementKindServerGrant  ImprovementKind = "server_grant"
@@ -747,6 +750,12 @@ func (e ImprovementKind) Valid() bool {
 	case ImprovementKindInstructions:
 		return true
 	case ImprovementKindLimits:
+		return true
+	case ImprovementKindMemoryDrop:
+		return true
+	case ImprovementKindMemoryEdit:
+		return true
+	case ImprovementKindMemoryNew:
 		return true
 	case ImprovementKindPattern:
 		return true
@@ -795,6 +804,27 @@ func (e ImprovementMark) Valid() bool {
 	case WidensAccess:
 		return true
 	case WidensReach:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImprovementMemoryScope.
+const (
+	ImprovementMemoryScopeAgent        ImprovementMemoryScope = "agent"
+	ImprovementMemoryScopeConversation ImprovementMemoryScope = "conversation"
+	ImprovementMemoryScopeTeam         ImprovementMemoryScope = "team"
+)
+
+// Valid indicates whether the value is a known member of the ImprovementMemoryScope enum.
+func (e ImprovementMemoryScope) Valid() bool {
+	switch e {
+	case ImprovementMemoryScopeAgent:
+		return true
+	case ImprovementMemoryScopeConversation:
+		return true
+	case ImprovementMemoryScopeTeam:
 		return true
 	default:
 		return false
@@ -3305,11 +3335,17 @@ type HubRef struct {
 
 // Improvement defines model for Improvement.
 type Improvement struct {
-	Agent     NamedRef            `json:"agent" yaml:"agent"`
-	Changes   []ImprovementChange `json:"changes" yaml:"changes"`
-	CreatedAt time.Time           `json:"created_at" yaml:"created_at"`
-	DecidedAt *time.Time          `json:"decided_at,omitempty" yaml:"decided_at,omitempty"`
-	DecidedBy *openapi_types.UUID `json:"decided_by,omitempty" yaml:"decided_by,omitempty"`
+	// Agent The agent whose harness it changes. For a memory proposal, the
+	// agent whose memory it is; null for the team's or a conversation's.
+	Agent   *NamedRef           `json:"agent,omitempty" yaml:"agent,omitempty"`
+	Changes []ImprovementChange `json:"changes" yaml:"changes"`
+
+	// Conversation Where a memory proposal's memory was asked for, or the group
+	// conversation whose memory it is. Null for every other kind.
+	Conversation *ImprovementConversation `json:"conversation,omitempty" yaml:"conversation,omitempty"`
+	CreatedAt    time.Time                `json:"created_at" yaml:"created_at"`
+	DecidedAt    *time.Time               `json:"decided_at,omitempty" yaml:"decided_at,omitempty"`
+	DecidedBy    *openapi_types.UUID      `json:"decided_by,omitempty" yaml:"decided_by,omitempty"`
 
 	// Goal Quality, for runs that went wrong, or efficiency, for good runs made cheaper or quicker
 	Goal ImprovementGoal `json:"goal" yaml:"goal"`
@@ -3319,6 +3355,12 @@ type Improvement struct {
 	ID         openapi_types.UUID `json:"id" yaml:"id"`
 	Kind       ImprovementKind    `json:"kind" yaml:"kind"`
 	Marks      []ImprovementMark  `json:"marks" yaml:"marks"`
+
+	// Memory A memory proposal's memory: the one it makes, or for memory_drop
+	// the one it drops. Null for every other kind. Its text is in
+	// changes, as the text field; always and valid_until are there too
+	// when they change.
+	Memory *ImprovementMemory `json:"memory,omitempty" yaml:"memory,omitempty"`
 
 	// Outsider A channel sender who is not a member spoke in a session it came from
 	Outsider bool `json:"outsider" yaml:"outsider"`
@@ -3346,13 +3388,19 @@ type Improvement struct {
 	// Saves What an efficiency change aims to save; empty for a quality change
 	Saves []ImprovementSaves `json:"saves" yaml:"saves"`
 
-	// Scope A general weakness of agents, or knowledge of this team's domain
-	Scope     ImprovementScope `json:"scope" yaml:"scope"`
-	Signature *string          `json:"signature,omitempty" yaml:"signature,omitempty"`
+	// Scope A general weakness of agents, or knowledge of this team's domain; null for a memory proposal
+	Scope     *ImprovementScope `json:"scope,omitempty" yaml:"scope,omitempty"`
+	Signature *string           `json:"signature,omitempty" yaml:"signature,omitempty"`
 
 	// Skill The skill a skill_edit changes; null for every other kind
-	Skill  *NamedRef         `json:"skill,omitempty" yaml:"skill,omitempty"`
-	Status ImprovementStatus `json:"status" yaml:"status"`
+	Skill *NamedRef `json:"skill,omitempty" yaml:"skill,omitempty"`
+
+	// Speaker Who asked for a memory proposal's memory, while still a member of
+	// the team; null for someone who has left, and for every other kind.
+	// Someone who may not approve is told only when they may open the
+	// conversation it was asked in, or asked it themselves.
+	Speaker *NamedRef         `json:"speaker,omitempty" yaml:"speaker,omitempty"`
+	Status  ImprovementStatus `json:"status" yaml:"status"`
 
 	// Watch How the change went once applied; null until it is
 	Watch *ImprovementWatch `json:"watch,omitempty" yaml:"watch,omitempty"`
@@ -3367,7 +3415,7 @@ type ImprovementGoal string
 // ImprovementSaves defines model for Improvement.Saves.
 type ImprovementSaves string
 
-// ImprovementScope A general weakness of agents, or knowledge of this team's domain
+// ImprovementScope A general weakness of agents, or knowledge of this team's domain; null for a memory proposal
 type ImprovementScope string
 
 // ImprovementChange defines model for ImprovementChange.
@@ -3391,6 +3439,20 @@ type ImprovementChange struct {
 // ImprovementChangeType text is whole before and after, for a line diff; list is names; value is one value
 type ImprovementChangeType string
 
+// ImprovementConversation A conversation the caller may not open (someone else's direct chat,
+// without session:read_all) says only its kind: id and channel are null.
+type ImprovementConversation struct {
+	// Channel The channel it came in on; null on the dashboard, or when the caller may not open it
+	Channel *string             `json:"channel,omitempty" yaml:"channel,omitempty"`
+	ID      *openapi_types.UUID `json:"id,omitempty" yaml:"id,omitempty"`
+
+	// Kind direct, group or thread
+	Kind string `json:"kind" yaml:"kind"`
+
+	// Readable Whether the caller may open it
+	Readable bool `json:"readable" yaml:"readable"`
+}
+
 // ImprovementDecision defines model for ImprovementDecision.
 type ImprovementDecision struct {
 	Action ImprovementDecisionAction `json:"action" yaml:"action"`
@@ -3409,8 +3471,25 @@ type ImprovementKind string
 // widens_access (a server or built-in tool granted, or a skill that
 // names tools), widens_reach (wider delegation), raises_cost (a limit
 // raised), changes_code (a script added or changed), changes_discovery
-// (the description, which others find it by), changes_behaviour (its loop).
+// (the description, which others find it by), changes_behaviour (its
+// loop, or a memory in every prompt).
 type ImprovementMark string
+
+// ImprovementMemory defines model for ImprovementMemory.
+type ImprovementMemory struct {
+	// Always In every prompt the owner's runs build, rather than found by search
+	Always bool `json:"always" yaml:"always"`
+
+	// Owner The agent of an agent's memory; null for the team's and a conversation's
+	Owner *NamedRef              `json:"owner,omitempty" yaml:"owner,omitempty"`
+	Scope ImprovementMemoryScope `json:"scope" yaml:"scope"`
+
+	// ValidUntil The last day it holds
+	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
+}
+
+// ImprovementMemoryScope defines model for ImprovementMemory.Scope.
+type ImprovementMemoryScope string
 
 // ImprovementPage defines model for ImprovementPage.
 type ImprovementPage struct {
@@ -6156,7 +6235,7 @@ type ListImprovementsParams struct {
 	// Status Only proposals in one of these states, or only the flagged ones. Repeat it for more than one state.
 	Status *[]ImprovementFilter `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
 
-	// Agent Only proposals about this agent.
+	// Agent Only proposals about this agent, its memory's included.
 	Agent *openapi_types.UUID `form:"agent,omitempty" json:"agent,omitempty" yaml:"agent,omitempty"`
 }
 
@@ -7487,7 +7566,9 @@ type ClientInterface interface {
 	// it that is a 403, so "none" and "not yours to see" stay apart. With
 	// no status, an approver sees what is waiting and anyone else what is
 	// applied. `flagged` asks for the applied changes whose watch flagged
-	// them, and stands alone. Newest first.
+	// them, and stands alone. A group conversation's memory proposals are
+	// listed only to callers with `session:read_all`, as its memories are.
+	// Newest first.
 	//
 	// Corresponds with GET /teams/{id}/improvements (the `ListImprovements` operationId).
 	ListImprovements(ctx context.Context, id TeamID, params *ListImprovementsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7514,9 +7595,19 @@ type ClientInterface interface {
 	//
 	// Requires `improvement:approve`, and for approve and revert the write
 	// permission the change would need by hand: `agent:write` for a change
-	// to an agent, `skill:write` for a skill edit, both for a new skill.
-	// Reject and clear write nothing to an agent or a skill, so they need
-	// `improvement:approve` alone.
+	// to an agent, `skill:write` for a skill edit, both for a new skill. A
+	// memory proposal needs what its memory needs on the memories routes:
+	// `memory:write`, with `agent:write` for an agent's memory and
+	// `session:read_all` for a group conversation's. Reject and clear write
+	// nothing to an agent or a skill, so they need `improvement:approve`
+	// alone.
+	//
+	// A memory proposal is approved through the memory rules, as a person's
+	// write: the memory is kept with source `run`, an edit replaces the old
+	// memory, and a drop keeps it to restore. Approving withdraws the other
+	// memory proposals waiting to edit or drop the same memory, and starts
+	// no watch. It is refused when that memory changed since. Revert drops
+	// the memory it made, or restores the one it replaced or dropped.
 	//
 	// Approve writes the change with the same rules a person's edit of the
 	// agent or skill meets, and withdraws the other proposals waiting on the
@@ -7535,9 +7626,19 @@ type ClientInterface interface {
 	//
 	// Requires `improvement:approve`, and for approve and revert the write
 	// permission the change would need by hand: `agent:write` for a change
-	// to an agent, `skill:write` for a skill edit, both for a new skill.
-	// Reject and clear write nothing to an agent or a skill, so they need
-	// `improvement:approve` alone.
+	// to an agent, `skill:write` for a skill edit, both for a new skill. A
+	// memory proposal needs what its memory needs on the memories routes:
+	// `memory:write`, with `agent:write` for an agent's memory and
+	// `session:read_all` for a group conversation's. Reject and clear write
+	// nothing to an agent or a skill, so they need `improvement:approve`
+	// alone.
+	//
+	// A memory proposal is approved through the memory rules, as a person's
+	// write: the memory is kept with source `run`, an edit replaces the old
+	// memory, and a drop keeps it to restore. Approving withdraws the other
+	// memory proposals waiting to edit or drop the same memory, and starts
+	// no watch. It is refused when that memory changed since. Revert drops
+	// the memory it made, or restores the one it replaced or dropped.
 	//
 	// Approve writes the change with the same rules a person's edit of the
 	// agent or skill meets, and withdraws the other proposals waiting on the
@@ -10487,7 +10588,9 @@ func (c *Client) GetTeamGraph(ctx context.Context, id TeamID, params *GetTeamGra
 // it that is a 403, so "none" and "not yours to see" stay apart. With
 // no status, an approver sees what is waiting and anyone else what is
 // applied. `flagged` asks for the applied changes whose watch flagged
-// them, and stands alone. Newest first.
+// them, and stands alone. A group conversation's memory proposals are
+// listed only to callers with `session:read_all`, as its memories are.
+// Newest first.
 //
 // Corresponds with GET /teams/{id}/improvements (the `ListImprovements` operationId).
 func (c *Client) ListImprovements(ctx context.Context, id TeamID, params *ListImprovementsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10544,9 +10647,19 @@ func (c *Client) GetImprovement(ctx context.Context, id TeamID, proposalID Impro
 //
 // Requires `improvement:approve`, and for approve and revert the write
 // permission the change would need by hand: `agent:write` for a change
-// to an agent, `skill:write` for a skill edit, both for a new skill.
-// Reject and clear write nothing to an agent or a skill, so they need
-// `improvement:approve` alone.
+// to an agent, `skill:write` for a skill edit, both for a new skill. A
+// memory proposal needs what its memory needs on the memories routes:
+// `memory:write`, with `agent:write` for an agent's memory and
+// `session:read_all` for a group conversation's. Reject and clear write
+// nothing to an agent or a skill, so they need `improvement:approve`
+// alone.
+//
+// A memory proposal is approved through the memory rules, as a person's
+// write: the memory is kept with source `run`, an edit replaces the old
+// memory, and a drop keeps it to restore. Approving withdraws the other
+// memory proposals waiting to edit or drop the same memory, and starts
+// no watch. It is refused when that memory changed since. Revert drops
+// the memory it made, or restores the one it replaced or dropped.
 //
 // Approve writes the change with the same rules a person's edit of the
 // agent or skill meets, and withdraws the other proposals waiting on the
@@ -10575,9 +10688,19 @@ func (c *Client) DecideImprovementWithBody(ctx context.Context, id TeamID, propo
 //
 // Requires `improvement:approve`, and for approve and revert the write
 // permission the change would need by hand: `agent:write` for a change
-// to an agent, `skill:write` for a skill edit, both for a new skill.
-// Reject and clear write nothing to an agent or a skill, so they need
-// `improvement:approve` alone.
+// to an agent, `skill:write` for a skill edit, both for a new skill. A
+// memory proposal needs what its memory needs on the memories routes:
+// `memory:write`, with `agent:write` for an agent's memory and
+// `session:read_all` for a group conversation's. Reject and clear write
+// nothing to an agent or a skill, so they need `improvement:approve`
+// alone.
+//
+// A memory proposal is approved through the memory rules, as a person's
+// write: the memory is kept with source `run`, an edit replaces the old
+// memory, and a drop keeps it to restore. Approving withdraws the other
+// memory proposals waiting to edit or drop the same memory, and starts
+// no watch. It is refused when that memory changed since. Revert drops
+// the memory it made, or restores the one it replaced or dropped.
 //
 // Approve writes the change with the same rules a person's edit of the
 // agent or skill meets, and withdraws the other proposals waiting on the
@@ -21397,7 +21520,9 @@ type ClientWithResponsesInterface interface {
 	// it that is a 403, so "none" and "not yours to see" stay apart. With
 	// no status, an approver sees what is waiting and anyone else what is
 	// applied. `flagged` asks for the applied changes whose watch flagged
-	// them, and stands alone. Newest first.
+	// them, and stands alone. A group conversation's memory proposals are
+	// listed only to callers with `session:read_all`, as its memories are.
+	// Newest first.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -21430,9 +21555,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `improvement:approve`, and for approve and revert the write
 	// permission the change would need by hand: `agent:write` for a change
-	// to an agent, `skill:write` for a skill edit, both for a new skill.
-	// Reject and clear write nothing to an agent or a skill, so they need
-	// `improvement:approve` alone.
+	// to an agent, `skill:write` for a skill edit, both for a new skill. A
+	// memory proposal needs what its memory needs on the memories routes:
+	// `memory:write`, with `agent:write` for an agent's memory and
+	// `session:read_all` for a group conversation's. Reject and clear write
+	// nothing to an agent or a skill, so they need `improvement:approve`
+	// alone.
+	//
+	// A memory proposal is approved through the memory rules, as a person's
+	// write: the memory is kept with source `run`, an edit replaces the old
+	// memory, and a drop keeps it to restore. Approving withdraws the other
+	// memory proposals waiting to edit or drop the same memory, and starts
+	// no watch. It is refused when that memory changed since. Revert drops
+	// the memory it made, or restores the one it replaced or dropped.
 	//
 	// Approve writes the change with the same rules a person's edit of the
 	// agent or skill meets, and withdraws the other proposals waiting on the
@@ -21451,9 +21586,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `improvement:approve`, and for approve and revert the write
 	// permission the change would need by hand: `agent:write` for a change
-	// to an agent, `skill:write` for a skill edit, both for a new skill.
-	// Reject and clear write nothing to an agent or a skill, so they need
-	// `improvement:approve` alone.
+	// to an agent, `skill:write` for a skill edit, both for a new skill. A
+	// memory proposal needs what its memory needs on the memories routes:
+	// `memory:write`, with `agent:write` for an agent's memory and
+	// `session:read_all` for a group conversation's. Reject and clear write
+	// nothing to an agent or a skill, so they need `improvement:approve`
+	// alone.
+	//
+	// A memory proposal is approved through the memory rules, as a person's
+	// write: the memory is kept with source `run`, an edit replaces the old
+	// memory, and a drop keeps it to restore. Approving withdraws the other
+	// memory proposals waiting to edit or drop the same memory, and starts
+	// no watch. It is refused when that memory changed since. Revert drops
+	// the memory it made, or restores the one it replaced or dropped.
 	//
 	// Approve writes the change with the same rules a person's edit of the
 	// agent or skill meets, and withdraws the other proposals waiting on the
@@ -30632,7 +30777,9 @@ func (c *ClientWithResponses) GetTeamGraphWithResponse(ctx context.Context, id T
 // it that is a 403, so "none" and "not yours to see" stay apart. With
 // no status, an approver sees what is waiting and anyone else what is
 // applied. `flagged` asks for the applied changes whose watch flagged
-// them, and stands alone. Newest first.
+// them, and stands alone. A group conversation's memory proposals are
+// listed only to callers with `session:read_all`, as its memories are.
+// Newest first.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -30683,9 +30830,19 @@ func (c *ClientWithResponses) GetImprovementWithResponse(ctx context.Context, id
 //
 // Requires `improvement:approve`, and for approve and revert the write
 // permission the change would need by hand: `agent:write` for a change
-// to an agent, `skill:write` for a skill edit, both for a new skill.
-// Reject and clear write nothing to an agent or a skill, so they need
-// `improvement:approve` alone.
+// to an agent, `skill:write` for a skill edit, both for a new skill. A
+// memory proposal needs what its memory needs on the memories routes:
+// `memory:write`, with `agent:write` for an agent's memory and
+// `session:read_all` for a group conversation's. Reject and clear write
+// nothing to an agent or a skill, so they need `improvement:approve`
+// alone.
+//
+// A memory proposal is approved through the memory rules, as a person's
+// write: the memory is kept with source `run`, an edit replaces the old
+// memory, and a drop keeps it to restore. Approving withdraws the other
+// memory proposals waiting to edit or drop the same memory, and starts
+// no watch. It is refused when that memory changed since. Revert drops
+// the memory it made, or restores the one it replaced or dropped.
 //
 // Approve writes the change with the same rules a person's edit of the
 // agent or skill meets, and withdraws the other proposals waiting on the
@@ -30710,9 +30867,19 @@ func (c *ClientWithResponses) DecideImprovementWithBodyWithResponse(ctx context.
 //
 // Requires `improvement:approve`, and for approve and revert the write
 // permission the change would need by hand: `agent:write` for a change
-// to an agent, `skill:write` for a skill edit, both for a new skill.
-// Reject and clear write nothing to an agent or a skill, so they need
-// `improvement:approve` alone.
+// to an agent, `skill:write` for a skill edit, both for a new skill. A
+// memory proposal needs what its memory needs on the memories routes:
+// `memory:write`, with `agent:write` for an agent's memory and
+// `session:read_all` for a group conversation's. Reject and clear write
+// nothing to an agent or a skill, so they need `improvement:approve`
+// alone.
+//
+// A memory proposal is approved through the memory rules, as a person's
+// write: the memory is kept with source `run`, an edit replaces the old
+// memory, and a drop keeps it to restore. Approving withdraws the other
+// memory proposals waiting to edit or drop the same memory, and starts
+// no watch. It is refused when that memory changed since. Revert drops
+// the memory it made, or restores the one it replaced or dropped.
 //
 // Approve writes the change with the same rules a person's edit of the
 // agent or skill meets, and withdraws the other proposals waiting on the
