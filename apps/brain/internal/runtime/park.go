@@ -47,7 +47,13 @@ func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string,
 	if said != "" {
 		output = &said
 	}
-	parked, again, replied, err := parkAndAsk(ctx, e.store, row.ID, l.Worker, row.ParentRunID != nil, output, why, payload)
+	if row.ParentRunID != nil {
+		if err := parkChild(ctx, e.store, row.ID, l.Worker, output, why, payload); err != nil {
+			return fmt.Errorf("parking run %s: %w", row.ID, err)
+		}
+		return nil
+	}
+	parked, again, replied, err := parkAndReply(ctx, e.store, row.ID, l.Worker, output, why, payload)
 	if err != nil {
 		return fmt.Errorf("parking run %s: %w", row.ID, err)
 	}
