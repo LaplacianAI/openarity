@@ -71,9 +71,9 @@ func TestARunAnsweredBeforeItParksAsksNothing(t *testing.T) {
 	a.exec(t, `UPDATE approvals SET status = 'approved', decided_at = now(), decided_via = 'dashboard', decided_by = $2, decision_scope = 'once' WHERE id = $1`,
 		a.req.ID, a.user)
 	said := "I'd like to open an issue."
-	parked, again, _, err := parkAndReply(t.Context(), a.store, parking{runID: a.run.ID, worker: worker, why: waitsForPerson, said: said})
-	if err != nil || !parked || again == nil {
-		t.Fatalf("park = parked %v, queued %v, %v; want queued again", parked, again, err)
+	after, err := parkAndReply(t.Context(), a.store, a.parking(said))
+	if err != nil || after == nil || after.again == nil {
+		t.Fatalf("park = %v, %v; want queued again", after, err)
 	}
 	if got := a.prompts(t); len(got) != 0 {
 		t.Errorf("%d prompts for a run with nothing to ask", len(got))
@@ -94,7 +94,7 @@ func TestADelegateThatParksAsksNothing(t *testing.T) {
 	}
 
 	said := "the refund needs an OK"
-	if err := parkChild(t.Context(), a.store, parking{runID: child, worker: worker, why: waitsForPerson, said: said}); err != nil {
+	if err := parkChild(t.Context(), a.store, a.parkingOf(child, said)); err != nil {
 		t.Fatalf("a delegate's park: %v", err)
 	}
 	if got := a.runStatus(t, child); got != "waiting" {
@@ -168,8 +168,7 @@ func TestAPromptIsNotTheRunsAnswer(t *testing.T) {
 // answer that follows would wait for the sweep.
 func TestAParkKicksItsPromptByItsWaitingEvent(t *testing.T) {
 	a := waitingIn(t, "member", false)
-	k := &stepKicks{}
-	e := &Executor{store: a.store, logger: quietLogger(), kickEvent: k.kick}
+	e := a.executor(nil)
 
 	if err := e.park(t.Context(), a.run, Lineage{Worker: worker}, "OK to open the issue?", waitsForPerson); err != nil {
 		t.Fatalf("park: %v", err)
@@ -179,15 +178,14 @@ func TestAParkKicksItsPromptByItsWaitingEvent(t *testing.T) {
 	if len(p) != 1 || p[0].seq == nil {
 		t.Fatalf("prompts %+v", p)
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if len(k.seqs) != 1 || k.seqs[0] != *p[0].seq {
-		t.Errorf("kicked %v, want the waiting event %d", k.seqs, *p[0].seq)
+	if seqs := e.kicked(); len(seqs) != 1 || seqs[0] != *p[0].seq {
+		t.Errorf("kicked %v, want the waiting event %d", seqs, *p[0].seq)
 	}
 }
 
-// A run that asks with nothing to say sends the requests alone, and keeps no
-// output: the footer is the whole prompt.
+// A run that asks with nothing to say sends its requests under the brain's
+// opening line, never the line saying it waits for room, and keeps no
+// output.
 func TestARunThatSaysNothingAsItAsksSendsOnlyTheRequests(t *testing.T) {
 	a := waitingIn(t, "member", false)
 	if seq := a.park(t, " "); seq == 0 {
@@ -196,6 +194,9 @@ func TestARunThatSaysNothingAsItAsksSendsOnlyTheRequests(t *testing.T) {
 	p := a.prompts(t)
 	if len(p) != 1 || len(p[0].detail.Requests) != 1 || p[0].detail.Requests[0].ID != a.req.ID.String() {
 		t.Fatalf("prompts %+v; want one carrying the request", p)
+	}
+	if strings.Contains(p[0].text, waitingQuietly) {
+		t.Errorf("the prompt %q says it waits for room; want only the requests", p[0].text)
 	}
 	if out := a.output(t, a.run.ID); out != nil {
 		t.Errorf("the run's output %q; want none, it said nothing", *out)

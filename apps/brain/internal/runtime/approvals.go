@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -30,114 +28,6 @@ type Resumed = db.RequeueAnsweredRow
 // TxStore runs a function in one transaction; *store.Store is one.
 type TxStore interface {
 	InTx(ctx context.Context, fn func(*db.Queries) error) error
-}
-
-// ask queues the prompt a waiting top-level run's conversation is sent: what
-// the run said, then the brain's footer for each request its tree still
-// asks. Its person is asked to answer in the chat only where they may approve
-// their own; otherwise the chat is told an approver was asked. A run that
-// answers no channel inserts nothing.
-func ask(ctx context.Context, q *db.Queries, at waitEvent, said string) (bool, error) {
-	pending, err := q.ListTreePending(ctx, at.runID)
-	if err != nil {
-		return false, fmt.Errorf("list what it asks: %w", err)
-	}
-	questions, err := q.ListTreePendingQuestions(ctx, at.runID)
-	if err != nil {
-		return false, fmt.Errorf("list what it asks its person: %w", err)
-	}
-	said = withQuestions(said, questions)
-	// Empty only when what the tree waits for is sandbox room or an answer:
-	// a run that has just parked goes back to the queue when nothing of its
-	// tree is pending and no room is still waited for.
-	if len(pending) == 0 {
-		return tellWaiting(ctx, q, at, said)
-	}
-	maySelf := map[uuid.UUID]bool{}
-	reqs := make([]approval.PromptRequest, len(pending))
-	for i, a := range pending {
-		self := false
-		if a.RequestedFor != nil {
-			may, seen := maySelf[*a.RequestedFor]
-			if !seen {
-				if may, err = q.MemberMay(ctx, db.MemberMayParams{
-					TeamID: a.TeamID, UserID: *a.RequestedFor, Action: "approval:self",
-				}); err != nil {
-					return false, fmt.Errorf("may %s approve their own: %w", *a.RequestedFor, err)
-				}
-				maySelf[*a.RequestedFor] = may
-			}
-			self = may
-		}
-		r := approval.PromptRequest{
-			ID: a.ID.String(), Tool: a.Tool, Summary: a.Summary, ExpiresAt: a.ExpiresAt,
-			Ask: approval.AsksInChat(a.RequireOther, self),
-		}
-		if r.Ask {
-			r.Code = a.Code
-		}
-		reqs[i] = r
-	}
-	detail, err := json.Marshal(approval.Prompt{Requests: reqs})
-	if err != nil {
-		return false, fmt.Errorf("encode the prompt: %w", err)
-	}
-	n, err := q.InsertApprovalPrompt(ctx, db.InsertApprovalPromptParams{
-		RunID: at.runID, EventSeq: at.seq, Text: approval.PromptText(said, reqs, time.Now()), Detail: detail,
-	})
-	if err != nil {
-		return false, fmt.Errorf("ask its conversation: %w", err)
-	}
-	return n > 0, nil
-}
-
-// withQuestions is what a run said as it parked, with each question its tree
-// asks after it, as it was asked: a delegate's named, so the person knows
-// who asks, and how to answer.
-func withQuestions(said string, questions []db.ListTreePendingQuestionsRow) string {
-	if len(questions) == 0 {
-		return said
-	}
-	var b strings.Builder
-	if s := strings.TrimSpace(said); s != "" {
-		b.WriteString(s + "\n\n")
-	}
-	for i, q := range questions {
-		if len(questions) > 1 {
-			fmt.Fprintf(&b, "%d. ", i+1)
-		}
-		if q.Delegated {
-			b.WriteString(q.AgentName + " asks: ")
-		}
-		b.WriteString(q.Question + "\n")
-	}
-	if len(questions) > 1 {
-		b.WriteString("\nReply here to answer the first; each message after answers the next.")
-	} else {
-		b.WriteString("\nReply here to answer.")
-	}
-	return b.String()
-}
-
-// tellWaiting sends a run's conversation what it said as it parked to wait
-// for sandbox room or an answer, or, when it said nothing, that it waits.
-func tellWaiting(ctx context.Context, q *db.Queries, at waitEvent, said string) (bool, error) {
-	if blank(said) {
-		said = waitingQuietly
-	}
-	return sendSaid(ctx, q, at, said)
-}
-
-// sendSaid queues what a top-level run said as it parked for its
-// conversation, whatever the channel's reply mode, named by its waiting event
-// so a park retried sends it once. A run that answers no channel it can post
-// to inserts nothing.
-func sendSaid(ctx context.Context, q *db.Queries, at waitEvent, said string) (bool, error) {
-	n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: at.runID, EventSeq: at.seq, Text: said})
-	if err != nil {
-		return false, fmt.Errorf("queue its waiting reply: %w", err)
-	}
-	return n > 0, nil
 }
 
 // A decision is one person's answer to one request, as it is written.

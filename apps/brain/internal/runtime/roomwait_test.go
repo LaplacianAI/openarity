@@ -410,10 +410,11 @@ func TestARunWaitingForRoomTellsItsConversation(t *testing.T) {
 		if _, err := a.store.WaitForRoom(t.Context(), a.run.ID, "it is full", 60); err != nil {
 			t.Fatal(err)
 		}
-		parked, again, reply, err := parkAndReply(t.Context(), a.store, parking{runID: a.run.ID, worker: worker, why: waitsForRoom, said: said})
-		if err != nil || !parked || again != nil || reply == nil {
-			t.Fatalf("park = parked %v, queued %v, reply %+v, %v; want parked, waiting, its conversation told", parked, again, reply, err)
+		after, err := parkAndReply(t.Context(), a.store, parking{runID: a.run.ID, worker: worker, why: waitsForRoom, said: said})
+		if err != nil || after == nil || after.again != nil || after.reply == nil {
+			t.Fatalf("park = %v, %v; want parked, waiting, its conversation told", after, err)
 		}
+		reply := after.reply
 		var kind, text string
 		var seq int32
 		if err := a.raw.QueryRow(t.Context(), `SELECT kind, text, event_seq FROM replies WHERE run_id = $1`, a.run.ID).

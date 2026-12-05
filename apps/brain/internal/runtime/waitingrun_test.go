@@ -2,6 +2,9 @@ package runtime
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,17 +84,41 @@ func waitingIn(t *testing.T, role string, requireOther bool) waitingRun {
 	return waitingRun{store: s, raw: raw, run: row, user: user, req: a}
 }
 
-// park parks the run with what it said, as the executor does.
+// park parks the run with what it said, as the executor's park does without
+// its kick and its enqueue, and fails the test unless the run is left
+// waiting. It returns the waiting event its reply is named by, 0 when no
+// reply was queued.
 func (a waitingRun) park(t *testing.T, said string) int32 {
 	t.Helper()
-	parked, again, reply, err := parkAndReply(t.Context(), a.store, parking{runID: a.run.ID, worker: worker, why: waitsForPerson, said: said})
-	if err != nil || !parked || again != nil {
-		t.Fatalf("park = parked %v, queued %v, %v; want parked and waiting", parked, again, err)
+	after, err := parkAndReply(t.Context(), a.store, a.parking(said))
+	if err != nil || after == nil || after.again != nil {
+		t.Fatalf("park = %v, %v; want parked and waiting", after, err)
 	}
-	if reply == nil {
+	if after.reply == nil {
 		return 0
 	}
-	return reply.seq
+	return after.reply.seq
+}
+
+// parking is the run's park for a person, with what it said, by the worker
+// that holds it.
+func (a waitingRun) parking(said string) parking {
+	return a.parkingOf(a.run.ID, said)
+}
+
+// parkingOf is the park for a person of a run of the tree, a delegate's
+// included, by the worker that holds them.
+func (a waitingRun) parkingOf(id uuid.UUID, said string) parking {
+	return parking{runID: id, worker: worker, why: waitsForPerson, said: said}
+}
+
+// String is how a test failure shows a park: what it left to do, or that it
+// parked nothing.
+func (p *afterPark) String() string {
+	if p == nil {
+		return "nothing parked"
+	}
+	return fmt.Sprintf("queued again %t, reply %+v", p.again != nil, p.reply)
 }
 
 // promptRow is an approval prompt sent to the run's conversation: its text,
@@ -187,7 +214,7 @@ func (a waitingRun) answered(t *testing.T) {
 // replyMode sets how the run's channel is sent its steps: final or events.
 func (a waitingRun) replyMode(t *testing.T, mode string) {
 	t.Helper()
-	a.channel(t, `reply_mode = '`+mode+`'`)
+	a.channel(t, `reply_mode = $2`, mode)
 }
 
 // stepReply is a reply sent as a step is: its text and the run event it is
@@ -248,13 +275,28 @@ func (a waitingRun) watched(t *testing.T) {
 // it.
 func (a waitingRun) refuseReplies(t *testing.T, text string) {
 	t.Helper()
-	a.exec(t, `ALTER TABLE replies ADD CONSTRAINT refuse_for_test CHECK (strpos(text, '`+text+`') = 0)`)
+	a.exec(t, `ALTER TABLE replies ADD CONSTRAINT refuse_for_test CHECK (strpos(text, `+literal(text)+`) = 0)`)
 }
 
-// channel updates the run's channel with the given SET clause.
-func (a waitingRun) channel(t *testing.T, set string) {
+// refuseOutput makes the runs table refuse the given text as a run's output,
+// in this test's own database as refuseReplies does.
+func (a waitingRun) refuseOutput(t *testing.T, text string) {
 	t.Helper()
-	a.exec(t, `UPDATE channels SET `+set+` WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, a.run.SessionID)
+	a.exec(t, `ALTER TABLE runs ADD CONSTRAINT refuse_for_test CHECK (output IS DISTINCT FROM `+literal(text)+`)`)
+}
+
+// literal quotes text as an SQL string literal, for DDL, which takes no
+// parameters.
+func literal(text string) string {
+	return `'` + strings.ReplaceAll(text, `'`, `''`) + `'`
+}
+
+// channel updates the run's channel with the given SET clause, whose
+// parameters start at $2 ($1 is the run's conversation).
+func (a waitingRun) channel(t *testing.T, set string, args ...any) {
+	t.Helper()
+	a.exec(t, `UPDATE channels SET `+set+` WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`,
+		append([]any{a.run.SessionID}, args...)...)
 }
 
 // exec runs a statement of the test's own setup.
@@ -281,20 +323,31 @@ func (a waitingRun) approvalStatus(t *testing.T) string {
 type recordingExecutor struct {
 	*Executor
 	kicks *stepKicks
-	runs  *[]uuid.UUID
+	runs  *enqueues
+}
+
+// enqueues records the runs an executor enqueues, as stepKicks records its
+// kicks.
+type enqueues struct {
+	mu  sync.Mutex
+	ids []uuid.UUID
+}
+
+func (q *enqueues) enqueue(id uuid.UUID, _ int32) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.ids = append(q.ids, id)
+	return nil
 }
 
 // executor is a recordingExecutor for the run's store, failing each kick with
 // kickErr.
 func (a waitingRun) executor(kickErr error) recordingExecutor {
 	k := &stepKicks{err: kickErr}
-	runs := &[]uuid.UUID{}
+	runs := &enqueues{}
 	return recordingExecutor{
-		Executor: &Executor{
-			store: a.store, logger: quietLogger(), kickEvent: k.kick,
-			enqueue: func(id uuid.UUID, _ int32) error { *runs = append(*runs, id); return nil },
-		},
-		kicks: k, runs: runs,
+		Executor: &Executor{store: a.store, logger: quietLogger(), kickEvent: k.kick, enqueue: runs.enqueue},
+		kicks:    k, runs: runs,
 	}
 }
 
@@ -306,7 +359,11 @@ func (r recordingExecutor) kicked() []int32 {
 }
 
 // enqueued is the runs it enqueued, in order.
-func (r recordingExecutor) enqueued() []uuid.UUID { return *r.runs }
+func (r recordingExecutor) enqueued() []uuid.UUID {
+	r.runs.mu.Lock()
+	defer r.runs.mu.Unlock()
+	return append([]uuid.UUID(nil), r.runs.ids...)
+}
 
 // replies is how many replies of any kind a run has queued.
 func (a waitingRun) replies(t *testing.T, id uuid.UUID) int {
@@ -318,13 +375,14 @@ func (a waitingRun) replies(t *testing.T, id uuid.UUID) int {
 	return n
 }
 
+// cancelHeld cancels a run as a person's cancel does, whatever holds it: its
+// status and when it finished, and nothing else, so a worker that holds it
+// still does.
+const cancelHeld = `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = $1`
+
 // cancel cancels a run while its worker still holds it, as a person's cancel
 // lands mid-turn.
 func (a waitingRun) cancel(t *testing.T, id uuid.UUID) {
 	t.Helper()
 	a.exec(t, cancelHeld, id)
 }
-
-// cancelHeld cancels a run whose worker still holds it, as a person's cancel
-// lands mid-turn.
-const cancelHeld = `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = $1`
