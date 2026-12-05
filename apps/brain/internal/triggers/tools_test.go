@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -582,25 +583,52 @@ func TestTheToolsReadLengthsAndTimes(t *testing.T) {
 	}
 }
 
-// Both tools tell the model that a run's answer is the message, as a run
-// holds them and as a replay does: without it, an agent asked to say
-// something on a schedule searched for a tool that sends, found none, and
-// told the person it could not.
-func TestTheToolsSayTheAnswerIsTheMessage(t *testing.T) {
+// Both tools tell the model where a run's answer goes, as a run holds them
+// and as a replay does: that on a chat channel it is the message, so no
+// tool is needed to send it, and that here includes a group. Without it, an
+// agent asked to say something on a schedule searched for a tool that
+// sends, found none, and told the person it could not. Their schemas still
+// parse, and target still offers only here and me.
+func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
 	w := newWorld(t)
 	held := w.tools(t, w.chat(t).origin)
 	standIn := map[string]agent.Tool{}
 	for _, tool := range w.service.StandIns() {
 		standIn[tool.Name] = tool
 	}
+	type seen struct {
+		where string
+		tool  agent.Tool
+	}
+	var tools []seen
 	for _, name := range []string{ScheduleToolName, WatchToolName} {
-		for where, tool := range map[string]agent.Tool{"held": held[name], "replayed": standIn[name]} {
-			if !strings.Contains(tool.Description, "Each run's answer is posted where it answers, as a message") {
-				t.Errorf("%s %s says %q; want that its run's answer is the message", where, name, tool.Description)
+		tools = append(tools, seen{"held " + name, held[name]}, seen{"replayed " + name, standIn[name]})
+	}
+	for _, c := range tools {
+		t.Run(c.where, func(t *testing.T) {
+			for _, want := range []string{"each run's answer is posted where it answers, as a message", "[silent]", "no tool is needed to send it"} {
+				if !strings.Contains(c.tool.Description, want) {
+					t.Errorf("the description %q; want it to say %q", c.tool.Description, want)
+				}
 			}
-			if !strings.Contains(string(tool.Schema), "this conversation, a group included") {
-				t.Errorf("%s %s's target reads %s; want here to say a group is included", where, name, tool.Schema)
+			var schema struct {
+				Properties struct {
+					Target struct {
+						Enum        []string `json:"enum"`
+						Description string   `json:"description"`
+					} `json:"target"`
+				} `json:"properties"`
 			}
-		}
+			if err := json.Unmarshal(c.tool.Schema, &schema); err != nil {
+				t.Fatalf("the schema does not parse: %v", err)
+			}
+			target := schema.Properties.Target
+			if !slices.Equal(target.Enum, []string{"here", "me"}) {
+				t.Errorf("target offers %v; want here and me", target.Enum)
+			}
+			if !strings.Contains(target.Description, "this conversation, a group included") {
+				t.Errorf("target reads %q; want here to say a group is included", target.Description)
+			}
+		})
 	}
 }
