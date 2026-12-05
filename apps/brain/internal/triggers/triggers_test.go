@@ -868,21 +868,21 @@ func TestACancelledRunIsNeitherAFailureNorNews(t *testing.T) {
 // the same way (TestAWatchersRunsAreCountedAsASchedulesAre).
 func TestOnlyTheWholeSilentAnswerIsSilent(t *testing.T) {
 	w := newWorld(t)
-	for _, c := range []struct{ status, output, want string }{
-		{"succeeded", " [silent]\n", "silent"},
-		{"succeeded", "\t[silent]  ", "silent"},
-		{"succeeded", "[SILENT]", "answered"},
-		{"succeeded", "[silent] but here is more", "answered"},
-		{"failed", "[silent]", "failed"},
+	for _, c := range []struct{ name, status, output, want string }{
+		{"space around", "succeeded", " [silent]\n", "silent"},
+		{"tabs and spaces", "succeeded", "\t[silent]  ", "silent"},
+		{"another case", "succeeded", "[SILENT]", "answered"},
+		{"more after it", "succeeded", "[silent] but here is more", "answered"},
+		{"a failed run", "failed", "[silent]", "failed"},
 	} {
-		v := w.make(t, hourly(c.output+c.status))
+		v := w.make(t, hourly(c.name))
 		w.clock = *v.NextFireAt
 		if _, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		w.finish(t, w.onlyRun(t, v.ID), c.status, c.output)
 		if f := w.fires(t, v.ID); f[c.want] != 1 {
-			t.Errorf("%s %q: fires = %v, want %s", c.status, c.output, f, c.want)
+			t.Errorf("%s (%s %q): fires = %v, want %s", c.name, c.status, c.output, f, c.want)
 		}
 	}
 }
