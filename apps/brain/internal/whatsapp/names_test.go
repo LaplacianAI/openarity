@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 )
 
 // people is a device's directory: contacts by address, and LIDs by number.
@@ -65,9 +68,12 @@ func mentionOf(j types.JID) gateway.Mention {
 func named(t *testing.T, dir directory, ms ...gateway.Mention) ([]gateway.Mention, string) {
 	t.Helper()
 	var log bytes.Buffer
-	in := gateway.Inbound{Mentions: ms}
-	nameMentions(t.Context(), dir, &in, slog.New(slog.NewTextHandler(&log, nil)))
-	return in.Mentions, log.String()
+	before := slices.Clone(ms)
+	got := nameMentions(t.Context(), dir, ms, slog.New(slog.NewTextHandler(&log, nil)))
+	if !slices.Equal(ms, before) {
+		t.Errorf("the mentions given were changed: %+v; want them left as they were", ms)
+	}
+	return got, log.String()
 }
 
 // A mention is named as the device knows them: by their LID's contact, else
@@ -111,8 +117,8 @@ func TestADirectoryThatFailsLeavesTheMentionUnnamed(t *testing.T) {
 	if got[1].DisplayName != "" || got[1].Handle != "" {
 		t.Errorf("by number: %+v; want unnamed and no handle", got[1])
 	}
-	if !strings.Contains(log, "could not be read") || !strings.Contains(log, "is not known") {
-		t.Errorf("log %q; want each failure said", log)
+	if strings.Count(log, "could not be named") != 1 || !strings.Contains(log, "lookups_failed=4") {
+		t.Errorf("log %q; want the failures said once, counted", log)
 	}
 }
 
@@ -126,4 +132,42 @@ func TestOnlyAMentionWithATokenIsNamed(t *testing.T) {
 	if got, _ := named(t, nil, mentionOf(dharshiniLID)); got[0].DisplayName != "" {
 		t.Errorf("%+v; want nothing named with no device", got[0])
 	}
+}
+
+// The account itself, which Map named "you", is not looked up, and no more
+// mentions are looked up than a message keeps.
+func TestTheAccountAndMentionsPastTheCapAreNotLookedUp(t *testing.T) {
+	asked := &countingPeople{}
+	us := gateway.Mention{SenderRef: dharshiniLID.String(), Token: "@55293492875486", IsUs: true, DisplayName: "you"}
+	if got, _ := named(t, asked, us); got[0].DisplayName != "you" || asked.n != 0 {
+		t.Errorf("%+v after %d lookups; want it left as you, none looked up", got[0], asked.n)
+	}
+
+	var many []gateway.Mention
+	for i := range mention.KeptMax + 10 {
+		many = append(many, mentionOf(types.NewJID(fmt.Sprint(10000+i), types.HiddenUserServer)))
+	}
+	asked.n = 0
+	named(t, asked, many...)
+	if want := mention.KeptMax * 2; asked.n != want {
+		t.Errorf("%d lookups; want %d, two for each mention a message keeps", asked.n, want)
+	}
+}
+
+// countingPeople counts the lookups made of it, and knows nobody.
+type countingPeople struct{ n int }
+
+func (c *countingPeople) GetContact(context.Context, types.JID) (types.ContactInfo, error) {
+	c.n++
+	return types.ContactInfo{}, nil
+}
+
+func (c *countingPeople) GetPNForLID(context.Context, types.JID) (types.JID, error) {
+	c.n++
+	return types.JID{}, nil
+}
+
+func (c *countingPeople) GetLIDForPN(context.Context, types.JID) (types.JID, error) {
+	c.n++
+	return types.JID{}, nil
 }

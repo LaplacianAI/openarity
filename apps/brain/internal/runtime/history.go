@@ -139,7 +139,7 @@ func historyOf(rows []db.ListSessionHistoryRow, limit int) historyPageOut {
 	for i, r := range rows {
 		line := historyLine{
 			N: r.Seq, At: r.At.UTC().Format(time.RFC3339),
-			From: speaker(r), Text: cutAt(mention.Shown(r.Text, mention.Decode(r.Mentions)), historyText), Files: r.Files,
+			From: speaker(r), Text: cutAt(mention.Render(r.Text, r.Mentions), historyText), Files: r.Files,
 		}
 		b, err := json.Marshal(line)
 		if err == nil && size+len(b) > historyPageSize && i > 0 {

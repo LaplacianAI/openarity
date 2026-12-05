@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -39,12 +38,8 @@ func TestARunReadsWhoAMessageMentions(t *testing.T) {
 	if !strings.Contains(stored.Text, "@919876543210") {
 		t.Errorf("stored text %q; want it as it was sent", stored.Text)
 	}
-	want := []mention.Named{
-		{Token: "@55293492875486", Name: "Dharshini", Handle: "@55293492875486"},
-		{Token: "@919876543210", Name: "Dheekshitha", Handle: "@180204043514073"},
-	}
-	if got := mention.Decode(stored.Mentions); !slices.Equal(got, want) {
-		t.Errorf("kept mentions %+v; want %+v", got, want)
+	if got := mention.Render(stored.Text, stored.Mentions); got != shownMentioning {
+		t.Errorf("the kept mentions show %q; want %q", got, shownMentioning)
 	}
 }
 
@@ -66,50 +61,43 @@ func TestASteerReadsWhoItMentions(t *testing.T) {
 	}
 }
 
-// What is kept of a message's mentions: only those whose showing changes the
-// text, each name cleaned as a sender's is, and no more than mentionsKept.
-func TestAMessageKeepsOnlyTheMentionsWorthShowing(t *testing.T) {
+// What is kept of a message's mentions is each name cleaned as a sender's
+// is, under mention.Kept's rules.
+func TestAMessagesMentionsAreKeptWithTheirNamesCleaned(t *testing.T) {
 	t.Parallel()
 
-	var ms []Mention
-	for i := range mentionsKept + 5 {
-		ms = append(ms, Mention{SenderRef: fmt.Sprint(i), DisplayName: "Ravi\u202e\n", Token: fmt.Sprintf("@%d", 1000+i)})
+	d := delivery("m-1", "ask @1000 and @1001")
+	d.Mentions = []Mention{
+		{SenderRef: "a", DisplayName: "Ravi\u202e\n", Token: "@1000"},
+		{SenderRef: "b", DisplayName: "Asha", Token: "@1001", Handle: "not a handle"},
 	}
-	ms = append([]Mention{
-		{SenderRef: "us", IsUs: true},
-		{SenderRef: "lid", Token: "@555", Handle: "@555"},
-	}, ms...)
-
-	got := named(ms)
-	if len(got) != mentionsKept {
-		t.Fatalf("kept %d; want %d", len(got), mentionsKept)
-	}
-	if got[0].Token != "@1000" || got[0].Name != "Ravi" {
-		t.Errorf("first kept %+v; want @1000, named Ravi, cleaned", got[0])
+	want := []mention.Named{{Token: "@1000", Name: "Ravi"}, {Token: "@1001", Name: "Asha"}}
+	if got := kept(d); !slices.Equal(got, want) {
+		t.Errorf("kept %+v; want %+v", got, want)
 	}
 }
 
-// A mention's token must be in the text, and its token and handle are
-// bounded, so a model is never shown a sentence in someone's place.
-func TestAMentionsTokenIsInTheTextAndBounded(t *testing.T) {
+// A mention that breaks the rules (its token not in the text, or too long)
+// is dropped, never the message: the message is delivered and read as sent.
+func TestABadMentionIsDroppedNotTheMessage(t *testing.T) {
 	t.Parallel()
 
-	for name, m := range map[string]Mention{
-		"token not in the text": {SenderRef: "x", Token: "@777"},
-		"long token":            {SenderRef: "x", Token: "@" + strings.Repeat("9", MentionTokenMax)},
-		"long handle":           {SenderRef: "x", Handle: strings.Repeat("h", MentionTokenMax+1)},
-	} {
-		in := valid()
-		in.Text += " @" + strings.Repeat("9", MentionTokenMax)
-		in.Mentions = []Mention{m}
-		if err := in.Validate(); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
+	d := delivery("m-1", "hello there")
+	d.Mentions = []Mention{
+		{SenderRef: "x", DisplayName: "Ravi", Token: "@777"},
+		{SenderRef: "y", DisplayName: "Asha", Token: "@" + strings.Repeat("9", mention.TokenMax)},
 	}
-	in := valid()
-	in.Text = "ask @123"
-	in.Mentions = []Mention{{SenderRef: "x", Token: "@123", Handle: "@123"}}
-	if err := in.Validate(); err != nil {
-		t.Errorf("a token in the text: %v", err)
+	if err := d.Validate(); err != nil {
+		t.Fatalf("Validate: %v; want a bad mention to be no reason to refuse the message", err)
+	}
+	a := newAnswering()
+	if err := a.deliver(t, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.created[0].Input; got != "hello there" {
+		t.Errorf("the run reads %q; want the message as sent", got)
+	}
+	if got := a.store.stored[a.ch.ID.String()+"/m-1"].Mentions; got != nil {
+		t.Errorf("kept %s; want nothing", got)
 	}
 }

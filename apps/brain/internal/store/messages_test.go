@@ -2,7 +2,6 @@ package store
 
 import (
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -429,7 +428,7 @@ func TestAMessageKeepsItsMentions(t *testing.T) {
 	if string(got["m-1"]) != "[]" {
 		t.Errorf("a message with no mentions keeps %q; want []", got["m-1"])
 	}
-	if back := mention.Decode(got["m-2"]); !slices.Equal(back, named) {
-		t.Errorf("read back %+v; want %+v", back, named)
+	if shown := mention.Render(with.Text, got["m-2"]); shown != "ask Dheekshitha (@180204043514073)" {
+		t.Errorf("what was kept shows %q; want the mention by name", shown)
 	}
 }

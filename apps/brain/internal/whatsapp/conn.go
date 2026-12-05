@@ -207,7 +207,7 @@ func (c *conn) handle(ctx context.Context, evt any) {
 		if !ok {
 			return
 		}
-		nameMentions(ctx, c.directory(), &in, log)
+		in.Mentions = nameMentions(ctx, c.directory(), in.Mentions, log)
 		c.remember(e)
 		c.receive(ctx, []gateway.Inbound{in}, func(ctx context.Context, _ gateway.Attachment) ([]byte, error) {
 			return c.client().DownloadAny(ctx, e.Message)
@@ -364,6 +364,7 @@ func (c *conn) receive(ctx context.Context, msgs []gateway.Inbound, get func(con
 // often gone from WhatsApp's servers by now.
 func (c *conn) history(ctx context.Context, e *events.HistorySync) {
 	cli, self, dir := c.client(), c.self(), c.directory()
+	log := c.a.logger.With("channel_id", c.channel.ID)
 	trigger, shared, answers := c.words()
 	if !answers {
 		return
@@ -386,7 +387,7 @@ func (c *conn) history(ctx context.Context, e *events.HistorySync) {
 			// matters on a shared number, where it is what everyone's needs.
 			if in, ok := gwa.Map(m, self, trigger, true, shared); ok {
 				in.Attachments = nil
-				nameMentions(ctx, dir, &in, c.a.logger.With("channel_id", c.channel.ID))
+				in.Mentions = nameMentions(ctx, dir, in.Mentions, log)
 				msgs = append(msgs, in)
 			}
 		}

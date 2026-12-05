@@ -62,7 +62,7 @@ func withHistory(said []db.ListMessagesSinceLastRunRow, input string) string {
 		if m.Author != "" {
 			who = m.Author
 		}
-		line := who + ": " + mention.Shown(m.Text, mention.Decode(m.Mentions))
+		line := who + ": " + mention.Render(m.Text, m.Mentions)
 		if size+len(line) > historyBytes {
 			break
 		}

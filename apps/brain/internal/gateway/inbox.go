@@ -263,7 +263,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 		SentAt:     sentAt,
 		SenderName: CleanName(m.Author.DisplayName),
 		Answer:     m.Answer != nil,
-		Mentions:   mention.Encode(named(m.Mentions)),
+		Mentions:   mention.Encode(kept(m)),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

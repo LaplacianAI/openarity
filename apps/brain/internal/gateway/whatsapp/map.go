@@ -8,6 +8,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 )
 
 // Self is the linked device's own addresses, by phone number and by LID. A
@@ -110,17 +111,24 @@ func Map(m *events.Message, self Self, trigger string, historical, shared bool) 
 // mentionOf is a person a message mentions. WhatsApp writes them into the
 // text as @ and their address's user part: a LID, which may be shown, or a
 // phone number, which may not, so a number's handle is left for the holder,
-// which knows the LID it maps to.
+// which knows the LID it maps to. The account itself is "you", so a model
+// knows it was the one addressed.
 func mentionOf(j types.JID, text string, self Self) gateway.Mention {
 	m := gateway.Mention{SenderRef: j.String(), IsUs: self.is(j)}
-	if token := "@" + j.User; strings.Contains(text, token) {
+	if token := "@" + j.User; mention.InText(text, token) {
 		m.Token = token
 		if j.Server == types.HiddenUserServer {
-			m.Handle = token
+			m.Handle = HandleOf(j)
 		}
+	}
+	if m.IsUs {
+		m.DisplayName = "you"
 	}
 	return m
 }
+
+// HandleOf is how a model is shown a person by their LID.
+func HandleOf(lid types.JID) string { return "@" + lid.User }
 
 // place is the session a message belongs to: a group by its address, a
 // direct chat by the other person, named as their sender is, so a chat that

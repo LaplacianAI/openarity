@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -204,7 +205,7 @@ func steer(m Delivery) string {
 // A file sent and not kept is said after it, so the run can tell the person
 // what it never saw rather than answer as if it had.
 func inputOf(m Delivery) string {
-	said := shownText(m)
+	said := mention.Show(m.Text, kept(m))
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) > 0 {
 		said = "The message is the files sent with it."
 	}

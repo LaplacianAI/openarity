@@ -352,14 +352,15 @@ func TestOnASharedNumberEveryMessageMustHoldTheWord(t *testing.T) {
 	}
 }
 
-// A mention WhatsApp wrote into the text gets that text as its token. A LID
-// may be shown, so it is its own handle; a phone number may not, so its
-// handle is left for the holder. One the text does not name has no token.
+// A mention WhatsApp wrote into the text gets that text as its token, found
+// only where it stands whole. A LID may be shown, so it is its own handle; a
+// phone number may not, so its handle is left for the holder. One the text
+// does not name whole has no token, and the account itself is "you".
 func TestAMentionKeepsTheTokenTheTextNamesItBy(t *testing.T) {
 	m := inGroup(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-		Text: proto.String("ask @55293492875486 and @919876543210"),
+		Text: proto.String("ask @55293492875486 and @919876543210 or @9195551"),
 		ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{
-			"55293492875486@lid", "919876543210@s.whatsapp.net", "919555@s.whatsapp.net",
+			"55293492875486@lid", "919876543210@s.whatsapp.net", "919555@s.whatsapp.net", us.LID.String(),
 		}},
 	}})
 
@@ -368,6 +369,7 @@ func TestAMentionKeepsTheTokenTheTextNamesItBy(t *testing.T) {
 		{SenderRef: "55293492875486@lid", Token: "@55293492875486", Handle: "@55293492875486"},
 		{SenderRef: "919876543210@s.whatsapp.net", Token: "@919876543210"},
 		{SenderRef: "919555@s.whatsapp.net"},
+		{SenderRef: us.LID.String(), IsUs: true, DisplayName: "you"},
 	}
 	if !slices.Equal(in.Mentions, want) {
 		t.Errorf("mentions = %+v; want %+v", in.Mentions, want)

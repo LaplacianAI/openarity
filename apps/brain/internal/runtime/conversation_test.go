@@ -154,3 +154,15 @@ func TestHistoryShowsWhoAMessageMentions(t *testing.T) {
 		t.Errorf("history = %q; want the mention by name and no number", got)
 	}
 }
+
+// A message kept before its mentions were, with none kept, still shows no
+// phone number: a number no mention names is someone.
+func TestHistoryOfAMessageKeptBeforeMentionsShowsNoNumber(t *testing.T) {
+	t.Parallel()
+
+	m := said("ask @919876543210 too", "asha")
+	m.Mentions = []byte(`[]`)
+	if got := withHistory([]db.ListMessagesSinceLastRunRow{m}, "and now?"); !strings.Contains(got, "asha: ask someone too") {
+		t.Errorf("history = %q; want the number shown as someone", got)
+	}
+}

@@ -1,7 +1,9 @@
 package mention
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -20,23 +22,57 @@ func TestAMentionIsShownByWhoItNames(t *testing.T) {
 		named []Named
 		want  string
 	}{
-		"name and handle":           {"ask @55293492875486 now", []Named{dharshini}, "ask Dharshini (@55293492875486) now"},
-		"a number shown by its LID": {"ask @919876543210", []Named{byNumber}, "ask Dheekshitha (@180204043514073)"},
-		"name alone":                {"ask @919876543210", []Named{{Token: "@919876543210", Name: "Dheekshitha"}}, "ask Dheekshitha"},
-		"handle alone":              {"ask @919876543210", []Named{{Token: "@919876543210", Handle: "@180204043514073"}}, "ask @180204043514073"},
-		"a number with neither":     {"ask @919800000000.", []Named{numberAlone}, "ask someone."},
+		"name and handle":           {text: "ask @55293492875486 now", named: []Named{dharshini}, want: "ask Dharshini (@55293492875486) now"},
+		"a number shown by its LID": {text: "ask @919876543210", named: []Named{byNumber}, want: "ask Dheekshitha (@180204043514073)"},
+		"name alone":                {text: "ask @919876543210", named: []Named{{Token: "@919876543210", Name: "Dheekshitha"}}, want: "ask Dheekshitha"},
+		"handle alone":              {text: "ask @919876543210", named: []Named{{Token: "@919876543210", Handle: "@180204043514073"}}, want: "ask @180204043514073"},
+		"a number with neither":     {text: "ask @919800000000.", named: []Named{numberAlone}, want: "ask someone."},
 		"both in one message": {
-			"@55293492875486 and @919876543210?",
-			[]Named{dharshini, byNumber},
-			"Dharshini (@55293492875486) and Dheekshitha (@180204043514073)?",
+			text: "@55293492875486 and @919876543210?", named: []Named{dharshini, byNumber},
+			want: "Dharshini (@55293492875486) and Dheekshitha (@180204043514073)?",
 		},
-		"none": {"ask @55293492875486", nil, "ask @55293492875486"},
+		"a LID kept with no name": {
+			text: "ask @55293492875486", named: []Named{{Token: "@55293492875486", Handle: "@55293492875486"}},
+			want: "ask @55293492875486",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := Shown(c.text, c.named); got != c.want {
-				t.Errorf("Shown = %q; want %q", got, c.want)
+			if got := Show(c.text, c.named); got != c.want {
+				t.Errorf("Show = %q; want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// A token that may be a phone number and that no kept mention names (past
+// the cap, kept before mentions were, or kept in a form that does not read)
+// is shown as someone. Anything that does not stand whole is left alone.
+func TestANumberNoMentionNamesIsShownAsSomeone(t *testing.T) {
+	for text, want := range map[string]string{
+		"call @919876543210 now":                "call someone now",
+		"@11111@22222":                          "someonesomeone",
+		"user@12345.com":                        "user@12345.com",
+		"@1234 is a ticket":                     "@1234 is a ticket",
+		"@919876543210x":                        "@919876543210x",
+		"ask @55293492875486 and @919876543210": "ask Dharshini (@55293492875486) and someone",
+	} {
+		if got := Show(text, []Named{dharshini}); got != want {
+			t.Errorf("Show(%q) = %q; want %q", text, got, want)
+		}
+	}
+}
+
+// What a message stores, read back: a corrupt or empty store fails closed,
+// every number hidden.
+func TestRenderFailsClosed(t *testing.T) {
+	text := "ask @55293492875486 and @919876543210"
+	for _, stored := range []string{"", "x", "null", "{", "[]", `[{"name":"x"}]`} {
+		if got := Render(text, []byte(stored)); got != "ask someone and someone" {
+			t.Errorf("Render(%q) = %q; want every number hidden", stored, got)
+		}
+	}
+	if got := Render(text, Encode([]Named{dharshini, byNumber})); got != "ask Dharshini (@55293492875486) and Dheekshitha (@180204043514073)" {
+		t.Errorf("Render of what was kept = %q", got)
 	}
 }
 
@@ -44,15 +80,24 @@ func TestAMentionIsShownByWhoItNames(t *testing.T) {
 // number, a word or an address.
 func TestATokenIsReplacedOnlyWhereItStandsWhole(t *testing.T) {
 	short := Named{Token: "@123", Name: "Asha"}
-	for _, text := range []string{"@1234", "mail a@123", "@123x", "x@123"} {
-		if got := Shown(text, []Named{short}); got != text {
-			t.Errorf("Shown(%q) = %q; want it untouched", text, got)
+	for _, text := range []string{"@1234", "mail a@123", "@123x", "x@123", "é@123"} {
+		if got := Show(text, []Named{short}); got != text {
+			t.Errorf("Show(%q) = %q; want it untouched", text, got)
 		}
 	}
 	for text, want := range map[string]string{"@123": "Asha", "(@123)": "(Asha)", "@123, hi": "Asha, hi", "hi @123\n": "hi Asha\n"} {
-		if got := Shown(text, []Named{short}); got != want {
-			t.Errorf("Shown(%q) = %q; want %q", text, got, want)
+		if got := Show(text, []Named{short}); got != want {
+			t.Errorf("Show(%q) = %q; want %q", text, got, want)
 		}
+	}
+}
+
+// Tokens right after one another are each replaced: a replacement is not a
+// word the next token touches.
+func TestAdjacentTokensAreEachReplaced(t *testing.T) {
+	named := []Named{{Token: "@111", Name: "Asha"}, {Token: "@222"}}
+	if got := Show("hi @111@222 x", named); got != "hi Ashasomeone x" {
+		t.Errorf("Show = %q; want both replaced", got)
 	}
 }
 
@@ -61,42 +106,77 @@ func TestATokenIsReplacedOnlyWhereItStandsWhole(t *testing.T) {
 // is.
 func TestTheLongestTokenWinsAndANameIsNotReadAgain(t *testing.T) {
 	named := []Named{{Token: "@12", Name: "Short"}, {Token: "@12-3", Name: "Long"}}
-	if got := Shown("@12-3 @12", named); got != "Long Short" {
-		t.Errorf("Shown = %q; want the longest token first", got)
+	if got := Show("@12-3 @12", named); got != "Long Short" {
+		t.Errorf("Show = %q; want the longest token first", got)
 	}
 	sly := []Named{{Token: "@111", Name: "call @222"}, {Token: "@222", Name: "Ravi"}}
-	if got := Shown("@111", sly); got != "call @222" {
-		t.Errorf("Shown = %q; want the name as it is, not read again", got)
+	if got := Show("@111", sly); got != "call @222" {
+		t.Errorf("Show = %q; want the name as it is, not read again", got)
 	}
 }
 
-// A mention changes the text only when it is shown otherwise than it was
-// sent: one with no name, shown by its own token, does not.
-func TestOnlyAMentionShownOtherwiseChangesTheText(t *testing.T) {
-	for n, want := range map[Named]bool{
-		dharshini: true, byNumber: true, numberAlone: true,
-		{Token: "@55293492875486", Handle: "@55293492875486"}: false,
-		{Name: "Asha"}: false,
-	} {
-		if got := n.Changes(); got != want {
-			t.Errorf("%+v.Changes() = %v; want %v", n, got, want)
+// What a message keeps: each mention whose token stands whole in the text,
+// once per token, within TokenMax, at most KeptMax; a name made plain (no
+// brackets or @, and none that is mostly a number); a handle only if it is
+// @ and letters or digits. A mention with no name is kept too.
+func TestWhatAMessageKeeps(t *testing.T) {
+	long := "@" + strings.Repeat("9", TokenMax)
+	text := "ask @55293492875486, @919876543210 and @777, not " + long
+	got := Kept(text, []Named{
+		{Token: "@55293492875486", Handle: "@55293492875486"},
+		{Token: "@55293492875486", Name: "twice"},
+		{Token: "@919876543210", Name: "Boss (@555)", Handle: "@1 2"},
+		{Token: "@777", Name: "+91 98765 43210"},
+		{Token: "@888", Name: "not in the text"},
+		{Token: "@1234", Name: "inside a longer token"},
+		{Token: long, Name: "too long"},
+	})
+	want := []Named{
+		{Token: "@55293492875486", Handle: "@55293492875486"},
+		{Token: "@919876543210", Name: "Boss 555"},
+		{Token: "@777"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Kept = %+v; want %+v", got, want)
+	}
+}
+
+// Past KeptMax a mention is not kept, and if it may be a number it is shown
+// as someone.
+func TestMentionsPastTheCapAreShownAsSomeone(t *testing.T) {
+	var many []Named
+	var b strings.Builder
+	for i := range KeptMax + 5 {
+		n := Named{Token: fmt.Sprintf("@%d", 10000+i), Name: "Ravi"}
+		many = append(many, n)
+		b.WriteString(n.Token + " ")
+	}
+	kept := Kept(b.String(), many)
+	if len(kept) != KeptMax {
+		t.Fatalf("kept %d; want %d", len(kept), KeptMax)
+	}
+	if shown := Show(b.String(), kept); strings.Contains(shown, "@100") || strings.Count(shown, "someone") != 5 {
+		t.Errorf("shown %q; want those past the cap as someone, no number", shown)
+	}
+}
+
+// InText finds a token only where it stands whole.
+func TestInTextFindsOnlyAWholeToken(t *testing.T) {
+	for text, want := range map[string]bool{"ask @123": true, "@123": true, "@1234 @123.": true, "@1234": false, "a@123": false, "": false} {
+		if got := InText(text, "@123"); got != want {
+			t.Errorf("InText(%q) = %v; want %v", text, got, want)
 		}
 	}
 }
 
-// What a message keeps reads back as it was written; none is nil, and what
-// does not read, or names no token, is none.
+// Kept mentions read back as they were written; none encodes as nil, which
+// the row keeps as [].
 func TestWhatAMessageKeepsReadsBack(t *testing.T) {
 	named := []Named{dharshini, byNumber}
-	if got := Decode(Encode(named)); !slices.Equal(got, named) {
+	if got := decode(Encode(named)); !slices.Equal(got, named) {
 		t.Errorf("read back %+v; want %+v", got, named)
 	}
 	if Encode(nil) != nil {
-		t.Error("none encodes as something; want nil, which the row keeps as []")
-	}
-	for _, raw := range []string{"", "{", `{"token":"@1"}`, `[{"name":"x"}]`, "[]"} {
-		if got := Decode([]byte(raw)); len(got) != 0 {
-			t.Errorf("Decode(%q) = %+v; want none", raw, got)
-		}
+		t.Error("none encodes as something; want nil")
 	}
 }

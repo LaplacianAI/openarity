@@ -510,13 +510,30 @@ would have their numbers put in front of it.
 So a `Mention` carries the `Token` the text names it by and the `Handle` a
 model may be shown for them. The WhatsApp holder fills both from the linked
 device, after the pure `Map`: the name its owner saved, else the name the
-person set, and, for a number, the LID it maps to. The gateway keeps them
-beside the text as `messages.mentions`; the text stays exactly as sent. Every
-place a model reads a message (a run's input, a steer, an answer to its
-question, what was said since its last answer, `history()`) shows it through
-`mention.Shown`: `Dharshini (@55293492875486)`, a number with no LID by name
-alone, and with neither as someone. A steer from a sender with no name says
-"Someone in the chat", never their ref, which on WhatsApp is their number.
+person set, and, for a number, the LID it maps to. The account itself is
+"you", so a model knows it was addressed. The gateway keeps them beside the
+text as `messages.mentions` under `mention.Kept`'s rules: a token that stands
+whole in the text, once each, at most 32, a name with no brackets or `@` and
+none that is mostly a number, a handle only if it is `@` and letters or
+digits. A mention that breaks them is dropped, never the message. The text
+stays exactly as sent.
+
+Every place a model reads a message shows it through `mention.Show` or
+`Render`: a run's input, a steer, an answer to its question, what was said
+since its last answer, `history()`, and the conversation around a run that
+the improver's judge and digest read. A kept mention is `Dharshini
+(@55293492875486)`, by name alone with no handle, and as someone with
+neither. Any other `@` and five or more digits is shown as someone: a
+mention past the cap, a message kept before mentions were (rows from before
+the column hold `[]`, and are not backfilled), or mentions kept in a form
+that does not read. A steer from a sender with no name says "Someone in the
+chat", never their ref, on every provider: a ref is an address, and on
+WhatsApp it is a phone number.
+
+What people read is left as it was sent: the dashboard's conversation, its
+stream and its list of sessions, and the places a schedule may post to. The
+`custom` provider sets no `Token`; its messages are shown with only the
+numbers hidden.
 
 Rewriting the text as it arrives was smaller and was refused: the stored
 message would no longer say what was sent. Filling `Enrichment.Replace`
