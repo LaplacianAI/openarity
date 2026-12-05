@@ -59,7 +59,7 @@ var browserFlags = []string{"browser", "browser-url", "browser-key-stdin", "no-b
 func newSettingsCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "settings",
-		Short: "A team's model, web search, sandbox, browser, self-improvement, compaction and hub",
+		Short: "A team's model, web search, sandbox, browser, self-improvement, compaction, memory and hub",
 		Long: "Every member can read a team's settings. Changing them needs\n" +
 			"team:settings in the team, which only admin holds by default.",
 	}

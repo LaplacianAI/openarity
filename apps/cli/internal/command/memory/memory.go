@@ -25,6 +25,10 @@ import (
 const (
 	readPermission  = "memory:read"
 	writePermission = "memory:write"
+	// byID are what a command on a memory named by its id may need: it does
+	// not know whose memory it is until the brain answers.
+	readByID  = readPermission + " (session:read_all for a conversation's)"
+	writeByID = writePermission + " (agent:write as well for an agent's, session:read_all for a conversation's)"
 	// shownChars is how much of a memory a list shows before cutting it.
 	shownChars = 72
 )
@@ -63,7 +67,7 @@ type owner struct {
 func (o *owner) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&o.agent, "agent", "", "an agent's memory, by name or id")
 	cmd.Flags().StringVar(&o.conversation, "conversation", "", "a group conversation's memory, by id")
-	cmd.Flags().BoolVar(&o.mine, "mine", false, "your own memory")
+	cmd.Flags().BoolVar(&o.mine, "mine", false, "your own memory; a list cuts each to a line, and -o json shows it whole")
 	cmd.MarkFlagsMutuallyExclusive("agent", "conversation", "mine")
 }
 
@@ -101,6 +105,9 @@ func (r resolved) needs(write bool) string {
 			return writePermission + " and agent:write"
 		}
 	case client.AddMemoryRequestScopeConversation:
+		if write {
+			return writePermission + " and session:read_all"
+		}
 		return "session:read_all"
 	case client.AddMemoryRequestScopeTeam:
 	}
@@ -191,7 +198,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
 				Empty:      "no memories",
-				More:       "oa memory list " + strings.Join(args, " ") + o.flags() + listFlags(dropped, query),
+				More:       "oa memory list " + cli.ShellWord(args[0]) + o.flags() + listFlags(dropped, query, limit),
 				Row: func(table *printer.Table, m client.Memory) {
 					row(table, opts, m)
 				},
@@ -209,9 +216,9 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 func (o owner) flags() string {
 	switch {
 	case o.agent != "":
-		return " --agent " + o.agent
+		return " --agent " + cli.ShellWord(o.agent)
 	case o.conversation != "":
-		return " --conversation " + o.conversation
+		return " --conversation " + cli.ShellWord(o.conversation)
 	case o.mine:
 		return " --mine"
 	default:
@@ -219,15 +226,45 @@ func (o owner) flags() string {
 	}
 }
 
-func listFlags(dropped bool, query string) string {
+func listFlags(dropped bool, query string, limit *int32) string {
 	s := ""
 	if dropped {
 		s += " --dropped"
 	}
 	if query != "" {
-		s += " --query " + fmt.Sprintf("%q", query)
+		s += " --query " + cli.ShellWord(query)
+	}
+	if limit != nil {
+		s += fmt.Sprintf(" --limit %d", *limit)
 	}
 	return s
+}
+
+// alwaysWord refuses --always followed by a word of its own: a bool flag
+// takes its value only with =, so "--always false" would keep "false" in the
+// text and the memory always, and an edit of your own deletes the old text.
+func alwaysWord(cmd *cobra.Command, text []string) error {
+	if !cmd.Flags().Changed("always") {
+		return nil
+	}
+	for _, w := range text {
+		if s := strings.ToLower(strings.TrimSpace(w)); s == "true" || s == "false" {
+			return fmt.Errorf("--always takes =true or =false; write --always=%s (a text of only %q is refused with --always)", s, s)
+		}
+	}
+	return nil
+}
+
+// mineHint adds to a memory not found where else it may be: your own are
+// reached only with --mine, and the team's only without it.
+func mineHint(err error, mine bool) error {
+	if err == nil || !strings.Contains(err.Error(), "memory not found") {
+		return err
+	}
+	if mine {
+		return fmt.Errorf("%w; --mine reaches only your own memory", err)
+	}
+	return fmt.Errorf("%w; your own memory is reached with --mine (edit and rm only)", err)
 }
 
 // row is one memory in a list: its id, whether it is always in the prompt,
@@ -277,6 +314,9 @@ func newAddCmd(opts *cli.Options) *cobra.Command {
 			"  oa memory add acme --mine \"I work in IST.\" --always --until 2026-12-31",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := alwaysWord(cmd, args[1:]); err != nil {
+				return err
+			}
 			text := strings.TrimSpace(strings.Join(args[1:], " "))
 			if text == "" {
 				return errors.New("a memory needs some text")
@@ -333,7 +373,7 @@ func newGetCmd(opts *cli.Options) *cobra.Command {
 			}
 			m, err := cli.Result(api.GetMemoryWithResponse(cmd.Context(), team, id))
 			if err != nil {
-				return cli.Needs(err, readPermission)
+				return mineHint(cli.Needs(err, readByID), false)
 			}
 			return printMemory(opts, m, "")
 		},
@@ -355,6 +395,9 @@ func newEditCmd(opts *cli.Options) *cobra.Command {
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// What the flags say is read before anything is asked of the brain.
+			if err := alwaysWord(cmd, args[2:]); err != nil {
+				return err
+			}
 			body := map[string]any{}
 			if len(args) > 2 {
 				text := strings.TrimSpace(strings.Join(args[2:], " "))
@@ -367,9 +410,9 @@ func newEditCmd(opts *cli.Options) *cobra.Command {
 				body["always"] = always
 			}
 			switch {
-			case date != "" && noUntil:
+			case cmd.Flags().Changed("until") && noUntil:
 				return errors.New("--until and --no-until contradict each other")
-			case date != "":
+			case cmd.Flags().Changed("until"):
 				d, err := until(date)
 				if err != nil {
 					return err
@@ -400,7 +443,7 @@ func newEditCmd(opts *cli.Options) *cobra.Command {
 					"application/json", bytes.NewReader(raw)))
 			}
 			if err != nil {
-				return cli.Needs(err, writePermission)
+				return mineHint(cli.Needs(err, writeByID), mine)
 			}
 			return printMemory(opts, m, "edited")
 		},
@@ -416,7 +459,7 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 	var mine bool
 	cmd := &cobra.Command{
 		Use:     "rm <team> <memory>",
-		Aliases: []string{"drop", "delete"},
+		Aliases: []string{"drop"},
 		Short:   "Drop a memory, kept so it can be restored; with --mine, delete yours",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -432,7 +475,7 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 				err = cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id))
 			}
 			if err != nil {
-				return cli.Needs(err, writePermission)
+				return mineHint(cli.Needs(err, writeByID), mine)
 			}
 			return opts.Out.Print(map[string]string{"id": id.String(), "status": did}, printer.Options{
 				Table: func(table *printer.Table) {
@@ -458,7 +501,7 @@ func newRestoreCmd(opts *cli.Options) *cobra.Command {
 			}
 			m, err := cli.Result(api.RestoreMemoryWithResponse(cmd.Context(), team, id))
 			if err != nil {
-				return cli.Needs(err, writePermission)
+				return mineHint(cli.Needs(err, writeByID), false)
 			}
 			return printMemory(opts, m, "restored")
 		},
@@ -477,7 +520,7 @@ func newHistoryCmd(opts *cli.Options) *cobra.Command {
 			}
 			got, err := cli.Result(api.GetMemoryHistoryWithResponse(cmd.Context(), team, id))
 			if err != nil {
-				return cli.Needs(err, readPermission)
+				return mineHint(cli.Needs(err, readByID), false)
 			}
 			versions := make([]client.Memory, 0, len(*got))
 			versions = append(versions, *got...)
@@ -502,6 +545,9 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 			if !mine {
 				return errors.New("forget deletes only your own memory; say so with --mine")
 			}
+			if opts.NonInteractive && !yes {
+				return errors.New("forget asks for the team's name to be typed — pass --yes to skip that")
+			}
 			api, err := opts.API(cmd.Context())
 			if err != nil {
 				return err
@@ -517,6 +563,7 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 			}
 			got, err := cli.Result(api.ForgetMyMemoriesWithResponse(cmd.Context(), team))
 			if err != nil {
+				// Any member may forget their own; there is no permission to name.
 				return err
 			}
 			return opts.Out.Print(got, printer.Options{

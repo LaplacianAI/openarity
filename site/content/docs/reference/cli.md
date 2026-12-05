@@ -73,11 +73,11 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa schedules delete <team> <schedule>` | Delete it; its conversation and runs are kept |
 | `oa schedules places <team>`   | Where a schedule or watcher of yours may answer, each with the `--target` to pass, or why it cannot be picked; `--search`, `--kind` |
 | `oa schedules settings show\|set <team>` | The team's limits and whether agents may propose schedules: `--agents-may-schedule`, `--no-agents-may-schedule`, `--tz`, `--min-interval` (5m to 7d), `--per-member` (1 to 100), `--per-team` (1 to 1000, no fewer than per member), `--fires-per-hour` (1 to 1000) (`team:settings`) |
-| `oa memory list <team>`        | The team's memories; `--agent`, `--conversation` or `--mine` for another owner's, `--dropped` for the dropped and replaced ones too, `--query` to search |
+| `oa memory list <team>`        | The team's memories; `--agent`, `--conversation` or `--mine` for another owner's, `--dropped` for the dropped and replaced ones too (not with `--mine`: yours are deleted, never kept), `--query` to search, `--limit` and `--cursor` to page. Each is cut to a line; `-o json` shows it whole |
 | `oa memory add <team> <text>`  | Keep a memory: the team's, or with `--agent`, `--conversation` or `--mine`; `--always` puts it in every prompt it reaches, `--until YYYY-MM-DD` ends it |
 | `oa memory get\|history <team> <memory>` | Show one memory, or every version of it, newest first |
-| `oa memory edit <team> <memory> [text]` | Change its text, `--always=true\|false`, `--until` or `--no-until`; the old one is kept as replaced. `--mine` for your own, whose old text is deleted |
-| `oa memory rm <team> <memory>` | Drop it, kept so `restore` can bring it back; with `--mine`, delete your own |
+| `oa memory edit <team> <memory> [text]` | Change its text, `--always=true\|false` (with `=`: `--always false` is refused, since `false` would become the text), `--until` or `--no-until`; the old one is kept as replaced. `--mine` for your own, whose old text is deleted |
+| `oa memory rm <team> <memory>` | Drop it (alias `drop`), kept so `restore` can bring it back; with `--mine`, delete your own |
 | `oa memory restore <team> <memory>` | Make a dropped or replaced memory active again |
 | `oa memory forget <team> --mine` | Delete every memory of yours in the team, after you type its name; `--yes` skips asking |
 | `oa watchers list\|get\|update\|pause\|resume\|delete\|confirm\|take-over <team> …` | As for schedules |

@@ -170,6 +170,11 @@ func TestARefusedCommandSendsNothing(t *testing.T) {
 		"until and no-until":  {"edit", "acme", memoryID, "--until", "2026-12-31", "--no-until"},
 		"a memory not an id":  {"get", "acme", "prod"},
 		"forget without mine": {"forget", "acme", "--yes"},
+		"add always false":    {"add", "acme", "x", "--always", "false"},
+		"edit always false":   {"edit", "acme", memoryID, "--always", "false"},
+		"edit always TRUE":    {"edit", "acme", memoryID, "--always", "TRUE"},
+		"edit mine always":    {"edit", "acme", memoryID, "--mine", "--always", "false"},
+		"until empty":         {"edit", "acme", memoryID, "--until", "", "--always=true"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))
@@ -227,10 +232,18 @@ func TestEditSendsOnlyWhatChangesAndNullClearsTheDate(t *testing.T) {
 	if _, err := clitest.Execute(t, commands, "memory", "edit", "acme", memoryID, "--no-until", "--always=false"); err != nil {
 		t.Fatal(err)
 	}
+	patches := 0
 	for _, e := range script.All() {
-		if e.Method == http.MethodPatch && e.Body != `{"always":false,"valid_until":null}` {
-			t.Errorf("edit sent %s, want always false and valid_until null", e.Body)
+		if e.Method != http.MethodPatch {
+			continue
 		}
+		patches++
+		if e.Path != memoryPath || e.Body != `{"always":false,"valid_until":null}` {
+			t.Errorf("edit sent %s %s, want always false and valid_until null", e.Path, e.Body)
+		}
+	}
+	if patches != 1 {
+		t.Errorf("edit sent %d PATCHes, want exactly one", patches)
 	}
 
 	script = clitest.Routes(t, routes(nil))
@@ -292,6 +305,7 @@ func TestARefusalNamesWhatEachOwnerNeeds(t *testing.T) {
 		"an agent's":         {[]string{"add", "acme", "--agent", "deployer", "Infra-live."}, "memory:write and agent:write"},
 		"a conversation's":   {[]string{"list", "acme", "--conversation", sessionID}, "session:read_all"},
 		"reading the team's": {[]string{"list", "acme"}, "memory:read"},
+		"a conversation add": {[]string{"add", "acme", "--conversation", sessionID, "Release 3.2."}, "memory:write and session:read_all"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clitest.Routes(t, routes(map[string]clitest.Reply{
@@ -346,7 +360,8 @@ func TestRestoreAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Index(out, "GKE") > strings.Index(out, "GCP") || !strings.Contains(out, "GCP") {
+	gke, gcp := strings.Index(out, "GKE"), strings.Index(out, "GCP")
+	if gke < 0 || gcp < 0 || gke > gcp {
 		t.Errorf("history is not newest first:\n%s", out)
 	}
 }
@@ -377,4 +392,46 @@ func TestEveryFormatAndAnEscapeOnlyQuotedInTheTable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The next page's command is one a shell runs as it reads: every word a
+// person typed is quoted, and the page size is kept.
+func TestTheNextPageIsAShellSafeCommand(t *testing.T) {
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/memories": {Status: http.StatusOK, Body: `{"items":[` + memory("x") + `],"next_cursor":"abc"}`},
+	}))
+	out, err := clitest.Execute(t, commands, "memory", "list", "acme", "--agent", "deployer", "--query", "it's $HOME", "--limit", "5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `oa memory list acme --agent deployer --query 'it'\''s $HOME' --limit 5 --cursor abc`
+	if !strings.Contains(out, want) {
+		t.Errorf("the next page is not %s:\n%s", want, out)
+	}
+}
+
+// A memory not found says where else it may be.
+func TestANotFoundMemoryPointsAtMine(t *testing.T) {
+	notFound := clitest.Reply{Status: http.StatusNotFound, Body: "memory not found\n", ContentType: "text/plain"}
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"PATCH /teams/{id}/memories/{mid}":    notFound,
+		"PATCH /teams/{id}/me/memories/{mid}": notFound,
+	}))
+	_, err := clitest.Execute(t, commands, "memory", "edit", "acme", memoryID, "x")
+	if err == nil || !strings.Contains(err.Error(), "reached with --mine") {
+		t.Errorf("err = %v, want it to point at --mine", err)
+	}
+	_, err = clitest.Execute(t, commands, "memory", "edit", "acme", memoryID, "--mine", "x")
+	if err == nil || !strings.Contains(err.Error(), "only your own") {
+		t.Errorf("err = %v, want it to say --mine reaches only your own", err)
+	}
+}
+
+func TestForgetWithoutATerminalNeedsYes(t *testing.T) {
+	script := clitest.Routes(t, routes(nil))
+	_, err := clitest.ExecuteWithStdin(t, commands, "acme\n", "--non-interactive", "memory", "forget", "acme", "--mine")
+	if err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Errorf("err = %v, want it to ask for --yes", err)
+	}
+	nothingWritten(t, script)
 }
