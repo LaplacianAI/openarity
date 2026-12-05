@@ -226,80 +226,6 @@ func (q *Queries) GetImprovementProposal(ctx context.Context, arg GetImprovement
 	return i, err
 }
 
-const getMemoryProvenance = `-- name: GetMemoryProvenance :one
-SELECT r.run_id, r.session_id, s.kind AS session_kind, s.user_id AS session_user_id, c.name AS channel_name,
-       m.user_id AS speaker_id, coalesce(u.name, u.email, '')::text AS speaker_name
-FROM memory_requests r
-LEFT JOIN sessions s ON s.id = r.session_id
-LEFT JOIN channels c ON c.id = s.channel_id
-LEFT JOIN team_members m ON m.team_id = r.team_id AND m.user_id = r.user_id
-LEFT JOIN users u ON u.id = m.user_id
-WHERE r.id = $1 AND r.team_id = $2
-`
-
-type GetMemoryProvenanceParams struct {
-	ID     uuid.UUID
-	TeamID uuid.UUID
-}
-
-type GetMemoryProvenanceRow struct {
-	RunID         *uuid.UUID
-	SessionID     *uuid.UUID
-	SessionKind   *string
-	SessionUserID *uuid.UUID
-	ChannelName   *string
-	SpeakerID     *uuid.UUID
-	SpeakerName   string
-}
-
-// Where a memory proposal came from: the run's person, while still a member,
-// and the conversation it was said in.
-func (q *Queries) GetMemoryProvenance(ctx context.Context, arg GetMemoryProvenanceParams) (GetMemoryProvenanceRow, error) {
-	row := q.db.QueryRow(ctx, getMemoryProvenance, arg.ID, arg.TeamID)
-	var i GetMemoryProvenanceRow
-	err := row.Scan(
-		&i.RunID,
-		&i.SessionID,
-		&i.SessionKind,
-		&i.SessionUserID,
-		&i.ChannelName,
-		&i.SpeakerID,
-		&i.SpeakerName,
-	)
-	return i, err
-}
-
-const getProposalSession = `-- name: GetProposalSession :one
-SELECT s.id, s.kind, s.user_id, c.name AS channel_name
-FROM sessions s LEFT JOIN channels c ON c.id = s.channel_id
-WHERE s.id = $1 AND s.team_id = $2
-`
-
-type GetProposalSessionParams struct {
-	ID     uuid.UUID
-	TeamID uuid.UUID
-}
-
-type GetProposalSessionRow struct {
-	ID          uuid.UUID
-	Kind        string
-	UserID      *uuid.UUID
-	ChannelName *string
-}
-
-// A group conversation, named for a memory proposal that it owns.
-func (q *Queries) GetProposalSession(ctx context.Context, arg GetProposalSessionParams) (GetProposalSessionRow, error) {
-	row := q.db.QueryRow(ctx, getProposalSession, arg.ID, arg.TeamID)
-	var i GetProposalSessionRow
-	err := row.Scan(
-		&i.ID,
-		&i.Kind,
-		&i.UserID,
-		&i.ChannelName,
-	)
-	return i, err
-}
-
 const listAgentToolNotes = `-- name: ListAgentToolNotes :many
 SELECT agent_id, team_id, mcp_server_id, tool, note FROM agent_tool_notes WHERE agent_id = $1 ORDER BY mcp_server_id, tool
 `
@@ -442,6 +368,108 @@ func (q *Queries) ListImprovementProposals(ctx context.Context, arg ListImprovem
 			&i.ReplayChosenAt,
 			&i.SessionID,
 			&i.MemoryRequestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemoryProvenance = `-- name: ListMemoryProvenance :many
+SELECT r.id, r.run_id, r.session_id, s.kind AS session_kind, s.user_id AS session_user_id, c.name AS channel_name,
+       m.user_id AS speaker_id, coalesce(u.name, u.email, '')::text AS speaker_name
+FROM memory_requests r
+LEFT JOIN sessions s ON s.id = r.session_id
+LEFT JOIN channels c ON c.id = s.channel_id
+LEFT JOIN team_members m ON m.team_id = r.team_id AND m.user_id = r.user_id
+LEFT JOIN users u ON u.id = m.user_id
+WHERE r.team_id = $1 AND r.id = ANY ($2::uuid[])
+`
+
+type ListMemoryProvenanceParams struct {
+	TeamID uuid.UUID
+	Ids    []uuid.UUID
+}
+
+type ListMemoryProvenanceRow struct {
+	ID            uuid.UUID
+	RunID         *uuid.UUID
+	SessionID     *uuid.UUID
+	SessionKind   *string
+	SessionUserID *uuid.UUID
+	ChannelName   *string
+	SpeakerID     *uuid.UUID
+	SpeakerName   string
+}
+
+// Where a page's memory proposals came from: each request's run, its
+// conversation, and its person while still a member.
+func (q *Queries) ListMemoryProvenance(ctx context.Context, arg ListMemoryProvenanceParams) ([]ListMemoryProvenanceRow, error) {
+	rows, err := q.db.Query(ctx, listMemoryProvenance, arg.TeamID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemoryProvenanceRow
+	for rows.Next() {
+		var i ListMemoryProvenanceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.SessionID,
+			&i.SessionKind,
+			&i.SessionUserID,
+			&i.ChannelName,
+			&i.SpeakerID,
+			&i.SpeakerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProposalSessions = `-- name: ListProposalSessions :many
+SELECT s.id, s.kind, s.user_id, c.name AS channel_name
+FROM sessions s LEFT JOIN channels c ON c.id = s.channel_id
+WHERE s.team_id = $1 AND s.id = ANY ($2::uuid[])
+`
+
+type ListProposalSessionsParams struct {
+	TeamID uuid.UUID
+	Ids    []uuid.UUID
+}
+
+type ListProposalSessionsRow struct {
+	ID          uuid.UUID
+	Kind        string
+	UserID      *uuid.UUID
+	ChannelName *string
+}
+
+// The group conversations a page's memory proposals belong to.
+func (q *Queries) ListProposalSessions(ctx context.Context, arg ListProposalSessionsParams) ([]ListProposalSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listProposalSessions, arg.TeamID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProposalSessionsRow
+	for rows.Next() {
+		var i ListProposalSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.UserID,
+			&i.ChannelName,
 		); err != nil {
 			return nil, err
 		}
@@ -825,19 +853,37 @@ const withdrawMemoryProposals = `-- name: WithdrawMemoryProposals :exec
 UPDATE improvement_proposals
 SET status = 'withdrawn', withdrawn_by = $1
 WHERE team_id = $2 AND status = 'waiting' AND id <> $1
-  AND kind IN ('memory_edit', 'memory_drop')
-  AND before -> 'memory' ->> 'id' = $3::uuid::text
+  AND ((kind IN ('memory_edit', 'memory_drop')
+        AND before -> 'memory' ->> 'id' = $3::uuid::text)
+    OR (kind = 'memory_new'
+        AND after -> 'memory' ->> 'text' = $4::text
+        AND after -> 'memory' ->> 'scope' = $5::text
+        AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM $6::uuid::text
+        AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM $7::uuid::text))
 `
 
 type WithdrawMemoryProposalsParams struct {
 	AppliedID *uuid.UUID
 	TeamID    uuid.UUID
-	MemoryID  uuid.UUID
+	MemoryID  *uuid.UUID
+	Text      string
+	Scope     string
+	AgentID   *uuid.UUID
+	SessionID *uuid.UUID
 }
 
-// The other memory proposals waiting to edit or drop the memory one just
-// applied has edited or dropped.
+// The other memory proposals the one just applied has made stale: an edit or
+// drop of the memory it edited or dropped, and a new memory of the same fact
+// for the same owner.
 func (q *Queries) WithdrawMemoryProposals(ctx context.Context, arg WithdrawMemoryProposalsParams) error {
-	_, err := q.db.Exec(ctx, withdrawMemoryProposals, arg.AppliedID, arg.TeamID, arg.MemoryID)
+	_, err := q.db.Exec(ctx, withdrawMemoryProposals,
+		arg.AppliedID,
+		arg.TeamID,
+		arg.MemoryID,
+		arg.Text,
+		arg.Scope,
+		arg.AgentID,
+		arg.SessionID,
+	)
 	return err
 }

@@ -1238,7 +1238,10 @@ export type ImprovementKind =
   | "tool_note"
   | "limits"
   | "delegation"
-  | "pattern";
+  | "pattern"
+  | "memory_new"
+  | "memory_edit"
+  | "memory_drop";
 
 export type ImprovementMark =
   | "widens_access"
@@ -1264,13 +1267,14 @@ export type Improvement = {
   id: string;
   kind: ImprovementKind;
   status: ImprovementStatus;
-  agent: NamedRef;
+  /** The agent it changes; for a memory proposal, the agent whose memory it is, or null for the team's or a conversation's. */
+  agent: NamedRef | null;
   /** The skill a skill_edit changes; null for every other kind. */
   skill?: NamedRef | null;
   why: string;
   hypothesis: string;
-  /** A general weakness of agents (invariant), or this team's domain. */
-  scope: "invariant" | "domain";
+  /** A general weakness of agents (invariant), or this team's domain; null for a memory proposal. */
+  scope: "invariant" | "domain" | null;
   signature?: string | null;
   /** Quality, for runs that went wrong, or efficiency, for good runs made cheaper or quicker. A brain from before sends none. */
   goal?: "quality" | "efficiency";
@@ -1295,6 +1299,29 @@ export type Improvement = {
   watch?: ImprovementWatch | null;
   /** How it fared on past runs before it was decided; null in a decision's answer. */
   replay?: ImprovementReplay | null;
+  /** A memory proposal's memory: the one it makes, or the one it drops. Null for every other kind. */
+  memory?: ImprovementMemory | null;
+  /** Who asked for a memory proposal's memory, while still a member; null for someone who has left. */
+  speaker?: NamedRef | null;
+  /** Where a memory proposal's memory was asked for, or the conversation whose memory it is. */
+  conversation?: ImprovementConversation | null;
+};
+
+export type ImprovementMemory = {
+  scope: "team" | "agent" | "conversation";
+  /** The agent of an agent's memory; null for the team's and a conversation's. */
+  owner?: NamedRef | null;
+  /** In every prompt its owner's runs build, rather than found by search. */
+  always: boolean;
+  valid_until?: string | null;
+};
+
+/** A conversation the caller may not open says only its kind. */
+export type ImprovementConversation = {
+  id?: string | null;
+  kind: string;
+  channel?: string | null;
+  readable: boolean;
 };
 
 /**

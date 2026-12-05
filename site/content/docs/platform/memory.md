@@ -80,9 +80,10 @@ conversation's, and `/teams/{id}/me/memories` for your own.
 - **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
   guest keeps none; any member may read and delete their own.
 
-A memory can also arrive as a proposal under **Improvements**: a new one,
-an edit or a drop for the team, an agent or a group conversation, which waits
-until an approver approves it. Deciding one takes `improvement:approve` and
+Runs are soon to ask for memories themselves. Except a person's own, which
+is kept when they ask, each will arrive as a proposal under **Improvements**:
+a new memory, an edit or a drop for the team, an agent or a group
+conversation, which waits until an approver approves it. Deciding one takes `improvement:approve` and
 what writing that memory by hand takes, above; a conversation's proposals are
 shown only to who holds `session:read_all`. An approved one is kept as any
 other memory, held to the same rules, and reverting it drops what it made or

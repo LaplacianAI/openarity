@@ -145,22 +145,7 @@ func (d Decider) Decide(ctx context.Context, teamID, id, by uuid.UUID, action st
 			if out, err = q.DecideImprovementProposal(ctx, db.DecideImprovementProposalParams{ID: id, Status: "applied", By: &by}); err != nil {
 				return err
 			}
-			if IsMemory(Kind(row.Kind)) {
-				// A memory reaches every run of its owner, not one agent's
-				// next ten, so no watch follows it.
-				if p.Before.Memory == nil {
-					return nil
-				}
-				return q.WithdrawMemoryProposals(ctx, db.WithdrawMemoryProposalsParams{
-					AppliedID: &id, TeamID: teamID, MemoryID: *p.Before.Memory.ID,
-				})
-			}
-			if err := startWatch(ctx, q, row); err != nil {
-				return err
-			}
-			return q.WithdrawImprovementProposals(ctx, db.WithdrawImprovementProposalsParams{
-				AppliedID: &id, TeamID: teamID, AgentID: *row.AgentID, SkillID: row.SkillID,
-			})
+			return withdrawStale(ctx, q, p)
 
 		case ActionRevert:
 			if row.Status != "applied" {
@@ -177,6 +162,34 @@ func (d Decider) Decide(ctx context.Context, teamID, id, by uuid.UUID, action st
 		return fmt.Errorf("unknown action %q", action)
 	})
 	return out, err
+}
+
+// withdrawStale ends what the proposal just applied has made stale, and
+// starts its watch. An agent or skill change withdraws the others waiting on
+// its target. A memory reaches every run of its owner, not one agent's next
+// ten, so no watch follows it; it withdraws the others waiting on the memory
+// it edited or dropped, and any proposing the same fact to the same owner.
+func withdrawStale(ctx context.Context, q *db.Queries, p Proposal) error {
+	row := p.Row
+	if IsMemory(Kind(row.Kind)) {
+		arg := db.WithdrawMemoryProposalsParams{AppliedID: &row.ID, TeamID: row.TeamID}
+		if old := p.Before.Memory; old != nil {
+			arg.MemoryID = old.ID
+		}
+		if m := p.After.Memory; m != nil {
+			arg.Scope, arg.AgentID, arg.SessionID, arg.Text = m.Scope, m.AgentID, m.SessionID, m.Text
+		}
+		return q.WithdrawMemoryProposals(ctx, arg)
+	}
+	if row.AgentID == nil {
+		return errors.New("an agent proposal without its agent")
+	}
+	if err := startWatch(ctx, q, row); err != nil {
+		return err
+	}
+	return q.WithdrawImprovementProposals(ctx, db.WithdrawImprovementProposalsParams{
+		AppliedID: &row.ID, TeamID: row.TeamID, AgentID: *row.AgentID, SkillID: row.SkillID,
+	})
 }
 
 // statusFor is the status a proposal must be in for the action.

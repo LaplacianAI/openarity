@@ -3437,11 +3437,12 @@ type ImprovementChange struct {
 // ImprovementChangeType text is whole before and after, for a line diff; list is names; value is one value
 type ImprovementChangeType string
 
-// ImprovementConversation defines model for ImprovementConversation.
+// ImprovementConversation A conversation the caller may not open (someone else's direct chat,
+// without session:read_all) says only its kind: id and channel are null.
 type ImprovementConversation struct {
-	// Channel The channel it came in on; null on the dashboard
-	Channel string             `json:"channel" yaml:"channel"`
-	ID      openapi_types.UUID `json:"id" yaml:"id"`
+	// Channel The channel it came in on; null on the dashboard, or when the caller may not open it
+	Channel *string             `json:"channel,omitempty" yaml:"channel,omitempty"`
+	ID      *openapi_types.UUID `json:"id,omitempty" yaml:"id,omitempty"`
 
 	// Kind direct, group or thread
 	Kind string `json:"kind" yaml:"kind"`
@@ -3478,11 +3479,11 @@ type ImprovementMemory struct {
 	Always bool `json:"always" yaml:"always"`
 
 	// Owner The agent of an agent's memory; null for the team's and a conversation's
-	Owner NamedRef               `json:"owner" yaml:"owner"`
+	Owner *NamedRef              `json:"owner,omitempty" yaml:"owner,omitempty"`
 	Scope ImprovementMemoryScope `json:"scope" yaml:"scope"`
 
 	// ValidUntil The last day it holds
-	ValidUntil openapi_types.Date `json:"valid_until" yaml:"valid_until"`
+	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
 }
 
 // ImprovementMemoryScope defines model for ImprovementMemory.Scope.

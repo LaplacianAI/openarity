@@ -9,6 +9,7 @@ import {
   kindWords,
   listNames,
   missingWrites,
+  ownerWords,
   passOutcome,
   patternWords,
   prunedWords,
@@ -49,17 +50,38 @@ describe("waitingFinding", () => {
   });
 });
 
+const agent = { id: "a1", name: "support-bot" };
+
 describe("what deciding needs", () => {
   it("is the write the change would need by hand", () => {
-    expect(writesNeeded("skill_edit")).toEqual(["skill:write"]);
-    expect(writesNeeded("skill_new")).toEqual(["agent:write", "skill:write"]);
-    expect(writesNeeded("instructions")).toEqual(["agent:write"]);
-    expect(writesNeeded("tools_narrow")).toEqual(["agent:write"]);
+    expect(writesNeeded({ kind: "skill_edit", agent })).toEqual(["skill:write"]);
+    expect(writesNeeded({ kind: "skill_new", agent })).toEqual(["agent:write", "skill:write"]);
+    expect(writesNeeded({ kind: "instructions", agent })).toEqual(["agent:write"]);
+    expect(writesNeeded({ kind: "tools_narrow", agent })).toEqual(["agent:write"]);
+  });
+
+  it("is memory:write for a memory, with agent:write for an agent's", () => {
+    expect(writesNeeded({ kind: "memory_new", agent: null })).toEqual(["memory:write"]);
+    expect(writesNeeded({ kind: "memory_drop", agent })).toEqual(["memory:write", "agent:write"]);
   });
 
   it("names only what the caller lacks", () => {
-    expect(missingWrites("skill_new", (p) => p === "agent:write")).toEqual(["skill:write"]);
-    expect(missingWrites("skill_new", () => true)).toEqual([]);
+    expect(missingWrites({ kind: "skill_new", agent }, (p) => p === "agent:write")).toEqual([
+      "skill:write",
+    ]);
+    expect(missingWrites({ kind: "skill_new", agent }, () => true)).toEqual([]);
+  });
+});
+
+describe("whose a proposal is", () => {
+  it("is the agent, or whose memory it becomes", () => {
+    expect(ownerWords({ agent, memory: null })).toBe("support-bot");
+    expect(ownerWords({ agent: null, memory: { scope: "team", always: false } })).toBe(
+      "The team's memory",
+    );
+    expect(ownerWords({ agent: null, memory: { scope: "conversation", always: true } })).toBe(
+      "A conversation's memory",
+    );
   });
 });
 
@@ -85,6 +107,8 @@ describe("words", () => {
     expect(kindWords("something_newer")).toBe("something newer");
     expect(scopeWords("invariant")).toBe("general");
     expect(scopeWords("domain")).toBe("domain");
+    expect(scopeWords(null)).toBe("");
+    expect(kindWords("memory_edit")).toBe("Memory edit");
   });
 
   it("knows a skill's script by its path", () => {

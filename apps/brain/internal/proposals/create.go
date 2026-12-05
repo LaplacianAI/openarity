@@ -52,23 +52,9 @@ func Create(ctx context.Context, q *db.Queries, n Proposed) (db.ImprovementPropo
 	if err := Check(n.Kind, n.Before, n.After); err != nil {
 		return db.ImprovementProposal{}, err
 	}
-	// A memory proposal's owner is its memory's: an agent's memory names the
-	// agent, a conversation's its session, the team's neither.
-	agentID, scope := &n.AgentID, &n.Scope
-	var sessionID *uuid.UUID
-	if IsMemory(n.Kind) {
-		if n.AgentID != uuid.Nil || n.Scope != "" || n.PassID != nil || n.Signature != nil {
-			return db.ImprovementProposal{}, refuse("a memory proposal takes its owner from its memory, and has no scope, pass or signature")
-		}
-		m := MemoryOf(n.Before, n.After)
-		agentID, scope, sessionID = m.AgentID, nil, m.SessionID
-	} else {
-		if n.Scope != "invariant" && n.Scope != "domain" {
-			return db.ImprovementProposal{}, refuse("scope is invariant or domain")
-		}
-		if n.MemoryRequestID != nil {
-			return db.ImprovementProposal{}, refuse("only a memory proposal sorts a memory request")
-		}
+	owner, err := ownerColumns(n)
+	if err != nil {
+		return db.ImprovementProposal{}, err
 	}
 	goal, saves, err := goalOf(n)
 	if err != nil {
@@ -111,12 +97,39 @@ func Create(ctx context.Context, q *db.Queries, n Proposed) (db.ImprovementPropo
 	}
 
 	return q.CreateImprovementProposal(ctx, db.CreateImprovementProposalParams{
-		TeamID: n.TeamID, AgentID: agentID, SkillID: n.SkillID, Kind: string(n.Kind),
-		Why: n.Why, Hypothesis: n.Hypothesis, Scope: scope, Signature: n.Signature,
+		TeamID: n.TeamID, AgentID: owner.agentID, SkillID: n.SkillID, Kind: string(n.Kind),
+		Why: n.Why, Hypothesis: n.Hypothesis, Scope: owner.scope, Signature: n.Signature,
 		RunIds: runs, Outsider: n.Outsider, Marks: marks, Before: before, After: after,
 		PassID: n.PassID, Goal: goal, Saves: saves,
-		SessionID: sessionID, MemoryRequestID: n.MemoryRequestID,
+		SessionID: owner.sessionID, MemoryRequestID: n.MemoryRequestID,
 	})
+}
+
+// columns are whose a proposal is, as the row stores it.
+type columns struct {
+	agentID, sessionID *uuid.UUID
+	scope              *string
+}
+
+// ownerColumns is whose a proposal is. An agent's change names the agent and
+// a scope of weakness. A memory proposal's owner is its memory's: an agent's
+// memory names the agent, a conversation's its session, the team's neither;
+// and it has no scope, pass or signature.
+func ownerColumns(n Proposed) (columns, error) {
+	if !IsMemory(n.Kind) {
+		if n.Scope != "invariant" && n.Scope != "domain" {
+			return columns{}, refuse("scope is invariant or domain")
+		}
+		if n.MemoryRequestID != nil {
+			return columns{}, refuse("only a memory proposal sorts a memory request")
+		}
+		return columns{agentID: &n.AgentID, scope: &n.Scope}, nil
+	}
+	if n.AgentID != uuid.Nil || n.Scope != "" || n.PassID != nil || n.Signature != nil {
+		return columns{}, refuse("a memory proposal takes its owner from its memory, and has no scope, pass or signature")
+	}
+	m := MemoryOf(n.Before, n.After)
+	return columns{agentID: m.AgentID, sessionID: m.SessionID}, nil
 }
 
 // goalOf is a proposal's goal and what it saves, held together: a quality

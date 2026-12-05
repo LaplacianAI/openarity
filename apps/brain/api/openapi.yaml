@@ -9543,7 +9543,7 @@ components:
 
     ImprovementMemory:
       type: object
-      required: [scope, owner, always, valid_until]
+      required: [scope, always]
       properties:
         scope:
           type: string
@@ -9564,18 +9564,22 @@ components:
 
     ImprovementConversation:
       type: object
-      required: [id, kind, channel, readable]
+      description: |
+        A conversation the caller may not open (someone else's direct chat,
+        without session:read_all) says only its kind: id and channel are null.
+      required: [kind, readable]
       properties:
         id:
           type: string
           format: uuid
+          nullable: true
         kind:
           type: string
           description: direct, group or thread
         channel:
           type: string
           nullable: true
-          description: The channel it came in on; null on the dashboard
+          description: The channel it came in on; null on the dashboard, or when the caller may not open it
         readable:
           type: boolean
           description: Whether the caller may open it

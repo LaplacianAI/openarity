@@ -31,6 +31,7 @@ import {
   listNames,
   MARK_WORDS,
   missingWrites,
+  ownerWords,
   patternWords,
   replayMoving,
   replayWorse,
@@ -306,7 +307,7 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
         : [];
   const asking = action.find((a) => a.do === confirming && a.ask);
   const canDecide = !perms.isPending && perms.can(APPROVE);
-  const lacking = canDecide ? missingWrites(item.kind, perms.can) : [];
+  const lacking = canDecide ? missingWrites(item, perms.can) : [];
   // Rejecting and clearing a flag write nothing, so they need only the
   // approve permission; the rest need the write the change makes.
   const offered =
@@ -327,10 +328,11 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
       className="max-w-[75ch] space-y-3 rounded-lg bg-card px-4 py-3"
     >
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span className="min-w-0 text-sm font-medium break-words">{item.agent.name}</span>
+        <span className="min-w-0 text-sm font-medium break-words">{ownerWords(item)}</span>
         <span className="text-xs text-muted-foreground">
           {kindWords(item.kind)}
-          {item.skill ? ` of ${item.skill.name}` : ""} · {scopeWords(item.scope)}
+          {item.skill ? ` of ${item.skill.name}` : ""}
+          {item.scope ? ` · ${scopeWords(item.scope)}` : ""}
         </span>
         {item.status !== "waiting" ? <StatusPill status={item.status} /> : null}
         {worse ? (
@@ -431,7 +433,7 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
         </p>
       ) : null}
 
-      {item.pass_id && canDecide ? (
+      {item.pass_id && item.agent && canDecide ? (
         <p className="text-xs">
           <Link
             to="/ui/improvements"

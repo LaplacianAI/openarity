@@ -7,10 +7,11 @@ import (
 )
 
 // The memory migrations: 20261221090000_add_memories.sql, then
-// 20261222090000_add_memory_proposals.sql.
+// 20261222090000_add_memory_proposals.sql and its 090100 validation.
 const (
-	addMemories        = 20261221090000
-	addMemoryProposals = 20261222090000
+	addMemories             = 20261221090000
+	addMemoryProposals      = 20261222090000
+	validateMemoryProposals = 20261222090100
 )
 
 // An agent's proposal keeps its agent and scope; only a memory proposal may
@@ -38,6 +39,18 @@ func TestMemoryProposalsMigrateAndRollBack(t *testing.T) {
 
 	if _, err := p.UpTo(t.Context(), addMemoryProposals); err != nil {
 		t.Fatalf("UpTo(%d): %v", addMemoryProposals, err)
+	}
+	unproven := `SELECT count(*)::int FROM pg_constraint WHERE conrelid = 'improvement_proposals'::regclass
+		AND conname IN ('improvement_proposals_kind_known', 'improvement_proposals_harness',
+		                'improvement_proposals_memory', 'improvement_proposals_session') AND NOT convalidated`
+	if n := scalar[int](t, s, unproven); n != 4 {
+		t.Errorf("%d constraints added unproven, want 4: a proven one scans the table under a lock", n)
+	}
+	if _, err := p.UpTo(t.Context(), validateMemoryProposals); err != nil {
+		t.Fatalf("UpTo(%d): %v", validateMemoryProposals, err)
+	}
+	if n := scalar[int](t, s, unproven); n != 0 {
+		t.Errorf("%d constraints still unproven after the validation", n)
 	}
 	domain := "domain"
 	insert := func(kind string, agentID *uuid.UUID, scope *string) error {
@@ -81,6 +94,23 @@ func TestMemoryProposalsMigrateAndRollBack(t *testing.T) {
 	if err := exec(`UPDATE memory_requests SET text = '', correction = true WHERE team_id = $1`, team); err != nil {
 		t.Errorf("a correction with no text: %v", err)
 	}
+	// Another team's agent is refused, and deleting the agent leaves the
+	// request with no agent.
+	other := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('other') RETURNING id`)
+	stranger := scalar[uuid.UUID](t, s, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'bot', 'm', 1024, 'react', 5) RETURNING id`, other)
+	if err := exec(`INSERT INTO memory_requests (team_id, agent_id, scope, text) VALUES ($1, $2, 'team', 'x')`, team, stranger); err == nil {
+		t.Error("a request naming another team's agent was stored")
+	}
+	gone := scalar[uuid.UUID](t, s, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'gone', 'm', 1024, 'react', 5) RETURNING id`, team)
+	asked := scalar[uuid.UUID](t, s, `INSERT INTO memory_requests (team_id, agent_id, scope, text) VALUES ($1, $2, 'agent', 'x') RETURNING id`, team, gone)
+	if err := exec(`DELETE FROM agents WHERE id = $1`, gone); err != nil {
+		t.Fatalf("deleting the agent: %v", err)
+	}
+	if scalar[bool](t, s, `SELECT agent_id IS NOT NULL FROM memory_requests WHERE id = $1`, asked) {
+		t.Error("the request kept its deleted agent")
+	}
 
 	if _, err := p.DownTo(t.Context(), addMemories); err != nil {
 		t.Fatalf("DownTo(%d): %v", addMemories, err)
@@ -96,7 +126,7 @@ func TestMemoryProposalsMigrateAndRollBack(t *testing.T) {
 	if scalar[uuid.UUID](t, s, `SELECT id FROM improvement_proposals`) != harness {
 		t.Error("the agent's proposal did not survive the rollback")
 	}
-	if _, err := p.UpTo(t.Context(), addMemoryProposals); err != nil {
-		t.Fatalf("UpTo(%d) again: %v", addMemoryProposals, err)
+	if _, err := p.UpTo(t.Context(), validateMemoryProposals); err != nil {
+		t.Fatalf("UpTo(%d) again: %v", validateMemoryProposals, err)
 	}
 }

@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	decidePermission = "improvement:approve plus agent:write (or skill:write for a skill)"
+	decidePermission = "improvement:approve plus what the change needs by hand: agent:write, skill:write for a skill, " +
+		"memory:write for a memory (with agent:write for an agent's, and session:read_all for a conversation's)"
 	// Rejecting and clearing a flag write nothing to an agent or a skill.
 	approvePermission = "improvement:approve"
 	maxWhy            = 70
@@ -41,9 +42,13 @@ func New(opts *cli.Options) *cobra.Command {
 			"would; nothing is reverted by itself. With trying on past runs on, a\n" +
 			"proposal is first tried on a few of its agent's past runs, sending and\n" +
 			"changing nothing, and show says how each went.\n\n" +
+			"A proposal can also be a memory a run asked for: a fact for the team,\n" +
+			"an agent or a group conversation, kept once somebody approves it.\n\n" +
 			"Deciding needs improvement:approve in the team, and the write\n" +
 			"permission of what the proposal changes: agent:write, or skill:write\n" +
-			"for a skill. Every command takes the team first.",
+			"for a skill; memory:write for a memory, with agent:write for an agent's.\n" +
+			"A conversation's memory is shown only with session:read_all. Every\n" +
+			"command takes the team first.",
 	}
 
 	cmd.AddCommand(
@@ -96,9 +101,38 @@ type view struct {
 	CreatedAt  time.Time    `json:"created_at" yaml:"created_at"`
 	Watch      *watchView   `json:"watch" yaml:"watch"`
 	Replay     *replayView  `json:"replay" yaml:"replay"`
-	// The scope of a memory proposal's memory, for the owner it names when
-	// it has no agent.
-	memoryScope string
+	// A memory proposal's memory, who asked for it and where; null for any
+	// other kind.
+	Memory       *memoryView       `json:"memory" yaml:"memory"`
+	Speaker      *ref              `json:"speaker" yaml:"speaker"`
+	Conversation *conversationView `json:"conversation" yaml:"conversation"`
+}
+
+type memoryView struct {
+	Scope      string  `json:"scope" yaml:"scope"`
+	Owner      *ref    `json:"owner" yaml:"owner"`
+	Always     bool    `json:"always" yaml:"always"`
+	ValidUntil *string `json:"valid_until" yaml:"valid_until"`
+}
+
+type conversationView struct {
+	ID       *string `json:"id" yaml:"id"`
+	Kind     string  `json:"kind" yaml:"kind"`
+	Channel  *string `json:"channel" yaml:"channel"`
+	Readable bool    `json:"readable" yaml:"readable"`
+}
+
+// conversationText names where a memory was asked for: its kind and channel,
+// or only its kind when it is not the caller's to open.
+func conversationText(c *conversationView) string {
+	if !c.Readable || c.ID == nil {
+		return cli.Safe(c.Kind) + " " + unreadableRunNote
+	}
+	where := cli.Safe(c.Kind)
+	if c.Channel != nil {
+		where += " on " + cli.Safe(*c.Channel)
+	}
+	return where + "  " + *c.ID
 }
 
 func deref(s *string) string {
@@ -133,8 +167,8 @@ func (v view) owner() string {
 	switch {
 	case v.Agent != nil:
 		return v.Agent.Name
-	case v.memoryScope != "":
-		return v.memoryScope
+	case v.Memory != nil:
+		return v.Memory.Scope + " memory"
 	default:
 		return ""
 	}
@@ -167,8 +201,23 @@ func viewOf(p *client.Improvement) view {
 		sc := string(*p.Scope)
 		v.Scope = &sc
 	}
-	if p.Memory != nil {
-		v.memoryScope = string(p.Memory.Scope)
+	if m := p.Memory; m != nil {
+		v.Memory = &memoryView{Scope: string(m.Scope), Always: m.Always}
+		if m.Owner != nil {
+			o := refOf(*m.Owner)
+			v.Memory.Owner = &o
+		}
+		if m.ValidUntil != nil {
+			d := m.ValidUntil.String()
+			v.Memory.ValidUntil = &d
+		}
+	}
+	if p.Speaker != nil {
+		sp := refOf(*p.Speaker)
+		v.Speaker = &sp
+	}
+	if c := p.Conversation; c != nil {
+		v.Conversation = &conversationView{ID: idOrNil(c.ID), Kind: c.Kind, Channel: c.Channel, Readable: c.Readable}
 	}
 	for _, s := range p.Saves {
 		v.Saves = append(v.Saves, string(s))
@@ -468,8 +517,26 @@ func printOne(opts *cli.Options, v view, did string) error {
 			table.Row(head, opts.Styles.Value.Render(cli.Safe(v.Kind)), opts.Styles.Muted.Render(v.ID))
 			if v.Agent != nil {
 				table.Row("agent", cli.Safe(v.Agent.Name), "")
-			} else if v.memoryScope != "" {
-				table.Row("owner", cli.Safe(v.memoryScope), "")
+			} else if v.Memory != nil {
+				table.Row("owner", cli.Safe(v.owner()), "")
+			}
+			if m := v.Memory; m != nil {
+				reach := "found by search"
+				if m.Always {
+					reach = "in every prompt"
+				}
+				if m.ValidUntil != nil {
+					reach += ", until " + *m.ValidUntil
+				}
+				table.Row("memory", reach, "")
+				speaker := "someone no longer in the team"
+				if v.Speaker != nil {
+					speaker = cli.Safe(v.Speaker.Name)
+				}
+				table.Row("said by", speaker, "")
+				if c := v.Conversation; c != nil {
+					table.Row("said in", conversationText(c), "")
+				}
 			}
 			if v.Skill != nil {
 				table.Row("skill", cli.Safe(v.Skill.Name), "")

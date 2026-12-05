@@ -385,7 +385,7 @@ func TestAMemoryProposalSaysWhoAskedAndWhere(t *testing.T) {
 	if v.Speaker == nil || v.Speaker.Name != "Priya" {
 		t.Errorf("speaker = %+v, want Priya", v.Speaker)
 	}
-	if c := v.Conversation; c == nil || c.ID != session || c.Kind != "group" || !c.Readable || c.Channel == nil {
+	if c := v.Conversation; c == nil || c.ID == nil || *c.ID != session || c.Kind != "group" || !c.Readable || c.Channel == nil {
 		t.Errorf("conversation = %+v, want the readable group on its channel", c)
 	}
 	if len(v.Changes) != 3 || v.Changes[0].Field != "text" || v.Changes[1].Field != "always" || v.Changes[2].Field != "valid_until" {
@@ -593,21 +593,43 @@ func TestADirectConversationIsReadableOnlyToWhoMay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readable := func() bool {
+	conversation := func() conversationView {
 		t.Helper()
 		rec := w.serve(t, "GET", "/improvements/"+p.ID.String(), nil)
 		var v view
 		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Conversation == nil {
 			t.Fatalf("get: %d %s", rec.Code, rec.Body)
 		}
-		return v.Conversation.Readable
+		return *v.Conversation
 	}
 	delete(w.holds, readEveryConvo)
-	if readable() {
-		t.Error("someone else's direct chat is readable without session:read_all")
+	if c := conversation(); c.Readable || c.ID != nil || c.Channel != nil || c.Kind != "direct" {
+		t.Errorf("someone else's direct chat = %+v, want only its kind", c)
 	}
 	w.holds[readEveryConvo] = true
-	if !readable() {
-		t.Error("a direct chat is not readable with session:read_all")
+	if c := conversation(); !c.Readable || c.ID == nil || *c.ID != session || c.Channel == nil {
+		t.Errorf("a direct chat with session:read_all = %+v, want it named", c)
+	}
+}
+
+// Approving a new memory withdraws another waiting to propose the same fact
+// to the same owner, and leaves the same fact for another owner waiting.
+func TestApprovingAFactWithdrawsTheSameFactProposedAgain(t *testing.T) {
+	w := memoryWorld(t)
+	a := w.agent(t, "support-bot")
+	first := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, teamFact("Prod runs on GKE."))
+	again := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, teamFact("Prod runs on GKE."))
+	elsewhere := w.mustProposeMemory(t, proposals.KindMemoryNew, nil,
+		&proposals.MemoryState{Scope: "agent", AgentID: &a.ID, Text: "Prod runs on GKE."})
+	other := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, teamFact("Deploys freeze on Fridays."))
+
+	w.mustDecide(t, first.ID, "approve")
+	if s := w.status(t, again.ID); s != "withdrawn" {
+		t.Errorf("the same fact proposed again is %s, want withdrawn", s)
+	}
+	for _, id := range []uuid.UUID{elsewhere.ID, other.ID} {
+		if s := w.status(t, id); s != "waiting" {
+			t.Errorf("proposal %s is %s, want still waiting", id, s)
+		}
 	}
 }

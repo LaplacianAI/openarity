@@ -60,32 +60,38 @@ WHERE team_id = sqlc.arg('team_id') AND status = 'waiting' AND id <> sqlc.arg('a
                 AND agent_id = sqlc.arg('agent_id')::uuid
            ELSE skill_id = sqlc.narg('skill_id')::uuid END;
 
--- The other memory proposals waiting to edit or drop the memory one just
--- applied has edited or dropped.
+-- The other memory proposals the one just applied has made stale: an edit or
+-- drop of the memory it edited or dropped, and a new memory of the same fact
+-- for the same owner.
 -- name: WithdrawMemoryProposals :exec
 UPDATE improvement_proposals
 SET status = 'withdrawn', withdrawn_by = sqlc.arg('applied_id')
 WHERE team_id = sqlc.arg('team_id') AND status = 'waiting' AND id <> sqlc.arg('applied_id')
-  AND kind IN ('memory_edit', 'memory_drop')
-  AND before -> 'memory' ->> 'id' = sqlc.arg('memory_id')::uuid::text;
+  AND ((kind IN ('memory_edit', 'memory_drop')
+        AND before -> 'memory' ->> 'id' = sqlc.narg('memory_id')::uuid::text)
+    OR (kind = 'memory_new'
+        AND after -> 'memory' ->> 'text' = sqlc.arg('text')::text
+        AND after -> 'memory' ->> 'scope' = sqlc.arg('scope')::text
+        AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM sqlc.narg('agent_id')::uuid::text
+        AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM sqlc.narg('session_id')::uuid::text));
 
--- Where a memory proposal came from: the run's person, while still a member,
--- and the conversation it was said in.
--- name: GetMemoryProvenance :one
-SELECT r.run_id, r.session_id, s.kind AS session_kind, s.user_id AS session_user_id, c.name AS channel_name,
+-- Where a page's memory proposals came from: each request's run, its
+-- conversation, and its person while still a member.
+-- name: ListMemoryProvenance :many
+SELECT r.id, r.run_id, r.session_id, s.kind AS session_kind, s.user_id AS session_user_id, c.name AS channel_name,
        m.user_id AS speaker_id, coalesce(u.name, u.email, '')::text AS speaker_name
 FROM memory_requests r
 LEFT JOIN sessions s ON s.id = r.session_id
 LEFT JOIN channels c ON c.id = s.channel_id
 LEFT JOIN team_members m ON m.team_id = r.team_id AND m.user_id = r.user_id
 LEFT JOIN users u ON u.id = m.user_id
-WHERE r.id = $1 AND r.team_id = $2;
+WHERE r.team_id = sqlc.arg('team_id') AND r.id = ANY (sqlc.arg('ids')::uuid[]);
 
--- A group conversation, named for a memory proposal that it owns.
--- name: GetProposalSession :one
+-- The group conversations a page's memory proposals belong to.
+-- name: ListProposalSessions :many
 SELECT s.id, s.kind, s.user_id, c.name AS channel_name
 FROM sessions s LEFT JOIN channels c ON c.id = s.channel_id
-WHERE s.id = $1 AND s.team_id = $2;
+WHERE s.team_id = sqlc.arg('team_id') AND s.id = ANY (sqlc.arg('ids')::uuid[]);
 
 -- A target held for the rest of the transaction, so a person's edit and an
 -- approval cannot interleave between the comparison and the write.

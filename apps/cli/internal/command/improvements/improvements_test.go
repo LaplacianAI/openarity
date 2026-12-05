@@ -494,3 +494,68 @@ func TestTheNextPageHintsQuoteTheTeam(t *testing.T) {
 	}
 	contains(t, out, "oa improvements passes 'ops (eu)'")
 }
+
+// memoryProposal is the team's memory proposed from a run: no agent and no
+// scope, the fact as its change, and who asked where.
+func memoryProposal(conversation string) string {
+	return `{"id":"` + propID + `","kind":"memory_new","status":"waiting","agent":null,"scope":null,
+  "why":"said in the release thread","hypothesis":"runs know where prod is","marks":["changes_behaviour"],
+  "reaches":[],"changes":[{"field":"text","type":"text","before":null,"after":"Prod runs on GKE."},
+    {"field":"always","type":"value","before":"off","after":"on"}],
+  "runs":[],"outsider":false,"created_at":"2026-10-21T09:00:00Z",
+  "memory":{"scope":"team","owner":null,"always":true,"valid_until":"2027-01-31"},
+  "speaker":{"id":"` + runA + `","name":"Priya"},"conversation":` + conversation + `}`
+}
+
+// A memory proposal has no agent and no scope: the list names whose memory
+// it is, show says how it reaches a run and who asked where, and json carries
+// all of it.
+func TestAMemoryProposalNamesItsOwnerAndWhoAsked(t *testing.T) {
+	group := `{"id":"` + runB + `","kind":"group","channel":"#release","readable":true}`
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/improvements":              {Status: http.StatusOK, Body: `{"items":[` + memoryProposal(group) + `]}`},
+		"GET /teams/{id}/improvements/{proposalID}": {Status: http.StatusOK, Body: memoryProposal(group)},
+	}))
+	out, err := clitest.Execute(t, commands, "improvements", "list", "platform")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	contains(t, out, "team memory", "memory_new", propID)
+
+	out, err = clitest.Execute(t, commands, "improvements", "show", "platform", propID)
+	if err != nil {
+		t.Fatalf("show: %v", err)
+	}
+	contains(t, out, "owner", "team memory", "in every prompt, until 2027-01-31", "said by", "Priya",
+		"said in", "group on #release", runB, "Prod runs on GKE.")
+	if strings.Contains(out, "scope") {
+		t.Errorf("show printed a scope for a memory:\n%s", out)
+	}
+
+	out, err = clitest.Execute(t, commands, "improvements", "show", "platform", propID, "-o", "json")
+	if err != nil {
+		t.Fatalf("show json: %v", err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	if v["agent"] != nil || v["scope"] != nil || v["memory"] == nil || v["speaker"] == nil || v["conversation"] == nil {
+		t.Errorf("json = %s, want a null agent and scope, and the memory, speaker and conversation", out)
+	}
+}
+
+// A conversation the caller may not open is named only by its kind, and a
+// speaker who has left is said to be gone.
+func TestAMemoryFromAClosedConversationSaysOnlyItsKind(t *testing.T) {
+	closed := `{"id":null,"kind":"direct","channel":null,"readable":false}`
+	body := strings.Replace(memoryProposal(closed), `"speaker":{"id":"`+runA+`","name":"Priya"}`, `"speaker":null`, 1)
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/improvements/{proposalID}": {Status: http.StatusOK, Body: body},
+	}))
+	out, err := clitest.Execute(t, commands, "improvements", "show", "platform", propID)
+	if err != nil {
+		t.Fatalf("show: %v", err)
+	}
+	contains(t, out, "someone no longer in the team", "direct "+unreadableRunNote)
+}

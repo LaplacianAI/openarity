@@ -14,6 +14,16 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
+// memoryKind is a memory proposal's kind: switching on it names only the
+// three, where a switch on Kind would name every kind of harness change too.
+type memoryKind Kind
+
+const (
+	memoryNew  = memoryKind(KindMemoryNew)
+	memoryEdit = memoryKind(KindMemoryEdit)
+	memoryDrop = memoryKind(KindMemoryDrop)
+)
+
 // MemoryState is one memory on one side of a memory proposal: before, the
 // memory it edits or drops, with its id; after, the memory it makes.
 type MemoryState struct {
@@ -90,12 +100,12 @@ func checkMemory(kind Kind, before, after Snapshot) error {
 		return refuse("a %s proposal is about a memory, and nothing else", kind)
 	}
 	b, a := before.Memory, after.Memory
-	switch kind {
-	case KindMemoryNew:
+	switch memoryKind(kind) {
+	case memoryNew:
 		if b != nil || a == nil || a.ID != nil {
 			return refuse("a memory_new makes one memory, and replaces none")
 		}
-	case KindMemoryEdit:
+	case memoryEdit:
 		if b == nil || a == nil || b.ID == nil || a.ID != nil {
 			return refuse("a memory_edit names the memory it replaces, and makes one")
 		}
@@ -105,13 +115,10 @@ func checkMemory(kind Kind, before, after Snapshot) error {
 		if b.sameFact(*a) {
 			return refuse("the proposal changes nothing")
 		}
-	case KindMemoryDrop:
+	case memoryDrop:
 		if b == nil || a != nil || b.ID == nil {
 			return refuse("a memory_drop names the memory it drops, and makes none")
 		}
-	case KindInstructions, KindDescription, KindSkillGrant, KindSkillDrop, KindSkillNew, KindSkillEdit,
-		KindServerGrant, KindServerDrop, KindToolsNarrow, KindBuiltinTool, KindToolNote, KindLimits, KindDelegation, KindPattern:
-		return refuse("%q is not a kind of memory proposal", kind)
 	default:
 		return refuse("%q is not a kind of memory proposal", kind)
 	}
@@ -165,42 +172,51 @@ func (d Decider) applyMemory(ctx context.Context, q *db.Queries, p Proposal, by 
 	if row.MemoryRequestID != nil {
 		run, err := q.GetMemoryRequestRun(ctx, db.GetMemoryRequestRunParams{ID: *row.MemoryRequestID, TeamID: row.TeamID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			return fmt.Errorf("reading the memory request's run: %w", err)
 		}
 		from.FromRun = run
 	}
 
+	kind := memoryKind(row.Kind)
+	if kind == memoryDrop {
+		old, err := changedMemory(p)
+		if err != nil {
+			return err
+		}
+		if err := expectMemory(ctx, q, row.TeamID, old); err != nil {
+			return err
+		}
+		return mapMemory(d.memory.DropIn(ctx, q, row.TeamID, *old.ID, by))
+	}
+
+	next, err := madeMemory(p)
+	if err != nil {
+		return err
+	}
+	draft, err := next.draft()
+	if err != nil {
+		return err
+	}
 	var made db.Memory
-	switch Kind(row.Kind) {
-	case KindMemoryNew:
-		draft, err := p.After.Memory.draft()
-		if err != nil {
+	switch kind {
+	case memoryNew:
+		made, err = d.memory.AddIn(ctx, q, row.TeamID, next.Owner(), draft, from)
+	case memoryEdit:
+		old, cerr := changedMemory(p)
+		if cerr != nil {
+			return cerr
+		}
+		if err := expectMemory(ctx, q, row.TeamID, old); err != nil {
 			return err
 		}
-		if made, err = d.memory.AddIn(ctx, q, row.TeamID, p.After.Memory.Owner(), draft, from); err != nil {
-			return mapMemory(err)
-		}
-	case KindMemoryEdit:
-		if err := expectMemory(ctx, q, row.TeamID, *p.Before.Memory); err != nil {
-			return err
-		}
-		draft, err := p.After.Memory.draft()
-		if err != nil {
-			return err
-		}
-		if made, err = d.memory.EditIn(ctx, q, row.TeamID, *p.Before.Memory.ID, draft, from); err != nil {
-			return mapMemory(err)
-		}
-	case KindMemoryDrop:
-		if err := expectMemory(ctx, q, row.TeamID, *p.Before.Memory); err != nil {
-			return err
-		}
-		return mapMemory(d.memory.DropIn(ctx, q, row.TeamID, *p.Before.Memory.ID, by))
-	case KindInstructions, KindDescription, KindSkillGrant, KindSkillDrop, KindSkillNew, KindSkillEdit,
-		KindServerGrant, KindServerDrop, KindToolsNarrow, KindBuiltinTool, KindToolNote, KindLimits, KindDelegation, KindPattern:
-		return fmt.Errorf("%q is not a kind of memory proposal", row.Kind)
+		made, err = d.memory.EditIn(ctx, q, row.TeamID, *old.ID, draft, from)
+	case memoryDrop:
+		return errors.New("a drop makes no memory")
 	default:
 		return fmt.Errorf("%q is not a kind of memory proposal", row.Kind)
+	}
+	if err != nil {
+		return mapMemory(err)
 	}
 
 	// The revert needs the memory this made.
@@ -208,7 +224,7 @@ func (d Decider) applyMemory(ctx context.Context, q *db.Queries, p Proposal, by 
 	snap.CreatedMemory = &made.ID
 	raw, err := json.Marshal(snap)
 	if err != nil {
-		return err
+		return fmt.Errorf("encoding the applied after: %w", err)
 	}
 	return q.SetImprovementProposalAfter(ctx, db.SetImprovementProposalAfterParams{ID: row.ID, After: raw})
 }
@@ -217,37 +233,70 @@ func (d Decider) applyMemory(ctx context.Context, q *db.Queries, p Proposal, by 
 // when the memory has changed since.
 func (d Decider) revertMemory(ctx context.Context, q *db.Queries, p Proposal, by uuid.UUID) error {
 	row := p.Row
-	switch Kind(row.Kind) {
-	case KindMemoryNew:
-		if p.After.CreatedMemory == nil {
-			return errors.New("an applied memory_new without the memory it made")
+	switch memoryKind(row.Kind) {
+	case memoryNew:
+		created, err := createdMemory(p)
+		if err != nil {
+			return err
 		}
 		// Refused, as changed, unless the memory it made is still active.
-		return mapMemory(d.memory.DropIn(ctx, q, row.TeamID, *p.After.CreatedMemory, by))
-	case KindMemoryEdit:
-		if p.After.CreatedMemory == nil {
-			return errors.New("an applied memory_edit without the memory it made")
+		return mapMemory(d.memory.DropIn(ctx, q, row.TeamID, created, by))
+	case memoryEdit:
+		created, err := createdMemory(p)
+		if err != nil {
+			return err
+		}
+		old, err := changedMemory(p)
+		if err != nil {
+			return err
 		}
 		// Restoring the old memory replaces whatever of its chain is active,
 		// so only while that is still the memory the edit made.
-		if err := memoryStatus(ctx, q, row.TeamID, *p.After.CreatedMemory, memory.Active); err != nil {
+		if err := memoryStatus(ctx, q, row.TeamID, created, memory.Active); err != nil {
 			return err
 		}
-		_, err := d.memory.RestoreIn(ctx, q, row.TeamID, *p.Before.Memory.ID, by)
+		_, err = d.memory.RestoreIn(ctx, q, row.TeamID, *old.ID, by)
 		return mapMemory(err)
-	case KindMemoryDrop:
+	case memoryDrop:
+		old, err := changedMemory(p)
+		if err != nil {
+			return err
+		}
 		// Likewise only while it is still the dropped memory: one a person
 		// restored and edited since is theirs.
-		if err := memoryStatus(ctx, q, row.TeamID, *p.Before.Memory.ID, memory.Dropped); err != nil {
+		if err := memoryStatus(ctx, q, row.TeamID, *old.ID, memory.Dropped); err != nil {
 			return err
 		}
-		_, err := d.memory.RestoreIn(ctx, q, row.TeamID, *p.Before.Memory.ID, by)
+		_, err = d.memory.RestoreIn(ctx, q, row.TeamID, *old.ID, by)
 		return mapMemory(err)
-	case KindInstructions, KindDescription, KindSkillGrant, KindSkillDrop, KindSkillNew, KindSkillEdit,
-		KindServerGrant, KindServerDrop, KindToolsNarrow, KindBuiltinTool, KindToolNote, KindLimits, KindDelegation, KindPattern:
+	default:
 		return fmt.Errorf("%q is not a kind of memory proposal", row.Kind)
 	}
-	return fmt.Errorf("%q is not a kind of memory proposal", row.Kind)
+}
+
+// changedMemory, madeMemory and createdMemory read a stored proposal's
+// sides. Check holds a proposal to them when it is stored and approved, but a
+// revert reads the row as stored, so a row missing one is an error, not a
+// nil to follow.
+func changedMemory(p Proposal) (MemoryState, error) {
+	if p.Before.Memory == nil || p.Before.Memory.ID == nil {
+		return MemoryState{}, fmt.Errorf("a %s proposal without the memory it changes", p.Row.Kind)
+	}
+	return *p.Before.Memory, nil
+}
+
+func madeMemory(p Proposal) (MemoryState, error) {
+	if p.After.Memory == nil {
+		return MemoryState{}, fmt.Errorf("a %s proposal without the memory it makes", p.Row.Kind)
+	}
+	return *p.After.Memory, nil
+}
+
+func createdMemory(p Proposal) (uuid.UUID, error) {
+	if p.After.CreatedMemory == nil {
+		return uuid.Nil, fmt.Errorf("an applied %s without the memory it made", p.Row.Kind)
+	}
+	return *p.After.CreatedMemory, nil
 }
 
 // lockMemoryOwner holds the owner a memory proposal writes to: every write to

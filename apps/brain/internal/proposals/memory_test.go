@@ -1,6 +1,7 @@
 package proposals
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -35,49 +36,54 @@ func TestAMemoryProposalIsHeldToItsShape(t *testing.T) {
 	}
 
 	ok := []struct {
-		name   string
-		kind   Kind
-		b, a   *MemoryState
-		extras func(*Snapshot, *Snapshot)
+		name string
+		kind Kind
+		b, a *MemoryState
 	}{
-		{"new", KindMemoryNew, nil, fact("Prod runs on GKE."), nil},
-		{"edit", KindMemoryEdit, old, &moved, nil},
-		{"drop", KindMemoryDrop, old, nil, nil},
-		{"an agent's", KindMemoryNew, nil, &MemoryState{Scope: "agent", AgentID: &agent, Text: "Refunds go through Stripe."}, nil},
-		{"a conversation's", KindMemoryNew, nil, &MemoryState{Scope: "conversation", SessionID: &session, Text: "This is release 3.2."}, nil},
+		{"new", KindMemoryNew, nil, fact("Prod runs on GKE.")},
+		{"edit", KindMemoryEdit, old, &moved},
+		{"drop", KindMemoryDrop, old, nil},
+		{"an agent's", KindMemoryNew, nil, &MemoryState{Scope: "agent", AgentID: &agent, Text: "Refunds go through Stripe."}},
+		{"a conversation's", KindMemoryNew, nil, &MemoryState{Scope: "conversation", SessionID: &session, Text: "This is release 3.2."}},
 	}
 	for _, c := range ok {
-		if err := Check(c.kind, Snapshot{Memory: c.b}, Snapshot{Memory: c.a}); err != nil {
-			t.Errorf("%s: %v, want it allowed", c.name, err)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if err := Check(c.kind, Snapshot{Memory: c.b}, Snapshot{Memory: c.a}); err != nil {
+				t.Errorf("%v, want it allowed", err)
+			}
+		})
 	}
 
 	refused := []struct {
 		name string
 		kind Kind
 		b, a Snapshot
+		want string
 	}{
-		{"new replacing one", KindMemoryNew, Snapshot{Memory: old}, Snapshot{Memory: fact("x")}},
-		{"new with an id", KindMemoryNew, Snapshot{}, Snapshot{Memory: held("x")}},
-		{"edit naming nothing", KindMemoryEdit, Snapshot{Memory: fact("x")}, Snapshot{Memory: fact("y")}},
-		{"edit to another owner", KindMemoryEdit, Snapshot{Memory: old}, Snapshot{Memory: &otherOwner}},
-		{"edit changing nothing", KindMemoryEdit, Snapshot{Memory: old}, Snapshot{Memory: &same}},
-		{"drop making one", KindMemoryDrop, Snapshot{Memory: old}, Snapshot{Memory: fact("x")}},
-		{"a person's own", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "user", Text: "I work in IST."}}},
-		{"an agent's with no agent", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "agent", Text: "x"}}},
-		{"the team's naming a conversation", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "team", SessionID: &session, Text: "x"}}},
-		{"a conversation's naming an agent", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "conversation", SessionID: &session, AgentID: &agent, Text: "x"}}},
-		{"empty", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact("  ")}},
-		{"an invisible character", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact("Prod\u200b runs on GKE.")}},
-		{"space around it", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact(" Prod runs on GKE.")}},
-		{"a date that is not one", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "team", Text: "x", ValidUntil: &badDate}}},
-		{"an agent beside it", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact("x"), Agent: &AgentState{}}},
-		{"a memory on an agent kind", KindInstructions, Snapshot{Agent: &custom}, Snapshot{Agent: &edit, Memory: fact("x")}},
+		{"new replacing one", KindMemoryNew, Snapshot{Memory: old}, Snapshot{Memory: fact("x")}, "replaces none"},
+		{"new with an id", KindMemoryNew, Snapshot{}, Snapshot{Memory: held("x")}, "replaces none"},
+		{"edit naming nothing", KindMemoryEdit, Snapshot{Memory: fact("x")}, Snapshot{Memory: fact("y")}, "names the memory it replaces"},
+		{"edit to another owner", KindMemoryEdit, Snapshot{Memory: old}, Snapshot{Memory: &otherOwner}, "keeps the memory's owner"},
+		{"edit changing nothing", KindMemoryEdit, Snapshot{Memory: old}, Snapshot{Memory: &same}, "changes nothing"},
+		{"drop making one", KindMemoryDrop, Snapshot{Memory: old}, Snapshot{Memory: fact("x")}, "makes none"},
+		{"a person's own", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "user", Text: "I work in IST."}}, "never proposed"},
+		{"an agent's with no agent", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "agent", Text: "x"}}, "names its agent"},
+		{"the team's naming a conversation", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "team", SessionID: &session, Text: "x"}}, "names no agent or conversation"},
+		{"a conversation's naming an agent", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "conversation", SessionID: &session, AgentID: &agent, Text: "x"}}, "names its conversation, and no agent"},
+		{"empty", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact("  ")}, "needs some text"},
+		{"an invisible character", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact("Prod\u200b runs on GKE.")}, "invisible"},
+		{"space around it", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact(" Prod runs on GKE.")}, "no space around it"},
+		{"a date that is not one", KindMemoryNew, Snapshot{}, Snapshot{Memory: &MemoryState{Scope: "team", Text: "x", ValidUntil: &badDate}}, "is not a date"},
+		{"an agent beside it", KindMemoryNew, Snapshot{}, Snapshot{Memory: fact("x"), Agent: &AgentState{}}, "and nothing else"},
+		{"a memory on an agent kind", KindInstructions, Snapshot{Agent: &custom}, Snapshot{Agent: &edit, Memory: fact("x")}, "only a memory proposal carries a memory"},
 	}
 	for _, c := range refused {
-		if err := Check(c.kind, c.b, c.a); !Refused(err) {
-			t.Errorf("%s: err = %v, want refused", c.name, err)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			err := Check(c.kind, c.b, c.a)
+			if !Refused(err) || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want refused saying %q", err, c.want)
+			}
+		})
 	}
 }
 
@@ -107,3 +113,27 @@ func TestAMemoryChangeIsTheFact(t *testing.T) {
 }
 
 func row(k Kind) db.ImprovementProposal { return db.ImprovementProposal{Kind: string(k)} }
+
+// A stored proposal missing a side is an error when it is decided, never a
+// nil followed: a revert reads the row as stored, without Check.
+func TestAStoredProposalMissingASideIsAnError(t *testing.T) {
+	id := uuid.New()
+	for name, p := range map[string]Proposal{
+		"no before":           {Row: row(KindMemoryEdit)},
+		"a before with no id": {Row: row(KindMemoryDrop), Before: Snapshot{Memory: fact("x")}},
+	} {
+		if _, err := changedMemory(p); err == nil {
+			t.Errorf("%s: changedMemory gave no error", name)
+		}
+	}
+	if _, err := madeMemory(Proposal{Row: row(KindMemoryNew)}); err == nil {
+		t.Error("no after: madeMemory gave no error")
+	}
+	if _, err := createdMemory(Proposal{Row: row(KindMemoryNew)}); err == nil {
+		t.Error("no created memory: createdMemory gave no error")
+	}
+	got, err := changedMemory(Proposal{Row: row(KindMemoryDrop), Before: Snapshot{Memory: &MemoryState{ID: &id, Scope: "team", Text: "x"}}})
+	if err != nil || *got.ID != id {
+		t.Errorf("a whole before = %+v, %v", got, err)
+	}
+}
