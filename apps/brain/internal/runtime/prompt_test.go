@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -174,8 +175,7 @@ func TestARequestForAnApproverIsOnlySaidToHaveGoneToOne(t *testing.T) {
 }
 
 // A run whose requests were all answered before it parked goes straight back
-// to the queue: there is nothing to ask, so no prompt. What it said still
-// goes out (TestARunQueuedAgainAtItsParkStillSaysWhatItSaid).
+// to the queue: there is nothing to ask, so no prompt.
 func TestARunAnsweredBeforeItParksAsksNothing(t *testing.T) {
 	a := waitingIn(t, "member", false)
 	if _, err := a.raw.Exec(t.Context(),
@@ -273,6 +273,7 @@ func (a waitingRun) answered(t *testing.T) {
 	}
 }
 
+// replyMode sets how the run's channel is sent its steps: final or events.
 func (a waitingRun) replyMode(t *testing.T, mode string) {
 	t.Helper()
 	if _, err := a.raw.Exec(t.Context(), `
@@ -282,11 +283,14 @@ func (a waitingRun) replyMode(t *testing.T, mode string) {
 	}
 }
 
+// eventRow is a reply sent as a step is: its text and the run event it is
+// named by.
 type eventRow struct {
 	text string
 	seq  int32
 }
 
+// events is what the run's conversation is sent as steps, oldest first.
 func (a waitingRun) events(t *testing.T) []eventRow {
 	t.Helper()
 	rows, err := a.raw.Query(t.Context(),
@@ -312,20 +316,35 @@ func (a waitingRun) events(t *testing.T) []eventRow {
 // so it is kicked. The turn it resumes with takes those words as read: in
 // the incident they were the summary the person was waiting for.
 func TestARunQueuedAgainAtItsParkStillSaysWhatItSaid(t *testing.T) {
-	for _, mode := range []string{"final", "events"} {
-		t.Run(mode, func(t *testing.T) {
+	for name, setup := range map[string]func(waitingRun){
+		"final":  func(a waitingRun) { a.replyMode(t, "final") },
+		"events": func(a waitingRun) { a.replyMode(t, "events") },
+		"custom with a reply url": func(a waitingRun) {
+			a.channel(t, `provider = 'custom', reply_url = 'https://example.com/hook'`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
 			a := waitingIn(t, "member", false)
-			a.replyMode(t, mode)
+			setup(a)
 			a.answered(t)
 
 			said := "Here is the summary, and a draft reply for you to check."
-			parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`))
+			parked, again, replied, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`))
 			if err != nil || !parked || again == nil {
 				t.Fatalf("park = parked %v, queued %v, %v; want parked and queued again", parked, again, err)
 			}
+			if replied == 0 {
+				t.Error("replied 0; want the waiting event's seq, so the reply is kicked")
+			}
 			got := a.events(t)
-			if len(got) != 1 || got[0].text != said || got[0].seq != asked || asked == 0 {
-				t.Errorf("events %+v, asked %d; want one holding what it said, keyed by the seq returned", got, asked)
+			if len(got) != 1 {
+				t.Fatalf("events %+v; want one", got)
+			}
+			if got[0].text != said {
+				t.Errorf("sent %q; want what it said, %q", got[0].text, said)
+			}
+			if got[0].seq != replied {
+				t.Errorf("the reply is named by event %d; want the seq returned, %d", got[0].seq, replied)
 			}
 			if p := a.prompts(t); len(p) != 0 {
 				t.Errorf("%d prompts for a run that waits for nobody", len(p))
@@ -334,28 +353,63 @@ func TestARunQueuedAgainAtItsParkStillSaysWhatItSaid(t *testing.T) {
 	}
 }
 
+// channel updates the run's channel with the given SET clause.
+func (a waitingRun) channel(t *testing.T, set string) {
+	t.Helper()
+	if _, err := a.raw.Exec(t.Context(),
+		`UPDATE channels SET `+set+` WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, a.run.SessionID); err != nil {
+		t.Fatalf("update the channel: %v", err)
+	}
+}
+
 // What it said that cannot be written fails the park whole: the run is not
 // queued without its words, and stays as the worker held it, for the sweep
-// to take over.
+// to take over. The constraint that refuses it is altered into this test's
+// own database (liveSchema copies a template per test), so no other test
+// sees it.
 func TestARunWhoseWordsCannotBeWrittenIsNotQueuedWithoutThem(t *testing.T) {
+	const refused = "refused"
 	a := waitingIn(t, "member", false)
 	if _, err := a.raw.Exec(t.Context(),
-		`ALTER TABLE replies ADD CONSTRAINT refuse_for_test CHECK (text <> 'refused')`); err != nil {
+		`ALTER TABLE replies ADD CONSTRAINT refuse_for_test CHECK (text <> '`+refused+`')`); err != nil {
 		t.Fatalf("refuse the reply: %v", err)
 	}
 	a.answered(t)
 
-	said := "refused"
+	said := refused
 	if _, _, _, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`)); err == nil {
 		t.Fatal("the park succeeded though what it said could not be written")
 	}
 	var status string
-	if err := a.raw.QueryRow(t.Context(), `SELECT status FROM runs WHERE id = $1`, a.run.ID).Scan(&status); err != nil {
+	var waiting, replies int
+	if err := a.raw.QueryRow(t.Context(), `
+		SELECT r.status,
+		       (SELECT count(*) FROM run_events WHERE run_id = r.id AND kind = 'waiting'),
+		       (SELECT count(*) FROM replies WHERE run_id = r.id)
+		FROM runs r WHERE r.id = $1`, a.run.ID).Scan(&status, &waiting, &replies); err != nil {
 		t.Fatalf("read the run: %v", err)
 	}
 	if status != "running" {
-		t.Errorf("the run is %s; want it still running, nothing of the park kept", status)
+		t.Errorf("the run is %s; want it still running", status)
 	}
+	if waiting != 0 {
+		t.Errorf("%d waiting events kept; want none", waiting)
+	}
+	if replies != 0 {
+		t.Errorf("%d replies kept; want none", replies)
+	}
+	if got := a.approvalStatus(t); got != "approved" {
+		t.Errorf("the request is %s; want it still approved", got)
+	}
+}
+
+func (a waitingRun) approvalStatus(t *testing.T) string {
+	t.Helper()
+	var status string
+	if err := a.raw.QueryRow(t.Context(), `SELECT status FROM approvals WHERE id = $1`, a.req.ID).Scan(&status); err != nil {
+		t.Fatalf("read the request: %v", err)
+	}
+	return status
 }
 
 // Queued again with nothing to say, or with no conversation to say it in,
@@ -363,28 +417,105 @@ func TestARunWhoseWordsCannotBeWrittenIsNotQueuedWithoutThem(t *testing.T) {
 func TestARunQueuedAgainAtItsParkWithNothingToSaySendsNothing(t *testing.T) {
 	space, summary := " \n ", "Here is the summary."
 	for name, c := range map[string]struct {
-		said    *string
-		channel bool
+		said  *string
+		setup string
 	}{
-		"said nothing":       {nil, true},
-		"said only space":    {&space, true},
-		"answers no channel": {&summary, false},
+		"said nothing":                 {nil, ""},
+		"said only space":              {&space, ""},
+		"answers no channel":           {&summary, `UPDATE runs SET reply_to_channel = false WHERE id = $1`},
+		"custom with no reply url":     {&summary, `UPDATE channels SET provider = 'custom' WHERE id = (SELECT channel_id FROM sessions WHERE id = (SELECT session_id FROM runs WHERE id = $1))`},
+		"a conversation of no channel": {&summary, `UPDATE sessions SET channel_id = NULL, provider_ref = NULL WHERE id = (SELECT session_id FROM runs WHERE id = $1)`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := waitingIn(t, "member", false)
-			if !c.channel {
-				if _, err := a.raw.Exec(t.Context(), `UPDATE runs SET reply_to_channel = false WHERE id = $1`, a.run.ID); err != nil {
-					t.Fatalf("update: %v", err)
+			if c.setup != "" {
+				if _, err := a.raw.Exec(t.Context(), c.setup, a.run.ID); err != nil {
+					t.Fatalf("setup: %v", err)
 				}
 			}
 			a.answered(t)
 
-			parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, c.said, waitsForPerson, []byte(`{}`))
+			parked, again, replied, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, c.said, waitsForPerson, []byte(`{}`))
 			if err != nil || !parked || again == nil {
 				t.Fatalf("park = parked %v, queued %v, %v; want parked and queued again", parked, again, err)
 			}
-			if got := a.events(t); len(got) != 0 || asked != 0 {
-				t.Errorf("events %+v, asked %d; want none", got, asked)
+			if got := a.events(t); len(got) != 0 {
+				t.Errorf("events %+v; want none", got)
+			}
+			if replied != 0 {
+				t.Errorf("replied %d; want 0, nothing to kick", replied)
+			}
+		})
+	}
+}
+
+// A delegate parks with what it said as its report and is never queued: its
+// parent reads those words, so nothing goes to the conversation, even with
+// every request of the tree answered.
+func TestADelegateParkedWithEverythingAnsweredSendsNothing(t *testing.T) {
+	a := waitingIn(t, "member", false)
+	child := uuid.New()
+	if _, err := a.raw.Exec(t.Context(), `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, depth, parent_tool_call,
+		                  agent_name, input, status, worker, heartbeat_at, started_at)
+		VALUES ($1, $2, $3, $4, $4, 1, 'call-1', 'helper', 'look into the disk', 'running', $5, now(), now())`,
+		child, a.run.TeamID, a.run.SessionID, a.run.ID, worker); err != nil {
+		t.Fatalf("insert the delegate: %v", err)
+	}
+	a.answered(t)
+
+	said := "The disk is full of logs."
+	parked, again, replied, err := parkAndAsk(t.Context(), a.store, child, worker, true, &said, waitsForPerson, []byte(`{}`))
+	if err != nil || !parked {
+		t.Fatalf("park = parked %v, %v; want parked", parked, err)
+	}
+	if again != nil || replied != 0 {
+		t.Errorf("queued %v, replied %d; want neither for a delegate", again, replied)
+	}
+	var output *string
+	var replies int
+	if err := a.raw.QueryRow(t.Context(), `
+		SELECT output, (SELECT count(*) FROM replies WHERE run_id = $1) FROM runs WHERE id = $1`, child).Scan(&output, &replies); err != nil {
+		t.Fatalf("read the delegate: %v", err)
+	}
+	if output == nil || *output != said {
+		t.Errorf("the delegate's output %v; want what it said, for its parent", output)
+	}
+	if replies != 0 {
+		t.Errorf("%d replies for a delegate; want none", replies)
+	}
+}
+
+// The executor's park sends what a run queued again at once said right
+// away, kicked by its waiting event, and hands the run back to the workers;
+// a kick that fails leaves the reply to the sweep and still enqueues it.
+func TestAParkQueuedAgainKicksWhatItSaidAndEnqueuesTheRun(t *testing.T) {
+	for name, kickErr := range map[string]error{"kicked": nil, "kick fails": errors.New("queue down")} {
+		t.Run(name, func(t *testing.T) {
+			a := waitingIn(t, "member", false)
+			a.answered(t)
+			k := &stepKicks{err: kickErr}
+			var enqueued []uuid.UUID
+			e := &Executor{
+				store: a.store, logger: quietLogger(), kickEvent: k.kick,
+				enqueue: func(id uuid.UUID, _ int32) error { enqueued = append(enqueued, id); return nil },
+			}
+
+			if err := e.park(t.Context(), a.run, Lineage{Worker: worker}, "Here is the summary.", waitsForPerson); err != nil {
+				t.Fatalf("park: %v", err)
+			}
+
+			got := a.events(t)
+			if len(got) != 1 {
+				t.Fatalf("events %+v; want one", got)
+			}
+			k.mu.Lock()
+			defer k.mu.Unlock()
+			if len(k.seqs) != 1 || k.seqs[0] != got[0].seq {
+				t.Errorf("kicked %v; want the waiting event %d once", k.seqs, got[0].seq)
+			}
+			if len(enqueued) != 1 || enqueued[0] != a.run.ID {
+				t.Errorf("enqueued %v; want the run once", enqueued)
 			}
 		})
 	}

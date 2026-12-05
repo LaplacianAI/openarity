@@ -40,14 +40,14 @@ type TxStore interface {
 // never queued: its parent's call takes it up again, and the root is what is
 // queued. Parked is false when this worker no longer held the run.
 //
-// A top-level run that now waits asks its conversation in the same
-// transaction: asked is the waiting event's seq when a reply was queued, a
-// prompt or what it said, which names it to the reply sender, and 0 when
-// none was. One that waits
-// for nobody, only for sandbox room, tells its conversation what it said,
-// and so does one queued again at once: its words were written for the
-// person, and the turn it resumes with takes them as read.
-func parkAndAsk(ctx context.Context, s TxStore, runID uuid.UUID, worker string, child bool, said *string, why waitsFor, payload []byte) (parked bool, again *Resumed, asked int32, err error) {
+// A top-level run also writes its conversation's reply in the same
+// transaction (requeueOrAsk). Replied is the waiting event's seq when a reply
+// was queued, which names it to the reply sender, and 0 when none was.
+func parkAndAsk(ctx context.Context, s TxStore, runID uuid.UUID, worker string, child bool, said *string, why waitsFor, payload []byte) (parked bool, again *Resumed, replied int32, err error) {
+	text := ""
+	if said != nil {
+		text = *said
+	}
 	err = s.InTx(ctx, func(q *db.Queries) error {
 		if _, err := q.LockRunSession(ctx, runID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", runID, err)
@@ -73,35 +73,36 @@ func parkAndAsk(ctx context.Context, s TxStore, runID uuid.UUID, worker string, 
 		if child {
 			return nil
 		}
-		row, err := q.RequeueAnswered(ctx, runID)
-		switch {
-		case err == nil:
-			again = &row
-			if said == nil || strings.TrimSpace(*said) == "" {
-				return nil
-			}
-			n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: runID, EventSeq: seq, Text: *said})
-			if err != nil {
-				return fmt.Errorf("tell run %s's conversation what it said: %w", runID, err)
-			}
-			if n > 0 {
-				asked = seq
-			}
-			return nil
-		case !errors.Is(err, pgx.ErrNoRows):
-			return fmt.Errorf("queue run %s again: %w", runID, err)
-		}
-		text := ""
-		if said != nil {
-			text = *said
-		}
-		ok, err := ask(ctx, q, runID, seq, text)
-		if ok {
-			asked = seq
+		var sent bool
+		again, sent, err = requeueOrAsk(ctx, q, runID, seq, text)
+		if sent {
+			replied = seq
 		}
 		return err
 	})
-	return parked, again, asked, err
+	return parked, again, replied, err
+}
+
+// requeueOrAsk follows a top-level run's park. With nothing of its tree
+// pending any more it is queued again, and what it said still goes to its
+// conversation: those words were written for the person, and the turn it
+// resumes with takes them as read. Blank, nothing is sent, not even the
+// waiting line, since it does not wait. With something pending, its
+// conversation is asked. Sent is whether a reply was queued.
+func requeueOrAsk(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (*Resumed, bool, error) {
+	row, err := q.RequeueAnswered(ctx, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		sent, err := ask(ctx, q, runID, seq, said)
+		return nil, sent, err
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("queue run %s again: %w", runID, err)
+	}
+	if strings.TrimSpace(said) == "" {
+		return &row, false, nil
+	}
+	sent, err := sendSaid(ctx, q, runID, seq, said)
+	return &row, sent, err
 }
 
 // ask queues the prompt a waiting top-level run's conversation is sent: what
@@ -197,9 +198,17 @@ func tellWaiting(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32,
 	if strings.TrimSpace(said) == "" {
 		said = waitingQuietly
 	}
+	return sendSaid(ctx, q, runID, seq, said)
+}
+
+// sendSaid queues what a top-level run said as it parked for its
+// conversation, whatever the channel's reply mode, named by its waiting event
+// so a park retried sends it once. A run that answers no channel it can post
+// to inserts nothing.
+func sendSaid(ctx context.Context, q *db.Queries, runID uuid.UUID, seq int32, said string) (bool, error) {
 	n, err := q.InsertWaitingReply(ctx, db.InsertWaitingReplyParams{RunID: runID, EventSeq: seq, Text: said})
 	if err != nil {
-		return false, fmt.Errorf("tell run %s's conversation it waits: %w", runID, err)
+		return false, fmt.Errorf("tell run %s's conversation what it said: %w", runID, err)
 	}
 	return n > 0, nil
 }
