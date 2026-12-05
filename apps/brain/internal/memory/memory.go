@@ -306,6 +306,9 @@ func (s *Service) Restore(ctx context.Context, team, id, by uuid.UUID) (db.Memor
 		if m.Status == Active {
 			return refuse(Conflict, "the memory is already active")
 		}
+		if m.Scope == string(User) {
+			return refuse(Conflict, "a person's own memory is deleted, never kept to restore")
+		}
 		set, err := settings(ctx, q, team)
 		if err != nil {
 			return err
@@ -534,9 +537,17 @@ func lock(ctx context.Context, q *db.Queries, team, id uuid.UUID) (db.Memory, er
 	if err != nil {
 		return db.Memory{}, fmt.Errorf("reading the memory: %w", err)
 	}
-	// The owner's lock before the row's, in every write: a write that took
-	// them the other way round would deadlock with one that did not.
-	agent, session, user := OwnerOf(m).IDs()
+	// Every write takes its locks in one order: a person's membership, the
+	// owner's, then the row's. A write that took them another way would
+	// deadlock with one that did not. The membership is held so a removal
+	// that forgets the person cannot pass a write of their memory.
+	o := OwnerOf(m)
+	if o.Scope == User {
+		if err := ownerIn(ctx, q, team, o); err != nil {
+			return db.Memory{}, err
+		}
+	}
+	agent, session, user := o.IDs()
 	err = q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: m.Scope, AgentID: agent, SessionID: session, UserID: user})
 	if err != nil {
 		return db.Memory{}, fmt.Errorf("locking the memories: %w", err)

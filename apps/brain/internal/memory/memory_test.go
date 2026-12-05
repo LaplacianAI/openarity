@@ -335,7 +335,8 @@ func TestAnEditAndARestoreAtOnceLeaveOneActiveRow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Edit: %v", err)
 		}
-		ctx := context.WithoutCancel(t.Context())
+		// A deadlock fails the round quickly rather than hanging the test.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		var wg sync.WaitGroup
 		errs := make([]error, 2)
 		wg.Add(2)
@@ -348,15 +349,64 @@ func TestAnEditAndARestoreAtOnceLeaveOneActiveRow(t *testing.T) {
 			_, errs[1] = w.service.Restore(ctx, w.team, old.ID, w.person)
 		}()
 		wg.Wait()
+		cancel()
 		for _, err := range errs {
 			if err != nil && KindOf(err) != Conflict {
 				t.Fatalf("round %d: %v", i, err)
 			}
 		}
+		if errs[0] != nil && errs[1] != nil {
+			t.Fatalf("round %d: both were refused (%v, %v), want one to land", i, errs[0], errs[1])
+		}
 		if n := w.count(t, `SELECT count(*) FROM memories WHERE team_id = $1 AND status = 'active'`, w.team); n != i+1 {
 			t.Fatalf("round %d: active rows = %d, want one a chain (%d)", i, n, i+1)
 		}
 	}
+}
+
+// A person editing their own memory as they are removed from the team: the
+// edit holds their membership, so the removal waits for it and forgets the
+// new row too, or the edit finds them gone. No memory of theirs is left.
+func TestAnEditOfYourOwnAsYouAreRemovedLeavesNothing(t *testing.T) {
+	w := newWorld(t)
+	mine := Owner{Scope: User, UserID: w.person}
+	for i := range 20 {
+		w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING`, w.team, w.person)
+		m := w.add(t, mine, Draft{Text: fmt.Sprintf("Works in IST, %d.", i)})
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		var wg sync.WaitGroup
+		var editErr, removeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, editErr = w.service.Edit(ctx, w.team, m.ID, Draft{Text: fmt.Sprintf("Works in CET, %d.", i)}, w.person)
+		}()
+		go func() {
+			defer wg.Done()
+			removeErr = w.store.RemoveMember(ctx, w.team, w.person)
+		}()
+		wg.Wait()
+		cancel()
+		if removeErr != nil {
+			t.Fatalf("round %d: RemoveMember: %v", i, removeErr)
+		}
+		if editErr != nil && KindOf(editErr) != NotFound {
+			t.Fatalf("round %d: Edit: %v", i, editErr)
+		}
+		if n := w.count(t, `SELECT count(*) FROM memories WHERE team_id = $1 AND user_id = $2`, w.team, w.person); n != 0 {
+			t.Fatalf("round %d: memories left of a person removed = %d, want 0", i, n)
+		}
+	}
+}
+
+// A person's own memory is never kept dropped or replaced, so there is
+// nothing of it to restore.
+func TestAPersonsOwnMemoryIsNotRestored(t *testing.T) {
+	w := newWorld(t)
+	m := w.add(t, Owner{Scope: User, UserID: w.person}, Draft{Text: "Works in IST."})
+	w.exec(t, `UPDATE memories SET status = 'dropped' WHERE id = $1`, m.ID)
+	_, err := w.service.Restore(t.Context(), w.team, m.ID, w.person)
+	wantKind(t, err, Conflict)
 }
 
 func TestOnlyAnActiveMemoryIsEditedOrDropped(t *testing.T) {

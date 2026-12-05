@@ -7808,12 +7808,16 @@ type ClientInterface interface {
 
 	// AddMyMemoryWithBody Add a memory about yourself
 	//
+	// Requires `memory:write`, which a guest does not hold.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
 	AddMyMemoryWithBody(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// AddMyMemory Add a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -7829,7 +7833,8 @@ type ClientInterface interface {
 
 	// EditMyMemoryWithBody Edit a memory about yourself
 	//
-	// Another person's memory is not found. The old text is deleted, not kept.
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -7838,7 +7843,8 @@ type ClientInterface interface {
 
 	// EditMyMemory Edit a memory about yourself
 	//
-	// Another person's memory is not found. The old text is deleted, not kept.
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -7930,8 +7936,8 @@ type ClientInterface interface {
 
 	// AddMemoryWithBody Add a memory
 	//
-	// The team's requires `memory:write`, an agent's `agent:write`, and a
-	// group conversation's `session:read_all`. The text is at most the
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -7943,8 +7949,8 @@ type ClientInterface interface {
 
 	// AddMemory Add a memory
 	//
-	// The team's requires `memory:write`, an agent's `agent:write`, and a
-	// group conversation's `session:read_all`. The text is at most the
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -11052,6 +11058,8 @@ func (c *Client) ListMyMemories(ctx context.Context, id TeamID, params *ListMyMe
 
 // AddMyMemoryWithBody Add a memory about yourself
 //
+// Requires `memory:write`, which a guest does not hold.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
@@ -11068,6 +11076,8 @@ func (c *Client) AddMyMemoryWithBody(ctx context.Context, id TeamID, contentType
 }
 
 // AddMyMemory Add a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -11103,7 +11113,8 @@ func (c *Client) DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi
 
 // EditMyMemoryWithBody Edit a memory about yourself
 //
-// Another person's memory is not found. The old text is deleted, not kept.
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11122,7 +11133,8 @@ func (c *Client) EditMyMemoryWithBody(ctx context.Context, id TeamID, memoryID o
 
 // EditMyMemory Edit a memory about yourself
 //
-// Another person's memory is not found. The old text is deleted, not kept.
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -11294,8 +11306,8 @@ func (c *Client) ListMemories(ctx context.Context, id TeamID, params *ListMemori
 
 // AddMemoryWithBody Add a memory
 //
-// The team's requires `memory:write`, an agent's `agent:write`, and a
-// group conversation's `session:read_all`. The text is at most the
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -11317,8 +11329,8 @@ func (c *Client) AddMemoryWithBody(ctx context.Context, id TeamID, contentType s
 
 // AddMemory Add a memory
 //
-// The team's requires `memory:write`, an agent's `agent:write`, and a
-// group conversation's `session:read_all`. The text is at most the
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -21736,12 +21748,16 @@ type ClientWithResponsesInterface interface {
 
 	// AddMyMemoryWithBodyWithResponse Add a memory about yourself
 	//
+	// Requires `memory:write`, which a guest does not hold.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
 	AddMyMemoryWithBodyWithResponse(ctx context.Context, id TeamID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddMyMemoryResponse, error)
 
 	// AddMyMemoryWithResponse Add a memory about yourself
+	//
+	// Requires `memory:write`, which a guest does not hold.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21759,7 +21775,8 @@ type ClientWithResponsesInterface interface {
 
 	// EditMyMemoryWithBodyWithResponse Edit a memory about yourself
 	//
-	// Another person's memory is not found. The old text is deleted, not kept.
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21768,7 +21785,8 @@ type ClientWithResponsesInterface interface {
 
 	// EditMyMemoryWithResponse Edit a memory about yourself
 	//
-	// Another person's memory is not found. The old text is deleted, not kept.
+	// Requires `memory:write`, which a guest does not hold. Another person's
+	// memory is not found. The old text is deleted, not kept.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21866,8 +21884,8 @@ type ClientWithResponsesInterface interface {
 
 	// AddMemoryWithBodyWithResponse Add a memory
 	//
-	// The team's requires `memory:write`, an agent's `agent:write`, and a
-	// group conversation's `session:read_all`. The text is at most the
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -21879,8 +21897,8 @@ type ClientWithResponsesInterface interface {
 
 	// AddMemoryWithResponse Add a memory
 	//
-	// The team's requires `memory:write`, an agent's `agent:write`, and a
-	// group conversation's `session:read_all`. The text is at most the
+	// Every scope requires `memory:write`; an agent's also `agent:write`,
+	// and a group conversation's also `session:read_all`. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -31115,6 +31133,8 @@ func (c *ClientWithResponses) ListMyMemoriesWithResponse(ctx context.Context, id
 
 // AddMyMemoryWithBodyWithResponse Add a memory about yourself
 //
+// Requires `memory:write`, which a guest does not hold.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /teams/{id}/me/memories (the `AddMyMemory` operationId).
@@ -31127,6 +31147,8 @@ func (c *ClientWithResponses) AddMyMemoryWithBodyWithResponse(ctx context.Contex
 }
 
 // AddMyMemoryWithResponse Add a memory about yourself
+//
+// Requires `memory:write`, which a guest does not hold.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -31156,7 +31178,8 @@ func (c *ClientWithResponses) DeleteMyMemoryWithResponse(ctx context.Context, id
 
 // EditMyMemoryWithBodyWithResponse Edit a memory about yourself
 //
-// Another person's memory is not found. The old text is deleted, not kept.
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -31171,7 +31194,8 @@ func (c *ClientWithResponses) EditMyMemoryWithBodyWithResponse(ctx context.Conte
 
 // EditMyMemoryWithResponse Edit a memory about yourself
 //
-// Another person's memory is not found. The old text is deleted, not kept.
+// Requires `memory:write`, which a guest does not hold. Another person's
+// memory is not found. The old text is deleted, not kept.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -31317,8 +31341,8 @@ func (c *ClientWithResponses) ListMemoriesWithResponse(ctx context.Context, id T
 
 // AddMemoryWithBodyWithResponse Add a memory
 //
-// The team's requires `memory:write`, an agent's `agent:write`, and a
-// group conversation's `session:read_all`. The text is at most the
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -31336,8 +31360,8 @@ func (c *ClientWithResponses) AddMemoryWithBodyWithResponse(ctx context.Context,
 
 // AddMemoryWithResponse Add a memory
 //
-// The team's requires `memory:write`, an agent's `agent:write`, and a
-// group conversation's `session:read_all`. The text is at most the
+// Every scope requires `memory:write`; an agent's also `agent:write`,
+// and a group conversation's also `session:read_all`. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.

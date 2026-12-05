@@ -3204,8 +3204,8 @@ paths:
       tags: [memories]
       summary: Add a memory
       description: |
-        The team's requires `memory:write`, an agent's `agent:write`, and a
-        group conversation's `session:read_all`. The text is at most the
+        Every scope requires `memory:write`; an agent's also `agent:write`,
+        and a group conversation's also `session:read_all`. The text is at most the
         team's `memory_max_chars`, and any control or invisible character
         refuses it. Marked `always`, it goes in every prompt of its owner's
         runs, within the team's `memory_always_bytes`.
@@ -3441,6 +3441,7 @@ paths:
       operationId: addMyMemory
       tags: [memories]
       summary: Add a memory about yourself
+      description: Requires `memory:write`, which a guest does not hold.
       requestBody:
         required: true
         content:
@@ -3505,7 +3506,9 @@ paths:
       operationId: editMyMemory
       tags: [memories]
       summary: Edit a memory about yourself
-      description: Another person's memory is not found. The old text is deleted, not kept.
+      description: |
+        Requires `memory:write`, which a guest does not hold. Another person's
+        memory is not found. The old text is deleted, not kept.
       requestBody:
         required: true
         content:
