@@ -9,7 +9,12 @@ const actionsSchema = `"action": {"type": "string", "enum": ["create", "list", "
     "name": {"type": "string", "description": "A short name, unique among the person's own."},
     "objective": {"type": "string", "description": "What the run is to do, in the person's words: it is the run's whole instruction."},
     "agent": {"type": "string", "description": "The agent that runs it, by name: you unless you name one you may hand work to."},
-    "target": {"type": "string", "enum": ["here", "me"], "description": "Where it answers: here (the default), or me, the person's direct messages with the bot."}`
+    "target": {"type": "string", "enum": ["here", "me"], "description": "Where it answers: here (the default), this conversation, a group included; or me, the person's direct messages with the bot."}`
+
+// answerIsTheMessage is what reaches the person, for both tools: a run's
+// answer, so the model makes no search for a tool that sends.
+const answerIsTheMessage = "Each run's answer is posted where it answers, as a message: to say something at a time or on a change, " +
+	"make the objective what to say. There is no other tool for sending it."
 
 // confirmRules is how a yes works, for both tools.
 const confirmRules = "Nothing you ask takes effect until the person confirms it: create proposes, and update, resume, delete and run_now " +
@@ -20,7 +25,7 @@ const confirmRules = "Nothing you ask takes effect until the person confirms it:
 	"answer says to. A new ask replaces one still waiting, with a new code, and each lapses in an hour."
 
 const scheduleToolDescription = "Make, list and change the person's schedules: runs at a time or on a rule, answered here or in their direct messages. " +
-	confirmRules + " " +
+	answerIsTheMessage + " " + confirmRules + " " +
 	"A time is at (RFC 3339, or YYYY-MM-DD HH:MM in its zone), every (such as 30m, 1h, 1d or 1w) or cron (five fields, or @daily); " +
 	"timezone is an IANA zone, the team's unless the person says; say the zone when you tell them. A run a schedule starts cannot make another."
 
@@ -38,7 +43,7 @@ const scheduleSchema = `{
 }`
 
 const watchToolDescription = "Make, list and change the person's watchers: runs when a web page or a feed changes, or when a webhook is called. " +
-	confirmRules + " " +
+	answerIsTheMessage + " " + confirmRules + " " +
 	"source is web_page (a url, with an optional CSS selector to watch part of it), feed (an RSS or Atom url) or webhook; " +
 	"run_now has a page or feed look now. A webhook watcher waits for the person to make its secret on the dashboard, as this tool's " +
 	"answer says: tell them so, and never ask for, accept or repeat a secret here. A run a watcher starts cannot make another."

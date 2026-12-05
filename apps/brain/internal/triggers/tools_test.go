@@ -581,3 +581,26 @@ func TestTheToolsReadLengthsAndTimes(t *testing.T) {
 		}
 	}
 }
+
+// Both tools tell the model that a run's answer is the message, as a run
+// holds them and as a replay does: without it, an agent asked to say
+// something on a schedule searched for a tool that sends, found none, and
+// told the person it could not.
+func TestTheToolsSayTheAnswerIsTheMessage(t *testing.T) {
+	w := newWorld(t)
+	held := w.tools(t, w.chat(t).origin)
+	standIn := map[string]agent.Tool{}
+	for _, tool := range w.service.StandIns() {
+		standIn[tool.Name] = tool
+	}
+	for _, name := range []string{ScheduleToolName, WatchToolName} {
+		for where, tool := range map[string]agent.Tool{"held": held[name], "replayed": standIn[name]} {
+			if !strings.Contains(tool.Description, "Each run's answer is posted where it answers, as a message") {
+				t.Errorf("%s %s says %q; want that its run's answer is the message", where, name, tool.Description)
+			}
+			if !strings.Contains(string(tool.Schema), "this conversation, a group included") {
+				t.Errorf("%s %s's target reads %s; want here to say a group is included", where, name, tool.Schema)
+			}
+		}
+	}
+}
