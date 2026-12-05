@@ -42,9 +42,10 @@ func TestMemoryProposalsMigrateAndRollBack(t *testing.T) {
 	}
 	unproven := `SELECT count(*)::int FROM pg_constraint WHERE conrelid = 'improvement_proposals'::regclass
 		AND conname IN ('improvement_proposals_kind_known', 'improvement_proposals_harness',
-		                'improvement_proposals_memory', 'improvement_proposals_session') AND NOT convalidated`
-	if n := scalar[int](t, s, unproven); n != 4 {
-		t.Errorf("%d constraints added unproven, want 4: a proven one scans the table under a lock", n)
+		                'improvement_proposals_memory', 'improvement_proposals_session',
+		                'improvement_proposals_memory_request') AND NOT convalidated`
+	if n := scalar[int](t, s, unproven); n != 5 {
+		t.Errorf("%d constraints added unproven, want 5: a proven one scans the table under a lock", n)
 	}
 	if _, err := p.UpTo(t.Context(), validateMemoryProposals); err != nil {
 		t.Fatalf("UpTo(%d): %v", validateMemoryProposals, err)
@@ -110,6 +111,16 @@ func TestMemoryProposalsMigrateAndRollBack(t *testing.T) {
 	}
 	if scalar[bool](t, s, `SELECT agent_id IS NOT NULL FROM memory_requests WHERE id = $1`, asked) {
 		t.Error("the request kept its deleted agent")
+	}
+	// Likewise a deleted session.
+	session := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, kind, user_id)
+		VALUES ($1, 'direct', NULL) RETURNING id`, team)
+	said := scalar[uuid.UUID](t, s, `INSERT INTO memory_requests (team_id, session_id, scope, text) VALUES ($1, $2, 'team', 'x') RETURNING id`, team, session)
+	if err := exec(`DELETE FROM sessions WHERE id = $1`, session); err != nil {
+		t.Fatalf("deleting the session: %v", err)
+	}
+	if scalar[bool](t, s, `SELECT session_id IS NOT NULL FROM memory_requests WHERE id = $1`, said) {
+		t.Error("the request kept its deleted session")
 	}
 
 	if _, err := p.DownTo(t.Context(), addMemories); err != nil {

@@ -177,8 +177,43 @@ func (d Decider) applyMemory(ctx context.Context, q *db.Queries, p Proposal, by 
 		from.FromRun = run
 	}
 
-	kind := memoryKind(row.Kind)
-	if kind == memoryDrop {
+	switch memoryKind(row.Kind) {
+	case memoryNew:
+		next, err := madeMemory(p)
+		if err != nil {
+			return err
+		}
+		draft, err := next.draft()
+		if err != nil {
+			return err
+		}
+		made, err := d.memory.AddIn(ctx, q, row.TeamID, next.Owner(), draft, from)
+		if err != nil {
+			return mapMemory(err)
+		}
+		return recordCreated(ctx, q, p, made.ID)
+	case memoryEdit:
+		old, err := changedMemory(p)
+		if err != nil {
+			return err
+		}
+		next, err := madeMemory(p)
+		if err != nil {
+			return err
+		}
+		if err := expectMemory(ctx, q, row.TeamID, old); err != nil {
+			return err
+		}
+		draft, err := next.draft()
+		if err != nil {
+			return err
+		}
+		made, err := d.memory.EditIn(ctx, q, row.TeamID, *old.ID, draft, from)
+		if err != nil {
+			return mapMemory(err)
+		}
+		return recordCreated(ctx, q, p, made.ID)
+	case memoryDrop:
 		old, err := changedMemory(p)
 		if err != nil {
 			return err
@@ -187,46 +222,24 @@ func (d Decider) applyMemory(ctx context.Context, q *db.Queries, p Proposal, by 
 			return err
 		}
 		return mapMemory(d.memory.DropIn(ctx, q, row.TeamID, *old.ID, by))
-	}
-
-	next, err := madeMemory(p)
-	if err != nil {
-		return err
-	}
-	draft, err := next.draft()
-	if err != nil {
-		return err
-	}
-	var made db.Memory
-	switch kind {
-	case memoryNew:
-		made, err = d.memory.AddIn(ctx, q, row.TeamID, next.Owner(), draft, from)
-	case memoryEdit:
-		old, cerr := changedMemory(p)
-		if cerr != nil {
-			return cerr
-		}
-		if err := expectMemory(ctx, q, row.TeamID, old); err != nil {
-			return err
-		}
-		made, err = d.memory.EditIn(ctx, q, row.TeamID, *old.ID, draft, from)
-	case memoryDrop:
-		return errors.New("a drop makes no memory")
 	default:
 		return fmt.Errorf("%q is not a kind of memory proposal", row.Kind)
 	}
-	if err != nil {
-		return mapMemory(err)
-	}
+}
 
-	// The revert needs the memory this made.
+// recordCreated keeps on the proposal the memory it made, which its revert
+// takes out of use again.
+func recordCreated(ctx context.Context, q *db.Queries, p Proposal, made uuid.UUID) error {
 	snap := p.After
-	snap.CreatedMemory = &made.ID
+	snap.CreatedMemory = &made
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return fmt.Errorf("encoding the applied after: %w", err)
 	}
-	return q.SetImprovementProposalAfter(ctx, db.SetImprovementProposalAfterParams{ID: row.ID, After: raw})
+	if err := q.SetImprovementProposalAfter(ctx, db.SetImprovementProposalAfterParams{ID: p.Row.ID, After: raw}); err != nil {
+		return fmt.Errorf("recording the memory it made: %w", err)
+	}
+	return nil
 }
 
 // revertMemory puts back what an applied memory proposal changed, refusing

@@ -859,22 +859,27 @@ WHERE team_id = $2 AND status = 'waiting' AND id <> $1
         AND after -> 'memory' ->> 'text' = $4::text
         AND after -> 'memory' ->> 'scope' = $5::text
         AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM $6::uuid::text
-        AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM $7::uuid::text))
+        AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM $7::uuid::text
+        AND coalesce((after -> 'memory' ->> 'always')::bool, false) = $8::bool
+        AND (after -> 'memory' ->> 'valid_until') IS NOT DISTINCT FROM $9::text))
 `
 
 type WithdrawMemoryProposalsParams struct {
-	AppliedID *uuid.UUID
-	TeamID    uuid.UUID
-	MemoryID  *uuid.UUID
-	Text      string
-	Scope     string
-	AgentID   *uuid.UUID
-	SessionID *uuid.UUID
+	AppliedID  *uuid.UUID
+	TeamID     uuid.UUID
+	MemoryID   *uuid.UUID
+	Text       string
+	Scope      string
+	AgentID    *uuid.UUID
+	SessionID  *uuid.UUID
+	Always     bool
+	ValidUntil *string
 }
 
 // The other memory proposals the one just applied has made stale: an edit or
 // drop of the memory it edited or dropped, and a new memory of the same fact
-// for the same owner.
+// for the same owner: the same text, in every prompt or not, until the same
+// day.
 func (q *Queries) WithdrawMemoryProposals(ctx context.Context, arg WithdrawMemoryProposalsParams) error {
 	_, err := q.db.Exec(ctx, withdrawMemoryProposals,
 		arg.AppliedID,
@@ -884,6 +889,8 @@ func (q *Queries) WithdrawMemoryProposals(ctx context.Context, arg WithdrawMemor
 		arg.Scope,
 		arg.AgentID,
 		arg.SessionID,
+		arg.Always,
+		arg.ValidUntil,
 	)
 	return err
 }

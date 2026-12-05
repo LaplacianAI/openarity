@@ -3397,6 +3397,8 @@ type Improvement struct {
 
 	// Speaker Who asked for a memory proposal's memory, while still a member of
 	// the team; null for someone who has left, and for every other kind.
+	// Someone who may not approve is told only when they may open the
+	// conversation it was asked in, or asked it themselves.
 	Speaker *NamedRef         `json:"speaker,omitempty" yaml:"speaker,omitempty"`
 	Status  ImprovementStatus `json:"status" yaml:"status"`
 

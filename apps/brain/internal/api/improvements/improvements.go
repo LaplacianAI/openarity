@@ -526,6 +526,7 @@ func (h *handler) viewWith(r *http.Request, u *auth.User, row db.ImprovementProp
 // whole page at once, and whether the caller may read every conversation.
 type memoryFacts struct {
 	readAll  bool
+	approver bool
 	viewer   uuid.UUID
 	asked    map[uuid.UUID]db.ListMemoryProvenanceRow
 	sessions map[uuid.UUID]db.ListProposalSessionsRow
@@ -546,6 +547,7 @@ func (h *handler) memoryFacts(r *http.Request, u *auth.User, teamID uuid.UUID, r
 		return f, nil
 	}
 	f.readAll = h.can(r, u, teamID, readEveryConvo)
+	f.approver = h.can(r, u, teamID, approveAction)
 	ctx := r.Context()
 	if len(asked) > 0 {
 		got, err := h.reads.ListMemoryProvenance(ctx, db.ListMemoryProvenanceParams{TeamID: teamID, Ids: asked})
@@ -589,18 +591,21 @@ func (f memoryFacts) conversation(id uuid.UUID) *conversationView {
 
 // withMemory adds a memory proposal's memory, its speaker and its
 // conversation to its view. The speaker is named only while still a member:
-// someone who has left is shown as gone.
+// someone who has left is shown as gone. Who said it is what an approver
+// weighs a fact by, so an approver is told; anyone else only when they may
+// open the conversation it was said in, or said it themselves.
 func withMemory(v *view, row db.ImprovementProposal, p proposals.Proposal, f memoryFacts) {
 	if m := proposals.MemoryOf(p.Before, p.After); m != nil {
 		v.Memory = &memoryView{Scope: m.Scope, Owner: v.Agent, Always: m.Always, ValidUntil: m.ValidUntil}
 	}
 	if row.MemoryRequestID != nil {
 		if a, ok := f.asked[*row.MemoryRequestID]; ok {
-			if a.SpeakerID != nil {
-				v.Speaker = &ref{ID: *a.SpeakerID, Name: a.SpeakerName}
-			}
 			if a.SessionID != nil {
 				v.Conversation = f.conversation(*a.SessionID)
+			}
+			open := v.Conversation == nil || v.Conversation.Readable
+			if a.SpeakerID != nil && (f.approver || open || *a.SpeakerID == f.viewer) {
+				v.Speaker = &ref{ID: *a.SpeakerID, Name: a.SpeakerName}
 			}
 		}
 	}

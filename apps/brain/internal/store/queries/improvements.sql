@@ -62,7 +62,8 @@ WHERE team_id = sqlc.arg('team_id') AND status = 'waiting' AND id <> sqlc.arg('a
 
 -- The other memory proposals the one just applied has made stale: an edit or
 -- drop of the memory it edited or dropped, and a new memory of the same fact
--- for the same owner.
+-- for the same owner: the same text, in every prompt or not, until the same
+-- day.
 -- name: WithdrawMemoryProposals :exec
 UPDATE improvement_proposals
 SET status = 'withdrawn', withdrawn_by = sqlc.arg('applied_id')
@@ -73,7 +74,9 @@ WHERE team_id = sqlc.arg('team_id') AND status = 'waiting' AND id <> sqlc.arg('a
         AND after -> 'memory' ->> 'text' = sqlc.arg('text')::text
         AND after -> 'memory' ->> 'scope' = sqlc.arg('scope')::text
         AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM sqlc.narg('agent_id')::uuid::text
-        AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM sqlc.narg('session_id')::uuid::text));
+        AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM sqlc.narg('session_id')::uuid::text
+        AND coalesce((after -> 'memory' ->> 'always')::bool, false) = sqlc.arg('always')::bool
+        AND (after -> 'memory' ->> 'valid_until') IS NOT DISTINCT FROM sqlc.narg('valid_until')::text));
 
 -- Where a page's memory proposals came from: each request's run, its
 -- conversation, and its person while still a member.

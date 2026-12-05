@@ -314,7 +314,7 @@ func TestARefusedDecisionNamesWhatDecidingNeeds(t *testing.T) {
 	if err == nil {
 		t.Fatal("a 403 succeeded")
 	}
-	for _, want := range []string{"improvement:approve", "agent:write", "skill:write"} {
+	for _, want := range []string{"improvement:approve", "agent:write", "skill:write", "memory:write", "session:read_all"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to name %q", err, want)
 		}

@@ -178,6 +178,7 @@ func withdrawStale(ctx context.Context, q *db.Queries, p Proposal) error {
 		}
 		if m := p.After.Memory; m != nil {
 			arg.Scope, arg.AgentID, arg.SessionID, arg.Text = m.Scope, m.AgentID, m.SessionID, m.Text
+			arg.Always, arg.ValidUntil = m.Always, m.ValidUntil
 		}
 		return q.WithdrawMemoryProposals(ctx, arg)
 	}

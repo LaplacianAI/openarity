@@ -49,6 +49,7 @@ CREATE INDEX memory_requests_queued ON memory_requests (created_at) WHERE status
 -- A run's requests, counted against its cap.
 CREATE INDEX memory_requests_run ON memory_requests (run_id) WHERE run_id IS NOT NULL;
 -- Each key's child column, so deleting what it names finds its requests.
+CREATE INDEX memory_requests_team ON memory_requests (team_id);
 CREATE INDEX memory_requests_user ON memory_requests (user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX memory_requests_session ON memory_requests (session_id) WHERE session_id IS NOT NULL;
 CREATE INDEX memory_requests_agent ON memory_requests (agent_id) WHERE agent_id IS NOT NULL;
@@ -67,7 +68,7 @@ ALTER TABLE improvement_proposals
     ALTER COLUMN agent_id DROP NOT NULL,
     ALTER COLUMN scope DROP NOT NULL,
     ADD COLUMN session_id uuid,
-    ADD COLUMN memory_request_id uuid REFERENCES memory_requests (id) ON DELETE SET NULL,
+    ADD COLUMN memory_request_id uuid,
     DROP CONSTRAINT improvement_proposals_kind_known,
     ADD CONSTRAINT improvement_proposals_kind_known CHECK (kind IN (
         'instructions', 'description', 'skill_grant', 'skill_drop', 'skill_new', 'skill_edit',
@@ -81,7 +82,9 @@ ALTER TABLE improvement_proposals
         kind NOT IN ('memory_new', 'memory_edit', 'memory_drop') OR
         (scope IS NULL AND (agent_id IS NULL OR session_id IS NULL))) NOT VALID,
     ADD CONSTRAINT improvement_proposals_session
-        FOREIGN KEY (session_id, team_id) REFERENCES sessions (id, team_id) ON DELETE CASCADE NOT VALID;
+        FOREIGN KEY (session_id, team_id) REFERENCES sessions (id, team_id) ON DELETE CASCADE NOT VALID,
+    ADD CONSTRAINT improvement_proposals_memory_request
+        FOREIGN KEY (memory_request_id) REFERENCES memory_requests (id) ON DELETE SET NULL NOT VALID;
 
 CREATE INDEX improvement_proposals_session_idx ON improvement_proposals (session_id) WHERE session_id IS NOT NULL;
 CREATE INDEX improvement_proposals_memory_request_idx
@@ -96,6 +99,7 @@ SET LOCAL lock_timeout = '3s';
 DELETE FROM improvement_proposals WHERE kind IN ('memory_new', 'memory_edit', 'memory_drop');
 
 ALTER TABLE improvement_proposals
+    DROP CONSTRAINT improvement_proposals_memory_request,
     DROP CONSTRAINT improvement_proposals_session,
     DROP CONSTRAINT improvement_proposals_memory,
     DROP CONSTRAINT improvement_proposals_harness,

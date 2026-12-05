@@ -633,3 +633,70 @@ func TestApprovingAFactWithdrawsTheSameFactProposedAgain(t *testing.T) {
 		}
 	}
 }
+
+// Who asked is told to an approver, and to anyone else only when they may
+// open the conversation it was asked in or asked it themselves: an applied
+// proposal from someone else's direct chat names nobody to a member.
+func TestTheSpeakerIsToldOnlyToWhoMayKnow(t *testing.T) {
+	w := memoryWorld(t)
+	run, session := w.run(t, "direct")
+	priya := uuid.New()
+	if _, err := w.raw.Exec(t.Context(), `INSERT INTO users (id, issuer, subject, name) VALUES ($1, 'dev', 'priya', 'Priya')`, priya); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, w.team, priya); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `UPDATE sessions SET user_id = $1 WHERE id = $2`, priya, session); err != nil {
+		t.Fatal(err)
+	}
+	var req uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `
+		INSERT INTO memory_requests (team_id, run_id, session_id, user_id, scope, text)
+		VALUES ($1, $2, $3, $4, 'team', 'Prod runs on GKE.') RETURNING id`, w.team, run, session, priya).Scan(&req); err != nil {
+		t.Fatal(err)
+	}
+	p, err := w.proposeMemory(t, proposals.KindMemoryNew, nil, teamFact("Prod runs on GKE."), &req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.mustDecide(t, p.ID, "approve")
+
+	speaker := func() *ref {
+		t.Helper()
+		rec := w.serve(t, "GET", "/improvements/"+p.ID.String(), nil)
+		var v view
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("get: %d %s", rec.Code, rec.Body)
+		}
+		return v.Speaker
+	}
+	w.holds = map[authz.Action]bool{}
+	if s := speaker(); s != nil {
+		t.Errorf("a member who may not open the chat is told the speaker %+v", s)
+	}
+	w.holds[readEveryConvo] = true
+	if s := speaker(); s == nil || s.Name != "Priya" {
+		t.Errorf("a member who may open the chat: speaker = %+v, want Priya", s)
+	}
+	w.holds = map[authz.Action]bool{approveAction: true}
+	if s := speaker(); s == nil || s.Name != "Priya" {
+		t.Errorf("an approver: speaker = %+v, want Priya", s)
+	}
+}
+
+// The same fact is the same text, in every prompt or not, until the same
+// day: approving a plain one leaves an always one with an end waiting.
+func TestTheSameFactIsTheWholeFact(t *testing.T) {
+	w := memoryWorld(t)
+	until := "2027-01-31"
+	plain := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, teamFact("Prod runs on GKE."))
+	always := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, &proposals.MemoryState{Scope: "team", Text: "Prod runs on GKE.", Always: true})
+	ending := w.mustProposeMemory(t, proposals.KindMemoryNew, nil, &proposals.MemoryState{Scope: "team", Text: "Prod runs on GKE.", ValidUntil: &until})
+	w.mustDecide(t, plain.ID, "approve")
+	for _, id := range []uuid.UUID{always.ID, ending.ID} {
+		if s := w.status(t, id); s != "waiting" {
+			t.Errorf("proposal %s is %s, want still waiting", id, s)
+		}
+	}
+}
