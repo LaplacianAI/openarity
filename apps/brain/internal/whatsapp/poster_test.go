@@ -3,18 +3,23 @@ package whatsapp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	gwa "github.com/LaplacianAI/openarity/apps/brain/internal/gateway/whatsapp"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -283,5 +288,157 @@ func TestAFileNotWholeSendsNothing(t *testing.T) {
 				t.Errorf("err = %v, sent %d; want it failed, final %v", err, len(cli.sent), tc.final)
 			}
 		})
+	}
+}
+
+var (
+	walkers = types.NewJID("120363025246125486", types.GroupServer)
+	dLID    = types.NewJID("55293492875486", types.HiddenUserServer)
+	dPN     = types.NewJID("919876500001", types.DefaultUserServer)
+	kLID    = types.NewJID("180204043514073", types.HiddenUserServer)
+	kPN     = types.NewJID("919876500002", types.DefaultUserServer)
+)
+
+// groupOf is a group of the two, addressed by LID, or by phone number.
+func groupOf(byPhone bool) *types.GroupInfo {
+	g := &types.GroupInfo{JID: walkers}
+	for _, p := range [][2]types.JID{{dLID, dPN}, {kLID, kPN}} {
+		send := p[0]
+		if byPhone {
+			send = p[1]
+		}
+		g.Participants = append(g.Participants, types.GroupParticipant{JID: send, LID: p[0], PhoneNumber: p[1]})
+	}
+	return g
+}
+
+// groupPart is a part of the n-th answer, to the group, saying text.
+func groupPart(t *testing.T, n int, text string, mentions ...string) gateway.OutboundRequest {
+	t.Helper()
+	body, err := json.Marshal(gwa.Part{ID: fmt.Sprintf("group-%d:0", n), To: walkers.String(), Text: text, Mentions: mentions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gateway.OutboundRequest{URL: gwa.SendURL, Body: body}
+}
+
+func sentText(cli *fakeClient, i int) (string, []string) {
+	ext := cli.sent[i].msg.GetExtendedTextMessage()
+	return ext.GetText(), ext.GetContextInfo().GetMentionedJID()
+}
+
+// A handle of a group's member is sent as a mention of them, at the address
+// the group sends them at; one nobody in the group has stays plain text.
+func TestAHandleOfAMemberIsSentAsAMention(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		byPhone  bool
+		text     string
+		mentions []string
+	}{
+		{"a group by LID", false, "@55293492875486 @180204043514073 walk at six?", []string{dLID.String(), kLID.String()}},
+		{"a group by phone", true, "@919876500001 @919876500002 walk at six?", []string{dPN.String(), kPN.String()}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, ch, cli := connected(t)
+			cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(c.byPhone)}
+			if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 @180204043514073 walk at six?")); err != nil {
+				t.Fatal(err)
+			}
+			text, mentions := sentText(cli, 0)
+			if text != c.text || !slices.Equal(mentions, c.mentions) {
+				t.Errorf("sent %q mentioning %v; want %q mentioning %v", text, mentions, c.text, c.mentions)
+			}
+		})
+	}
+	t.Run("digits nobody has", func(t *testing.T) {
+		f, ch, cli := connected(t)
+		cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+		const text = "@99999999999999 and @55293492875486x are nobody"
+		if err := f.a.Post(t.Context(), ch, groupPart(t, 1, text)); err != nil {
+			t.Fatal(err)
+		}
+		if got, mentions := sentText(cli, 0); got != text || len(mentions) != 0 {
+			t.Errorf("sent %q mentioning %v; want the text as is, mentioning nobody", got, mentions)
+		}
+	})
+	t.Run("the part's own mentions kept", func(t *testing.T) {
+		f, ch, cli := connected(t)
+		cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+		if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 you wait", dLID.String(), kLID.String())); err != nil {
+			t.Fatal(err)
+		}
+		if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String(), kLID.String()}) {
+			t.Errorf("mentioning %v; want the part's two, once each", mentions)
+		}
+	})
+}
+
+// A group whose members cannot be read still gets the part, tagging nobody
+// new; a direct chat is never asked about.
+func TestAPartGoesWhenNoTagCanBeMade(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groupErr = errors.New("rate limited")
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 walk?")); err != nil {
+		t.Fatalf("Post = %v; want the part sent", err)
+	}
+	if text, mentions := sentText(cli, 0); text != "@55293492875486 walk?" || len(mentions) != 0 {
+		t.Errorf("sent %q mentioning %v", text, mentions)
+	}
+
+	cli.groupErr = nil
+	asks := cli.groupAsks
+	if err := f.a.Post(t.Context(), ch, part(t, gwa.Part{To: priya.String(), Text: "@55293492875486 walk?"})); err != nil {
+		t.Fatal(err)
+	}
+	if len(cli.sent) != 2 || cli.groupAsks != asks {
+		t.Errorf("sent %d parts, asked for a group %d more times; want the direct part sent, asking nothing", len(cli.sent), cli.groupAsks-asks)
+	}
+}
+
+// A group's members are asked for once in membersFor, and again after.
+func TestAGroupsMembersAreKeptForTenMinutes(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	post := func(n int) {
+		t.Helper()
+		if err := f.a.Post(t.Context(), ch, groupPart(t, n, "@55293492875486 walk?")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(1)
+	now = now.Add(membersFor - time.Second)
+	post(2)
+	if cli.groupAsks != 1 {
+		t.Fatalf("asked %d times within %v; want once", cli.groupAsks, membersFor)
+	}
+	now = now.Add(time.Second)
+	post(3)
+	if cli.groupAsks != 2 {
+		t.Errorf("asked %d times; want again once %v passed", cli.groupAsks, membersFor)
+	}
+	if _, mentions := sentText(cli, 2); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("the third part mentions %v", mentions)
+	}
+}
+
+// A part tags at most as many as a message keeps.
+func TestAPartTagsAtMostKeptMax(t *testing.T) {
+	f, ch, cli := connected(t)
+	g := &types.GroupInfo{JID: walkers}
+	var text strings.Builder
+	for i := range mention.KeptMax + 8 {
+		lid := types.NewJID(fmt.Sprintf("5529349287%04d", i), types.HiddenUserServer)
+		g.Participants = append(g.Participants, types.GroupParticipant{JID: lid, LID: lid})
+		text.WriteString("@" + lid.User + " ")
+	}
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, text.String())); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); len(mentions) != mention.KeptMax {
+		t.Errorf("tagged %d; want %d", len(mentions), mention.KeptMax)
 	}
 }

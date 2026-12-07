@@ -54,6 +54,11 @@ type fakeClient struct {
 	uploadErr error
 	// uploadDeadline is the deadline Upload was handed, if any.
 	uploadDeadline time.Time
+	// groups is what GetGroupInfo answers by group, groupErr fails it, and
+	// groupAsks counts it.
+	groups    map[types.JID]*types.GroupInfo
+	groupErr  error
+	groupAsks int
 }
 
 type sentMessage struct {
@@ -190,6 +195,20 @@ func (f *fakeClient) UploadReader(ctx context.Context, r io.Reader, _ io.ReadWri
 		URL: "https://mmg.whatsapp.net/d/f/upload", DirectPath: "/v/t62/upload", MediaKey: []byte("key"),
 		FileEncSHA256: []byte("enc"), FileSHA256: []byte("sha"), FileLength: uint64(len(data)),
 	}, nil
+}
+
+func (f *fakeClient) GetGroupInfo(_ context.Context, jid types.JID) (*types.GroupInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.groupAsks++
+	if f.groupErr != nil {
+		return nil, f.groupErr
+	}
+	g, ok := f.groups[jid]
+	if !ok {
+		return nil, errors.New("not a group of this number's")
+	}
+	return g, nil
 }
 
 func (f *fakeClient) DownloadAny(context.Context, *waE2E.Message) ([]byte, error) {

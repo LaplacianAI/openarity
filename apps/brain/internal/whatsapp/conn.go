@@ -55,6 +55,9 @@ type conn struct {
 	// bot's answers arrive as the owner's, does not answer them.
 	own    map[types.MessageID]struct{}
 	ownFIF []types.MessageID
+	// groups are the members of the groups it has tagged someone in, each
+	// kept membersFor.
+	groups map[types.JID]members
 }
 
 // settings is what a channel says about answering: whether a stranger is

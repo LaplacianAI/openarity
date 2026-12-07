@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	gwa "github.com/LaplacianAI/openarity/apps/brain/internal/gateway/whatsapp"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -63,7 +65,7 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 	// one stuck would hold up every channel this process sends for.
 	sendCtx, cancel := context.WithTimeout(ctx, req.Timeout())
 	defer cancel()
-	msg, err := a.message(sendCtx, c, cli, p, req.Stream)
+	msg, err := a.message(sendCtx, c, cli, to, p, req.Stream)
 	if err != nil {
 		return err
 	}
@@ -87,7 +89,7 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 // text with the people it mentions and the message it quotes when this
 // connection still remembers it. A quote it cannot draw is left out rather
 // than shown empty.
-func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part, file *gateway.Stream) (*waE2E.Message, error) {
+func (a *Accounts) message(ctx context.Context, c *conn, cli Client, to types.JID, p gwa.Part, file *gateway.Stream) (*waE2E.Message, error) {
 	switch {
 	case p.Poll != nil:
 		// Single choice. whatsmeow keeps the poll's secret when it sends it,
@@ -96,11 +98,12 @@ func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part,
 	case p.File != nil:
 		return document(ctx, cli, p.File, file)
 	}
-	ext := &waE2E.ExtendedTextMessage{Text: &p.Text}
+	text, mentions := a.tags(ctx, c, cli, to, p)
+	ext := &waE2E.ExtendedTextMessage{Text: &text}
 	ctxInfo := &waE2E.ContextInfo{}
 	set := false
-	if len(p.Mentions) > 0 {
-		ctxInfo.MentionedJID, set = p.Mentions, true
+	if len(mentions) > 0 {
+		ctxInfo.MentionedJID, set = mentions, true
 	}
 	if q, ok := c.quote(p.Quote); p.Quote != "" && ok {
 		ctxInfo.StanzaID = &p.Quote
@@ -112,6 +115,45 @@ func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part,
 		ext.ContextInfo = ctxInfo
 	}
 	return &waE2E.Message{ExtendedTextMessage: ext}, nil
+}
+
+// tags is a group part's text and the people it mentions: those the part
+// names, and each handle in its text that is one of the group's members,
+// at most mention.KeptMax, tagged by the address the group sends them at.
+// A handle nobody in the group has stays plain text, as nobody is tagged
+// by a guessed address, and members that cannot be read tag nobody new:
+// the part still goes.
+func (a *Accounts) tags(ctx context.Context, c *conn, cli Client, to types.JID, p gwa.Part) (string, []string) {
+	handles := gwa.Handles(p.Text)
+	if to.Server != types.GroupServer || len(handles) == 0 {
+		return p.Text, p.Mentions
+	}
+	by, err := c.members(ctx, cli, to, a.now())
+	if err != nil {
+		a.logger.WarnContext(ctx, "whatsapp: a group's members were not read; its handles are sent untagged",
+			"channel_id", c.channel.ID, "error", err)
+		return p.Text, p.Mentions
+	}
+	mentions := slices.Clone(p.Mentions)
+	retag := map[string]string{}
+	tagged := 0
+	for _, h := range handles {
+		j, ok := by[h]
+		if !ok {
+			continue
+		}
+		if tagged == mention.KeptMax {
+			break
+		}
+		tagged++
+		if !slices.Contains(mentions, j.String()) {
+			mentions = append(mentions, j.String())
+		}
+		if j.User != h {
+			retag[h] = j.User
+		}
+	}
+	return gwa.Retag(p.Text, retag), mentions
 }
 
 // document uploads a file and is the message naming it. WhatsApp keeps
