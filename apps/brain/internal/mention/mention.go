@@ -1,0 +1,273 @@
+// Package mention is how a message's mentions are shown to a model: by
+// name, with a handle to name them back by, and never a phone number.
+package mention
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	// TokenMax bounds a mention's Token and Handle, which name one person: an
+	// address, never a sentence.
+	TokenMax = 64
+	// KeptMax is how many of a message's mentions are kept with it. Past it
+	// a mention is not kept, and Show hides it if it looks like a number.
+	KeptMax = 32
+	// NumberDigits is how many digits make something look like a phone
+	// number: a phone number has at least seven, a LID thirteen or more.
+	NumberDigits = 7
+	// readMax bounds how many mentions Keep reads of one message.
+	readMax = 1000
+)
+
+// Named is one person a message mentions, as a model is shown them. Token is
+// the text the message names them by, exactly as sent ("@55293492875486").
+// Name is who they are, empty when nobody knows. Handle is what the model is
+// shown to name them back by, empty when it may be shown none: a phone
+// number never is, and a provider that knows only a number leaves it empty.
+// Self is the account itself, shown as "you".
+type Named struct {
+	Token  string `json:"token"`
+	Name   string `json:"name,omitempty"`
+	Handle string `json:"handle,omitempty"`
+	Self   bool   `json:"self,omitempty"`
+}
+
+// Mentions are a message's mentions once Keep has held them to its rules:
+// the only mentions Show takes.
+type Mentions []Named
+
+// shown is what a model reads in place of the token.
+func (n Named) shown() string {
+	switch {
+	case n.Self:
+		return "you"
+	case n.Name != "" && n.Handle != "":
+		return n.Name + " (" + n.Handle + ")"
+	case n.Name != "":
+		return n.Name
+	case n.Handle != "":
+		return n.Handle
+	default:
+		return "someone"
+	}
+}
+
+// Keep is what a message keeps of the mentions named in it: of the first
+// readMax, each whose token stands whole in text and is no longer than
+// TokenMax, once per token, its name made plain and its handle kept only if
+// it is one, at most KeptMax. A mention with no name is kept too, so Show
+// knows its token is a handle it may show and not a number to hide.
+func Keep(text string, named []Named) Mentions {
+	var out Mentions
+	seen := map[string]bool{}
+	for _, n := range named[:min(len(named), readMax)] {
+		if len(out) == KeptMax {
+			break
+		}
+		if n.Token == "" || utf8.RuneCountInString(n.Token) > TokenMax || seen[n.Token] || !InText(text, n.Token) {
+			continue
+		}
+		seen[n.Token] = true
+		n.Handle = handleOrNone(n.Handle)
+		if !n.Self {
+			n.Name = plainName(n.Name)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// plainName is a name with nothing in it that reads as a handle, a number or
+// the account: brackets and @ are taken out, so "Boss (@555)" cannot pose as
+// a mention; a name holding NumberDigits digits in a row, spaces and + - .
+// between them aside, is no name at all, so "Alexander 98765 43210" does not
+// carry a number in; and "you" is the account's alone.
+func plainName(name string) string {
+	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r == '(' || r == ')' || r == '@' {
+			return -1
+		}
+		return r
+	}, name)), " ")
+	if strings.EqualFold(name, "you") || holdsNumber(name) {
+		return ""
+	}
+	return name
+}
+
+// holdsNumber is whether s has NumberDigits digits in a row, spaces and
+// + - . between them aside.
+func holdsNumber(s string) bool {
+	run := 0
+	for _, r := range s {
+		switch {
+		case unicode.IsDigit(r):
+			if run++; run == NumberDigits {
+				return true
+			}
+		case r == ' ' || r == '+' || r == '-' || r == '.':
+		default:
+			run = 0
+		}
+	}
+	return false
+}
+
+// handleOrNone is a handle that is @ and letters or digits only, within
+// TokenMax; anything else is none, and the person is shown by name.
+func handleOrNone(handle string) string {
+	if len(handle) < 2 || handle[0] != '@' || utf8.RuneCountInString(handle) > TokenMax {
+		return ""
+	}
+	for _, r := range handle[1:] {
+		if !isWordRune(r) {
+			return ""
+		}
+	}
+	return handle
+}
+
+// Show is text as a model is shown it, in one pass:
+//
+//   - an @ followed by NumberDigits or more digits is a kept mention's, shown
+//     by who it names, or, kept by none, someone: it may be a phone number,
+//     so it is hidden whatever text touches it, unless a domain follows it
+//     ("user@1234567.com" is an address, left as it is);
+//   - any other kept mention's token is replaced where it stands whole, with
+//     no letter or digit on either side, the longest first where tokens
+//     share a start.
+//
+// A replacement is never read again, so a name that holds a token is shown
+// as it is, and a token right after one still stands whole.
+func Show(text string, kept Mentions) string {
+	byToken := make(map[string]Named, len(kept))
+	for _, n := range kept {
+		byToken[n.Token] = n
+	}
+	others := slices.Clone(kept)
+	slices.SortStableFunc(others, func(a, b Named) int { return len(b.Token) - len(a.Token) })
+	var b strings.Builder
+	prev := rune(-1)
+	for i := 0; i < len(text); {
+		if text[i] == '@' {
+			if tok, ok := numberAt(text, i); ok {
+				if n, kept := byToken[tok]; kept {
+					b.WriteString(n.shown())
+				} else {
+					b.WriteString("someone")
+				}
+				prev = -1
+				i += len(tok)
+				continue
+			}
+			if n, ok := tokenAt(text, i, prev, others); ok {
+				b.WriteString(n.shown())
+				prev = -1
+				i += len(n.Token)
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(text[i:])
+		b.WriteString(text[i : i+size])
+		prev = r
+		i += size
+	}
+	return b.String()
+}
+
+// numberAt is the token at text[i:], an @ there, when it may be a phone
+// number: @ and NumberDigits or more digits, not followed by a domain.
+func numberAt(text string, i int) (string, bool) {
+	end := i + 1
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
+	}
+	if end-i-1 < NumberDigits || domainAt(text, end) {
+		return "", false
+	}
+	return text[i:end], true
+}
+
+// domainAt is whether a domain starts at text[i:]: a dot, then a letter.
+func domainAt(text string, i int) bool {
+	if i+1 >= len(text) || text[i] != '.' {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(text[i+1:])
+	return unicode.IsLetter(r)
+}
+
+// Render is a message's text as a model is shown it, from its mentions as
+// the message keeps them. What does not read is no mentions: Show then hides
+// every token that may be a number, so it fails closed.
+func Render(text string, stored []byte) string {
+	return Show(text, decode(stored))
+}
+
+// InText is whether token stands whole somewhere in text.
+func InText(text, token string) bool {
+	if token == "" {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], token)
+		if j < 0 {
+			return false
+		}
+		at := i + j
+		prev, _ := utf8.DecodeLastRuneInString(text[:at])
+		if _, ok := tokenAt(text, at, prev, []Named{{Token: token}}); ok {
+			return true
+		}
+		i = at + 1
+	}
+}
+
+// tokenAt is the mention whose token stands whole at text[i:], prev being the
+// rune before it.
+func tokenAt(text string, i int, prev rune, named []Named) (Named, bool) {
+	if isWordRune(prev) {
+		return Named{}, false
+	}
+	for _, n := range named {
+		if n.Token == "" || !strings.HasPrefix(text[i:], n.Token) {
+			continue
+		}
+		end := i + len(n.Token)
+		if next, _ := utf8.DecodeRuneInString(text[end:]); end < len(text) && isWordRune(next) {
+			continue
+		}
+		return n, true
+	}
+	return Named{}, false
+}
+
+// isWordRune is a rune a token may not touch.
+func isWordRune(r rune) bool {
+	return r >= 0 && (unicode.IsLetter(r) || unicode.IsDigit(r))
+}
+
+// Encode is kept mentions as a message stores them, nil for none.
+// json.Marshal cannot fail on a slice of string and bool fields.
+func Encode(kept Mentions) []byte {
+	if len(kept) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(kept)
+	return b
+}
+
+// decode is what a message stores, read back: none when nothing reads. What
+// it stored was kept by Keep when it was written.
+func decode(stored []byte) Mentions {
+	var named Mentions
+	if err := json.Unmarshal(stored, &named); err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(named, func(n Named) bool { return n.Token == "" })
+}
