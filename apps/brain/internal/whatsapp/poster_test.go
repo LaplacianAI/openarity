@@ -442,3 +442,88 @@ func TestAPartTagsAtMostKeptMax(t *testing.T) {
 		t.Errorf("tagged %d; want %d", len(mentions), mention.KeptMax)
 	}
 }
+
+// A part sent before asks nothing of WhatsApp; one that quotes and tags
+// carries both.
+func TestATaggedPartIsSentOnceAndKeepsItsQuote(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	quoted := incoming("Q1", &waE2E.Message{Conversation: proto.String("who is coming?")})
+	quoted.Info.Chat, quoted.Info.IsGroup = walkers, true
+	cli.emit(quoted)
+	eventually(t, "the message taken", func() bool { return len(f.receiver.delivered()) == 1 })
+
+	body, err := json.Marshal(gwa.Part{ID: "group-1:0", To: walkers.String(), Text: "@55293492875486 is", Quote: "Q1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := gateway.OutboundRequest{URL: gwa.SendURL, Body: body}
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatal(err)
+	}
+	ci := cli.sent[0].msg.GetExtendedTextMessage().GetContextInfo()
+	if ci.GetStanzaID() != "Q1" || !slices.Equal(ci.GetMentionedJID(), []string{dLID.String()}) {
+		t.Errorf("context %+v; want the quote and the tag", ci)
+	}
+
+	asks := cli.groupAsks
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatal(err)
+	}
+	if len(cli.sent) != 1 || cli.groupAsks != asks {
+		t.Errorf("a part sent before sent again (%d) or asked (%d)", len(cli.sent), cli.groupAsks-asks)
+	}
+}
+
+// The account's own handle tags nobody, by its number or its LID: a reply
+// never mentions its sender.
+func TestAPartNeverTagsTheAccountItself(t *testing.T) {
+	pn := types.NewJID(linkedJID.User, types.DefaultUserServer)
+	lid := types.NewJID("88888888888888", types.HiddenUserServer)
+	for name, me := range map[string]types.JID{"by number": pn, "by LID": lid} {
+		t.Run(name, func(t *testing.T) {
+			f, ch, cli := connected(t)
+			f.a.conn(ch).device().LID = lid
+			g := groupOf(me == pn)
+			g.Participants = append(g.Participants, types.GroupParticipant{JID: me, LID: lid, PhoneNumber: pn})
+			cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+			if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@"+me.User+" and @55293492875486")); err != nil {
+				t.Fatal(err)
+			}
+			if _, mentions := sentText(cli, 0); len(mentions) != 1 || slices.Contains(mentions, me.String()) {
+				t.Errorf("mentioning %v; want the member alone", mentions)
+			}
+		})
+	}
+}
+
+// Parts posted at once to two groups each tag their own group's members.
+func TestPartsToTwoGroupsAtOnceTagTheirOwn(t *testing.T) {
+	f, ch, cli := connected(t)
+	other := types.NewJID("120363000000000001", types.GroupServer)
+	g := &types.GroupInfo{JID: other, Participants: []types.GroupParticipant{{JID: kLID, LID: kLID}}}
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false), other: g}
+	errs := make(chan error, 2)
+	for i, to := range []types.JID{walkers, other} {
+		go func() {
+			body, _ := json.Marshal(gwa.Part{ID: fmt.Sprintf("race-%d:0", i), To: to.String(), Text: "@55293492875486 @180204043514073"})
+			errs <- f.a.Post(t.Context(), ch, gateway.OutboundRequest{URL: gwa.SendURL, Body: body})
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli.mu.Lock()
+	defer cli.mu.Unlock()
+	for _, s := range cli.sent {
+		want := []string{dLID.String(), kLID.String()}
+		if s.to == other {
+			want = []string{kLID.String()}
+		}
+		if got := s.msg.GetExtendedTextMessage().GetContextInfo().GetMentionedJID(); !slices.Equal(got, want) {
+			t.Errorf("to %v mentioning %v, want %v", s.to, got, want)
+		}
+	}
+}

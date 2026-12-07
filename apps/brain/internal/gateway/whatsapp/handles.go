@@ -4,19 +4,20 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 )
 
-const (
-	// handleMin and handleMax bound the digits of a handle the model may
-	// write back: a LID or a phone number's user, never a short number.
-	handleMin = 5
-	handleMax = 20
-)
+// handleMax bounds the digits of a handle the model may write back: a LID
+// or a phone number's user. Its least is mention.NumberDigits, as fewer is
+// nothing a model is shown as a handle.
+const handleMax = 20
 
 // Handles are the digits of each handle text holds, once each, in order:
-// an @ and handleMin to handleMax digits, with no letter or digit touching
-// either side, as HandleOf writes one. "@55293492875486" is one;
-// "a@5529…", "@12" and "@5529…x" are not.
+// an @ and mention.NumberDigits to handleMax digits, as HandleOf writes one,
+// with no letter, digit or _ touching either side and no domain after it.
+// "@55293492875486" is one; "a@5529…", "@12", "@5529…x" and "@1234567.com"
+// are not.
 func Handles(text string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -60,7 +61,7 @@ func eachHandle(text string, f func(start, end int, digits string)) {
 			end++
 		}
 		i = end
-		if n := end - start - 1; n < handleMin || n > handleMax {
+		if n := end - start - 1; n < mention.NumberDigits || n > handleMax || mention.DomainAt(text, end) {
 			continue
 		}
 		prev, _ := utf8.DecodeLastRuneInString(text[:start])
@@ -72,4 +73,6 @@ func eachHandle(text string, f func(start, end int, digits string)) {
 	}
 }
 
-func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+// isWord is a rune a handle may not touch: one that would make it part of a
+// word, a number or a name like snake_case.
+func isWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }

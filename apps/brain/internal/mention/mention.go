@@ -187,14 +187,16 @@ func numberAt(text string, i int) (string, bool) {
 	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
 		end++
 	}
-	if end-i-1 < NumberDigits || domainAt(text, end) {
+	if end-i-1 < NumberDigits || DomainAt(text, end) {
 		return "", false
 	}
 	return text[i:end], true
 }
 
-// domainAt is whether a domain starts at text[i:]: a dot, then a letter.
-func domainAt(text string, i int) bool {
+// DomainAt is whether a domain starts at text[i:]: a dot, then a letter.
+// Digits it follows are part of an address ("user@1234567.com"), never a
+// mention.
+func DomainAt(text string, i int) bool {
 	if i+1 >= len(text) || text[i] != '.' {
 		return false
 	}

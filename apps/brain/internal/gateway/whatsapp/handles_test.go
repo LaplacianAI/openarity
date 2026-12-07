@@ -5,24 +5,37 @@ import (
 	"testing"
 )
 
-// A handle is an @ and a LID's or a phone number's digits, standing alone.
+// A handle is an @ and a LID's or a phone number's digits, standing alone,
+// as the model was shown it.
 func TestAHandleIsDigitsAfterAnAtStandingAlone(t *testing.T) {
-	for text, want := range map[string][]string{
-		"@55293492875486 walk?":             {"55293492875486"},
-		"ask @55293492875486, @1802040435":  {"55293492875486", "1802040435"},
-		"(@12345) and @12345 again":         {"12345"},
-		"@55293492875486\n@180204043514073": {"55293492875486", "180204043514073"},
-		"a@55293492875486":                  nil,
-		"é@55293492875486":                  nil,
-		"@12 and @1234":                     nil,
-		"@55293492875486x":                  nil,
-		"@123456789012345678901":            nil,
-		"@@55293492875486":                  {"55293492875486"},
-		"no handle at all, just @":          nil,
+	for _, c := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"a LID", "@55293492875486 walk?", []string{"55293492875486"}},
+		{"two, by comma", "ask @55293492875486, @1802040435", []string{"55293492875486", "1802040435"}},
+		{"one twice", "(@1234567) and @1234567 again", []string{"1234567"}},
+		{"a line apart", "@55293492875486\n@180204043514073", []string{"55293492875486", "180204043514073"}},
+		{"in bold", "*@55293492875486*", []string{"55293492875486"}},
+		{"before 's", "@55293492875486's turn", []string{"55293492875486"}},
+		{"after @@", "@@55293492875486", []string{"55293492875486"}},
+		{"after a letter", "a@55293492875486", nil},
+		{"after an accent", "é@55293492875486", nil},
+		{"after _", "snake_@55293492875486", nil},
+		{"before _", "@55293492875486_x", nil},
+		{"before a letter", "@55293492875486x", nil},
+		{"before CJK", "@55293492875486你好", nil},
+		{"too few digits", "@12 and @123456", nil},
+		{"too many digits", "@123456789012345678901", nil},
+		{"an address", "x@1234567.com and @1234567.org", nil},
+		{"a sentence's end", "ask @1234567.", []string{"1234567"}},
+		{"a lone @", "no handle at all, just @", nil},
 	} {
-		if got := Handles(text); !slices.Equal(got, want) {
-			t.Errorf("Handles(%q) = %q, want %q", text, got, want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if got := Handles(c.text); !slices.Equal(got, c.want) {
+				t.Errorf("Handles(%q) = %q, want %q", c.text, got, c.want)
+			}
+		})
 	}
 }
 
@@ -30,15 +43,17 @@ func TestAHandleIsDigitsAfterAnAtStandingAlone(t *testing.T) {
 // leaves every other one and every longer number as it is.
 func TestRetagRewritesOnlyWholeHandlesItIsGiven(t *testing.T) {
 	to := map[string]string{"55293492875486": "919876543210", "919876543210": "11111"}
-	for text, want := range map[string]string{
-		"@55293492875486 walk?":                 "@919876543210 walk?",
-		"@55293492875486 @55293492875486":       "@919876543210 @919876543210",
-		"@552934928754860 and a@55293492875486": "@552934928754860 and a@55293492875486",
-		"@180204043514073 stays":                "@180204043514073 stays",
-		"@919876543210":                         "@11111",
+	for _, c := range []struct{ name, text, want string }{
+		{"one", "@55293492875486 walk?", "@919876543210 walk?"},
+		{"twice", "@55293492875486 @55293492875486", "@919876543210 @919876543210"},
+		{"not inside others", "@552934928754860 and a@55293492875486", "@552934928754860 and a@55293492875486"},
+		{"not given", "@180204043514073 stays", "@180204043514073 stays"},
+		{"not read again", "@919876543210", "@11111"},
 	} {
-		if got := Retag(text, to); got != want {
-			t.Errorf("Retag(%q) = %q, want %q", text, got, want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if got := Retag(c.text, to); got != c.want {
+				t.Errorf("Retag(%q) = %q, want %q", c.text, got, c.want)
+			}
+		})
 	}
 }
