@@ -586,10 +586,12 @@ type InsertWaitingReplyParams struct {
 	RunID    uuid.UUID
 }
 
-// What a top-level run said as it parked to wait for sandbox room, sent as a
-// step is but whatever the channel's reply mode: nobody is asked anything,
-// and without it the person hears nothing until the run carries on. Named by
-// its waiting event, so a park retried is sent once.
+// What a top-level run said as it parked, when nobody is asked anything: it
+// waits for sandbox room or an answer, or its approvals were all given before
+// it parked and it is queued again at once. Sent as a step is but whatever
+// the channel's reply mode: without it the person hears nothing until the run
+// carries on, or never hears those words. Named by its waiting event, so a
+// park retried is sent once.
 func (q *Queries) InsertWaitingReply(ctx context.Context, arg InsertWaitingReplyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertWaitingReply, arg.Text, arg.EventSeq, arg.RunID)
 	if err != nil {
