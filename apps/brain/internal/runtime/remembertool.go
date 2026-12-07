@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -39,16 +38,13 @@ func (b *Builder) WithMemoryRequests(s MemoryRequestStore) *Builder {
 	return b
 }
 
-// requesting holds a run's count and its next request together, so parallel
-// calls of one run cannot both pass at nine. A run runs in one process, so a
-// lock in the process is the run's; runs share a stripe only by chance.
-var requesting [64]sync.Mutex
-
-func requestingFor(run uuid.UUID) *sync.Mutex { return &requesting[run[15]%byte(len(requesting))] }
-
 // rememberTool is the tool. With no store, as in a replay, it is a stand-in
 // that queues nothing.
 type rememberTool struct {
+	// mu holds the run's count and its next request together, so parallel
+	// calls of one turn cannot both pass at nine: they are calls of this
+	// one tool, which is built for the run in the process running it.
+	mu    sync.Mutex
 	store MemoryRequestStore
 	run   db.Run
 	// agent is the run's agent; nil for the built-in hub, which has no row.
@@ -58,27 +54,36 @@ type rememberTool struct {
 	sess     *db.GetMemorySessionRow
 	maxChars int
 	user     bool
-	hasModel bool
 	kick     func(id uuid.UUID)
 }
 
-// rememberFor is the tool for a run of a team with memory on: never the
-// builder's. A replay holds a stand-in.
-func (b *Builder) rememberFor(run db.Run, a db.Agent, sess *db.GetMemorySessionRow, set db.TeamSetting) (agent.Tool, bool) {
+// remembers is whether a run holds remember: a run of a team with memory on
+// and a model to sort requests with, never the builder's. A replay holds a
+// stand-in.
+func (b *Builder) remembers(run db.Run, set db.TeamSetting) bool {
 	if run.Builder || !set.Memory {
+		return false
+	}
+	return b.replay || (b.memoryRequests != nil && sortsWith(set))
+}
+
+// sortsWith is whether a team has a model to sort requests with: its judge
+// model or its own, as the memory job picks.
+func sortsWith(set db.TeamSetting) bool {
+	return (set.ModelName != nil && set.ModelMaxTokens != nil) ||
+		(set.JudgeModelName != nil && set.JudgeModelMaxTokens != nil)
+}
+
+func (b *Builder) rememberFor(run db.Run, a db.Agent, sess *db.GetMemorySessionRow, set db.TeamSetting) (agent.Tool, bool) {
+	if !b.remembers(run, set) {
 		return agent.Tool{}, false
 	}
 	if b.replay {
 		return (&rememberTool{run: run}).tool(), true
 	}
-	if b.memoryRequests == nil {
-		return agent.Tool{}, false
-	}
 	t := &rememberTool{
 		store: b.memoryRequests, run: run, sess: sess,
 		maxChars: int(set.MemoryMaxChars), user: set.MemoryUser,
-		hasModel: (set.ModelName != nil && set.ModelMaxTokens != nil) ||
-			(set.JudgeModelName != nil && set.JudgeModelMaxTokens != nil),
 		kick: b.kickMemory,
 	}
 	if a.ID != uuid.Nil {
@@ -121,33 +126,15 @@ func (t *rememberTool) invoke(ctx context.Context, raw json.RawMessage) (string,
 		return "", fmt.Errorf("the arguments are not what %s takes, a text and a scope: %w", RememberToolName, err)
 	}
 	if t.store == nil {
-		return "", errors.New("nothing was kept: this run is a replay of a past one")
+		return "", notKept("this run is a replay of a past one")
 	}
 	scope, err := t.check(a)
 	if err != nil {
 		return "", err
 	}
-
-	mu := requestingFor(t.run.ID)
-	mu.Lock()
-	defer mu.Unlock()
-	asked, err := t.store.CountRunMemoryRequests(ctx, t.run.ID)
+	id, err := t.queue(ctx, scope, a)
 	if err != nil {
-		return "", fmt.Errorf("nothing was kept: %w", err)
-	}
-	if asked >= requestsPerRun {
-		return "", fmt.Errorf("nothing was kept: this run has asked to remember %d things, the most a run asks", requestsPerRun)
-	}
-	outsider, err := t.store.SessionHasOutsider(ctx, db.SessionHasOutsiderParams{SessionID: t.run.SessionID, TeamID: t.run.TeamID})
-	if err != nil {
-		return "", fmt.Errorf("nothing was kept: %w", err)
-	}
-	id, err := t.store.InsertMemoryRequest(ctx, db.InsertMemoryRequestParams{
-		TeamID: t.run.TeamID, RunID: &t.run.ID, SessionID: &t.run.SessionID, AgentID: t.agent, UserID: t.run.UserID,
-		Scope: string(scope), Text: a.Text, Always: a.Always, Correction: a.Correction, Outsider: outsider,
-	})
-	if err != nil {
-		return "", fmt.Errorf("nothing was kept: %w", err)
+		return "", err
 	}
 	if t.kick != nil {
 		t.kick(id)
@@ -158,15 +145,45 @@ func (t *rememberTool) invoke(ctx context.Context, raw json.RawMessage) (string,
 	return "Noted. It is kept once a person approves it in Improvements.", nil
 }
 
+// queue writes the request, held to the run's cap.
+func (t *rememberTool) queue(ctx context.Context, scope memory.Scope, a rememberArgs) (uuid.UUID, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	asked, err := t.store.CountRunMemoryRequests(ctx, t.run.ID)
+	if err != nil {
+		return uuid.Nil, notKept(err)
+	}
+	if asked >= requestsPerRun {
+		return uuid.Nil, notKept(fmt.Sprintf("this run has asked to remember %d things, the most a run asks", requestsPerRun))
+	}
+	outsider, err := t.store.SessionHasOutsider(ctx, db.SessionHasOutsiderParams{SessionID: t.run.SessionID, TeamID: t.run.TeamID})
+	if err != nil {
+		return uuid.Nil, notKept(err)
+	}
+	id, err := t.store.InsertMemoryRequest(ctx, db.InsertMemoryRequestParams{
+		TeamID: t.run.TeamID, RunID: &t.run.ID, SessionID: &t.run.SessionID, AgentID: t.agent, UserID: t.run.UserID,
+		Scope: string(scope), Text: a.Text, Always: a.Always, Correction: a.Correction, Outsider: outsider,
+	})
+	if err != nil {
+		return uuid.Nil, notKept(err)
+	}
+	return id, nil
+}
+
+// notKept is a refusal the agent can tell the person as it is.
+func notKept(why any) error {
+	if err, ok := why.(error); ok {
+		return fmt.Errorf("nothing was kept: %w", err)
+	}
+	return fmt.Errorf("nothing was kept: %v", why)
+}
+
 // check is whether the run may ask for this, said as one sentence the agent
 // can tell the person when it may not.
 func (t *rememberTool) check(a rememberArgs) (memory.Scope, error) {
 	scope, ok := memory.ParseScope(a.Scope)
 	if !ok {
-		return "", errors.New("nothing was kept: scope is user, conversation, agent or team")
-	}
-	if !t.hasModel {
-		return "", errors.New("nothing was kept: the team has no model to sort memories with; a person can set one in the team's settings")
+		return "", notKept("scope is user, conversation, agent or team")
 	}
 	switch scope {
 	case memory.User:
@@ -175,11 +192,11 @@ func (t *rememberTool) check(a rememberArgs) (memory.Scope, error) {
 		}
 	case memory.Conversation:
 		if t.sess == nil || !memory.GroupKind(t.sess.Kind) {
-			return "", errors.New("nothing was kept: there is no group conversation here to remember it for")
+			return "", notKept("there is no group conversation here to remember it for")
 		}
 	case memory.Agent:
 		if t.agent == nil {
-			return "", errors.New("nothing was kept: the built-in hub has no memory of its own; ask for the team's")
+			return "", notKept("the built-in hub has no memory of its own; ask for the team's")
 		}
 	case memory.Team:
 	}
@@ -187,7 +204,11 @@ func (t *rememberTool) check(a rememberArgs) (memory.Scope, error) {
 		return scope, nil
 	}
 	if _, err := memory.CheckText(a.Text, t.maxChars); err != nil {
-		return "", fmt.Errorf("nothing was kept: %w", err)
+		return "", notKept(err)
+	}
+	// Refused before it is stored: the request keeps its text.
+	if what := memory.LooksSecret(a.Text); what != "" {
+		return "", notKept("it looks like " + what + ", and a memory is told to every run it reaches")
 	}
 	return scope, nil
 }
@@ -197,12 +218,12 @@ func (t *rememberTool) check(a rememberArgs) (memory.Scope, error) {
 // watcher runs in.
 func (t *rememberTool) forThePerson() error {
 	if !t.user {
-		return errors.New("nothing was kept: people's own memory is off for this team")
+		return notKept("people's own memory is off for this team")
 	}
 	s := t.sess
 	if s == nil || !memory.DirectKind(s.Kind) || s.Automated ||
 		s.UserID == nil || t.run.UserID == nil || *s.UserID != *t.run.UserID {
-		return errors.New("nothing was kept: only the person can ask for their own memory, in their own chat")
+		return notKept("only the person can ask for their own memory, in their own chat")
 	}
 	return nil
 }

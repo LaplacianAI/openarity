@@ -276,7 +276,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	var held catalogue
 	if a.ID != uuid.Nil {
 		held, err = b.tools(ctx, a.ID, l.Narrow,
-			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks, show: shows}, gates, &built)
+			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks, show: shows, remember: b.remembers(run, settings)}, gates, &built)
 		if err != nil {
 			built.Close()
 			return Built{}, err
@@ -726,7 +726,7 @@ var toolNameShape = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 // reservedFor is which of the brain's own tools a run holds, whose names an
 // MCP server's tool may not take.
-type reservedFor struct{ hub, web, browse, work, reply, ask, show bool }
+type reservedFor struct{ hub, web, browse, work, reply, ask, show, remember bool }
 
 func reserved(name string, r reservedFor) bool {
 	switch name {
@@ -750,6 +750,8 @@ func reserved(name string, r reservedFor) bool {
 		return r.ask
 	case ShowToolName:
 		return r.show
+	case RememberToolName:
+		return r.remember
 	}
 	if slices.Contains(BrowserToolNames, name) {
 		return r.browse

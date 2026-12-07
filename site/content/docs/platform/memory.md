@@ -88,8 +88,8 @@ Windows line ending is kept as a newline.
 An edit keeps the old memory as **replaced**; dropping one keeps it as
 **dropped**. Either can be restored, and a memory's history lists every
 version. Your own memory is different: an edit replaces it, and deleting one,
-or forgetting everything, deletes it. Leaving a team deletes what its agents
-remember about you.
+or forgetting everything, deletes it, with what agents asked to remember for
+you. Leaving a team deletes what its agents remember about you.
 
 Since memory is never kept in the conversation, editing, dropping or deleting
 a memory takes it out of the next turn, in that conversation as in any other.
@@ -102,11 +102,13 @@ conversation's history, as every message does.
 
 An agent can ask to remember something itself, with its `remember` tool: a
 fact it heard, a decision, or a correction of something it was told. It says
-whose memory it should be, and the answer comes at once:
+whose memory it should be, and is told at once that the request was noted;
+the request itself is sorted in the background, usually within a minute:
 
 - **Your own**, asked in your own chat with the agent, is kept for you
-  without anyone approving it. Nowhere else can an agent ask for your memory:
-  not in a group, not in someone else's chat, not in a schedule's.
+  without anyone approving it, as long as you may write your own by hand: a
+  guest keeps none. Nowhere else can an agent ask for your memory: not in a
+  group, not in someone else's chat, not in a schedule's.
 - **The team's, an agent's or a group conversation's** waits under
   **Improvements** until someone approves it. Deciding it takes
   `improvement:approve` and what writing that memory by hand takes, above; a
@@ -116,20 +118,23 @@ whose memory it should be, and the answer comes at once:
 Each request is sorted in the background by one call to the team's judge
 model, or its model if it has none:
 
-- **Screened.** It is refused if it looks like a key or a token, holds an
-  invisible character, is not a lasting fact, or tells the model what to do
-  rather than stating something.
+- **Screened.** It is refused if it looks like a key, a token, a password or
+  an address with a password in it, holds an invisible character, is not a
+  lasting fact, or tells the model what to do rather than stating something.
+  The agent is refused one that looks like a secret before it is stored.
 - **Made clear on its own.** It is written as a sentence a later reader
   understands, with every date made absolute in the team's time zone:
   "tomorrow" becomes the date it means, and "until Friday" its last day.
-- **Compared with what its owner already remembers.** A duplicate is not kept
+- **Compared with what its owner already remembers,** and with what is
+  already waiting for approval for it. A duplicate is not kept or proposed
   twice, and a fact that replaces or corrects one edits that memory rather
-  than adding another. A correction with nothing true to keep drops the
-  memory.
+  than adding another. Only a request the agent marks as a correction, with
+  nothing true to keep, drops a memory.
 
-A run asks at most 10 times. A team with no model can have nothing sorted, so
-the agent is told why and can say so. The agent is not told later when a
-request was refused.
+A run asks at most 10 times. An agent of a team with no model has no
+`remember`, since nothing could sort what it asks. Nobody is told later when
+a request was refused, and a refused or duplicate request is deleted after 30
+days.
 
 ## Settings
 

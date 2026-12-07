@@ -30,15 +30,25 @@ SET status = sqlc.arg(status), memory_id = sqlc.narg(memory_id), proposal_id = s
 WHERE id = sqlc.arg(id) AND status = 'queued';
 
 -- Requests still queued a while after they were asked: a kick that was
--- lost, or a try that ended without finishing. Oldest first.
+-- lost, or a try that ended without finishing. Oldest first, a page after
+-- the cursor, so a page of requests the model keeps failing on does not
+-- hide the ones behind it.
 -- name: ListUnstartedMemoryRequests :many
 SELECT id, created_at FROM memory_requests
 WHERE status = 'queued' AND created_at < now() - make_interval(secs => sqlc.arg(after_seconds)::int)
-ORDER BY created_at
+  AND (created_at, id) > (sqlc.arg(after_created)::timestamptz, sqlc.arg(after_id)::uuid)
+ORDER BY created_at, id
 LIMIT sqlc.arg(page_size);
 
+-- Requests refused or found a duplicate a while ago: nothing points at them,
+-- and their text is what someone said.
+-- name: DeleteSettledMemoryRequests :execrows
+DELETE FROM memory_requests
+WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => sqlc.arg(after_days)::int);
+
 -- What sorting a request reads: the team's settings for memory, its model
--- and its zone, and the run's input.
+-- and its zone. A team that never saved its settings has memory's defaults,
+-- memory.DefaultMaxChars and memory.DefaultMaxPerOwner.
 -- name: GetMemorySortSettings :one
 SELECT coalesce(ts.memory, true)::bool AS memory, coalesce(ts.memory_user, true)::bool AS memory_user,
        coalesce(ts.memory_max_chars, 500)::int AS max_chars,
@@ -56,6 +66,17 @@ WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope) AND status = 'acti
   AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
   AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
+ORDER BY created_at, id
+LIMIT sqlc.arg(page_size);
+
+-- New memories proposed for an owner and waiting for approval, which a
+-- request may say the same as.
+-- name: ListOwnerWaitingMemories :many
+SELECT id, (after -> 'memory' ->> 'text')::text AS text FROM improvement_proposals
+WHERE team_id = sqlc.arg(team_id) AND status = 'waiting' AND kind = 'memory_new'
+  AND after -> 'memory' ->> 'scope' = sqlc.arg(scope)::text
+  AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM sqlc.narg(agent_id)::uuid::text
+  AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM sqlc.narg(session_id)::uuid::text
 ORDER BY created_at, id
 LIMIT sqlc.arg(page_size);
 

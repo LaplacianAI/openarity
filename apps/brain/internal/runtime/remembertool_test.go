@@ -82,10 +82,20 @@ func (f *rememberFixture) direct() *db.GetMemorySessionRow {
 
 func (f *rememberFixture) call(t *testing.T, sess *db.GetMemorySessionRow, args map[string]any) (string, error) {
 	t.Helper()
+	return invokeRemember(t, f.tool(t, sess), args)
+}
+
+func (f *rememberFixture) tool(t *testing.T, sess *db.GetMemorySessionRow) agent.Tool {
+	t.Helper()
 	tool, ok := f.builder.rememberFor(f.run, f.agent, sess, f.set)
 	if !ok {
 		t.Fatal("no remember tool")
 	}
+	return tool
+}
+
+func invokeRemember(t *testing.T, tool agent.Tool, args map[string]any) (string, error) {
+	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -160,13 +170,14 @@ func TestEachScopeIsAskedForWhereItBelongs(t *testing.T) {
 	}
 }
 
-// A run asks at most ten times, even all at once; a refused call queues
-// nothing.
+// A run asks at most ten times, even all at once in one turn; a refused
+// call queues nothing.
 func TestARunAsksAtMostTenTimes(t *testing.T) {
 	f := newRememberFixture()
+	tool := f.tool(t, nil)
 	var wg sync.WaitGroup
 	for range 15 {
-		wg.Go(func() { _, _ = f.call(t, nil, map[string]any{"text": "Prod runs on GKE.", "scope": "team"}) })
+		wg.Go(func() { _, _ = invokeRemember(t, tool, map[string]any{"text": "Prod runs on GKE.", "scope": "team"}) })
 	}
 	wg.Wait()
 	if n := f.store.count(); n != requestsPerRun {
@@ -187,6 +198,7 @@ func TestARequestIsHeldToTheRules(t *testing.T) {
 		"too long":               {"text": strings.Repeat("x", 501), "scope": "team"},
 		"empty":                  {"text": "  ", "scope": "team"},
 		"no such scope":          {"text": "x", "scope": "world"},
+		"a secret":               {"text": "The deploy key is ghp_abcdefghijklmnopqrstuvwxyz0123456789.", "scope": "team"},
 	} {
 		if _, err := f.call(t, nil, args); err == nil {
 			t.Errorf("%s was queued", name)
@@ -196,9 +208,8 @@ func TestARequestIsHeldToTheRules(t *testing.T) {
 		t.Errorf("a correction with no text: %v", err)
 	}
 
-	f.set.ModelName = nil
-	if _, err := f.call(t, nil, map[string]any{"text": "x", "scope": "team"}); err == nil || !strings.Contains(err.Error(), "no model") {
-		t.Errorf("no model: err = %v", err)
+	if f.store.count() != 1 {
+		t.Errorf("queued %d, want only the correction", f.store.count())
 	}
 	f = newRememberFixture()
 	f.set.MemoryUser = false
@@ -207,8 +218,9 @@ func TestARequestIsHeldToTheRules(t *testing.T) {
 	}
 }
 
-// The builder, and a team with memory off, have no remember; a replay has a
-// stand-in that queues nothing; a script cannot call it.
+// The builder, a team with memory off and a team with no model to sort
+// requests with have no remember; a replay has a stand-in that queues
+// nothing; a script cannot call it, and a chat is not told it was used.
 func TestRememberIsWhereItShouldBe(t *testing.T) {
 	f := newRememberFixture()
 	builder := f.run
@@ -220,6 +232,20 @@ func TestRememberIsWhereItShouldBe(t *testing.T) {
 	off.Memory = false
 	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, off); ok {
 		t.Error("a team with memory off was given remember")
+	}
+	none := f.set
+	none.ModelName = nil
+	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, none); ok {
+		t.Error("a team with no model was given remember")
+	}
+	judged := none
+	judge, tokens := "team/judge", int32(1000)
+	judged.JudgeModelName, judged.JudgeModelMaxTokens = &judge, &tokens
+	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, judged); !ok {
+		t.Error("a team with only a judge model has no remember")
+	}
+	if _, ok := spoken(agent.ToolCallEvent{Name: RememberToolName}); ok {
+		t.Error("a chat is told remember was used")
 	}
 
 	replay := &Builder{replay: true, memoryRequests: f.store}
@@ -236,6 +262,31 @@ func TestRememberIsWhereItShouldBe(t *testing.T) {
 	}
 	if !slices.Contains(codeDirect, RememberToolName) {
 		t.Error("remember is not kept out of scripts")
+	}
+}
+
+// An MCP tool named remember is refused where the run holds the brain's, and
+// left alone where it does not.
+func TestRememberIsReservedWhereItIsHeld(t *testing.T) {
+	f := newRememberFixture()
+	builder := f.run
+	builder.Builder = true
+	off := f.set
+	off.Memory = false
+	for name, held := range map[string]bool{
+		"a run":             f.builder.remembers(f.run, f.set),
+		"a replay":          (&Builder{replay: true}).remembers(f.run, f.set),
+		"the builder":       f.builder.remembers(builder, f.set),
+		"memory off":        f.builder.remembers(f.run, off),
+		"no memory to keep": (&Builder{}).remembers(f.run, f.set),
+	} {
+		want := name == "a run" || name == "a replay"
+		if held != want {
+			t.Errorf("%s holds remember: %v, want %v", name, held, want)
+		}
+		if got := reserved(RememberToolName, reservedFor{remember: held}); got != held {
+			t.Errorf("%s: an MCP tool named remember reserved = %v, want %v", name, got, held)
+		}
 	}
 }
 

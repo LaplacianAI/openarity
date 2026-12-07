@@ -210,8 +210,6 @@ func newImproverJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Stor
 	return improve.NewImproverJob(im, dbStore), nil
 }
 
-// newImproveJob judges a team's finished runs and digests them, on the same
-// model endpoint the runs use.
 // newMemoryJob sorts what runs ask to remember, with the team's judge model
 // or its own, through the same endpoint runs use.
 func newMemoryJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Store) *requests.Job {
@@ -219,6 +217,8 @@ func newMemoryJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Store)
 	return requests.NewJob(requests.NewSorter(dbStore, model, logger))
 }
 
+// newImproveJob judges a team's finished runs and digests them, on the same
+// model endpoint the runs use.
 func newImproveJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Store) *improve.Job {
 	judge := improve.NewJudge(openaicompat.Factory(), agent.Endpoint{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey})
 	return improve.NewJob(improve.NewChecker(dbStore, judge, logger), dbStore)

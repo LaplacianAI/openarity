@@ -79,7 +79,10 @@ func (q *Queries) DeleteUserMemory(ctx context.Context, arg DeleteUserMemoryPara
 }
 
 const forgetUserMemories = `-- name: ForgetUserMemories :execrows
-DELETE FROM memories WHERE team_id = $1 AND scope = 'user' AND user_id = $2
+WITH requests AS (
+    DELETE FROM memory_requests r WHERE r.team_id = $1 AND r.scope = 'user' AND r.user_id = $2
+)
+DELETE FROM memories m WHERE m.team_id = $1 AND m.scope = 'user' AND m.user_id = $2
 `
 
 type ForgetUserMemoriesParams struct {
@@ -87,6 +90,8 @@ type ForgetUserMemoriesParams struct {
 	UserID *uuid.UUID
 }
 
+// A person's own memories, and their requests for one, which hold what
+// they said. It counts the memories.
 func (q *Queries) ForgetUserMemories(ctx context.Context, arg ForgetUserMemoriesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, forgetUserMemories, arg.TeamID, arg.UserID)
 	if err != nil {

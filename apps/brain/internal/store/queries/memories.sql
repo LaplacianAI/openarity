@@ -92,8 +92,13 @@ LIMIT 200;
 -- name: DeleteUserMemory :execrows
 DELETE FROM memories WHERE team_id = $1 AND id = $2 AND scope = 'user' AND user_id = $3;
 
+-- A person's own memories, and their requests for one, which hold what
+-- they said. It counts the memories.
 -- name: ForgetUserMemories :execrows
-DELETE FROM memories WHERE team_id = $1 AND scope = 'user' AND user_id = $2;
+WITH requests AS (
+    DELETE FROM memory_requests r WHERE r.team_id = $1 AND r.scope = 'user' AND r.user_id = $2
+)
+DELETE FROM memories m WHERE m.team_id = $1 AND m.scope = 'user' AND m.user_id = $2;
 
 -- name: ListPromptMemories :many
 -- A run's always memories: the team's, and its agent's, its conversation's

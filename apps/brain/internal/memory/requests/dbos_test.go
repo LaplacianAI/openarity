@@ -37,17 +37,17 @@ func TestAKickedRequestIsSortedOnce(t *testing.T) {
 			t.Fatalf("kick: %v", err)
 		}
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for w.finished(t, id).Status == "queued" {
-		if time.Now().After(deadline) {
-			t.Fatal("the request was never sorted")
-		}
-		time.Sleep(100 * time.Millisecond)
+	// Both kicks are the one workflow: once it has ended, nothing more asks.
+	h, err := dbos.RetrieveWorkflow[string](c, workflowID(id, time.Now()))
+	if err != nil {
+		t.Fatalf("retrieve: %v", err)
+	}
+	if _, err := h.GetResult(dbos.WithHandleTimeout(30 * time.Second)); err != nil {
+		t.Fatalf("the workflow: %v", err)
 	}
 	if f := w.finished(t, id); f.Status != "proposed" {
 		t.Errorf("finished = %+v, want proposed", f)
 	}
-	time.Sleep(500 * time.Millisecond)
 	if n := w.model.calls(); n != 1 {
 		t.Errorf("the model was asked %d times, want once", n)
 	}
