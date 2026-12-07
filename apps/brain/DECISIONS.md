@@ -15,6 +15,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   transcript verbatim, so a memory deleted is in no later turn's prompt (M1
   LLD, C9). A compaction's summary, which is kept, may restate one.
 
+- **A memory a run asks for is proposed in the improvements queue, not a
+  queue of its own.** `memory_new`, `memory_edit` and `memory_drop` are
+  improvement kinds, so one list, one decision path and one transaction serve
+  both (memory M2 LLD, D1). Such a proposal changes no harness: `agent_id` is
+  null unless it is an agent's memory, it has no scope of weakness, a CHECK
+  allows that for memory kinds only, and it starts no watch and no replay.
+  Approving writes through `internal/memory`'s rules inside the decision's
+  transaction, holding the owner's lock where an agent proposal holds the
+  agent; deciding takes what writing that memory by hand takes. A group
+  conversation's proposal names its session, goes with it, and is listed and
+  opened only for `session:read_all`, as its memories are.
+
 - **A person's schedules are our rows, fired by one DBOS tick a minute.**
   DBOS's own schedules keep every one in each worker's memory, re-listed every
   30 seconds, and backfill every missed time without a cap; a sleeping

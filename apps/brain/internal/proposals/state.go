@@ -19,14 +19,18 @@ import (
 )
 
 // Snapshot is a proposal's target, whole, on one side of the change: an
-// agent, or a skill. skill_new carries both after it: the agent, and the
-// skill it creates and grants.
+// agent, a skill or a memory. skill_new carries both after it: the agent,
+// and the skill it creates and grants.
 type Snapshot struct {
-	Agent *AgentState `json:"agent,omitempty"`
-	Skill *SkillState `json:"skill,omitempty"`
+	Agent  *AgentState  `json:"agent,omitempty"`
+	Skill  *SkillState  `json:"skill,omitempty"`
+	Memory *MemoryState `json:"memory,omitempty"`
 	// Set on a skill_new once it is applied: the skill it created, which
 	// its revert deletes.
 	CreatedSkill *uuid.UUID `json:"created_skill,omitempty"`
+	// Set on a memory_new or memory_edit once it is applied: the memory it
+	// made, which its revert takes out of use again.
+	CreatedMemory *uuid.UUID `json:"created_memory,omitempty"`
 }
 
 // AgentState is what a proposal may read and change of an agent: the

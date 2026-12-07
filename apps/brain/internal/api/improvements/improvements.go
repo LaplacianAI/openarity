@@ -16,6 +16,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -24,6 +25,7 @@ const (
 	approveAction  = authz.Action("improvement:approve")
 	agentWrite     = authz.Action("agent:write")
 	skillWrite     = authz.Action("skill:write")
+	memoryWrite    = authz.Action("memory:write")
 	readEveryConvo = authz.Action("session:read_all")
 )
 
@@ -52,6 +54,8 @@ type Reads interface {
 	ListPassPruneProposals(ctx context.Context, passIDs []uuid.UUID) ([]db.ListPassPruneProposalsRow, error)
 	ListProposalReplays(ctx context.Context, proposalIDs []uuid.UUID) ([]db.ListProposalReplaysRow, error)
 	GetProposalReplay(ctx context.Context, arg db.GetProposalReplayParams) (db.GetProposalReplayRow, error)
+	ListMemoryProvenance(ctx context.Context, arg db.ListMemoryProvenanceParams) ([]db.ListMemoryProvenanceRow, error)
+	ListProposalSessions(ctx context.Context, arg db.ListProposalSessionsParams) ([]db.ListProposalSessionsRow, error)
 }
 
 type handler struct {
@@ -85,16 +89,38 @@ type runRef struct {
 	SessionID *uuid.UUID `json:"session_id,omitempty"`
 }
 
+// memoryView is the memory a memory proposal makes, edits or drops: whose it
+// is, and how it reaches a run. Owner names the agent of an agent's memory;
+// the team's and a conversation's have none.
+type memoryView struct {
+	Scope      string  `json:"scope"`
+	Owner      *ref    `json:"owner"`
+	Always     bool    `json:"always"`
+	ValidUntil *string `json:"valid_until"`
+}
+
+// conversationView is where a memory was asked for, or the conversation
+// whose memory it is. Readable says whether the caller may open it; one they
+// may not open has no id or channel.
+type conversationView struct {
+	ID       *uuid.UUID `json:"id"`
+	Kind     string     `json:"kind"`
+	Channel  *string    `json:"channel"`
+	Readable bool       `json:"readable"`
+}
+
 type view struct {
-	ID         uuid.UUID `json:"id"`
-	Kind       string    `json:"kind"`
-	Status     string    `json:"status"`
-	Agent      ref       `json:"agent"`
-	Skill      *ref      `json:"skill"`
-	Why        string    `json:"why"`
-	Hypothesis string    `json:"hypothesis"`
-	Scope      string    `json:"scope"`
-	Signature  *string   `json:"signature"`
+	ID     uuid.UUID `json:"id"`
+	Kind   string    `json:"kind"`
+	Status string    `json:"status"`
+	// The agent whose harness it changes; for a memory proposal, the agent
+	// whose memory it is, or null.
+	Agent      *ref    `json:"agent"`
+	Skill      *ref    `json:"skill"`
+	Why        string  `json:"why"`
+	Hypothesis string  `json:"hypothesis"`
+	Scope      *string `json:"scope"`
+	Signature  *string `json:"signature"`
 	// Goal is quality, for what went wrong, or efficiency, for a good run
 	// made cheaper or quicker; Saves names cost, time or both for the latter.
 	Goal     string             `json:"goal"`
@@ -115,6 +141,11 @@ type view struct {
 	Watch *watchView `json:"watch"`
 	// How it fared on past runs before it was decided.
 	Replay *replayView `json:"replay"`
+	// A memory proposal's memory, who asked for it while still a member, and
+	// where; null for every other kind.
+	Memory       *memoryView       `json:"memory"`
+	Speaker      *ref              `json:"speaker"`
+	Conversation *conversationView `json:"conversation"`
 }
 
 type cursor struct {
@@ -153,7 +184,10 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	params := db.ListImprovementProposalsParams{TeamID: teamID, Statuses: asked, Q: q, PageSize: limit + 1}
+	params := db.ListImprovementProposalsParams{
+		TeamID: teamID, Statuses: asked, Q: q, PageSize: limit + 1,
+		ReadAll: h.can(r, u, teamID, readEveryConvo),
+	}
 	if slices.Contains(asked, flagged) {
 		if len(asked) > 1 {
 			http.Error(w, "status flagged cannot be combined with another status", http.StatusBadRequest)
@@ -210,9 +244,15 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	facts, err := h.memoryFacts(r, u, teamID, page.Items)
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read where the improvements' memories came from", err)
+		return
+	}
+
 	out := api.Page[view]{Items: make([]view, 0, len(page.Items)), NextCursor: page.NextCursor}
 	for _, row := range page.Items {
-		v, err := h.view(r, u, row)
+		v, err := h.viewWith(r, u, row, facts)
 		if err != nil {
 			api.Fail(w, h.logger, u, "failed to read an improvement", err)
 			return
@@ -277,7 +317,7 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request) {
 	// clearing a flag.
 	var needs []authz.Action
 	if req.Action != proposals.ActionReject && req.Action != proposals.ActionClear {
-		needs = writesFor(proposals.Kind(row.Kind))
+		needs = writesFor(row)
 	}
 	for _, need := range needs {
 		if !h.can(r, u, teamID, need) {
@@ -328,8 +368,17 @@ func changedMessage(target, action string) string {
 	return "the " + target + " changed since this was proposed, so it cannot be applied; reject it"
 }
 
-func writesFor(k proposals.Kind) []authz.Action {
-	switch k {
+// writesFor is what making the proposal's change by hand needs. A memory's
+// is what its owner's memory takes on the memories routes.
+func writesFor(row db.ImprovementProposal) []authz.Action {
+	switch k := proposals.Kind(row.Kind); k {
+	case proposals.KindMemoryNew, proposals.KindMemoryEdit, proposals.KindMemoryDrop:
+		// A conversation's memory also needs session:read_all, which find
+		// holds it to before anything is decided.
+		if row.AgentID != nil {
+			return []authz.Action{memoryWrite, agentWrite}
+		}
+		return []authz.Action{memoryWrite}
 	case proposals.KindSkillEdit:
 		return []authz.Action{skillWrite}
 	case proposals.KindSkillNew:
@@ -343,10 +392,14 @@ func writesFor(k proposals.Kind) []authz.Action {
 }
 
 func targetWord(row db.ImprovementProposal) string {
-	if row.SkillID != nil {
+	switch {
+	case proposals.IsMemory(proposals.Kind(row.Kind)):
+		return "memory"
+	case row.SkillID != nil:
 		return "skill"
+	default:
+		return "agent"
 	}
-	return "agent"
 }
 
 // find reads a proposal the caller may see: a hidden status, to someone who
@@ -362,8 +415,11 @@ func (h *handler) find(w http.ResponseWriter, r *http.Request, u *auth.User) (db
 		return db.ImprovementProposal{}, false
 	}
 	row, err := h.reads.GetImprovementProposal(r.Context(), db.GetImprovementProposalParams{ID: id, TeamID: teamID})
+	// A conversation's memory is read only by who may read every
+	// conversation, as on the memories routes.
 	if errors.Is(err, pgx.ErrNoRows) ||
-		(err == nil && slices.Contains(hidden, row.Status) && !h.can(r, u, teamID, approveAction)) {
+		(err == nil && slices.Contains(hidden, row.Status) && !h.can(r, u, teamID, approveAction)) ||
+		(err == nil && row.SessionID != nil && !h.can(r, u, teamID, readEveryConvo)) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return db.ImprovementProposal{}, false
 	}
@@ -389,6 +445,15 @@ func (h *handler) withWatch(r *http.Request, v *view) error {
 // view is a proposal as the API shows it, without its watch: a page reads
 // its watches at once, and get reads the one.
 func (h *handler) view(r *http.Request, u *auth.User, row db.ImprovementProposal) (view, error) {
+	facts, err := h.memoryFacts(r, u, row.TeamID, []db.ImprovementProposal{row})
+	if err != nil {
+		return view{}, err
+	}
+	return h.viewWith(r, u, row, facts)
+}
+
+// viewWith is view with where a page's memories came from read already.
+func (h *handler) viewWith(r *http.Request, u *auth.User, row db.ImprovementProposal, facts memoryFacts) (view, error) {
 	ctx := r.Context()
 	p, err := proposals.Decode(row)
 	if err != nil {
@@ -396,7 +461,9 @@ func (h *handler) view(r *http.Request, u *auth.User, row db.ImprovementProposal
 	}
 
 	agentIDs, skillIDs, serverIDs := proposals.IDs(p)
-	agentIDs = append(agentIDs, row.AgentID)
+	if row.AgentID != nil {
+		agentIDs = append(agentIDs, *row.AgentID)
+	}
 	if row.SkillID != nil {
 		skillIDs = append(skillIDs, *row.SkillID)
 	}
@@ -407,15 +474,20 @@ func (h *handler) view(r *http.Request, u *auth.User, row db.ImprovementProposal
 
 	v := view{
 		ID: row.ID, Kind: row.Kind, Status: row.Status,
-		Agent: ref{ID: row.AgentID, Name: n.Agent(row.AgentID)},
-		Why:   row.Why, Hypothesis: row.Hypothesis, Scope: row.Scope, Signature: row.Signature,
+		Why: row.Why, Hypothesis: row.Hypothesis, Scope: row.Scope, Signature: row.Signature,
 		Goal: row.Goal, Saves: row.Saves,
 		Marks: proposals.Marks(proposals.Kind(row.Kind), p.Before, p.After), Reaches: []ref{}, Changes: proposals.Changes(p, n),
 		Runs: []runRef{}, Outsider: row.Outsider, PassID: row.PassID, CreatedAt: row.CreatedAt,
 		DecidedBy: row.DecidedBy, DecidedAt: row.DecidedAt, RevertedBy: row.RevertedBy, RevertedAt: row.RevertedAt,
 	}
+	if row.AgentID != nil {
+		v.Agent = &ref{ID: *row.AgentID, Name: n.Agent(*row.AgentID)}
+	}
 	if v.Marks == nil {
 		v.Marks = []string{}
+	}
+	if proposals.IsMemory(proposals.Kind(row.Kind)) {
+		withMemory(&v, row, p, facts)
 	}
 	if v.Saves == nil {
 		v.Saves = []string{}
@@ -448,6 +520,100 @@ func (h *handler) view(r *http.Request, u *auth.User, row db.ImprovementProposal
 		}
 	}
 	return v, nil
+}
+
+// memoryFacts are where a page's memory proposals came from, read for the
+// whole page at once, and whether the caller may read every conversation.
+type memoryFacts struct {
+	readAll  bool
+	approver bool
+	viewer   uuid.UUID
+	asked    map[uuid.UUID]db.ListMemoryProvenanceRow
+	sessions map[uuid.UUID]db.ListProposalSessionsRow
+}
+
+func (h *handler) memoryFacts(r *http.Request, u *auth.User, teamID uuid.UUID, rows []db.ImprovementProposal) (memoryFacts, error) {
+	f := memoryFacts{asked: map[uuid.UUID]db.ListMemoryProvenanceRow{}, sessions: map[uuid.UUID]db.ListProposalSessionsRow{}}
+	var asked, sessions []uuid.UUID
+	for _, row := range rows {
+		if row.MemoryRequestID != nil {
+			asked = append(asked, *row.MemoryRequestID)
+		}
+		if row.SessionID != nil {
+			sessions = append(sessions, *row.SessionID)
+		}
+	}
+	if len(asked) == 0 && len(sessions) == 0 {
+		return f, nil
+	}
+	f.readAll = h.can(r, u, teamID, readEveryConvo)
+	f.approver = h.can(r, u, teamID, approveAction)
+	ctx := r.Context()
+	if len(asked) > 0 {
+		got, err := h.reads.ListMemoryProvenance(ctx, db.ListMemoryProvenanceParams{TeamID: teamID, Ids: asked})
+		if err != nil {
+			return memoryFacts{}, err
+		}
+		for _, a := range got {
+			f.asked[a.ID] = a
+			if a.SessionID != nil {
+				// Asked in a conversation that is not the proposal's own.
+				sessions = append(sessions, *a.SessionID)
+			}
+		}
+	}
+	if len(sessions) > 0 {
+		got, err := h.reads.ListProposalSessions(ctx, db.ListProposalSessionsParams{TeamID: teamID, Ids: sessions})
+		if err != nil {
+			return memoryFacts{}, err
+		}
+		for _, s := range got {
+			f.sessions[s.ID] = s
+		}
+	}
+	f.viewer = u.ID
+	return f, nil
+}
+
+// conversation is a session as a memory proposal shows it. One the caller
+// may not open says only its kind: not which chat, nor where.
+func (f memoryFacts) conversation(id uuid.UUID) *conversationView {
+	s, ok := f.sessions[id]
+	if !ok {
+		return nil
+	}
+	c := &conversationView{Kind: s.Kind}
+	if !memory.DirectKind(s.Kind) || f.readAll || (s.UserID != nil && *s.UserID == f.viewer) {
+		c.ID, c.Channel, c.Readable = &s.ID, s.ChannelName, true
+	}
+	return c
+}
+
+// withMemory adds a memory proposal's memory, its speaker and its
+// conversation to its view. The speaker is named only while still a member:
+// someone who has left is shown as gone. Who said it is what an approver
+// weighs a fact by, so an approver is told; anyone else only when they may
+// open the conversation it was said in, or said it themselves.
+func withMemory(v *view, row db.ImprovementProposal, p proposals.Proposal, f memoryFacts) {
+	if m := proposals.MemoryOf(p.Before, p.After); m != nil {
+		v.Memory = &memoryView{Scope: m.Scope, Owner: v.Agent, Always: m.Always, ValidUntil: m.ValidUntil}
+	}
+	if row.MemoryRequestID != nil {
+		if a, ok := f.asked[*row.MemoryRequestID]; ok {
+			if a.SessionID != nil {
+				v.Conversation = f.conversation(*a.SessionID)
+			}
+			// A request asked in a conversation that could not be read is
+			// treated as closed, not open.
+			conversationOpen := a.SessionID == nil || (v.Conversation != nil && v.Conversation.Readable)
+			if a.SpeakerID != nil && (f.approver || conversationOpen || *a.SpeakerID == f.viewer) {
+				v.Speaker = &ref{ID: *a.SpeakerID, Name: a.SpeakerName}
+			}
+		}
+	}
+	if v.Conversation == nil && row.SessionID != nil {
+		v.Conversation = f.conversation(*row.SessionID)
+	}
 }
 
 func (h *handler) names(ctx context.Context, teamID uuid.UUID, agentIDs, skillIDs, serverIDs []uuid.UUID) (proposals.Names, error) {

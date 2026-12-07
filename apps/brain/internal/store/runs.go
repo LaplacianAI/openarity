@@ -28,8 +28,9 @@ const Apology = "Sorry, the team couldn't answer that just now. Please try again
 //     returned for the caller to hand to the workers;
 //   - a channel's run also puts its reply in the outbox: its answer, or the
 //     apology if it failed;
-//   - a run a schedule started is counted on its fire and its schedule, and
-//     one whose whole answer is Silent writes no reply.
+//   - a run a schedule or watcher started is counted on its fire or check
+//     and on its schedule or watcher, and one whose whole answer is Silent
+//     writes no reply.
 //
 // A cancelled run does neither; someone stopped it on purpose.
 func (s *Store) FinishRunWithEvent(

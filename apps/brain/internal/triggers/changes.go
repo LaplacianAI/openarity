@@ -98,6 +98,21 @@ func carriesCode(text, code string) bool {
 	return false
 }
 
+// codeShaped is whether ref has a yes code's shape, as newYesCode makes one:
+// yesCodeDigits ASCII digits. A code carriesCode finds in other digits never
+// equals one.
+func codeShaped(ref string) bool {
+	if len(ref) != yesCodeDigits {
+		return false
+	}
+	for _, r := range ref {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // waiting is a row's columns for an ask that waits on it, and who made the
 // row, who alone confirms it.
 type waiting struct {

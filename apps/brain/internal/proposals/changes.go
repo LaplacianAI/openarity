@@ -40,6 +40,9 @@ func (n Names) of(m map[uuid.UUID]string, id uuid.UUID) string {
 // IDs is every id the two sides mention, for names to resolve.
 func IDs(p Proposal) (agentIDs, skillIDs, serverIDs []uuid.UUID) {
 	for _, s := range []Snapshot{p.Before, p.After} {
+		if s.Memory != nil && s.Memory.AgentID != nil {
+			agentIDs = append(agentIDs, *s.Memory.AgentID)
+		}
 		if s.Agent == nil {
 			continue
 		}
@@ -56,6 +59,9 @@ func IDs(p Proposal) (agentIDs, skillIDs, serverIDs []uuid.UUID) {
 }
 
 func Changes(p Proposal, n Names) []Change {
+	if IsMemory(Kind(p.Row.Kind)) {
+		return memoryChanges(p.Before.Memory, p.After.Memory)
+	}
 	if Kind(p.Row.Kind) == KindSkillEdit {
 		return skillChanges(*p.Before.Skill, *p.After.Skill)
 	}

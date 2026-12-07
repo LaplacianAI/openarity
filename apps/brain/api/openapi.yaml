@@ -3570,7 +3570,9 @@ paths:
         it that is a 403, so "none" and "not yours to see" stay apart. With
         no status, an approver sees what is waiting and anyone else what is
         applied. `flagged` asks for the applied changes whose watch flagged
-        them, and stands alone. Newest first.
+        them, and stands alone. A group conversation's memory proposals are
+        listed only to callers with `session:read_all`, as its memories are.
+        Newest first.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -3584,7 +3586,7 @@ paths:
               $ref: "#/components/schemas/ImprovementFilter"
         - name: agent
           in: query
-          description: Only proposals about this agent.
+          description: Only proposals about this agent, its memory's included.
           schema:
             type: string
             format: uuid
@@ -3714,9 +3716,19 @@ paths:
       description: |
         Requires `improvement:approve`, and for approve and revert the write
         permission the change would need by hand: `agent:write` for a change
-        to an agent, `skill:write` for a skill edit, both for a new skill.
-        Reject and clear write nothing to an agent or a skill, so they need
-        `improvement:approve` alone.
+        to an agent, `skill:write` for a skill edit, both for a new skill. A
+        memory proposal needs what its memory needs on the memories routes:
+        `memory:write`, with `agent:write` for an agent's memory and
+        `session:read_all` for a group conversation's. Reject and clear write
+        nothing to an agent or a skill, so they need `improvement:approve`
+        alone.
+
+        A memory proposal is approved through the memory rules, as a person's
+        write: the memory is kept with source `run`, an edit replaces the old
+        memory, and a drop keeps it to restore. Approving withdraws the other
+        memory proposals waiting to edit or drop the same memory, and starts
+        no watch. It is refused when that memory changed since. Revert drops
+        the memory it made, or restores the one it replaced or dropped.
 
         Approve writes the change with the same rules a person's edit of the
         agent or skill meets, and withdraws the other proposals waiting on the
@@ -9348,7 +9360,7 @@ components:
       type: string
       enum: [instructions, description, skill_grant, skill_drop, skill_new, skill_edit,
              server_grant, server_drop, tools_narrow, builtin_tool, tool_note,
-             limits, delegation, pattern]
+             limits, delegation, pattern, memory_new, memory_edit, memory_drop]
 
     ImprovementMark:
       type: string
@@ -9357,7 +9369,8 @@ components:
         widens_access (a server or built-in tool granted, or a skill that
         names tools), widens_reach (wider delegation), raises_cost (a limit
         raised), changes_code (a script added or changed), changes_discovery
-        (the description, which others find it by), changes_behaviour (its loop).
+        (the description, which others find it by), changes_behaviour (its
+        loop, or a memory in every prompt).
       enum: [widens_access, widens_reach, raises_cost, changes_code, changes_discovery, changes_behaviour]
 
     NamedRef:
@@ -9393,7 +9406,7 @@ components:
 
     Improvement:
       type: object
-      required: [id, kind, status, agent, why, hypothesis, scope, goal, saves, marks, reaches, changes, runs, outsider, created_at]
+      required: [id, kind, status, why, hypothesis, goal, saves, marks, reaches, changes, runs, outsider, created_at]
       properties:
         id:
           type: string
@@ -9403,7 +9416,12 @@ components:
         status:
           $ref: "#/components/schemas/ImprovementStatus"
         agent:
-          $ref: "#/components/schemas/NamedRef"
+          description: |
+            The agent whose harness it changes. For a memory proposal, the
+            agent whose memory it is; null for the team's or a conversation's.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/NamedRef"
         skill:
           description: The skill a skill_edit changes; null for every other kind
           nullable: true
@@ -9418,7 +9436,8 @@ components:
         scope:
           type: string
           enum: [invariant, domain]
-          description: A general weakness of agents, or knowledge of this team's domain
+          nullable: true
+          description: A general weakness of agents, or knowledge of this team's domain; null for a memory proposal
         signature:
           type: string
           nullable: true
@@ -9498,6 +9517,74 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/ImprovementReplay"
+        memory:
+          description: |
+            A memory proposal's memory: the one it makes, or for memory_drop
+            the one it drops. Null for every other kind. Its text is in
+            changes, as the text field; always and valid_until are there too
+            when they change.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ImprovementMemory"
+        speaker:
+          description: |
+            Who asked for a memory proposal's memory, while still a member of
+            the team; null for someone who has left, and for every other kind.
+            Someone who may not approve is told only when they may open the
+            conversation it was asked in, or asked it themselves.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/NamedRef"
+        conversation:
+          description: |
+            Where a memory proposal's memory was asked for, or the group
+            conversation whose memory it is. Null for every other kind.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ImprovementConversation"
+
+    ImprovementMemory:
+      type: object
+      required: [scope, always]
+      properties:
+        scope:
+          type: string
+          enum: [team, agent, conversation]
+        owner:
+          description: The agent of an agent's memory; null for the team's and a conversation's
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/NamedRef"
+        always:
+          type: boolean
+          description: In every prompt the owner's runs build, rather than found by search
+        valid_until:
+          type: string
+          format: date
+          nullable: true
+          description: The last day it holds
+
+    ImprovementConversation:
+      type: object
+      description: |
+        A conversation the caller may not open (someone else's direct chat,
+        without session:read_all) says only its kind: id and channel are null.
+      required: [kind, readable]
+      properties:
+        id:
+          type: string
+          format: uuid
+          nullable: true
+        kind:
+          type: string
+          description: direct, group or thread
+        channel:
+          type: string
+          nullable: true
+          description: The channel it came in on; null on the dashboard, or when the caller may not open it
+        readable:
+          type: boolean
+          description: Whether the caller may open it
 
     ImprovementReplay:
       type: object

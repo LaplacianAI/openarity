@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -103,9 +105,9 @@ func (w *world) call(t *testing.T, o Origin, tool string, args map[string]any) s
 
 func says(t *testing.T, got string, want ...string) {
 	t.Helper()
-	for _, w := range want {
-		if !strings.Contains(got, w) {
-			t.Errorf("the tool said %q, want it to say %q", got, w)
+	for _, phrase := range want {
+		if !strings.Contains(got, phrase) {
+			t.Errorf("got %q; want it to say %q", got, phrase)
 		}
 	}
 }
@@ -579,5 +581,346 @@ func TestTheToolsReadLengthsAndTimes(t *testing.T) {
 		if got := lengthSays(d); got != want {
 			t.Errorf("lengthSays(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// Both tools tell the model where a run's answer goes, as a run holds them
+// and as a replay does. Without it, an agent asked to say something on a
+// schedule searched for a tool that sends, found none, and told the person
+// it could not.
+//
+// The answer rule: on a chat channel the run can post to, the answer is the
+// message, so no tool is needed to send it, and an answer of only
+// store.Silent posts nothing.
+//
+// The target rule: here is this conversation, where a group needs the
+// person's channel:write. Each schema still parses, and target still offers
+// only here and me.
+func TestTheToolsSayWhereTheAnswerGoes(t *testing.T) {
+	w := newWorld(t)
+	held := w.tools(t, w.chat(t).origin)
+	standIn := map[string]agent.Tool{}
+	for _, tool := range w.service.StandIns() {
+		standIn[tool.Name] = tool
+	}
+	type toolCase struct {
+		where string
+		tool  agent.Tool
+	}
+	var cases []toolCase
+	for _, name := range []string{ScheduleToolName, WatchToolName} {
+		cases = append(cases, toolCase{"held " + name, held[name]}, toolCase{"replayed " + name, standIn[name]})
+	}
+	for _, c := range cases {
+		t.Run(c.where, func(t *testing.T) {
+			says(t, c.tool.Description, "chat channel the run can post to", "answers only "+store.Silent, "no tool is needed to send it")
+			var schema struct {
+				Properties struct {
+					Target struct {
+						Enum        []string `json:"enum"`
+						Description string   `json:"description"`
+					} `json:"target"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(c.tool.Schema, &schema); err != nil {
+				t.Fatalf("the schema does not parse: %v", err)
+			}
+			target := schema.Properties.Target
+			if !slices.Equal(target.Enum, []string{"here", "me"}) {
+				t.Errorf("target offers %v; want here and me", target.Enum)
+			}
+			says(t, target.Description, "this conversation", "a group needs the person's channel:write")
+		})
+	}
+}
+
+// toolCall is a tool_call event's payload as a run records it: the tool's
+// name, its arguments as JSON text, and the call it was made under, if any,
+// as a script's calls are. The rule reads the name and the arguments; parent
+// is kept so the events have staging's shape, and so a test shows a call
+// under a script is judged by itself.
+func toolCall(t *testing.T, name, parent string, args map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := map[string]any{"name": name, "arguments": string(raw)}
+	if parent != "" {
+		p["parent"] = parent
+	}
+	out, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// recorded writes calls as the run's tool_call events, in order.
+func (w *world) recorded(t *testing.T, o Origin, calls ...string) {
+	t.Helper()
+	for i, call := range calls {
+		w.exec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, 'tool_call', $3::jsonb)`, o.Run, i+1, call)
+	}
+}
+
+// propose has the maker propose a schedule named name in c, in a run of its
+// own.
+func (w *world) propose(t *testing.T, c chat, name string) {
+	t.Helper()
+	says(t, w.call(t, w.say(t, c, "make "+name), ScheduleToolName, map[string]any{
+		"action": "create", "name": name, "objective": "Summarise.", "every": "1h",
+	}), name)
+}
+
+// A confirm made inside a code-mode script is not refused for the script: a
+// script's own call reads nothing, and each call it makes is recorded with
+// the script as its parent and judged as any other. So a script that read
+// something before its confirm still refuses it, and so does the run's own
+// flag.
+func TestAConfirmInAScriptIsJudgedByWhatTheScriptCalled(t *testing.T) {
+	w := newWorld(t)
+	c := w.chat(t)
+	w.propose(t, c, "summary")
+	script := toolCall(t, agent.RunCodeToolName, "", map[string]any{"source": "..."})
+	confirm := toolCall(t, ScheduleToolName, "call_1", map[string]any{"action": "confirm", "ref": "summary"})
+	fetch := toolCall(t, "web_fetch", "call_1", map[string]any{"url": "https://example.com"})
+	confirmIn := func(r ToolRun) string {
+		t.Helper()
+		tools, _, err := w.service.Tools(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := tools[0].Invoke(t.Context(), json.RawMessage(`{"action":"confirm","ref":"summary"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	for _, c2 := range []struct {
+		name  string
+		calls []string
+	}{
+		{"a read before the confirm", []string{script, fetch, confirm}},
+		{"a read after an earlier confirm", []string{script, confirm, fetch, confirm}},
+	} {
+		t.Run(c2.name, func(t *testing.T) {
+			r := w.yes(t, c)
+			w.recorded(t, r, c2.calls...)
+			says(t, confirmIn(w.runOf(r)), "Refused:", "a confirm comes before anything else")
+		})
+	}
+	t.Run("the run's flag", func(t *testing.T) {
+		r := w.yes(t, c)
+		w.recorded(t, r, script, confirm)
+		read := w.runOf(r)
+		read.ReadOutside = func() bool { return true }
+		says(t, confirmIn(read), "Refused:", "a confirm comes before anything else")
+	})
+	t.Run("only the script's own call", func(t *testing.T) {
+		r := w.yes(t, c)
+		w.recorded(t, r, script)
+		says(t, confirmIn(w.runOf(r)), `Confirmed "summary"`)
+	})
+	t.Run("a script that only confirmed", func(t *testing.T) {
+		w.propose(t, c, "tally")
+		r := w.yes(t, c)
+		w.recorded(t, r, script, toolCall(t, ScheduleToolName, "call_1", map[string]any{"action": "confirm", "ref": "tally"}))
+		out, err := w.tools(t, r)[ScheduleToolName].Invoke(t.Context(), json.RawMessage(`{"action":"confirm","ref":"tally"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		says(t, out, `Confirmed "tally"`)
+	})
+}
+
+// A yes code has one shape: as many ASCII digits as newYesCode makes.
+func TestOnlyACodesShapeIsLookedUpByCode(t *testing.T) {
+	for ref, want := range map[string]bool{
+		"4821": true, "0000": true,
+		"": false, "482": false, "48210": false, "48a1": false, "4 82": false,
+		"\uff14\uff18\uff12\uff11": false, "\u0664\u0668\u0662\u0661": false, "\u0664\u0668": false,
+	} {
+		if got := codeShaped(ref); got != want {
+			t.Errorf("codeShaped(%q) = %v, want %v", ref, got, want)
+		}
+	}
+}
+
+// A confirm may name what it confirms by the yes code the person was told: a
+// schedule's or a watcher's, each in its own tool. A name still wins, a code
+// two of the maker's wait on is refused rather than guessed, someone else's
+// code finds nothing, and a run that read refuses before any lookup.
+func TestAConfirmFindsItsProposalByTheYesCode(t *testing.T) {
+	confirm := func(t *testing.T, w *world, o Origin, tool, ref string) string {
+		t.Helper()
+		return w.call(t, o, tool, map[string]any{"action": "confirm", "ref": ref})
+	}
+	watch := func(t *testing.T, w *world, c chat) {
+		t.Helper()
+		says(t, w.call(t, w.say(t, c, "watch prices"), WatchToolName, map[string]any{
+			"action": "create", "name": "prices", "objective": "Tell me what moved.", "source": "web_page",
+			"url": "https://example.com/prices", "every": "2h",
+		}), "prices")
+	}
+	codeOf := func(t *testing.T, w *world, table, name string) string {
+		t.Helper()
+		var code string
+		w.scan(t, &code, `SELECT yes_code FROM `+table+` WHERE team_id = $1 AND name = $2`, w.team, name)
+		return code
+	}
+
+	t.Run("a schedule", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		says(t, confirm(t, w, w.yes(t, c), ScheduleToolName, w.codes(t)), `Confirmed "summary"`)
+	})
+	t.Run("a code sent with spaces", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		says(t, confirm(t, w, w.yes(t, c), ScheduleToolName, " "+w.codes(t)+" "), `Confirmed "summary"`)
+	})
+	t.Run("a watcher", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		watch(t, w, c)
+		says(t, confirm(t, w, w.yes(t, c), WatchToolName, w.codes(t)), `Confirmed "prices"`)
+	})
+	t.Run("a watcher's code sent to schedule", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		watch(t, w, c)
+		says(t, confirm(t, w, w.yes(t, c), ScheduleToolName, w.codes(t)),
+			"Refused:", "no schedule of yours is named", "try watch")
+		if n := w.count(t, `SELECT count(*) FROM watchers WHERE team_id = $1 AND status = 'proposed'`, w.team); n != 1 {
+			t.Errorf("%d watchers wait; the refusal confirmed one", n)
+		}
+	})
+	t.Run("one code on a schedule and a watcher", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		watch(t, w, c)
+		w.exec(t, `UPDATE watchers SET yes_code = $2 WHERE team_id = $1`, w.team, codeOf(t, w, "schedules", "summary"))
+		code := codeOf(t, w, "schedules", "summary")
+		says(t, confirm(t, w, w.yes(t, c), ScheduleToolName, code), `Confirmed "summary"`)
+		says(t, confirm(t, w, w.yes(t, c), WatchToolName, code), `Confirmed "prices"`)
+	})
+	t.Run("a name wins", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		w.propose(t, c, "4321")
+		w.exec(t, `UPDATE schedules SET yes_code = '4321' WHERE team_id = $1 AND name = 'summary'`, w.team)
+		says(t, confirm(t, w, w.yes(t, c), ScheduleToolName, "4321"), `Confirmed "4321"`)
+	})
+	t.Run("a shared code", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		w.propose(t, c, "tally")
+		w.exec(t, `UPDATE schedules SET yes_code = '7777' WHERE team_id = $1`, w.team)
+		says(t, confirm(t, w, w.yes(t, c), ScheduleToolName, "7777"),
+			"Refused:", "more than one of yours waits on the code 7777")
+	})
+	t.Run("someone else's code", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		code := w.codes(t)
+		yes := w.yes(t, c)
+		w.exec(t, `UPDATE schedules SET created_by = $2 WHERE team_id = $1`, w.team, w.other)
+		says(t, confirm(t, w, yes, ScheduleToolName, code), "Refused:", "no schedule of yours is named")
+	})
+	t.Run("a run that read", func(t *testing.T) {
+		w := newWorld(t)
+		c := w.chat(t)
+		w.propose(t, c, "summary")
+		r := w.runOf(w.yes(t, c))
+		r.ReadOutside = func() bool { return true }
+		tools, _, err := w.service.Tools(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := tools[0].Invoke(t.Context(), json.RawMessage(`{"action":"confirm","ref":"`+w.codes(t)+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		says(t, out, "Refused:", "a confirm comes before anything else")
+		if n := w.count(t, `SELECT count(*) FROM schedules WHERE team_id = $1 AND status = 'proposed'`, w.team); n != 1 {
+			t.Errorf("%d schedules wait; the refusal confirmed one", n)
+		}
+	})
+}
+
+// The lookup by code finds only the maker's own, in their team, not deleted,
+// and two at most.
+func TestALookupByCodeIsTheMakersOwn(t *testing.T) {
+	w := newWorld(t)
+	c := w.chat(t)
+	w.propose(t, c, "summary")
+	w.propose(t, c, "tally")
+	w.propose(t, c, "digest")
+	w.exec(t, `UPDATE schedules SET yes_code = '5555' WHERE team_id = $1`, w.team)
+	ids := func(who Who) int {
+		t.Helper()
+		got, err := w.service.schedulesByCode(t.Context(), who, "5555")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(got)
+	}
+	if n := ids(w.who()); n != 2 {
+		t.Errorf("three wait on the code; the lookup found %d, want two at most", n)
+	}
+	if n := ids(Who{Team: uuid.New(), User: w.maker}); n != 0 {
+		t.Errorf("another team's lookup found %d", n)
+	}
+	if n := ids(Who{Team: w.team, User: w.other}); n != 0 {
+		t.Errorf("someone else's lookup found %d", n)
+	}
+	w.exec(t, `UPDATE schedules SET status = 'deleted', deleted_at = now() WHERE team_id = $1 AND name <> 'summary'`, w.team)
+	if n := ids(w.who()); n != 1 {
+		t.Errorf("with two deleted the lookup found %d, want the one left", n)
+	}
+}
+
+// confirmRef says a failure to look up rather than taking it for nothing
+// found, and hands on the id a name resolved to.
+func TestAConfirmsLookupSaysAFailure(t *testing.T) {
+	down := errors.New("the database is down")
+	id := uuid.New()
+	o := func(resolved error, found []uuid.UUID, lookup error) ops {
+		return ops{
+			resolve: func(context.Context, Who, Ref) (uuid.UUID, error) { return id, resolved },
+			byCode:  func(context.Context, Who, string) ([]uuid.UUID, error) { return found, lookup },
+			noun:    "schedule", other: WatchToolName,
+		}
+	}
+	notFound := refuse(NotFound, "no schedule named")
+	for _, c := range []struct {
+		name string
+		o    ops
+		want error
+	}{
+		{"the name lookup fails", o(down, nil, nil), down},
+		{"the code lookup fails", o(notFound, nil, down), down},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := confirmRef(t.Context(), Who{}, c.o, Ref{Name: "4821"}); !errors.Is(err, c.want) {
+				t.Errorf("confirmRef = %v; want %v", err, c.want)
+			}
+		})
+	}
+	ref, err := confirmRef(t.Context(), Who{}, o(nil, nil, nil), Ref{Name: "4821"})
+	if err != nil || ref.ID != id {
+		t.Errorf("a name that resolves gives %+v, %v; want its id %s", ref, err, id)
+	}
+	ref, err = confirmRef(t.Context(), Who{}, o(notFound, nil, nil), Ref{Name: "summary"})
+	if err != nil || ref.Name != "summary" {
+		t.Errorf("a ref of no code's shape gives %+v, %v; want it as it was", ref, err)
 	}
 }

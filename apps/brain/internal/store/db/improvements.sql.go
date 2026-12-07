@@ -48,32 +48,36 @@ func (q *Queries) ClearAgentToolNotes(ctx context.Context, agentID uuid.UUID) er
 const createImprovementProposal = `-- name: CreateImprovementProposal :one
 INSERT INTO improvement_proposals (
     team_id, agent_id, skill_id, kind, why, hypothesis, scope, signature,
-    run_ids, outsider, marks, before, after, pass_id, goal, saves
+    run_ids, outsider, marks, before, after, pass_id, goal, saves,
+    session_id, memory_request_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7, $8,
     $9, $10, $11, $12, $13,
-    $14, $15, $16::text[]
-) RETURNING id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at
+    $14, $15, $16::text[],
+    $17, $18
+) RETURNING id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at, session_id, memory_request_id
 `
 
 type CreateImprovementProposalParams struct {
-	TeamID     uuid.UUID
-	AgentID    uuid.UUID
-	SkillID    *uuid.UUID
-	Kind       string
-	Why        string
-	Hypothesis string
-	Scope      string
-	Signature  *string
-	RunIds     []uuid.UUID
-	Outsider   bool
-	Marks      []string
-	Before     []byte
-	After      []byte
-	PassID     *uuid.UUID
-	Goal       string
-	Saves      []string
+	TeamID          uuid.UUID
+	AgentID         *uuid.UUID
+	SkillID         *uuid.UUID
+	Kind            string
+	Why             string
+	Hypothesis      string
+	Scope           *string
+	Signature       *string
+	RunIds          []uuid.UUID
+	Outsider        bool
+	Marks           []string
+	Before          []byte
+	After           []byte
+	PassID          *uuid.UUID
+	Goal            string
+	Saves           []string
+	SessionID       *uuid.UUID
+	MemoryRequestID *uuid.UUID
 }
 
 func (q *Queries) CreateImprovementProposal(ctx context.Context, arg CreateImprovementProposalParams) (ImprovementProposal, error) {
@@ -94,6 +98,8 @@ func (q *Queries) CreateImprovementProposal(ctx context.Context, arg CreateImpro
 		arg.PassID,
 		arg.Goal,
 		arg.Saves,
+		arg.SessionID,
+		arg.MemoryRequestID,
 	)
 	var i ImprovementProposal
 	err := row.Scan(
@@ -122,6 +128,8 @@ func (q *Queries) CreateImprovementProposal(ctx context.Context, arg CreateImpro
 		&i.Goal,
 		&i.Saves,
 		&i.ReplayChosenAt,
+		&i.SessionID,
+		&i.MemoryRequestID,
 	)
 	return i, err
 }
@@ -130,7 +138,7 @@ const decideImprovementProposal = `-- name: DecideImprovementProposal :one
 UPDATE improvement_proposals
 SET status = $1, decided_by = $2, decided_at = now()
 WHERE id = $3 AND status = 'waiting'
-RETURNING id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at
+RETURNING id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at, session_id, memory_request_id
 `
 
 type DecideImprovementProposalParams struct {
@@ -168,12 +176,14 @@ func (q *Queries) DecideImprovementProposal(ctx context.Context, arg DecideImpro
 		&i.Goal,
 		&i.Saves,
 		&i.ReplayChosenAt,
+		&i.SessionID,
+		&i.MemoryRequestID,
 	)
 	return i, err
 }
 
 const getImprovementProposal = `-- name: GetImprovementProposal :one
-SELECT id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at FROM improvement_proposals WHERE id = $1 AND team_id = $2
+SELECT id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at, session_id, memory_request_id FROM improvement_proposals WHERE id = $1 AND team_id = $2
 `
 
 type GetImprovementProposalParams struct {
@@ -210,6 +220,8 @@ func (q *Queries) GetImprovementProposal(ctx context.Context, arg GetImprovement
 		&i.Goal,
 		&i.Saves,
 		&i.ReplayChosenAt,
+		&i.SessionID,
+		&i.MemoryRequestID,
 	)
 	return i, err
 }
@@ -278,23 +290,25 @@ func (q *Queries) ListAgentsHoldingSkill(ctx context.Context, skillID uuid.UUID)
 }
 
 const listImprovementProposals = `-- name: ListImprovementProposals :many
-SELECT p.id, p.team_id, p.agent_id, p.skill_id, p.kind, p.status, p.why, p.hypothesis, p.scope, p.signature, p.run_ids, p.outsider, p.marks, p.before, p.after, p.created_at, p.decided_by, p.decided_at, p.reverted_by, p.reverted_at, p.withdrawn_by, p.pass_id, p.goal, p.saves, p.replay_chosen_at FROM improvement_proposals p
+SELECT p.id, p.team_id, p.agent_id, p.skill_id, p.kind, p.status, p.why, p.hypothesis, p.scope, p.signature, p.run_ids, p.outsider, p.marks, p.before, p.after, p.created_at, p.decided_by, p.decided_at, p.reverted_by, p.reverted_at, p.withdrawn_by, p.pass_id, p.goal, p.saves, p.replay_chosen_at, p.session_id, p.memory_request_id FROM improvement_proposals p
 WHERE p.team_id = $1
   AND p.status = ANY ($2::text[])
-  AND ($3::uuid IS NULL OR p.agent_id = $3::uuid)
-  AND strpos(lower(p.why || ' ' || p.hypothesis), lower($4::text)) > 0
+  AND (p.session_id IS NULL OR $3::bool)
+  AND ($4::uuid IS NULL OR p.agent_id = $4::uuid)
+  AND strpos(lower(p.why || ' ' || p.hypothesis), lower($5::text)) > 0
   -- Flagged: applied changes whose watch found them worse or costlier.
-  AND (NOT $5::bool OR EXISTS (
+  AND (NOT $6::bool OR EXISTS (
        SELECT 1 FROM improvement_watches w WHERE w.proposal_id = p.id AND w.status = 'flagged'))
-  AND (NOT $6::bool
-   OR (p.created_at, p.id) < ($7::timestamptz, $8::uuid))
+  AND (NOT $7::bool
+   OR (p.created_at, p.id) < ($8::timestamptz, $9::uuid))
 ORDER BY p.created_at DESC, p.id DESC
-LIMIT $9
+LIMIT $10
 `
 
 type ListImprovementProposalsParams struct {
 	TeamID         uuid.UUID
 	Statuses       []string
+	ReadAll        bool
 	AgentID        *uuid.UUID
 	Q              string
 	Flagged        bool
@@ -304,11 +318,13 @@ type ListImprovementProposalsParams struct {
 	PageSize       int32
 }
 
-// One page, newest first, in the statuses asked for.
+// One page, newest first, in the statuses asked for. A conversation's
+// memory proposals only for who may read every conversation.
 func (q *Queries) ListImprovementProposals(ctx context.Context, arg ListImprovementProposalsParams) ([]ImprovementProposal, error) {
 	rows, err := q.db.Query(ctx, listImprovementProposals,
 		arg.TeamID,
 		arg.Statuses,
+		arg.ReadAll,
 		arg.AgentID,
 		arg.Q,
 		arg.Flagged,
@@ -350,6 +366,110 @@ func (q *Queries) ListImprovementProposals(ctx context.Context, arg ListImprovem
 			&i.Goal,
 			&i.Saves,
 			&i.ReplayChosenAt,
+			&i.SessionID,
+			&i.MemoryRequestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemoryProvenance = `-- name: ListMemoryProvenance :many
+SELECT r.id, r.run_id, r.session_id, s.kind AS session_kind, s.user_id AS session_user_id, c.name AS channel_name,
+       m.user_id AS speaker_id, coalesce(u.name, u.email, '')::text AS speaker_name
+FROM memory_requests r
+LEFT JOIN sessions s ON s.id = r.session_id
+LEFT JOIN channels c ON c.id = s.channel_id
+LEFT JOIN team_members m ON m.team_id = r.team_id AND m.user_id = r.user_id
+LEFT JOIN users u ON u.id = m.user_id
+WHERE r.team_id = $1 AND r.id = ANY ($2::uuid[])
+`
+
+type ListMemoryProvenanceParams struct {
+	TeamID uuid.UUID
+	Ids    []uuid.UUID
+}
+
+type ListMemoryProvenanceRow struct {
+	ID            uuid.UUID
+	RunID         *uuid.UUID
+	SessionID     *uuid.UUID
+	SessionKind   *string
+	SessionUserID *uuid.UUID
+	ChannelName   *string
+	SpeakerID     *uuid.UUID
+	SpeakerName   string
+}
+
+// Where a page's memory proposals came from: each request's run, its
+// conversation, and its person while still a member.
+func (q *Queries) ListMemoryProvenance(ctx context.Context, arg ListMemoryProvenanceParams) ([]ListMemoryProvenanceRow, error) {
+	rows, err := q.db.Query(ctx, listMemoryProvenance, arg.TeamID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemoryProvenanceRow
+	for rows.Next() {
+		var i ListMemoryProvenanceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.SessionID,
+			&i.SessionKind,
+			&i.SessionUserID,
+			&i.ChannelName,
+			&i.SpeakerID,
+			&i.SpeakerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProposalSessions = `-- name: ListProposalSessions :many
+SELECT s.id, s.kind, s.user_id, c.name AS channel_name
+FROM sessions s LEFT JOIN channels c ON c.id = s.channel_id
+WHERE s.team_id = $1 AND s.id = ANY ($2::uuid[])
+`
+
+type ListProposalSessionsParams struct {
+	TeamID uuid.UUID
+	Ids    []uuid.UUID
+}
+
+type ListProposalSessionsRow struct {
+	ID          uuid.UUID
+	Kind        string
+	UserID      *uuid.UUID
+	ChannelName *string
+}
+
+// The group conversations a page's memory proposals belong to.
+func (q *Queries) ListProposalSessions(ctx context.Context, arg ListProposalSessionsParams) ([]ListProposalSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listProposalSessions, arg.TeamID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProposalSessionsRow
+	for rows.Next() {
+		var i ListProposalSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.UserID,
+			&i.ChannelName,
 		); err != nil {
 			return nil, err
 		}
@@ -560,7 +680,7 @@ func (q *Queries) LockAgent(ctx context.Context, arg LockAgentParams) (Agent, er
 }
 
 const lockImprovementProposal = `-- name: LockImprovementProposal :one
-SELECT id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at FROM improvement_proposals WHERE id = $1 AND team_id = $2 FOR UPDATE
+SELECT id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at, session_id, memory_request_id FROM improvement_proposals WHERE id = $1 AND team_id = $2 FOR UPDATE
 `
 
 type LockImprovementProposalParams struct {
@@ -599,6 +719,8 @@ func (q *Queries) LockImprovementProposal(ctx context.Context, arg LockImproveme
 		&i.Goal,
 		&i.Saves,
 		&i.ReplayChosenAt,
+		&i.SessionID,
+		&i.MemoryRequestID,
 	)
 	return i, err
 }
@@ -638,7 +760,7 @@ const revertImprovementProposal = `-- name: RevertImprovementProposal :one
 UPDATE improvement_proposals
 SET status = 'reverted', reverted_by = $1, reverted_at = now()
 WHERE id = $2 AND status = 'applied'
-RETURNING id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at
+RETURNING id, team_id, agent_id, skill_id, kind, status, why, hypothesis, scope, signature, run_ids, outsider, marks, before, after, created_at, decided_by, decided_at, reverted_by, reverted_at, withdrawn_by, pass_id, goal, saves, replay_chosen_at, session_id, memory_request_id
 `
 
 type RevertImprovementProposalParams struct {
@@ -675,6 +797,8 @@ func (q *Queries) RevertImprovementProposal(ctx context.Context, arg RevertImpro
 		&i.Goal,
 		&i.Saves,
 		&i.ReplayChosenAt,
+		&i.SessionID,
+		&i.MemoryRequestID,
 	)
 	return i, err
 }
@@ -700,7 +824,8 @@ UPDATE improvement_proposals
 SET status = 'withdrawn', withdrawn_by = $1
 WHERE team_id = $2 AND status = 'waiting' AND id <> $1
   AND CASE WHEN $3::uuid IS NULL
-           THEN kind <> 'skill_edit' AND agent_id = $4
+           THEN kind NOT IN ('skill_edit', 'memory_new', 'memory_edit', 'memory_drop')
+                AND agent_id = $4::uuid
            ELSE skill_id = $3::uuid END
 `
 
@@ -712,13 +837,60 @@ type WithdrawImprovementProposalsParams struct {
 }
 
 // The other proposals waiting on the same target, which the one just applied
-// has made stale.
+// has made stale. A memory proposal changes no agent, so an agent's change
+// leaves its memory proposals waiting.
 func (q *Queries) WithdrawImprovementProposals(ctx context.Context, arg WithdrawImprovementProposalsParams) error {
 	_, err := q.db.Exec(ctx, withdrawImprovementProposals,
 		arg.AppliedID,
 		arg.TeamID,
 		arg.SkillID,
 		arg.AgentID,
+	)
+	return err
+}
+
+const withdrawMemoryProposals = `-- name: WithdrawMemoryProposals :exec
+UPDATE improvement_proposals
+SET status = 'withdrawn', withdrawn_by = $1
+WHERE team_id = $2 AND status = 'waiting' AND id <> $1
+  AND ((kind IN ('memory_edit', 'memory_drop')
+        AND before -> 'memory' ->> 'id' = $3::uuid::text)
+    OR (kind = 'memory_new'
+        AND after -> 'memory' ->> 'text' = $4::text
+        AND after -> 'memory' ->> 'scope' = $5::text
+        AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM $6::uuid::text
+        AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM $7::uuid::text
+        AND coalesce((after -> 'memory' ->> 'always')::bool, false) = $8::bool
+        AND (after -> 'memory' ->> 'valid_until') IS NOT DISTINCT FROM $9::text))
+`
+
+type WithdrawMemoryProposalsParams struct {
+	AppliedID  *uuid.UUID
+	TeamID     uuid.UUID
+	MemoryID   *uuid.UUID
+	Text       string
+	Scope      string
+	AgentID    *uuid.UUID
+	SessionID  *uuid.UUID
+	Always     bool
+	ValidUntil *string
+}
+
+// The other memory proposals the one just applied has made stale: an edit or
+// drop of the memory it edited or dropped, and a new memory of the same fact
+// for the same owner: the same text, in every prompt or not, until the same
+// day.
+func (q *Queries) WithdrawMemoryProposals(ctx context.Context, arg WithdrawMemoryProposalsParams) error {
+	_, err := q.db.Exec(ctx, withdrawMemoryProposals,
+		arg.AppliedID,
+		arg.TeamID,
+		arg.MemoryID,
+		arg.Text,
+		arg.Scope,
+		arg.AgentID,
+		arg.SessionID,
+		arg.Always,
+		arg.ValidUntil,
 	)
 	return err
 }

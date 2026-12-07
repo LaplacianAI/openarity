@@ -169,7 +169,7 @@ SELECT count(*)::int FROM improvement_proposals WHERE pass_id = $1;
 -- name: WithdrawSupersededProposals :exec
 UPDATE improvement_proposals
 SET status = 'withdrawn', withdrawn_by = sqlc.arg(newer_id)
-WHERE team_id = sqlc.arg(team_id) AND agent_id = sqlc.arg(agent_id) AND status = 'waiting'
+WHERE team_id = sqlc.arg(team_id) AND agent_id = sqlc.arg(agent_id)::uuid AND status = 'waiting'
   AND id <> sqlc.arg(newer_id) AND pass_id IS NOT NULL
   AND kind = sqlc.arg(kind) AND signature = sqlc.arg(signature)
   AND skill_id IS NOT DISTINCT FROM sqlc.narg(skill_id)::uuid;
@@ -235,7 +235,9 @@ SELECT p.id, p.kind, p.signature, p.status, p.why, p.hypothesis, p.created_at, p
        w.before_work_ms AS watch_before_work_ms, w.after_work_ms AS watch_after_work_ms
 FROM improvement_proposals p
 LEFT JOIN improvement_watches w ON w.proposal_id = p.id
-WHERE p.agent_id = sqlc.arg(agent_id)
+WHERE p.agent_id = sqlc.arg(agent_id)::uuid
+  -- What it remembers is not its harness.
+  AND p.kind NOT IN ('memory_new', 'memory_edit', 'memory_drop')
 ORDER BY p.created_at DESC, p.id DESC
 LIMIT sqlc.arg(page_size);
 
@@ -243,7 +245,8 @@ LIMIT sqlc.arg(page_size);
 -- name: ListTeamAppliedElsewhere :many
 SELECT p.kind, p.why, a.name AS agent
 FROM improvement_proposals p JOIN agents a ON a.id = p.agent_id
-WHERE p.team_id = sqlc.arg(team_id) AND p.agent_id <> sqlc.arg(agent_id) AND p.status = 'applied'
+WHERE p.team_id = sqlc.arg(team_id) AND p.agent_id <> sqlc.arg(agent_id)::uuid AND p.status = 'applied'
+  AND p.kind NOT IN ('memory_new', 'memory_edit', 'memory_drop')
 ORDER BY p.decided_at DESC, p.id DESC
 LIMIT sqlc.arg(page_size);
 
@@ -252,7 +255,7 @@ LIMIT sqlc.arg(page_size);
 SELECT count(*)::int FROM improvement_proposals
 WHERE pass_id = sqlc.arg(pass_id)
   AND CASE WHEN sqlc.narg('skill_id')::uuid IS NULL
-           THEN kind <> 'skill_edit' AND agent_id = sqlc.arg('agent_id')
+           THEN kind <> 'skill_edit' AND agent_id = sqlc.arg('agent_id')::uuid
            ELSE skill_id = sqlc.narg('skill_id')::uuid END;
 
 -- The team's MCP servers with the names of their discovered tools.

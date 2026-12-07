@@ -39,8 +39,24 @@ const (
 	Dropped  = "dropped"
 )
 
-// sourcePerson is a memory written by hand.
-const sourcePerson = "person"
+// Where a memory came from.
+const (
+	// SourcePerson is a memory written by hand.
+	SourcePerson = "person"
+	// SourceRun is one a run asked for, kept as asked or approved by a person.
+	SourceRun = "run"
+)
+
+// Origin is who a write is from: the person who made it, and the run it
+// came from when a run asked for it.
+type Origin struct {
+	By      uuid.UUID
+	Source  string
+	FromRun *uuid.UUID
+}
+
+// ByHand is a person's own write.
+func ByHand(by uuid.UUID) Origin { return Origin{By: by, Source: SourcePerson} }
 
 // ParseScope reads a scope from outside.
 func ParseScope(s string) (Scope, bool) {
@@ -206,27 +222,33 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 func (s *Service) Add(ctx context.Context, team uuid.UUID, o Owner, d Draft, by uuid.UUID) (db.Memory, error) {
 	var out db.Memory
 	err := s.store.InTx(ctx, func(q *db.Queries) error {
-		set, err := settings(ctx, q, team)
-		if err != nil {
-			return err
-		}
-		if err := writable(set, o.Scope); err != nil {
-			return err
-		}
-		if err := ownerIn(ctx, q, team, o); err != nil {
-			return err
-		}
-		text, until, err := s.check(set, d)
-		if err != nil {
-			return err
-		}
-		if err := s.fits(ctx, q, team, o, set, d.Always, text, nil); err != nil {
-			return err
-		}
-		out, err = insert(ctx, q, team, o, text, d.Always, until, nil, by)
+		var err error
+		out, err = s.AddIn(ctx, q, team, o, d, ByHand(by))
 		return err
 	})
 	return out, err
+}
+
+// AddIn is Add in the caller's transaction, from whoever from says.
+func (s *Service) AddIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, d Draft, from Origin) (db.Memory, error) {
+	set, err := settings(ctx, q, team)
+	if err != nil {
+		return db.Memory{}, err
+	}
+	if err := writable(set, o.Scope); err != nil {
+		return db.Memory{}, err
+	}
+	if err := ownerIn(ctx, q, team, o); err != nil {
+		return db.Memory{}, err
+	}
+	text, until, err := s.check(set, d)
+	if err != nil {
+		return db.Memory{}, err
+	}
+	if err := s.fits(ctx, q, team, o, set, d.Always, text, nil); err != nil {
+		return db.Memory{}, err
+	}
+	return insert(ctx, q, team, o, text, d.Always, until, nil, from)
 }
 
 // Edit replaces an active memory with what d says: a new row, the old one kept
@@ -234,63 +256,73 @@ func (s *Service) Add(ctx context.Context, team uuid.UUID, o Owner, d Draft, by 
 func (s *Service) Edit(ctx context.Context, team, id uuid.UUID, d Draft, by uuid.UUID) (db.Memory, error) {
 	var out db.Memory
 	err := s.store.InTx(ctx, func(q *db.Queries) error {
-		old, err := lock(ctx, q, team, id)
-		if err != nil {
-			return err
-		}
-		if old.Status != Active {
-			return refuse(Conflict, "the memory is %s: restore it before editing it", old.Status)
-		}
-		set, err := settings(ctx, q, team)
-		if err != nil {
-			return err
-		}
-		o := OwnerOf(old)
-		if err := writable(set, o.Scope); err != nil {
-			return err
-		}
-		text, until, err := s.check(set, d)
-		if err != nil {
-			return err
-		}
-		if err := s.fits(ctx, q, team, o, set, d.Always, text, []uuid.UUID{old.ID}); err != nil {
-			return err
-		}
-		if o.Scope == User {
-			if _, err := q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: team, ID: old.ID, UserID: &o.UserID}); err != nil {
-				return fmt.Errorf("deleting the memory it replaces: %w", err)
-			}
-			out, err = insert(ctx, q, team, o, text, d.Always, until, nil, by)
-			return err
-		}
-		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: old.ID, Status: Replaced, ChangedBy: &by}); err != nil {
-			return fmt.Errorf("marking the memory replaced: %w", err)
-		}
-		out, err = insert(ctx, q, team, o, text, d.Always, until, &old.ID, by)
+		var err error
+		out, err = s.EditIn(ctx, q, team, id, d, ByHand(by))
 		return err
 	})
 	return out, err
+}
+
+// EditIn is Edit in the caller's transaction, from whoever from says.
+func (s *Service) EditIn(ctx context.Context, q *db.Queries, team, id uuid.UUID, d Draft, from Origin) (db.Memory, error) {
+	old, err := lock(ctx, q, team, id)
+	if err != nil {
+		return db.Memory{}, err
+	}
+	if old.Status != Active {
+		return db.Memory{}, refuse(Conflict, "the memory is %s: restore it before editing it", old.Status)
+	}
+	set, err := settings(ctx, q, team)
+	if err != nil {
+		return db.Memory{}, err
+	}
+	o := OwnerOf(old)
+	if err := writable(set, o.Scope); err != nil {
+		return db.Memory{}, err
+	}
+	text, until, err := s.check(set, d)
+	if err != nil {
+		return db.Memory{}, err
+	}
+	if err := s.fits(ctx, q, team, o, set, d.Always, text, []uuid.UUID{old.ID}); err != nil {
+		return db.Memory{}, err
+	}
+	if o.Scope == User {
+		if _, err := q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: team, ID: old.ID, UserID: &o.UserID}); err != nil {
+			return db.Memory{}, fmt.Errorf("deleting the memory it replaces: %w", err)
+		}
+		return insert(ctx, q, team, o, text, d.Always, until, nil, from)
+	}
+	if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: old.ID, Status: Replaced, ChangedBy: &from.By}); err != nil {
+		return db.Memory{}, fmt.Errorf("marking the memory replaced: %w", err)
+	}
+	return insert(ctx, q, team, o, text, d.Always, until, &old.ID, from)
 }
 
 // Drop takes an active memory out of use, keeping it so it can be restored. A
 // person's own memory is deleted instead, with Delete.
 func (s *Service) Drop(ctx context.Context, team, id, by uuid.UUID) error {
 	return s.store.InTx(ctx, func(q *db.Queries) error {
-		m, err := lock(ctx, q, team, id)
-		if err != nil {
-			return err
-		}
-		if m.Scope == string(User) {
-			return refuse(Conflict, "a person's own memory is deleted, not dropped")
-		}
-		if m.Status != Active {
-			return refuse(Conflict, "the memory is already %s", m.Status)
-		}
-		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: m.ID, Status: Dropped, ChangedBy: &by}); err != nil {
-			return fmt.Errorf("dropping the memory: %w", err)
-		}
-		return nil
+		return s.DropIn(ctx, q, team, id, by)
 	})
+}
+
+// DropIn is Drop in the caller's transaction.
+func (s *Service) DropIn(ctx context.Context, q *db.Queries, team, id, by uuid.UUID) error {
+	m, err := lock(ctx, q, team, id)
+	if err != nil {
+		return err
+	}
+	if m.Scope == string(User) {
+		return refuse(Conflict, "a person's own memory is deleted, not dropped")
+	}
+	if m.Status != Active {
+		return refuse(Conflict, "the memory is already %s", m.Status)
+	}
+	if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: m.ID, Status: Dropped, ChangedBy: &by}); err != nil {
+		return fmt.Errorf("dropping the memory: %w", err)
+	}
+	return nil
 }
 
 // Restore makes a dropped or replaced memory active again. Any other active
@@ -299,49 +331,55 @@ func (s *Service) Drop(ctx context.Context, team, id, by uuid.UUID) error {
 func (s *Service) Restore(ctx context.Context, team, id, by uuid.UUID) (db.Memory, error) {
 	var out db.Memory
 	err := s.store.InTx(ctx, func(q *db.Queries) error {
-		m, err := lock(ctx, q, team, id)
-		if err != nil {
-			return err
-		}
-		if m.Status == Active {
-			return refuse(Conflict, "the memory is already active")
-		}
-		if m.Scope == string(User) {
-			return refuse(Conflict, "a person's own memory is deleted, never kept to restore")
-		}
-		set, err := settings(ctx, q, team)
-		if err != nil {
-			return err
-		}
-		o := OwnerOf(m)
-		if err := writable(set, o.Scope); err != nil {
-			return err
-		}
-		if err := ownerIn(ctx, q, team, o); err != nil {
-			return err
-		}
-		if m.ValidUntil.Valid && m.ValidUntil.Time.Before(s.today()) {
-			return refuse(Invalid, "the memory ended on %s: edit its date to keep it", m.ValidUntil.Time.Format(time.DateOnly))
-		}
-		newer, err := q.ActiveInChain(ctx, db.ActiveInChainParams{TeamID: team, ID: m.ID})
-		if err != nil {
-			return fmt.Errorf("reading the memory's chain: %w", err)
-		}
-		if err := s.fits(ctx, q, team, o, set, m.Always, m.Text, newer); err != nil {
-			return err
-		}
-		for _, n := range newer {
-			if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: n, Status: Replaced, ChangedBy: &by}); err != nil {
-				return fmt.Errorf("replacing the newer memory: %w", err)
-			}
-		}
-		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: m.ID, Status: Active, ChangedBy: &by}); err != nil {
-			return fmt.Errorf("restoring the memory: %w", err)
-		}
-		out, err = q.GetMemory(ctx, db.GetMemoryParams{TeamID: team, ID: m.ID})
+		var err error
+		out, err = s.RestoreIn(ctx, q, team, id, by)
 		return err
 	})
 	return out, err
+}
+
+// RestoreIn is Restore in the caller's transaction.
+func (s *Service) RestoreIn(ctx context.Context, q *db.Queries, team, id, by uuid.UUID) (db.Memory, error) {
+	m, err := lock(ctx, q, team, id)
+	if err != nil {
+		return db.Memory{}, err
+	}
+	if m.Status == Active {
+		return db.Memory{}, refuse(Conflict, "the memory is already active")
+	}
+	if m.Scope == string(User) {
+		return db.Memory{}, refuse(Conflict, "a person's own memory is deleted, never kept to restore")
+	}
+	set, err := settings(ctx, q, team)
+	if err != nil {
+		return db.Memory{}, err
+	}
+	o := OwnerOf(m)
+	if err := writable(set, o.Scope); err != nil {
+		return db.Memory{}, err
+	}
+	if err := ownerIn(ctx, q, team, o); err != nil {
+		return db.Memory{}, err
+	}
+	if m.ValidUntil.Valid && m.ValidUntil.Time.Before(s.today()) {
+		return db.Memory{}, refuse(Invalid, "the memory ended on %s: edit its date to keep it", m.ValidUntil.Time.Format(time.DateOnly))
+	}
+	newer, err := q.ActiveInChain(ctx, db.ActiveInChainParams{TeamID: team, ID: m.ID})
+	if err != nil {
+		return db.Memory{}, fmt.Errorf("reading the memory's chain: %w", err)
+	}
+	if err := s.fits(ctx, q, team, o, set, m.Always, m.Text, newer); err != nil {
+		return db.Memory{}, err
+	}
+	for _, n := range newer {
+		if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: n, Status: Replaced, ChangedBy: &by}); err != nil {
+			return db.Memory{}, fmt.Errorf("replacing the newer memory: %w", err)
+		}
+	}
+	if err := q.SetMemoryStatus(ctx, db.SetMemoryStatusParams{TeamID: team, ID: m.ID, Status: Active, ChangedBy: &by}); err != nil {
+		return db.Memory{}, fmt.Errorf("restoring the memory: %w", err)
+	}
+	return q.GetMemory(ctx, db.GetMemoryParams{TeamID: team, ID: m.ID})
 }
 
 // Delete deletes one of a person's own memories. It answers NotFound for one
@@ -396,20 +434,9 @@ func Today(now time.Time) pgtype.Date {
 // keep. A text with anything a person would not see in it is refused rather
 // than cleaned, so what a person reads is what the model reads.
 func (s *Service) check(set Settings, d Draft) (string, pgtype.Date, error) {
-	text := strings.TrimSpace(strings.ReplaceAll(d.Text, "\r\n", "\n"))
-	if text == "" {
-		return "", pgtype.Date{}, refuse(Invalid, "a memory needs some text")
-	}
-	if !utf8.ValidString(text) {
-		return "", pgtype.Date{}, refuse(Invalid, "a memory must be UTF-8 text")
-	}
-	if n := utf8.RuneCountInString(text); n > set.MaxChars {
-		return "", pgtype.Date{}, refuse(Invalid, "a memory is at most %d characters; this one is %d", set.MaxChars, n)
-	}
-	for _, r := range text {
-		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) {
-			return "", pgtype.Date{}, refuse(Invalid, "a memory cannot hold control or invisible characters (found %U)", r)
-		}
+	text, err := CheckText(d.Text, set.MaxChars)
+	if err != nil {
+		return "", pgtype.Date{}, err
 	}
 	if d.ValidUntil == nil {
 		return text, pgtype.Date{}, nil
@@ -421,6 +448,31 @@ func (s *Service) check(set Settings, d Draft) (string, pgtype.Date, error) {
 	}
 	return text, pgtype.Date{Time: until, Valid: true}, nil
 }
+
+// CheckText is a memory's text as it is kept, or why it cannot be: some
+// text, at most maxChars characters, with nothing a person would not see.
+func CheckText(text string, maxChars int) (string, error) {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if text == "" {
+		return "", refuse(Invalid, "a memory needs some text")
+	}
+	if !utf8.ValidString(text) {
+		return "", refuse(Invalid, "a memory must be UTF-8 text")
+	}
+	if n := utf8.RuneCountInString(text); n > maxChars {
+		return "", refuse(Invalid, "a memory is at most %d characters; this one is %d", maxChars, n)
+	}
+	for _, r := range text {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) {
+			return "", refuse(Invalid, "a memory cannot hold control or invisible characters (found %U)", r)
+		}
+	}
+	return text, nil
+}
+
+// MaxChars is the most a team may raise memory_max_chars to, and so the
+// longest memory any team keeps.
+const MaxChars = 2000
 
 // fits holds the owner to its count and its always block, under the owner's
 // lock, with leaving the memories the write takes the place of. The owner's
@@ -560,12 +612,12 @@ func lock(ctx context.Context, q *db.Queries, team, id uuid.UUID) (db.Memory, er
 	return m, nil
 }
 
-func insert(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, text string, always bool, until pgtype.Date, replaces *uuid.UUID, by uuid.UUID) (db.Memory, error) {
+func insert(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, text string, always bool, until pgtype.Date, replaces *uuid.UUID, from Origin) (db.Memory, error) {
 	agent, session, user := o.IDs()
 	m, err := q.InsertMemory(ctx, db.InsertMemoryParams{
 		TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user,
 		Text: text, Always: always, ValidUntil: until, Replaces: replaces,
-		Source: sourcePerson, CreatedBy: &by,
+		Source: from.Source, FromRunID: from.FromRun, CreatedBy: &from.By,
 	})
 	if err != nil {
 		return db.Memory{}, fmt.Errorf("keeping the memory: %w", err)

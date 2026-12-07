@@ -297,7 +297,7 @@ func TestAFireStartsOneRunInTheSchedulesConversationAsItsMaker(t *testing.T) {
 		t.Errorf("run in %s as %s hub=%v reply=%v; want the schedule's conversation, as its maker, by the hub, answered in its stream", session, user, hub, reply)
 	}
 	if !strings.Contains(input, `scheduled run of "summary"`) || !strings.Contains(input, "Summarise what changed.") ||
-		!strings.Contains(input, "[silent]") {
+		!strings.Contains(input, store.Silent) {
 		t.Errorf("input = %q", input)
 	}
 	if w.runs.count() != 1 {
@@ -862,22 +862,27 @@ func TestACancelledRunIsNeitherAFailureNorNews(t *testing.T) {
 	}
 }
 
-// Only the whole answer, exactly, is silent; and only a schedule's run.
-func TestOnlyAnExactSilentAnswerIsSilent(t *testing.T) {
+// Only the whole answer, once trimmed and as written, of a run that
+// succeeded is silent: space around it is trimmed, but not another case of
+// it, not more after it, and not a failed run's. A watcher's run is silent
+// the same way (TestAWatchersRunsAreCountedAsASchedulesAre).
+func TestOnlyTheWholeSilentAnswerIsSilent(t *testing.T) {
 	w := newWorld(t)
-	for _, c := range []struct{ status, output, want string }{
-		{"succeeded", "[SILENT]", "answered"},
-		{"succeeded", "[silent] but here is more", "answered"},
-		{"failed", "[silent]", "failed"},
+	for _, c := range []struct{ name, status, output, want string }{
+		{"space around", "succeeded", " [silent]\n", "silent"},
+		{"tabs and spaces", "succeeded", "\t[silent]  ", "silent"},
+		{"another case", "succeeded", "[SILENT]", "answered"},
+		{"more after it", "succeeded", "[silent] but here is more", "answered"},
+		{"a failed run", "failed", "[silent]", "failed"},
 	} {
-		v := w.make(t, hourly(c.output+c.status))
+		v := w.make(t, hourly(c.name))
 		w.clock = *v.NextFireAt
 		if _, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		w.finish(t, w.onlyRun(t, v.ID), c.status, c.output)
 		if f := w.fires(t, v.ID); f[c.want] != 1 {
-			t.Errorf("%s %q: fires = %v, want %s", c.status, c.output, f, c.want)
+			t.Errorf("%s (%s %q): fires = %v, want %s", c.name, c.status, c.output, f, c.want)
 		}
 	}
 }
