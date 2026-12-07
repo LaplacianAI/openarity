@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -212,5 +213,60 @@ func TestAScriptsWriteWithApprovalsOffIsMade(t *testing.T) {
 	wantStatus(t, f.row(t), "succeeded", "")
 	if n := server.calls.Load(); n != 1 {
 		t.Errorf("the write was made %d times, want once", n)
+	}
+}
+
+// seeingScheduling hands a run schedule and watch tools that say, at each
+// call, whether the run has read: what the real tools ask before a confirm.
+type seeingScheduling struct {
+	mu   sync.Mutex
+	seen []bool
+}
+
+func (s *seeingScheduling) Tools(_ context.Context, r SchedulingRun) ([]agent.Tool, string, error) {
+	out := s.StandIns()
+	for i := range out {
+		out[i].Invoke = func(context.Context, json.RawMessage) (string, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.seen = append(s.seen, r.ReadOutside())
+			return "noted", nil
+		}
+	}
+	return out, "", nil
+}
+
+func (*seeingScheduling) StandIns() []agent.Tool { return (&fakeScheduling{}).StandIns() }
+
+// A script's own call marks nothing: a confirm it makes first is told the run
+// has not read, and one it makes after a fetch is told it has, as the flag
+// is set by the call the script made.
+func TestAScriptMarksTheRunOnlyByWhatItCalls(t *testing.T) {
+	f := newExecFixture(t, newScripted(
+		script("c1", `const a = await tools.schedule({action: "confirm", ref: "a"}); await tools.fetch({});
+			const b = await tools.schedule({action: "confirm", ref: "b"}); return [a, b]`),
+		answer("done", 10, 5),
+	))
+	server := serve(t, "fetch")
+	var id string
+	f.mustScan(t, `INSERT INTO mcp_servers (team_id, name, url, bare) VALUES ($1, 'web', $2, true) RETURNING id`,
+		[]any{f.team, server.url}, &id)
+	f.mustExec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'fetch')`, id, f.team)
+	f.mustExec(t, `INSERT INTO agent_mcp_servers (agent_id, mcp_server_id, team_id) VALUES ($1, $2, $3)`, f.agent, id, f.team)
+	var user string
+	f.mustScan(t, `INSERT INTO users (issuer, subject) VALUES ('dev', 'sam') RETURNING id`, nil, &user)
+	f.mustExec(t, `UPDATE runs SET user_id = $2 WHERE id = $1`, f.run, user)
+	f.mustExec(t, `UPDATE agents SET schedule = true WHERE id = $1`, f.agent)
+	s := &seeingScheduling{}
+	f.exec.builder.WithScheduling(s)
+	f.inCodeMode(t)
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Equal(s.seen, []bool{false, true}) {
+		t.Errorf("the confirms saw read = %v; want false before the fetch, true after", s.seen)
 	}
 }

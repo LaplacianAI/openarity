@@ -121,6 +121,7 @@ type Store interface {
 	ListScheduleNews(ctx context.Context, arg db.ListScheduleNewsParams) ([]db.ListScheduleNewsRow, error)
 	MarkScheduleSeen(ctx context.Context, arg db.MarkScheduleSeenParams) (int64, error)
 	ScheduleIDByName(ctx context.Context, arg db.ScheduleIDByNameParams) (uuid.UUID, error)
+	ScheduleIDsByYesCode(ctx context.Context, arg db.ScheduleIDsByYesCodeParams) ([]uuid.UUID, error)
 	ListTargetChats(ctx context.Context, arg db.ListTargetChatsParams) ([]db.ListTargetChatsRow, error)
 	ListTargetGroups(ctx context.Context, arg db.ListTargetGroupsParams) ([]db.ListTargetGroupsRow, error)
 	ListSenderChannels(ctx context.Context, arg db.ListSenderChannelsParams) ([]db.ListSenderChannelsRow, error)
@@ -131,6 +132,7 @@ type Store interface {
 	ListWatcherNews(ctx context.Context, arg db.ListWatcherNewsParams) ([]db.ListWatcherNewsRow, error)
 	MarkWatcherSeen(ctx context.Context, arg db.MarkWatcherSeenParams) (int64, error)
 	WatcherIDByName(ctx context.Context, arg db.WatcherIDByNameParams) (uuid.UUID, error)
+	WatcherIDsByYesCode(ctx context.Context, arg db.WatcherIDsByYesCodeParams) ([]uuid.UUID, error)
 	WatcherByHook(ctx context.Context, hookID *string) (db.Watcher, error)
 	RunCalledOtherThan(ctx context.Context, arg db.RunCalledOtherThanParams) (bool, error)
 }
