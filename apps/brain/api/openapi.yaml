@@ -980,6 +980,13 @@ paths:
 
         Approving somebody already approved moves them to the new user, so
         correcting a mistake is one call rather than a remove and an add.
+        When that was the last sender of a channel user, everything that
+        user had goes to the new one: what they said, their conversations,
+        runs, schedules, watchers, memories and ratings. Since the new user
+        can then read the old one's direct conversations and memories, a
+        move of a user who has any takes being that new user, or holding
+        `session:read_all`; otherwise 403. A schedule or watcher named as
+        one the new user already has refuses the move with 409, naming it.
 
         In place of `user_id`, `new` lets the sender in as someone new: a user
         of their own that nobody logs in as, added to this team with
@@ -1007,7 +1014,10 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The sender's binding changed between the check and the write
+          description: |
+            The sender's binding changed between the check and the write, or
+            the new user already has a schedule or watcher by a name the
+            move would bring.
           content:
             text/plain:
               schema:

@@ -187,12 +187,15 @@ const deleteLostChannelUser = `-- name: DeleteLostChannelUser :execrows
 DELETE FROM users u
 WHERE u.id = $1 AND u.issuer = 'openarity:channel'
   AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_id = u.id)
 `
 
 // DeleteLostChannelUser deletes a channel user no sender speaks as any more:
 // one whose last binding was moved to somebody else or removed. Nobody can
 // log in as one, so with no binding it is a member of the team that can do
-// nothing. A user who logs in is never touched.
+// nothing. One who said anything is kept, as deleting them would delete
+// what they said from every conversation it is in. A user who logs in is
+// never touched.
 func (q *Queries) DeleteLostChannelUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteLostChannelUser, id)
 	if err != nil {

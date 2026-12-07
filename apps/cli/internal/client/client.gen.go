@@ -7450,6 +7450,13 @@ type ClientInterface interface {
 	//
 	// Approving somebody already approved moves them to the new user, so
 	// correcting a mistake is one call rather than a remove and an add.
+	// When that was the last sender of a channel user, everything that
+	// user had goes to the new one: what they said, their conversations,
+	// runs, schedules, watchers, memories and ratings. Since the new user
+	// can then read the old one's direct conversations and memories, a
+	// move of a user who has any takes being that new user, or holding
+	// `session:read_all`; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
@@ -7490,6 +7497,13 @@ type ClientInterface interface {
 	//
 	// Approving somebody already approved moves them to the new user, so
 	// correcting a mistake is one call rather than a remove and an add.
+	// When that was the last sender of a channel user, everything that
+	// user had goes to the new one: what they said, their conversations,
+	// runs, schedules, watchers, memories and ratings. Since the new user
+	// can then read the old one's direct conversations and memories, a
+	// move of a user who has any takes being that new user, or holding
+	// `session:read_all`; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
@@ -10422,6 +10436,13 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 //
 // Approving somebody already approved moves them to the new user, so
 // correcting a mistake is one call rather than a remove and an add.
+// When that was the last sender of a channel user, everything that
+// user had goes to the new one: what they said, their conversations,
+// runs, schedules, watchers, memories and ratings. Since the new user
+// can then read the old one's direct conversations and memories, a
+// move of a user who has any takes being that new user, or holding
+// `session:read_all`; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with
@@ -10472,6 +10493,13 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 //
 // Approving somebody already approved moves them to the new user, so
 // correcting a mistake is one call rather than a remove and an add.
+// When that was the last sender of a channel user, everything that
+// user had goes to the new one: what they said, their conversations,
+// runs, schedules, watchers, memories and ratings. Since the new user
+// can then read the old one's direct conversations and memories, a
+// move of a user who has any takes being that new user, or holding
+// `session:read_all`; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with
@@ -21398,6 +21426,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Approving somebody already approved moves them to the new user, so
 	// correcting a mistake is one call rather than a remove and an add.
+	// When that was the last sender of a channel user, everything that
+	// user had goes to the new one: what they said, their conversations,
+	// runs, schedules, watchers, memories and ratings. Since the new user
+	// can then read the old one's direct conversations and memories, a
+	// move of a user who has any takes being that new user, or holding
+	// `session:read_all`; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
@@ -21438,6 +21473,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Approving somebody already approved moves them to the new user, so
 	// correcting a mistake is one call rather than a remove and an add.
+	// When that was the last sender of a channel user, everything that
+	// user had goes to the new one: what they said, their conversations,
+	// runs, schedules, watchers, memories and ratings. Since the new user
+	// can then read the old one's direct conversations and memories, a
+	// move of a user who has any takes being that new user, or holding
+	// `session:read_all`; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
@@ -30625,6 +30667,13 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 //
 // Approving somebody already approved moves them to the new user, so
 // correcting a mistake is one call rather than a remove and an add.
+// When that was the last sender of a channel user, everything that
+// user had goes to the new one: what they said, their conversations,
+// runs, schedules, watchers, memories and ratings. Since the new user
+// can then read the old one's direct conversations and memories, a
+// move of a user who has any takes being that new user, or holding
+// `session:read_all`; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with
@@ -30671,6 +30720,13 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 //
 // Approving somebody already approved moves them to the new user, so
 // correcting a mistake is one call rather than a remove and an add.
+// When that was the last sender of a channel user, everything that
+// user had goes to the new one: what they said, their conversations,
+// runs, schedules, watchers, memories and ratings. Since the new user
+// can then read the old one's direct conversations and memories, a
+// move of a user who has any takes being that new user, or holding
+// `session:read_all`; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with

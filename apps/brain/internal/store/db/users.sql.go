@@ -25,6 +25,66 @@ func (q *Queries) AnySuperAdmin(ctx context.Context) (bool, error) {
 	return present, err
 }
 
+const carryUser = `-- name: CarryUser :exec
+WITH messages_ AS (
+    UPDATE messages SET user_id = $1::uuid WHERE user_id = $2::uuid
+), sessions_ AS (
+    UPDATE sessions SET user_id = $1::uuid WHERE user_id = $2::uuid
+), runs_ AS (
+    UPDATE runs SET user_id = $1::uuid WHERE user_id = $2::uuid
+), schedules_ AS (
+    UPDATE schedules SET created_by = $1::uuid WHERE created_by = $2::uuid
+), watchers_ AS (
+    UPDATE watchers SET created_by = $1::uuid WHERE created_by = $2::uuid
+), memories_ AS (
+    UPDATE memories SET
+        user_id    = CASE WHEN user_id    = $2::uuid THEN $1::uuid ELSE user_id END,
+        created_by = CASE WHEN created_by = $2::uuid THEN $1::uuid ELSE created_by END,
+        changed_by = CASE WHEN changed_by = $2::uuid THEN $1::uuid ELSE changed_by END
+    WHERE $2::uuid IN (user_id, created_by, changed_by)
+), memory_requests_ AS (
+    UPDATE memory_requests SET user_id = $1::uuid WHERE user_id = $2::uuid
+), run_feedback_ AS (
+    UPDATE run_feedback f SET user_id = $1::uuid
+    WHERE f.user_id = $2::uuid
+      AND NOT EXISTS (SELECT 1 FROM run_feedback g WHERE g.run_id = f.run_id AND g.user_id = $1::uuid)
+), approvals_ AS (
+    UPDATE approvals SET
+        requested_for = CASE WHEN requested_for = $2::uuid THEN $1::uuid ELSE requested_for END,
+        decided_by    = CASE WHEN decided_by    = $2::uuid THEN $1::uuid ELSE decided_by END
+    WHERE $2::uuid IN (requested_for, decided_by)
+), questions_ AS (
+    UPDATE questions SET answered_by = $1::uuid WHERE answered_by = $2::uuid
+), proposals_ AS (
+    UPDATE proposals SET applied_by = $1::uuid WHERE applied_by = $2::uuid
+), improvement_proposals_ AS (
+    UPDATE improvement_proposals SET
+        decided_by  = CASE WHEN decided_by  = $2::uuid THEN $1::uuid ELSE decided_by END,
+        reverted_by = CASE WHEN reverted_by = $2::uuid THEN $1::uuid ELSE reverted_by END
+    WHERE $2::uuid IN (decided_by, reverted_by)
+), improvement_watches_ AS (
+    UPDATE improvement_watches SET cleared_by = $1::uuid WHERE cleared_by = $2::uuid
+)
+UPDATE mcp_oauth_connections SET connected_by = $1::uuid WHERE connected_by = $2::uuid
+`
+
+type CarryUserParams struct {
+	ToUser   uuid.UUID
+	FromUser uuid.UUID
+}
+
+// CarryUser hands everything a user had to another: every column naming
+// them, but team_members and channel_senders, which the caller settles, and
+// mcp_oauth_pending, a sign-in in flight, which their delete takes. A rating
+// the new user already gave on the same run stays, and the old one goes with
+// their delete. One statement: each CTE updates rows of a table of its own,
+// and nothing fires on an update of any of them. TestEveryForeignKeyToUsers
+// IsCarried holds this list to the schema.
+func (q *Queries) CarryUser(ctx context.Context, arg CarryUserParams) error {
+	_, err := q.db.Exec(ctx, carryUser, arg.ToUser, arg.FromUser)
+	return err
+}
+
 const findUsersBySubject = `-- name: FindUsersBySubject :many
 SELECT id, issuer, subject, email
 FROM users
@@ -236,4 +296,86 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, e
 		&i.Name,
 	)
 	return i, err
+}
+
+const userHistory = `-- name: UserHistory :one
+SELECT (u.issuer = 'openarity:channel')::bool AS channel_user,
+       (SELECT count(*) FROM channel_senders cs WHERE cs.user_id = u.id)::int AS senders,
+       EXISTS (SELECT 1 FROM messages m WHERE m.user_id = $1::uuid) AS spoke,
+       (EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = $1::uuid)
+        OR EXISTS (SELECT 1 FROM memories r WHERE r.user_id = $1::uuid))::bool AS private
+FROM users u WHERE u.id = $1::uuid
+`
+
+type UserHistoryRow struct {
+	ChannelUser bool
+	Senders     int32
+	Spoke       bool
+	Private     bool
+}
+
+// UserHistory is what a user has that a move would hand on: whether they
+// are a channel user and through how many senders they speak, whether they
+// said anything, and whether anything is theirs alone to read (a direct
+// conversation, or what is remembered about them).
+func (q *Queries) UserHistory(ctx context.Context, userID uuid.UUID) (UserHistoryRow, error) {
+	row := q.db.QueryRow(ctx, userHistory, userID)
+	var i UserHistoryRow
+	err := row.Scan(
+		&i.ChannelUser,
+		&i.Senders,
+		&i.Spoke,
+		&i.Private,
+	)
+	return i, err
+}
+
+const userNameClashes = `-- name: UserNameClashes :many
+SELECT 'schedule'::text AS kind, s.name
+FROM schedules s
+WHERE s.created_by = $1::uuid AND s.status <> 'deleted'
+  AND EXISTS (SELECT 1 FROM schedules t
+              WHERE t.team_id = s.team_id AND t.created_by = $2::uuid
+                AND lower(t.name) = lower(s.name) AND t.status <> 'deleted')
+UNION ALL
+SELECT 'watcher'::text, w.name
+FROM watchers w
+WHERE w.created_by = $1::uuid AND w.status <> 'deleted'
+  AND EXISTS (SELECT 1 FROM watchers t
+              WHERE t.team_id = w.team_id AND t.created_by = $2::uuid
+                AND lower(t.name) = lower(w.name) AND t.status <> 'deleted')
+ORDER BY 1, 2
+`
+
+type UserNameClashesParams struct {
+	FromUser uuid.UUID
+	ToUser   uuid.UUID
+}
+
+type UserNameClashesRow struct {
+	Kind string
+	Name string
+}
+
+// UserNameClashes are the schedules and watchers of from_user whose names
+// to_user already has in the same team: carried, they would break the
+// one-name-a-maker rule.
+func (q *Queries) UserNameClashes(ctx context.Context, arg UserNameClashesParams) ([]UserNameClashesRow, error) {
+	rows, err := q.db.Query(ctx, userNameClashes, arg.FromUser, arg.ToUser)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UserNameClashesRow
+	for rows.Next() {
+		var i UserNameClashesRow
+		if err := rows.Scan(&i.Kind, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

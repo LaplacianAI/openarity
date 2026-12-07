@@ -1954,6 +1954,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   sender speaks as is a member that can do nothing. It is a second statement,
   not a CTE: deleting the user cascades into the very binding the statement
   rewrites.
+- **A channel user's last sender moved to someone carries them whole.**
+  Deleting a user cascades into every message they sent, so a move used to
+  erase what they said from every conversation; on 2026-12-07 a move was
+  refused only because the hub's notices answered those messages. Now the
+  move hands everything that names them to the new user first, in the same
+  transaction (`CarryUser`: messages, conversations, runs, schedules and
+  watchers, memories, ratings, and who decided what), then deletes the
+  emptied user. `TestEveryForeignKeyToUsersIsCarried` holds the list to the
+  schema. A schedule or watcher named as one the new user has refuses the
+  move with 409, rather than rename someone's quietly; a run both rated
+  keeps the new user's rating. Since the new user can then read the old
+  one's direct conversations and memories, only the new user themselves,
+  or a caller who reads every conversation already (`session:read_all`),
+  may move a sender whose user has any: anyone else gets 403. Removing a
+  sender, or the member, keeps a channel user who said anything, with no
+  sender, so the conversations they were in still read as they were.
 - **A role changes in place, and the last admin keeps theirs.** `PATCH
   /teams/{id}/members/{userID}` locks the team's row before it counts the
   admins, so two admins demoting each other at once leave one, not none. The

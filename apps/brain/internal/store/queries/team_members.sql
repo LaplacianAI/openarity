@@ -60,6 +60,14 @@ UPDATE team_members SET role = $3, updated_at = now() WHERE team_id = $1 AND use
 UPDATE users SET name = $2, updated_at = now() WHERE id = $1 AND issuer = 'openarity:channel';
 
 -- DeleteChannelUser deletes a channel user removed from its team: it exists
--- for that team alone.
+-- for that team alone. One who said anything is kept, with no team and no
+-- sender, so what they said stays in the conversations it is in.
 -- name: DeleteChannelUser :exec
-DELETE FROM users WHERE id = $1 AND issuer = 'openarity:channel';
+DELETE FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel'
+  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_id = u.id);
+
+-- UnbindTeamSenders takes a removed member's senders on the team's channels:
+-- out of the team, they speak for nobody there.
+-- name: UnbindTeamSenders :exec
+DELETE FROM channel_senders cs USING channels c
+WHERE cs.channel_id = c.id AND c.team_id = $1 AND cs.user_id = $2;

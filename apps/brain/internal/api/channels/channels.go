@@ -60,6 +60,7 @@ type Store interface {
 	BindSender(ctx context.Context, arg db.ApproveSenderParams) (db.ApproveSenderRow, error)
 	BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams) (db.ApproveSenderAsNewRow, error)
 	UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bool, error)
+	UserHistory(ctx context.Context, userID uuid.UUID) (db.UserHistoryRow, error)
 }
 
 type Secrets interface {
