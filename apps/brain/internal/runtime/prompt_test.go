@@ -1,122 +1,13 @@
 package runtime
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
-
-// waitingRun is a channel run a worker holds, started by a person of the given
-// role, with one request asked for them: what a run looks like just before
-// it parks in a conversation.
-type waitingRun struct {
-	store *store.Store
-	raw   *pgx.Conn
-	run   db.Run
-	user  uuid.UUID
-	req   db.Approval
-}
-
-func waitingIn(t *testing.T, role string, requireOther bool) waitingRun {
-	t.Helper()
-	s, raw, _ := liveSchema(t)
-	team, err := s.CreateTeam(t.Context(), "platform")
-	if err != nil {
-		t.Fatalf("CreateTeam: %v", err)
-	}
-	var channelID, sessionID uuid.UUID
-	if err := raw.QueryRow(t.Context(),
-		`INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'bot') RETURNING id`,
-		team.ID).Scan(&channelID); err != nil {
-		t.Fatalf("insert channel: %v", err)
-	}
-	if err := raw.QueryRow(t.Context(),
-		`INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, '42', 'direct') RETURNING id`,
-		team.ID, channelID).Scan(&sessionID); err != nil {
-		t.Fatalf("insert session: %v", err)
-	}
-	id := uuid.New()
-	if _, err := raw.Exec(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, reply_to_channel)
-		VALUES ($1, $2, $3, $1, 'hub', 'open an issue about the disk', true, true)`, id, team.ID, sessionID); err != nil {
-		t.Fatalf("insert run: %v", err)
-	}
-	row, err := s.GetRun(t.Context(), id)
-	if err != nil {
-		t.Fatalf("GetRun: %v", err)
-	}
-
-	var user uuid.UUID
-	if err := raw.QueryRow(t.Context(),
-		`INSERT INTO users (issuer, subject) VALUES ('dev', $1) RETURNING id`, uuid.NewString()).Scan(&user); err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-	if _, err := raw.Exec(t.Context(),
-		`INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)`, row.TeamID, user, role); err != nil {
-		t.Fatalf("add member: %v", err)
-	}
-	if _, err := raw.Exec(t.Context(), `
-		UPDATE runs SET user_id = $2, status = 'running', worker = $3, heartbeat_at = now(), started_at = now()
-		WHERE id = $1`, row.ID, user, worker); err != nil {
-		t.Fatalf("hold the run: %v", err)
-	}
-	a, err := s.InsertApproval(t.Context(), db.InsertApprovalParams{
-		TeamID: row.TeamID, RunID: row.ID, RootRunID: row.ID, CallID: "c1", Tool: "github__create_issue",
-		Class: "write", Arguments: []byte(`{}`), Summary: "title: Disk full", Code: "7K2F",
-		RequestedFor: &user, ExpiresAt: time.Now().Add(time.Hour), RequireOther: requireOther,
-	})
-	if err != nil {
-		t.Fatalf("InsertApproval: %v", err)
-	}
-	return waitingRun{store: s, raw: raw, run: row, user: user, req: a}
-}
-
-// park parks the run with what it said, as the executor does.
-func (a waitingRun) park(t *testing.T, said string) int32 {
-	t.Helper()
-	parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`))
-	if err != nil || !parked || again != nil {
-		t.Fatalf("park = parked %v, queued %v, %v; want parked and waiting", parked, again, err)
-	}
-	return asked
-}
-
-type promptRow struct {
-	text   string
-	seq    *int32
-	detail approval.Prompt
-}
-
-func (a waitingRun) prompts(t *testing.T) []promptRow {
-	t.Helper()
-	rows, err := a.raw.Query(t.Context(),
-		`SELECT text, event_seq, detail FROM replies WHERE run_id = $1 AND kind = 'approval' ORDER BY id`, a.run.ID)
-	if err != nil {
-		t.Fatalf("read the prompts: %v", err)
-	}
-	defer rows.Close()
-	var out []promptRow
-	for rows.Next() {
-		var p promptRow
-		var detail []byte
-		if err := rows.Scan(&p.text, &p.seq, &detail); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
-		if err := json.Unmarshal(detail, &p.detail); err != nil {
-			t.Fatalf("the prompt's detail %s: %v", detail, err)
-		}
-		out = append(out, p)
-	}
-	return out
-}
 
 // A person who may approve their own is asked in the conversation, in the
 // agent's words and the brain's footer, keyed by the waiting event.
@@ -174,19 +65,13 @@ func TestARequestForAnApproverIsOnlySaidToHaveGoneToOne(t *testing.T) {
 }
 
 // A run whose requests were all answered before it parked goes straight back
-// to the queue: there is nothing to ask.
+// to the queue: there is nothing to ask, so no prompt.
 func TestARunAnsweredBeforeItParksAsksNothing(t *testing.T) {
 	a := waitingIn(t, "member", false)
-	if _, err := a.raw.Exec(t.Context(),
-		`UPDATE approvals SET status = 'approved', decided_at = now(), decided_via = 'dashboard', decided_by = $2, decision_scope = 'once' WHERE id = $1`,
-		a.req.ID, a.user); err != nil {
-		t.Fatalf("answer: %v", err)
-	}
+	a.exec(t, `UPDATE approvals SET status = 'approved', decided_at = now(), decided_via = 'dashboard', decided_by = $2, decision_scope = 'once' WHERE id = $1`,
+		a.req.ID, a.user)
 	said := "I'd like to open an issue."
-	parked, again, asked, err := parkAndAsk(t.Context(), a.store, a.run.ID, worker, false, &said, waitsForPerson, []byte(`{}`))
-	if err != nil || !parked || again == nil || asked != 0 {
-		t.Fatalf("park = parked %v, queued %v, asked %d, %v; want queued again and nothing asked", parked, again, asked, err)
-	}
+	mustPark(t, a.store, a.parking(said), true)
 	if got := a.prompts(t); len(got) != 0 {
 		t.Errorf("%d prompts for a run with nothing to ask", len(got))
 	}
@@ -197,14 +82,7 @@ func TestARunAnsweredBeforeItParksAsksNothing(t *testing.T) {
 // parent, and only the top of the tree asks.
 func TestADelegateThatParksAsksNothing(t *testing.T) {
 	a := waitingIn(t, "member", false)
-	child := uuid.New()
-	if _, err := a.raw.Exec(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_name, input,
-		                  user_id, status, worker, heartbeat_at, started_at)
-		VALUES ($1, $2, $3, $4, $4, 'call_1#a', 1, 'billing', 'refund', $5, 'running', $6, now(), now())`,
-		child, a.run.TeamID, a.run.SessionID, a.run.ID, a.user, worker); err != nil {
-		t.Fatalf("insert child: %v", err)
-	}
+	child := a.delegate(t)
 	if _, err := a.store.InsertApproval(t.Context(), db.InsertApprovalParams{
 		TeamID: a.run.TeamID, RunID: child, RootRunID: a.run.ID, CallID: "c2", Tool: "mail__send", Class: "write",
 		Arguments: []byte(`{}`), Code: "9ABC", RequestedFor: &a.user, ExpiresAt: time.Now().Add(time.Hour),
@@ -213,17 +91,23 @@ func TestADelegateThatParksAsksNothing(t *testing.T) {
 	}
 
 	said := "the refund needs an OK"
-	parked, again, asked, err := parkAndAsk(t.Context(), a.store, child, worker, true, &said, waitsForPerson, []byte(`{}`))
-	if err != nil || !parked || again != nil || asked != 0 {
-		t.Fatalf("a delegate's park = parked %v, queued %v, asked %d, %v; want parked, waiting, asking nothing",
-			parked, again, asked, err)
+	if err := parkChild(t.Context(), a.store, a.parkingOf(child, said)); err != nil {
+		t.Fatalf("a delegate's park: %v", err)
 	}
-	var status string
-	if err := a.raw.QueryRow(t.Context(), `SELECT status FROM runs WHERE id = $1`, child).Scan(&status); err != nil || status != "waiting" {
-		t.Errorf("the delegate is %s, %v; want waiting for its parent", status, err)
+	if got := a.runStatus(t, child); got != "waiting" {
+		t.Errorf("the delegate is %s; want waiting for its parent", got)
+	}
+	if got := a.output(t, child); got == nil || *got != said {
+		t.Errorf("the delegate's output %v; want what it said, %q", got, said)
+	}
+	if got := a.waitingEvents(t, child); got != 1 {
+		t.Errorf("%d waiting events; want one", got)
 	}
 	if got := a.prompts(t); len(got) != 0 {
 		t.Errorf("%d prompts from a delegate", len(got))
+	}
+	if got := a.replies(t, child); got != 0 {
+		t.Errorf("%d replies queued for the delegate itself; want none", got)
 	}
 }
 
@@ -231,9 +115,7 @@ func TestADelegateThatParksAsksNothing(t *testing.T) {
 // and writes no prompt.
 func TestARunThatAnswersNoChannelAsksNothingInOne(t *testing.T) {
 	a := waitingIn(t, "member", false)
-	if _, err := a.raw.Exec(t.Context(), `UPDATE runs SET reply_to_channel = false WHERE id = $1`, a.run.ID); err != nil {
-		t.Fatalf("update: %v", err)
-	}
+	a.exec(t, `UPDATE runs SET reply_to_channel = false WHERE id = $1`, a.run.ID)
 	if seq := a.park(t, "OK to open it?"); seq != 0 {
 		t.Errorf("a run that answers no channel queued prompt %d", seq)
 	}
@@ -246,11 +128,9 @@ func TestARunThatAnswersNoChannelAsksNothingInOne(t *testing.T) {
 // parks and nothing is queued to be given up.
 func TestARunOnAChannelWithNowhereToReplyAsksNothingInIt(t *testing.T) {
 	a := waitingIn(t, "member", false)
-	if _, err := a.raw.Exec(t.Context(), `
+	a.exec(t, `
 		UPDATE channels SET provider = 'custom', reply_url = NULL
-		WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, a.run.SessionID); err != nil {
-		t.Fatalf("make the channel custom with no reply URL: %v", err)
-	}
+		WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, a.run.SessionID)
 	if seq := a.park(t, "OK to open it?"); seq != 0 {
 		t.Errorf("a channel with nowhere to post queued prompt %d", seq)
 	}
@@ -264,24 +144,20 @@ func TestARunOnAChannelWithNowhereToReplyAsksNothingInIt(t *testing.T) {
 func TestAPromptIsNotTheRunsAnswer(t *testing.T) {
 	a := waitingIn(t, "member", false)
 	first := a.park(t, "OK to open it?")
-	if _, err := a.raw.Exec(t.Context(), `
+	a.exec(t, `
 		UPDATE runs SET status = 'running', worker = $2, heartbeat_at = now(), waiting_since = NULL WHERE id = $1`,
-		a.run.ID, worker); err != nil {
-		t.Fatalf("resume: %v", err)
-	}
+		a.run.ID, worker)
 	second := a.park(t, "Still waiting on that OK.")
 	if second == 0 || second == first {
-		t.Fatalf("the second park asked %d after %d; want a prompt of its own", second, first)
+		t.Fatalf("the second park's prompt is named by event %d after %d; want one of its own", second, first)
 	}
 	if got := a.prompts(t); len(got) != 2 {
 		t.Fatalf("%d prompts, want 2", len(got))
 	}
-	if _, err := a.raw.Exec(t.Context(), `
+	a.exec(t, `
 		INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text)
 		SELECT r.team_id, r.id, r.session_id, s.channel_id, 'answer', 'Done.'
-		FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = $1`, a.run.ID); err != nil {
-		t.Errorf("the run's answer beside its prompts: %v", err)
-	}
+		FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = $1`, a.run.ID)
 }
 
 // A prompt is sent as soon as the park commits, kicked by its waiting event
@@ -289,8 +165,7 @@ func TestAPromptIsNotTheRunsAnswer(t *testing.T) {
 // answer that follows would wait for the sweep.
 func TestAParkKicksItsPromptByItsWaitingEvent(t *testing.T) {
 	a := waitingIn(t, "member", false)
-	k := &stepKicks{}
-	e := &Executor{store: a.store, logger: quietLogger(), kickEvent: k.kick}
+	e := a.executor(nil)
 
 	if err := e.park(t.Context(), a.run, Lineage{Worker: worker}, "OK to open the issue?", waitsForPerson); err != nil {
 		t.Fatalf("park: %v", err)
@@ -300,9 +175,27 @@ func TestAParkKicksItsPromptByItsWaitingEvent(t *testing.T) {
 	if len(p) != 1 || p[0].seq == nil {
 		t.Fatalf("prompts %+v", p)
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if len(k.seqs) != 1 || k.seqs[0] != *p[0].seq {
-		t.Errorf("kicked %v, want the waiting event %d", k.seqs, *p[0].seq)
+	if seqs := e.kicked(); len(seqs) != 1 || seqs[0] != *p[0].seq {
+		t.Errorf("kicked %v, want the waiting event %d", seqs, *p[0].seq)
+	}
+}
+
+// A run that asks with nothing to say sends its requests under the brain's
+// opening line, never the line saying it waits for room, and keeps no
+// output.
+func TestARunThatSaysNothingAsItAsksSendsOnlyTheRequests(t *testing.T) {
+	a := waitingIn(t, "member", false)
+	if seq := a.park(t, " "); seq == 0 {
+		t.Fatal("asked nothing; want the request asked")
+	}
+	p := a.prompts(t)
+	if len(p) != 1 || len(p[0].detail.Requests) != 1 || p[0].detail.Requests[0].ID != a.req.ID.String() {
+		t.Fatalf("prompts %+v; want one carrying the request", p)
+	}
+	if strings.Contains(p[0].text, waitingQuietly) {
+		t.Errorf("the prompt %q says it waits for room; want only the requests", p[0].text)
+	}
+	if out := a.output(t, a.run.ID); out != nil {
+		t.Errorf("the run's output %q; want none, it said nothing", *out)
 	}
 }
