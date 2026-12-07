@@ -48,16 +48,16 @@ WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval
 
 -- What sorting a request reads: the team's settings for memory, its model
 -- and its zone. A team that never saved its settings has memory's defaults,
--- memory.DefaultMaxChars and memory.DefaultMaxPerOwner.
+-- which the caller passes.
 -- name: GetMemorySortSettings :one
 SELECT coalesce(ts.memory, true)::bool AS memory, coalesce(ts.memory_user, true)::bool AS memory_user,
-       coalesce(ts.memory_max_chars, 500)::int AS max_chars,
-       coalesce(ts.memory_max_per_owner, 200)::int AS max_per_owner,
+       coalesce(ts.memory_max_chars, sqlc.arg(default_max_chars)::int)::int AS max_chars,
+       coalesce(ts.memory_max_per_owner, sqlc.arg(default_max_per_owner)::int)::int AS max_per_owner,
        coalesce(ts.timezone, 'UTC')::text AS timezone,
        ts.model_name, ts.model_max_tokens, ts.model_temperature,
        ts.judge_model_name, ts.judge_model_max_tokens, ts.judge_model_temperature
 FROM teams t LEFT JOIN team_settings ts ON ts.team_id = t.id
-WHERE t.id = $1;
+WHERE t.id = sqlc.arg(team_id);
 
 -- An owner's active memories, which a request is compared with.
 -- name: ListOwnerActiveMemories :many

@@ -167,14 +167,20 @@ func (q *Queries) GetMemoryRequestRun(ctx context.Context, arg GetMemoryRequestR
 
 const getMemorySortSettings = `-- name: GetMemorySortSettings :one
 SELECT coalesce(ts.memory, true)::bool AS memory, coalesce(ts.memory_user, true)::bool AS memory_user,
-       coalesce(ts.memory_max_chars, 500)::int AS max_chars,
-       coalesce(ts.memory_max_per_owner, 200)::int AS max_per_owner,
+       coalesce(ts.memory_max_chars, $1::int)::int AS max_chars,
+       coalesce(ts.memory_max_per_owner, $2::int)::int AS max_per_owner,
        coalesce(ts.timezone, 'UTC')::text AS timezone,
        ts.model_name, ts.model_max_tokens, ts.model_temperature,
        ts.judge_model_name, ts.judge_model_max_tokens, ts.judge_model_temperature
 FROM teams t LEFT JOIN team_settings ts ON ts.team_id = t.id
-WHERE t.id = $1
+WHERE t.id = $3
 `
+
+type GetMemorySortSettingsParams struct {
+	DefaultMaxChars    int32
+	DefaultMaxPerOwner int32
+	TeamID             uuid.UUID
+}
 
 type GetMemorySortSettingsRow struct {
 	Memory                bool
@@ -192,9 +198,9 @@ type GetMemorySortSettingsRow struct {
 
 // What sorting a request reads: the team's settings for memory, its model
 // and its zone. A team that never saved its settings has memory's defaults,
-// memory.DefaultMaxChars and memory.DefaultMaxPerOwner.
-func (q *Queries) GetMemorySortSettings(ctx context.Context, id uuid.UUID) (GetMemorySortSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getMemorySortSettings, id)
+// which the caller passes.
+func (q *Queries) GetMemorySortSettings(ctx context.Context, arg GetMemorySortSettingsParams) (GetMemorySortSettingsRow, error) {
+	row := q.db.QueryRow(ctx, getMemorySortSettings, arg.DefaultMaxChars, arg.DefaultMaxPerOwner, arg.TeamID)
 	var i GetMemorySortSettingsRow
 	err := row.Scan(
 		&i.Memory,

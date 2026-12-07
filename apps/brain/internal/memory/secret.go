@@ -3,6 +3,7 @@ package memory
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // secretShapes are what a key, a token or a password looks like. A memory is
@@ -12,21 +13,32 @@ var secretShapes = []struct {
 	re   *regexp.Regexp
 }{
 	{"an API key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
-	{"a Stripe secret key", regexp.MustCompile(`\b(sk|rk)_live_[A-Za-z0-9]{16,}`)},
+	{"a Stripe secret key", regexp.MustCompile(`\b(sk|rk)_(live|test)_[A-Za-z0-9]{16,}`)},
+	{"a webhook signing secret", regexp.MustCompile(`\bwhsec_[A-Za-z0-9+/=]{20,}`)},
 	{"an AWS access key", regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`)},
+	{"an AWS secret key", regexp.MustCompile(`(?i)\baws_?secret(_access)?_?key\b["']?\s*[:=]\s*["']?[A-Za-z0-9/+=]{40}`)},
 	{"a GitHub token", regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})`)},
 	{"a Slack token", regexp.MustCompile(`\bxox[abpr]-[A-Za-z0-9-]{10,}`)},
 	{"a Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
 	{"a private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
 	{"a signed token", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)},
 	{"a bearer token", regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*`)},
-	{"an address with a password in it", regexp.MustCompile(`\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@`)},
+	{"an address with a password in it", regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@`)},
 }
 
-// passwordSet is a password given a value: "password=…" always, and
-// "password: …" when the value has a digit or a symbol, so "password: rotate
-// it every 90 days" is a fact and "password: hunter2!" is not.
-var passwordSet = regexp.MustCompile(`(?i)\b(?:password|passwd|pwd)\b["']?\s*([:=])\s*["']?([^\s"']{6,})`)
+// valued are a password, a key or a token given a value: "password=…"
+// always, and "password: …" or "my password is …" when the value has a
+// digit or a symbol, so "password: rotate it every 90 days" is a fact and
+// "password: hunter2!" is not. A key or token's value is long as well.
+var valued = []struct {
+	what string
+	re   *regexp.Regexp
+	// least is the shortest value taken for a secret.
+	least int
+}{
+	{"a password", regexp.MustCompile(`(?i)\b(?:password|passwd|pwd)\b["']?\s*(?P<sep>[:=]|is)\s*["']?(?P<value>[^\s"']+)`), 6},
+	{"a key or a token", regexp.MustCompile(`(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|token)\b["']?\s*(?P<sep>[:=]|is)\s*["']?(?P<value>[^\s"']+)`), 16},
+}
 
 // LooksSecret is what a text holds that looks like a secret, or "".
 func LooksSecret(text string) string {
@@ -35,14 +47,39 @@ func LooksSecret(text string) string {
 			return s.what
 		}
 	}
-	for _, m := range passwordSet.FindAllStringSubmatch(text, -1) {
-		if m[1] == "=" || strings.ContainsFunc(m[2], notLetter) {
-			return "a password"
+	for _, v := range valued {
+		sep, value := v.re.SubexpIndex("sep"), v.re.SubexpIndex("value")
+		for _, m := range v.re.FindAllStringSubmatch(text, -1) {
+			if len([]rune(m[value])) >= v.least && (m[sep] == "=" || strings.ContainsFunc(m[value], unlikeAWord)) {
+				return v.what
+			}
 		}
 	}
 	return ""
 }
 
-func notLetter(r rune) bool {
-	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+// unlikeAWord is a character a word in a sentence does not hold: a digit or
+// a symbol other than a hyphen or the punctuation that ends a clause.
+func unlikeAWord(r rune) bool {
+	return !unicode.IsLetter(r) && !strings.ContainsRune("-.,;:!?)", r)
 }
+
+// Screen holds what a run asks to remember to the rules every memory meets,
+// and refuses one that looks like a secret. A correction with no text has
+// nothing to screen.
+func Screen(text string, maxChars int, correction bool) error {
+	if correction && text == "" {
+		return nil
+	}
+	if _, err := CheckText(text, maxChars); err != nil {
+		return err
+	}
+	if what := LooksSecret(text); what != "" {
+		return refuse(Invalid, "it holds what looks like %s, and a memory is told to every run it reaches", what)
+	}
+	return nil
+}
+
+// HasModel is whether a model setting names one to call: a name and the
+// tokens it may write.
+func HasModel(name *string, maxTokens *int32) bool { return name != nil && maxTokens != nil }

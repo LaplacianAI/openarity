@@ -20,6 +20,12 @@ type fakeRequests struct {
 	mu       sync.Mutex
 	queued   []db.InsertMemoryRequestParams
 	outsider bool
+	// guest is a person who may not write their own memory.
+	guest bool
+}
+
+func (f *fakeRequests) MemberMay(_ context.Context, arg db.MemberMayParams) (bool, error) {
+	return arg.Action == memoryWrite && !f.guest, nil
 }
 
 func (f *fakeRequests) CountRunMemoryRequests(_ context.Context, runID uuid.UUID) (int32, error) {
@@ -62,13 +68,20 @@ type rememberFixture struct {
 	run     db.Run
 	agent   db.Agent
 	set     db.TeamSetting
+	// The kick happens after the tool's lock, so parallel calls kick at
+	// once, as DBOS's enqueue may be called.
+	kicking sync.Mutex
 	kicked  []uuid.UUID
 }
 
 func newRememberFixture() *rememberFixture {
 	f := &rememberFixture{store: &fakeRequests{}, person: uuid.New()}
 	f.builder = (&Builder{}).WithMemoryRequests(f.store)
-	f.builder.kickMemory = func(id uuid.UUID) { f.kicked = append(f.kicked, id) }
+	f.builder.kickMemory = func(id uuid.UUID) {
+		f.kicking.Lock()
+		defer f.kicking.Unlock()
+		f.kicked = append(f.kicked, id)
+	}
 	f.run = db.Run{ID: uuid.New(), TeamID: uuid.New(), SessionID: uuid.New(), UserID: &f.person}
 	f.agent = db.Agent{ID: uuid.New()}
 	model, tokens := "team/model", int32(2000)
@@ -137,7 +150,7 @@ func TestYourOwnMemoryIsAskedForOnlyInYourOwnChat(t *testing.T) {
 
 	f := newRememberFixture()
 	out, err := f.call(t, f.direct(), map[string]any{"text": "I work in IST.", "scope": "user", "always": true})
-	if err != nil || !strings.Contains(out, "for you") {
+	if err != nil || !strings.Contains(out, "for the person") {
 		t.Fatalf("own chat = %q, %v; want noted for the person", out, err)
 	}
 	q := f.store.queued[0]
@@ -146,6 +159,28 @@ func TestYourOwnMemoryIsAskedForOnlyInYourOwnChat(t *testing.T) {
 	}
 	if len(f.kicked) != 1 {
 		t.Errorf("kicked %d times, want once", len(f.kicked))
+	}
+}
+
+// A guest, who keeps no memory of their own by hand, is not told an agent
+// will keep one: nothing is queued, a correction neither. The team's memory
+// they may still ask for, as it waits for a person's approval.
+func TestAGuestIsNotToldTheirMemoryWillBeKept(t *testing.T) {
+	f := newRememberFixture()
+	f.store.guest = true
+	for _, args := range []map[string]any{
+		{"text": "I work in IST.", "scope": "user"},
+		{"text": "", "scope": "user", "correction": true},
+	} {
+		if _, err := f.call(t, f.direct(), args); err == nil || !strings.Contains(err.Error(), "memory:write") {
+			t.Errorf("%v: err = %v, want refused for memory:write", args, err)
+		}
+	}
+	if f.store.count() != 0 {
+		t.Fatalf("queued %d for a guest's own memory, want none", f.store.count())
+	}
+	if _, err := f.call(t, f.direct(), map[string]any{"text": "Prod runs on GKE.", "scope": "team"}); err != nil {
+		t.Errorf("a guest asking for the team's: %v", err)
 	}
 }
 
@@ -182,6 +217,9 @@ func TestARunAsksAtMostTenTimes(t *testing.T) {
 	wg.Wait()
 	if n := f.store.count(); n != requestsPerRun {
 		t.Fatalf("queued %d, want %d", n, requestsPerRun)
+	}
+	if len(f.kicked) != requestsPerRun {
+		t.Errorf("kicked %d times, want one for each queued", len(f.kicked))
 	}
 	if _, err := f.call(t, nil, map[string]any{"text": "One more.", "scope": "team"}); err == nil || !strings.Contains(err.Error(), "the most") {
 		t.Errorf("the eleventh: err = %v, want refused", err)

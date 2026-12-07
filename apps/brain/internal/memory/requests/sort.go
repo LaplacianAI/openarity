@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -22,6 +23,9 @@ import (
 const (
 	contextMessages = 10
 	contextChars    = 8000
+	// listChars is the most of each list of memories the model is shown,
+	// so an owner with a full list of both cannot outgrow its context.
+	listChars = 24000
 	// callTimeout bounds one model call, so a call that hangs gives its
 	// queue slot back and is tried again.
 	callTimeout = 2 * time.Minute
@@ -137,12 +141,18 @@ func (a ask) user() string {
 
 func (a ask) list(b *strings.Builder, title, tag string, waiting bool) {
 	fmt.Fprintf(b, "%s:\n<%s>\n", title, tag)
-	n := 0
+	n, size := 0, 0
 	for _, m := range a.owned {
-		if m.waiting == waiting {
-			fmt.Fprintf(b, "%s: %s\n", m.handle, inert(oneLine(m.text)))
-			n++
+		if m.waiting != waiting {
+			continue
 		}
+		line := m.handle + ": " + inert(oneLine(m.text)) + "\n"
+		if size += len(line); size > listChars {
+			b.WriteString("(more not shown)\n")
+			break
+		}
+		b.WriteString(line)
+		n++
 	}
 	if n == 0 {
 		b.WriteString("(none)\n")
@@ -232,8 +242,9 @@ func (m Model) sort(ctx context.Context, model agent.ModelRef, a ask) (Verdict, 
 }
 
 // outright are the statuses of a request the endpoint will refuse however
-// often it is asked: malformed, too large, or for a model it does not have.
-var outright = []int{http.StatusBadRequest, http.StatusNotFound, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}
+// often it is asked: malformed or too large. A 404 is tried again: a gateway
+// set up wrong answers it too, and may be put right within the day.
+var outright = []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}
 
 func refusedOutright(err error) bool {
 	var answered *agent.ModelError
@@ -254,9 +265,9 @@ func stripFence(text string) string {
 // modelOf is the model a team sorts with: its judge model, or its own.
 func modelOf(s db.GetMemorySortSettingsRow) (agent.ModelRef, bool) {
 	switch {
-	case s.JudgeModelName != nil && s.JudgeModelMaxTokens != nil:
+	case memory.HasModel(s.JudgeModelName, s.JudgeModelMaxTokens):
 		return agent.ModelRef{Name: *s.JudgeModelName, MaxTokens: int(*s.JudgeModelMaxTokens), Temperature: s.JudgeModelTemperature}, true
-	case s.ModelName != nil && s.ModelMaxTokens != nil:
+	case memory.HasModel(s.ModelName, s.ModelMaxTokens):
 		return agent.ModelRef{Name: *s.ModelName, MaxTokens: int(*s.ModelMaxTokens), Temperature: s.ModelTemperature}, true
 	}
 	return agent.ModelRef{}, false

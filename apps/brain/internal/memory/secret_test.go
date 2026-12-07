@@ -1,38 +1,96 @@
 package memory
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-// Each shape of a secret is refused, and a fact that only mentions one is
-// not.
+// Made-up credentials, joined at run time so a secret scanner reading the
+// source finds nothing whole.
+var (
+	fakeTail    = strings.Repeat("a1B2c3D4", 6)
+	fakeAWS     = "AKIA" + "ABCDEFGHIJKLMNOP"
+	fakeGitHub  = "ghp" + "_" + fakeTail[:36]
+	fakeStripe  = "sk" + "_live_" + fakeTail[:24]
+	fakeTest    = "sk" + "_test_" + fakeTail[:24]
+	fakeWebhook = "whsec" + "_" + fakeTail[:32]
+	fakeSlack   = "xoxb" + "-1234567890-abcdef"
+	fakeGoogle  = "AIza" + "SyA-" + fakeTail[:31]
+	fakeJWT     = "eyJ" + "hbGciOiJIUzI1." + "eyJzdWIiOiIxMjM0." + "SflKxwRJSMeKKF2QT4"
+)
+
+// Each shape of a secret is taken for one, and a fact that only mentions
+// one is not.
 func TestASecretsShapeIsFound(t *testing.T) {
-	for _, text := range []string{
-		"The key is sk-abcdefghijklmnopqrstuvwx.",
-		"Billing uses sk_live_abcdefghijklmnop1234.",
-		"AWS: AKIAABCDEFGHIJKLMNOP",
-		"ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-		"xoxb-1234567890-abcdef",
-		"AIzaSyA-abcdefghijklmnopqrstuvwxyz01234",
-		"-----BEGIN OPENSSH PRIVATE KEY-----",
-		"eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4",
-		"Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
-		"The DB is postgres://admin:pw@db.internal/app.",
-		"The admin password=hunter2!",
-		"password: hunter2!",
-		`"pwd": "s3cretly"`,
+	secrets := []struct{ name, text string }{
+		{"an API key", "The key is sk-" + fakeTail[:24] + "."},
+		{"a Stripe live key", "Billing uses " + fakeStripe + "."},
+		{"a Stripe test key", "Staging billing uses " + fakeTest + "."},
+		{"a webhook secret", "The webhook signs with " + fakeWebhook},
+		{"an AWS access key", "AWS: " + fakeAWS},
+		{"an AWS secret key", "aws_secret_access_key = " + fakeTail[:40]},
+		{"a GitHub token", fakeGitHub},
+		{"a Slack token", fakeSlack},
+		{"a Google key", fakeGoogle},
+		{"a private key", "-----BEGIN OPENSSH " + "PRIVATE KEY-----"},
+		{"a JWT", fakeJWT},
+		{"a bearer header", "Authorization: Bearer " + fakeTail[:26]},
+		{"a DSN", "The DB is postgres://admin:pw@db.internal/app."},
+		{"an uppercase DSN", "The DB is POSTGRES://admin:pw@db.internal/app."},
+		{"password=", "The admin password=hunter2!"},
+		{"password:", "password: hunter2!"},
+		{"a quoted pwd", `"pwd": "s3cretly"`},
+		{"my password is", "My password is hunter22 for the VPN."},
+		{"api_key=", "api_key=" + fakeTail[:20]},
+		{"token:", "token: " + fakeTail[:20]},
+	}
+	for _, c := range secrets {
+		t.Run(c.name, func(t *testing.T) {
+			if LooksSecret(c.text) == "" {
+				t.Errorf("%q was not taken for a secret", c.text)
+			}
+		})
+	}
+	facts := []struct{ name, text string }{
+		{"a password policy", "The password policy: rotate every 90 days."},
+		{"a password reset", "The password reset flow is under Settings."},
+		{"a password rule", "password: rotate it every quarter"},
+		{"a hyphenated rule", "password: must-rotate"},
+		{"a docs link", "Docs live at https://docs.example.com/guide."},
+		{"bearer in prose", "Ask for a bearer token from the platform team."},
+		{"a short token", "The token is refreshed hourly."},
+		{"a secret in prose", "The secret is to deploy early in the week."},
+	}
+	for _, c := range facts {
+		t.Run(c.name, func(t *testing.T) {
+			if what := LooksSecret(c.text); what != "" {
+				t.Errorf("%q was taken for %s", c.text, what)
+			}
+		})
+	}
+}
+
+// Screen holds a text to the memory rules and to a secret's shape, and lets
+// a correction with no text through.
+func TestScreen(t *testing.T) {
+	if err := Screen("", 500, true); err != nil {
+		t.Errorf("a correction with no text: %v", err)
+	}
+	for _, c := range []struct {
+		text, want string
+		most       int
+	}{
+		{"", "needs some text", 500},
+		{strings.Repeat("x", 11), "at most", 10},
+		{"Prod\u200b runs on GKE", "", 500},
+		{"AWS: " + fakeAWS, "AWS access key", 500},
 	} {
-		if LooksSecret(text) == "" {
-			t.Errorf("%q was not taken for a secret", text)
+		err := Screen(c.text, c.most, false)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Screen(%q) = %v, want refused (%s)", c.text, err, c.want)
 		}
 	}
-	for _, text := range []string{
-		"The password policy: rotate every 90 days.",
-		"The password reset flow is under Settings.",
-		"password: rotate it every quarter",
-		"Docs live at https://docs.example.com/guide.",
-		"Ask for a bearer token from the platform team.",
-	} {
-		if what := LooksSecret(text); what != "" {
-			t.Errorf("%q was taken for %s", text, what)
-		}
+	if err := Screen("Prod runs on GKE.", 500, false); err != nil {
+		t.Errorf("a fact: %v", err)
 	}
 }

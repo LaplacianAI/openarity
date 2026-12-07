@@ -88,8 +88,9 @@ Windows line ending is kept as a newline.
 An edit keeps the old memory as **replaced**; dropping one keeps it as
 **dropped**. Either can be restored, and a memory's history lists every
 version. Your own memory is different: an edit replaces it, and deleting one,
-or forgetting everything, deletes it, with what agents asked to remember for
-you. Leaving a team deletes what its agents remember about you.
+or forgetting everything, deletes it. Forgetting everything, or leaving a
+team, also deletes every request an agent made to remember something for you
+(below); deleting a single memory leaves the request that made it.
 
 Since memory is never kept in the conversation, editing, dropping or deleting
 a memory takes it out of the next turn, in that conversation as in any other.
@@ -102,18 +103,22 @@ conversation's history, as every message does.
 
 An agent can ask to remember something itself, with its `remember` tool: a
 fact it heard, a decision, or a correction of something it was told. It says
-whose memory it should be, and is told at once that the request was noted;
-the request itself is sorted in the background, usually within a minute:
+whose memory it should be, and is told at once that the request was asked,
+not that it was kept: the request is sorted in the background, usually
+within a minute, and may still be refused.
 
 - **Your own**, asked in your own chat with the agent, is kept for you
   without anyone approving it, as long as you may write your own by hand: a
-  guest keeps none. Nowhere else can an agent ask for your memory: not in a
+  guest keeps none, and an agent asking for a guest is refused on the spot. Nowhere else can an agent ask for your memory: not in a
   group, not in someone else's chat, not in a schedule's.
 - **The team's, an agent's or a group conversation's** waits under
   **Improvements** until someone approves it. Deciding it takes
   `improvement:approve` and what writing that memory by hand takes, above; a
   conversation's is shown only to who holds `session:read_all`. The card says
-  who asked, where, and whether someone outside the team spoke there.
+  who asked, where, and whether someone outside the team spoke there. Its
+  reason is the sorting model's, written not to repeat the conversation, but
+  a fact asked for in a private chat is still that chat's to some degree:
+  the approver reads it.
 
 Each request is sorted in the background by one call to the team's judge
 model, or its model if it has none:
@@ -127,14 +132,16 @@ model, or its model if it has none:
   "tomorrow" becomes the date it means, and "until Friday" its last day.
 - **Compared with what its owner already remembers,** and with what is
   already waiting for approval for it. A duplicate is not kept or proposed
-  twice, and a fact that replaces or corrects one edits that memory rather
-  than adding another. Only a request the agent marks as a correction, with
-  nothing true to keep, drops a memory.
+  twice, even when several runs ask for the same fact at once, and a fact
+  that replaces or corrects one edits that memory rather than adding
+  another. Only a correction that gives nothing true to keep drops a memory;
+  one that says what is true replaces it.
 
 A run asks at most 10 times. An agent of a team with no model has no
 `remember`, since nothing could sort what it asks. Nobody is told later when
-a request was refused, and a refused or duplicate request is deleted after 30
-days.
+a request was refused. A refused or duplicate request is deleted 30 days
+after it was sorted; one that was kept or proposed is kept, as the record of
+who asked, until its team, its person or their own memories go.
 
 ## Settings
 

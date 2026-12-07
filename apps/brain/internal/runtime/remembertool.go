@@ -21,6 +21,10 @@ const (
 	// requestsPerRun is how often one run asks; past it a run in a loop
 	// would flood the queue and the model bill.
 	requestsPerRun = 10
+
+	// memoryWrite is what keeping a memory of one's own takes, by hand or by
+	// asking an agent: a guest keeps none.
+	memoryWrite = "memory:write"
 )
 
 // MemoryRequestStore is what asking to remember takes: the run's count, the
@@ -29,6 +33,7 @@ type MemoryRequestStore interface {
 	CountRunMemoryRequests(ctx context.Context, runID uuid.UUID) (int32, error)
 	InsertMemoryRequest(ctx context.Context, arg db.InsertMemoryRequestParams) (uuid.UUID, error)
 	SessionHasOutsider(ctx context.Context, arg db.SessionHasOutsiderParams) (bool, error)
+	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 }
 
 // WithMemoryRequests gives runs remember, where the team has memory on.
@@ -70,8 +75,7 @@ func (b *Builder) remembers(run db.Run, set db.TeamSetting) bool {
 // sortsWith is whether a team has a model to sort requests with: its judge
 // model or its own, as the memory job picks.
 func sortsWith(set db.TeamSetting) bool {
-	return (set.ModelName != nil && set.ModelMaxTokens != nil) ||
-		(set.JudgeModelName != nil && set.JudgeModelMaxTokens != nil)
+	return memory.HasModel(set.ModelName, set.ModelMaxTokens) || memory.HasModel(set.JudgeModelName, set.JudgeModelMaxTokens)
 }
 
 func (b *Builder) rememberFor(run db.Run, a db.Agent, sess *db.GetMemorySessionRow, set db.TeamSetting) (agent.Tool, bool) {
@@ -99,7 +103,8 @@ func (t *rememberTool) tool() agent.Tool {
 		Description: "Ask for one fact to be remembered in later runs: something stated, decided or corrected " +
 			"that will still hold, not what happened in this task. scope says whose memory it becomes: user, the " +
 			"person's own, only in their own chat; conversation, this group conversation's; agent, yours; team, " +
-			"every agent's. A person's own memory is kept at once; every other is kept once a person approves it. " +
+			"every agent's. It is sorted in the background and may still be refused; a person's own memory is then " +
+			"kept without approval, and every other once a person approves it. " +
 			"Set always for a fact every prompt needs, and correction when something you were told is wrong (the " +
 			"text then says what is true, or is empty when nothing replaces it). Never a secret, a key or a password. " +
 			fmt.Sprintf("At most %d a run.", requestsPerRun),
@@ -128,7 +133,7 @@ func (t *rememberTool) invoke(ctx context.Context, raw json.RawMessage) (string,
 	if t.store == nil {
 		return "", notKept("this run is a replay of a past one")
 	}
-	scope, err := t.check(a)
+	scope, err := t.check(ctx, a)
 	if err != nil {
 		return "", err
 	}
@@ -140,9 +145,9 @@ func (t *rememberTool) invoke(ctx context.Context, raw json.RawMessage) (string,
 		t.kick(id)
 	}
 	if scope == memory.User {
-		return "Noted. I will remember that for you.", nil
+		return "Asked to remember that for the person. It is sorted in the background, and kept unless it is refused.", nil
 	}
-	return "Noted. It is kept once a person approves it in Improvements.", nil
+	return "Asked to remember that. It is sorted in the background, and kept once a person approves it in Improvements.", nil
 }
 
 // queue writes the request, held to the run's cap.
@@ -180,14 +185,14 @@ func notKept(why any) error {
 
 // check is whether the run may ask for this, said as one sentence the agent
 // can tell the person when it may not.
-func (t *rememberTool) check(a rememberArgs) (memory.Scope, error) {
+func (t *rememberTool) check(ctx context.Context, a rememberArgs) (memory.Scope, error) {
 	scope, ok := memory.ParseScope(a.Scope)
 	if !ok {
 		return "", notKept("scope is user, conversation, agent or team")
 	}
 	switch scope {
 	case memory.User:
-		if err := t.forThePerson(); err != nil {
+		if err := t.forThePerson(ctx); err != nil {
 			return "", err
 		}
 	case memory.Conversation:
@@ -200,23 +205,18 @@ func (t *rememberTool) check(a rememberArgs) (memory.Scope, error) {
 		}
 	case memory.Team:
 	}
-	if a.Correction && a.Text == "" {
-		return scope, nil
-	}
-	if _, err := memory.CheckText(a.Text, t.maxChars); err != nil {
+	// Refused before it is stored, a secret's shape too: the request keeps
+	// its text.
+	if err := memory.Screen(a.Text, t.maxChars, a.Correction); err != nil {
 		return "", notKept(err)
-	}
-	// Refused before it is stored: the request keeps its text.
-	if what := memory.LooksSecret(a.Text); what != "" {
-		return "", notKept("it looks like " + what + ", and a memory is told to every run it reaches")
 	}
 	return scope, nil
 }
 
 // forThePerson is whether the run is the person's alone, as their own
 // memory is read: a top-level run in their direct chat, which no schedule or
-// watcher runs in.
-func (t *rememberTool) forThePerson() error {
+// watcher runs in; and whether they may keep one, as by hand.
+func (t *rememberTool) forThePerson(ctx context.Context) error {
 	if !t.user {
 		return notKept("people's own memory is off for this team")
 	}
@@ -224,6 +224,13 @@ func (t *rememberTool) forThePerson() error {
 	if s == nil || !memory.DirectKind(s.Kind) || s.Automated ||
 		s.UserID == nil || t.run.UserID == nil || *s.UserID != *t.run.UserID {
 		return notKept("only the person can ask for their own memory, in their own chat")
+	}
+	may, err := t.store.MemberMay(ctx, db.MemberMayParams{TeamID: t.run.TeamID, UserID: *t.run.UserID, Action: memoryWrite})
+	if err != nil {
+		return notKept(err)
+	}
+	if !may {
+		return notKept("this person may not keep memories of their own (memory:write)")
 	}
 	return nil
 }
