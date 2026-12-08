@@ -123,7 +123,14 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 		SandboxWorkspaceMemoryMb: p.SandboxWorkspaceMemoryMb,
 		SandboxWorkspaceCpus:     p.SandboxWorkspaceCpus,
 		SandboxWorkspaceDiskMb:   p.SandboxWorkspaceDiskMb,
-		SandboxOwnImage:          p.SandboxOwnImage,
+	}
+	// As the upsert's CASE: cleared, else the one sent, else the one stored.
+	switch {
+	case p.ClearOwnImage:
+	case p.SandboxOwnImage != nil:
+		row.SandboxOwnImage = p.SandboxOwnImage
+	case f.row != nil:
+		row.SandboxOwnImage = f.row.SandboxOwnImage
 	}
 	// The tables' defaults, as the upsert's COALESCEs have them.
 	row.SandboxRoomImage = "lite"

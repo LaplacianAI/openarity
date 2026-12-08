@@ -7,6 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
@@ -115,5 +119,27 @@ func TestTheRoomContractHeaderIsTheOneRoomsSet(t *testing.T) {
 	t.Parallel()
 	if sandbox.RoomContractHeader != "Openarity-Room-Contract" {
 		t.Fatalf("RoomContractHeader = %q", sandbox.RoomContractHeader)
+	}
+}
+
+// The brain must never need more than rooms built at its own commit say, or
+// every own image would be refused however fresh. The sandbox module is not
+// importable from here, so its version is read from its source.
+func TestTheBrainNeedsNoMoreThanRoomsOfItsCommitSay(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "sandbox", "internal", "contract", "contract.go"))
+	if err != nil {
+		t.Fatalf("reading the sandbox's contract: %v", err)
+	}
+	m := regexp.MustCompile(`(?m)^\s*Version\s*=\s*(\d+)\s*$`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("the sandbox's contract.go has no Version = <n> line")
+	}
+	rooms, err := strconv.Atoi(string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sandbox.RoomContract > rooms {
+		t.Fatalf("the brain needs contract %d and rooms of its commit say %d", sandbox.RoomContract, rooms)
 	}
 }

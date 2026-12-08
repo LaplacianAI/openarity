@@ -7,27 +7,28 @@ SET LOCAL lock_timeout = '3s';
 -- while the image is own, so switching back to lite or standard forgets it,
 -- and a team's own E2B template (sandbox_template) is already its own image,
 -- so the two never stand together. The API checks all three first; the table
--- holds them for two saves that cross. Every row there is passes at once, so
--- the CHECKs are validated as they are added: team_settings has a row a team.
+-- holds them for two saves that cross. The CHECKs are added NOT VALID, so
+-- adding them scans nothing under this lock; the next migration proves them
+-- on the rows already there under one that lets writes through.
 ALTER TABLE team_settings
     ADD COLUMN sandbox_own_image text,
     DROP CONSTRAINT team_settings_sandbox_room_image,
-    ADD CONSTRAINT team_settings_sandbox_room_image CHECK (sandbox_room_image IN ('lite', 'standard', 'own')),
+    ADD CONSTRAINT team_settings_sandbox_room_image CHECK (sandbox_room_image IN ('lite', 'standard', 'own')) NOT VALID,
     ADD CONSTRAINT team_settings_sandbox_own_image CHECK (
         (sandbox_room_image = 'own') = (sandbox_own_image IS NOT NULL)
-    ),
+    ) NOT VALID,
     ADD CONSTRAINT team_settings_sandbox_own_image_length CHECK (
         sandbox_own_image IS NULL OR length(sandbox_own_image) BETWEEN 1 AND 255
-    ),
+    ) NOT VALID,
     ADD CONSTRAINT team_settings_sandbox_own_image_no_template CHECK (
         sandbox_own_image IS NULL OR sandbox_template IS NULL
-    );
+    ) NOT VALID;
 
 -- An E2B team's own image is built into its account as a template, as the
 -- brain's images are, named for the reference's hash.
 ALTER TABLE e2b_templates
     DROP CONSTRAINT e2b_templates_room_image,
-    ADD CONSTRAINT e2b_templates_room_image CHECK (room_image IN ('lite', 'standard', 'own'));
+    ADD CONSTRAINT e2b_templates_room_image CHECK (room_image IN ('lite', 'standard', 'own')) NOT VALID;
 
 -- +goose Down
 SET LOCAL lock_timeout = '3s';

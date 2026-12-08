@@ -27,7 +27,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -164,20 +163,20 @@ type Images struct {
 	Commit string
 }
 
-// For is what a room of image starts from at a provider; template is the
-// team's E2B template, if it named one, which is its image whatever the team
-// chose, and own the reference of the team's own image, when image is Own.
-// With no template, an E2B room starts from the template the brain builds of
-// the image (Templates).
-func (i Images) For(p sandbox.Provider, template string, image sandbox.Image, own string) string {
+// For is what a room of shape's image starts from at a provider (its size
+// is the provider's to apply); template is the team's E2B template, if it
+// named one, which is its image whatever the team chose. With no template,
+// an E2B room starts from the template the brain builds of the image
+// (Templates).
+func (i Images) For(p sandbox.Provider, template string, shape sandbox.Shape) string {
 	if p == sandbox.E2B {
 		if template != "" {
 			return template
 		}
-		return i.E2BName(sandbox.Shape{Image: image, Own: own})
+		return i.E2BName(sandbox.Shape{Image: shape.Image, OwnRef: shape.OwnRef})
 	}
 
-	ref := i.ref(image, own)
+	ref := i.ref(shape.Image, shape.OwnRef)
 	if p == sandbox.Daytona {
 		// Daytona reads a bare name as a snapshot; this prefix says it is an
 		// image to build from.
@@ -421,6 +420,12 @@ func (k *Keeper) reuse(
 	}
 
 	if err := k.healthy(ctx, base, w, token); err != nil {
+		// A room too old for the brain answers; it is not lost. Replacing it
+		// would delete a workspace's files for a room refused again, so it is
+		// kept, and the person told, until the team's image is rebuilt.
+		if errors.Is(err, sandbox.ErrRefused) {
+			return sandbox.Endpoint{}, false, err
+		}
 		k.logger.InfoContext(ctx, "keeper: a room does not answer",
 			"owner_kind", row.OwnerKind, "owner_id", row.OwnerID, "room", row.RoomID, "error", err)
 		if w.Workspace {
@@ -460,6 +465,13 @@ func (k *Keeper) resume(
 	ep, err := k.await(ctx, rooms, row.RoomID, w, token)
 	if err != nil {
 		if ctx.Err() != nil {
+			return sandbox.Endpoint{}, false, err
+		}
+		// Refused for its age, as reuse refuses a running one: kept with its
+		// files, and stopped again, since its row still says stopped and
+		// nothing else would stop it before the reaper deletes it.
+		if errors.Is(err, sandbox.ErrRefused) {
+			k.restop(ctx, rooms, row)
 			return sandbox.Endpoint{}, false, err
 		}
 		k.logger.InfoContext(ctx, "keeper: a resumed room does not answer, replacing it",
@@ -800,27 +812,6 @@ func (k *Keeper) healthy(ctx context.Context, base sandbox.Endpoint, w Want, tok
 	return k.speaks(resp.Header, w)
 }
 
-// speaks is whether a room that answered as ready speaks the contract w asks
-// for. Only a team's own image is asked: its rooms carry the shim of whatever
-// tag it was built FROM. One that says less, or nothing (an image from before
-// the header), is sandbox.ErrRefused, told so the person can rebuild it.
-func (k *Keeper) speaks(h http.Header, w Want) error {
-	if w.contract == 0 {
-		return nil
-	}
-	said, err := strconv.Atoi(h.Get(sandbox.RoomContractHeader))
-	if err != nil {
-		said = 0
-	}
-	if said >= w.contract {
-		return nil
-	}
-	return fmt.Errorf("%w: the team's own room image is older than this Openarity: its rooms speak version %d "+
-		"of the room contract and the brain needs %d. Nothing ran, and calling again will not help: tell the person "+
-		"that a team admin must rebuild the image FROM %s and save it again in Settings, under Sandbox",
-		sandbox.ErrRefused, said, w.contract, k.images.base())
-}
-
 // remove deletes a room this call made, on a context that survives the call
 // being cancelled; the room is useless and costs money.
 func (k *Keeper) remove(ctx context.Context, rooms sandbox.Rooms, roomID string) {
@@ -941,9 +932,9 @@ func (k *Keeper) image(ctx context.Context, team uuid.UUID, w Want, cfg teamSand
 		if w.Workspace {
 			size = cfg.size
 		}
-		return k.templates.Image(ctx, team, cfg.keyID, sandbox.Shape{Image: cfg.image, Own: cfg.own, Size: size})
+		return k.templates.Image(ctx, team, cfg.keyID, sandbox.Shape{Image: cfg.image, OwnRef: cfg.own, Size: size})
 	}
-	return k.images.For(cfg.provider, cfg.template, cfg.image, cfg.own), nil
+	return k.images.For(cfg.provider, cfg.template, sandbox.Shape{Image: cfg.image, OwnRef: cfg.own}), nil
 }
 
 // rooms is the client for a provider, with the key a team saved under keyID.

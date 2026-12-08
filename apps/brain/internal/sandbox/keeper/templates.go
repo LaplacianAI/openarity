@@ -94,12 +94,14 @@ func (t *Templates) At(now func() time.Time) *Templates {
 // notices when a mutable tag moves, so a new image under the same tag needs
 // the row deleted to rebuild.
 func (i Images) E2BName(shape sandbox.Shape) string {
-	release := i.e2bRelease(shape.Image)
+	// The team's own image is named for its reference, not the brain's
+	// release: an upgrade of the brain builds nothing new, and a new
+	// reference builds a template of its own.
+	var release string
 	if shape.Image == sandbox.Own {
-		// The team's own image is named for its reference, not the brain's
-		// release: an upgrade of the brain builds nothing new, and a new
-		// reference builds a template of its own.
-		release = refHash(shape.Own)
+		release = refHash(shape.OwnRef)
+	} else {
+		release = i.e2bRelease(shape.Image)
 	}
 	name := E2BTemplate + shape.Image.Suffix() + "-" + release
 	if k := sizeKey(shape.Size); k != "" {
@@ -197,7 +199,7 @@ func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, shape sandbo
 	if shape.Image == sandbox.Own {
 		// The newest own template built is another reference, which the team
 		// replaced on purpose: its rooms wait for this one.
-		return "", t.notBuilt(row)
+		return "", notBuilt(row)
 	}
 	prev, found, err := t.lastReady(ctx, team, key, shape)
 	if err != nil {
@@ -210,12 +212,12 @@ func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, shape sandbo
 		}
 		return prev, nil
 	}
-	return "", t.notBuilt(row)
+	return "", notBuilt(row)
 }
 
 // notBuilt is why a room cannot start from row's template yet: it is
 // building, or it failed.
-func (t *Templates) notBuilt(row db.E2BTemplate) error {
+func notBuilt(row db.E2BTemplate) error {
 	if row.Status == TemplateBuilding {
 		return sandbox.ErrPreparing
 	}
@@ -248,7 +250,7 @@ func (t *Templates) start(ctx context.Context, team, key uuid.UUID, name string,
 	if err != nil {
 		return db.E2BTemplate{}, err
 	}
-	b, err := client.BuildTemplate(ctx, name, t.images.ref(shape.Image, shape.Own), shape.Size)
+	b, err := client.BuildTemplate(ctx, name, t.images.ref(shape.Image, shape.OwnRef), shape.Size)
 	if err != nil && ctx.Err() != nil {
 		return db.E2BTemplate{}, err
 	}

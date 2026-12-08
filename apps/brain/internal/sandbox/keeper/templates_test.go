@@ -598,7 +598,7 @@ func TestAStandardSizedRoomFallsBackOnlyToItsOwnShape(t *testing.T) {
 func TestAnOwnImageIsBuiltAsATemplateAndNeverFallsBack(t *testing.T) {
 	t.Parallel()
 	w, e, tpl, _ := e2bWorld(t)
-	first := sandbox.Shape{Image: sandbox.Own, Own: ownRef}
+	first := sandbox.Shape{Image: sandbox.Own, OwnRef: ownRef}
 	if _, err := tpl.Want(t.Context(), w.team, w.keyID, first, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -611,7 +611,7 @@ func TestAnOwnImageIsBuiltAsATemplateAndNeverFallsBack(t *testing.T) {
 	}
 
 	e.state = sandbox.BuildRunning
-	second := sandbox.Shape{Image: sandbox.Own, Own: "ghcr.io/acme/room:2"}
+	second := sandbox.Shape{Image: sandbox.Own, OwnRef: "ghcr.io/acme/room:2"}
 	if got, err := tpl.Image(t.Context(), w.team, w.keyID, second); !errors.Is(err, sandbox.ErrPreparing) {
 		t.Fatalf("Image = %q, %v; want ErrPreparing, not the first reference's template", got, err)
 	}

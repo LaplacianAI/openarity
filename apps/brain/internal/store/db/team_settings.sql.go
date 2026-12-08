@@ -360,8 +360,7 @@ INSERT INTO team_settings (
     $41, $42, $43,
     -- Null keeps what is stored, or lite on a first save.
     COALESCE($44::text, 'lite'),
-    -- The caller sends what is stored when a save leaves it out, and null
-    -- with any image but own.
+    -- A first save has nothing stored to keep.
     $45,
     -- Null keeps what is stored, or the default on a first save.
     COALESCE($46::bool, true), COALESCE($47::bool, true),
@@ -399,7 +398,12 @@ ON CONFLICT (team_id) DO UPDATE SET
     sandbox_workspace_disk_mb   = EXCLUDED.sandbox_workspace_disk_mb,
     -- Null keeps the stored image, as the improvement settings below do.
     sandbox_room_image          = COALESCE($44::text, team_settings.sandbox_room_image),
-    sandbox_own_image           = EXCLUDED.sandbox_own_image,
+    -- Null keeps what is stored, read in this statement rather than from
+    -- the caller's earlier read, so a save that leaves it out never undoes
+    -- another's new reference; a save that moves to lite or standard clears
+    -- it. The pairing with the image is the table's CHECK.
+    sandbox_own_image           = CASE WHEN $51::bool THEN NULL
+        ELSE COALESCE($45::text, team_settings.sandbox_own_image) END,
     improvement_daily_passes = COALESCE($24::smallint, team_settings.improvement_daily_passes),
     improvement_pass_tokens  = COALESCE($25::integer, team_settings.improvement_pass_tokens),
     improvement_pass_minutes = COALESCE($26::smallint, team_settings.improvement_pass_minutes),
@@ -480,6 +484,7 @@ type UpsertTeamSettingsParams struct {
 	MemoryMaxChars                *int16
 	MemoryAlwaysBytes             *int32
 	MemoryMaxPerOwner             *int32
+	ClearOwnImage                 bool
 }
 
 // The whole row every time. A save that keeps the search key passes the same
@@ -537,6 +542,7 @@ func (q *Queries) UpsertTeamSettings(ctx context.Context, arg UpsertTeamSettings
 		arg.MemoryMaxChars,
 		arg.MemoryAlwaysBytes,
 		arg.MemoryMaxPerOwner,
+		arg.ClearOwnImage,
 	)
 	var i TeamSetting
 	err := row.Scan(

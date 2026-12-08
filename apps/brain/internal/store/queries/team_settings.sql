@@ -56,8 +56,7 @@ INSERT INTO team_settings (
     sqlc.narg(sandbox_workspace_memory_mb), sqlc.narg(sandbox_workspace_cpus), sqlc.narg(sandbox_workspace_disk_mb),
     -- Null keeps what is stored, or lite on a first save.
     COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite'),
-    -- The caller sends what is stored when a save leaves it out, and null
-    -- with any image but own.
+    -- A first save has nothing stored to keep.
     sqlc.narg(sandbox_own_image),
     -- Null keeps what is stored, or the default on a first save.
     COALESCE(sqlc.narg(memory)::bool, true), COALESCE(sqlc.narg(memory_user)::bool, true),
@@ -95,7 +94,12 @@ ON CONFLICT (team_id) DO UPDATE SET
     sandbox_workspace_disk_mb   = EXCLUDED.sandbox_workspace_disk_mb,
     -- Null keeps the stored image, as the improvement settings below do.
     sandbox_room_image          = COALESCE(sqlc.narg(sandbox_room_image)::text, team_settings.sandbox_room_image),
-    sandbox_own_image           = EXCLUDED.sandbox_own_image,
+    -- Null keeps what is stored, read in this statement rather than from
+    -- the caller's earlier read, so a save that leaves it out never undoes
+    -- another's new reference; a save that moves to lite or standard clears
+    -- it. The pairing with the image is the table's CHECK.
+    sandbox_own_image           = CASE WHEN sqlc.arg(clear_own_image)::bool THEN NULL
+        ELSE COALESCE(sqlc.narg(sandbox_own_image)::text, team_settings.sandbox_own_image) END,
     improvement_daily_passes = COALESCE(sqlc.narg(improvement_daily_passes)::smallint, team_settings.improvement_daily_passes),
     improvement_pass_tokens  = COALESCE(sqlc.narg(improvement_pass_tokens)::integer, team_settings.improvement_pass_tokens),
     improvement_pass_minutes = COALESCE(sqlc.narg(improvement_pass_minutes)::smallint, team_settings.improvement_pass_minutes),

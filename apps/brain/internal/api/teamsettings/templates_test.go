@@ -31,7 +31,7 @@ type fakeTemplates struct {
 }
 
 func (f *fakeTemplates) Want(_ context.Context, team, key uuid.UUID, shape sandboxpkg.Shape, retry time.Duration) (db.E2BTemplate, error) {
-	f.wants = append(f.wants, wanted{team, key, shape.Image, shape.Own, shape.Size, retry})
+	f.wants = append(f.wants, wanted{team, key, shape.Image, shape.OwnRef, shape.Size, retry})
 	if f.err != nil {
 		return db.E2BTemplate{}, f.err
 	}

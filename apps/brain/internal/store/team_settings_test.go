@@ -667,3 +667,31 @@ func TestAnOwnImageAndItsTemplateAreKept(t *testing.T) {
 		t.Fatalf("SaveE2BTemplate of an own image: %v", err)
 	}
 }
+
+// A save that leaves the reference out keeps the one the table holds when it
+// runs, not one the caller read before: another save's new reference stays.
+// Only a save that clears it, moving to another image, forgets it.
+func TestASaveThatLeavesTheOwnImageOutKeepsTheNewestOne(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "own-race")
+	own, first, second, lite := "own", "ghcr.io/acme/room:1", "ghcr.io/acme/room:2", "lite"
+
+	p := settings(team.ID)
+	p.SandboxRoomImage, p.SandboxOwnImage = &own, &first
+	mustUpsertSettings(t, s, p)
+	p.SandboxOwnImage = &second
+	mustUpsertSettings(t, s, p)
+
+	stale := settings(team.ID)
+	if got := mustUpsertSettings(t, s, stale); got.SandboxRoomImage != "own" || got.SandboxOwnImage == nil || *got.SandboxOwnImage != second {
+		t.Fatalf("after a save that left it out: %q %v, want own %s", got.SandboxRoomImage, got.SandboxOwnImage, second)
+	}
+
+	back := settings(team.ID)
+	back.SandboxRoomImage, back.ClearOwnImage = &lite, true
+	if got := mustUpsertSettings(t, s, back); got.SandboxRoomImage != "lite" || got.SandboxOwnImage != nil {
+		t.Fatalf("after moving to lite: %q %v, want lite and no reference", got.SandboxRoomImage, got.SandboxOwnImage)
+	}
+}

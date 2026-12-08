@@ -800,11 +800,11 @@ func TestTheBrainChoosesTheRoomImage(t *testing.T) {
 		"own's e2b template is its hash":      {commit, sandbox.E2B, "", own, "openarity-sandbox-own-f747beaa6f33"},
 		"own's e2b, any commit":               {latest, sandbox.E2B, "", own, "openarity-sandbox-own-f747beaa6f33"},
 	} {
-		ref := ""
+		shape := sandbox.Shape{Image: tc.image}
 		if tc.image == own {
-			ref = ownRef
+			shape.OwnRef = ownRef
 		}
-		if got := tc.images.For(tc.provider, tc.template, tc.image, ref); got != tc.want {
+		if got := tc.images.For(tc.provider, tc.template, shape); got != tc.want {
 			t.Errorf("%s: image = %q, want %q", name, got, tc.want)
 		}
 	}
@@ -921,12 +921,16 @@ func TestAnOwnImageOlderThanTheContractIsRefusedAtOnce(t *testing.T) {
 			w.rooms.Contract = said
 			w.useOwnImage(ownRef)
 
+			// A start timeout far past any slow CI: a refusal that waited it
+			// out is told from one at the first answer.
+			k := w.keeper().Starting(time.Minute, 10*time.Millisecond)
 			began := time.Now()
-			_, err := w.keeper().Ensure(t.Context(), w.owner, w.team, want())
-			if !errors.Is(err, sandbox.ErrRefused) || !strings.Contains(err.Error(), "rebuild the image FROM") {
-				t.Fatalf("Ensure = %v, want ErrRefused saying to rebuild", err)
+			_, err := k.Ensure(t.Context(), w.owner, w.team, want())
+			if !errors.Is(err, sandbox.ErrRefused) || !strings.Contains(err.Error(), "rebuild the image FROM") ||
+				!strings.Contains(err.Error(), "under a new tag or digest") {
+				t.Fatalf("Ensure = %v, want ErrRefused saying to rebuild under a new tag", err)
 			}
-			if took := time.Since(began); took > time.Second {
+			if took := time.Since(began); took > 30*time.Second {
 				t.Errorf("refused after %s: the start timeout was waited out", took)
 			}
 			if w.rooms.Live() != 0 || len(w.rooms.Deleted()) != 1 {
@@ -936,6 +940,74 @@ func TestAnOwnImageOlderThanTheContractIsRefusedAtOnce(t *testing.T) {
 				t.Errorf("%d rooms recorded", n)
 			}
 		})
+	}
+}
+
+// A running own-image workspace whose image a contract bump leaves behind is
+// refused, never replaced: replacing it would delete the files the model
+// wrote, for a room refused again. Once the image speaks the contract, the
+// same room is used.
+func TestARefusedRunningRoomKeepsItsFiles(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, workspace())
+	room := rowOf(t, w).RoomID
+
+	w.rooms.SetContract(strconv.Itoa(sandbox.RoomContract - 1))
+	if _, err := k.Ensure(t.Context(), w.owner, w.team, workspace()); !errors.Is(err, sandbox.ErrRefused) || errors.Is(err, sandbox.ErrReplaced) {
+		t.Fatalf("Ensure = %v, want ErrRefused and no replacement", err)
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || len(w.rooms.Stops()) != 0 || len(w.rooms.Resumes()) != 0 {
+		t.Fatalf("created %d, deleted %v, stops %v, resumes %v; want the room left as it was",
+			len(w.rooms.Created()), w.rooms.Deleted(), w.rooms.Stops(), w.rooms.Resumes())
+	}
+	if row := rowOf(t, w); row.RoomID != room || row.StoppedAt != nil {
+		t.Fatalf("row = %+v, want the same running room", row)
+	}
+
+	w.rooms.SetContract(strconv.Itoa(sandbox.RoomContract))
+	w.ensure(k, workspace())
+	if len(w.rooms.Created()) != 1 || rowOf(t, w).RoomID != room {
+		t.Fatal("the room was not used again once it spoke the contract")
+	}
+}
+
+// A stopped own-image workspace is resumed to be asked, and refused, kept
+// with its files and stopped again: its row still says stopped, so nothing
+// else would stop it.
+func TestARefusedStoppedRoomIsStoppedAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, workspace())
+	room := rowOf(t, w).RoomID
+	if err := k.Stop(t.Context(), w.owner, w.team, idle); err != nil {
+		t.Fatal(err)
+	}
+
+	w.rooms.SetContract("")
+	if _, err := k.Ensure(t.Context(), w.owner, w.team, workspace()); !errors.Is(err, sandbox.ErrRefused) {
+		t.Fatalf("Ensure = %v, want ErrRefused", err)
+	}
+	if len(w.rooms.Resumes()) != 1 || len(w.rooms.Stops()) != 2 || !w.rooms.IsStopped(room) {
+		t.Fatalf("resumes %v, stops %v, stopped %v; want resumed once and stopped again",
+			w.rooms.Resumes(), w.rooms.Stops(), w.rooms.IsStopped(room))
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || rowOf(t, w).StoppedAt == nil {
+		t.Fatal("the stopped room was replaced, deleted or marked running")
+	}
+
+	w.rooms.SetContract(strconv.Itoa(sandbox.RoomContract))
+	w.ensure(k, workspace())
+	if len(w.rooms.Created()) != 1 || rowOf(t, w).StoppedAt != nil {
+		t.Fatal("the room was not resumed once it spoke the contract")
 	}
 }
 

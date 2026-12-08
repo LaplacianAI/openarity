@@ -148,9 +148,9 @@ type Size struct {
 // nil for the provider's own. An E2B template is built at one shape.
 type Shape struct {
 	Image Image
-	// Own is the team's own image's reference, when Image is Own.
-	Own  string
-	Size *Size
+	// OwnRef is the team's own image's reference, when Image is Own.
+	OwnRef string
+	Size   *Size
 }
 
 // A Network is what a room may reach.

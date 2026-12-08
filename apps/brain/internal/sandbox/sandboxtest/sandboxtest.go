@@ -45,7 +45,7 @@ type Rooms struct {
 	NeverHealthy bool
 	// Contract is the room contract version /healthz says, as the sandbox's
 	// shim and workspace say it; empty says nothing, as an image from before
-	// the header does.
+	// the header does. Set it before the first call, or with SetContract.
 	Contract string
 	// Exit makes rooms whose command exits as it starts or resumes, so:
 	// they never answer, and Exited says how they ended.
@@ -228,6 +228,14 @@ func (r *Rooms) IsStopped(id string) bool {
 	defer r.mu.Unlock()
 	rm, ok := r.rooms[id]
 	return ok && rm.stopped
+}
+
+// SetContract changes what every room's /healthz says from now on, as an
+// image rebuilt under the same rooms would: for a test that calls already.
+func (r *Rooms) SetContract(v string) {
+	r.mu.Lock()
+	r.Contract = v
+	r.mu.Unlock()
 }
 
 // ServeHTTP is the room: what the shim answers.

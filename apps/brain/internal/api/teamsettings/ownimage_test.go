@@ -168,3 +168,46 @@ func TestAnE2BTeamsOwnImageIsAskedForAsATemplate(t *testing.T) {
 		t.Fatalf("asked %+v, want the own image's template", tpl.wants)
 	}
 }
+
+// A save sends no stale reference: one that leaves own_image out sends null,
+// for the query to keep what the table holds when it runs, and only a move to
+// lite or standard asks for it cleared. Otherwise a save made from an old read
+// would put back a reference another save had replaced.
+func TestASaveSendsOnlyTheReferenceItWasGiven(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body  string
+		sent  *string
+		clear bool
+	}{
+		"the sandbox without it": {withSandbox(`{` + sbx + `}`), nil, false},
+		"own again, without it":  {withSandbox(`{` + sbx + `,"room_image":"own"}`), nil, false},
+		"no sandbox at all":      {withSandbox(""), nil, false},
+		"a new reference":        {withSandbox(`{` + sbx + `,"room_image":"own","own_image":"ghcr.io/acme/room:2"}`), ptr("ghcr.io/acme/room:2"), false},
+		"to lite":                {withSandbox(`{` + sbx + `,"room_image":"lite"}`), nil, true},
+		"to standard":            {withSandbox(`{` + sbx + `,"room_image":"standard"}`), nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv()
+			id := uuid.New()
+			e.storedSandbox("sandboxd", &id, ptr("https://sbx.example"))
+			storedOwn(e)
+			decode(t, e.save(t, tc.body))
+			p := e.store.upserts[0]
+			if (p.SandboxOwnImage == nil) != (tc.sent == nil) || (p.SandboxOwnImage != nil && *p.SandboxOwnImage != *tc.sent) {
+				t.Errorf("sent own_image %v, want %v", p.SandboxOwnImage, tc.sent)
+			}
+			if p.ClearOwnImage != tc.clear {
+				t.Errorf("clear = %v, want %v", p.ClearOwnImage, tc.clear)
+			}
+		})
+	}
+}
+
+// 255 bytes is the most taken, as the table's CHECK has it.
+func TestAnOwnImageOfExactly255BytesIsSaved(t *testing.T) {
+	ref := "ghcr.io/acme/" + strings.Repeat("a", 255-len("ghcr.io/acme/"))
+	got := decode(t, newEnv().save(t, withSandbox(`{`+sbx+`,"room_image":"own","own_image":"`+ref+`"}`)))
+	if got.Sandbox.OwnImage == nil || len(*got.Sandbox.OwnImage) != 255 {
+		t.Fatalf("own_image = %v, want the 255-byte reference", got.Sandbox.OwnImage)
+	}
+}

@@ -261,13 +261,13 @@ func (h *handler) build(ctx context.Context, row db.TeamSetting, req buildReques
 	found := true
 	if req == askForBuild {
 		if size != nil {
-			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, Own: own}, 0); err != nil {
+			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, OwnRef: own}, 0); err != nil {
 				h.logger.WarnContext(ctx, "the team's default room template was not asked for", "team_id", row.TeamID, "error", err)
 			}
 		}
-		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, Own: own, Size: size}, 0)
+		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, OwnRef: own, Size: size}, 0)
 	} else {
-		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, Own: own, Size: size})
+		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, OwnRef: own, Size: size})
 	}
 	if err != nil {
 		h.logger.WarnContext(ctx, "the team's room template was not read or asked for", "team_id", row.TeamID, "error", err)
@@ -519,7 +519,6 @@ func defaults() settings {
 // request that leaves it out sends null and the query's COALESCE keeps it.
 func lifecycle(p *db.UpsertTeamSettingsParams, s *sandboxRequest, stored *db.TeamSetting) {
 	if stored != nil {
-		p.SandboxOwnImage = stored.SandboxOwnImage
 		p.SandboxKeepHours = &stored.SandboxKeepHours
 		p.SandboxIdleMinutes = stored.SandboxIdleMinutes
 		p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb =
@@ -537,15 +536,12 @@ func lifecycle(p *db.UpsertTeamSettingsParams, s *sandboxRequest, stored *db.Tea
 	// Null keeps the stored image (the query's COALESCE), so a save that
 	// leaves it out never resets it.
 	p.SandboxRoomImage = s.RoomImage
-	// The own image's reference is kept only while the image is own, which
-	// checkOwnImage has held the save to: one that moves to lite or standard
-	// forgets it.
-	if s.OwnImage != nil {
-		p.SandboxOwnImage = s.OwnImage
-	}
-	if image, err := roomImageOf(*s, stored); err == nil && image != sandboxpkg.Own {
-		p.SandboxOwnImage = nil
-	}
+	// The own image's reference, as the image: null keeps the stored one
+	// (the query's COALESCE). A save that moves to lite or standard clears
+	// it; one that leaves the image out leaves both, so the table's pairing
+	// holds against a save that crossed it.
+	p.SandboxOwnImage = s.OwnImage
+	p.ClearOwnImage = s.RoomImage != nil && sandboxpkg.Image(*s.RoomImage) != sandboxpkg.Own
 	if s.WorkspaceSize.Set {
 		p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb = nil, nil, nil
 		if z := s.WorkspaceSize.Value; z != nil {
