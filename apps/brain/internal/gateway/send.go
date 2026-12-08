@@ -73,6 +73,10 @@ func (r OutboundRequest) Timeout() time.Duration {
 	return PostTimeout(len(r.Body))
 }
 
+// ReplyLease is how long a claimed reply is held: everything a poster does
+// for one of its parts, waits included, must fit inside it.
+const ReplyLease = replyLease
+
 // fileBudget is how long a file reply of size bytes holds its lease: the
 // claim's, and the file at streamRate.
 func fileBudget(size int64) time.Duration {

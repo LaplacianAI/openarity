@@ -523,7 +523,7 @@ Every place a model reads a message shows it through `mention.Show` or
 since its last answer, `history()`, and the conversation around a run that
 the improver's judge and digest read. A kept mention is `Dharshini
 (@55293492875486)`, by name alone with no handle, and as someone with
-neither. Any other `@` and five or more digits is shown as someone: a
+neither. Any other `@` and seven or more digits is shown as someone: a
 mention past the cap, a message kept before mentions were (rows from before
 the column hold `[]`, and are not backfilled), or mentions kept in a form
 that does not read. A steer from a sender with no name says "Someone in the
@@ -538,6 +538,63 @@ numbers hidden.
 Rewriting the text as it arrives was smaller and was refused: the stored
 message would no longer say what was sent. Filling `Enrichment.Replace`
 would have put how a name is shown inside WhatsApp's code.
+
+## A handle a reply writes back tags a group's member
+
+A model writes back the handle it was shown, `@55293492875486`, and WhatsApp
+tags someone only when the message names them in its mentions as well. So
+the WhatsApp holder's poster, which holds the connection, reads the handles
+in a group part's text (`gateway/whatsapp.Handles`: a number
+`mention.NumberAt` finds, the scanner `mention.Show` hides numbers by, of 7
+to 20 digits, that no letter, digit or `_` touches, with no `/` or `` ` ``
+right before it, so a link's path, and a code span that starts with the
+handle, tag nobody; one further inside a code span still does, as code
+spans are not parsed), and tags each one that
+is a member of the group, by the address the group sends them at. A group
+that addresses its members by phone number is sent the number in place of
+the LID the model wrote (`gateway/whatsapp.Retag`), as WhatsApp shows a tag
+only where the text names the address it carries; the model never sees it.
+`Reply` stays pure.
+
+Members are keyed by their LID and by the address the group sends them at,
+never by a phone number the group does not send at: in a group by LID, a
+handle of a number the model was never shown finds nobody, so a reply cannot
+learn whose number is in the group. The account itself is no member to tag,
+known by its number or its LID, so before its LID is known too. Keys are
+bare users, as a handle is; a LID and a phone number of the same digits
+would collide, and do not occur.
+A part's own mentions, the "you wait" notice's, are mapped to the same
+addresses, so one person is mentioned once; a part mentions at most 32 in
+all, its own first, as a message keeps at most 32. A member past that stays
+as the model wrote them.
+
+A group's members are read with `GetGroupInfo`, about once in ten minutes a
+group, and kept on the connection under a lock of their own. A read has 10
+seconds, taken before the send's own deadline starts, so one that hangs
+fails without spending the send's time. A read that fails is not tried
+again for 30 seconds. Each read, and each failure, is timed from when the
+call returns, so a slow read does not use up its own wait.
+
+Meanwhile the members read last still tag, for up to an hour past their ten
+minutes: a member removed in that hour may still be tagged, which is better
+than no tag for an hour of WhatsApp trouble. A failure is marked on what is
+kept when it is learnt, so members another part read meanwhile stay. A
+failed read is logged once, saying whether the handles went untagged, or
+were tagged by the members read last, or by members another part just
+read; parts that ask at the same moment may each log theirs. A read the
+caller gave up on, cancelled or out of its own time, is neither kept as a
+failure nor logged; one that ran out of its own 10 seconds is a failure,
+and so is an answer with no group. A part's pace, typing, read and longest
+post fit inside the reply's lease (`TestAPartFitsItsLease`).
+
+Digits no member has stay plain text, as nobody is tagged by a guessed
+address. Members that cannot be read tag nobody new, and the part still
+goes: a tag is a nicety, a lost answer is not. A direct chat is never asked
+about, as a tag in it does nothing.
+
+Matching names, `@Dharshini`, was refused: names repeat, and anyone may
+type one. So was setting `Part.Mentions` from the people a conversation
+mentioned before: it would miss anyone in the group who had not been.
 
 ## Settled: who may read a direct session
 

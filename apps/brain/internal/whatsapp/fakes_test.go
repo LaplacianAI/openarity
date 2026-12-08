@@ -54,6 +54,18 @@ type fakeClient struct {
 	uploadErr error
 	// uploadDeadline is the deadline Upload was handed, if any.
 	uploadDeadline time.Time
+	// groups is what GetGroupInfo answers by group, groupErr fails it, and
+	// groupAsks counts it.
+	groups    map[types.JID]*types.GroupInfo
+	groupErr  error
+	groupAsks int
+	// onGroup runs as GetGroupInfo is asked, outside the lock: a slow
+	// read's clock, or one that hangs until its deadline (its error then
+	// answers). groupDeadline is the deadline the last ask was given, and
+	// sendLeft the time the last send had left.
+	onGroup       func(ctx context.Context) error
+	groupDeadline time.Time
+	sendLeft      time.Duration
 }
 
 type sentMessage struct {
@@ -135,9 +147,12 @@ func (f *fakeClient) GenerateMessageID() types.MessageID {
 	return fmt.Sprintf("SENT-%d", f.ids)
 }
 
-func (f *fakeClient) SendMessage(_ context.Context, to types.JID, msg *waE2E.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+func (f *fakeClient) SendMessage(ctx context.Context, to types.JID, msg *waE2E.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if d, ok := ctx.Deadline(); ok {
+		f.sendLeft = time.Until(d)
+	}
 	if f.sendErr != nil {
 		return whatsmeow.SendResponse{}, f.sendErr
 	}
@@ -190,6 +205,28 @@ func (f *fakeClient) UploadReader(ctx context.Context, r io.Reader, _ io.ReadWri
 		URL: "https://mmg.whatsapp.net/d/f/upload", DirectPath: "/v/t62/upload", MediaKey: []byte("key"),
 		FileEncSHA256: []byte("enc"), FileSHA256: []byte("sha"), FileLength: uint64(len(data)),
 	}, nil
+}
+
+func (f *fakeClient) GetGroupInfo(ctx context.Context, jid types.JID) (*types.GroupInfo, error) {
+	var hung error
+	if f.onGroup != nil {
+		hung = f.onGroup(ctx)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.groupAsks++
+	f.groupDeadline, _ = ctx.Deadline()
+	if hung != nil {
+		return nil, hung
+	}
+	if f.groupErr != nil {
+		return nil, f.groupErr
+	}
+	g, ok := f.groups[jid]
+	if !ok {
+		return nil, errors.New("not a group of this number's")
+	}
+	return g, nil
 }
 
 func (f *fakeClient) DownloadAny(context.Context, *waE2E.Message) ([]byte, error) {
@@ -483,6 +520,12 @@ func eventually(t *testing.T, what string, ok func() bool) {
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  *bytes.Buffer
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func (l *lockedBuffer) Write(p []byte) (int, error) {

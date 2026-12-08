@@ -3,18 +3,23 @@ package whatsapp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	gwa "github.com/LaplacianAI/openarity/apps/brain/internal/gateway/whatsapp"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -283,5 +288,509 @@ func TestAFileNotWholeSendsNothing(t *testing.T) {
 				t.Errorf("err = %v, sent %d; want it failed, final %v", err, len(cli.sent), tc.final)
 			}
 		})
+	}
+}
+
+var (
+	walkers = types.NewJID("120363025246125486", types.GroupServer)
+	dLID    = types.NewJID("55293492875486", types.HiddenUserServer)
+	dPN     = types.NewJID("919876500001", types.DefaultUserServer)
+	kLID    = types.NewJID("180204043514073", types.HiddenUserServer)
+	kPN     = types.NewJID("919876500002", types.DefaultUserServer)
+)
+
+// groupOf is a group of the two, addressed by LID, or by phone number.
+func groupOf(byPhone bool) *types.GroupInfo {
+	g := &types.GroupInfo{JID: walkers}
+	for _, p := range [][2]types.JID{{dLID, dPN}, {kLID, kPN}} {
+		send := p[0]
+		if byPhone {
+			send = p[1]
+		}
+		g.Participants = append(g.Participants, types.GroupParticipant{JID: send, LID: p[0], PhoneNumber: p[1]})
+	}
+	return g
+}
+
+// groupPart is a part of the n-th answer, to the group, saying text.
+func groupPart(t *testing.T, n int, text string, mentions ...string) gateway.OutboundRequest {
+	t.Helper()
+	body, err := json.Marshal(gwa.Part{ID: fmt.Sprintf("group-%d:0", n), To: walkers.String(), Text: text, Mentions: mentions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gateway.OutboundRequest{URL: gwa.SendURL, Body: body}
+}
+
+func sentText(cli *fakeClient, i int) (string, []string) {
+	ext := cli.sent[i].msg.GetExtendedTextMessage()
+	return ext.GetText(), ext.GetContextInfo().GetMentionedJID()
+}
+
+// A handle of a group's member is sent as a mention of them, at the address
+// the group sends them at; one nobody in the group has stays plain text.
+func TestAHandleOfAMemberIsSentAsAMention(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		byPhone  bool
+		text     string
+		mentions []string
+	}{
+		{"a group by LID", false, "@55293492875486 @180204043514073 walk at six?", []string{dLID.String(), kLID.String()}},
+		{"a group by phone", true, "@919876500001 @919876500002 walk at six?", []string{dPN.String(), kPN.String()}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, ch, cli := connected(t)
+			cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(c.byPhone)}
+			if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 @180204043514073 walk at six?")); err != nil {
+				t.Fatal(err)
+			}
+			text, mentions := sentText(cli, 0)
+			if text != c.text || !slices.Equal(mentions, c.mentions) {
+				t.Errorf("sent %q mentioning %v; want %q mentioning %v", text, mentions, c.text, c.mentions)
+			}
+		})
+	}
+	t.Run("digits nobody has", func(t *testing.T) {
+		f, ch, cli := connected(t)
+		cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+		const text = "@99999999999999 and @55293492875486x are nobody"
+		if err := f.a.Post(t.Context(), ch, groupPart(t, 1, text)); err != nil {
+			t.Fatal(err)
+		}
+		if got, mentions := sentText(cli, 0); got != text || len(mentions) != 0 {
+			t.Errorf("sent %q mentioning %v; want the text as is, mentioning nobody", got, mentions)
+		}
+	})
+	t.Run("the part's own mentions kept", func(t *testing.T) {
+		f, ch, cli := connected(t)
+		cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+		if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 you wait", dLID.String(), kLID.String())); err != nil {
+			t.Fatal(err)
+		}
+		if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String(), kLID.String()}) {
+			t.Errorf("mentioning %v; want the part's two, once each", mentions)
+		}
+	})
+}
+
+// A group whose members cannot be read still gets the part, tagging nobody
+// new; a direct chat is never asked about.
+func TestAPartGoesWhenNoTagCanBeMade(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groupErr = errors.New("rate limited")
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 walk?")); err != nil {
+		t.Fatalf("Post = %v; want the part sent", err)
+	}
+	if text, mentions := sentText(cli, 0); text != "@55293492875486 walk?" || len(mentions) != 0 {
+		t.Errorf("sent %q mentioning %v", text, mentions)
+	}
+
+	cli.groupErr = nil
+	asks := cli.groupAsks
+	if err := f.a.Post(t.Context(), ch, part(t, gwa.Part{To: priya.String(), Text: "@55293492875486 walk?"})); err != nil {
+		t.Fatal(err)
+	}
+	if len(cli.sent) != 2 || cli.groupAsks != asks {
+		t.Errorf("sent %d parts, asked for a group %d more times; want the direct part sent, asking nothing", len(cli.sent), cli.groupAsks-asks)
+	}
+}
+
+// A group's members are asked for once in membersFor, and again after.
+func TestAGroupsMembersAreKeptForTenMinutes(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	post := func(n int) {
+		t.Helper()
+		if err := f.a.Post(t.Context(), ch, groupPart(t, n, "@55293492875486 walk?")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(1)
+	now = now.Add(membersFor - time.Second)
+	post(2)
+	if cli.groupAsks != 1 {
+		t.Fatalf("asked %d times within %v; want once", cli.groupAsks, membersFor)
+	}
+	now = now.Add(time.Second)
+	post(3)
+	if cli.groupAsks != 2 {
+		t.Errorf("asked %d times; want again once %v passed", cli.groupAsks, membersFor)
+	}
+	if _, mentions := sentText(cli, 2); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("the third part mentions %v", mentions)
+	}
+}
+
+// A part tags at most as many as a message keeps.
+func TestAPartTagsAtMostKeptMax(t *testing.T) {
+	f, ch, cli := connected(t)
+	g := &types.GroupInfo{JID: walkers}
+	var text strings.Builder
+	for i := range mention.KeptMax + 8 {
+		lid := types.NewJID(fmt.Sprintf("5529349287%04d", i), types.HiddenUserServer)
+		g.Participants = append(g.Participants, types.GroupParticipant{JID: lid, LID: lid})
+		text.WriteString("@" + lid.User + " ")
+	}
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, text.String())); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); len(mentions) != mention.KeptMax {
+		t.Errorf("tagged %d; want %d", len(mentions), mention.KeptMax)
+	}
+}
+
+// A part sent before asks nothing of WhatsApp; one that quotes and tags
+// carries both.
+func TestATaggedPartIsSentOnceAndKeepsItsQuote(t *testing.T) {
+	for _, byPhone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("by phone %v", byPhone), func(t *testing.T) { quoteAndTag(t, byPhone) })
+	}
+}
+
+func quoteAndTag(t *testing.T, byPhone bool) {
+	t.Helper()
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(byPhone)}
+	want := dLID
+	if byPhone {
+		want = dPN
+	}
+	quoted := incoming("Q1", &waE2E.Message{Conversation: proto.String("who is coming?")})
+	quoted.Info.Chat, quoted.Info.IsGroup = walkers, true
+	cli.emit(quoted)
+	eventually(t, "the message taken", func() bool { return len(f.receiver.delivered()) == 1 })
+
+	body, err := json.Marshal(gwa.Part{ID: "group-1:0", To: walkers.String(), Text: "@55293492875486 is", Quote: "Q1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := gateway.OutboundRequest{URL: gwa.SendURL, Body: body}
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatal(err)
+	}
+	ci := cli.sent[0].msg.GetExtendedTextMessage().GetContextInfo()
+	if ci.GetStanzaID() != "Q1" || ci.GetParticipant() != quoted.Info.Sender.String() ||
+		ci.GetQuotedMessage().GetConversation() != "who is coming?" ||
+		!slices.Equal(ci.GetMentionedJID(), []string{want.String()}) {
+		t.Errorf("context %+v; want the quote whole and the tag", ci)
+	}
+
+	asks := cli.groupAsks
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatal(err)
+	}
+	if len(cli.sent) != 1 || cli.groupAsks != asks {
+		t.Errorf("a part sent before sent again (%d) or asked (%d)", len(cli.sent), cli.groupAsks-asks)
+	}
+}
+
+// The account's own handle tags nobody, by its number or its LID: a reply
+// never mentions its sender.
+func TestAPartNeverTagsTheAccountItself(t *testing.T) {
+	pn := types.NewJID(linkedJID.User, types.DefaultUserServer)
+	lid := types.NewJID("88888888888888", types.HiddenUserServer)
+	for name, me := range map[string]types.JID{"by number": pn, "by LID": lid} {
+		t.Run(name, func(t *testing.T) {
+			f, ch, cli := connected(t)
+			f.a.conn(ch).device().LID = lid
+			g := groupOf(me == pn)
+			g.Participants = append(g.Participants, types.GroupParticipant{JID: me, LID: lid, PhoneNumber: pn})
+			cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+			if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@"+me.User+" and @55293492875486")); err != nil {
+				t.Fatal(err)
+			}
+			if _, mentions := sentText(cli, 0); len(mentions) != 1 || slices.Contains(mentions, me.String()) {
+				t.Errorf("mentioning %v; want the member alone", mentions)
+			}
+		})
+	}
+}
+
+// The account whose LID is not known yet is still no member to tag, in a
+// group that sends to it by LID.
+func TestAPartNeverTagsTheAccountWhoseLIDIsNotKnown(t *testing.T) {
+	f, ch, cli := connected(t)
+	pn := types.NewJID(linkedJID.User, types.DefaultUserServer)
+	lid := types.NewJID("88888888888888", types.HiddenUserServer)
+	g := groupOf(false)
+	g.Participants = append(g.Participants, types.GroupParticipant{JID: lid, LID: lid, PhoneNumber: pn})
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@88888888888888 and @55293492875486")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("mentioning %v; want the member alone", mentions)
+	}
+}
+
+// The "you wait" notice's own mention, in a group by phone, is sent at the
+// number, with its handle written as the number: one mention.
+func TestANoticeInAGroupByPhoneMentionsTheNumberOnce(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(true)}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 you wait", dLID.String())); err != nil {
+		t.Fatal(err)
+	}
+	if text, mentions := sentText(cli, 0); text != "@919876500001 you wait" || !slices.Equal(mentions, []string{dPN.String()}) {
+		t.Errorf("sent %q mentioning %v", text, mentions)
+	}
+}
+
+// A failed read is said once, not by each part in its wait; while the
+// members read last are within their stale hour they still tag, and the
+// warning says so.
+func TestAFailedReadIsSaidOnce(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	post := func(n int) {
+		t.Helper()
+		if err := f.a.Post(t.Context(), ch, groupPart(t, n, "@55293492875486 walk?")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli.groupErr = errors.New("rate limited")
+	post(1)
+	post(2)
+	if got := strings.Count(f.log.String(), "sent untagged"); got != 1 {
+		t.Errorf("warned %d times for one failed read; want once:\n%s", got, f.log.String())
+	}
+	if !strings.Contains(f.log.String(), "channel_id="+ch.String()) {
+		t.Errorf("the warning names no channel:\n%s", f.log.String())
+	}
+	if text, mentions := sentText(cli, 1); text != "@55293492875486 walk?" || len(mentions) != 0 {
+		t.Errorf("in the wait, sent %q mentioning %v", text, mentions)
+	}
+
+	cli.groupErr = nil
+	now = now.Add(membersFailFor)
+	post(3)
+	cli.groupErr = errors.New("rate limited")
+	now = now.Add(membersFor + time.Minute)
+	post(4)
+	if _, mentions := sentText(cli, 3); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("a failed read past %v mentions %v; want the members read last", membersFor, mentions)
+	}
+	if !strings.Contains(f.log.String(), "tagged by the members read last") {
+		t.Errorf("tagging by members read last was not said:\n%s", f.log.String())
+	}
+	now = now.Add(time.Second)
+	post(5)
+	if _, mentions := sentText(cli, 4); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("in the wait, the members read last tag %v", mentions)
+	}
+	if n := strings.Count(f.log.String(), "tagged by the members read last"); n != 1 {
+		t.Errorf("said %d times for one failed read; want once", n)
+	}
+}
+
+// A file to a group carries no text, so its name's handles ask nothing.
+func TestAFileToAGroupAsksNothing(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	req := filePart(t, walkers.String(), &gateway.OutFile{Name: "walk @55293492875486", MediaType: "text/plain"}, []byte("six"))
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	if cli.groupAsks != 0 || len(cli.sent) != 1 {
+		t.Errorf("asked %d times, sent %d; want the file sent, asking nothing", cli.groupAsks, len(cli.sent))
+	}
+}
+
+// A read that hangs is cut at its own deadline, before the send's starts:
+// the part goes untagged with the whole of the send's time.
+func TestAHungReadLeavesTheSendItsTime(t *testing.T) {
+	f, ch, cli := connected(t)
+	f.a.groupReadFor = 2 * time.Second
+	cli.onGroup = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	req := groupPart(t, 1, "@55293492875486 walk?")
+	began := time.Now()
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatalf("Post = %v; want the part sent", err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("Post took %v; want the read cut at its own %v", took, f.a.groupReadFor)
+	}
+	if text, mentions := sentText(cli, 0); text != "@55293492875486 walk?" || len(mentions) != 0 {
+		t.Errorf("sent %q mentioning %v", text, mentions)
+	}
+	if want := req.Timeout() - time.Second; cli.sendLeft < want {
+		t.Errorf("the send had %v left; want about %v, its whole deadline", cli.sendLeft, req.Timeout())
+	}
+}
+
+// The account known only by its LID, in a group by LID that lists no
+// number for it, is still no member to tag.
+func TestAPartNeverTagsTheAccountByItsLIDAlone(t *testing.T) {
+	f, ch, cli := connected(t)
+	lid := types.NewJID("88888888888888", types.HiddenUserServer)
+	f.a.conn(ch).device().LID = lid
+	g := groupOf(false)
+	g.Participants = append(g.Participants, types.GroupParticipant{JID: lid, LID: lid})
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@88888888888888 and @55293492875486")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("mentioning %v; want the member alone", mentions)
+	}
+}
+
+// At exactly membersFor+membersStaleFor the members read last are too old:
+// a failed read sends the part untagged, and says so.
+func TestMembersPastTheirStaleHourTagNobody(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 walk?")); err != nil {
+		t.Fatal(err)
+	}
+	cli.groupErr = errors.New("rate limited")
+	now = now.Add(membersFor + membersStaleFor)
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 2, "@55293492875486 walk?")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 1); len(mentions) != 0 {
+		t.Errorf("mentioning %v; want nobody", mentions)
+	}
+	if !strings.Contains(f.log.String(), "sent untagged") {
+		t.Errorf("the untagged part was not said:\n%s", f.log.String())
+	}
+}
+
+// A send the caller cancelled, as at shutdown, says nothing of the group.
+func TestACancelledSendDoesNotWarn(t *testing.T) {
+	f, ch, cli := connected(t)
+	c := f.a.conn(ch)
+	cli.groupErr = context.Canceled
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	part := gwa.Part{To: walkers.String(), Text: "@55293492875486 walk?"}
+	if text, _ := f.a.tags(ctx, c, cli, walkers, part); text != part.Text {
+		t.Errorf("sent %q", text)
+	}
+	if strings.Contains(f.log.String(), "members were not read") {
+		t.Errorf("a cancelled send warned:\n%s", f.log.String())
+	}
+}
+
+// Parts posted at once to one group, as its reads fail and then work, are
+// each sent, and those after the wait tag.
+func TestPartsToOneGroupAtOnceAsItsReadsFailAndRecover(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	wave := func(from int, text string) {
+		t.Helper()
+		errs := make(chan error, 8)
+		for i := range 8 {
+			go func() { errs <- f.a.Post(t.Context(), ch, groupPart(t, from+i, text)) }()
+		}
+		for range 8 {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cli.mu.Lock()
+	cli.groupErr = errors.New("rate limited")
+	cli.mu.Unlock()
+	wave(0, "@55293492875486 one")
+	if n := strings.Count(f.log.String(), "members were not read"); n < 1 || n > 8 {
+		t.Errorf("warned %d times for 8 parts at once; want between 1 and 8", n)
+	}
+	cli.mu.Lock()
+	cli.groupErr = nil
+	cli.mu.Unlock()
+	now = now.Add(membersFailFor)
+	wave(100, "@55293492875486 two")
+
+	cli.mu.Lock()
+	defer cli.mu.Unlock()
+	if len(cli.sent) != 16 {
+		t.Fatalf("sent %d parts; want 16", len(cli.sent))
+	}
+	for _, s := range cli.sent {
+		ext := s.msg.GetExtendedTextMessage()
+		tagged := len(ext.GetContextInfo().GetMentionedJID()) == 1
+		if strings.HasSuffix(ext.GetText(), "two") != tagged {
+			t.Errorf("%q tagged %v; want the second wave alone tagged", ext.GetText(), tagged)
+		}
+	}
+}
+
+// Parts posted at once to two groups each tag their own group's members.
+func TestPartsToTwoGroupsAtOnceTagTheirOwn(t *testing.T) {
+	f, ch, cli := connected(t)
+	other := types.NewJID("120363000000000001", types.GroupServer)
+	g := &types.GroupInfo{JID: other, Participants: []types.GroupParticipant{{JID: kLID, LID: kLID}}}
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false), other: g}
+	errs := make(chan error, 2)
+	for i, to := range []types.JID{walkers, other} {
+		go func() {
+			body, _ := json.Marshal(gwa.Part{ID: fmt.Sprintf("race-%d:0", i), To: to.String(), Text: "@55293492875486 @180204043514073"})
+			errs <- f.a.Post(t.Context(), ch, gateway.OutboundRequest{URL: gwa.SendURL, Body: body})
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli.mu.Lock()
+	defer cli.mu.Unlock()
+	for _, s := range cli.sent {
+		want := []string{dLID.String(), kLID.String()}
+		if s.to == other {
+			want = []string{kLID.String()}
+		}
+		if got := s.msg.GetExtendedTextMessage().GetContextInfo().GetMentionedJID(); !slices.Equal(got, want) {
+			t.Errorf("to %v mentioning %v, want %v", s.to, got, want)
+		}
+	}
+}
+
+// A failed read while another part read the members says they are what
+// tagged, not an older list, nor nobody.
+func TestAFailureWhileAnotherPartReadSaysSo(t *testing.T) {
+	f, ch, cli := connected(t)
+	c := f.a.conn(ch)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	cli.groupErr = errors.New("rate limited")
+	cli.onGroup = func(context.Context) error {
+		c.groups.put(walkers, membersOf(groupOf(false), now), now)
+		return nil
+	}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 walk?")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("mentioning %v; want the member", mentions)
+	}
+	if !strings.Contains(f.log.String(), "another part just read") {
+		t.Errorf("the warning does not say which members tagged:\n%s", f.log.String())
+	}
+}
+
+// Everything a part does before its post, the pace, typing and a read of
+// its group, and the longest post itself fit inside the lease it is sent
+// under.
+func TestAPartFitsItsLease(t *testing.T) {
+	// A gigabyte is past the longest post's size; one far larger would
+	// overflow the duration and prove nothing.
+	longest := gateway.PostTimeout(1 << 30)
+	if longest != time.Minute {
+		t.Fatalf("the longest post takes %v; want the 1m cap, or this sum checks nothing", longest)
+	}
+	if took := chatGap + typingMax + typingJitter + membersReadFor + longest; took >= gateway.ReplyLease {
+		t.Errorf("a part may take %v, past its %v lease", took, gateway.ReplyLease)
 	}
 }

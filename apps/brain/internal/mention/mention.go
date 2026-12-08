@@ -155,7 +155,7 @@ func Show(text string, kept Mentions) string {
 	prev := rune(-1)
 	for i := 0; i < len(text); {
 		if text[i] == '@' {
-			if tok, ok := numberAt(text, i); ok {
+			if tok, ok := NumberAt(text, i); ok {
 				if n, kept := byToken[tok]; kept {
 					b.WriteString(n.shown())
 				} else {
@@ -180,9 +180,9 @@ func Show(text string, kept Mentions) string {
 	return b.String()
 }
 
-// numberAt is the token at text[i:], an @ there, when it may be a phone
-// number: @ and NumberDigits or more digits, not followed by a domain.
-func numberAt(text string, i int) (string, bool) {
+// NumberAt is the token at text[i:], an @ there, when it may be a phone
+// number: the @ and NumberDigits or more digits, not followed by a domain.
+func NumberAt(text string, i int) (string, bool) {
 	end := i + 1
 	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
 		end++
@@ -194,6 +194,8 @@ func numberAt(text string, i int) (string, bool) {
 }
 
 // domainAt is whether a domain starts at text[i:]: a dot, then a letter.
+// Digits it follows are part of an address ("user@1234567.com"), never a
+// mention.
 func domainAt(text string, i int) bool {
 	if i+1 >= len(text) || text[i] != '.' {
 		return false
