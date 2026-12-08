@@ -1,0 +1,186 @@
+package runtime
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/agent"
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+const showTable = `{"components":[` +
+	`{"id":"root","component":"Column","children":["t","pick"]},` +
+	`{"id":"t","component":"Table","columns":["Agent","Spent"],"rows":[["Triage",12],["Digest","41k"]]},` +
+	`{"id":"pick","component":"ChoicePicker","label":"Pause Digest?","options":[{"label":"Yes","value":"y"},{"label":"No","value":"n"}]}]}`
+
+const showText = `{"components":[{"id":"root","component":"Text","text":"All three are done."}]}`
+
+func (f *replyFixture) show(t *testing.T, args string) (string, error) {
+	t.Helper()
+	ctx := agent.WithToolCallID(t.Context(), "c1")
+	return tool(t, f.build(t), ShowToolName).Invoke(ctx, json.RawMessage(args))
+}
+
+// A run is given show where it is given reply, and nowhere else.
+func TestShowIsGivenWhereReplyIs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reach  db.GetReplyReachRow
+		mutate func(*replyFixture)
+		want   bool
+	}{
+		"the dashboard":               {toDashboard, nil, true},
+		"a channel":                   {toChannel, nil, true},
+		"a delegate of a channel run": {toChannel, func(f *replyFixture) { f.run.ParentRunID = new(uuid.New()) }, true},
+		"a schedule's or a watcher's": {db.GetReplyReachRow{}, nil, false},
+		"no replies":                  {toChannel, func(f *replyFixture) { f.builder.replies = nil }, false},
+		"no recorder":                 {toChannel, func(f *replyFixture) { f.builder.noteSeq = nil }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReplyFixture(tc.reach)
+			if tc.mutate != nil {
+				tc.mutate(f)
+			}
+			if got := held(f.build(t), ShowToolName); got != tc.want {
+				t.Errorf("show given = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAReplayHoldsShowAsAStandIn(t *testing.T) {
+	f := newReplyFixture(db.GetReplyReachRow{})
+	f.builder.replay = true
+	built := f.build(t)
+	if !held(built, ShowToolName) {
+		t.Fatal("a replay has no show")
+	}
+	ctx := agent.WithToolCallID(t.Context(), "c1")
+	if _, err := tool(t, built, ShowToolName).Invoke(ctx, json.RawMessage(showText)); err == nil ||
+		!strings.Contains(err.Error(), "nothing was shown") {
+		t.Errorf("the stand-in called = %v, want it to refuse", err)
+	}
+}
+
+// On the dashboard what was shown is the event: nothing goes to a channel.
+func TestOnTheDashboardWhatWasShownIsAnEvent(t *testing.T) {
+	f := newReplyFixture(toDashboard)
+
+	got, err := f.show(t, showText)
+	if err != nil || got != shownDone {
+		t.Fatalf("show = %q, %v", got, err)
+	}
+	if len(f.notes) != 1 || f.notes[0].kind != "ui" {
+		t.Fatalf("notes = %+v, want one ui event", f.notes)
+	}
+	ev, ok := f.notes[0].payload.(stream.UI)
+	if !ok || ev.ToolCallID != "c1" || ev.Agent != "researcher" {
+		t.Fatalf("the event is %+v", f.notes[0].payload)
+	}
+	var msg struct {
+		Version       string `json:"version"`
+		CreateSurface struct {
+			SurfaceID string `json:"surfaceId"`
+		} `json:"createSurface"`
+	}
+	if err := json.Unmarshal(ev.Spec, &msg); err != nil || msg.Version != "1.0" || msg.CreateSurface.SurfaceID != "c1" {
+		t.Errorf("the spec is %s (%v), want A2UI 1.0 named by the call", ev.Spec, err)
+	}
+	if len(f.store.replies) != 0 || len(f.kicked) != 0 {
+		t.Errorf("replies %v, kicks %v; the dashboard has none", f.store.replies, f.kicked)
+	}
+}
+
+// On a channel the surface is also a reply of plain text, named by its
+// event and kicked now: the base every channel can send. A delegate's carries
+// its agent's name.
+func TestOnAChannelWhatWasShownIsSaidAsText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		delegate bool
+		prefix   string
+	}{
+		"the run answering": {false, ""},
+		"a delegate":        {true, "researcher: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReplyFixture(toChannel)
+			if tc.delegate {
+				f.run.ParentRunID = new(uuid.New())
+			}
+			got, err := f.show(t, showTable)
+			if err != nil || got != shownAsks {
+				t.Fatalf("show = %q, %v; a surface with a choice ends the turn", got, err)
+			}
+			want := tc.prefix + "Agent | Spent\nTriage | 12\nDigest | 41k\nPause Digest?\n1. Yes\n2. No\nReply with a number."
+			if len(f.store.replies) != 1 || f.store.replies[0] != (db.InsertSaidReplyParams{RunID: f.run.ID, EventSeq: 7, Text: want}) {
+				t.Errorf("replies = %+v, want %q at seq 7", f.store.replies, want)
+			}
+			if len(f.kicked) != 1 || f.kicked[0] != 7 {
+				t.Errorf("kicked %v, want the reply's seq", f.kicked)
+			}
+		})
+	}
+}
+
+// What the model sends is checked before anything is written: no event the
+// dashboard would draw, no words a channel would send.
+func TestASurfaceThatIsNotValidIsNeitherStoredNorSent(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	_, err := f.show(t, `{"components":[{"id":"root","component":"Image","text":"x"}]}`)
+	if err == nil || !strings.Contains(err.Error(), "nothing was shown") || !strings.Contains(err.Error(), "not a component here") {
+		t.Errorf("show = %v", err)
+	}
+	if len(f.notes) != 0 || len(f.store.replies) != 0 {
+		t.Errorf("notes %v, replies %v; a refused surface leaves nothing", f.notes, f.store.replies)
+	}
+}
+
+// A surface counts with reply toward what a tree tells its person, so a
+// run cannot narrate in surfaces what it may not in words.
+func TestShowSpendsTheLimitReplySpends(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	f.store.said = repliesPerTree
+	_, err := f.show(t, showText)
+	if err == nil || !strings.Contains(err.Error(), "the most it tells them") {
+		t.Errorf("show = %v", err)
+	}
+	if len(f.notes) != 0 || len(f.store.replies) != 0 {
+		t.Errorf("notes %v, replies %v; past the limit nothing is sent", f.notes, f.store.replies)
+	}
+}
+
+// Text a person cannot see is no words: a surface of nothing else is refused
+// before it is stored.
+func TestASurfaceOfNothingTheyCanSeeIsNotShown(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	_, err := f.show(t, `{"components":[{"id":"root","component":"Text","text":"\u200b\u200b"}]}`)
+	if err == nil || !strings.Contains(err.Error(), "no words they can read") {
+		t.Errorf("show = %v", err)
+	}
+	if len(f.notes) != 0 {
+		t.Errorf("notes = %v, want none", f.notes)
+	}
+}
+
+// An MCP server's tool may not take show's name where the run holds it.
+func TestAServersToolMayNotTakeShowsName(t *testing.T) {
+	if !reserved(ShowToolName, reservedFor{show: true}) {
+		t.Error("show is the run's own where it holds it")
+	}
+	if reserved(ShowToolName, reservedFor{}) {
+		t.Error("where the run has no show, a server's is its own")
+	}
+}
+
+func TestAScriptDoesNotCallShow(t *testing.T) {
+	var found bool
+	for _, n := range codeDirect {
+		found = found || n == ShowToolName
+	}
+	if !found {
+		t.Error("show talks to the person, so it is given beside run_code, not inside a script")
+	}
+}

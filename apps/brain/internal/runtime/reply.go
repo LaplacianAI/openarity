@@ -120,6 +120,12 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 // the write held together, and nothing else, so a post's latency is no other
 // tree's wait.
 func (r *replying) say(ctx context.Context, call, text string) (int32, error) {
+	return r.record(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text})
+}
+
+// record is say for what the tree tells its person in any form: a said event,
+// or a ui event, each counted in the one limit.
+func (r *replying) record(ctx context.Context, kind string, payload any) (int32, error) {
 	mu := sayingFor(r.run.RootRunID)
 	mu.Lock()
 	defer mu.Unlock()
@@ -131,7 +137,7 @@ func (r *replying) say(ctx context.Context, call, text string) (int32, error) {
 		return 0, fmt.Errorf("the person has been told %d things while this task went on, the most it tells them; "+
 			"keep the rest for your answer", repliesPerTree)
 	}
-	seq, err := r.note(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text})
+	seq, err := r.note(ctx, kind, payload)
 	if err != nil {
 		return 0, fmt.Errorf("nothing was sent: %w", err)
 	}

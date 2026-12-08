@@ -252,7 +252,7 @@ func workLine(w db.ListTreeEventsTailRow) (string, bool) {
 		line = w.AgentName + " handed a task to " + p.Agent
 	case "tool_call":
 		// Each of these is an event of its own.
-		if p.Name == DelegateToolName || p.Name == ReplyToolName || p.Name == AskToolName || p.Name == PlanToolName {
+		if p.Name == DelegateToolName || p.Name == ReplyToolName || p.Name == ShowToolName || p.Name == AskToolName || p.Name == PlanToolName {
 			return "", false
 		}
 		line = w.AgentName + " called " + p.Name

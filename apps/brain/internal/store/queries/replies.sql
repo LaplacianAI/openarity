@@ -297,11 +297,12 @@ WHERE r.id = sqlc.arg('run_id')::uuid
 ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 
 -- How often a run's tree has told its person something, for reply's limit:
--- every delegate's counts, so a tree of five cannot send fifty.
+-- every delegate's counts, so a tree of five cannot send fifty. What it
+-- showed (show) is told too, so words and surfaces share the one limit.
 -- name: CountSaidInTree :one
 SELECT count(*) FROM run_events e
 JOIN runs r ON r.id = e.run_id
-WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND e.kind = 'said';
+WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND e.kind IN ('said', 'ui');
 
 -- What a delegate told its person, oldest first, for the report its parent
 -- reads: so the parent does not say it again. Only what reached them: on a

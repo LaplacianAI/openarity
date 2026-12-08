@@ -20,7 +20,7 @@ var errNoCodeSandbox = errors.New("this agent is in code mode, and this worker c
 // does out of code mode; in a run that finds tools by search, a script
 // still finds them with it too, as tools.search.
 var codeDirect = []string{
-	DelegateToolName, ReplyToolName, AskToolName, SendFileToolName,
+	DelegateToolName, ReplyToolName, ShowToolName, AskToolName, SendFileToolName,
 	HistoryToolName, AttachmentsToolName, ReadAttachmentToolName,
 	PlanToolName, BrowserScreenshotToolName, GraphToolName,
 }

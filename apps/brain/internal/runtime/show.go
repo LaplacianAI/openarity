@@ -1,0 +1,95 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
+	"github.com/LaplacianAI/openarity/sdk/agent"
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+// ShowToolName shows the person something that reads better as a layout than
+// as prose: a table, a list, a choice, a field to fill in.
+const ShowToolName = "show"
+
+const (
+	shownDone = "Shown. Carry on; your answer still comes at the end, without repeating this."
+	// A choice or a field is answered by the person's next message, which
+	// starts the next turn: nothing parks, so the run ends here.
+	shownAsks = "Shown. Their answer is their next message: end your turn now, without saying it again."
+)
+
+// showing is the tool, told to the person as reply is: the same tree, the
+// same limit, the same channel, with a ui event where reply writes a said one.
+type showing struct{ *replying }
+
+func (s showing) tool() agent.Tool {
+	return agent.Tool{
+		Name: ShowToolName,
+		Description: "Show the person a table, list, choice or form where that reads better than prose; say the rest " +
+			"in words. Send a flat list of components, each {id, component, ...}, hung from the one with the id " +
+			"\"root\". Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. " +
+			"Table {columns: [..], rows: [[..]]}. ChoicePicker {label, options: [{label, value}], variant: " +
+			"mutuallyExclusive or multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into " +
+			"dataModel. Where their app cannot draw it, it is sent as text. A ChoicePicker or TextField is answered " +
+			"by their next message: after showing one, end your turn. It counts with reply toward the most you " +
+			"tell them in a task.",
+		Schema: json.RawMessage(`{"type":"object","properties":{` +
+			`"components":{"type":"array","minItems":1,"items":{"type":"object",` +
+			`"properties":{"id":{"type":"string"},"component":{"type":"string","enum":["` +
+			strings.Join(surface.Components, `","`) + `"]}},"required":["id","component"]}},` +
+			`"dataModel":{"type":"object"}},"required":["components"],"additionalProperties":false}`),
+		Invoke: s.invoke,
+	}
+}
+
+func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error) {
+	if s.store == nil {
+		return "", errors.New("nothing was shown: this run has no conversation to show")
+	}
+	surf, err := surface.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("nothing was shown: %w", err)
+	}
+	text, err := replyText(surf.Plain(), s.prefix())
+	if err != nil {
+		return "", fmt.Errorf("nothing was shown, as it comes to no words they can read: %w", err)
+	}
+	call, err := callOf(ctx)
+	if err != nil {
+		return "", fmt.Errorf("nothing was shown: %w", err)
+	}
+	msg, err := surf.Message(call)
+	if err != nil {
+		return "", fmt.Errorf("nothing was shown: %w", err)
+	}
+	seq, err := s.record(ctx, "ui", stream.UI{ToolCallID: call, Agent: s.run.AgentName, Spec: msg})
+	if err != nil {
+		return "", err
+	}
+	if err := s.told(ctx, seq, text); err != nil {
+		return "", err
+	}
+	if surf.Asks() {
+		return shownAsks, nil
+	}
+	return shownDone, nil
+}
+
+// showFor is the tool for a run that tells its person things, which says
+// holds: nil where it has nobody to tell. A replay holds a stand-in, as it
+// does for reply: called, it says so and shows nothing.
+func (b *Builder) showFor(run db.Run, says *replying) (agent.Tool, bool) {
+	if b.replay {
+		return showing{&replying{run: run}}.tool(), true
+	}
+	if says == nil {
+		return agent.Tool{}, false
+	}
+	return showing{says}.tool(), true
+}

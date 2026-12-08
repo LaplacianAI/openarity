@@ -182,6 +182,14 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 	if err != nil || n != 4 {
 		t.Errorf("CountSaidInTree = %d, %v; want the tree's 4, the one never posted too", n, err)
 	}
+	// What a run showed is told too: words and surfaces share one limit.
+	if _, err := appendEvent(t, s, child, "w-1", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	n, err = s.CountSaidInTree(t.Context(), root.ID)
+	if err != nil || n != 5 {
+		t.Errorf("CountSaidInTree after a ui event = %d, %v; want 5", n, err)
+	}
 	// On a channel, what reached the person: its own words, without the name
 	// its post carries, and not the one whose post failed.
 	told, err := s.ListRunSaid(t.Context(), child)
