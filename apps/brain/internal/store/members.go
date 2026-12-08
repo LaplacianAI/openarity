@@ -168,9 +168,6 @@ func (e *NameClash) Error() string {
 // loses their senders there and is deleted, unless they said something.
 func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
-		if err := q.LockUsers(ctx, []uuid.UUID{userID}); err != nil {
-			return fmt.Errorf("locking the user: %w", err)
-		}
 		if err := q.RemoveTeamMember(ctx, db.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
 		}
@@ -179,6 +176,13 @@ func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) erro
 		}
 		if err := q.UnbindTeamSenders(ctx, db.UnbindTeamSendersParams{TeamID: teamID, UserID: userID}); err != nil {
 			return fmt.Errorf("taking their senders: %w", err)
+		}
+		// Locked only now, so the delete reads a message sent meanwhile. Not
+		// first: an edit of their own memory holds their membership, then
+		// writes a row naming them, and a lock on them taken before the
+		// membership is removed would wait on it as it waits on this.
+		if err := q.LockUsers(ctx, []uuid.UUID{userID}); err != nil {
+			return fmt.Errorf("locking the user: %w", err)
 		}
 		if _, err := q.DeleteLostChannelUser(ctx, userID); err != nil {
 			return fmt.Errorf("deleting the channel user: %w", err)
