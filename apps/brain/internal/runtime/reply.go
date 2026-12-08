@@ -234,12 +234,6 @@ const (
 	flagTags = 5
 )
 
-// hidden is a character a person would not see that can still carry text to
-// whoever reads the reply next, a model among them: a control character, a
-// line or paragraph separator, an invisible format mark (one that reorders
-// the text around it among them, and every tag), and a variation selector
-// other than the two that choose text or emoji style. The joiners stay, as
-// emoji are made of them.
 // errNoWords is a message with nothing left in it to send.
 var errNoWords = errors.New("there is nothing to send; say what to tell them")
 
@@ -260,6 +254,12 @@ func visible(s string) string {
 	}, s)
 }
 
+// hidden is a character a person would not see that can still carry text to
+// whoever reads the reply next, a model among them: a control character, a
+// line or paragraph separator, an invisible format mark (one that reorders
+// the text around it among them, and every tag), and a variation selector
+// other than the two that choose text or emoji style. The joiners stay, as
+// emoji are made of them.
 func hidden(r rune) bool {
 	switch {
 	case unicode.IsControl(r), r == '\u2028', r == '\u2029':

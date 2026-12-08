@@ -75,8 +75,8 @@ func TestCleanIsAppliedToWhatIsStored(t *testing.T) {
 	in := `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},` +
 		`{"id":"a","component":"Text","text":"x\u202ey"},` +
 		`{"id":"b","component":"Table","columns":["h\u202e"],"rows":[["c\u202e"]]},` +
-		`{"id":"c","component":"ChoicePicker","label":{"@path":"/q"},"options":[{"label":"o\u202e","value":"v\u202e"},{"label":"p","value":"w"}]}],` +
-		`"dataModel":{"q":"q\u202e","deep":["d\u202e"]}}`
+		`{"id":"c","component":"ChoicePicker","label":{"@path":"/q\u202e"},"value":["v\u202e"],"options":[{"label":"o\u202e","value":"v\u202e"},{"label":"p","value":"w"}]}],` +
+		`"dataModel":{"q\u202e":"q\u202e","deep":["d\u202e"]}}`
 	s, err := Parse([]byte(in), drop)
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +103,9 @@ func TestEveryRuleRefusesWhatItGuards(t *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"no components", `{"components":[]}`, "no components"},
 		{"unknown top field", `{"components":[{"id":"root","component":"Text","text":"x"}],"html":"<b>"}`, "html"},
+		{"a stray brace after the object", `{"components":[{"id":"root","component":"Text","text":"x"}]}}`, "more after it"},
+		{"a value that is a number", one(`{"id":"root","component":"TextField","label":"x","value":5}`), "a value is text"},
+		{"a field label of nothing but spaces", one(`{"id":"root","component":"TextField","label":"  "}`), "label is empty"},
 		{"more after the object", `{"components":[{"id":"root","component":"Text","text":"x"}]} {"x":1}`, "more after it"},
 		{"unknown component", one(`{"id":"root","component":"Image","text":"x"}`), "not a component here"},
 		{"an image's address has no field to hide in", one(`{"id":"root","component":"Text","text":"x","url":"http://e"}`), "url"},

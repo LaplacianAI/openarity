@@ -314,7 +314,8 @@ WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND e.kind IN ('said', 'ui');
 -- the agent's name the post puts before it.
 -- name: ListRunSaid :many
 SELECT (CASE
-          WHEN e.kind = 'ui' AND left(rp.text, length(r.agent_name) + 2) = r.agent_name || ': '
+          WHEN e.kind = 'ui' AND r.parent_run_id IS NOT NULL
+               AND left(rp.text, length(r.agent_name) + 2) = r.agent_name || ': '
             THEN substr(rp.text, length(r.agent_name) + 3)
           WHEN e.kind = 'ui' THEN rp.text
           ELSE e.payload->>'text'

@@ -101,7 +101,7 @@ func (s Surface) choice(c component) string {
 
 // oneLine is s with its line breaks as spaces.
 func oneLine(s string) string {
-	return strings.Join(strings.Fields(strings.NewReplacer("\r", " ", "\n", " ").Replace(s)), " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // str is a string as the surface reads it: a literal, or what its path finds

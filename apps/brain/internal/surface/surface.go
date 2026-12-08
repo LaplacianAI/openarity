@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,7 +199,7 @@ func parse(raw []byte, clean func(string) string) (Surface, error) {
 	if err := dec.Decode(&in); err != nil {
 		return Surface{}, fmt.Errorf("the arguments are components and an optional dataModel: %w", err)
 	}
-	if dec.More() {
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return Surface{}, errors.New("the arguments are one object; there is more after it")
 	}
 	if len(in.Components) == 0 {
@@ -223,19 +224,22 @@ func parse(raw []byte, clean func(string) string) (Surface, error) {
 			return Surface{}, fmt.Errorf("the dataModel is an object: %w", err)
 		}
 	}
-	s.clean(clean)
+	if err := s.clean(clean); err != nil {
+		return Surface{}, err
+	}
 	return s, s.check()
 }
 
-// clean passes every string a person could be shown through f: before the
-// checks, so a length is what is kept.
-func (s *Surface) clean(f func(string) string) {
+// clean passes every string the surface stores through f, the data model's
+// keys and the paths into them too: before the checks, so a length is what
+// is kept and a path still finds its key.
+func (s *Surface) clean(f func(string) string) error {
 	if f == nil {
-		return
+		f = func(s string) string { return s }
 	}
 	cleanStr := func(v *str) {
 		if v != nil {
-			v.Lit = f(v.Lit)
+			v.Lit, v.Path = f(v.Lit), f(v.Path)
 		}
 	}
 	for i := range s.components {
@@ -254,6 +258,11 @@ func (s *Surface) clean(f func(string) string) {
 			c.Options[j].Label = f(c.Options[j].Label)
 			c.Options[j].Value = f(c.Options[j].Value)
 		}
+		v, err := cleanValue(c.Value, f)
+		if err != nil {
+			return fmt.Errorf("component %q: %w", c.ID, err)
+		}
+		c.Value = v
 	}
 	var walk func(v any) any
 	walk = func(v any) any {
@@ -261,9 +270,11 @@ func (s *Surface) clean(f func(string) string) {
 		case string:
 			return f(v)
 		case map[string]any:
+			out := make(map[string]any, len(v))
 			for k, x := range v {
-				v[k] = walk(x)
+				out[f(k)] = walk(x)
 			}
+			return out
 		case []any:
 			for i, x := range v {
 				v[i] = walk(x)
@@ -272,8 +283,36 @@ func (s *Surface) clean(f func(string) string) {
 		return v
 	}
 	if s.data != nil {
-		walk(s.data)
+		if m, ok := walk(s.data).(map[string]any); ok {
+			s.data = m
+		}
 	}
+	return nil
+}
+
+// cleanValue is a ChoicePicker's or TextField's value cleaned as the rest:
+// text, a list of text, or a binding, as A2UI writes them; nothing else.
+func cleanValue(raw json.RawMessage, f func(string) string) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		return json.Marshal(f(one))
+	}
+	var many []string
+	if json.Unmarshal(raw, &many) == nil {
+		for i := range many {
+			many[i] = f(many[i])
+		}
+		return json.Marshal(many)
+	}
+	var bound str
+	if json.Unmarshal(raw, &bound) == nil && bound.Path != "" {
+		bound.Path = f(bound.Path)
+		return json.Marshal(bound)
+	}
+	return nil, errors.New(`a value is text, a list of text, or {"@path": "/pointer"}`)
 }
 
 // check is every rule a surface keeps, so a stored one needs none of them
@@ -343,7 +382,8 @@ func (c component) kids() []string {
 
 func (c component) asks() bool { return c.Component == choicePickerC || c.Component == textFieldC }
 
-// set is which fields the component was given, in the order takes names them.
+// set is which fields the component was given, in one fixed order, so a
+// refusal names the same field each time.
 func (c component) set() []string {
 	var out []string
 	for _, f := range []struct {
@@ -418,7 +458,12 @@ func (s Surface) checkOne(c component) error {
 		if c.Label == nil {
 			return errors.New("a TextField takes a label, what it asks for")
 		}
-		return s.fit(c.Label, maxLabel)
+		if err := s.fit(c.Label, maxLabel); err != nil {
+			return err
+		}
+		if strings.TrimSpace(s.str(c.Label)) == "" {
+			return errors.New("a TextField's label is empty; say what it asks for")
+		}
 	}
 	return nil
 }

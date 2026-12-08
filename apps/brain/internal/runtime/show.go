@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
@@ -62,7 +63,8 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	case errors.Is(err, errNoWords):
 		return "", fmt.Errorf("nothing was shown, as it comes to no words they can read: %w", err)
 	case err != nil:
-		return "", fmt.Errorf("nothing was shown, as its text is longer than one message; show less: %w", err)
+		return "", fmt.Errorf("nothing was shown: as text it is %d characters, and one message holds %d; show less",
+			utf8.RuneCountInString(surf.Plain()), maxReply-utf8.RuneCountInString(s.prefix()))
 	}
 	call, err := callOf(ctx)
 	if err != nil {

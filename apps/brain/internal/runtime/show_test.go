@@ -121,7 +121,7 @@ func TestASurfaceLongerThanAMessageIsRefusedAsTooLong(t *testing.T) {
 	_, err := f.show(t, `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},`+
 		`{"id":"a","component":"Text","text":"`+long+`"},{"id":"b","component":"Text","text":"`+long+`"},`+
 		`{"id":"c","component":"Text","text":"`+long+`"}]}`)
-	if err == nil || !strings.Contains(err.Error(), "longer than one message") || strings.Contains(err.Error(), "no words") {
+	if err == nil || !strings.Contains(err.Error(), "one message holds 4000") || strings.Contains(err.Error(), "no words") {
 		t.Errorf("show = %v", err)
 	}
 	if len(f.notes) != 0 || len(f.store.replies) != 0 {
@@ -207,5 +207,31 @@ func TestASideAnswerReadsThatASurfaceWasShown(t *testing.T) {
 	line, ok := workLine(db.ListTreeEventsTailRow{AgentName: "billing", Kind: "ui", Payload: []byte(`{"tool_call_id":"c1","agent":"billing"}`)})
 	if !ok || line != "billing showed the person a table, list, choice or form" {
 		t.Errorf("workLine = %q, %v", line, ok)
+	}
+}
+
+// What show stores is what a person can see: hidden characters are gone from
+// the event, not only from the text the channel is sent.
+func TestShowStoresTheSurfaceCleaned(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	if _, err := f.show(t, `{"components":[{"id":"root","component":"TextField","label":"Your name\u202e","value":"x\u202e"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	ev, ok := f.notes[0].payload.(stream.UI)
+	if !ok {
+		t.Fatalf("the event is %+v", f.notes[0].payload)
+	}
+	if strings.Contains(string(ev.Spec), "\u202e") {
+		t.Errorf("the stored spec %s keeps a hidden character", ev.Spec)
+	}
+}
+
+// A field whose label is only what a person cannot see asks nothing, so it
+// is refused once that is taken out.
+func TestAFieldWithAnInvisibleLabelIsRefused(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	if _, err := f.show(t, `{"components":[{"id":"root","component":"TextField","label":"\u202e\u200b"}]}`); err == nil ||
+		!strings.Contains(err.Error(), "label is empty") {
+		t.Errorf("show = %v", err)
 	}
 }
