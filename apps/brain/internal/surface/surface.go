@@ -10,7 +10,7 @@
 // The catalogue is A2UI's basic catalog restricted to Text, Row, Column,
 // Card, List, Divider, ChoicePicker and TextField, plus Table, which the
 // basic catalog has no component for. A string takes a literal, or
-// {"@path": "/pointer"} into the surface's data model.
+// {"@path": "/pointer"} into the surface's data model, which must find it.
 package surface
 
 import (
@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -30,8 +31,8 @@ const (
 	// catalog's components this package takes, and Table.
 	CatalogID = "urn:openarity:a2ui:catalog:1"
 
-	// Root is the component every surface hangs from, as A2UI names it.
-	Root = "root"
+	// root is the component every surface hangs from, as A2UI names it.
+	root = "root"
 
 	maxComponents = 60
 	maxChildren   = 30
@@ -53,28 +54,28 @@ const (
 
 // The components, as A2UI names them; Table is ours.
 const (
-	Text         = "Text"
-	Row          = "Row"
-	Column       = "Column"
-	Card         = "Card"
-	List         = "List"
-	Divider      = "Divider"
-	Table        = "Table"
-	ChoicePicker = "ChoicePicker"
-	TextField    = "TextField"
+	textC         = "Text"
+	rowC          = "Row"
+	columnC       = "Column"
+	cardC         = "Card"
+	listC         = "List"
+	dividerC      = "Divider"
+	tableC        = "Table"
+	choicePickerC = "ChoicePicker"
+	textFieldC    = "TextField"
 )
 
 // Components are the names the catalogue holds, in the order a run is told.
-var Components = []string{Text, Column, Row, Card, List, Divider, Table, ChoicePicker, TextField}
+var Components = []string{textC, columnC, rowC, cardC, listC, dividerC, tableC, choicePickerC, textFieldC}
 
-// Str is a string a component takes: a literal, or a pointer into the data
+// str is a string a component takes: a literal, or a pointer into the data
 // model, which A2UI writes as {"@path": "/name"}.
-type Str struct {
+type str struct {
 	Lit  string
 	Path string
 }
 
-func (s *Str) UnmarshalJSON(b []byte) error {
+func (s *str) UnmarshalJSON(b []byte) error {
 	b = bytes.TrimSpace(b)
 	if len(b) > 0 && b[0] == '"' {
 		return json.Unmarshal(b, &s.Lit)
@@ -94,74 +95,97 @@ func (s *Str) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (s Str) MarshalJSON() ([]byte, error) {
+func (s str) MarshalJSON() ([]byte, error) {
 	if s.Path != "" {
 		return json.Marshal(map[string]string{"@path": s.Path})
 	}
 	return json.Marshal(s.Lit)
 }
 
-// fit checks a literal's length; a bound string is as long as its data.
-func (s *Str) fit(most int) error {
-	if n := len([]rune(s.Lit)); n > most {
-		return fmt.Errorf("that is %d characters; %d at most", n, most)
-	}
-	return nil
-}
-
-// Cell is one value of a Table, which a run may write as text, a number or
+// cell is one value of a Table, which a run may write as text, a number or
 // a boolean.
-type Cell string
+type cell string
 
-func (c *Cell) UnmarshalJSON(b []byte) error {
+func (c *cell) UnmarshalJSON(b []byte) error {
 	var v any
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
 	switch v := v.(type) {
 	case string:
-		*c = Cell(v)
+		*c = cell(v)
 	case float64:
-		*c = Cell(strconv.FormatFloat(v, 'f', -1, 64))
+		*c = cell(strconv.FormatFloat(v, 'f', -1, 64))
 	case bool:
-		*c = Cell(strconv.FormatBool(v))
+		*c = cell(strconv.FormatBool(v))
 	default:
 		return errors.New("a table cell is text, a number or true or false")
 	}
 	return nil
 }
 
-// Option is one choice of a ChoicePicker.
-type Option struct {
+// option is one choice of a ChoicePicker.
+type option struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
 }
 
-// Component is one node of the surface. Which fields a component takes
-// depends on its type (see check); the rest are refused, not ignored.
-type Component struct {
+// component is one node of the surface. Which fields a component takes
+// depends on its type (see takes); the rest are refused, not ignored.
+type component struct {
 	ID        string          `json:"id"`
 	Component string          `json:"component"`
-	Text      *Str            `json:"text,omitempty"`
-	Label     *Str            `json:"label,omitempty"`
+	Text      *str            `json:"text,omitempty"`
+	Label     *str            `json:"label,omitempty"`
 	Variant   string          `json:"variant,omitempty"`
 	Child     string          `json:"child,omitempty"`
 	Children  []string        `json:"children,omitempty"`
 	Columns   []string        `json:"columns,omitempty"`
-	Rows      [][]Cell        `json:"rows,omitempty"`
-	Options   []Option        `json:"options,omitempty"`
+	Rows      [][]cell        `json:"rows,omitempty"`
+	Options   []option        `json:"options,omitempty"`
 	Value     json.RawMessage `json:"value,omitempty"`
 }
 
-// Surface is a checked tree: its components, and the data the bindings read.
+// takes is the fields each type takes beyond its id, in the order a refusal
+// names them.
+var takes = map[string][]string{
+	textC:         {"text", "variant"},
+	rowC:          {"children"},
+	columnC:       {"children"},
+	listC:         {"children"},
+	cardC:         {"child"},
+	dividerC:      nil,
+	tableC:        {"columns", "rows"},
+	choicePickerC: {"label", "options", "variant", "value"},
+	textFieldC:    {"label", "variant", "value"},
+}
+
+// variants is what each type's variant may be; "" is always allowed.
+var variants = map[string][]string{
+	textC:         {"body", "caption"},
+	choicePickerC: {"mutuallyExclusive", "multipleSelection"},
+	textFieldC:    {"shortText", "longText", "number"},
+}
+
+// Surface is a checked tree: only Parse makes one, so every rule holds.
 type Surface struct {
-	Components []Component
-	Data       map[string]any
+	components []component
+	data       map[string]any
 }
 
 // Parse reads what a run sent, {"components": [...], "dataModel": {...}},
-// and checks it. The error says what to change, as the model reads it.
-func Parse(raw []byte) (Surface, error) {
+// cleans every string it holds with clean (what the person must not be sent,
+// such as characters they cannot see), and checks it. The error says what
+// to change, as the model reads it.
+func Parse(raw []byte, clean func(string) string) (Surface, error) {
+	s, err := parse(raw, clean)
+	if err != nil {
+		return Surface{}, err
+	}
+	return s, nil
+}
+
+func parse(raw []byte, clean func(string) string) (Surface, error) {
 	if len(raw) > maxInput {
 		return Surface{}, fmt.Errorf("that is %d bytes; a surface is %d at most, so show less", len(raw), maxInput)
 	}
@@ -174,17 +198,20 @@ func Parse(raw []byte) (Surface, error) {
 	if err := dec.Decode(&in); err != nil {
 		return Surface{}, fmt.Errorf("the arguments are components and an optional dataModel: %w", err)
 	}
+	if dec.More() {
+		return Surface{}, errors.New("the arguments are one object; there is more after it")
+	}
 	if len(in.Components) == 0 {
 		return Surface{}, errors.New(`there are no components; a surface has at least one with the id "root"`)
 	}
 	if len(in.Components) > maxComponents {
 		return Surface{}, fmt.Errorf("that is %d components; a surface has %d at most", len(in.Components), maxComponents)
 	}
-	s := Surface{Components: make([]Component, len(in.Components))}
+	s := Surface{components: make([]component, len(in.Components))}
 	for i, r := range in.Components {
 		d := json.NewDecoder(bytes.NewReader(r))
 		d.DisallowUnknownFields()
-		if err := d.Decode(&s.Components[i]); err != nil {
+		if err := d.Decode(&s.components[i]); err != nil {
 			return Surface{}, fmt.Errorf("component %d is not valid: %w", i+1, err)
 		}
 	}
@@ -192,29 +219,87 @@ func Parse(raw []byte) (Surface, error) {
 		if len(in.DataModel) > maxData {
 			return Surface{}, fmt.Errorf("the dataModel is %d bytes; %d at most", len(in.DataModel), maxData)
 		}
-		if err := json.Unmarshal(in.DataModel, &s.Data); err != nil {
+		if err := json.Unmarshal(in.DataModel, &s.data); err != nil {
 			return Surface{}, fmt.Errorf("the dataModel is an object: %w", err)
 		}
 	}
+	s.clean(clean)
 	return s, s.check()
 }
 
+// clean passes every string a person could be shown through f: before the
+// checks, so a length is what is kept.
+func (s *Surface) clean(f func(string) string) {
+	if f == nil {
+		return
+	}
+	cleanStr := func(v *str) {
+		if v != nil {
+			v.Lit = f(v.Lit)
+		}
+	}
+	for i := range s.components {
+		c := &s.components[i]
+		cleanStr(c.Text)
+		cleanStr(c.Label)
+		for j := range c.Columns {
+			c.Columns[j] = f(c.Columns[j])
+		}
+		for _, r := range c.Rows {
+			for j := range r {
+				r[j] = cell(f(string(r[j])))
+			}
+		}
+		for j := range c.Options {
+			c.Options[j].Label = f(c.Options[j].Label)
+			c.Options[j].Value = f(c.Options[j].Value)
+		}
+	}
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch v := v.(type) {
+		case string:
+			return f(v)
+		case map[string]any:
+			for k, x := range v {
+				v[k] = walk(x)
+			}
+		case []any:
+			for i, x := range v {
+				v[i] = walk(x)
+			}
+		}
+		return v
+	}
+	if s.data != nil {
+		walk(s.data)
+	}
+}
+
 // check is every rule a surface keeps, so a stored one needs none of them
-// again: ids unique, each type's own fields only, every child present, one
-// parent each, the root reaching all, and a depth a chat can show.
+// again: ids unique, each type's own fields only, every binding found, every
+// child present, one parent each, the root reaching all, a depth a chat can
+// show, and one question at most.
 func (s Surface) check() error {
-	byID := make(map[string]*Component, len(s.Components))
-	for i := range s.Components {
-		c := &s.Components[i]
-		if err := c.check(); err != nil {
+	byID := make(map[string]*component, len(s.components))
+	asks := 0
+	for i := range s.components {
+		c := &s.components[i]
+		if err := s.checkOne(*c); err != nil {
 			return fmt.Errorf("component %q: %w", c.ID, err)
 		}
 		if _, dup := byID[c.ID]; dup {
 			return fmt.Errorf("two components are called %q; ids are unique", c.ID)
 		}
 		byID[c.ID] = c
+		if c.asks() {
+			asks++
+		}
 	}
-	if byID[Root] == nil {
+	if asks > 1 {
+		return errors.New("a surface asks one thing, a ChoicePicker or a TextField; the answer is the person's next message")
+	}
+	if byID[root] == nil {
 		return errors.New(`no component has the id "root"; the surface hangs from it`)
 	}
 	seen := map[string]bool{}
@@ -238,10 +323,10 @@ func (s Surface) check() error {
 		}
 		return nil
 	}
-	if err := walk(Root, 1); err != nil {
+	if err := walk(root, 1); err != nil {
 		return err
 	}
-	for _, c := range s.Components {
+	for _, c := range s.components {
 		if !seen[c.ID] {
 			return fmt.Errorf("%q is not under root; every component hangs from it", c.ID)
 		}
@@ -249,140 +334,155 @@ func (s Surface) check() error {
 	return nil
 }
 
-func (c Component) kids() []string {
+func (c component) kids() []string {
 	if c.Child != "" {
 		return []string{c.Child}
 	}
 	return c.Children
 }
 
-// check is one component's own rules: its id, and the fields its type takes
-// and no others.
-func (c Component) check() error {
+func (c component) asks() bool { return c.Component == choicePickerC || c.Component == textFieldC }
+
+// set is which fields the component was given, in the order takes names them.
+func (c component) set() []string {
+	var out []string
+	for _, f := range []struct {
+		name string
+		on   bool
+	}{
+		{"text", c.Text != nil},
+		{"label", c.Label != nil},
+		{"variant", c.Variant != ""},
+		{"child", c.Child != ""},
+		{"children", len(c.Children) > 0},
+		{"columns", len(c.Columns) > 0},
+		{"rows", len(c.Rows) > 0},
+		{"options", len(c.Options) > 0},
+		{"value", len(c.Value) > 0},
+	} {
+		if f.on {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
+// checkOne is one component's own rules: its id, the fields its type takes
+// and no others, each within its bounds, and its bindings found.
+func (s Surface) checkOne(c component) error {
 	if c.ID == "" || len(c.ID) > maxID || strings.ContainsFunc(c.ID, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 		return fmt.Errorf("an id is 1 to %d characters of plain text", maxID)
 	}
-	has := map[string]bool{
-		"text": c.Text != nil, "label": c.Label != nil, "variant": c.Variant != "", "child": c.Child != "",
-		"children": len(c.Children) > 0, "columns": len(c.Columns) > 0, "rows": len(c.Rows) > 0,
-		"options": len(c.Options) > 0, "value": len(c.Value) > 0,
-	}
-	var allowed []string
-	switch c.Component {
-	case Text:
-		allowed = []string{"text", "variant"}
-		if c.Text == nil {
-			return errors.New("a Text takes text")
-		}
-		if err := c.Text.fit(maxText); err != nil {
-			return err
-		}
-		if !slices.Contains([]string{"", "body", "caption"}, c.Variant) {
-			return errors.New(`a Text variant is "body" or "caption"`)
-		}
-	case Row, Column, List:
-		allowed = []string{"children"}
-		if len(c.Children) == 0 || len(c.Children) > maxChildren {
-			return fmt.Errorf("%s takes 1 to %d children", c.Component, maxChildren)
-		}
-	case Card:
-		allowed = []string{"child"}
-		if c.Child == "" {
-			return errors.New("a Card takes one child")
-		}
-	case Divider:
-		// Takes nothing.
-	case Table:
-		allowed = []string{"columns", "rows"}
-		if n := len(c.Columns); n == 0 || n > maxColumns {
-			return fmt.Errorf("a Table has 1 to %d columns", maxColumns)
-		}
-		if n := len(c.Rows); n == 0 || n > maxRows {
-			return fmt.Errorf("a Table has 1 to %d rows", maxRows)
-		}
-		for _, h := range c.Columns {
-			if len([]rune(h)) > maxCell {
-				return fmt.Errorf("a column title is %d characters at most", maxCell)
-			}
-		}
-		for i, r := range c.Rows {
-			if len(r) != len(c.Columns) {
-				return fmt.Errorf("row %d has %d cells and the table has %d columns", i+1, len(r), len(c.Columns))
-			}
-			for _, cell := range r {
-				if len([]rune(string(cell))) > maxCell {
-					return fmt.Errorf("a cell is %d characters at most", maxCell)
-				}
-			}
-		}
-	case ChoicePicker:
-		allowed = []string{"label", "options", "variant", "value"}
-		if n := len(c.Options); n < 2 || n > maxOptions {
-			return fmt.Errorf("a ChoicePicker has 2 to %d options", maxOptions)
-		}
-		for _, o := range c.Options {
-			if o.Label == "" || len([]rune(o.Label)) > maxLabel || len(o.Value) > maxLabel {
-				return fmt.Errorf("an option has a label of 1 to %d characters, and a value", maxLabel)
-			}
-		}
-		if !slices.Contains([]string{"", "mutuallyExclusive", "multipleSelection"}, c.Variant) {
-			return errors.New(`a ChoicePicker variant is "mutuallyExclusive" or "multipleSelection"`)
-		}
-		if err := c.fitLabel(); err != nil {
-			return err
-		}
-	case TextField:
-		allowed = []string{"label", "variant", "value"}
-		if c.Label == nil {
-			return errors.New("a TextField takes a label, what it asks for")
-		}
-		if !slices.Contains([]string{"", "shortText", "longText", "number"}, c.Variant) {
-			return errors.New(`a TextField variant is "shortText", "longText" or "number"`)
-		}
-		if err := c.fitLabel(); err != nil {
-			return err
-		}
-	default:
+	allowed, ok := takes[c.Component]
+	if !ok {
 		return fmt.Errorf("%q is not a component here; the catalogue is %s", c.Component, strings.Join(Components, ", "))
 	}
-	for field, set := range has {
-		if set && !slices.Contains(allowed, field) {
-			return fmt.Errorf("%s does not take %s", c.Component, field)
+	for _, f := range c.set() {
+		if !slices.Contains(allowed, f) {
+			return fmt.Errorf("a %s does not take %s", c.Component, f)
 		}
+	}
+	if c.Variant != "" && !slices.Contains(variants[c.Component], c.Variant) {
+		return fmt.Errorf("a %s variant is one of %s", c.Component, strings.Join(variants[c.Component], ", "))
 	}
 	if len(c.Value) > maxValue {
 		return fmt.Errorf("a value is %d bytes at most", maxValue)
 	}
+	switch c.Component {
+	case textC:
+		if c.Text == nil {
+			return errors.New("a Text takes text")
+		}
+		return s.fit(c.Text, maxText)
+	case rowC, columnC, listC:
+		if len(c.Children) == 0 || len(c.Children) > maxChildren {
+			return fmt.Errorf("a %s takes 1 to %d children", c.Component, maxChildren)
+		}
+	case cardC:
+		if c.Child == "" {
+			return errors.New("a Card takes one child")
+		}
+	case tableC:
+		return checkTable(c)
+	case choicePickerC:
+		if n := len(c.Options); n < 2 || n > maxOptions {
+			return fmt.Errorf("a ChoicePicker has 2 to %d options", maxOptions)
+		}
+		for _, o := range c.Options {
+			if o.Label == "" || o.Value == "" || runes(o.Label) > maxLabel || runes(o.Value) > maxLabel {
+				return fmt.Errorf("an option has a label and a value, each 1 to %d characters", maxLabel)
+			}
+		}
+		return s.fit(c.Label, maxLabel)
+	case textFieldC:
+		if c.Label == nil {
+			return errors.New("a TextField takes a label, what it asks for")
+		}
+		return s.fit(c.Label, maxLabel)
+	}
 	return nil
 }
 
-func (c Component) fitLabel() error {
-	if c.Label == nil {
-		return nil
+func checkTable(c component) error {
+	if n := len(c.Columns); n == 0 || n > maxColumns {
+		return fmt.Errorf("a Table has 1 to %d columns", maxColumns)
 	}
-	return c.Label.fit(maxLabel)
-}
-
-// Asks is whether the surface asks the person something they answer, so the
-// run waits for it: a ChoicePicker or a TextField.
-func (s Surface) Asks() bool {
-	for _, c := range s.Components {
-		if c.Component == ChoicePicker || c.Component == TextField {
-			return true
+	if n := len(c.Rows); n == 0 || n > maxRows {
+		return fmt.Errorf("a Table has 1 to %d rows", maxRows)
+	}
+	for _, h := range c.Columns {
+		if runes(h) > maxCell {
+			return fmt.Errorf("a column title is %d characters at most", maxCell)
 		}
 	}
-	return false
+	for i, r := range c.Rows {
+		if len(r) != len(c.Columns) {
+			return fmt.Errorf("row %d has the wrong number of cells: %d, and the table has %d columns", i+1, len(r), len(c.Columns))
+		}
+		for _, x := range r {
+			if runes(string(x)) > maxCell {
+				return fmt.Errorf("a cell is %d characters at most", maxCell)
+			}
+		}
+	}
+	return nil
 }
+
+// fit checks a literal's length, and that a binding finds a value a sentence
+// can hold: a surface whose words are missing is not shown.
+func (s Surface) fit(v *str, most int) error {
+	if v == nil {
+		return nil
+	}
+	if v.Path != "" {
+		if _, ok := s.lookup(v.Path); !ok {
+			return fmt.Errorf("the path %q finds no text, number or true or false in dataModel", v.Path)
+		}
+		return nil
+	}
+	if n := runes(v.Lit); n > most {
+		return fmt.Errorf("that is %d characters; %d at most", n, most)
+	}
+	return nil
+}
+
+func runes(s string) int { return utf8.RuneCountInString(s) }
 
 // Message is the surface as A2UI 1.0 writes it, a createSurface with its
 // components and data, for a client that draws more than text. surfaceID
 // names it: the call that showed it.
 func (s Surface) Message(surfaceID string) (json.RawMessage, error) {
 	create := map[string]any{
-		"surfaceId": surfaceID, "catalogId": CatalogID, "components": s.Components,
+		"surfaceId": surfaceID, "catalogId": CatalogID, "components": s.components,
 	}
-	if len(s.Data) > 0 {
-		create["dataModel"] = s.Data
+	if len(s.data) > 0 {
+		create["dataModel"] = s.data
 	}
 	return json.Marshal(map[string]any{"version": Version, "createSurface": create})
+}
+
+// Asks is whether the surface asks the person something, a ChoicePicker or
+// a TextField, which their next message answers.
+func (s Surface) Asks() bool {
+	return slices.ContainsFunc(s.components, component.asks)
 }

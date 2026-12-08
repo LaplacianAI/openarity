@@ -216,7 +216,7 @@ func replyText(s, prefix string) (string, error) {
 	}
 	s = strings.TrimSpace(b.String())
 	if s == "" {
-		return "", errors.New("there is nothing to send; say what to tell them")
+		return "", errNoWords
 	}
 	if most := maxReply - utf8.RuneCountInString(prefix); utf8.RuneCountInString(s) > most {
 		return "", fmt.Errorf("that is %d characters; one message is %d at most, so keep the rest for your answer",
@@ -240,6 +240,26 @@ const (
 // the text around it among them, and every tag), and a variation selector
 // other than the two that choose text or emoji style. The joiners stay, as
 // emoji are made of them.
+// errNoWords is a message with nothing left in it to send.
+var errNoWords = errors.New("there is nothing to send; say what to tell them")
+
+// visible is s without what hidden drops, its line breaks kept and a tab a
+// space: what a surface stores, so a client that draws it draws only what a
+// person can see.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case hidden(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func hidden(r rune) bool {
 	switch {
 	case unicode.IsControl(r), r == '\u2028', r == '\u2029':

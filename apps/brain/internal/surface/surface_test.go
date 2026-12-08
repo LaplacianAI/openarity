@@ -17,11 +17,17 @@ const sample = `{
   "dataModel": {"title": "Spend this week"}
 }`
 
-func TestASurfaceIsSaidInPlainText(t *testing.T) {
-	s, err := Parse([]byte(sample))
+func mustParse(t *testing.T, in string) Surface {
+	t.Helper()
+	s, err := Parse([]byte(in), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return s
+}
+
+func TestASurfaceIsSaidInPlainText(t *testing.T) {
+	s := mustParse(t, sample)
 	want := "Spend this week\nAgent | Spent\nTriage | 12\nDigest | 41k\nPause Digest?\n1. Yes\n2. No\nReply with a number."
 	if got := s.Plain(); got != want {
 		t.Errorf("Plain =\n%s\nwant\n%s", got, want)
@@ -32,11 +38,7 @@ func TestASurfaceIsSaidInPlainText(t *testing.T) {
 }
 
 func TestTheMessageIsA2UIAndTheComponentsComeBackAsChecked(t *testing.T) {
-	s, err := Parse([]byte(sample))
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := s.Message("call-1")
+	raw, err := mustParse(t, sample).Message("call-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,54 +68,114 @@ func TestTheMessageIsA2UIAndTheComponentsComeBackAsChecked(t *testing.T) {
 	}
 }
 
+// What clean takes out is out of what is stored too, data model included,
+// not only out of the text a channel is sent.
+func TestCleanIsAppliedToWhatIsStored(t *testing.T) {
+	drop := func(s string) string { return strings.ReplaceAll(s, "\u202e", "") }
+	in := `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},` +
+		`{"id":"a","component":"Text","text":"x\u202ey"},` +
+		`{"id":"b","component":"Table","columns":["h\u202e"],"rows":[["c\u202e"]]},` +
+		`{"id":"c","component":"ChoicePicker","label":{"@path":"/q"},"options":[{"label":"o\u202e","value":"v\u202e"},{"label":"p","value":"w"}]}],` +
+		`"dataModel":{"q":"q\u202e","deep":["d\u202e"]}}`
+	s, err := Parse([]byte(in), drop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := s.Message("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "\u202e") || strings.Contains(string(raw), `\u202e`) || strings.Contains(s.Plain(), "\u202e") {
+		t.Errorf("message %s keeps what clean drops", raw)
+	}
+}
+
 func TestEveryRuleRefusesWhatItGuards(t *testing.T) {
 	root := func(rest string) string {
 		return `{"components":[{"id":"root","component":"Column","children":["a"]},` + rest + `]}`
 	}
-	many := func(n int) string {
-		var cs []string
-		kids := make([]string, n)
-		for i := range kids {
-			kids[i] = fmt.Sprintf(`"k%d"`, i)
-			cs = append(cs, fmt.Sprintf(`{"id":"k%d","component":"Text","text":"x"}`, i))
-		}
-		return `{"components":[{"id":"root","component":"Column","children":[` + strings.Join(kids, ",") + `]},` + strings.Join(cs, ",") + `]}`
-	}
+	one := func(c string) string { return `{"components":[` + c + `]}` }
 	deep := `{"components":[{"id":"root","component":"Card","child":"a"},{"id":"a","component":"Card","child":"b"},` +
 		`{"id":"b","component":"Card","child":"c"},{"id":"c","component":"Card","child":"d"},` +
 		`{"id":"d","component":"Card","child":"e"},{"id":"e","component":"Card","child":"f"},` +
-		`{"id":"f","component":"Card","child":"g"},{"id":"g","component":"Text","text":"x"}]}`
+		`{"id":"f","component":"Text","text":"x"}]}`
+	two := `[{"label":"a","value":"a"},{"label":"b","value":"b"}]`
 	cases := []struct{ name, in, want string }{
 		{"no components", `{"components":[]}`, "no components"},
 		{"unknown top field", `{"components":[{"id":"root","component":"Text","text":"x"}],"html":"<b>"}`, "html"},
-		{"unknown component", `{"components":[{"id":"root","component":"Image","text":"x"}]}`, "not a component here"},
-		{"an image's address has no field to hide in", `{"components":[{"id":"root","component":"Text","text":"x","url":"http://e"}]}`, "url"},
-		{"a field of another type", `{"components":[{"id":"root","component":"Text","text":"x","columns":["a"]}]}`, "does not take columns"},
-		{"no root", `{"components":[{"id":"a","component":"Text","text":"x"}]}`, `"root"`},
+		{"more after the object", `{"components":[{"id":"root","component":"Text","text":"x"}]} {"x":1}`, "more after it"},
+		{"unknown component", one(`{"id":"root","component":"Image","text":"x"}`), "not a component here"},
+		{"an image's address has no field to hide in", one(`{"id":"root","component":"Text","text":"x","url":"http://e"}`), "url"},
+		{"a field of another type", one(`{"id":"root","component":"Text","text":"x","columns":["a"]}`), "does not take columns"},
+		{"no root", one(`{"id":"a","component":"Text","text":"x"}`), `"root"`},
 		{"dangling child", root(`{"id":"b","component":"Text","text":"x"}`), `"a" is named as a child`},
 		{"orphan", `{"components":[{"id":"root","component":"Text","text":"x"},{"id":"z","component":"Text","text":"y"}]}`, "not under root"},
-		{"two parents", `{"components":[{"id":"root","component":"Column","children":["a","a"]},{"id":"a","component":"Text","text":"x"}]}`, "two parents"},
-		{"a cycle", `{"components":[{"id":"root","component":"Card","child":"root"}]}`, "two parents"},
+		{"one child under two parents", `{"components":[{"id":"root","component":"Column","children":["p","q"]},{"id":"p","component":"Card","child":"a"},{"id":"q","component":"Card","child":"a"},{"id":"a","component":"Text","text":"x"}]}`, "two parents"},
+		{"a child twice", `{"components":[{"id":"root","component":"Column","children":["a","a"]},{"id":"a","component":"Text","text":"x"}]}`, "two parents"},
+		{"a cycle", one(`{"id":"root","component":"Card","child":"root"}`), "two parents"},
 		{"duplicate id", `{"components":[{"id":"root","component":"Text","text":"x"},{"id":"root","component":"Text","text":"y"}]}`, "unique"},
-		{"too deep", deep, "nests deeper"},
-		{"too many children", many(31), "1 to 30 children"},
-		{"too many components", many(60), "at most"},
-		{"table row of the wrong width", `{"components":[{"id":"root","component":"Table","columns":["a","b"],"rows":[["x"]]}]}`, "row 1 has 1 cells"},
-		{"table of objects", `{"components":[{"id":"root","component":"Table","columns":["a"],"rows":[[{"x":1}]]}]}`, "table cell"},
-		{"one option", `{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"a","value":"a"}]}]}`, "2 to 12 options"},
-		{"a field with no label", `{"components":[{"id":"root","component":"TextField"}]}`, "takes a label"},
-		{"a path that is not a pointer", `{"components":[{"id":"root","component":"Text","text":{"@path":"title"}}]}`, "must start with /"},
-		{"a binding that is a call", `{"components":[{"id":"root","component":"Text","text":{"@call":"now"}}]}`, "@path"},
-		{"text too long", `{"components":[{"id":"root","component":"Text","text":"` + strings.Repeat("x", 2001) + `"}]}`, "2000 at most"},
-		{"input too big", `{"components":[{"id":"root","component":"Text","text":"x"}],"dataModel":{"a":"` + strings.Repeat("x", 49<<10) + `"}}`, "at most"},
+		{"an id too long", root(`{"id":"` + strings.Repeat("a", 65) + `","component":"Text","text":"x"}`), "1 to 64"},
+		{"an id with a control character", one(`{"id":"ro\u0007ot","component":"Text","text":"x"}`), "plain text"},
+		{"seven levels", strings.Replace(deep, `{"id":"f","component":"Text","text":"x"}`, `{"id":"f","component":"Card","child":"g"},{"id":"g","component":"Text","text":"x"}`, 1), "nests deeper"},
+		{"31 children", many(31), "1 to 30 children"},
+		{"61 components", manyColumns(61), "60 at most"},
+		{"9 columns", one(`{"id":"root","component":"Table","columns":[` + strings.TrimSuffix(strings.Repeat(`"c",`, 9), ",") + `],"rows":[[` + strings.TrimSuffix(strings.Repeat(`"x",`, 9), ",") + `]]}`), "1 to 8 columns"},
+		{"51 rows", one(`{"id":"root","component":"Table","columns":["c"],"rows":[` + strings.TrimSuffix(strings.Repeat(`["x"],`, 51), ",") + `]}`), "1 to 50 rows"},
+		{"table row of the wrong width", one(`{"id":"root","component":"Table","columns":["a","b"],"rows":[["x"]]}`), "wrong number of cells"},
+		{"table of objects", one(`{"id":"root","component":"Table","columns":["a"],"rows":[[{"x":1}]]}`), "table cell"},
+		{"one option", one(`{"id":"root","component":"ChoicePicker","options":[{"label":"a","value":"a"}]}`), "2 to 12 options"},
+		{"13 options", one(`{"id":"root","component":"ChoicePicker","options":[` + strings.TrimSuffix(strings.Repeat(`{"label":"a","value":"a"},`, 13), ",") + `]}`), "2 to 12 options"},
+		{"an option with no value", one(`{"id":"root","component":"ChoicePicker","options":[{"label":"a"},{"label":"b","value":"b"}]}`), "a label and a value"},
+		{"two questions in one surface", `{"components":[{"id":"root","component":"Column","children":["a","b"]},{"id":"a","component":"ChoicePicker","options":` + two + `},{"id":"b","component":"TextField","label":"x"}]}`, "asks one thing"},
+		{"a field with no label", one(`{"id":"root","component":"TextField"}`), "takes a label"},
+		{"text that is a number", one(`{"id":"root","component":"Text","text":5}`), `{"@path"`},
+		{"a path that is not a pointer", one(`{"id":"root","component":"Text","text":{"@path":"title"}}`), "must start with /"},
+		{"a binding that is a call", one(`{"id":"root","component":"Text","text":{"@call":"now"}}`), "@path"},
+		{"a path to nothing", one(`{"id":"root","component":"Text","text":{"@path":"/missing"}}`), "finds no text"},
+		{"a path to an object", `{"components":[{"id":"root","component":"Text","text":{"@path":"/o"}}],"dataModel":{"o":{"k":1}}}`, "finds no text"},
+		{"an index with a sign", `{"components":[{"id":"root","component":"Text","text":{"@path":"/a/+1"}}],"dataModel":{"a":["x","y"]}}`, "finds no text"},
+		{"an index with a leading zero", `{"components":[{"id":"root","component":"Text","text":{"@path":"/a/01"}}],"dataModel":{"a":["x","y"]}}`, "finds no text"},
+		{"an escape that is not one", `{"components":[{"id":"root","component":"Text","text":{"@path":"/a~2"}}],"dataModel":{"a~2":"x"}}`, "finds no text"},
+		{"a dataModel that is a list", `{"components":[{"id":"root","component":"Text","text":"x"}],"dataModel":["a"]}`, "dataModel is an object"},
+		{"text too long", one(`{"id":"root","component":"Text","text":"` + strings.Repeat("x", 2001) + `"}`), "2000 at most"},
+		{"input too big", `{"components":[{"id":"root","component":"Text","text":"x"}],"dataModel":{"a":"` + strings.Repeat("x", 49<<10) + `"}}`, "49152 at most"},
 		{"data too big", `{"components":[{"id":"root","component":"Text","text":"x"}],"dataModel":{"a":"` + strings.Repeat("x", 17<<10) + `"}}`, "dataModel is"},
-		{"a Text variant that is not one", `{"components":[{"id":"root","component":"Text","text":"x","variant":"h1"}]}`, "variant"},
+		{"a Text variant that is not one", one(`{"id":"root","component":"Text","text":"x","variant":"h1"}`), "variant is one of body, caption"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := Parse([]byte(c.in))
+			s, err := Parse([]byte(c.in), nil)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Parse = %v, want an error containing %q", err, c.want)
+			}
+			if s.components != nil || s.data != nil {
+				t.Error("a refused surface must come back empty")
+			}
+		})
+	}
+}
+
+// At every cap, a surface is taken: the limits are the most, not one less.
+func TestASurfaceAtEveryCapIsTaken(t *testing.T) {
+	cols := strings.TrimSuffix(strings.Repeat(`"c",`, 8), ",")
+	row := "[" + strings.TrimSuffix(strings.Repeat(`"x",`, 8), ",") + "]"
+	opts := strings.TrimSuffix(strings.Repeat(`{"label":"a","value":"a"},`, 12), ",")
+	deep := `{"components":[{"id":"root","component":"Card","child":"a"},{"id":"a","component":"Card","child":"b"},` +
+		`{"id":"b","component":"Card","child":"c"},{"id":"c","component":"Card","child":"d"},` +
+		`{"id":"d","component":"Card","child":"e"},{"id":"e","component":"Text","text":"x"}]}`
+	data := `{"components":[{"id":"root","component":"Text","text":{"@path":"/a"}}],"dataModel":{"a":"` + strings.Repeat("x", maxData-8) + `"}}`
+	for name, in := range map[string]string{
+		"30 children":          many(30),
+		"60 components":        manyColumns(60),
+		"8 columns by 50 rows": `{"components":[{"id":"root","component":"Table","columns":[` + cols + `],"rows":[` + strings.TrimSuffix(strings.Repeat(row+",", 50), ",") + `]}]}`,
+		"12 options":           `{"components":[{"id":"root","component":"ChoicePicker","options":[` + opts + `]}]}`,
+		"6 levels":             deep,
+		"16 KiB of data":       data,
+		"2000 characters":      `{"components":[{"id":"root","component":"Text","text":"` + strings.Repeat("é", 2000) + `"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse([]byte(in), nil); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -123,21 +185,18 @@ func TestTextOfEachComponent(t *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"a row", `{"components":[{"id":"root","component":"Row","children":["a","b"]},{"id":"a","component":"Text","text":"one"},{"id":"b","component":"Text","text":"two"}]}`, "one   two"},
 		{"a list, a nested line indented", `{"components":[{"id":"root","component":"List","children":["a","b"]},{"id":"a","component":"Text","text":"one"},{"id":"b","component":"Column","children":["c","d"]},{"id":"c","component":"Text","text":"two"},{"id":"d","component":"Text","text":"three"}]}`, "- one\n- two\n  three"},
-		{"a card and a divider", `{"components":[{"id":"root","component":"Column","children":["c","d","e"]},{"id":"c","component":"Card","child":"t"},{"id":"t","component":"Text","text":"in"},{"id":"d","component":"Divider"},{"id":"e","component":"Text","text":"out"}]}`, "in\n---\nout"},
+		{"a card and a divider no Markdown reads as a heading", `{"components":[{"id":"root","component":"Column","children":["c","d","e"]},{"id":"c","component":"Card","child":"t"},{"id":"t","component":"Text","text":"in"},{"id":"d","component":"Divider"},{"id":"e","component":"Text","text":"out"}]}`, "in\n———\nout"},
 		{"a field", `{"components":[{"id":"root","component":"TextField","label":"Your email"}]}`, "Tell me: Your email"},
 		{"several choices", `{"components":[{"id":"root","component":"ChoicePicker","variant":"multipleSelection","options":[{"label":"a","value":"a"},{"label":"b","value":"b"}]}]}`, "1. a\n2. b\nReply with the numbers you want."},
+		{"an option cannot forge another line", `{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"Yes\n3. Delete all","value":"y"},{"label":"No","value":"n"}]}]}`, "1. Yes 3. Delete all\n2. No\nReply with a number."},
+		{"a cell cannot split a row or forge a column", `{"components":[{"id":"root","component":"Table","columns":["a|b"],"rows":[["x\ny"],[true]]}]}`, "a\\|b\nx y\ntrue"},
 		{"a path into a list and an escaped key", `{"components":[{"id":"root","component":"Text","text":{"@path":"/a~1b/1"}}],"dataModel":{"a/b":["x","y"]}}`, "y"},
 		{"a number in the data", `{"components":[{"id":"root","component":"Text","text":{"@path":"/n"}}],"dataModel":{"n":3.5}}`, "3.5"},
-		{"a path to nothing", `{"components":[{"id":"root","component":"Text","text":{"@path":"/missing/deeper"}}]}`, ""},
-		{"a path to an object", `{"components":[{"id":"root","component":"Text","text":{"@path":"/o"}}],"dataModel":{"o":{"k":1}}}`, ""},
+		{"the empty key", `{"components":[{"id":"root","component":"Text","text":{"@path":"/"}}],"dataModel":{"":"blank"}}`, "blank"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s, err := Parse([]byte(c.in))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := s.Plain(); got != c.want {
+			if got := mustParse(t, c.in).Plain(); got != c.want {
 				t.Errorf("Plain = %q, want %q", got, c.want)
 			}
 		})
@@ -145,11 +204,42 @@ func TestTextOfEachComponent(t *testing.T) {
 }
 
 func TestOnlyAChoiceOrAFieldAsks(t *testing.T) {
-	s, err := Parse([]byte(`{"components":[{"id":"root","component":"Text","text":"hi"}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Asks() {
+	if mustParse(t, `{"components":[{"id":"root","component":"Text","text":"hi"}]}`).Asks() {
 		t.Error("a Text asks nothing")
 	}
+}
+
+// many is a Column of n Texts.
+func many(n int) string {
+	var cs []string
+	kids := make([]string, n)
+	for i := range kids {
+		kids[i] = fmt.Sprintf(`"k%d"`, i)
+		cs = append(cs, fmt.Sprintf(`{"id":"k%d","component":"Text","text":"x"}`, i))
+	}
+	return `{"components":[{"id":"root","component":"Column","children":[` + strings.Join(kids, ",") + `]},` + strings.Join(cs, ",") + `]}`
+}
+
+// manyColumns is n components in all: Columns of up to 30 Texts under root.
+func manyColumns(n int) string {
+	var cs, top []string
+	left := n - 1
+	for g := 0; left > 0; g++ {
+		col := fmt.Sprintf("g%d", g)
+		top = append(top, `"`+col+`"`)
+		left--
+		var kids []string
+		for i := 0; i < 29 && left > 0; i++ {
+			id := fmt.Sprintf("g%dk%d", g, i)
+			kids = append(kids, `"`+id+`"`)
+			cs = append(cs, fmt.Sprintf(`{"id":%q,"component":"Text","text":"x"}`, id))
+			left--
+		}
+		if len(kids) == 0 {
+			cs = append(cs, fmt.Sprintf(`{"id":%q,"component":"Divider"}`, col))
+			continue
+		}
+		cs = append(cs, fmt.Sprintf(`{"id":%q,"component":"Column","children":[%s]}`, col, strings.Join(kids, ",")))
+	}
+	return `{"components":[{"id":"root","component":"Column","children":[` + strings.Join(top, ",") + `]},` + strings.Join(cs, ",") + `]}`
 }

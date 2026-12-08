@@ -561,11 +561,12 @@ has nowhere to send a question, so its runs never ask.
 ### Showing you a table or a choice
 
 Where a layout reads better than prose (a table, a list, a choice, a field to
-fill in) a run shows it with its `show` tool. What it shows is checked before
-anything is sent: a small set of components in the
+fill in) a run answering a channel shows it with its `show` tool. What it
+shows is checked before anything is sent: a small set of components in the
 [A2UI](https://a2ui.org) 1.0 format, with no HTML, script or address a client
-would load. A channel is sent it as text, a delegate's under its agent's name;
-a choice is numbered, and your next message is the answer:
+would load. The channel is sent it as text, one message of 4,000 characters at
+most, a delegate's under its agent's name; a choice is numbered, and your next
+message is the answer:
 
 ```text
 you    how much did each agent spend this week?
@@ -579,11 +580,15 @@ bot    Agent | Spent
 you    1
 ```
 
-Nothing waits for the answer: the run ends its turn, and your message starts
-the next one, as any message does. What a run shows counts among the ten
-things it says. On the dashboard's stream it is a `ui` event holding the A2UI
-message, for a client that draws it; `oa runs events` prints a line saying a
-surface was shown.
+Nothing waits for the answer: the run ends its turn, and the next message in
+the chat starts the next run, as any message does. In a group that is
+whoever writes next, not only the person who asked. A surface asks one thing
+at most, and counts among the ten things a run says. A run on the dashboard,
+or a schedule's or a watcher's, has no `show`: the dashboard draws no surface
+yet. On the session's stream it is a `ui` event holding the A2UI message;
+`oa runs events` prints a line saying a surface was shown. An MCP server's
+tool named `show` is unavailable to a run that holds this one, as with
+`reply` and `ask`.
 
 ### What a reply looks like
 

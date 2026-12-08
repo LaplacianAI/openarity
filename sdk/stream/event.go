@@ -279,7 +279,8 @@ type Answered struct {
 // UI is a run showing its person something to read or answer beyond words,
 // by the call that showed it (show): Spec is one A2UI message, a
 // createSurface with its components and data model, for a client to draw as
-// it can. A client that draws none shows the run's own words, or nothing.
+// it can. A channel's person is sent it as text as well; a client that draws
+// none may show nothing.
 // Agent is the run's agent, which for a delegate is not the one answering.
 // Spec is kept as it came, so a client reads what a newer brain wrote.
 type UI struct {

@@ -15,7 +15,9 @@ ALTER TABLE run_events ADD CONSTRAINT run_events_kind_known CHECK (kind IN (
 -- +goose Down
 SET LOCAL lock_timeout = '3s';
 
--- What a run showed was sent as text, in a reply that stays, sent or sending.
+-- What a run showed goes: on a channel its text stays, in a reply sent or
+-- sending; the stored surface itself, the only record of its components, is
+-- lost.
 DELETE FROM run_events WHERE kind = 'ui';
 ALTER TABLE run_events DROP CONSTRAINT run_events_kind_known;
 ALTER TABLE run_events ADD CONSTRAINT run_events_kind_known CHECK (kind IN (

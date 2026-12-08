@@ -25,14 +25,15 @@ func (f *replyFixture) show(t *testing.T, args string) (string, error) {
 	return tool(t, f.build(t), ShowToolName).Invoke(ctx, json.RawMessage(args))
 }
 
-// A run is given show where it is given reply, and nowhere else.
-func TestShowIsGivenWhereReplyIs(t *testing.T) {
+// A run is given show where it tells a channel's person things; not on the
+// dashboard, which draws no surface yet and is sent no text.
+func TestShowIsGivenWhereReplyReachesAChannel(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reach  db.GetReplyReachRow
 		mutate func(*replyFixture)
 		want   bool
 	}{
-		"the dashboard":               {toDashboard, nil, true},
+		"the dashboard":               {toDashboard, nil, false},
 		"a channel":                   {toChannel, nil, true},
 		"a delegate of a channel run": {toChannel, func(f *replyFixture) { f.run.ParentRunID = new(uuid.New()) }, true},
 		"a schedule's or a watcher's": {db.GetReplyReachRow{}, nil, false},
@@ -65,35 +66,6 @@ func TestAReplayHoldsShowAsAStandIn(t *testing.T) {
 	}
 }
 
-// On the dashboard what was shown is the event: nothing goes to a channel.
-func TestOnTheDashboardWhatWasShownIsAnEvent(t *testing.T) {
-	f := newReplyFixture(toDashboard)
-
-	got, err := f.show(t, showText)
-	if err != nil || got != shownDone {
-		t.Fatalf("show = %q, %v", got, err)
-	}
-	if len(f.notes) != 1 || f.notes[0].kind != "ui" {
-		t.Fatalf("notes = %+v, want one ui event", f.notes)
-	}
-	ev, ok := f.notes[0].payload.(stream.UI)
-	if !ok || ev.ToolCallID != "c1" || ev.Agent != "researcher" {
-		t.Fatalf("the event is %+v", f.notes[0].payload)
-	}
-	var msg struct {
-		Version       string `json:"version"`
-		CreateSurface struct {
-			SurfaceID string `json:"surfaceId"`
-		} `json:"createSurface"`
-	}
-	if err := json.Unmarshal(ev.Spec, &msg); err != nil || msg.Version != "1.0" || msg.CreateSurface.SurfaceID != "c1" {
-		t.Errorf("the spec is %s (%v), want A2UI 1.0 named by the call", ev.Spec, err)
-	}
-	if len(f.store.replies) != 0 || len(f.kicked) != 0 {
-		t.Errorf("replies %v, kicks %v; the dashboard has none", f.store.replies, f.kicked)
-	}
-}
-
 // On a channel the surface is also a reply of plain text, named by its
 // event and kicked now: the base every channel can send. A delegate's carries
 // its agent's name.
@@ -121,7 +93,52 @@ func TestOnAChannelWhatWasShownIsSaidAsText(t *testing.T) {
 			if len(f.kicked) != 1 || f.kicked[0] != 7 {
 				t.Errorf("kicked %v, want the reply's seq", f.kicked)
 			}
+			if len(f.notes) != 1 || f.notes[0].kind != "ui" {
+				t.Fatalf("notes = %+v, want one ui event", f.notes)
+			}
+			ev, ok := f.notes[0].payload.(stream.UI)
+			if !ok || ev.ToolCallID != "c1" || ev.Agent != "researcher" {
+				t.Fatalf("the event is %+v", f.notes[0].payload)
+			}
+			var msg struct {
+				Version       string `json:"version"`
+				CreateSurface struct {
+					SurfaceID string `json:"surfaceId"`
+				} `json:"createSurface"`
+			}
+			if err := json.Unmarshal(ev.Spec, &msg); err != nil || msg.Version != "1.0" || msg.CreateSurface.SurfaceID != "c1" {
+				t.Errorf("the spec is %s (%v), want A2UI 1.0 named by the call", ev.Spec, err)
+			}
 		})
+	}
+}
+
+// A surface whose text is longer than one message is refused as too long,
+// not as empty, and nothing is stored.
+func TestASurfaceLongerThanAMessageIsRefusedAsTooLong(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	long := strings.Repeat("x", 1900)
+	_, err := f.show(t, `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},`+
+		`{"id":"a","component":"Text","text":"`+long+`"},{"id":"b","component":"Text","text":"`+long+`"},`+
+		`{"id":"c","component":"Text","text":"`+long+`"}]}`)
+	if err == nil || !strings.Contains(err.Error(), "longer than one message") || strings.Contains(err.Error(), "no words") {
+		t.Errorf("show = %v", err)
+	}
+	if len(f.notes) != 0 || len(f.store.replies) != 0 {
+		t.Errorf("notes %v, replies %v; a refused surface leaves nothing", f.notes, f.store.replies)
+	}
+}
+
+// A surface whose post fails is said not to have reached the person; its
+// event stays, counted, as reply's does.
+func TestAShownSurfaceNotPostedIsSaidNotToHaveReachedThem(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	f.store.inserted = 0
+	if _, err := f.show(t, showText); err == nil || !strings.Contains(err.Error(), "did not reach the person") {
+		t.Errorf("show = %v", err)
+	}
+	if len(f.notes) != 1 || len(f.kicked) != 0 {
+		t.Errorf("notes %v, kicks %v; the event stays and nothing is kicked", f.notes, f.kicked)
 	}
 }
 
@@ -175,12 +192,20 @@ func TestAServersToolMayNotTakeShowsName(t *testing.T) {
 	}
 }
 
-func TestAScriptDoesNotCallShow(t *testing.T) {
+func TestShowIsGivenBesideRunCodeNotInsideAScript(t *testing.T) {
 	var found bool
 	for _, n := range codeDirect {
 		found = found || n == ShowToolName
 	}
 	if !found {
 		t.Error("show talks to the person, so it is given beside run_code, not inside a script")
+	}
+}
+
+// A side answer reads that a surface was shown, never what it held.
+func TestASideAnswerReadsThatASurfaceWasShown(t *testing.T) {
+	line, ok := workLine(db.ListTreeEventsTailRow{AgentName: "billing", Kind: "ui", Payload: []byte(`{"tool_call_id":"c1","agent":"billing"}`)})
+	if !ok || line != "billing showed the person a table, list, choice or form" {
+		t.Errorf("workLine = %q, %v", line, ok)
 	}
 }

@@ -196,6 +196,17 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 	if err != nil || !slices.Equal(told, []string{"first", "second"}) {
 		t.Errorf("ListRunSaid = %q, %v; want what was posted", told, err)
 	}
+	// What it showed is told by the text its reply carries, without its
+	// name; the ui event above, never posted, is not.
+	shown, err := appendEvent(t, s, child, "w-1", "ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	say(t, s, child, shown, "billing: Agent | Spent\nTriage | 12")
+	told, err = s.ListRunSaid(t.Context(), child)
+	if err != nil || !slices.Equal(told, []string{"first", "second", "Agent | Spent\nTriage | 12"}) {
+		t.Errorf("ListRunSaid = %q, %v; want the shown text, without the name", told, err)
+	}
 
 	// On the dashboard the event is the delivery: every one is listed.
 	f := newRunFixture(t, s, "said-direct")
@@ -207,6 +218,10 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 	}
 	saysOnRun(t, s, direct.ID, "a")
 	saysOnRun(t, s, direct.ID, "b")
+	// A surface reaches nobody without its reply: none is listed.
+	if _, err := appendEvent(t, s, direct.ID, "w-1", "ui"); err != nil {
+		t.Fatal(err)
+	}
 	if told, err := s.ListRunSaid(t.Context(), direct.ID); err != nil || !slices.Equal(told, []string{"a", "b"}) {
 		t.Errorf("ListRunSaid with no channel = %q, %v", told, err)
 	}

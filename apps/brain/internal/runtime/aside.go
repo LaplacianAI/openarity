@@ -264,6 +264,8 @@ func workLine(w db.ListTreeEventsTailRow) (string, bool) {
 		line = w.AgentName + "'s plan: " + strings.Join(items, "; ")
 	case "said":
 		line = w.AgentName + " told the person: " + p.Text
+	case "ui":
+		line = w.AgentName + " showed the person a table, list, choice or form"
 	case "asked":
 		line = w.AgentName + " asked the person: " + p.Question
 	case "finished":

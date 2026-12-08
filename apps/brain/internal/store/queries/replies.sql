@@ -309,14 +309,23 @@ WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND e.kind IN ('said', 'ui');
 -- channel, a said event with its reply queued; on a conversation read on its
 -- stream (GetReplyReach's streamed), where the event is the delivery, every
 -- one. One whose post failed was put in the
--- delegate's answer instead, so the parent passes it on.
+-- delegate's answer instead, so the parent passes it on. What it showed
+-- (show) is told on a channel only, as the text its reply carries, without
+-- the agent's name the post puts before it.
 -- name: ListRunSaid :many
-SELECT (e.payload->>'text')::text AS text FROM run_events e
+SELECT (CASE
+          WHEN e.kind = 'ui' AND left(rp.text, length(r.agent_name) + 2) = r.agent_name || ': '
+            THEN substr(rp.text, length(r.agent_name) + 3)
+          WHEN e.kind = 'ui' THEN rp.text
+          ELSE e.payload->>'text'
+        END)::text AS text
+FROM run_events e
 JOIN runs r ON r.id = e.run_id
 JOIN runs root ON root.id = r.root_run_id
 JOIN sessions s ON s.id = root.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
-WHERE e.run_id = sqlc.arg('run_id')::uuid AND e.kind = 'said'
-  AND (s.channel_id IS NULL OR ch.provider = 'dashboard'
-       OR EXISTS (SELECT 1 FROM replies rp WHERE rp.run_id = e.run_id AND rp.event_seq = e.seq))
+LEFT JOIN replies rp ON rp.run_id = e.run_id AND rp.event_seq = e.seq
+WHERE e.run_id = sqlc.arg('run_id')::uuid AND e.kind IN ('said', 'ui')
+  AND (rp.id IS NOT NULL
+       OR (e.kind = 'said' AND (s.channel_id IS NULL OR ch.provider = 'dashboard')))
 ORDER BY e.seq;

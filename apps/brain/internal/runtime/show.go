@@ -31,14 +31,15 @@ type showing struct{ *replying }
 func (s showing) tool() agent.Tool {
 	return agent.Tool{
 		Name: ShowToolName,
-		Description: "Show the person a table, list, choice or form where that reads better than prose; say the rest " +
-			"in words. Send a flat list of components, each {id, component, ...}, hung from the one with the id " +
-			"\"root\". Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. " +
-			"Table {columns: [..], rows: [[..]]}. ChoicePicker {label, options: [{label, value}], variant: " +
-			"mutuallyExclusive or multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into " +
-			"dataModel. Where their app cannot draw it, it is sent as text. A ChoicePicker or TextField is answered " +
-			"by their next message: after showing one, end your turn. It counts with reply toward the most you " +
-			"tell them in a task.",
+		Description: fmt.Sprintf("Show the person a table, list, choice or form where that reads better than prose; "+
+			"say the rest in words. Send a flat list of components, each {id, component, ...}, hung from the one "+
+			"with the id \"root\", e.g. [{\"id\":\"root\",\"component\":\"Table\",\"columns\":[\"Agent\",\"Spent\"],"+
+			"\"rows\":[[\"Triage\",12]]}]. Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. "+
+			"Table {columns, rows}. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
+			"multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into dataModel. It is sent "+
+			"to their chat as text, %d characters at most. At most one ChoicePicker or TextField: their next "+
+			"message answers it, so after showing one, end your turn. It counts with reply toward the most you "+
+			"tell them in a task.", maxReply),
 		Schema: json.RawMessage(`{"type":"object","properties":{` +
 			`"components":{"type":"array","minItems":1,"items":{"type":"object",` +
 			`"properties":{"id":{"type":"string"},"component":{"type":"string","enum":["` +
@@ -52,13 +53,16 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	if s.store == nil {
 		return "", errors.New("nothing was shown: this run has no conversation to show")
 	}
-	surf, err := surface.Parse(raw)
+	surf, err := surface.Parse(raw, visible)
 	if err != nil {
 		return "", fmt.Errorf("nothing was shown: %w", err)
 	}
 	text, err := replyText(surf.Plain(), s.prefix())
-	if err != nil {
+	switch {
+	case errors.Is(err, errNoWords):
 		return "", fmt.Errorf("nothing was shown, as it comes to no words they can read: %w", err)
+	case err != nil:
+		return "", fmt.Errorf("nothing was shown, as its text is longer than one message; show less: %w", err)
 	}
 	call, err := callOf(ctx)
 	if err != nil {
@@ -68,7 +72,7 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", fmt.Errorf("nothing was shown: %w", err)
 	}
-	seq, err := s.record(ctx, "ui", stream.UI{ToolCallID: call, Agent: s.run.AgentName, Spec: msg})
+	seq, err := s.record(ctx, string(stream.KindUI), stream.UI{ToolCallID: call, Agent: s.run.AgentName, Spec: msg})
 	if err != nil {
 		return "", err
 	}
@@ -81,14 +85,16 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	return shownDone, nil
 }
 
-// showFor is the tool for a run that tells its person things, which says
-// holds: nil where it has nobody to tell. A replay holds a stand-in, as it
+// showFor is the tool for a run that tells a channel's person things, which
+// says holds: nil where it has nobody to tell. A conversation read on its
+// stream, the dashboard's, has no client yet that draws a surface, and no
+// text is sent there, so it has no show. A replay holds a stand-in, as it
 // does for reply: called, it says so and shows nothing.
 func (b *Builder) showFor(run db.Run, says *replying) (agent.Tool, bool) {
 	if b.replay {
 		return showing{&replying{run: run}}.tool(), true
 	}
-	if says == nil {
+	if says == nil || !says.toChannel {
 		return agent.Tool{}, false
 	}
 	return showing{says}.tool(), true

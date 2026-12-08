@@ -1,7 +1,6 @@
 package surface
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -9,25 +8,26 @@ import (
 // Plain is the surface as text, which every channel can send: the base a
 // channel that draws more falls back to, and all of it for one that does not.
 // A choice or a field is asked in words, and the person's answer is their
-// next message.
+// next message. Only a Text keeps its line breaks: a label, an option or a
+// cell is one line, so none can pass for another.
 func (s Surface) Plain() string {
-	byID := make(map[string]Component, len(s.Components))
-	for _, c := range s.Components {
+	byID := make(map[string]component, len(s.components))
+	for _, c := range s.components {
 		byID[c.ID] = c
 	}
 	var render func(id string) string
 	render = func(id string) string {
 		c := byID[id]
 		switch c.Component {
-		case Text:
+		case textC:
 			return s.str(c.Text)
-		case Column:
+		case columnC:
 			return join(c.Children, "\n", render)
-		case Row:
+		case rowC:
 			return join(c.Children, "   ", render)
-		case Card:
+		case cardC:
 			return render(c.Child)
-		case List:
+		case listC:
 			var lines []string
 			for _, k := range c.Children {
 				if item := render(k); item != "" {
@@ -35,18 +35,19 @@ func (s Surface) Plain() string {
 				}
 			}
 			return strings.Join(lines, "\n")
-		case Divider:
-			return "---"
-		case Table:
+		case dividerC:
+			// Not ---, which a Markdown channel reads as a heading's underline.
+			return "———"
+		case tableC:
 			return table(c)
-		case ChoicePicker:
+		case choicePickerC:
 			return s.choice(c)
-		case TextField:
-			return "Tell me: " + s.str(c.Label)
+		case textFieldC:
+			return "Tell me: " + oneLine(s.str(c.Label))
 		}
 		return ""
 	}
-	return strings.TrimSpace(render(Root))
+	return strings.TrimSpace(render(root))
 }
 
 func join(ids []string, sep string, render func(string) string) string {
@@ -60,28 +61,35 @@ func join(ids []string, sep string, render func(string) string) string {
 }
 
 // table is a header and its rows, a line each, cells between bars: a channel
-// that sets text in a proportional font cannot align columns, so none try.
-func table(c Component) string {
-	lines := []string{strings.Join(c.Columns, " | ")}
+// that sets text in a proportional font cannot align columns, so none try. A
+// bar in a cell is escaped, so it cannot pass for a column.
+func table(c component) string {
+	line := func(cells []string) string {
+		for i, x := range cells {
+			cells[i] = strings.ReplaceAll(oneLine(x), "|", `\|`)
+		}
+		return strings.Join(cells, " | ")
+	}
+	lines := []string{line(append([]string(nil), c.Columns...))}
 	for _, r := range c.Rows {
 		cells := make([]string, len(r))
-		for i, cell := range r {
-			cells[i] = string(cell)
+		for i, x := range r {
+			cells[i] = string(x)
 		}
-		lines = append(lines, strings.Join(cells, " | "))
+		lines = append(lines, line(cells))
 	}
 	return strings.Join(lines, "\n")
 }
 
 // choice asks a question with numbered options, answered by number: the
 // reply is the person's next message, so a number is all they need to write.
-func (s Surface) choice(c Component) string {
+func (s Surface) choice(c component) string {
 	var b strings.Builder
-	if q := s.str(c.Label); q != "" {
+	if q := oneLine(s.str(c.Label)); q != "" {
 		b.WriteString(q + "\n")
 	}
 	for i, o := range c.Options {
-		b.WriteString(strconv.Itoa(i+1) + ". " + o.Label + "\n")
+		b.WriteString(strconv.Itoa(i+1) + ". " + oneLine(o.Label) + "\n")
 	}
 	if c.Variant == "multipleSelection" {
 		b.WriteString("Reply with the numbers you want.")
@@ -91,42 +99,89 @@ func (s Surface) choice(c Component) string {
 	return b.String()
 }
 
+// oneLine is s with its line breaks as spaces.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.NewReplacer("\r", " ", "\n", " ").Replace(s)), " ")
+}
+
 // str is a string as the surface reads it: a literal, or what its path finds
-// in the data model, text for a number or a boolean and nothing for the
-// rest, which has no place in a sentence.
-func (s Surface) str(v *Str) string {
+// in the data model.
+func (s Surface) str(v *str) string {
 	if v == nil {
 		return ""
 	}
 	if v.Path == "" {
 		return v.Lit
 	}
-	var cur any = s.Data
-	for _, part := range strings.Split(strings.TrimPrefix(v.Path, "/"), "/") {
-		if part == "" && v.Path == "/" {
-			break
+	out, _ := s.lookup(v.Path)
+	return out
+}
+
+// lookup follows a JSON pointer (RFC 6901) into the data model to a value a
+// sentence can hold: text, a number or true or false. An array index is
+// digits with no leading zero, and ~ escapes only ~0 and ~1.
+func (s Surface) lookup(path string) (string, bool) {
+	var cur any = s.data
+	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		part, ok := unescape(part)
+		if !ok {
+			return "", false
 		}
-		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 		switch node := cur.(type) {
 		case map[string]any:
-			cur = node[part]
+			if cur, ok = node[part]; !ok {
+				return "", false
+			}
 		case []any:
-			i, err := strconv.Atoi(part)
-			if err != nil || i < 0 || i >= len(node) {
-				return ""
+			i, ok := index(part)
+			if !ok || i >= len(node) {
+				return "", false
 			}
 			cur = node[i]
 		default:
-			return ""
+			return "", false
 		}
 	}
 	switch x := cur.(type) {
 	case string:
-		return x
+		return x, true
 	case float64:
-		return strconv.FormatFloat(x, 'f', -1, 64)
+		return strconv.FormatFloat(x, 'f', -1, 64), true
 	case bool:
-		return fmt.Sprint(x)
+		return strconv.FormatBool(x), true
 	}
-	return ""
+	return "", false
+}
+
+func unescape(part string) (string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(part); i++ {
+		if part[i] != '~' {
+			b.WriteByte(part[i])
+			continue
+		}
+		if i+1 == len(part) || (part[i+1] != '0' && part[i+1] != '1') {
+			return "", false
+		}
+		if part[i+1] == '0' {
+			b.WriteByte('~')
+		} else {
+			b.WriteByte('/')
+		}
+		i++
+	}
+	return b.String(), true
+}
+
+func index(part string) (int, bool) {
+	if part == "" || len(part) > 9 || (len(part) > 1 && part[0] == '0') {
+		return 0, false
+	}
+	for _, r := range part {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	i, err := strconv.Atoi(part)
+	return i, err == nil
 }
