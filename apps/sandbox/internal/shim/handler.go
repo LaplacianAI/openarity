@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/sandbox/internal/contract"
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/roomfile"
 )
 
@@ -74,6 +75,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) health(w http.ResponseWriter) {
+	contract.Set(w.Header())
 	select {
 	case <-h.child.Done():
 		http.Error(w, "the MCP server has exited", http.StatusServiceUnavailable)

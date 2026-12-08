@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/sandbox/internal/contract"
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/roomfile"
 )
 
@@ -47,6 +48,7 @@ func NewHandler(root, token string, env []string, logger *slog.Logger) *Handler 
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/healthz" {
+		contract.Set(w.Header())
 		if info, err := os.Stat(h.root); err != nil || !info.IsDir() {
 			http.Error(w, "the workspace directory is missing", http.StatusServiceUnavailable)
 			return
