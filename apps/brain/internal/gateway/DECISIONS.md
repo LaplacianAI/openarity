@@ -547,7 +547,9 @@ the WhatsApp holder's poster, which holds the connection, reads the handles
 in a group part's text (`gateway/whatsapp.Handles`: a number
 `mention.NumberAt` finds, the scanner `mention.Show` hides numbers by, of 7
 to 20 digits, that no letter, digit or `_` touches, with no `/` or `` ` ``
-before it, as a URL's path and a code span tag nobody), and tags each one that
+right before it, so a link's path, and a code span that starts with the
+handle, tag nobody; one further inside a code span still does, as code
+spans are not parsed), and tags each one that
 is a member of the group, by the address the group sends them at. A group
 that addresses its members by phone number is sent the number in place of
 the LID the model wrote (`gateway/whatsapp.Retag`), as WhatsApp shows a tag
@@ -568,14 +570,17 @@ as the model wrote them.
 
 A group's members are read with `GetGroupInfo`, about once in ten minutes a
 group, kept on the connection under a lock of their own. A read that fails
-is not tried again for 30 seconds, and the members read last are used
+is not tried again for 30 seconds, a read is given 10 seconds of its own
+(one that hangs fails, and is waited out, rather than cost every part the
+send's whole deadline), and both are stamped when the read ends; the
+members read last are used
 meanwhile, up to an hour past their ten minutes: a member removed in that
 hour may still be tagged, which is better than no tag for an hour of
 WhatsApp trouble, and the warning says which it did. A failure is marked on
 what is kept when it is learnt, so members another part read meanwhile
 stay. A failure is logged once, as it happens, not by every part in its
-wait. A read the caller gave up on is not kept as a failure, and an answer
-with no group is one. Digits no member has stay plain text, as
+wait. A read the caller cancelled is not kept as a failure, nor said; one
+that ran out of time is, and an answer with no group is one. Digits no member has stay plain text, as
 nobody is tagged by a guessed address. Members that cannot be read tag
 nobody new, and the part still goes: a tag is a nicety, a lost answer is
 not. A direct chat is never asked about, as a tag in it does nothing.

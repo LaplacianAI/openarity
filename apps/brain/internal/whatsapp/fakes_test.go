@@ -59,6 +59,10 @@ type fakeClient struct {
 	groups    map[types.JID]*types.GroupInfo
 	groupErr  error
 	groupAsks int
+	// onGroup runs as GetGroupInfo is asked, outside the lock: a slow
+	// read's clock. groupDeadline is the deadline the last ask was given.
+	onGroup       func()
+	groupDeadline time.Time
 }
 
 type sentMessage struct {
@@ -197,10 +201,14 @@ func (f *fakeClient) UploadReader(ctx context.Context, r io.Reader, _ io.ReadWri
 	}, nil
 }
 
-func (f *fakeClient) GetGroupInfo(_ context.Context, jid types.JID) (*types.GroupInfo, error) {
+func (f *fakeClient) GetGroupInfo(ctx context.Context, jid types.JID) (*types.GroupInfo, error) {
+	if f.onGroup != nil {
+		f.onGroup()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.groupAsks++
+	f.groupDeadline, _ = ctx.Deadline()
 	if f.groupErr != nil {
 		return nil, f.groupErr
 	}

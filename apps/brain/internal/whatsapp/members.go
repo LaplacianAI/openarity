@@ -26,6 +26,9 @@ const (
 	// membersStaleFor is how long past membersFor a group's last members
 	// are still used while WhatsApp cannot be read.
 	membersStaleFor = time.Hour
+	// membersReadFor bounds a read of a group's members, so one that hangs
+	// fails, and is waited out, well before the send's own deadline.
+	membersReadFor = 10 * time.Second
 )
 
 // members is what the connection knows of a group's members: each one's
@@ -134,36 +137,40 @@ func (g *groupCache) evict(now time.Time) {
 	}
 }
 
-// errMembersWaiting is a group not asked about, as a read of it failed
-// within membersFailFor: that failure was said once, as it happened.
-var errMembersWaiting = errors.New("the group's members could not be read a moment ago")
-
-// groupMembers is the members to tag a group's handles by, read from
-// WhatsApp about once in membersFor. A read that fails, or the wait
-// after one (errMembersWaiting), is an error with the members read last
-// still given while within membersStaleFor, or nil. The map is shared:
-// it is never changed.
-func (c *conn) groupMembers(ctx context.Context, cli Client, group types.JID, now time.Time) (map[string]types.JID, error) {
+// groupMembers is the members to tag a group's handles by: read from
+// WhatsApp about once in membersFor; while it cannot be read, the members
+// read last, within membersStaleFor; else none. The error is a read that
+// failed now, with by then the members read last, or nil; a group in a
+// failure's wait is not asked, and answers with no error, as that failure
+// was said when it happened. now is the clock: a read is stamped when it
+// ends, so a slow one does not spend its own wait. The map is shared: it is
+// never changed.
+func (c *conn) groupMembers(ctx context.Context, cli Client, group types.JID, now func() time.Time) (map[string]types.JID, error) {
+	at := now()
 	m := c.groups.get(group)
-	if m.fresh(now) {
+	if m.fresh(at) {
 		return m.by, nil
 	}
-	if m.waiting(now) {
-		return m.lastRead(now), errMembersWaiting
+	if m.waiting(at) {
+		return m.lastRead(at), nil
 	}
-	info, err := cli.GetGroupInfo(ctx, group)
+	read, cancel := context.WithTimeout(ctx, membersReadFor)
+	info, err := cli.GetGroupInfo(read, group)
+	cancel()
+	at = now()
 	if err == nil && info == nil {
 		err = errors.New("WhatsApp answered with no group")
 	}
 	if err != nil {
-		// A read the caller gave up on says nothing about the group.
-		if ctx.Err() == nil {
-			m = c.groups.fail(group, now)
+		// A caller who gave up says nothing of the group; a read that ran
+		// out of time, its own or the send's, does.
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			m = c.groups.fail(group, at)
 		}
-		return m.lastRead(now), fmt.Errorf("reading the group's members: %w", err)
+		return m.lastRead(at), fmt.Errorf("reading the group's members: %w", err)
 	}
-	m = membersOf(info, now, c.selfUsers()...)
-	c.groups.put(group, m, now)
+	m = membersOf(info, at, c.selfUsers()...)
+	c.groups.put(group, m, at)
 	return m.by, nil
 }
 
@@ -183,13 +190,13 @@ func (c *conn) selfUsers() []string {
 	return out
 }
 
-// tag is a group part's text and the people it mentions, once its handles
-// (gwa.Handles of the text) of members are tagged: the part's own mentions first, each at the address
-// the group sends them at, then each member a handle names, at most
-// mention.KeptMax in all and each once. A handle of a member tagged is
+// tagMembers is a group part's text and the people it mentions. The part's
+// own mentions come first, each at the address the group sends them at;
+// then each member one of its handles names (gwa.Handles of text), each
+// once, at most mention.KeptMax in all. A handle of a member tagged is
 // written as the address the mention carries, as WhatsApp draws a tag only
 // there; any other handle stays as the model wrote it.
-func tag(text string, handles, own []string, by map[string]types.JID) (string, []string) {
+func tagMembers(text string, handles, own []string, by map[string]types.JID) (string, []string) {
 	var mentions []string
 	seen := map[string]bool{}
 	add := func(j string) bool {

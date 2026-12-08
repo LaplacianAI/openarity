@@ -82,6 +82,12 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 			[]string{dPN.String()},
 		},
 		{
+			"both handles of one member, in a group by phone", "@55293492875486 @919876500001",
+			nil, byPhone,
+			"@919876500001 @919876500001",
+			[]string{dPN.String()},
+		},
+		{
 			"own and a handle of the same", "@55293492875486 hi",
 			[]string{dLID.String()},
 			byLID,
@@ -90,7 +96,7 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			text, got := tag(c.text, gwa.Handles(c.text), c.own, c.by)
+			text, got := tagMembers(c.text, gwa.Handles(c.text), c.own, c.by)
 			if text != c.wantText || !slices.Equal(got, c.want) {
 				t.Errorf("tag = %q %v; want %q %v", text, got, c.wantText, c.want)
 			}
@@ -103,7 +109,7 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 			fmt.Fprintf(&text, "@7000000%04d ", i)
 		}
 		text.WriteString("@55293492875486")
-		out, got := tag(text.String(), gwa.Handles(text.String()), nil, byLID)
+		out, got := tagMembers(text.String(), gwa.Handles(text.String()), nil, byLID)
 		if out != text.String() || !slices.Equal(got, []string{dLID.String()}) {
 			t.Errorf("tagged %v, text changed %v; want the member alone and the text as is", got, out != text.String())
 		}
@@ -119,7 +125,7 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 		}
 		by := membersOf(g, time.Time{}).by
 		first := types.NewJID("55293492870000", types.HiddenUserServer)
-		out, got := tag(text, gwa.Handles(text), []string{"someone@s.whatsapp.net"}, by)
+		out, got := tagMembers(text, gwa.Handles(text), []string{"someone@s.whatsapp.net"}, by)
 		if len(got) != mention.KeptMax {
 			t.Fatalf("mentions %d; want %d in all", len(got), mention.KeptMax)
 		}
@@ -136,10 +142,11 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 	})
 }
 
-// A read that fails is not asked again for membersFailFor, and the members
-// read last are given meanwhile, with the failure, for up to membersStaleFor
-// past membersFor; a read the caller gave up on, or that answers with no
-// group, is not kept as one that worked.
+// A read that fails is not asked again for membersFailFor: meanwhile the
+// group answers with no error, and the members read last, for up to
+// membersStaleFor past membersFor. A read the caller cancelled is not kept
+// as a failure; one that ran out of time, or answers with no group, is. A
+// read has a deadline of its own, and is stamped when it ends.
 func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	setup := func(t *testing.T) (*conn, *fakeClient) {
@@ -148,19 +155,20 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 		cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
 		return f.a.conn(ch), cli
 	}
+	clock := func(at time.Time) func() time.Time { return func() time.Time { return at } }
 	ask := func(t *testing.T, c *conn, cli *fakeClient, at time.Time) (map[string]types.JID, error) {
 		t.Helper()
-		return c.groupMembers(t.Context(), cli, walkers, at)
+		return c.groupMembers(t.Context(), cli, walkers, clock(at))
 	}
 
 	t.Run("a failure waits", func(t *testing.T) {
 		c, cli := setup(t)
 		cli.groupErr = errors.New("rate limited")
-		if by, err := ask(t, c, cli, now); err == nil || errors.Is(err, errMembersWaiting) || by != nil {
+		if by, err := ask(t, c, cli, now); err == nil || by != nil {
 			t.Fatalf("a failed read with nothing known: %v, %v", by, err)
 		}
-		if by, err := ask(t, c, cli, now.Add(membersFailFor-time.Second)); !errors.Is(err, errMembersWaiting) || by != nil || cli.groupAsks != 1 {
-			t.Errorf("within %v of a failure: %v, %v, asked %d; want the wait, no members, asked once", membersFailFor, by, err, cli.groupAsks)
+		if by, err := ask(t, c, cli, now.Add(membersFailFor-time.Second)); err != nil || by != nil || cli.groupAsks != 1 {
+			t.Errorf("within %v of a failure: %v, %v, asked %d; want no members, no news, asked once", membersFailFor, by, err, cli.groupAsks)
 		}
 		cli.groupErr = nil
 		if by, err := ask(t, c, cli, now.Add(membersFailFor)); err != nil || by[dLID.User] != dLID || cli.groupAsks != 2 {
@@ -176,8 +184,8 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 		if by, err := ask(t, c, cli, now.Add(membersFor)); err == nil || by[dLID.User] != dLID {
 			t.Errorf("a failed read past %v: %v, %v; want the failure and the members read last", membersFor, by, err)
 		}
-		if by, err := ask(t, c, cli, now.Add(membersFor+time.Second)); !errors.Is(err, errMembersWaiting) || by[dLID.User] != dLID {
-			t.Errorf("in the wait after: %v, %v; want the wait and the members read last", by, err)
+		if by, err := ask(t, c, cli, now.Add(membersFor+time.Second)); err != nil || by[dLID.User] != dLID {
+			t.Errorf("in the wait after: %v, %v; want the members read last, no news", by, err)
 		}
 		if by, _ := ask(t, c, cli, now.Add(membersFor+membersStaleFor)); by != nil {
 			t.Error("members past their stale hour were used")
@@ -193,17 +201,53 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 			t.Errorf("no group kept as members %v", by)
 		}
 	})
-	t.Run("given up on", func(t *testing.T) {
+	t.Run("cancelled", func(t *testing.T) {
 		c, cli := setup(t)
 		cli.groupErr = context.Canceled
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := c.groupMembers(ctx, cli, walkers, now); err == nil {
+		if _, err := c.groupMembers(ctx, cli, walkers, clock(now)); err == nil {
 			t.Fatal("a cancelled read answered")
 		}
 		cli.groupErr = nil
 		if _, err := ask(t, c, cli, now.Add(time.Second)); err != nil || cli.groupAsks != 2 {
 			t.Errorf("after a cancelled read: %v, asked %d; want asked again at once", err, cli.groupAsks)
+		}
+	})
+	t.Run("out of time", func(t *testing.T) {
+		c, cli := setup(t)
+		cli.groupErr = context.DeadlineExceeded
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+		if _, err := c.groupMembers(ctx, cli, walkers, clock(now)); err == nil {
+			t.Fatal("a read out of time answered")
+		}
+		cli.groupErr = nil
+		if _, err := ask(t, c, cli, now.Add(time.Second)); err != nil || cli.groupAsks != 1 {
+			t.Errorf("after a read out of time: %v, asked %d; want it waited out", err, cli.groupAsks)
+		}
+	})
+	t.Run("a deadline of its own", func(t *testing.T) {
+		c, cli := setup(t)
+		start := time.Now()
+		if _, err := ask(t, c, cli, now); err != nil {
+			t.Fatal(err)
+		}
+		if cli.groupDeadline.IsZero() || cli.groupDeadline.After(start.Add(membersReadFor+time.Second)) {
+			t.Errorf("the read's deadline is %v; want within %v", cli.groupDeadline, membersReadFor)
+		}
+	})
+	t.Run("stamped when it ends", func(t *testing.T) {
+		c, cli := setup(t)
+		at := now
+		cli.groupErr = errors.New("rate limited")
+		cli.onGroup = func() { at = at.Add(membersFailFor + 10*time.Second) }
+		tick := func() time.Time { return at }
+		if _, err := c.groupMembers(t.Context(), cli, walkers, tick); err == nil {
+			t.Fatal("the slow failed read answered")
+		}
+		if _, err := c.groupMembers(t.Context(), cli, walkers, tick); err != nil || cli.groupAsks != 1 {
+			t.Errorf("right after a slow failure: %v, asked %d; want its wait still on", err, cli.groupAsks)
 		}
 	})
 	t.Run("another group's read keeps this one", func(t *testing.T) {
@@ -214,7 +258,7 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 			t.Fatal(err)
 		}
 		cli.groupErr = errors.New("rate limited")
-		if _, err := c.groupMembers(t.Context(), cli, other, now.Add(membersFor+time.Minute)); err == nil {
+		if _, err := c.groupMembers(t.Context(), cli, other, clock(now.Add(membersFor+time.Minute))); err == nil {
 			t.Fatal("the other group answered")
 		}
 		if by, _ := ask(t, c, cli, now.Add(membersFor+2*time.Minute)); by == nil {

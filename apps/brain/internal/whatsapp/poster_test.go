@@ -446,8 +446,19 @@ func TestAPartTagsAtMostKeptMax(t *testing.T) {
 // A part sent before asks nothing of WhatsApp; one that quotes and tags
 // carries both.
 func TestATaggedPartIsSentOnceAndKeepsItsQuote(t *testing.T) {
+	for _, byPhone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("by phone %v", byPhone), func(t *testing.T) { quoteAndTag(t, byPhone) })
+	}
+}
+
+func quoteAndTag(t *testing.T, byPhone bool) {
+	t.Helper()
 	f, ch, cli := connected(t)
-	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(byPhone)}
+	want := dLID
+	if byPhone {
+		want = dPN
+	}
 	quoted := incoming("Q1", &waE2E.Message{Conversation: proto.String("who is coming?")})
 	quoted.Info.Chat, quoted.Info.IsGroup = walkers, true
 	cli.emit(quoted)
@@ -464,7 +475,7 @@ func TestATaggedPartIsSentOnceAndKeepsItsQuote(t *testing.T) {
 	ci := cli.sent[0].msg.GetExtendedTextMessage().GetContextInfo()
 	if ci.GetStanzaID() != "Q1" || ci.GetParticipant() != quoted.Info.Sender.String() ||
 		ci.GetQuotedMessage().GetConversation() != "who is coming?" ||
-		!slices.Equal(ci.GetMentionedJID(), []string{dLID.String()}) {
+		!slices.Equal(ci.GetMentionedJID(), []string{want.String()}) {
 		t.Errorf("context %+v; want the quote whole and the tag", ci)
 	}
 
@@ -570,6 +581,62 @@ func TestAFailedReadIsSaidOnce(t *testing.T) {
 	}
 }
 
+// The account known only by its LID, in a group by LID that lists no
+// number for it, is still no member to tag.
+func TestAPartNeverTagsTheAccountByItsLIDAlone(t *testing.T) {
+	f, ch, cli := connected(t)
+	lid := types.NewJID("88888888888888", types.HiddenUserServer)
+	f.a.conn(ch).device().LID = lid
+	g := groupOf(false)
+	g.Participants = append(g.Participants, types.GroupParticipant{JID: lid, LID: lid})
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@88888888888888 and @55293492875486")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("mentioning %v; want the member alone", mentions)
+	}
+}
+
+// At exactly membersFor+membersStaleFor the members read last are too old:
+// a failed read sends the part untagged, and says so.
+func TestMembersPastTheirStaleHourTagNobody(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 walk?")); err != nil {
+		t.Fatal(err)
+	}
+	cli.groupErr = errors.New("rate limited")
+	now = now.Add(membersFor + membersStaleFor)
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 2, "@55293492875486 walk?")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 1); len(mentions) != 0 {
+		t.Errorf("mentioning %v; want nobody", mentions)
+	}
+	if !strings.Contains(f.log.String(), "sent untagged") {
+		t.Errorf("the untagged part was not said:\n%s", f.log.String())
+	}
+}
+
+// A send the caller cancelled, as at shutdown, says nothing of the group.
+func TestACancelledSendDoesNotWarn(t *testing.T) {
+	f, ch, cli := connected(t)
+	c := f.a.conn(ch)
+	cli.groupErr = context.Canceled
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	part := gwa.Part{To: walkers.String(), Text: "@55293492875486 walk?"}
+	if text, _ := f.a.tags(ctx, c, cli, walkers, part); text != part.Text {
+		t.Errorf("sent %q", text)
+	}
+	if strings.Contains(f.log.String(), "members were not read") {
+		t.Errorf("a cancelled send warned:\n%s", f.log.String())
+	}
+}
+
 // Parts posted at once to one group, as its reads fail and then work, are
 // each sent, and those after the wait tag.
 func TestPartsToOneGroupAtOnceAsItsReadsFailAndRecover(t *testing.T) {
@@ -593,6 +660,9 @@ func TestPartsToOneGroupAtOnceAsItsReadsFailAndRecover(t *testing.T) {
 	cli.groupErr = errors.New("rate limited")
 	cli.mu.Unlock()
 	wave(0, "@55293492875486 one")
+	if n := strings.Count(f.log.String(), "members were not read"); n < 1 || n > 8 {
+		t.Errorf("warned %d times for 8 parts at once; want between 1 and 8", n)
+	}
 	cli.mu.Lock()
 	cli.groupErr = nil
 	cli.mu.Unlock()

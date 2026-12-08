@@ -15,9 +15,11 @@ const handleMax = 20
 
 // Handles are the digits of each handle text holds, once each, in order:
 // one mention.NumberAt finds, of at most handleMax digits, with no letter,
-// digit or _ touching either side, and no / or ` before it, as a URL's path
-// and a code span are no one to tag. "@55293492875486" is one; "a@5529…",
-// "@12", "@5529…x", "@1234567.com", "t.me/@1234567" and "`@1234567`" are not.
+// digit or _ touching either side, and no / or ` right before it: a link's
+// path, and a code span that starts with it, are no one to tag. One further
+// inside a code span, "`run @1234567`", still is. "@55293492875486" is a
+// handle; "a@5529…", "@12", "@5529…x", "@1234567.com", "t.me/@1234567" and
+// "`@1234567`" are not.
 func Handles(text string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -34,6 +36,9 @@ func Handles(text string) []string {
 // instead, in one pass: a member a group addresses by phone number is
 // tagged by it, though the model wrote the LID it was shown.
 func Retag(text string, to map[string]string) string {
+	if len(to) == 0 {
+		return text
+	}
 	var b strings.Builder
 	last := 0
 	eachHandle(text, func(start, end int, digits string) {
@@ -65,7 +70,9 @@ func eachHandle(text string, f func(start, end int, digits string)) {
 		i = end
 		prev, _ := utf8.DecodeLastRuneInString(text[:start])
 		next, _ := utf8.DecodeRuneInString(text[end:])
-		if start > 0 && (isWord(prev) || prev == '/' || prev == '`') || end < len(text) && isWord(next) {
+		touchesBefore := start > 0 && (isWord(prev) || prev == '/' || prev == '`')
+		touchesAfter := end < len(text) && isWord(next)
+		if touchesBefore || touchesAfter {
 			continue
 		}
 		f(start, end, tok[1:])

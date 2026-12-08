@@ -181,9 +181,7 @@ func Show(text string, kept Mentions) string {
 }
 
 // NumberAt is the token at text[i:], an @ there, when it may be a phone
-// number: the @ and NumberDigits or more digits, not followed by a domain. Show hides
-// each one it does not know; gateway/whatsapp.Handles narrows it to the
-// handles a reply may tag.
+// number: the @ and NumberDigits or more digits, not followed by a domain.
 func NumberAt(text string, i int) (string, bool) {
 	end := i + 1
 	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
