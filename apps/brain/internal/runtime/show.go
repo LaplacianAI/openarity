@@ -58,13 +58,14 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", fmt.Errorf("nothing was shown: %w", err)
 	}
-	text, err := replyText(surf.Plain(), s.prefix())
+	plain := surf.Plain()
+	text, err := replyText(plain, s.prefix())
 	switch {
 	case errors.Is(err, errNoWords):
 		return "", fmt.Errorf("nothing was shown, as it comes to no words they can read: %w", err)
 	case err != nil:
 		return "", fmt.Errorf("nothing was shown: as text it is %d characters, and one message holds %d; show less",
-			utf8.RuneCountInString(surf.Plain()), maxReply-utf8.RuneCountInString(s.prefix()))
+			utf8.RuneCountInString(plain), maxReply-utf8.RuneCountInString(s.prefix()))
 	}
 	call, err := callOf(ctx)
 	if err != nil {

@@ -70,12 +70,18 @@ func TestTheMessageIsA2UIAndTheComponentsComeBackAsChecked(t *testing.T) {
 
 // What clean takes out is out of what is stored too, data model included,
 // not only out of the text a channel is sent.
+// dropHidden stands in for the runtime's cleaning: it drops the two hidden
+// characters these tests use.
+func dropHidden(s string) string {
+	return strings.NewReplacer("\u202e", "", "\u2066", "").Replace(s)
+}
+
 func TestCleanIsAppliedToWhatIsStored(t *testing.T) {
-	drop := func(s string) string { return strings.ReplaceAll(s, "\u202e", "") }
+	drop := dropHidden
 	in := `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},` +
 		`{"id":"a","component":"Text","text":"x\u202ey"},` +
 		`{"id":"b","component":"Table","columns":["h\u202e"],"rows":[["c\u202e"]]},` +
-		`{"id":"c","component":"ChoicePicker","label":{"@path":"/q\u202e"},"value":["v\u202e"],"options":[{"label":"o\u202e","value":"v\u202e"},{"label":"p","value":"w"}]}],` +
+		`{"id":"c","component":"ChoicePicker","label":{"@path":"/q\u202e"},"value":{"@path":"/q\u202e"},"options":[{"label":"o\u202e","value":"v\u202e"},{"label":"p","value":"w"}]}],` +
 		`"dataModel":{"q\u202e":"q\u202e","deep":["d\u202e"]}}`
 	s, err := Parse([]byte(in), drop)
 	if err != nil {
@@ -106,6 +112,12 @@ func TestEveryRuleRefusesWhatItGuards(t *testing.T) {
 		{"a stray brace after the object", `{"components":[{"id":"root","component":"Text","text":"x"}]}}`, "more after it"},
 		{"a value that is a number", one(`{"id":"root","component":"TextField","label":"x","value":5}`), "a value is text"},
 		{"a field label of nothing but spaces", one(`{"id":"root","component":"TextField","label":"  "}`), "label is empty"},
+		{"an id holding a hidden character", one(`{"id":"ro\u202eot","component":"Text","text":"x"}`), "an id is plain text"},
+		{"a child naming an id with a hidden character", `{"components":[{"id":"root","component":"Card","child":"a\u2066"},{"id":"a\u2066","component":"Text","text":"x"}]}`, "an id is plain text"},
+		{"two keys that clean to one", `{"components":[{"id":"root","component":"Text","text":{"@path":"/a"}}],"dataModel":{"a":"x","a\u202e":"y"}}`, "reads as another key"},
+		{"a key that cleans to nothing", `{"components":[{"id":"root","component":"Text","text":"x"}],"dataModel":{"\u202e":"y"}}`, "reads as another key, or as nothing"},
+		{"a list value holding a null", one(`{"id":"root","component":"ChoicePicker","value":[null],"options":[{"label":"a","value":"a"},{"label":"b","value":"b"}]}`), "a value is text"},
+		{"a value binding that finds nothing", one(`{"id":"root","component":"TextField","label":"x","value":{"@path":"/nope"}}`), "finds no text"},
 		{"more after the object", `{"components":[{"id":"root","component":"Text","text":"x"}]} {"x":1}`, "more after it"},
 		{"unknown component", one(`{"id":"root","component":"Image","text":"x"}`), "not a component here"},
 		{"an image's address has no field to hide in", one(`{"id":"root","component":"Text","text":"x","url":"http://e"}`), "url"},
@@ -147,7 +159,7 @@ func TestEveryRuleRefusesWhatItGuards(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s, err := Parse([]byte(c.in), nil)
+			s, err := Parse([]byte(c.in), dropHidden)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Parse = %v, want an error containing %q", err, c.want)
 			}
@@ -245,4 +257,26 @@ func manyColumns(n int) string {
 		cs = append(cs, fmt.Sprintf(`{"id":%q,"component":"Column","children":[%s]}`, col, strings.Join(kids, ",")))
 	}
 	return `{"components":[{"id":"root","component":"Column","children":[` + strings.Join(top, ",") + `]},` + strings.Join(cs, ",") + `]}`
+}
+
+// A null value is no value, as A2UI and JSON have it.
+func TestANullValueIsNoValue(t *testing.T) {
+	s := mustParse(t, `{"components":[{"id":"root","component":"TextField","label":"x","value":null}]}`)
+	raw, err := s.Message("c")
+	if err != nil || strings.Contains(string(raw), "value") {
+		t.Errorf("message %s (%v); a null value is left out", raw, err)
+	}
+}
+
+// A list value is cleaned item by item.
+func TestAListValueIsCleaned(t *testing.T) {
+	s, err := Parse([]byte(`{"components":[{"id":"root","component":"ChoicePicker","variant":"multipleSelection",`+
+		`"value":["a\u202e","b"],"options":[{"label":"a","value":"a"},{"label":"b","value":"b"}]}]}`), dropHidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := s.Message("c")
+	if err != nil || !strings.Contains(string(raw), `"value":["a","b"]`) {
+		t.Errorf("message %s (%v), want the list cleaned", raw, err)
+	}
 }

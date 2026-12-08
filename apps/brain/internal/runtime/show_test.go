@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestASurfaceLongerThanAMessageIsRefusedAsTooLong(t *testing.T) {
 	_, err := f.show(t, `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},`+
 		`{"id":"a","component":"Text","text":"`+long+`"},{"id":"b","component":"Text","text":"`+long+`"},`+
 		`{"id":"c","component":"Text","text":"`+long+`"}]}`)
-	if err == nil || !strings.Contains(err.Error(), "one message holds 4000") || strings.Contains(err.Error(), "no words") {
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("one message holds %d", maxReply)) || strings.Contains(err.Error(), "no words") {
 		t.Errorf("show = %v", err)
 	}
 	if len(f.notes) != 0 || len(f.store.replies) != 0 {
@@ -221,7 +222,7 @@ func TestShowStoresTheSurfaceCleaned(t *testing.T) {
 	if !ok {
 		t.Fatalf("the event is %+v", f.notes[0].payload)
 	}
-	if strings.Contains(string(ev.Spec), "\u202e") {
+	if strings.Contains(string(ev.Spec), "\u202e") || strings.Contains(string(ev.Spec), `\u202e`) {
 		t.Errorf("the stored spec %s keeps a hidden character", ev.Spec)
 	}
 }

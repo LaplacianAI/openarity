@@ -134,21 +134,78 @@ type option struct {
 // component is one node of the surface. Which fields a component takes
 // depends on its type (see takes); the rest are refused, not ignored.
 type component struct {
-	ID        string          `json:"id"`
-	Component string          `json:"component"`
-	Text      *str            `json:"text,omitempty"`
-	Label     *str            `json:"label,omitempty"`
-	Variant   string          `json:"variant,omitempty"`
-	Child     string          `json:"child,omitempty"`
-	Children  []string        `json:"children,omitempty"`
-	Columns   []string        `json:"columns,omitempty"`
-	Rows      [][]cell        `json:"rows,omitempty"`
-	Options   []option        `json:"options,omitempty"`
-	Value     json.RawMessage `json:"value,omitempty"`
+	ID        string   `json:"id"`
+	Component string   `json:"component"`
+	Text      *str     `json:"text,omitempty"`
+	Label     *str     `json:"label,omitempty"`
+	Variant   string   `json:"variant,omitempty"`
+	Child     string   `json:"child,omitempty"`
+	Children  []string `json:"children,omitempty"`
+	Columns   []string `json:"columns,omitempty"`
+	Rows      [][]cell `json:"rows,omitempty"`
+	Options   []option `json:"options,omitempty"`
+	Value     *value   `json:"value,omitempty"`
 }
 
-// takes is the fields each type takes beyond its id, in the order a refusal
-// names them.
+// value is a ChoicePicker's or TextField's value as A2UI writes it: text, a
+// list of text, or a binding. A null is no value: JSON leaves the pointer nil.
+type value struct {
+	one   *string
+	many  []string
+	bound *str
+}
+
+func (v *value) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) > maxValue {
+		return fmt.Errorf("a value is %d bytes at most", maxValue)
+	}
+	bad := errors.New(`a value is text, a list of text, or {"@path": "/pointer"}`)
+	if len(b) == 0 {
+		return bad
+	}
+	switch b[0] {
+	case '"':
+		var x string
+		if err := json.Unmarshal(b, &x); err != nil {
+			return bad
+		}
+		v.one = &x
+	case '[':
+		var xs []*string
+		if err := json.Unmarshal(b, &xs); err != nil {
+			return bad
+		}
+		v.many = make([]string, len(xs))
+		for i, x := range xs {
+			if x == nil {
+				return bad
+			}
+			v.many[i] = *x
+		}
+	case '{':
+		var x str
+		if err := json.Unmarshal(b, &x); err != nil || x.Path == "" {
+			return bad
+		}
+		v.bound = &x
+	default:
+		return bad
+	}
+	return nil
+}
+
+func (v value) MarshalJSON() ([]byte, error) {
+	switch {
+	case v.one != nil:
+		return json.Marshal(*v.one)
+	case v.bound != nil:
+		return json.Marshal(*v.bound)
+	}
+	return json.Marshal(v.many)
+}
+
+// takes is the fields each type takes beyond its id.
 var takes = map[string][]string{
 	textC:         {"text", "variant"},
 	rowC:          {"children"},
@@ -199,7 +256,7 @@ func parse(raw []byte, clean func(string) string) (Surface, error) {
 	if err := dec.Decode(&in); err != nil {
 		return Surface{}, fmt.Errorf("the arguments are components and an optional dataModel: %w", err)
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return Surface{}, errors.New("the arguments are one object; there is more after it")
 	}
 	if len(in.Components) == 0 {
@@ -232,10 +289,14 @@ func parse(raw []byte, clean func(string) string) (Surface, error) {
 
 // clean passes every string the surface stores through f, the data model's
 // keys and the paths into them too: before the checks, so a length is what
-// is kept and a path still finds its key.
+// is kept and a path still finds its key. An id, or a child naming one, is
+// refused rather than cleaned if f would change it: an id is a name, not
+// words, so one holding what a person cannot see is a mistake or a trick.
+// So are two data-model keys that clean to one, or a key that cleans to
+// nothing: either would lose a value.
 func (s *Surface) clean(f func(string) string) error {
 	if f == nil {
-		f = func(s string) string { return s }
+		f = func(x string) string { return x }
 	}
 	cleanStr := func(v *str) {
 		if v != nil {
@@ -244,6 +305,11 @@ func (s *Surface) clean(f func(string) string) error {
 	}
 	for i := range s.components {
 		c := &s.components[i]
+		for _, id := range append([]string{c.ID, c.Child}, c.Children...) {
+			if f(id) != id {
+				return fmt.Errorf("the id %q holds characters a person cannot see; an id is plain text", id)
+			}
+		}
 		cleanStr(c.Text)
 		cleanStr(c.Label)
 		for j := range c.Columns {
@@ -258,12 +324,18 @@ func (s *Surface) clean(f func(string) string) error {
 			c.Options[j].Label = f(c.Options[j].Label)
 			c.Options[j].Value = f(c.Options[j].Value)
 		}
-		v, err := cleanValue(c.Value, f)
-		if err != nil {
-			return fmt.Errorf("component %q: %w", c.ID, err)
+		if v := c.Value; v != nil {
+			if v.one != nil {
+				x := f(*v.one)
+				v.one = &x
+			}
+			for j := range v.many {
+				v.many[j] = f(v.many[j])
+			}
+			cleanStr(v.bound)
 		}
-		c.Value = v
 	}
+	var bad error
 	var walk func(v any) any
 	walk = func(v any) any {
 		switch v := v.(type) {
@@ -272,13 +344,19 @@ func (s *Surface) clean(f func(string) string) error {
 		case map[string]any:
 			out := make(map[string]any, len(v))
 			for k, x := range v {
-				out[f(k)] = walk(x)
+				nk := f(k)
+				if _, dup := out[nk]; dup || (nk == "" && k != "") {
+					bad = fmt.Errorf("the dataModel key %q reads as another key, or as nothing, once characters a person cannot see are gone", k)
+				}
+				out[nk] = walk(x)
 			}
 			return out
 		case []any:
+			out := make([]any, len(v))
 			for i, x := range v {
-				v[i] = walk(x)
+				out[i] = walk(x)
 			}
+			return out
 		}
 		return v
 	}
@@ -287,32 +365,7 @@ func (s *Surface) clean(f func(string) string) error {
 			s.data = m
 		}
 	}
-	return nil
-}
-
-// cleanValue is a ChoicePicker's or TextField's value cleaned as the rest:
-// text, a list of text, or a binding, as A2UI writes them; nothing else.
-func cleanValue(raw json.RawMessage, f func(string) string) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return raw, nil
-	}
-	var one string
-	if json.Unmarshal(raw, &one) == nil {
-		return json.Marshal(f(one))
-	}
-	var many []string
-	if json.Unmarshal(raw, &many) == nil {
-		for i := range many {
-			many[i] = f(many[i])
-		}
-		return json.Marshal(many)
-	}
-	var bound str
-	if json.Unmarshal(raw, &bound) == nil && bound.Path != "" {
-		bound.Path = f(bound.Path)
-		return json.Marshal(bound)
-	}
-	return nil, errors.New(`a value is text, a list of text, or {"@path": "/pointer"}`)
+	return bad
 }
 
 // check is every rule a surface keeps, so a stored one needs none of them
@@ -398,7 +451,7 @@ func (c component) set() []string {
 		{"columns", len(c.Columns) > 0},
 		{"rows", len(c.Rows) > 0},
 		{"options", len(c.Options) > 0},
-		{"value", len(c.Value) > 0},
+		{"value", c.Value != nil},
 	} {
 		if f.on {
 			out = append(out, f.name)
@@ -425,8 +478,10 @@ func (s Surface) checkOne(c component) error {
 	if c.Variant != "" && !slices.Contains(variants[c.Component], c.Variant) {
 		return fmt.Errorf("a %s variant is one of %s", c.Component, strings.Join(variants[c.Component], ", "))
 	}
-	if len(c.Value) > maxValue {
-		return fmt.Errorf("a value is %d bytes at most", maxValue)
+	if c.Value != nil && c.Value.bound != nil {
+		if err := s.fit(c.Value.bound, maxLabel); err != nil {
+			return err
+		}
 	}
 	switch c.Component {
 	case textC:
