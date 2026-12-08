@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -785,7 +784,13 @@ func TestAFailureWhileAnotherPartReadSaysSo(t *testing.T) {
 // its group, and the longest post itself fit inside the lease it is sent
 // under.
 func TestAPartFitsItsLease(t *testing.T) {
-	if took := chatGap + typingMax + typingJitter + membersReadFor + gateway.PostTimeout(math.MaxInt); took >= gateway.ReplyLease {
+	// A gigabyte is past the longest post's size; one far larger would
+	// overflow the duration and prove nothing.
+	longest := gateway.PostTimeout(1 << 30)
+	if longest != time.Minute {
+		t.Fatalf("the longest post takes %v; want the 1m cap, or this sum checks nothing", longest)
+	}
+	if took := chatGap + typingMax + typingJitter + membersReadFor + longest; took >= gateway.ReplyLease {
 		t.Errorf("a part may take %v, past its %v lease", took, gateway.ReplyLease)
 	}
 }

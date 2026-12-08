@@ -144,9 +144,10 @@ type groupRead struct {
 	by map[string]types.JID
 	// old is whether by is the members read last, as a read failed.
 	old bool
-	// failed is a read that failed now, to be said: nil when the members
-	// were fresh or read, while a failure's wait is on (it was said when it
-	// happened), and when the caller cancelled.
+	// failed is a read that failed now, to be said. It is nil when the
+	// members were fresh or read, while a failure's wait is on (it was said
+	// when it happened), and when the caller gave up, cancelled or out of
+	// its own time.
 	failed error
 }
 
