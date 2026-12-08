@@ -34,14 +34,13 @@ apps/sandbox/
     files.go        read (numbered lines, binary refused), write, edit (one match unless replace_all)
     search.go       glob with **, grep with RE2; .git and node_modules left out
     handler.go      the routes, the bearer token, a mistake the model can fix as 422
-  internal/contract/
-    contract.go     the version every /healthz carries as Openarity-Room-Contract, so the brain can refuse a room built from an older image
   internal/roomfile/
     roomfile.go     a path resolved (links followed, /proc refused), a regular file opened, GET /file: the file whole, up to 100 MiB
   internal/shim/
     child.go        the server on stdio: one MCP session, ids of the shim's own, answers routed back
     sessions.go     the callers sharing it: session ids, idle expiry, requests in flight
     handler.go      the HTTP side: POST, DELETE, the bearer token, /healthz, and /file for what the server saved
+  internal/contract/  the version the shim's and workspace's /healthz carry as Openarity-Room-Contract, which the brain will check to refuse a room built from an older image
   internal/api/     sandboxd's HTTP: the rooms API (bearer), the proxy to a room's port (X-Sandboxd-Token)
   internal/rooms/   rooms on Docker: create, start, delete, the memory budget, the image allow-list and pulls, Harden (every container's fixed settings)
   internal/guard/   the egress guard: a listener per room and port, SNI routing, the private-address refusal; proxy.go, a public room's forward proxy

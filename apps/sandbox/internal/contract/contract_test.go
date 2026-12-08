@@ -2,6 +2,7 @@ package contract_test
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/sandbox/internal/contract"
@@ -15,7 +16,7 @@ func TestTheHeaderKeepsTheNameTheBrainReads(t *testing.T) {
 	}
 	h := http.Header{}
 	contract.Set(h)
-	if got := h.Get("Openarity-Room-Contract"); got != "1" {
+	if got := h.Get("Openarity-Room-Contract"); got != strconv.Itoa(contract.Version) {
 		t.Fatalf("Set wrote %q, want the version %d", got, contract.Version)
 	}
 }

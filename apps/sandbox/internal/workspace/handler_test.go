@@ -129,8 +129,8 @@ func TestHealthNeedsNoTokenAndTheDirectory(t *testing.T) {
 // carries it too: the room is then refused for its age, not only its health.
 func TestHealthSaysTheContractEitherWay(t *testing.T) {
 	r := newRoom(t)
-	for _, broken := range []bool{false, true} {
-		if broken {
+	for _, want := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		if want == http.StatusServiceUnavailable {
 			if err := os.RemoveAll(r.root); err != nil {
 				t.Fatal(err)
 			}
@@ -140,8 +140,8 @@ func TestHealthSaysTheContractEitherWay(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if got := resp.Header.Get(contract.Header); got != strconv.Itoa(contract.Version) {
-			t.Errorf("healthz %d says contract %q, want %d", resp.StatusCode, got, contract.Version)
+		if got := resp.Header.Get(contract.Header); resp.StatusCode != want || got != strconv.Itoa(contract.Version) {
+			t.Errorf("healthz = %d with contract %q, want %d with %d", resp.StatusCode, got, want, contract.Version)
 		}
 	}
 }

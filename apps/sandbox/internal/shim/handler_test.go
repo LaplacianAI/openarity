@@ -182,27 +182,38 @@ func TestAServerThatDiesFailsTheCallAndTheHealthCheck(t *testing.T) {
 	}
 
 	<-s.child.Done()
-	if code := status(t, s, http.MethodGet, "/healthz", "", nil, ""); code != http.StatusServiceUnavailable {
-		t.Errorf("healthz = %d after the server died", code)
-	}
-	if got := contractOf(t, s); got != strconv.Itoa(contract.Version) {
-		t.Errorf("healthz after the server died says contract %q", got)
+	if code, got := health(t, s.url); code != http.StatusServiceUnavailable || got != strconv.Itoa(contract.Version) {
+		t.Errorf("healthz after the server died = %d with contract %q, want 503 with %d", code, got, contract.Version)
 	}
 	if _, err := s.child.Call(t.Context(), "tools/list", nil, nil); err == nil {
 		t.Error("a call after the server died was sent")
 	}
 }
 
-// contractOf is the version the shim's /healthz says, whatever its status.
-func contractOf(t *testing.T, s shimmed) string {
+// health is the shim's /healthz: its status, and the version it says.
+func health(t *testing.T, url string) (int, string) {
 	t.Helper()
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, s.url+"/healthz", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/healthz", nil)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = res.Body.Close()
-	return res.Header.Get(contract.Header)
+	return res.StatusCode, res.Header.Get(contract.Header)
+}
+
+// A brain polls /healthz from the moment the room starts, so the version is
+// there before the server has answered initialize.
+func TestHealthSaysTheContractWhileTheServerStarts(t *testing.T) {
+	child, err := Start(t.Context(), []string{os.Args[0], "fake-mcp-server"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewHandler(child, token, t.TempDir(), slog.New(slog.DiscardHandler)))
+	t.Cleanup(srv.Close)
+	if code, got := health(t, srv.URL); code != http.StatusServiceUnavailable || got != strconv.Itoa(contract.Version) {
+		t.Errorf("healthz before initialize = %d with contract %q, want 503 with %d", code, got, contract.Version)
+	}
 }
 
 // raw sends one message to /mcp and returns the response.
@@ -349,11 +360,8 @@ func TestTheShimAnswersPingAndDiscoverItself(t *testing.T) {
 	if got := raw(t, s, http.MethodPost, auth, session, []byte(`{"jsonrpc":"2.0","id":9,"result":{}}`)).StatusCode; got != http.StatusAccepted {
 		t.Errorf("an answer from the client = %d", got)
 	}
-	if got := status(t, s, http.MethodGet, "/healthz", "", nil, ""); got != http.StatusOK {
-		t.Errorf("healthz = %d", got)
-	}
-	if got := contractOf(t, s); got != strconv.Itoa(contract.Version) {
-		t.Errorf("healthz says contract %q, want %d", got, contract.Version)
+	if code, got := health(t, s.url); code != http.StatusOK || got != strconv.Itoa(contract.Version) {
+		t.Errorf("healthz = %d with contract %q, want 200 with %d", code, got, contract.Version)
 	}
 	if got := status(t, s, http.MethodPost, "/elsewhere", auth, nil, ""); got != http.StatusNotFound {
 		t.Errorf("another path = %d", got)

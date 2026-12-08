@@ -1,7 +1,8 @@
 // Package contract is the version of what a room's shim and workspace say to
-// the brain. Every /healthz answer carries it, so a brain can refuse a room
+// the brain. Every /healthz answer carries it, so the brain will refuse a room
 // built from an image older than the API it speaks: a team's own image is
-// built FROM one of ours at some tag, and carries that tag's binary.
+// built FROM one of ours at some tag, and carries that tag's binary. An image
+// from before this header says nothing, which the brain reads as 0.
 package contract
 
 import (
