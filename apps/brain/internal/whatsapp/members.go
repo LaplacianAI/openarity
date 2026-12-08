@@ -27,7 +27,8 @@ const (
 	// are still used while WhatsApp cannot be read.
 	membersStaleFor = time.Hour
 	// membersReadFor bounds a read of a group's members, so one that hangs
-	// fails, and is waited out, well before the send's own deadline.
+	// fails, and is waited out. It is read before the send's deadline
+	// starts, so it never spends the send's time.
 	membersReadFor = 10 * time.Second
 )
 
@@ -137,41 +138,55 @@ func (g *groupCache) evict(now time.Time) {
 	}
 }
 
-// groupMembers is the members to tag a group's handles by: read from
-// WhatsApp about once in membersFor; while it cannot be read, the members
-// read last, within membersStaleFor; else none. The error is a read that
-// failed now, with by then the members read last, or nil; a group in a
-// failure's wait is not asked, and answers with no error, as that failure
-// was said when it happened. now is the clock: a read is stamped when it
-// ends, so a slow one does not spend its own wait. The map is shared: it is
-// never changed.
-func (c *conn) groupMembers(ctx context.Context, cli Client, group types.JID, now func() time.Time) (map[string]types.JID, error) {
-	at := now()
+// groupRead is what a part learns of its group's members.
+type groupRead struct {
+	// by is the members to tag by, nil for none.
+	by map[string]types.JID
+	// old is whether by is the members read last, as a read failed.
+	old bool
+	// failed is a read that failed now, to be said: nil when the members
+	// were fresh or read, while a failure's wait is on (it was said when it
+	// happened), and when the caller cancelled.
+	failed error
+}
+
+// groupMembers is a group's members to tag its handles by, read from
+// WhatsApp about once in membersFor, each read given readFor. While the
+// group cannot be read, the members read last tag, within membersStaleFor;
+// past that, nobody does. Reads and failures are stamped by now when the
+// read ends, so a slow one does not spend its own wait. The map is shared:
+// it is never changed.
+func (c *conn) groupMembers(ctx context.Context, cli Client, group types.JID, now func() time.Time, readFor time.Duration) groupRead {
+	start := now()
 	m := c.groups.get(group)
-	if m.fresh(at) {
-		return m.by, nil
+	if m.fresh(start) {
+		return groupRead{by: m.by}
 	}
-	if m.waiting(at) {
-		return m.lastRead(at), nil
+	if m.waiting(start) {
+		by := m.lastRead(start)
+		return groupRead{by: by, old: by != nil}
 	}
-	read, cancel := context.WithTimeout(ctx, membersReadFor)
+	read, cancel := context.WithTimeout(ctx, readFor)
 	info, err := cli.GetGroupInfo(read, group)
 	cancel()
-	at = now()
+	end := now()
 	if err == nil && info == nil {
 		err = errors.New("WhatsApp answered with no group")
 	}
-	if err != nil {
-		// A caller who gave up says nothing of the group; a read that ran
-		// out of time, its own or the send's, does.
-		if !errors.Is(ctx.Err(), context.Canceled) {
-			m = c.groups.fail(group, at)
-		}
-		return m.lastRead(at), fmt.Errorf("reading the group's members: %w", err)
+	if err == nil {
+		m = membersOf(info, end, c.selfUsers()...)
+		c.groups.put(group, m, end)
+		return groupRead{by: m.by}
 	}
-	m = membersOf(info, at, c.selfUsers()...)
-	c.groups.put(group, m, at)
-	return m.by, nil
+	// A caller who gave up says nothing of the group; a read that ran out
+	// of time does.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		by := m.lastRead(end)
+		return groupRead{by: by, old: by != nil}
+	}
+	m = c.groups.fail(group, end)
+	by := m.lastRead(end)
+	return groupRead{by: by, old: by != nil, failed: fmt.Errorf("reading the group's members: %w", err)}
 }
 
 // selfUsers are the account's own users, by phone number and by LID.
@@ -192,11 +207,11 @@ func (c *conn) selfUsers() []string {
 
 // tagMembers is a group part's text and the people it mentions. The part's
 // own mentions come first, each at the address the group sends them at;
-// then each member one of its handles names (gwa.Handles of text), each
+// then each member one of its handles names (gwa.Handles of its text), each
 // once, at most mention.KeptMax in all. A handle of a member tagged is
 // written as the address the mention carries, as WhatsApp draws a tag only
 // there; any other handle stays as the model wrote it.
-func tagMembers(text string, handles, own []string, by map[string]types.JID) (string, []string) {
+func tagMembers(p gwa.Part, handles []string, by map[string]types.JID) (string, []string) {
 	var mentions []string
 	seen := map[string]bool{}
 	add := func(j string) bool {
@@ -210,7 +225,7 @@ func tagMembers(text string, handles, own []string, by map[string]types.JID) (st
 		mentions = append(mentions, j)
 		return true
 	}
-	for _, s := range own {
+	for _, s := range p.Mentions {
 		if j, err := types.ParseJID(s); err == nil {
 			if member, ok := by[j.User]; ok {
 				s = member.String()
@@ -228,5 +243,5 @@ func tagMembers(text string, handles, own []string, by map[string]types.JID) (st
 			retag[h] = j.User
 		}
 	}
-	return gwa.Retag(text, retag), mentions
+	return gwa.Retag(p.Text, retag), mentions
 }

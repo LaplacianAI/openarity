@@ -60,9 +60,12 @@ type fakeClient struct {
 	groupErr  error
 	groupAsks int
 	// onGroup runs as GetGroupInfo is asked, outside the lock: a slow
-	// read's clock. groupDeadline is the deadline the last ask was given.
-	onGroup       func()
+	// read's clock, or one that hangs until its deadline (its error then
+	// answers). groupDeadline is the deadline the last ask was given, and
+	// sendLeft the time the last send had left.
+	onGroup       func(ctx context.Context) error
 	groupDeadline time.Time
+	sendLeft      time.Duration
 }
 
 type sentMessage struct {
@@ -144,9 +147,12 @@ func (f *fakeClient) GenerateMessageID() types.MessageID {
 	return fmt.Sprintf("SENT-%d", f.ids)
 }
 
-func (f *fakeClient) SendMessage(_ context.Context, to types.JID, msg *waE2E.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+func (f *fakeClient) SendMessage(ctx context.Context, to types.JID, msg *waE2E.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if d, ok := ctx.Deadline(); ok {
+		f.sendLeft = time.Until(d)
+	}
 	if f.sendErr != nil {
 		return whatsmeow.SendResponse{}, f.sendErr
 	}
@@ -202,13 +208,17 @@ func (f *fakeClient) UploadReader(ctx context.Context, r io.Reader, _ io.ReadWri
 }
 
 func (f *fakeClient) GetGroupInfo(ctx context.Context, jid types.JID) (*types.GroupInfo, error) {
+	var hung error
 	if f.onGroup != nil {
-		f.onGroup()
+		hung = f.onGroup(ctx)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.groupAsks++
 	f.groupDeadline, _ = ctx.Deadline()
+	if hung != nil {
+		return nil, hung
+	}
 	if f.groupErr != nil {
 		return nil, f.groupErr
 	}

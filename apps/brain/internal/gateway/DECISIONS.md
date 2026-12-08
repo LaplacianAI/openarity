@@ -569,21 +569,26 @@ all, its own first, as a message keeps at most 32. A member past that stays
 as the model wrote them.
 
 A group's members are read with `GetGroupInfo`, about once in ten minutes a
-group, kept on the connection under a lock of their own. A read that fails
-is not tried again for 30 seconds, a read is given 10 seconds of its own
-(one that hangs fails, and is waited out, rather than cost every part the
-send's whole deadline), and both are stamped when the read ends; the
-members read last are used
-meanwhile, up to an hour past their ten minutes: a member removed in that
-hour may still be tagged, which is better than no tag for an hour of
-WhatsApp trouble, and the warning says which it did. A failure is marked on
-what is kept when it is learnt, so members another part read meanwhile
-stay. A failure is logged once, as it happens, not by every part in its
-wait. A read the caller cancelled is not kept as a failure, nor said; one
-that ran out of time is, and an answer with no group is one. Digits no member has stay plain text, as
-nobody is tagged by a guessed address. Members that cannot be read tag
-nobody new, and the part still goes: a tag is a nicety, a lost answer is
-not. A direct chat is never asked about, as a tag in it does nothing.
+group, and kept on the connection under a lock of their own. A read has 10
+seconds, taken before the send's own deadline starts, so one that hangs
+fails without spending the send's time. A read that fails is not tried
+again for 30 seconds. Each read, and each failure, is timed from when the
+call returns, so a slow read does not use up its own wait.
+
+Meanwhile the members read last still tag, for up to an hour past their ten
+minutes: a member removed in that hour may still be tagged, which is better
+than no tag for an hour of WhatsApp trouble. A failure is marked on what is
+kept when it is learnt, so members another part read meanwhile stay. A
+failed read is logged once, saying whether the handles went untagged or
+were tagged by the members read last; parts that ask at the same moment may
+each log theirs. A read the caller cancelled is neither kept as a failure
+nor logged; one that ran out of time is a failure, and so is an answer with
+no group.
+
+Digits no member has stay plain text, as nobody is tagged by a guessed
+address. Members that cannot be read tag nobody new, and the part still
+goes: a tag is a nicety, a lost answer is not. A direct chat is never asked
+about, as a tag in it does nothing.
 
 Matching names, `@Dharshini`, was refused: names repeat, and anyone may
 type one. So was setting `Part.Mentions` from the people a conversation

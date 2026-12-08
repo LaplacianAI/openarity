@@ -83,6 +83,8 @@ type Accounts struct {
 	now    func() time.Time
 	sleep  func(ctx context.Context, d time.Duration) error
 	jitter func() time.Duration
+	// groupRead bounds a read of a group's members: membersReadFor.
+	groupRead time.Duration
 
 	mu      sync.Mutex
 	conns   map[uuid.UUID]*conn
@@ -96,7 +98,7 @@ func New(cfg Config) *Accounts {
 	return &Accounts{
 		holder: cfg.Holder, store: cfg.Store, devices: cfg.Devices, newClient: cfg.NewClient,
 		provider: cfg.Provider, receiver: cfg.Receiver, ingest: cfg.Ingest, logger: cfg.Logger,
-		pace: newPacer(), now: time.Now, sleep: sleep,
+		pace: newPacer(), now: time.Now, sleep: sleep, groupRead: membersReadFor,
 		jitter:  func() time.Duration { return time.Duration(rand.Int64N(int64(typingJitter))) }, //nolint:gosec // G404: pacing, not a secret
 		conns:   map[uuid.UUID]*conn{},
 		orphans: map[string]bool{},

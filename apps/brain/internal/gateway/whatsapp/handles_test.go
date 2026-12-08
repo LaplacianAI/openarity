@@ -33,6 +33,8 @@ func TestAHandleIsDigitsAfterAnAtStandingAlone(t *testing.T) {
 		{"in a URL", "https://t.me/@1234567 and wa.me/@55293492875486", nil},
 		{"in code", "run `@1234567` as is", nil},
 		{"further inside code, not parsed", "`run @1234567`", []string{"1234567"}},
+		{"two in a span", "`@1234567 @7654321`", []string{"7654321"}},
+		{"before a closing backtick", "`x @1234567`", []string{"1234567"}},
 		{"after a name and /", "Alice/@1234567", nil},
 		{"after a ( or a *", "(@1234567) *@7654321*", []string{"1234567", "7654321"}},
 	} {
@@ -47,6 +49,11 @@ func TestAHandleIsDigitsAfterAnAtStandingAlone(t *testing.T) {
 // Retag writes the handles it is given anew, whole and in one pass, and
 // leaves every other one and every longer number as it is.
 func TestRetagRewritesOnlyWholeHandlesItIsGiven(t *testing.T) {
+	for _, none := range []map[string]string{nil, {}} {
+		if got := Retag("@55293492875486 walk?", none); got != "@55293492875486 walk?" {
+			t.Errorf("Retag with nothing to retag = %q", got)
+		}
+	}
 	to := map[string]string{"55293492875486": "919876543210", "919876543210": "11111"}
 	for _, c := range []struct{ name, text, want string }{
 		{"one", "@55293492875486 walk?", "@919876543210 walk?"},

@@ -59,11 +59,15 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 	if err := a.sleep(ctx, typing(spoken(p), a.jitter())); err != nil {
 		return err
 	}
+	// A group's handles are tagged before the send's deadline starts, under
+	// the read's own (groupRead): a read that hangs must not spend the time
+	// the send is given. A poll or a file has no text, so it asks nothing.
+	p.Text, p.Mentions = a.tags(ctx, c, cli, to, p)
 	// The upload and the send have a deadline by size, as an HTTP post has:
 	// one stuck would hold up every channel this process sends for.
 	sendCtx, cancel := context.WithTimeout(ctx, req.Timeout())
 	defer cancel()
-	msg, err := a.message(sendCtx, c, cli, to, p, req.Stream)
+	msg, err := a.message(sendCtx, c, cli, p, req.Stream)
 	if err != nil {
 		return err
 	}
@@ -84,10 +88,10 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 }
 
 // message is a part as WhatsApp sends it: a poll, a document, or extended
-// text with the people it mentions and the message it quotes when this
-// connection still remembers it. A quote it cannot draw is left out rather
-// than shown empty.
-func (a *Accounts) message(ctx context.Context, c *conn, cli Client, to types.JID, p gwa.Part, file *gateway.Stream) (*waE2E.Message, error) {
+// text with the people it mentions (tagged already, tags) and the message
+// it quotes when this connection still remembers it. A quote it cannot
+// draw is left out rather than shown empty.
+func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part, file *gateway.Stream) (*waE2E.Message, error) {
 	switch {
 	case p.Poll != nil:
 		// Single choice. whatsmeow keeps the poll's secret when it sends it,
@@ -96,7 +100,7 @@ func (a *Accounts) message(ctx context.Context, c *conn, cli Client, to types.JI
 	case p.File != nil:
 		return document(ctx, cli, p.File, file)
 	}
-	text, mentions := a.tags(ctx, c, cli, to, p)
+	text, mentions := p.Text, p.Mentions
 	ext := &waE2E.ExtendedTextMessage{Text: &text}
 	ctxInfo := &waE2E.ContextInfo{}
 	set := false
@@ -119,9 +123,9 @@ func (a *Accounts) message(ctx context.Context, c *conn, cli Client, to types.JI
 // names, and each handle in its text that is one of the group's members
 // (tagMembers). A handle nobody in the group has stays plain text, as
 // nobody is tagged by a guessed address. While the members cannot be read,
-// those read last tag for a while, then nobody new is tagged; each failed
-// read is said once, and the part still goes. A direct chat is never asked
-// about.
+// those read last tag for a while, then nobody new is tagged, and the part
+// still goes. A failed read is said once; parts that ask at the same moment
+// may each say theirs. A direct chat is never asked about.
 func (a *Accounts) tags(ctx context.Context, c *conn, cli Client, to types.JID, p gwa.Part) (string, []string) {
 	if to.Server != types.GroupServer {
 		return p.Text, p.Mentions
@@ -130,16 +134,15 @@ func (a *Accounts) tags(ctx context.Context, c *conn, cli Client, to types.JID, 
 	if len(handles) == 0 {
 		return p.Text, p.Mentions
 	}
-	by, err := c.groupMembers(ctx, cli, to, a.now)
-	// A send the caller gave up on, at shutdown, is no news of the group.
-	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+	r := c.groupMembers(ctx, cli, to, a.now, a.groupRead)
+	if r.failed != nil {
 		msg := "whatsapp: a group's members were not read; its handles are sent untagged"
-		if by != nil {
+		if r.old {
 			msg = "whatsapp: a group's members were not read; its handles are tagged by the members read last"
 		}
-		a.logger.WarnContext(ctx, msg, "channel_id", c.channel.ID, "error", err)
+		a.logger.WarnContext(ctx, msg, "channel_id", c.channel.ID, "error", r.failed)
 	}
-	return tagMembers(p.Text, handles, p.Mentions, by)
+	return tagMembers(p, handles, r.by)
 }
 
 // document uploads a file and is the message naming it. WhatsApp keeps

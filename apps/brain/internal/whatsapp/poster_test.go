@@ -579,6 +579,49 @@ func TestAFailedReadIsSaidOnce(t *testing.T) {
 	if !strings.Contains(f.log.String(), "tagged by the members read last") {
 		t.Errorf("tagging by members read last was not said:\n%s", f.log.String())
 	}
+	now = now.Add(time.Second)
+	post(5)
+	if _, mentions := sentText(cli, 4); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("in the wait, the members read last tag %v", mentions)
+	}
+	if n := strings.Count(f.log.String(), "tagged by the members read last"); n != 1 {
+		t.Errorf("said %d times for one failed read; want once", n)
+	}
+}
+
+// A file to a group carries no text, so its name's handles ask nothing.
+func TestAFileToAGroupAsksNothing(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	req := filePart(t, walkers.String(), &gateway.OutFile{Name: "walk @55293492875486", MediaType: "text/plain"}, []byte("six"))
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	if cli.groupAsks != 0 || len(cli.sent) != 1 {
+		t.Errorf("asked %d times, sent %d; want the file sent, asking nothing", cli.groupAsks, len(cli.sent))
+	}
+}
+
+// A read that hangs is cut at its own deadline, before the send's starts:
+// the part goes untagged with the whole of the send's time.
+func TestAHungReadLeavesTheSendItsTime(t *testing.T) {
+	f, ch, cli := connected(t)
+	f.a.groupRead = 2 * time.Second
+	cli.onGroup = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	req := groupPart(t, 1, "@55293492875486 walk?")
+	began := time.Now()
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatalf("Post = %v; want the part sent", err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("Post took %v; want the read cut at its own %v", took, f.a.groupRead)
+	}
+	if text, mentions := sentText(cli, 0); text != "@55293492875486 walk?" || len(mentions) != 0 {
+		t.Errorf("sent %q mentioning %v", text, mentions)
+	}
+	if want := req.Timeout() - time.Second; cli.sendLeft < want {
+		t.Errorf("the send had %v left; want about %v, its whole deadline", cli.sendLeft, req.Timeout())
+	}
 }
 
 // The account known only by its LID, in a group by LID that lists no
