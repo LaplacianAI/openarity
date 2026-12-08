@@ -10,9 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/LaplacianAI/openarity/apps/sandbox/internal/contract"
 )
 
 const token = "the-workspace-token"
@@ -119,6 +122,27 @@ func TestHealthNeedsNoTokenAndTheDirectory(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("healthz with no workspace %d, want 503", resp.StatusCode)
+	}
+}
+
+// The brain reads the version while it waits for a room, so a failing answer
+// carries it too: the room is then refused for its age, not only its health.
+func TestHealthSaysTheContractEitherWay(t *testing.T) {
+	r := newRoom(t)
+	for _, broken := range []bool{false, true} {
+		if broken {
+			if err := os.RemoveAll(r.root); err != nil {
+				t.Fatal(err)
+			}
+		}
+		resp, err := r.health(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get(contract.Header); got != strconv.Itoa(contract.Version) {
+			t.Errorf("healthz %d says contract %q, want %d", resp.StatusCode, got, contract.Version)
+		}
 	}
 }
 

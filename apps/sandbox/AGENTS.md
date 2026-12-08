@@ -34,6 +34,8 @@ apps/sandbox/
     files.go        read (numbered lines, binary refused), write, edit (one match unless replace_all)
     search.go       glob with **, grep with RE2; .git and node_modules left out
     handler.go      the routes, the bearer token, a mistake the model can fix as 422
+  internal/contract/
+    contract.go     the version every /healthz carries as Openarity-Room-Contract, so the brain can refuse a room built from an older image
   internal/roomfile/
     roomfile.go     a path resolved (links followed, /proc refused), a regular file opened, GET /file: the file whole, up to 100 MiB
   internal/shim/

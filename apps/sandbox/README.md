@@ -11,7 +11,9 @@ SHIM_TOKEN=… sandbox shim --listen :8080 -- npx --offline mcp-mail-server@2.1.
 - `POST /mcp`: one JSON-RPC message, answered as JSON. Every caller sends
   `Authorization: Bearer $SHIM_TOKEN`.
 - `DELETE /mcp`: ends the caller's session.
-- `GET /healthz`: `200` once the server has answered `initialize`.
+- `GET /healthz`: `200` once the server has answered `initialize`. Every answer,
+  a `503` too, carries `Openarity-Room-Contract`, the version of what the shim
+  and the workspace say to the brain.
 
 It starts the server once and shares it between every caller. It exits
 non-zero when the server does. With `SHIM_EXIT_FILE` set to an absolute path,

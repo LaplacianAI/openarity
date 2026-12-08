@@ -10,12 +10,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/LaplacianAI/openarity/apps/sandbox/internal/contract"
 )
 
 func TestMain(m *testing.M) {
@@ -182,9 +185,24 @@ func TestAServerThatDiesFailsTheCallAndTheHealthCheck(t *testing.T) {
 	if code := status(t, s, http.MethodGet, "/healthz", "", nil, ""); code != http.StatusServiceUnavailable {
 		t.Errorf("healthz = %d after the server died", code)
 	}
+	if got := contractOf(t, s); got != strconv.Itoa(contract.Version) {
+		t.Errorf("healthz after the server died says contract %q", got)
+	}
 	if _, err := s.child.Call(t.Context(), "tools/list", nil, nil); err == nil {
 		t.Error("a call after the server died was sent")
 	}
+}
+
+// contractOf is the version the shim's /healthz says, whatever its status.
+func contractOf(t *testing.T, s shimmed) string {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, s.url+"/healthz", nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	return res.Header.Get(contract.Header)
 }
 
 // raw sends one message to /mcp and returns the response.
@@ -333,6 +351,9 @@ func TestTheShimAnswersPingAndDiscoverItself(t *testing.T) {
 	}
 	if got := status(t, s, http.MethodGet, "/healthz", "", nil, ""); got != http.StatusOK {
 		t.Errorf("healthz = %d", got)
+	}
+	if got := contractOf(t, s); got != strconv.Itoa(contract.Version) {
+		t.Errorf("healthz says contract %q, want %d", got, contract.Version)
 	}
 	if got := status(t, s, http.MethodPost, "/elsewhere", auth, nil, ""); got != http.StatusNotFound {
 		t.Errorf("another path = %d", got)
