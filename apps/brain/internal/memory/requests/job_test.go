@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -186,22 +187,49 @@ func (w *world) remember(t *testing.T, o memory.Owner, text string) uuid.UUID {
 	return m.ID
 }
 
-// waitForLockWaiters waits for n transactions of this database to wait on
-// an advisory lock, and fails when they never do: nothing then took it.
-func (w *world) waitForLockWaiters(t *testing.T, n int) {
+// eventually waits a few seconds for cond, and fails the test when it never
+// holds.
+func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var waiting int
-		w.scan(t, &waiting, `SELECT count(*) FROM pg_locks
-			WHERE locktype = 'advisory' AND NOT granted
-			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)
-		if waiting >= n {
-			return
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: never", what)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("%d did not wait on the owner's lock", n)
+}
+
+// count is a query's count, read on the pool, beside a transaction the test
+// holds open on its own connection.
+func (w *world) count(t *testing.T, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := w.store.Pool().QueryRow(t.Context(), sql, args...).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", strings.Join(strings.Fields(sql)[0:3], " "), err)
+	}
+	return n
+}
+
+// ownerLocks is the owner's locks of memories taken, or waited on, in this
+// test's database.
+const ownerLocks = `SELECT count(*) FROM pg_locks
+	WHERE locktype = 'advisory' AND classid::int = hashtext('memories') AND granted = $1
+	  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+
+// waitForLockWaiters waits for n transactions to wait on an owner's lock,
+// and fails when they never do: nothing then took it.
+func (w *world) waitForLockWaiters(t *testing.T, n int) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("%d waiting on the owner's lock", n), func() bool { return w.count(t, ownerLocks, false) >= n })
+}
+
+// waitForRowWaiters waits for a transaction to wait on a row another holds.
+func (w *world) waitForRowWaiters(t *testing.T, what string) {
+	t.Helper()
+	eventually(t, what, func() bool {
+		return w.count(t, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) > 0
+	})
 }
 
 func keep(relation, text, target string) Verdict {
@@ -452,7 +480,9 @@ func TestTheSweepFindsWhatWasMissed(t *testing.T) {
 	w.exec(t, `UPDATE memory_requests SET created_at = now() - interval '23 hours 59 minutes' WHERE id = $1`, nearly)
 
 	var queued []uuid.UUID
-	j := NewJob(w.sorter)
+	var logged strings.Builder
+	sorter := NewSorter(w.store, w.sorter.model, slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	j := NewJob(sorter)
 	j.enqueue = func(id uuid.UUID, _ time.Time) error { queued = append(queued, id); return nil }
 	if err := j.sweepOnce(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
@@ -460,8 +490,11 @@ func TestTheSweepFindsWhatWasMissed(t *testing.T) {
 	if len(queued) != 2 || queued[0] != nearly || queued[1] != missed {
 		t.Errorf("queued %v, want %s then %s, oldest first", queued, nearly, missed)
 	}
-	if f := w.finished(t, old); f.Status != "refused" {
-		t.Errorf("a day-old request is %s, want refused", f.Status)
+	if f := w.finished(t, old); f.Status != "refused" || f.Reason == nil || *f.Reason != gaveUp {
+		t.Errorf("a day-old request is %+v, want refused as given up", f)
+	}
+	if out := logged.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, old.String()) {
+		t.Errorf("logged %q, want one WARN naming the request given up", out)
 	}
 	if f := w.finished(t, fresh); f.Status != "queued" {
 		t.Errorf("a fresh request is %s, want left for its kick", f.Status)
@@ -1402,8 +1435,11 @@ func TestADuplicateDifferingInAlwaysOrLastDayIsNew(t *testing.T) {
 	v.ValidUntil = "2026-12-31"
 	w.answers(t, v)
 	w.sort(t, again)
-	if f := w.finished(t, again); f.Status == "duplicate" && f.Proposal != nil && *f.Proposal == *w.finished(t, dated).Proposal {
-		t.Errorf("always where the one waiting is not: %+v, want not its duplicate", f)
+	if w.finished(t, dated).Proposal == nil {
+		t.Fatal("the dated request made no proposal")
+	}
+	if f := w.finished(t, again); f.Status != "proposed" {
+		t.Errorf("always where the one waiting is not: %+v, want proposed", f)
 	}
 }
 
@@ -1448,28 +1484,13 @@ func TestYourOwnIsHeldInMemorysLockOrder(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- w.sorter.Finish(context.WithoutCancel(t.Context()), id, o) }()
 
-	waiting := func() int {
-		var n int
-		if err := w.store.Pool().QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND datname = current_database()`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for waiting() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("finishing never waited on the membership")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	var owners int
-	if err := w.store.Pool().QueryRow(t.Context(), `SELECT count(*) FROM pg_locks
-		WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&owners); err != nil {
-		t.Fatal(err)
-	}
-	if owners != 0 {
+	w.waitForRowWaiters(t, "finishing waits on the membership")
+	if w.count(t, ownerLocks, true) != 0 {
 		t.Error("finishing held the owner's lock while it waited on the membership")
+	}
+	if w.count(t, `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+		WHERE c.relname = 'memory_requests' AND l.mode = 'RowShareLock' AND l.granted`) != 0 {
+		t.Error("finishing held its request while it waited on the membership")
 	}
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
@@ -1479,5 +1500,188 @@ func TestYourOwnIsHeldInMemorysLockOrder(t *testing.T) {
 	}
 	if f := w.finished(t, id); f.Status != "kept" {
 		t.Errorf("finished = %+v, want kept", f)
+	}
+}
+
+// A person removed while their request is finished: the removal and the
+// finish meet on the membership first, so neither holds a lock the other
+// waits on, and the finish leaves the request the removal deleted.
+func TestARemovalAndAFinishDoNotDeadlock(t *testing.T) {
+	w := newWorld(t)
+	id := w.ask(t, "user", "I work in IST.", false)
+	w.answers(t, keep(relationNew, "Priya works in IST.", ""))
+	o, err := w.sorter.Sort(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := w.raw.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	removal := db.New(tx)
+	if err := removal.RemoveTeamMember(t.Context(), db.RemoveTeamMemberParams{TeamID: w.team, UserID: w.user}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.sorter.Finish(context.WithoutCancel(t.Context()), id, o) }()
+	w.waitForRowWaiters(t, "finishing waits on the removal")
+
+	if err := removal.ForgetUserMemoryRequests(t.Context(), db.ForgetUserMemoryRequestsParams{TeamID: w.team, UserID: &w.user}); err != nil {
+		t.Fatalf("the removal, deleting the requests: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE id = $1`, id); n != 0 {
+		t.Error("the removed person's request is still there")
+	}
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE user_id = $1`, w.user); n != 0 {
+		t.Errorf("%d memories kept for a person removed", n)
+	}
+}
+
+// Forgetting everything while a request replaces one of the person's own
+// memories: both take the request before the memory, so neither deadlocks.
+// The finish is held up on the owner's lock, after its request and before
+// the memory; forgetting then waits on the request, holding no memory.
+func TestForgettingAndAFinishDoNotDeadlock(t *testing.T) {
+	w := newWorld(t)
+	w.remember(t, memory.Owner{Scope: memory.User, UserID: w.user}, "Priya works in UTC.")
+	id := w.ask(t, "user", "I work in IST now.", false)
+	w.answers(t, keep(relationReplaces, "Priya works in IST.", "m1"))
+	o, err := w.sorter.Sort(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := w.raw.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if err := db.New(tx).LockMemoryOwner(t.Context(), db.LockMemoryOwnerParams{TeamID: w.team, Scope: "user", UserID: &w.user}); err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- w.sorter.Finish(context.WithoutCancel(t.Context()), id, o) }()
+	w.waitForLockWaiters(t, 1)
+
+	forgot := make(chan error, 1)
+	go func() {
+		_, err := memory.New(w.store).Forget(context.WithoutCancel(t.Context()), w.team, w.user)
+		forgot <- err
+	}()
+	eventually(t, "forgetting waits", func() bool {
+		return w.count(t, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) >= 2
+	})
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; err != nil {
+		t.Errorf("finish: %v", err)
+	}
+	if err := <-forgot; err != nil {
+		t.Errorf("forget: %v", err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE user_id = $1`, w.user); n != 0 {
+		t.Errorf("%d memories left after forgetting everything", n)
+	}
+}
+
+// A true duplicate of a dated memory that the model gives no last day is a
+// new memory with none: the fact is kept twice, never lost.
+func TestADuplicateTheModelLeftUndatedIsNew(t *testing.T) {
+	w := newWorld(t)
+	mine := memory.Owner{Scope: memory.User, UserID: w.user}
+	dated := w.remember(t, mine, "Priya is on call.")
+	w.exec(t, `UPDATE memories SET valid_until = '2026-12-31' WHERE id = $1`, dated)
+	id := w.ask(t, "user", "I am on call until the end of the month.", false)
+	w.answers(t, keep(relationDuplicate, "Priya is on call.", "m1"))
+	w.sort(t, id)
+	f := w.finished(t, id)
+	if f.Status != "kept" || f.Memory == nil || *f.Memory == dated {
+		t.Fatalf("finished = %+v, want kept as a new memory", f)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE id = $1 AND valid_until IS NULL`, *f.Memory); n != 1 {
+		t.Error("the new memory has a last day; the model gave none")
+	}
+}
+
+// A memory whose last day is today still holds: a duplicate of it is one,
+// in other words too.
+func TestAMemoryEndingTodayIsStillTheSame(t *testing.T) {
+	w := newWorld(t)
+	ending := w.remember(t, memory.Owner{Scope: memory.Team}, "Deploys freeze today.")
+	w.exec(t, `UPDATE memories SET valid_until = '2026-12-05' WHERE id = $1`, ending)
+	id := w.ask(t, "team", "No deploys today.", false)
+	v := keep(relationDuplicate, "No deploys today.", "m1")
+	v.ValidUntil = "2026-12-05"
+	w.answers(t, v)
+	w.sort(t, id)
+	if f := w.finished(t, id); f.Status != "duplicate" || f.DuplicateOf == nil || *f.DuplicateOf != ending {
+		t.Errorf("finished = %+v, want a duplicate of the one ending today", f)
+	}
+}
+
+// A card waiting whose last day has passed is not listed, and not one a
+// request repeats: approved, it would not be kept.
+func TestAnEndedCardWaitingIsNotTheSame(t *testing.T) {
+	w := newWorld(t)
+	old := w.ask(t, "team", "Deploys froze for the audit.", false)
+	v := keep(relationNew, "Deploys froze for the audit.", "")
+	v.ValidUntil = "2026-12-05"
+	w.answers(t, v)
+	w.sort(t, old)
+	if f := w.finished(t, old); f.Status != "proposed" {
+		t.Fatalf("finished = %+v, want proposed", f)
+	}
+
+	// Sorted while the card holds, finished the day after it ended.
+	id := w.ask(t, "team", "Deploys froze for the audit.", false)
+	v = keep(relationDuplicate, "Deploys froze for the audit.", "p1")
+	v.ValidUntil = "2026-12-05"
+	w.answers(t, v)
+	o, err := w.sorter.Sort(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := w.sorter.WithClock(func() time.Time { return today.Add(24 * time.Hour) })
+	if err := next.Finish(t.Context(), id, o); err != nil {
+		t.Fatal(err)
+	}
+	if f := w.finished(t, id); f.Status != "refused" || f.Reason == nil || !strings.Contains(*f.Reason, "has passed") {
+		t.Errorf("finished = %+v, want taken as new and refused for its passed day", f)
+	}
+
+	// Sorted the day after, the card is not shown.
+	later := w.ask(t, "team", "Prod runs on GKE.", false)
+	w.answers(t, keep(relationNew, "Prod runs on GKE.", ""))
+	if _, err := next.Sort(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.model.asked[len(w.model.asked)-1].Messages[0].Content[0].Text; strings.Contains(got, "audit") {
+		t.Errorf("the model was shown the ended card:\n%s", got)
+	}
+}
+
+// Late in the UTC day the team's day has turned: a memory that ended on the
+// UTC day is not shown to a model told it is the next.
+func TestAMemoryEndedInTheTeamsDayIsNotShown(t *testing.T) {
+	w := newWorld(t)
+	m := w.remember(t, memory.Owner{Scope: memory.Team}, "Deploys freeze today.")
+	w.exec(t, `UPDATE memories SET valid_until = '2026-12-05' WHERE id = $1`, m)
+	// 20:00 UTC is 01:30 on the 6th in Kolkata.
+	late := w.sorter.WithClock(func() time.Time { return time.Date(2026, 12, 5, 20, 0, 0, 0, time.UTC) })
+	id := w.ask(t, "team", "Prod runs on GKE.", false)
+	w.answers(t, keep(relationNew, "Prod runs on GKE.", ""))
+	if _, err := late.Sort(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	got := w.model.asked[0].Messages[0].Content[0].Text
+	if !strings.Contains(got, "Today is 2026-12-06") || strings.Contains(got, "Deploys freeze") {
+		t.Errorf("the model was told:\n%s\nwant the 6th, and no memory that ended on the 5th", got)
 	}
 }

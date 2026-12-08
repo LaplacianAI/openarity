@@ -79,10 +79,7 @@ func (q *Queries) DeleteUserMemory(ctx context.Context, arg DeleteUserMemoryPara
 }
 
 const forgetUserMemories = `-- name: ForgetUserMemories :execrows
-WITH requests AS (
-    DELETE FROM memory_requests r WHERE r.team_id = $1 AND r.scope = 'user' AND r.user_id = $2
-)
-DELETE FROM memories m WHERE m.team_id = $1 AND m.scope = 'user' AND m.user_id = $2
+DELETE FROM memories WHERE team_id = $1 AND scope = 'user' AND user_id = $2
 `
 
 type ForgetUserMemoriesParams struct {
@@ -90,14 +87,31 @@ type ForgetUserMemoriesParams struct {
 	UserID *uuid.UUID
 }
 
-// A person's own memories, and their requests for one, which hold what
-// they said. It counts the memories.
+// A person's own memories. It counts them.
 func (q *Queries) ForgetUserMemories(ctx context.Context, arg ForgetUserMemoriesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, forgetUserMemories, arg.TeamID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const forgetUserMemoryRequests = `-- name: ForgetUserMemoryRequests :exec
+DELETE FROM memory_requests WHERE team_id = $1 AND scope = 'user' AND user_id = $2
+`
+
+type ForgetUserMemoryRequestsParams struct {
+	TeamID uuid.UUID
+	UserID *uuid.UUID
+}
+
+// A person's requests for a memory of their own, which hold what they
+// said. Deleted before their memories (ForgetUserMemories), in the order a
+// request being finished holds its row and then a memory's: the two in one
+// statement would take them in no set order.
+func (q *Queries) ForgetUserMemoryRequests(ctx context.Context, arg ForgetUserMemoryRequestsParams) error {
+	_, err := q.db.Exec(ctx, forgetUserMemoryRequests, arg.TeamID, arg.UserID)
+	return err
 }
 
 const getMemory = `-- name: GetMemory :one

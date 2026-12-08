@@ -70,6 +70,11 @@ func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) erro
 		if err := q.RemoveTeamMember(ctx, db.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
 		}
+		// The membership, then the requests, then the memories: the order a
+		// request being finished holds them in.
+		if err := q.ForgetUserMemoryRequests(ctx, db.ForgetUserMemoryRequestsParams{TeamID: teamID, UserID: &userID}); err != nil {
+			return fmt.Errorf("forgetting what they asked the team to remember: %w", err)
+		}
 		if _, err := q.ForgetUserMemories(ctx, db.ForgetUserMemoriesParams{TeamID: teamID, UserID: &userID}); err != nil {
 			return fmt.Errorf("forgetting what the team remembers about them: %w", err)
 		}

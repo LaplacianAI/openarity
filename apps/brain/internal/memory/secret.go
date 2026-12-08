@@ -29,18 +29,20 @@ var secretShapes = []struct {
 // valued are a password, a key or a token given a value: "password=…"
 // always, and "password: …" or "my password is …" when the value has a
 // digit or a symbol, so "password: rotate it every 90 days" is a fact and
-// "password: hunter2!" is not. A key or token's value is long as well. The
-// name may end a longer one, as DB_PASSWORD, GITHUB_TOKEN or dbPassword do,
-// so anything may come before it; nothing but a separator after it. This is
-// a net for the usual shapes, not every way a secret can be written.
+// "password: hunter2!" is not. A key or token's value is long as well. A
+// value that is a path or an address ("/srv/app", "https://…") says where
+// a secret is, not what. The name must end a word, and may end a longer
+// one, as DB_PASSWORD, GITHUB_TOKEN or dbPassword do: a separator follows
+// it, so "passwords:" and "tokens:" are not one. This is a net for the
+// usual shapes, not every way a secret can be written.
 var valued = []struct {
 	what string
 	re   *regexp.Regexp
 	// least is the shortest value taken for a secret.
 	least int
 }{
-	{"a password", regexp.MustCompile(`(?i)(?:password|passwd|pwd)\b["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 6},
-	{"a key or a token", regexp.MustCompile(`(?i)(?:api[_-]?key|access[_-]?token|auth[_-]?token|(?:secret|private)[_-]?key|secret|token)\b["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 16},
+	{"a password", regexp.MustCompile(`(?i)(?:password|passwd|pwd)["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 6},
+	{"a key or a token", regexp.MustCompile(`(?i)(?:api[_-]?key|access[_-]?token|auth[_-]?token|(?:secret|private)[_-]?key|secret|token)["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 16},
 }
 
 // LooksSecret is what a text holds that looks like a secret, or "".
@@ -53,12 +55,17 @@ func LooksSecret(text string) string {
 	for _, v := range valued {
 		sep, value := v.re.SubexpIndex("sep"), v.re.SubexpIndex("value")
 		for _, m := range v.re.FindAllStringSubmatch(text, -1) {
-			if len([]rune(m[value])) >= v.least && (m[sep] == "=" || strings.ContainsFunc(m[value], unlikeAWord)) {
+			if len([]rune(m[value])) >= v.least && !where(m[value]) && (m[sep] == "=" || strings.ContainsFunc(m[value], unlikeAWord)) {
 				return v.what
 			}
 		}
 	}
 	return ""
+}
+
+// where is a value that says where something is: a path or an address.
+func where(value string) bool {
+	return strings.HasPrefix(value, "/") || strings.Contains(value, "://")
 }
 
 // unlikeAWord is a character a word in a sentence does not hold: a digit or

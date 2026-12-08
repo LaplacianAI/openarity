@@ -74,7 +74,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 
 -- New memories proposed for an owner and waiting for approval, which a
--- request may say the same as. Newest first.
+-- request may say the same as. One whose last day has passed is left out,
+-- as an ended memory is above: approved, it would not be kept. Newest
+-- first.
 -- name: ListOwnerWaitingMemories :many
 SELECT id, (after -> 'memory' ->> 'text')::text AS text,
        coalesce((after -> 'memory' ->> 'always')::bool, false)::bool AS always,
@@ -84,6 +86,7 @@ WHERE team_id = sqlc.arg(team_id) AND status = 'waiting' AND kind = 'memory_new'
   AND after -> 'memory' ->> 'scope' = sqlc.arg(scope)::text
   AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM sqlc.narg(agent_id)::uuid::text
   AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM sqlc.narg(session_id)::uuid::text
+  AND coalesce(nullif(after -> 'memory' ->> 'valid_until', '')::date >= sqlc.arg(today)::date, true)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 

@@ -334,8 +334,9 @@ WHERE team_id = $1 AND status = 'waiting' AND kind = 'memory_new'
   AND after -> 'memory' ->> 'scope' = $2::text
   AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM $3::uuid::text
   AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM $4::uuid::text
+  AND coalesce(nullif(after -> 'memory' ->> 'valid_until', '')::date >= $5::date, true)
 ORDER BY created_at DESC, id DESC
-LIMIT $5
+LIMIT $6
 `
 
 type ListOwnerWaitingMemoriesParams struct {
@@ -343,6 +344,7 @@ type ListOwnerWaitingMemoriesParams struct {
 	Scope     string
 	AgentID   *uuid.UUID
 	SessionID *uuid.UUID
+	Today     pgtype.Date
 	PageSize  int32
 }
 
@@ -354,13 +356,16 @@ type ListOwnerWaitingMemoriesRow struct {
 }
 
 // New memories proposed for an owner and waiting for approval, which a
-// request may say the same as. Newest first.
+// request may say the same as. One whose last day has passed is left out,
+// as an ended memory is above: approved, it would not be kept. Newest
+// first.
 func (q *Queries) ListOwnerWaitingMemories(ctx context.Context, arg ListOwnerWaitingMemoriesParams) ([]ListOwnerWaitingMemoriesRow, error) {
 	rows, err := q.db.Query(ctx, listOwnerWaitingMemories,
 		arg.TeamID,
 		arg.Scope,
 		arg.AgentID,
 		arg.SessionID,
+		arg.Today,
 		arg.PageSize,
 	)
 	if err != nil {

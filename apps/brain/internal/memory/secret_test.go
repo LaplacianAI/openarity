@@ -76,6 +76,9 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"is not", "The password isn't rotated."},
 		{"passwordless", "passwordless: enabled for staff since 2024"},
 		{"a count of tokens", "tokens: 5000 a run at most"},
+		{"a plural name", "passwords: hunter2xx and the like are banned"},
+		{"a path", "pwd=/srv/app"},
+		{"an address", "Secret: https://wiki.example.com/secrets"},
 	}
 	for _, c := range facts {
 		t.Run(c.name, func(t *testing.T) {

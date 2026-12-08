@@ -55,3 +55,27 @@ func TestAQueuedRequestIsSortedOnce(t *testing.T) {
 		t.Errorf("the model was asked %d times, want once", n)
 	}
 }
+
+// On DBOS itself: a request queued with no worker to take it is in hand,
+// however long it waits, and the sweep leaves it to its workflow.
+func TestARequestQueuedWithNoWorkerIsBusy(t *testing.T) {
+	w := newWorld(t)
+	c, err := dbos.NewClient(context.Background(), dbos.ClientConfig{DatabaseURL: w.dsn, AppName: "openarity-memory-test"})
+	if err != nil {
+		t.Fatalf("dbos client: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Shutdown(c, 5*time.Second) })
+
+	id := w.ask(t, "team", "Deploys freeze on Fridays.", false)
+	at := time.Now()
+	if err := enqueue(c, id, at); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	in, err := busy(c, at.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("busy: %v", err)
+	}
+	if !in[id] {
+		t.Errorf("busy = %v, want the queued request in it", in)
+	}
+}
