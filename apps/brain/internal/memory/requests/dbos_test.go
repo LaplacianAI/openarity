@@ -10,9 +10,11 @@ import (
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 )
 
-// On DBOS itself: a kicked request is sorted by its workflow and finished,
-// and a second kick within the hour sorts it no second time.
-func TestAKickedRequestIsSortedOnce(t *testing.T) {
+// On DBOS itself: a queued request is sorted by its workflow and finished,
+// and queued again within the quarter hour, as a kick and a sweep do, it is
+// sorted no second time. One time for both, so the test never straddles a
+// quarter's edge.
+func TestAQueuedRequestIsSortedOnce(t *testing.T) {
 	w := newWorld(t)
 	c, err := dbos.NewContext(context.Background(), dbos.Config{
 		AppName: "openarity-memory-test", ApplicationVersion: "1", DatabaseURL: w.dsn,
@@ -32,13 +34,14 @@ func TestAKickedRequestIsSortedOnce(t *testing.T) {
 
 	id := w.ask(t, "team", "Deploys freeze on Fridays.", false)
 	w.answers(t, keep(relationNew, "Deploys freeze on Fridays.", ""), keep(relationNew, "Again.", ""))
+	at := time.Now()
 	for range 2 {
-		if err := Kick(c, id); err != nil {
-			t.Fatalf("kick: %v", err)
+		if err := enqueue(c, id, at); err != nil {
+			t.Fatalf("enqueue: %v", err)
 		}
 	}
-	// Both kicks are the one workflow: once it has ended, nothing more asks.
-	h, err := dbos.RetrieveWorkflow[string](c, workflowID(id, time.Now()))
+	// Both are the one workflow: once it has ended, nothing more asks.
+	h, err := dbos.RetrieveWorkflow[string](c, workflowID(id, at))
 	if err != nil {
 		t.Fatalf("retrieve: %v", err)
 	}

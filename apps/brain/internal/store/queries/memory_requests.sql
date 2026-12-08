@@ -59,25 +59,29 @@ SELECT coalesce(ts.memory, true)::bool AS memory, coalesce(ts.memory_user, true)
 FROM teams t LEFT JOIN team_settings ts ON ts.team_id = t.id
 WHERE t.id = sqlc.arg(team_id);
 
--- An owner's active memories, which a request is compared with.
+-- An owner's active memories, which a request is compared with: newest
+-- first, so a list cut short keeps what was said last.
 -- name: ListOwnerActiveMemories :many
-SELECT id, text FROM memories
+SELECT id, text, always, coalesce(to_char(valid_until, 'YYYY-MM-DD'), '')::text AS valid_until FROM memories
 WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope) AND status = 'active'
   AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
   AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
-ORDER BY created_at, id
+ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 
 -- New memories proposed for an owner and waiting for approval, which a
--- request may say the same as.
+-- request may say the same as. Newest first.
 -- name: ListOwnerWaitingMemories :many
-SELECT id, (after -> 'memory' ->> 'text')::text AS text FROM improvement_proposals
+SELECT id, (after -> 'memory' ->> 'text')::text AS text,
+       coalesce((after -> 'memory' ->> 'always')::bool, false)::bool AS always,
+       coalesce(after -> 'memory' ->> 'valid_until', '')::text AS valid_until
+FROM improvement_proposals
 WHERE team_id = sqlc.arg(team_id) AND status = 'waiting' AND kind = 'memory_new'
   AND after -> 'memory' ->> 'scope' = sqlc.arg(scope)::text
   AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM sqlc.narg(agent_id)::uuid::text
   AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM sqlc.narg(session_id)::uuid::text
-ORDER BY created_at, id
+ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 
 -- What the run was asked, for making a request clear on its own.

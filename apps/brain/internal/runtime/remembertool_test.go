@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -22,10 +24,12 @@ type fakeRequests struct {
 	outsider bool
 	// guest is a person who may not write their own memory.
 	guest bool
+	// fail is what the store answers every insert with.
+	fail error
 }
 
 func (f *fakeRequests) MemberMay(_ context.Context, arg db.MemberMayParams) (bool, error) {
-	return arg.Action == memoryWrite && !f.guest, nil
+	return arg.Action == memory.WriteAction && !f.guest, nil
 }
 
 func (f *fakeRequests) CountRunMemoryRequests(_ context.Context, runID uuid.UUID) (int32, error) {
@@ -43,6 +47,9 @@ func (f *fakeRequests) CountRunMemoryRequests(_ context.Context, runID uuid.UUID
 func (f *fakeRequests) InsertMemoryRequest(_ context.Context, arg db.InsertMemoryRequestParams) (uuid.UUID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		return uuid.Nil, f.fail
+	}
 	f.queued = append(f.queued, arg)
 	return uuid.New(), nil
 }
@@ -325,6 +332,21 @@ func TestRememberIsReservedWhereItIsHeld(t *testing.T) {
 		if got := reserved(RememberToolName, reservedFor{remember: held}); got != held {
 			t.Errorf("%s: an MCP tool named remember reserved = %v, want %v", name, got, held)
 		}
+	}
+}
+
+// A store that fails is told to the agent plainly: what the store said stays
+// in the error's cause, out of what the model reads.
+func TestAStoreFailureIsToldPlainly(t *testing.T) {
+	f := newRememberFixture()
+	cause := errors.New(`ERROR: duplicate key value violates unique constraint "memory_requests_pkey" (SQLSTATE 23505)`)
+	f.store.fail = cause
+	_, err := f.call(t, nil, map[string]any{"text": "Prod runs on GKE.", "scope": "team"})
+	if err == nil || strings.Contains(err.Error(), "SQLSTATE") || !strings.Contains(err.Error(), "try again later") {
+		t.Errorf("err = %v, want a plain refusal", err)
+	}
+	if !errors.Is(err, cause) {
+		t.Error("the store's error is not the cause")
 	}
 }
 

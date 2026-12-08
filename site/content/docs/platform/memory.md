@@ -109,8 +109,9 @@ within a minute, and may still be refused.
 
 - **Your own**, asked in your own chat with the agent, is kept for you
   without anyone approving it, as long as you may write your own by hand: a
-  guest keeps none, and an agent asking for a guest is refused on the spot. Nowhere else can an agent ask for your memory: not in a
-  group, not in someone else's chat, not in a schedule's.
+  guest keeps none, and an agent asking for a guest is refused on the spot.
+  Nowhere else can an agent ask for your memory: not in a group, not in
+  someone else's chat, not in a schedule's.
 - **The team's, an agent's or a group conversation's** waits under
   **Improvements** until someone approves it. Deciding it takes
   `improvement:approve` and what writing that memory by hand takes, above; a
@@ -132,16 +133,18 @@ model, or its model if it has none:
   "tomorrow" becomes the date it means, and "until Friday" its last day.
 - **Compared with what its owner already remembers,** and with what is
   already waiting for approval for it. A duplicate is not kept or proposed
-  twice, even when several runs ask for the same fact at once, and a fact
-  that replaces or corrects one edits that memory rather than adding
-  another. Only a correction that gives nothing true to keep drops a memory;
-  one that says what is true replaces it.
+  twice, even when several runs ask for the same fact at once, as long as
+  the model words it the same way each time. A fact that replaces or
+  corrects one edits that memory rather than adding another. Only a
+  correction that gives nothing true to keep drops a memory; one that says
+  what is true replaces it.
 
 A run asks at most 10 times. An agent of a team with no model has no
 `remember`, since nothing could sort what it asks. Nobody is told later when
 a request was refused. A refused or duplicate request is deleted 30 days
-after it was sorted; one that was kept or proposed is kept, as the record of
-who asked, until its team, its person or their own memories go.
+after it was sorted. One that was kept or proposed is kept as the record of
+who asked: a request for your own memory until you forget everything or leave
+the team, and any other until its team is deleted or the person who asked is.
 
 ## Settings
 

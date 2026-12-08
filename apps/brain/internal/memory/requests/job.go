@@ -53,16 +53,20 @@ const (
 	// A workflow id holds the quarter hour it was queued in: a request
 	// kicked and swept within it is sorted once, and one whose try ended
 	// without finishing is queued again in a later one. The sweep leaves a
-	// request whose workflow is still queued or running to it.
+	// request whose workflow is still queued or running to it, for a while.
 	idEvery = 15 * time.Minute
+	// busyFor is how long a workflow queued or running, and not touched
+	// since, is left to finish. Past it, it is taken as lost with its
+	// worker: each worker is an executor of its own, and none recovers
+	// another's.
+	busyFor = 30 * time.Minute
+
+	// reasonChars is the most of the model's reason kept.
+	reasonChars = 500
 
 	// settledAfterDays is how long a refused or duplicate request is kept,
 	// for whoever asks why; nothing else points at one.
 	settledAfterDays = 30
-
-	// memoryWrite is what keeping a memory of one's own takes, as writing
-	// it by hand does: a guest keeps none.
-	memoryWrite = "memory:write"
 )
 
 // The statuses a request finishes with.
@@ -178,7 +182,8 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 			return Outcome{}, fmt.Errorf("reading the owner's memories waiting for approval: %w", err)
 		}
 	}
-	a := ask{request: req, owner: name, owned: handles(rows, waiting), zone: set.Timezone}
+	a := ask{request: req, owner: name, zone: set.Timezone}
+	a.owned, a.cut = handles(rows, waiting)
 	a.today = s.now().In(zone(set.Timezone)).Format(time.DateOnly)
 	if err := s.conversation(ctx, req, &a); err != nil {
 		return Outcome{}, err
@@ -186,6 +191,9 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 
 	v, err := s.model.sort(ctx, model, a)
 	if final(err) {
+		// The team's model or gateway wants a person's look; the agent was
+		// told nothing of it.
+		s.logger.WarnContext(ctx, "A memory request was refused for the model's answer", "request", id, "team", req.TeamID, "error", err)
 		return refused(err.Error()), nil
 	}
 	if err != nil {
@@ -225,9 +233,13 @@ func (s *Sorter) conversation(ctx context.Context, req db.MemoryRequest, a *ask)
 // target held to the list it was given, so the model cannot point at another
 // owner's memory.
 func decide(v Verdict, list []owned, req db.MemoryRequest) Outcome {
-	// The reason is stored and shown; one that quotes a secret is not.
+	// The reason is stored and shown: one that quotes a secret is not, and
+	// one too long is cut.
 	if memory.LooksSecret(v.Reason) != "" {
 		v.Reason = ""
+	}
+	if r := []rune(v.Reason); len(r) > reasonChars {
+		v.Reason = string(r[:reasonChars]) + "…"
 	}
 	if why := vet(v, req); why != "" {
 		return refused(why)
@@ -401,6 +413,15 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 	if err != nil {
 		return refusal(err.Error()), nil
 	}
+	// Everything below reads the owner's memories, and those waiting, under
+	// the owner's lock, as writing one does: requests finished at once see
+	// each other's.
+	agentID, sessionID, userID := owner.IDs()
+	if err := q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{
+		TeamID: req.TeamID, Scope: string(owner.Scope), AgentID: agentID, SessionID: sessionID, UserID: userID,
+	}); err != nil {
+		return settled{}, fmt.Errorf("holding the owner's memories: %w", err)
+	}
 	st := settling{q: q, req: req, owner: owner, set: set}
 
 	if o.Relation == relationDuplicate {
@@ -408,14 +429,13 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 		if err != nil || same.status != "" {
 			return same, err
 		}
-		// What it repeats is gone since: it is new, if the model wrote it.
+		// What it repeats is gone since: it is new, in the model's words or,
+		// with none, the request's own.
 		if o.Text == "" {
-			return refusal("what it repeats is gone since it was asked"), nil
+			o.Text = req.Text
 		}
 		o.Relation, o.Target, o.Waiting = relationNew, nil, false
 	}
-	// Only a correction has no text of its own: the table holds a request to
-	// that.
 	drop := req.Text == "" && o.Text == "" && o.Relation == relationCorrects
 	// The model wrote the text kept: it meets the rules the request met.
 	if why := screen(o.Text, int(set.MaxChars), drop); why != "" {
@@ -432,13 +452,17 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 
 	draft := memory.Draft{Text: o.Text, Always: req.Always, ValidUntil: until}
 	if owner.Scope == memory.User {
-		return s.keep(ctx, st, draft, target)
+		if may, err := s.mayKeep(ctx, st); err != nil || !may {
+			return refusal(memory.MayNotKeep), err
+		}
 	}
 	if target == nil {
-		same, err := s.waitingSame(ctx, st, draft.Text)
-		if err != nil || same != nil {
-			return settled{status: statusDuplicate, reason: waitingReason, proposal: same}, err
+		if same, err := s.same(ctx, st, draft); err != nil || same.status != "" {
+			return same, err
 		}
+	}
+	if owner.Scope == memory.User {
+		return s.keep(ctx, st, draft, target)
 	}
 	return s.propose(ctx, st, o.Reason, draft, target)
 }
@@ -464,14 +488,27 @@ func (s *Sorter) repeats(ctx context.Context, st settling, o Outcome) (settled, 
 		}
 		return settled{}, nil
 	}
-	m, err := st.q.GetMemory(ctx, db.GetMemoryParams{TeamID: st.req.TeamID, ID: *o.Target})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (m.Status != memory.Active || memory.OwnerOf(m) != st.owner)) {
-		return settled{}, nil
-	}
-	if err != nil {
-		return settled{}, fmt.Errorf("reading the memory it repeats: %w", err)
+	m, err := s.activeOf(ctx, st, *o.Target)
+	if err != nil || m == nil {
+		return settled{}, err
 	}
 	return settled{status: statusDuplicate, duplicateOf: o.Target}, nil
+}
+
+// activeOf is the memory id names while it is active and the owner's; nil
+// when it is gone, replaced, or another owner's.
+func (s *Sorter) activeOf(ctx context.Context, st settling, id uuid.UUID) (*db.Memory, error) {
+	m, err := st.q.GetMemory(ctx, db.GetMemoryParams{TeamID: st.req.TeamID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading memory %s: %w", id, err)
+	}
+	if m.Status != memory.Active || memory.OwnerOf(m) != st.owner {
+		return nil, nil
+	}
+	return &m, nil
 }
 
 func (s *Sorter) waiting(ctx context.Context, st settling) ([]db.ListOwnerWaitingMemoriesRow, error) {
@@ -485,28 +522,53 @@ func (s *Sorter) waiting(ctx context.Context, st settling) ([]db.ListOwnerWaitin
 	return rows, nil
 }
 
-// waitingSame is a proposal waiting for approval that says the same as text,
-// read under the owner's lock: requests for one fact finished at once, each
-// sorted before any was proposed, make one proposal, not one each.
-func (s *Sorter) waitingSame(ctx context.Context, st settling, text string) (*uuid.UUID, error) {
+// same is a new memory settled as a duplicate of one that says the same
+// already: active and still holding, or waiting for approval. Read under the
+// owner's lock, it catches what was kept, approved or proposed since the
+// request was sorted, by another request for the same fact as well. The same
+// is the same text, both always or neither, and the same last day.
+func (s *Sorter) same(ctx context.Context, st settling, d memory.Draft) (settled, error) {
+	until := ""
+	if d.ValidUntil != nil {
+		until = d.ValidUntil.Format(time.DateOnly)
+	}
 	agentID, sessionID, userID := st.owner.IDs()
-	if err := st.q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{
+	active, err := st.q.ListOwnerActiveMemories(ctx, db.ListOwnerActiveMemoriesParams{
 		TeamID: st.req.TeamID, Scope: string(st.owner.Scope), AgentID: agentID, SessionID: sessionID, UserID: userID,
-	}); err != nil {
-		return nil, fmt.Errorf("holding the owner's memories: %w", err)
-	}
-	rows, err := s.waiting(ctx, st)
+		PageSize: st.set.MaxPerOwner,
+	})
 	if err != nil {
-		return nil, err
+		return settled{}, fmt.Errorf("reading the owner's memories: %w", err)
 	}
-	want := strings.ToLower(oneLine(text))
-	for _, r := range rows {
-		if strings.ToLower(oneLine(r.Text)) == want {
-			id := r.ID
-			return &id, nil
+	// One that has ended is never the same: its last day has passed, and a
+	// draft's last day has not.
+	for _, m := range active {
+		if sameDraft(m.Text, m.Always, m.ValidUntil, d.Text, d.Always, until) {
+			id := m.ID
+			return settled{status: statusDuplicate, duplicateOf: &id}, nil
 		}
 	}
-	return nil, nil
+	if st.owner.Scope == memory.User {
+		return settled{}, nil
+	}
+	waiting, err := s.waiting(ctx, st)
+	if err != nil {
+		return settled{}, err
+	}
+	for _, w := range waiting {
+		if sameDraft(w.Text, w.Always, w.ValidUntil, d.Text, d.Always, until) {
+			id := w.ID
+			return settled{status: statusDuplicate, reason: waitingReason, proposal: &id}, nil
+		}
+	}
+	return settled{}, nil
+}
+
+// sameDraft is whether two memories say the same: their text alike but for
+// case and spacing, and their always and last day equal.
+func sameDraft(text string, always bool, until, otherText string, otherAlways bool, otherUntil string) bool {
+	return always == otherAlways && until == otherUntil &&
+		strings.EqualFold(oneLine(text), oneLine(otherText))
 }
 
 // target is the memory the outcome replaces or corrects, read again now: one
@@ -515,14 +577,14 @@ func (s *Sorter) target(ctx context.Context, st settling, o Outcome) (*db.Memory
 	if o.Target == nil {
 		return nil, "", nil
 	}
-	m, err := st.q.GetMemory(ctx, db.GetMemoryParams{TeamID: st.req.TeamID, ID: *o.Target})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (m.Status != memory.Active || memory.OwnerOf(m) != st.owner)) {
-		return nil, "the memory it " + o.Relation + " changed since it was asked", nil
-	}
+	m, err := s.activeOf(ctx, st, *o.Target)
 	if err != nil {
 		return nil, "", fmt.Errorf("reading the memory it %s: %w", o.Relation, err)
 	}
-	return &m, "", nil
+	if m == nil {
+		return nil, "the memory it " + o.Relation + " changed since it was asked", nil
+	}
+	return m, "", nil
 }
 
 // until reads the date a fact ends, refusing one passed already: in the
@@ -542,26 +604,35 @@ func (s *Sorter) until(day, zoneName string) (*time.Time, error) {
 	return &t, nil
 }
 
+// mayKeep is whether the person who asked may keep a memory of their own,
+// as they may write one by hand: a guest, or someone who has left, may not.
+func (s *Sorter) mayKeep(ctx context.Context, st settling) (bool, error) {
+	may, err := st.q.MemberMay(ctx, db.MemberMayParams{TeamID: st.req.TeamID, UserID: st.owner.UserID, Action: memory.WriteAction})
+	if err != nil {
+		return false, fmt.Errorf("checking the person may keep a memory: %w", err)
+	}
+	return may, nil
+}
+
 // keep writes a person's own memory, which they asked for themselves: a new
-// one, one replacing another, or one deleted that was wrong. They may keep
-// one only while they may write their own by hand.
+// one, one replacing another, or one deleted that was wrong.
 func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *db.Memory) (settled, error) {
 	req, owner := st.req, st.owner
-	may, err := st.q.MemberMay(ctx, db.MemberMayParams{TeamID: req.TeamID, UserID: owner.UserID, Action: memoryWrite})
-	if err != nil {
-		return settled{}, fmt.Errorf("checking the person may keep a memory: %w", err)
-	}
-	if !may {
-		return refusal(mayNotKeep), nil
-	}
 	from := memory.Origin{By: owner.UserID, Source: memory.SourceRun, FromRun: req.RunID}
-	var m db.Memory
+	var (
+		m   db.Memory
+		err error
+	)
 	switch {
 	case target == nil:
 		m, err = s.memory.AddIn(ctx, st.q, req.TeamID, owner, d, from)
 	case d.Text == "":
-		if _, err := st.q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: req.TeamID, ID: target.ID, UserID: &owner.UserID}); err != nil {
+		n, err := st.q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: req.TeamID, ID: target.ID, UserID: &owner.UserID})
+		if err != nil {
 			return settled{}, fmt.Errorf("deleting the memory it corrects: %w", err)
+		}
+		if n == 0 {
+			return refusal("the memory it corrects changed since it was asked"), nil
 		}
 		return settled{status: statusKept, reason: "the memory it corrects was deleted"}, nil
 	default:
@@ -575,9 +646,6 @@ func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *
 	}
 	return settled{status: statusKept, memory: &m.ID}, nil
 }
-
-// mayNotKeep is why a person who may not write their own memory keeps none.
-const mayNotKeep = "the person who asked may not keep memories of their own (memory:write)"
 
 // propose puts any other memory in the Improvements queue: a new one, an
 // edit of the memory it replaces or corrects, or a drop of one that was
@@ -626,9 +694,10 @@ type Job struct {
 	// enqueue queues a request on the memory queue; set once the job
 	// registers, and by tests.
 	enqueue func(id uuid.UUID, at time.Time) error
-	// busy is the requests whose workflow is queued or running, which the
-	// sweep leaves to it; nil, it leaves none.
-	busy func() (map[uuid.UUID]bool, error)
+	// busy is the requests whose workflow is queued or running and was
+	// touched since a time, which the sweep leaves to it; nil, it leaves
+	// none.
+	busy func(since time.Time) (map[uuid.UUID]bool, error)
 }
 
 func NewJob(s *Sorter) *Job { return &Job{sorter: s} }
@@ -645,7 +714,7 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	dbos.RegisterWorkflow(d, j.request, dbos.WithWorkflowName(Workflow))
 	dbos.RegisterWorkflow(d, j.sweep, dbos.WithWorkflowName(sweepWorkflow))
 	j.enqueue = func(id uuid.UUID, at time.Time) error { return enqueue(d, id, at) }
-	j.busy = func() (map[uuid.UUID]bool, error) { return busy(d) }
+	j.busy = func(since time.Time) (map[uuid.UUID]bool, error) { return busy(d, since) }
 	return []dbos.ScheduleSpec{j.schedule()}, nil
 }
 
@@ -696,14 +765,16 @@ func (j *Job) sweep(ctx dbos.Context, in dbos.ScheduledWorkflowInput) (string, e
 // run and not being sorted now, refuses those tried for a day, and once an
 // hour deletes those settled a month ago.
 func (j *Job) sweepOnce(ctx context.Context, now time.Time) error {
+	var failed []error
 	var running map[uuid.UUID]bool
 	if j.busy != nil {
 		var err error
-		if running, err = j.busy(); err != nil {
-			return fmt.Errorf("listing the memory requests being sorted: %w", err)
+		// Without the list, every request is queued: one sorted already is
+		// finished once all the same.
+		if running, err = j.busy(now.Add(-busyFor)); err != nil {
+			failed = append(failed, fmt.Errorf("listing the memory requests being sorted: %w", err))
 		}
 	}
-	var failed []error
 	after := db.ListUnstartedMemoryRequestsParams{AfterSeconds: int32(unstartedAfter.Seconds()), PageSize: sweepPage}
 	for {
 		rows, err := j.sorter.store.ListUnstartedMemoryRequests(ctx, after)
@@ -729,29 +800,49 @@ func (j *Job) sweepOnce(ctx context.Context, now time.Time) error {
 		last := rows[len(rows)-1]
 		after.AfterCreated, after.AfterID = last.CreatedAt, last.ID
 	}
-	if now.UTC().Minute() == 0 {
-		if _, err := j.sorter.store.DeleteSettledMemoryRequests(ctx, settledAfterDays); err != nil {
-			failed = append(failed, fmt.Errorf("deleting settled memory requests: %w", err))
-		}
+	if err := j.purgeSettled(ctx, now); err != nil {
+		failed = append(failed, err)
 	}
 	return errors.Join(failed...)
 }
 
-// busy is the requests whose workflow DBOS has queued, delayed or running.
-func busy(c dbos.Client) (map[uuid.UUID]bool, error) {
+// purgeSettled deletes, on the hour, the requests refused or found a
+// duplicate a month ago.
+func (j *Job) purgeSettled(ctx context.Context, now time.Time) error {
+	if now.UTC().Minute() != 0 {
+		return nil
+	}
+	if _, err := j.sorter.store.DeleteSettledMemoryRequests(ctx, settledAfterDays); err != nil {
+		return fmt.Errorf("deleting settled memory requests: %w", err)
+	}
+	return nil
+}
+
+// busy is the requests whose workflow DBOS has queued, delayed or running,
+// touched since a time.
+func busy(c dbos.Client, since time.Time) (map[uuid.UUID]bool, error) {
 	ws, err := dbos.ListWorkflows(c, dbos.WithFilterName(Workflow),
 		dbos.WithFilterStatus(dbos.WorkflowStatusEnqueued, dbos.WorkflowStatusPending, dbos.WorkflowStatusDelayed),
 		dbos.WithFilterLoadInput(false), dbos.WithFilterLoadOutput(false))
 	if err != nil {
 		return nil, err
 	}
+	return busyIn(ws, since), nil
+}
+
+// busyIn is the requests of the workflows touched since a time: created or
+// updated then. One untouched since is taken as lost.
+func busyIn(ws []dbos.WorkflowStatus, since time.Time) map[uuid.UUID]bool {
 	out := make(map[uuid.UUID]bool, len(ws))
 	for _, w := range ws {
+		if w.CreatedAt.Before(since) && w.UpdatedAt.Before(since) {
+			continue
+		}
 		if id, ok := requestOf(w.ID); ok {
 			out[id] = true
 		}
 	}
-	return out, nil
+	return out
 }
 
 // requestOf is the request a workflow id names, as workflowID wrote it.

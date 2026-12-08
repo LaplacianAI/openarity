@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/robfig/cron/v3"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
@@ -184,19 +186,22 @@ func (w *world) remember(t *testing.T, o memory.Owner, text string) uuid.UUID {
 	return m.ID
 }
 
-// waitForLockWaiters waits, a while at most, for n transactions to wait on an
-// advisory lock. A lock nobody waits on lets it give up and go on.
+// waitForLockWaiters waits for n transactions of this database to wait on
+// an advisory lock, and fails when they never do: nothing then took it.
 func (w *world) waitForLockWaiters(t *testing.T, n int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting int
-		w.scan(t, &waiting, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`)
+		w.scan(t, &waiting, `SELECT count(*) FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)
 		if waiting >= n {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	t.Errorf("%d did not wait on the owner's lock", n)
 }
 
 func keep(relation, text, target string) Verdict {
@@ -790,6 +795,14 @@ func TestAReasonWithASecretIsNotKept(t *testing.T) {
 	if f := w.finished(t, id); f.Status != "refused" || f.Reason == nil || strings.Contains(*f.Reason, "AKIA") {
 		t.Errorf("finished = %+v, want refused without the key", f)
 	}
+
+	// One too long is cut.
+	long := w.ask(t, "team", "Remember the release train.", false)
+	w.answers(t, Verdict{Verdict: "refuse", Reason: strings.Repeat("a passing remark ", 60), Relation: relationNew})
+	w.sort(t, long)
+	if f := w.finished(t, long); f.Reason == nil || len([]rune(*f.Reason)) > reasonChars+1 {
+		t.Errorf("a long reason kept whole: %d characters", len([]rune(*f.Reason)))
+	}
 }
 
 // An end date is held to UTC as well as the team's day, since memories are
@@ -950,8 +963,9 @@ func TestADuplicateOfWhatIsGoneIsNew(t *testing.T) {
 	w.answers(t, keep(relationNew, "Deploys freeze on Fridays.", ""))
 	w.sort(t, other)
 
+	// Newest first: p1 is the other, p2 the one rejected below.
 	again := w.ask(t, "team", "Prod is on GKE, really.", false)
-	w.answers(t, keep(relationDuplicate, "Prod runs on GKE.", "p1"))
+	w.answers(t, keep(relationDuplicate, "Prod runs on GKE.", "p2"))
 	o, err = w.sorter.Sort(t.Context(), again)
 	if err != nil {
 		t.Fatal(err)
@@ -975,7 +989,7 @@ func TestTheSweepLeavesWhatIsBeingSorted(t *testing.T) {
 	var queued []uuid.UUID
 	j := NewJob(w.sorter)
 	j.enqueue = func(id uuid.UUID, _ time.Time) error { queued = append(queued, id); return nil }
-	j.busy = func() (map[uuid.UUID]bool, error) { return map[uuid.UUID]bool{sorting: true}, nil }
+	j.busy = func(time.Time) (map[uuid.UUID]bool, error) { return map[uuid.UUID]bool{sorting: true}, nil }
 	if err := j.sweepOnce(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -996,6 +1010,10 @@ func TestAWorkflowIsARequestsQuarterHour(t *testing.T) {
 	if workflowID(id, at(14, 59)) == workflowID(id, at(15, 1)) {
 		t.Error("14:59 and 15:01 are one workflow")
 	}
+	edge := time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)
+	if workflowID(id, edge.Add(-time.Millisecond)) == workflowID(id, edge) {
+		t.Error("14:59:59.999 and 15:00:00 are one workflow")
+	}
 	if got, ok := requestOf(workflowID(id, at(9, 0))); !ok || got != id {
 		t.Errorf("requestOf = %s, %v; want %s", got, ok, id)
 	}
@@ -1010,13 +1028,273 @@ func TestAWorkflowIsARequestsQuarterHour(t *testing.T) {
 // there are more, rather than the model's context outgrown.
 func TestALongListIsCut(t *testing.T) {
 	w := newWorld(t)
-	w.exec(t, `INSERT INTO memories (team_id, scope, text, created_by, source)
-		SELECT $1, 'team', 'Fact ' || n || ' ' || repeat('x', 480), $2, 'person' FROM generate_series(1, 80) n`, w.team, w.user)
+	w.exec(t, `INSERT INTO memories (team_id, scope, text, created_by, source, created_at)
+		SELECT $1, 'team', 'Fact ' || n || ' ' || repeat('x', 480), $2, 'person', now() - (80 - n) * interval '1 second'
+		FROM generate_series(1, 80) n`, w.team, w.user)
 	id := w.ask(t, "team", "Prod runs on GKE.", false)
 	w.answers(t, keep(relationNew, "Prod runs on GKE.", ""))
 	w.sort(t, id)
 	got := w.model.asked[0].Messages[0].Content[0].Text
 	if !strings.Contains(got, "(more not shown)") || len(got) > listChars+contextChars+4000 {
 		t.Errorf("told %d characters, want the list cut at %d", len(got), listChars)
+	}
+	if !strings.Contains(got, "m1: Fact 80 ") {
+		t.Error("the newest memory is not first")
+	}
+	// A memory cut from the list is not one the model can name.
+	cut := w.ask(t, "team", "Fact 1 changed.", false)
+	w.answers(t, keep(relationReplaces, "Fact 1 is new.", "m80"))
+	w.sort(t, cut)
+	if f := w.finished(t, cut); f.Status != "refused" || f.Reason == nil || !strings.Contains(*f.Reason, "not one of its owner's") {
+		t.Errorf("naming one not shown: %+v, want refused", f)
+	}
+}
+
+// A workflow queued or running is left to its worker while it was touched
+// lately; one untouched since is taken as lost with its worker, and its
+// request queued again.
+func TestAWorkflowLeftAloneTooLongIsLost(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	fresh, updated, stale, never := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	ws := []dbos.WorkflowStatus{
+		{ID: workflowID(fresh, now), CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute)},
+		{ID: workflowID(updated, now), CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute)},
+		{ID: workflowID(stale, now), CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
+		{ID: workflowID(never, now)},
+		{ID: "improve:" + uuid.NewString(), CreatedAt: now},
+	}
+	got := busyIn(ws, now.Add(-busyFor))
+	if !got[fresh] || !got[updated] || got[stale] || got[never] || len(got) != 2 {
+		t.Errorf("busy = %v, want only %s and %s", got, fresh, updated)
+	}
+}
+
+// The sweep goes on without the list of workflows: a request tried for a
+// day is still refused, and settled ones still deleted.
+func TestTheSweepGoesOnWithoutTheBusyList(t *testing.T) {
+	w := newWorld(t)
+	old := w.ask(t, "team", "Asked yesterday.", false)
+	w.exec(t, `UPDATE memory_requests SET created_at = now() - interval '25 hours' WHERE id = $1`, old)
+	settled := w.ask(t, "team", "Long ago.", false)
+	w.exec(t, `UPDATE memory_requests SET status = 'refused', created_at = now() - interval '40 days', finished_at = now() - interval '31 days' WHERE id = $1`, settled)
+	j := NewJob(w.sorter)
+	j.enqueue = func(uuid.UUID, time.Time) error { return nil }
+	j.busy = func(time.Time) (map[uuid.UUID]bool, error) { return nil, errors.New("system database unreachable") }
+	if err := j.sweepOnce(t.Context(), time.Now().Truncate(time.Hour)); err == nil {
+		t.Error("the sweep hid the busy list's failure")
+	}
+	if f := w.finished(t, old); f.Status != "refused" {
+		t.Errorf("a day-old request is %s, want refused", f.Status)
+	}
+	var n int
+	w.scan(t, &n, `SELECT count(*) FROM memory_requests WHERE id = $1`, settled)
+	if n != 0 {
+		t.Error("a settled request was kept")
+	}
+}
+
+// A request for what a memory already says, kept or approved since it was
+// sorted, is its duplicate: a proposal approved meanwhile makes no second
+// card.
+func TestAFactApprovedMeanwhileIsADuplicate(t *testing.T) {
+	w := newWorld(t)
+	first := w.ask(t, "team", "Deploys freeze on Fridays.", false)
+	w.answers(t, keep(relationNew, "Deploys freeze on Fridays.", ""))
+	w.sort(t, first)
+	proposal := *w.finished(t, first).Proposal
+
+	again := w.ask(t, "team", "No deploys on Friday.", false)
+	w.answers(t, keep(relationDuplicate, "Deploys freeze on Fridays.", "p1"))
+	o, err := w.sorter.Sort(t.Context(), again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proposals.NewDecider(w.store, nil, nil).WithClock(func() time.Time { return today }).
+		Decide(t.Context(), w.team, proposal, w.user, proposals.ActionApprove); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if err := w.sorter.Finish(t.Context(), again, o); err != nil {
+		t.Fatal(err)
+	}
+	var kept uuid.UUID
+	w.scan(t, &kept, `SELECT id FROM memories WHERE team_id = $1 AND status = 'active'`, w.team)
+	if f := w.finished(t, again); f.Status != "duplicate" || f.DuplicateOf == nil || *f.DuplicateOf != kept {
+		t.Errorf("finished = %+v, want a duplicate of the approved memory %s", f, kept)
+	}
+	var n int
+	w.scan(t, &n, `SELECT count(*) FROM improvement_proposals WHERE team_id = $1`, w.team)
+	if n != 1 {
+		t.Errorf("%d proposals, want the one approved", n)
+	}
+}
+
+// A person's own requests for one fact finished at once keep one memory.
+func TestYourOwnFactAskedAtOnceIsKeptOnce(t *testing.T) {
+	w := newWorld(t)
+	var ids []uuid.UUID
+	var outcomes []Outcome
+	for range 4 {
+		id := w.ask(t, "user", "I work in IST.", false)
+		w.answers(t, keep(relationNew, "Priya works in IST.", ""))
+		o, err := w.sorter.Sort(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, outcomes = append(ids, id), append(outcomes, o)
+	}
+	var wg sync.WaitGroup
+	if err := w.store.InTx(t.Context(), func(q *db.Queries) error {
+		if err := q.LockMemoryOwner(t.Context(), db.LockMemoryOwnerParams{TeamID: w.team, Scope: "user", UserID: &w.user}); err != nil {
+			return err
+		}
+		for i := range ids {
+			wg.Go(func() {
+				if err := w.sorter.Finish(t.Context(), ids[i], outcomes[i]); err != nil {
+					t.Errorf("finish: %v", err)
+				}
+			})
+		}
+		w.waitForLockWaiters(t, len(ids))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	var n int
+	w.scan(t, &n, `SELECT count(*) FROM memories WHERE team_id = $1`, w.team)
+	if n != 1 {
+		t.Errorf("%d memories kept, want 1", n)
+	}
+}
+
+// The same is the same text, both always or neither, and the same last
+// day; a memory that has ended is not the same as one asked for now.
+func TestTheSameIsTheSameInEveryWay(t *testing.T) {
+	w := newWorld(t)
+	team := memory.Owner{Scope: memory.Team}
+	ended := w.remember(t, team, "Deploys freeze on Fridays.")
+	w.exec(t, `UPDATE memories SET valid_until = '2026-12-01' WHERE id = $1`, ended)
+	for name, c := range map[string]struct {
+		always bool
+		until  string
+	}{
+		"the one that ended, asked again": {false, ""},
+		"always":                          {true, ""},
+		"with a last day":                 {false, "2026-12-31"},
+	} {
+		id := w.ask(t, "team", "Deploys freeze on Fridays.", false)
+		w.exec(t, `UPDATE memory_requests SET always = $2 WHERE id = $1`, id, c.always)
+		v := keep(relationNew, "Deploys freeze on Fridays.", "")
+		v.ValidUntil = c.until
+		w.answers(t, v)
+		w.sort(t, id)
+		if f := w.finished(t, id); f.Status != "proposed" {
+			t.Errorf("%s: finished = %+v, want proposed, not the same", name, f)
+		}
+	}
+	// The same in every way, asked again, is the one waiting.
+	again := w.ask(t, "team", "deploys  FREEZE on fridays.", false)
+	w.exec(t, `UPDATE memory_requests SET always = true WHERE id = $1`, again)
+	w.answers(t, keep(relationNew, "deploys  FREEZE on fridays.", ""))
+	w.sort(t, again)
+	if f := w.finished(t, again); f.Status != "duplicate" || f.Proposal == nil {
+		t.Errorf("the same again: %+v, want the duplicate of one waiting", f)
+	}
+}
+
+// A duplicate whose memory is gone, with no text of the model's, is kept in
+// the request's own words rather than lost.
+func TestADuplicateWithNoTextFallsBackToTheRequest(t *testing.T) {
+	w := newWorld(t)
+	old := w.remember(t, memory.Owner{Scope: memory.Team}, "Prod runs on GKE.")
+	id := w.ask(t, "team", "Prod is on GKE.", false)
+	w.answers(t, keep(relationDuplicate, "", "m1"))
+	o, err := w.sorter.Sort(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.New(w.store).Drop(t.Context(), w.team, old, w.user); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.sorter.Finish(t.Context(), id, o); err != nil {
+		t.Fatal(err)
+	}
+	f := w.finished(t, id)
+	var text string
+	w.scan(t, &text, `SELECT after -> 'memory' ->> 'text' FROM improvement_proposals WHERE id = $1`, *f.Proposal)
+	if f.Status != "proposed" || text != "Prod is on GKE." {
+		t.Errorf("finished = %+v with %q, want proposed in the request's words", f, text)
+	}
+}
+
+// A guest's correction deletes none of their memories, and someone who
+// leaves the team takes their own requests with them, not the team's.
+func TestAGuestDeletesNothingAndALeaverTakesTheirOwn(t *testing.T) {
+	w := newWorld(t)
+	own := w.remember(t, memory.Owner{Scope: memory.User, UserID: w.user}, "Priya works in UTC.")
+	w.exec(t, `UPDATE team_members SET role = 'guest' WHERE team_id = $1 AND user_id = $2`, w.team, w.user)
+	id := w.ask(t, "user", "", true)
+	w.answers(t, keep(relationCorrects, "", "m1"))
+	w.sort(t, id)
+	var n int
+	w.scan(t, &n, `SELECT count(*) FROM memories WHERE id = $1`, own)
+	if f := w.finished(t, id); f.Status != "refused" || f.Reason == nil || !strings.Contains(*f.Reason, memory.WriteAction) || n != 1 {
+		t.Errorf("a guest's correction: %+v, %d left; want refused and the memory kept", f, n)
+	}
+
+	mine := w.ask(t, "user", "I work in IST.", false)
+	team := w.ask(t, "team", "Prod runs on GKE.", false)
+	if err := w.store.RemoveMember(t.Context(), w.team, w.user); err != nil {
+		t.Fatal(err)
+	}
+	var left, kept int
+	w.scan(t, &left, `SELECT count(*) FROM memory_requests WHERE id = $1`, mine)
+	w.scan(t, &kept, `SELECT count(*) FROM memory_requests WHERE id = $1`, team)
+	if left != 0 || kept != 1 {
+		t.Errorf("after leaving: own requests %d, team's %d; want 0 and 1", left, kept)
+	}
+}
+
+// Only a request refused or a duplicate for over 30 days is deleted; one
+// kept or proposed stays, however old.
+func TestOnlyWhatSettledAMonthAgoIsDeleted(t *testing.T) {
+	w := newWorld(t)
+	rows := map[string]struct {
+		status, finished string
+		gone             bool
+	}{
+		"refused 30 days and an hour ago": {"refused", "30 days 1 hour", true},
+		"a duplicate 31 days ago":         {"duplicate", "31 days", true},
+		"refused 29 days 23 hours ago":    {"refused", "29 days 23 hours", false},
+		"proposed 60 days ago":            {"proposed", "60 days", false},
+	}
+	ids := map[string]uuid.UUID{}
+	for name, r := range rows {
+		id := w.ask(t, "team", name, false)
+		w.exec(t, `UPDATE memory_requests SET status = $2, created_at = now() - interval '90 days',
+			finished_at = now() - $3::interval WHERE id = $1`, id, r.status, r.finished)
+		ids[name] = id
+	}
+	j := NewJob(w.sorter)
+	if err := j.purgeSettled(t.Context(), time.Now().Truncate(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range rows {
+		var n int
+		w.scan(t, &n, `SELECT count(*) FROM memory_requests WHERE id = $1`, ids[name])
+		if (n == 0) != r.gone {
+			t.Errorf("%s: deleted = %v, want %v", name, n == 0, r.gone)
+		}
+	}
+}
+
+// An endpoint's own words in a refusal are not stored.
+func TestAnEndpointsWordsAreNotStored(t *testing.T) {
+	w := newWorld(t)
+	w.model.err = &agent.ModelError{Status: 400, Code: "invalid key sk-" + strings.Repeat("a", 24)}
+	id := w.ask(t, "team", "Prod runs on GKE.", false)
+	w.sort(t, id)
+	if f := w.finished(t, id); f.Status != "refused" || f.Reason == nil || strings.Contains(*f.Reason, "sk-") || !strings.Contains(*f.Reason, "400") {
+		t.Errorf("finished = %+v, want refused with the status alone", f)
 	}
 }

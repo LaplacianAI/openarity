@@ -39,6 +39,19 @@ const (
 	Dropped  = "dropped"
 )
 
+// WriteAction is the permission writing a memory takes: the team's, a
+// conversation's, or one's own, by hand or by asking an agent. A guest has
+// none, so keeps no memory of their own.
+const WriteAction = "memory:write"
+
+// MayNotKeep is why someone without WriteAction keeps no memory of their own
+// when an agent asks for one.
+const MayNotKeep = "this person may not keep memories of their own (" + WriteAction + ")"
+
+// HasModel is whether a model setting names one to call: a name and the
+// tokens it may write.
+func HasModel(name *string, maxTokens *int32) bool { return name != nil && maxTokens != nil }
+
 // Where a memory came from.
 const (
 	// SourcePerson is a memory written by hand.

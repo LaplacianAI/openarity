@@ -260,12 +260,12 @@ func (q *Queries) InsertMemoryRequest(ctx context.Context, arg InsertMemoryReque
 }
 
 const listOwnerActiveMemories = `-- name: ListOwnerActiveMemories :many
-SELECT id, text FROM memories
+SELECT id, text, always, coalesce(to_char(valid_until, 'YYYY-MM-DD'), '')::text AS valid_until FROM memories
 WHERE team_id = $1 AND scope = $2 AND status = 'active'
   AND agent_id IS NOT DISTINCT FROM $3
   AND session_id IS NOT DISTINCT FROM $4
   AND user_id IS NOT DISTINCT FROM $5
-ORDER BY created_at, id
+ORDER BY created_at DESC, id DESC
 LIMIT $6
 `
 
@@ -279,11 +279,14 @@ type ListOwnerActiveMemoriesParams struct {
 }
 
 type ListOwnerActiveMemoriesRow struct {
-	ID   uuid.UUID
-	Text string
+	ID         uuid.UUID
+	Text       string
+	Always     bool
+	ValidUntil string
 }
 
-// An owner's active memories, which a request is compared with.
+// An owner's active memories, which a request is compared with: newest
+// first, so a list cut short keeps what was said last.
 func (q *Queries) ListOwnerActiveMemories(ctx context.Context, arg ListOwnerActiveMemoriesParams) ([]ListOwnerActiveMemoriesRow, error) {
 	rows, err := q.db.Query(ctx, listOwnerActiveMemories,
 		arg.TeamID,
@@ -300,7 +303,12 @@ func (q *Queries) ListOwnerActiveMemories(ctx context.Context, arg ListOwnerActi
 	var items []ListOwnerActiveMemoriesRow
 	for rows.Next() {
 		var i ListOwnerActiveMemoriesRow
-		if err := rows.Scan(&i.ID, &i.Text); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Text,
+			&i.Always,
+			&i.ValidUntil,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -312,12 +320,15 @@ func (q *Queries) ListOwnerActiveMemories(ctx context.Context, arg ListOwnerActi
 }
 
 const listOwnerWaitingMemories = `-- name: ListOwnerWaitingMemories :many
-SELECT id, (after -> 'memory' ->> 'text')::text AS text FROM improvement_proposals
+SELECT id, (after -> 'memory' ->> 'text')::text AS text,
+       coalesce((after -> 'memory' ->> 'always')::bool, false)::bool AS always,
+       coalesce(after -> 'memory' ->> 'valid_until', '')::text AS valid_until
+FROM improvement_proposals
 WHERE team_id = $1 AND status = 'waiting' AND kind = 'memory_new'
   AND after -> 'memory' ->> 'scope' = $2::text
   AND (after -> 'memory' ->> 'agent_id') IS NOT DISTINCT FROM $3::uuid::text
   AND (after -> 'memory' ->> 'session_id') IS NOT DISTINCT FROM $4::uuid::text
-ORDER BY created_at, id
+ORDER BY created_at DESC, id DESC
 LIMIT $5
 `
 
@@ -330,12 +341,14 @@ type ListOwnerWaitingMemoriesParams struct {
 }
 
 type ListOwnerWaitingMemoriesRow struct {
-	ID   uuid.UUID
-	Text string
+	ID         uuid.UUID
+	Text       string
+	Always     bool
+	ValidUntil string
 }
 
 // New memories proposed for an owner and waiting for approval, which a
-// request may say the same as.
+// request may say the same as. Newest first.
 func (q *Queries) ListOwnerWaitingMemories(ctx context.Context, arg ListOwnerWaitingMemoriesParams) ([]ListOwnerWaitingMemoriesRow, error) {
 	rows, err := q.db.Query(ctx, listOwnerWaitingMemories,
 		arg.TeamID,
@@ -351,7 +364,12 @@ func (q *Queries) ListOwnerWaitingMemories(ctx context.Context, arg ListOwnerWai
 	var items []ListOwnerWaitingMemoriesRow
 	for rows.Next() {
 		var i ListOwnerWaitingMemoriesRow
-		if err := rows.Scan(&i.ID, &i.Text); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Text,
+			&i.Always,
+			&i.ValidUntil,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

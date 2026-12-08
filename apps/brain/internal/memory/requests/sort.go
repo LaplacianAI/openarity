@@ -90,15 +90,27 @@ type owned struct {
 	waiting bool
 }
 
-func handles(rows []db.ListOwnerActiveMemoriesRow, pending []db.ListOwnerWaitingMemoriesRow) []owned {
-	out := make([]owned, 0, len(rows)+len(pending))
+// handles is the owner's memories and those waiting as the model is shown
+// them, each list as much as fits in listChars, newest first; cut says which
+// list had more. A handle the model was not shown is not one it can name.
+func handles(rows []db.ListOwnerActiveMemoriesRow, pending []db.ListOwnerWaitingMemoriesRow) (out []owned, cut [2]bool) {
+	size := 0
 	for i, r := range rows {
+		if size += len(r.Text); size > listChars {
+			cut[0] = true
+			break
+		}
 		out = append(out, owned{handle: fmt.Sprintf("m%d", i+1), id: r.ID, text: r.Text})
 	}
+	size = 0
 	for i, p := range pending {
+		if size += len(p.Text); size > listChars {
+			cut[1] = true
+			break
+		}
 		out = append(out, owned{handle: fmt.Sprintf("p%d", i+1), id: p.ID, text: p.Text, waiting: true})
 	}
-	return out
+	return out, cut
 }
 
 // tagLike is anything that would read as one of the tags the model is
@@ -115,12 +127,14 @@ func uninert(s string) string { return strings.ReplaceAll(s, "<\u200b", "<") }
 // ask is what the model is asked: the request, its owner's memories, today,
 // who spoke and what was said.
 type ask struct {
-	request  db.MemoryRequest
-	owner    string
-	speaker  string
-	today    string
-	zone     string
-	owned    []owned
+	request db.MemoryRequest
+	owner   string
+	speaker string
+	today   string
+	zone    string
+	owned   []owned
+	// cut says the memories, then those waiting, had more than shown.
+	cut      [2]bool
 	input    string
 	messages []db.ListSessionHistoryRow
 }
@@ -131,8 +145,8 @@ func (a ask) user() string {
 	fmt.Fprintf(&b, "The request, for %s:\n", a.owner)
 	fmt.Fprintf(&b, "<request speaker=%q always=%t correction=%t>\n%s\n</request>\n\n",
 		inert(a.speaker), a.request.Always, a.request.Correction, inert(a.request.Text))
-	a.list(&b, "The owner's memories", "memories", false)
-	a.list(&b, "Proposed for the owner and waiting for approval", "waiting", true)
+	a.list(&b, "The owner's memories, newest first", "memories", false)
+	a.list(&b, "Proposed for the owner and waiting for approval, newest first", "waiting", true)
 	b.WriteString("What was said, newest last:\n<conversation>\n")
 	b.WriteString(inert(cut(a.conversation(), contextChars)))
 	b.WriteString("\n</conversation>")
@@ -141,18 +155,15 @@ func (a ask) user() string {
 
 func (a ask) list(b *strings.Builder, title, tag string, waiting bool) {
 	fmt.Fprintf(b, "%s:\n<%s>\n", title, tag)
-	n, size := 0, 0
+	n := 0
 	for _, m := range a.owned {
-		if m.waiting != waiting {
-			continue
+		if m.waiting == waiting {
+			fmt.Fprintf(b, "%s: %s\n", m.handle, inert(oneLine(m.text)))
+			n++
 		}
-		line := m.handle + ": " + inert(oneLine(m.text)) + "\n"
-		if size += len(line); size > listChars {
-			b.WriteString("(more not shown)\n")
-			break
-		}
-		b.WriteString(line)
-		n++
+	}
+	if (waiting && a.cut[1]) || (!waiting && a.cut[0]) {
+		b.WriteString("(more not shown)\n")
 	}
 	if n == 0 {
 		b.WriteString("(none)\n")
@@ -227,8 +238,9 @@ func (m Model) sort(ctx context.Context, model agent.ModelRef, a ask) (Verdict, 
 		Messages:     []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: a.user()}}}},
 		OutputSchema: verdictSchema,
 	})
-	if refusedOutright(err) {
-		return Verdict{}, errFinal{fmt.Sprintf("asking %s: %v", model.Name, err)}
+	if status, ok := refusedOutright(err); ok {
+		// Only the status: the endpoint's own words are not stored.
+		return Verdict{}, errFinal{fmt.Sprintf("asking %s: the model endpoint refused the request (%d)", model.Name, status)}
 	}
 	if err != nil {
 		return Verdict{}, fmt.Errorf("asking %s: %w", model.Name, err)
@@ -246,9 +258,12 @@ func (m Model) sort(ctx context.Context, model agent.ModelRef, a ask) (Verdict, 
 // set up wrong answers it too, and may be put right within the day.
 var outright = []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}
 
-func refusedOutright(err error) bool {
+func refusedOutright(err error) (int, bool) {
 	var answered *agent.ModelError
-	return errors.As(err, &answered) && slices.Contains(outright, answered.Status)
+	if errors.As(err, &answered) && slices.Contains(outright, answered.Status) {
+		return answered.Status, true
+	}
+	return 0, false
 }
 
 // stripFence takes off the ```json fence some models put round JSON even

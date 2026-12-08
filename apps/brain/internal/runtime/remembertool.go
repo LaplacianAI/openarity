@@ -21,10 +21,6 @@ const (
 	// requestsPerRun is how often one run asks; past it a run in a loop
 	// would flood the queue and the model bill.
 	requestsPerRun = 10
-
-	// memoryWrite is what keeping a memory of one's own takes, by hand or by
-	// asking an agent: a guest keeps none.
-	memoryWrite = "memory:write"
 )
 
 // MemoryRequestStore is what asking to remember takes: the run's count, the
@@ -156,24 +152,36 @@ func (t *rememberTool) queue(ctx context.Context, scope memory.Scope, a remember
 	defer t.mu.Unlock()
 	asked, err := t.store.CountRunMemoryRequests(ctx, t.run.ID)
 	if err != nil {
-		return uuid.Nil, notKept(err)
+		return uuid.Nil, notStored(err)
 	}
 	if asked >= requestsPerRun {
 		return uuid.Nil, notKept(fmt.Sprintf("this run has asked to remember %d things, the most a run asks", requestsPerRun))
 	}
 	outsider, err := t.store.SessionHasOutsider(ctx, db.SessionHasOutsiderParams{SessionID: t.run.SessionID, TeamID: t.run.TeamID})
 	if err != nil {
-		return uuid.Nil, notKept(err)
+		return uuid.Nil, notStored(err)
 	}
 	id, err := t.store.InsertMemoryRequest(ctx, db.InsertMemoryRequestParams{
 		TeamID: t.run.TeamID, RunID: &t.run.ID, SessionID: &t.run.SessionID, AgentID: t.agent, UserID: t.run.UserID,
 		Scope: string(scope), Text: a.Text, Always: a.Always, Correction: a.Correction, Outsider: outsider,
 	})
 	if err != nil {
-		return uuid.Nil, notKept(err)
+		return uuid.Nil, notStored(err)
 	}
 	return id, nil
 }
+
+// notStored is the store failing, told to the agent plainly: what the
+// store said stays in the error's cause, for the logs, not the model.
+func notStored(err error) error { return storeFailure{err} }
+
+type storeFailure struct{ cause error }
+
+func (storeFailure) Error() string {
+	return "nothing was kept: the request could not be written down just now; try again later"
+}
+
+func (f storeFailure) Unwrap() error { return f.cause }
 
 // notKept is a refusal the agent can tell the person as it is.
 func notKept(why any) error {
@@ -225,12 +233,12 @@ func (t *rememberTool) forThePerson(ctx context.Context) error {
 		s.UserID == nil || t.run.UserID == nil || *s.UserID != *t.run.UserID {
 		return notKept("only the person can ask for their own memory, in their own chat")
 	}
-	may, err := t.store.MemberMay(ctx, db.MemberMayParams{TeamID: t.run.TeamID, UserID: *t.run.UserID, Action: memoryWrite})
+	may, err := t.store.MemberMay(ctx, db.MemberMayParams{TeamID: t.run.TeamID, UserID: *t.run.UserID, Action: memory.WriteAction})
 	if err != nil {
-		return notKept(err)
+		return notStored(err)
 	}
 	if !may {
-		return notKept("this person may not keep memories of their own (memory:write)")
+		return notKept(memory.MayNotKeep)
 	}
 	return nil
 }

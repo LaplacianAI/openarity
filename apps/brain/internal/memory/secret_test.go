@@ -43,6 +43,12 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"my password is", "My password is hunter22 for the VPN."},
 		{"api_key=", "api_key=" + fakeTail[:20]},
 		{"token:", "token: " + fakeTail[:20]},
+		{"an env password", "DB_PASSWORD=hunter2"},
+		{"an exported password", "export DB_PASSWORD=hunter2 before the deploy"},
+		{"an env API key", "STRIPE_API_KEY=" + fakeTail[:24]},
+		{"an env token", "GITHUB_TOKEN=" + fakeTail[:24]},
+		{"a client secret", "client_secret=" + fakeTail[:24]},
+		{"a JSON refresh token", `"refresh_token": "` + fakeTail[:24] + `"`},
 	}
 	for _, c := range secrets {
 		t.Run(c.name, func(t *testing.T) {
@@ -60,6 +66,9 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"bearer in prose", "Ask for a bearer token from the platform team."},
 		{"a short token", "The token is refreshed hourly."},
 		{"a secret in prose", "The secret is to deploy early in the week."},
+		{"a rotation setting", "DB_PASSWORD_ROTATION: rotate every 90 days"},
+		{"is begins a word", "password isolation-policy-v2 applies to staging"},
+		{"is not", "The password isn't rotated."},
 	}
 	for _, c := range facts {
 		t.Run(c.name, func(t *testing.T) {
