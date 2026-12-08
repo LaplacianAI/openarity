@@ -47,17 +47,36 @@ func (q *Queries) CountTeamAdmins(ctx context.Context, teamID uuid.UUID) (int64,
 	return count, err
 }
 
-const deleteChannelUser = `-- name: DeleteChannelUser :exec
-DELETE FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel'
-  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_id = u.id)
+const dropLostChannelMember = `-- name: DropLostChannelMember :many
+DELETE FROM team_members tm USING users u
+WHERE tm.user_id = u.id AND u.id = $1 AND u.issuer = 'openarity:channel'
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+RETURNING tm.team_id
 `
 
-// DeleteChannelUser deletes a channel user removed from its team: it exists
-// for that team alone. One who said anything is kept, with no team and no
-// sender, so what they said stays in the conversations it is in.
-func (q *Queries) DeleteChannelUser(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteChannelUser, id)
-	return err
+// DropLostChannelMember takes a channel user no sender speaks as any more
+// out of their teams, as one kept for what they said: nobody speaks as
+// them, so they hold no role, count as no admin, and their schedules and
+// watchers stop at the next fire (the maker may not start runs). The teams
+// it left are returned, for what is remembered about them there.
+func (q *Queries) DropLostChannelMember(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, dropLostChannelMember, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var team_id uuid.UUID
+		if err := rows.Scan(&team_id); err != nil {
+			return nil, err
+		}
+		items = append(items, team_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const findTeamMember = `-- name: FindTeamMember :one
@@ -279,8 +298,9 @@ func (q *Queries) ShareTeamMember(ctx context.Context, arg ShareTeamMemberParams
 }
 
 const unbindTeamSenders = `-- name: UnbindTeamSenders :exec
-DELETE FROM channel_senders cs USING channels c
+DELETE FROM channel_senders cs USING channels c, users u
 WHERE cs.channel_id = c.id AND c.team_id = $1 AND cs.user_id = $2
+  AND u.id = cs.user_id AND u.issuer = 'openarity:channel'
 `
 
 type UnbindTeamSendersParams struct {
@@ -288,8 +308,9 @@ type UnbindTeamSendersParams struct {
 	UserID uuid.UUID
 }
 
-// UnbindTeamSenders takes a removed member's senders on the team's channels:
-// out of the team, they speak for nobody there.
+// UnbindTeamSenders takes a removed channel user's senders on the team's
+// channels: out of the team, they speak for nobody there. A user who logs
+// in keeps theirs, as before.
 func (q *Queries) UnbindTeamSenders(ctx context.Context, arg UnbindTeamSendersParams) error {
 	_, err := q.db.Exec(ctx, unbindTeamSenders, arg.TeamID, arg.UserID)
 	return err

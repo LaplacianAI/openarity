@@ -7405,6 +7405,11 @@ type ClientInterface interface {
 	// a mistaken removal recoverable — and what makes removal alone
 	// ineffective against somebody persistent.
 	//
+	// A channel user left speaking as no sender is deleted, unless they said
+	// something: then they are kept, out of the team, so the conversations
+	// they were in still read as they were. Approving their sender as
+	// someone new later finds them again.
+	//
 	// Removing a ref that was never linked is 204, not 404: the caller asked
 	// for a state and that state holds, and a 404 would let an admin probe
 	// which provider ids are linked one request at a time.
@@ -7452,20 +7457,28 @@ type ClientInterface interface {
 	// correcting a mistake is one call rather than a remove and an add.
 	// When that was the last sender of a channel user, everything that
 	// user had goes to the new one: what they said, their conversations,
-	// runs, schedules, watchers, memories and ratings. Since the new user
-	// can then read the old one's direct conversations and memories, a
-	// move of a user who has any takes being that new user, or holding
-	// `session:read_all`; otherwise 403. A schedule or watcher named as
-	// one the new user already has refuses the move with 409, naming it.
+	// runs, schedules, watchers, memories and ratings; their schedules and
+	// watchers then run as the new user. Since the new user can then read
+	// the old one's direct conversations, memories and memory requests, a
+	// move of a user who has any takes `session:read_all` (admins hold it),
+	// whoever it moves to; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming the
+	// user and each name: rename one, then move it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
 	// `new.role`, and named `new.name`, else the name they gave while
 	// waiting, else their ref. The caller must hold every permission of
 	// that role, and cover whoever the ref is bound to now. Approving the
-	// same sender as someone new again finds the same user. A channel user
-	// left speaking as no sender, because their sender moved to someone
-	// else or was removed, is deleted.
+	// same sender as someone new again finds the same user: one still in
+	// the team keeps their name and role, and the caller must hold every
+	// permission of that role too; one kept for what they said comes back
+	// into the team with `new.role` and the name given, and their history.
+	//
+	// A channel user left speaking as no sender, because their sender moved
+	// to someone else or was removed, is deleted, unless they said
+	// something nobody took: then they are kept, out of the team, with what
+	// the team remembers about them forgotten.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -7499,20 +7512,28 @@ type ClientInterface interface {
 	// correcting a mistake is one call rather than a remove and an add.
 	// When that was the last sender of a channel user, everything that
 	// user had goes to the new one: what they said, their conversations,
-	// runs, schedules, watchers, memories and ratings. Since the new user
-	// can then read the old one's direct conversations and memories, a
-	// move of a user who has any takes being that new user, or holding
-	// `session:read_all`; otherwise 403. A schedule or watcher named as
-	// one the new user already has refuses the move with 409, naming it.
+	// runs, schedules, watchers, memories and ratings; their schedules and
+	// watchers then run as the new user. Since the new user can then read
+	// the old one's direct conversations, memories and memory requests, a
+	// move of a user who has any takes `session:read_all` (admins hold it),
+	// whoever it moves to; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming the
+	// user and each name: rename one, then move it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
 	// `new.role`, and named `new.name`, else the name they gave while
 	// waiting, else their ref. The caller must hold every permission of
 	// that role, and cover whoever the ref is bound to now. Approving the
-	// same sender as someone new again finds the same user. A channel user
-	// left speaking as no sender, because their sender moved to someone
-	// else or was removed, is deleted.
+	// same sender as someone new again finds the same user: one still in
+	// the team keeps their name and role, and the caller must hold every
+	// permission of that role too; one kept for what they said comes back
+	// into the team with `new.role` and the name given, and their history.
+	//
+	// A channel user left speaking as no sender, because their sender moved
+	// to someone else or was removed, is deleted, unless they said
+	// something nobody took: then they are kept, out of the team, with what
+	// the team remembers about them forgotten.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8009,7 +8030,10 @@ type ClientInterface interface {
 	//
 	// Requires `membership:write` in this team. Removing someone who is not a
 	// member succeeds: the caller asked for a state, and that state holds.
-	// A channel user, who exists for this team alone, is deleted.
+	// A channel user, who exists for this team alone, loses their senders
+	// in it and is deleted, unless they said something: then they are kept,
+	// with no team and no sender, so the conversations they were in still
+	// read as they were.
 	//
 	// Corresponds with DELETE /teams/{id}/members/{userID} (the `RemoveTeamMember` operationId).
 	RemoveTeamMember(ctx context.Context, id TeamID, userID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10371,6 +10395,11 @@ func (c *Client) PairChannel(ctx context.Context, id TeamID, channelID openapi_t
 // a mistaken removal recoverable — and what makes removal alone
 // ineffective against somebody persistent.
 //
+// A channel user left speaking as no sender is deleted, unless they said
+// something: then they are kept, out of the team, so the conversations
+// they were in still read as they were. Approving their sender as
+// someone new later finds them again.
+//
 // Removing a ref that was never linked is 204, not 404: the caller asked
 // for a state and that state holds, and a 404 would let an admin probe
 // which provider ids are linked one request at a time.
@@ -10438,20 +10467,28 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 // correcting a mistake is one call rather than a remove and an add.
 // When that was the last sender of a channel user, everything that
 // user had goes to the new one: what they said, their conversations,
-// runs, schedules, watchers, memories and ratings. Since the new user
-// can then read the old one's direct conversations and memories, a
-// move of a user who has any takes being that new user, or holding
-// `session:read_all`; otherwise 403. A schedule or watcher named as
-// one the new user already has refuses the move with 409, naming it.
+// runs, schedules, watchers, memories and ratings; their schedules and
+// watchers then run as the new user. Since the new user can then read
+// the old one's direct conversations, memories and memory requests, a
+// move of a user who has any takes `session:read_all` (admins hold it),
+// whoever it moves to; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming the
+// user and each name: rename one, then move it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with
 // `new.role`, and named `new.name`, else the name they gave while
 // waiting, else their ref. The caller must hold every permission of
 // that role, and cover whoever the ref is bound to now. Approving the
-// same sender as someone new again finds the same user. A channel user
-// left speaking as no sender, because their sender moved to someone
-// else or was removed, is deleted.
+// same sender as someone new again finds the same user: one still in
+// the team keeps their name and role, and the caller must hold every
+// permission of that role too; one kept for what they said comes back
+// into the team with `new.role` and the name given, and their history.
+//
+// A channel user left speaking as no sender, because their sender moved
+// to someone else or was removed, is deleted, unless they said
+// something nobody took: then they are kept, out of the team, with what
+// the team remembers about them forgotten.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10495,20 +10532,28 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 // correcting a mistake is one call rather than a remove and an add.
 // When that was the last sender of a channel user, everything that
 // user had goes to the new one: what they said, their conversations,
-// runs, schedules, watchers, memories and ratings. Since the new user
-// can then read the old one's direct conversations and memories, a
-// move of a user who has any takes being that new user, or holding
-// `session:read_all`; otherwise 403. A schedule or watcher named as
-// one the new user already has refuses the move with 409, naming it.
+// runs, schedules, watchers, memories and ratings; their schedules and
+// watchers then run as the new user. Since the new user can then read
+// the old one's direct conversations, memories and memory requests, a
+// move of a user who has any takes `session:read_all` (admins hold it),
+// whoever it moves to; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming the
+// user and each name: rename one, then move it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with
 // `new.role`, and named `new.name`, else the name they gave while
 // waiting, else their ref. The caller must hold every permission of
 // that role, and cover whoever the ref is bound to now. Approving the
-// same sender as someone new again finds the same user. A channel user
-// left speaking as no sender, because their sender moved to someone
-// else or was removed, is deleted.
+// same sender as someone new again finds the same user: one still in
+// the team keeps their name and role, and the caller must hold every
+// permission of that role too; one kept for what they said comes back
+// into the team with `new.role` and the name given, and their history.
+//
+// A channel user left speaking as no sender, because their sender moved
+// to someone else or was removed, is deleted, unless they said
+// something nobody took: then they are kept, out of the team, with what
+// the team remembers about them forgotten.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -11375,7 +11420,10 @@ func (c *Client) AddTeamMember(ctx context.Context, id TeamID, body AddTeamMembe
 //
 // Requires `membership:write` in this team. Removing someone who is not a
 // member succeeds: the caller asked for a state, and that state holds.
-// A channel user, who exists for this team alone, is deleted.
+// A channel user, who exists for this team alone, loses their senders
+// in it and is deleted, unless they said something: then they are kept,
+// with no team and no sender, so the conversations they were in still
+// read as they were.
 //
 // Corresponds with DELETE /teams/{id}/members/{userID} (the `RemoveTeamMember` operationId).
 func (c *Client) RemoveTeamMember(ctx context.Context, id TeamID, userID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21377,6 +21425,11 @@ type ClientWithResponsesInterface interface {
 	// a mistaken removal recoverable — and what makes removal alone
 	// ineffective against somebody persistent.
 	//
+	// A channel user left speaking as no sender is deleted, unless they said
+	// something: then they are kept, out of the team, so the conversations
+	// they were in still read as they were. Approving their sender as
+	// someone new later finds them again.
+	//
 	// Removing a ref that was never linked is 204, not 404: the caller asked
 	// for a state and that state holds, and a 404 would let an admin probe
 	// which provider ids are linked one request at a time.
@@ -21428,20 +21481,28 @@ type ClientWithResponsesInterface interface {
 	// correcting a mistake is one call rather than a remove and an add.
 	// When that was the last sender of a channel user, everything that
 	// user had goes to the new one: what they said, their conversations,
-	// runs, schedules, watchers, memories and ratings. Since the new user
-	// can then read the old one's direct conversations and memories, a
-	// move of a user who has any takes being that new user, or holding
-	// `session:read_all`; otherwise 403. A schedule or watcher named as
-	// one the new user already has refuses the move with 409, naming it.
+	// runs, schedules, watchers, memories and ratings; their schedules and
+	// watchers then run as the new user. Since the new user can then read
+	// the old one's direct conversations, memories and memory requests, a
+	// move of a user who has any takes `session:read_all` (admins hold it),
+	// whoever it moves to; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming the
+	// user and each name: rename one, then move it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
 	// `new.role`, and named `new.name`, else the name they gave while
 	// waiting, else their ref. The caller must hold every permission of
 	// that role, and cover whoever the ref is bound to now. Approving the
-	// same sender as someone new again finds the same user. A channel user
-	// left speaking as no sender, because their sender moved to someone
-	// else or was removed, is deleted.
+	// same sender as someone new again finds the same user: one still in
+	// the team keeps their name and role, and the caller must hold every
+	// permission of that role too; one kept for what they said comes back
+	// into the team with `new.role` and the name given, and their history.
+	//
+	// A channel user left speaking as no sender, because their sender moved
+	// to someone else or was removed, is deleted, unless they said
+	// something nobody took: then they are kept, out of the team, with what
+	// the team remembers about them forgotten.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21475,20 +21536,28 @@ type ClientWithResponsesInterface interface {
 	// correcting a mistake is one call rather than a remove and an add.
 	// When that was the last sender of a channel user, everything that
 	// user had goes to the new one: what they said, their conversations,
-	// runs, schedules, watchers, memories and ratings. Since the new user
-	// can then read the old one's direct conversations and memories, a
-	// move of a user who has any takes being that new user, or holding
-	// `session:read_all`; otherwise 403. A schedule or watcher named as
-	// one the new user already has refuses the move with 409, naming it.
+	// runs, schedules, watchers, memories and ratings; their schedules and
+	// watchers then run as the new user. Since the new user can then read
+	// the old one's direct conversations, memories and memory requests, a
+	// move of a user who has any takes `session:read_all` (admins hold it),
+	// whoever it moves to; otherwise 403. A schedule or watcher named as
+	// one the new user already has refuses the move with 409, naming the
+	// user and each name: rename one, then move it.
 	//
 	// In place of `user_id`, `new` lets the sender in as someone new: a user
 	// of their own that nobody logs in as, added to this team with
 	// `new.role`, and named `new.name`, else the name they gave while
 	// waiting, else their ref. The caller must hold every permission of
 	// that role, and cover whoever the ref is bound to now. Approving the
-	// same sender as someone new again finds the same user. A channel user
-	// left speaking as no sender, because their sender moved to someone
-	// else or was removed, is deleted.
+	// same sender as someone new again finds the same user: one still in
+	// the team keeps their name and role, and the caller must hold every
+	// permission of that role too; one kept for what they said comes back
+	// into the team with `new.role` and the name given, and their history.
+	//
+	// A channel user left speaking as no sender, because their sender moved
+	// to someone else or was removed, is deleted, unless they said
+	// something nobody took: then they are kept, out of the team, with what
+	// the team remembers about them forgotten.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22025,7 +22094,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `membership:write` in this team. Removing someone who is not a
 	// member succeeds: the caller asked for a state, and that state holds.
-	// A channel user, who exists for this team alone, is deleted.
+	// A channel user, who exists for this team alone, loses their senders
+	// in it and is deleted, unless they said something: then they are kept,
+	// with no team and no sender, so the conversations they were in still
+	// read as they were.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -30606,6 +30678,11 @@ func (c *ClientWithResponses) PairChannelWithResponse(ctx context.Context, id Te
 // a mistaken removal recoverable — and what makes removal alone
 // ineffective against somebody persistent.
 //
+// A channel user left speaking as no sender is deleted, unless they said
+// something: then they are kept, out of the team, so the conversations
+// they were in still read as they were. Approving their sender as
+// someone new later finds them again.
+//
 // Removing a ref that was never linked is 204, not 404: the caller asked
 // for a state and that state holds, and a 404 would let an admin probe
 // which provider ids are linked one request at a time.
@@ -30669,20 +30746,28 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 // correcting a mistake is one call rather than a remove and an add.
 // When that was the last sender of a channel user, everything that
 // user had goes to the new one: what they said, their conversations,
-// runs, schedules, watchers, memories and ratings. Since the new user
-// can then read the old one's direct conversations and memories, a
-// move of a user who has any takes being that new user, or holding
-// `session:read_all`; otherwise 403. A schedule or watcher named as
-// one the new user already has refuses the move with 409, naming it.
+// runs, schedules, watchers, memories and ratings; their schedules and
+// watchers then run as the new user. Since the new user can then read
+// the old one's direct conversations, memories and memory requests, a
+// move of a user who has any takes `session:read_all` (admins hold it),
+// whoever it moves to; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming the
+// user and each name: rename one, then move it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with
 // `new.role`, and named `new.name`, else the name they gave while
 // waiting, else their ref. The caller must hold every permission of
 // that role, and cover whoever the ref is bound to now. Approving the
-// same sender as someone new again finds the same user. A channel user
-// left speaking as no sender, because their sender moved to someone
-// else or was removed, is deleted.
+// same sender as someone new again finds the same user: one still in
+// the team keeps their name and role, and the caller must hold every
+// permission of that role too; one kept for what they said comes back
+// into the team with `new.role` and the name given, and their history.
+//
+// A channel user left speaking as no sender, because their sender moved
+// to someone else or was removed, is deleted, unless they said
+// something nobody took: then they are kept, out of the team, with what
+// the team remembers about them forgotten.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30722,20 +30807,28 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 // correcting a mistake is one call rather than a remove and an add.
 // When that was the last sender of a channel user, everything that
 // user had goes to the new one: what they said, their conversations,
-// runs, schedules, watchers, memories and ratings. Since the new user
-// can then read the old one's direct conversations and memories, a
-// move of a user who has any takes being that new user, or holding
-// `session:read_all`; otherwise 403. A schedule or watcher named as
-// one the new user already has refuses the move with 409, naming it.
+// runs, schedules, watchers, memories and ratings; their schedules and
+// watchers then run as the new user. Since the new user can then read
+// the old one's direct conversations, memories and memory requests, a
+// move of a user who has any takes `session:read_all` (admins hold it),
+// whoever it moves to; otherwise 403. A schedule or watcher named as
+// one the new user already has refuses the move with 409, naming the
+// user and each name: rename one, then move it.
 //
 // In place of `user_id`, `new` lets the sender in as someone new: a user
 // of their own that nobody logs in as, added to this team with
 // `new.role`, and named `new.name`, else the name they gave while
 // waiting, else their ref. The caller must hold every permission of
 // that role, and cover whoever the ref is bound to now. Approving the
-// same sender as someone new again finds the same user. A channel user
-// left speaking as no sender, because their sender moved to someone
-// else or was removed, is deleted.
+// same sender as someone new again finds the same user: one still in
+// the team keeps their name and role, and the caller must hold every
+// permission of that role too; one kept for what they said comes back
+// into the team with `new.role` and the name given, and their history.
+//
+// A channel user left speaking as no sender, because their sender moved
+// to someone else or was removed, is deleted, unless they said
+// something nobody took: then they are kept, out of the team, with what
+// the team remembers about them forgotten.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -31494,7 +31587,10 @@ func (c *ClientWithResponses) AddTeamMemberWithResponse(ctx context.Context, id 
 //
 // Requires `membership:write` in this team. Removing someone who is not a
 // member succeeds: the caller asked for a state, and that state holds.
-// A channel user, who exists for this team alone, is deleted.
+// A channel user, who exists for this team alone, loses their senders
+// in it and is deleted, unless they said something: then they are kept,
+// with no team and no sender, so the conversations they were in still
+// read as they were.
 //
 // Returns a wrapper object for the known response body format(s).
 //

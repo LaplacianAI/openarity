@@ -93,7 +93,10 @@ WITH made AS (
     INSERT INTO users (issuer, subject, name)
     VALUES ('openarity:channel', $1::uuid::text || ':' || $2::text,
             $3::text)
-    ON CONFLICT (issuer, subject) DO UPDATE SET updated_at = users.updated_at
+    ON CONFLICT (issuer, subject) DO UPDATE SET name = CASE
+        WHEN EXISTS (SELECT 1 FROM team_members tm JOIN channels c ON c.team_id = tm.team_id
+                     WHERE c.id = $1::uuid AND tm.user_id = users.id)
+        THEN users.name ELSE EXCLUDED.name END
     RETURNING id
 ), joined AS (
     INSERT INTO team_members (team_id, user_id, role)
@@ -149,8 +152,10 @@ type ApproveSenderAsNewRow struct {
 // own, a member of the channel's team with the role given, bound to the
 // sender, and the sender out of the queue, all in one statement as
 // ApproveSender is. The user is keyed on the channel and the ref, so
-// approving the same sender again finds the same user, and neither its name
-// nor a role since changed is overwritten.
+// approving the same sender again finds the same user: one still in the
+// team keeps its name and a role since changed (the handler covers that
+// role too); one kept for what they said, out of the team, comes back with
+// the name and role given, and their history.
 //
 // The binding is written while the ref is unbound, already bound to this
 // user, or still held by expected_holder, the holder the handler checked
@@ -191,11 +196,12 @@ WHERE u.id = $1 AND u.issuer = 'openarity:channel'
 `
 
 // DeleteLostChannelUser deletes a channel user no sender speaks as any more:
-// one whose last binding was moved to somebody else or removed. Nobody can
-// log in as one, so with no binding it is a member of the team that can do
-// nothing. One who said anything is kept, as deleting them would delete
-// what they said from every conversation it is in. A user who logs in is
-// never touched.
+// one whose last binding was moved to somebody else or removed, or who was
+// removed from their team. Nobody can log in as one, so with no binding it
+// is a member that can do nothing. One who said anything is kept, as
+// deleting them would delete what they said from every conversation it is
+// in (DropLostChannelMember takes them out of the team instead). A user who
+// logs in is never touched.
 func (q *Queries) DeleteLostChannelUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteLostChannelUser, id)
 	if err != nil {
@@ -233,6 +239,29 @@ func (q *Queries) FindChannelSender(ctx context.Context, arg FindChannelSenderPa
 	var user_id uuid.UUID
 	err := row.Scan(&user_id)
 	return user_id, err
+}
+
+const findChannelUserRole = `-- name: FindChannelUserRole :one
+SELECT tm.role FROM users u
+JOIN channels c ON c.id = $1::uuid
+JOIN team_members tm ON tm.team_id = c.team_id AND tm.user_id = u.id
+WHERE u.issuer = 'openarity:channel'
+  AND u.subject = $1::uuid::text || ':' || $2::text
+`
+
+type FindChannelUserRoleParams struct {
+	ChannelID uuid.UUID
+	SenderRef string
+}
+
+// FindChannelUserRole is the role in the channel's team of the channel user
+// a sender approved as someone new would find again, if they are still in
+// it: approving them anew keeps that role.
+func (q *Queries) FindChannelUserRole(ctx context.Context, arg FindChannelUserRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, findChannelUserRole, arg.ChannelID, arg.SenderRef)
+	var role string
+	err := row.Scan(&role)
+	return role, err
 }
 
 const findPendingSenderName = `-- name: FindPendingSenderName :one

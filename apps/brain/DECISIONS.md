@@ -1963,13 +1963,40 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   watchers, memories, ratings, and who decided what), then deletes the
   emptied user. `TestEveryForeignKeyToUsersIsCarried` holds the list to the
   schema. A schedule or watcher named as one the new user has refuses the
-  move with 409, rather than rename someone's quietly; a run both rated
-  keeps the new user's rating. Since the new user can then read the old
-  one's direct conversations and memories, only the new user themselves,
-  or a caller who reads every conversation already (`session:read_all`),
-  may move a sender whose user has any: anyone else gets 403. Removing a
-  sender, or the member, keeps a channel user who said anything, with no
-  sender, so the conversations they were in still read as they were.
+  move with 409, naming the user and each name, rather than rename
+  someone's quietly; a run both rated keeps the new user's rating. Both
+  users are locked first (`LockUsers`, in id order), so a schedule the new
+  user makes meanwhile, or a message the old one sends, waits for the move:
+  a name checked stays checked, and nothing said is deleted with the user.
+  Since the new user can then read the old one's direct conversations,
+  memories and memory requests, only a caller who reads every conversation
+  already (`session:read_all`, which admins have) may move a sender whose
+  user has any: anyone else gets 403, moving it to themselves included, as
+  nobody proves to be the person behind a WhatsApp number by approving it.
+  The store decides that in the transaction (`ErrPrivateHistory`); the
+  handler only says whether the caller may read all. Approving a sender as
+  someone new asks nothing: the old user spoke through that sender last, so
+  their history stays with whoever speaks through it.
+
+  Carried with the history is what the old user could do: their schedules
+  and watchers run as the new user, with the new user's role, and approvals
+  their runs asked for are the new user's to decide. That is the point, one
+  person with one history, and the approver who moved the sender covered
+  the new user's role already: everything the sender says from then on is
+  said with it.
+
+  Removing a sender, or the member, keeps a channel user who said anything,
+  so the conversations they were in still read as they were; deleting them
+  would cascade into every message. Kept with no sender, they leave their
+  teams with what the teams remember about them (`DropLostChannelMember`):
+  nobody speaks as them, so they hold no role, count as no admin, and their
+  schedules and watchers pause at the next fire, as their maker may not
+  start runs. Such users accumulate, one row and their messages each, as
+  long as the conversations they were in are kept. Their sender coming back
+  and approved as someone new finds them again, with their history, the
+  role and name given; approved onto a member instead, it does not merge
+  them, as nothing then says the two are one: approve it as someone new,
+  then move it.
 - **A role changes in place, and the last admin keeps theirs.** `PATCH
   /teams/{id}/members/{userID}` locks the team's row before it counts the
   admins, so two admins demoting each other at once leave one, not none. The

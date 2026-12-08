@@ -49,10 +49,10 @@ type senderState struct {
 	removeErr  error
 	// admitted is the "you're in" notice an approval wrote, 0 for none.
 	admitted int64
-	// history is what each user has that a move would carry, and
-	// historyErr fails the read.
-	history    map[uuid.UUID]db.UserHistoryRow
-	historyErr error
+	// keptRole is the role the sender's own channel user still has in the
+	// team, "" for none; keptRoleErr fails its read.
+	keptRole    string
+	keptRoleErr error
 }
 
 type newApproval struct {
@@ -67,6 +67,7 @@ type approval struct {
 	senderRef string
 	userID    uuid.UUID
 	expected  *uuid.UUID
+	readAll   bool
 }
 
 func (f *fakeStore) ListPendingSenders(_ context.Context, arg db.ListPendingSendersParams) ([]db.PendingSender, error) {
@@ -170,7 +171,7 @@ func (f *fakeStore) ListRolePermissions(_ context.Context, role string) ([]strin
 	return shippedRoles[role], nil
 }
 
-func (f *fakeStore) BindSender(_ context.Context, arg db.ApproveSenderParams) (db.ApproveSenderRow, error) {
+func (f *fakeStore) BindSender(_ context.Context, arg db.ApproveSenderParams, readAll bool) (db.ApproveSenderRow, error) {
 	if f.senders.approveErr != nil {
 		return db.ApproveSenderRow{}, f.senders.approveErr
 	}
@@ -178,7 +179,7 @@ func (f *fakeStore) BindSender(_ context.Context, arg db.ApproveSenderParams) (d
 		return db.ApproveSenderRow{}, nil
 	}
 	f.senders.approvals = append(f.senders.approvals, approval{
-		channelID: arg.ChannelID, senderRef: arg.SenderRef, userID: arg.UserID, expected: arg.ExpectedHolder,
+		channelID: arg.ChannelID, senderRef: arg.SenderRef, userID: arg.UserID, expected: arg.ExpectedHolder, readAll: readAll,
 	})
 	return db.ApproveSenderRow{Linked: 1, Admitted: f.senders.admitted}, nil
 }
@@ -210,14 +211,14 @@ func (f *fakeStore) FindPendingSenderName(_ context.Context, arg db.FindPendingS
 	return "", pgx.ErrNoRows
 }
 
-func (f *fakeStore) UserHistory(_ context.Context, id uuid.UUID) (db.UserHistoryRow, error) {
-	if f.senders.historyErr != nil {
-		return db.UserHistoryRow{}, f.senders.historyErr
+func (f *fakeStore) FindChannelUserRole(context.Context, db.FindChannelUserRoleParams) (string, error) {
+	if f.senders.keptRoleErr != nil {
+		return "", f.senders.keptRoleErr
 	}
-	if h, ok := f.senders.history[id]; ok {
-		return h, nil
+	if f.senders.keptRole == "" {
+		return "", pgx.ErrNoRows
 	}
-	return db.UserHistoryRow{}, pgx.ErrNoRows
+	return f.senders.keptRole, nil
 }
 
 func (f *fakeStore) UnbindSender(_ context.Context, arg db.RemoveSenderParams) (bool, error) {
@@ -1323,26 +1324,22 @@ func TestAFailedKickDoesNotUndoAnApproval(t *testing.T) {
 	}
 }
 
-// Moving a channel user's last sender carries their own conversations and
-// memories to the new user, so only the new user themselves, or a caller
-// who reads every conversation already, may do it. Anyone else is refused
-// and nothing moves; a user with nothing of their own moves as before.
-func TestMovingSomeonesOwnConversationsIsTheirsOrAnAdmins(t *testing.T) {
+// Whether a move may carry someone's own conversations is the store's to
+// decide, in the transaction; the handler tells it whether the caller may
+// read every conversation in the team, by their role and not by who they
+// move the sender to, and answers its refusal as a 403.
+func TestAMoveCarriesOwnConversationsOnlyForWhoMayReadThem(t *testing.T) {
 	t.Parallel()
 
-	guest := uuid.New()
 	for name, tc := range map[string]struct {
 		role    string
 		self    bool
-		history db.UserHistoryRow
-		want    int
+		readAll bool
 	}{
-		"an approver, their own chats":     {"approver", false, db.UserHistoryRow{ChannelUser: true, Private: true}, http.StatusForbidden},
-		"an admin, their own chats":        {"admin", false, db.UserHistoryRow{ChannelUser: true, Private: true}, http.StatusNoContent},
-		"an approver moving to themselves": {"approver", true, db.UserHistoryRow{ChannelUser: true, Private: true}, http.StatusNoContent},
-		"an approver, only group messages": {"approver", false, db.UserHistoryRow{ChannelUser: true, Spoke: true}, http.StatusNoContent},
-		"an approver, a sender of several": {"approver", false, db.UserHistoryRow{ChannelUser: true, Senders: 2, Private: true}, http.StatusNoContent},
-		"an approver, a user who logs in":  {"approver", false, db.UserHistoryRow{Private: true}, http.StatusNoContent},
+		"an approver":                      {"approver", false, false},
+		"an approver moving to themselves": {"approver", true, false},
+		"an admin":                         {"admin", false, true},
+		"an admin moving to themselves":    {"admin", true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1355,23 +1352,42 @@ func TestMovingSomeonesOwnConversationsIsTheirsOrAnAdmins(t *testing.T) {
 				to = f.caller.ID
 			}
 			f.store.senders.members[to] = "member"
-			f.store.senders.members[guest] = "guest"
-			f.store.senders.bound = map[string]uuid.UUID{"U01ABC": guest}
-			tc.history.Senders = max(tc.history.Senders, 1)
-			f.store.senders.history = map[uuid.UUID]db.UserHistoryRow{guest: tc.history}
-
-			rec := f.approveUser(t, "U01ABC", to)
-			if rec.Code != tc.want {
-				t.Fatalf("approve = %d %s, want %d", rec.Code, rec.Body, tc.want)
+			if rec := f.approveUser(t, "U01ABC", to); rec.Code != http.StatusNoContent {
+				t.Fatalf("approve = %d %s", rec.Code, rec.Body)
 			}
-			if moved := len(f.store.senders.approvals); (tc.want == http.StatusNoContent) != (moved == 1) {
-				t.Errorf("%d approvals written; want one only when allowed", moved)
-			}
-			if tc.want == http.StatusForbidden && !strings.Contains(rec.Body.String(), "own conversations") {
-				t.Errorf("the refusal says %q", rec.Body)
+			if got := f.store.senders.approvals[0].readAll; got != tc.readAll {
+				t.Errorf("told the store readAll = %v, want %v", got, tc.readAll)
 			}
 		})
 	}
+
+	t.Run("refused by the store", func(t *testing.T) {
+		t.Parallel()
+
+		f := newSenderFixture(t)
+		f.store.senders.approveErr = store.ErrPrivateHistory
+		rec := f.approveUser(t, "U01ABC", f.userID)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "own conversations") ||
+			!strings.Contains(rec.Body.String(), "session:read_all") {
+			t.Errorf("approve = %d %q; want 403 saying why and who may", rec.Code, rec.Body)
+		}
+	})
+	t.Run("the caller's reach cannot be read", func(t *testing.T) {
+		t.Parallel()
+
+		f := newSenderFixture(t)
+		f.caller = memberOf(f.teamID, "admin")
+		f.authz = &fakeAuthz{holds: append(shippedRoles["admin"], "sender:approve"), err: errors.New("connection reset")}
+		f.authz.failFrom = len(shippedRoles["member"]) + 2
+		f.store.senders.members[f.userID] = "member"
+		rec := f.approveUser(t, "U01ABC", f.userID)
+		if rec.Code != http.StatusInternalServerError || len(f.store.senders.approvals) != 0 {
+			t.Errorf("approve = %d with %d approvals; want 500 and nothing written", rec.Code, len(f.store.senders.approvals))
+		}
+		if last := f.authz.asked[len(f.authz.asked)-1]; last != "session:read_all" {
+			t.Errorf("failed at %q; want the session:read_all question", last)
+		}
+	})
 }
 
 // A move the store refuses for a name the new user already has is a 409
@@ -1396,16 +1412,38 @@ func TestAMoveThatWouldClashSaysWhichName(t *testing.T) {
 	}
 }
 
-// A user's history that cannot be read refuses the move rather than guess.
-func TestAMoveWhoseHistoryCannotBeReadIsRefused(t *testing.T) {
+// Approving a sender as someone new finds their own channel user again
+// when they are still in the team, with the role they have; the caller must
+// cover that role too, or an approver could hand an admin's sender back as
+// a "guest" that is still an admin.
+func TestApprovingAsNewAKeptRoleIsCovered(t *testing.T) {
 	t.Parallel()
 
-	f := newSenderFixture(t)
-	guest := uuid.New()
-	f.store.senders.members[guest] = "guest"
-	f.store.senders.bound = map[string]uuid.UUID{"U01ABC": guest}
-	f.store.senders.historyErr = errors.New("connection reset")
-	if rec := f.approveUser(t, "U01ABC", f.userID); rec.Code != http.StatusInternalServerError || len(f.store.senders.approvals) != 0 {
-		t.Errorf("approve = %d with %d approvals; want 500 and nothing written", rec.Code, len(f.store.senders.approvals))
+	for name, tc := range map[string]struct {
+		caller, kept string
+		keptErr      error
+		want         int
+	}{
+		"an approver, a kept admin":  {"approver", "admin", nil, http.StatusForbidden},
+		"an admin, a kept admin":     {"admin", "admin", nil, http.StatusNoContent},
+		"an approver, nobody kept":   {"approver", "", nil, http.StatusNoContent},
+		"an approver, the same role": {"approver", "guest", nil, http.StatusNoContent},
+		"the role cannot be read":    {"approver", "", errors.New("connection reset"), http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newSenderFixture(t)
+			f.caller = memberOf(f.teamID, tc.caller)
+			f.authz = &fakeAuthz{holds: append(shippedRoles[tc.caller], "sender:approve")}
+			f.store.senders.keptRole, f.store.senders.keptRoleErr = tc.kept, tc.keptErr
+			rec := f.approve(t, `{"sender_ref":"U01ABC","new":{"role":"guest"}}`)
+			if rec.Code != tc.want {
+				t.Fatalf("approve = %d %s, want %d", rec.Code, rec.Body, tc.want)
+			}
+			if written := len(f.store.senders.newApprovals); (tc.want == http.StatusNoContent) != (written == 1) {
+				t.Errorf("%d approvals written; want one only when allowed", written)
+			}
+		})
 	}
 }

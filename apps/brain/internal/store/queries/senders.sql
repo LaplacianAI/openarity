@@ -188,8 +188,10 @@ SELECT COALESCE(sqlc.narg('expected_holder')::uuid IS NULL OR EXISTS (SELECT 1 F
 -- own, a member of the channel's team with the role given, bound to the
 -- sender, and the sender out of the queue, all in one statement as
 -- ApproveSender is. The user is keyed on the channel and the ref, so
--- approving the same sender again finds the same user, and neither its name
--- nor a role since changed is overwritten.
+-- approving the same sender again finds the same user: one still in the
+-- team keeps its name and a role since changed (the handler covers that
+-- role too); one kept for what they said, out of the team, comes back with
+-- the name and role given, and their history.
 --
 -- The binding is written while the ref is unbound, already bound to this
 -- user, or still held by expected_holder, the holder the handler checked
@@ -203,7 +205,10 @@ WITH made AS (
     INSERT INTO users (issuer, subject, name)
     VALUES ('openarity:channel', sqlc.arg('channel_id')::uuid::text || ':' || sqlc.arg('sender_ref')::text,
             sqlc.arg('name')::text)
-    ON CONFLICT (issuer, subject) DO UPDATE SET updated_at = users.updated_at
+    ON CONFLICT (issuer, subject) DO UPDATE SET name = CASE
+        WHEN EXISTS (SELECT 1 FROM team_members tm JOIN channels c ON c.team_id = tm.team_id
+                     WHERE c.id = sqlc.arg('channel_id')::uuid AND tm.user_id = users.id)
+        THEN users.name ELSE EXCLUDED.name END
     RETURNING id
 ), joined AS (
     INSERT INTO team_members (team_id, user_id, role)
@@ -240,17 +245,28 @@ SELECT (SELECT count(*) FROM linked) AS linked,
        COALESCE((SELECT id FROM admitted), 0)::bigint AS admitted,
        (SELECT id FROM made)::uuid AS user_id;
 
+-- FindChannelUserRole is the role in the channel's team of the channel user
+-- a sender approved as someone new would find again, if they are still in
+-- it: approving them anew keeps that role.
+-- name: FindChannelUserRole :one
+SELECT tm.role FROM users u
+JOIN channels c ON c.id = sqlc.arg('channel_id')::uuid
+JOIN team_members tm ON tm.team_id = c.team_id AND tm.user_id = u.id
+WHERE u.issuer = 'openarity:channel'
+  AND u.subject = sqlc.arg('channel_id')::uuid::text || ':' || sqlc.arg('sender_ref')::text;
+
 -- FindPendingSenderName is the name a waiting sender gave, for a channel
 -- user approved with none of its own.
 -- name: FindPendingSenderName :one
 SELECT sender_name FROM pending_senders WHERE channel_id = $1 AND sender_ref = $2;
 
 -- DeleteLostChannelUser deletes a channel user no sender speaks as any more:
--- one whose last binding was moved to somebody else or removed. Nobody can
--- log in as one, so with no binding it is a member of the team that can do
--- nothing. One who said anything is kept, as deleting them would delete
--- what they said from every conversation it is in. A user who logs in is
--- never touched.
+-- one whose last binding was moved to somebody else or removed, or who was
+-- removed from their team. Nobody can log in as one, so with no binding it
+-- is a member that can do nothing. One who said anything is kept, as
+-- deleting them would delete what they said from every conversation it is
+-- in (DropLostChannelMember takes them out of the team instead). A user who
+-- logs in is never touched.
 -- name: DeleteLostChannelUser :execrows
 DELETE FROM users u
 WHERE u.id = $1 AND u.issuer = 'openarity:channel'

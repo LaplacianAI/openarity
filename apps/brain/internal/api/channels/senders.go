@@ -267,7 +267,11 @@ func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.mayCarry(w, r, u, channel.TeamID, holder, req.UserID) {
+	// A move may carry the holder's own conversations to the new user; the
+	// store decides whether it does, in the transaction, by this.
+	readAll, err := h.authz.Can(r.Context(), u, authz.Action("session:read_all"), authz.Resource{TeamID: channel.TeamID})
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to check the caller's permissions", err)
 		return
 	}
 
@@ -275,8 +279,8 @@ func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 	// is refused rather than taken from somebody nobody checked.
 	approved, err := h.store.BindSender(r.Context(), db.ApproveSenderParams{
 		ChannelID: channel.ID, SenderRef: ref, UserID: req.UserID, ExpectedHolder: holder,
-	})
-	if clashed(w, err) {
+	}, readAll)
+	if refused(w, err) {
 		return
 	}
 	if err != nil {
@@ -313,6 +317,17 @@ func (h *handler) approveNew(w http.ResponseWriter, r *http.Request, u *auth.Use
 	if !h.covers(w, r, u, channel.TeamID, role) {
 		return
 	}
+	// The sender's own channel user, still in the team, is found again with
+	// the role they have, which may be more than the one asked for.
+	kept, err := h.store.FindChannelUserRole(r.Context(), db.FindChannelUserRoleParams{ChannelID: channel.ID, SenderRef: ref})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		api.Fail(w, h.logger, u, "failed to read the sender's role", err)
+		return
+	case kept != role && !h.covers(w, r, u, channel.TeamID, kept):
+		return
+	}
 	holder, ok := h.coversHolder(w, r, u, channel, ref, uuid.Nil)
 	if !ok {
 		return
@@ -322,10 +337,12 @@ func (h *handler) approveNew(w http.ResponseWriter, r *http.Request, u *auth.Use
 		return
 	}
 
+	// No session:read_all is asked: the holder's history goes to the user
+	// the same sender speaks as now (BindSenderAsNew).
 	approved, err := h.store.BindSenderAsNew(r.Context(), db.ApproveSenderAsNewParams{
 		ChannelID: channel.ID, SenderRef: ref, Name: name, Role: role, ExpectedHolder: holder,
 	})
-	if clashed(w, err) {
+	if refused(w, err) {
 		return
 	}
 	var pgErr *pgconn.PgError
@@ -411,48 +428,20 @@ func (h *handler) covers(w http.ResponseWriter, r *http.Request, u *auth.User, t
 	return true
 }
 
-// mayCarry refuses a move that would hand someone's own conversations and
-// memories to a person who could not read them before. Moving a channel
-// user's last sender carries everything they had to the new user, direct
-// conversations and what is remembered about them included; only the new
-// user themselves, or a caller who reads every conversation already
-// (session:read_all), may do that. A user with none of that, or one kept
-// because they speak through another sender, moves as before.
-func (h *handler) mayCarry(w http.ResponseWriter, r *http.Request, u *auth.User, team uuid.UUID, holder *uuid.UUID, to uuid.UUID) bool {
-	if holder == nil || *holder == to || u.ID == to {
-		return true
-	}
-	had, err := h.store.UserHistory(r.Context(), *holder)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return true
-	}
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read what the sender's user has", err)
-		return false
-	}
-	if !had.ChannelUser || had.Senders > 1 || !had.Private {
-		return true
-	}
-	ok, err := h.authz.Can(r.Context(), u, authz.Action("session:read_all"), authz.Resource{TeamID: team})
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to check the caller's permissions", err)
-		return false
-	}
-	if !ok {
-		http.Error(w, "moving this sender hands their own conversations and memories to that user; "+
-			"only that user, or someone who may read every conversation, may move it", http.StatusForbidden)
-	}
-	return ok
-}
-
-// clashed answers a move refused because the new user already has a
-// schedule or watcher by a name the old one's would bring.
-func clashed(w http.ResponseWriter, err error) bool {
+// refused answers a move the store refused: one that would carry someone's
+// own conversations to a user the caller could not read them for (403), or
+// bring a name the new user already has (409, naming it; renaming one is
+// the fix, so it differs from errMoved, where looking again is).
+func refused(w http.ResponseWriter, err error) bool {
 	var clash *store.NameClash
-	if !errors.As(err, &clash) {
+	switch {
+	case errors.Is(err, store.ErrPrivateHistory):
+		http.Error(w, err.Error(), http.StatusForbidden)
+	case errors.As(err, &clash):
+		http.Error(w, clash.Error(), http.StatusConflict)
+	default:
 		return false
 	}
-	http.Error(w, clash.Error(), http.StatusConflict)
 	return true
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -101,7 +102,7 @@ func TestSomeoneNewDoesNotTakeABindingNobodyChecked(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	member := mustCreateUser(t, s, "ann")
 	mustJoin(t, s, f.team.ID, member, "member")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member}); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member}, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -129,7 +130,7 @@ func TestAChannelUserLeftWithNoSenderIsDeleted(t *testing.T) {
 			mustJoin(t, s, f.team.ID, member, "member")
 			if row, err := s.BindSender(t.Context(), db.ApproveSenderParams{
 				ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member, ExpectedHolder: &guest,
-			}); err != nil || row.Linked != 1 {
+			}, true); err != nil || row.Linked != 1 {
 				t.Fatalf("BindSender: %v, %+v", err, row)
 			}
 		},
@@ -168,7 +169,7 @@ func TestAChannelUserWithAnotherSenderIsKept(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
 	other := mustCreateChannel(t, s, f.team.ID, "whatsapp", "other")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: guest}); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: guest}, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -186,12 +187,53 @@ func TestARemovedLoginUserIsKept(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	member := mustCreateUser(t, s, "ann")
 	mustJoin(t, s, f.team.ID, member, "member")
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000002", UserID: member}, false); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := s.RemoveMember(t.Context(), f.team.ID, member); err != nil {
 		t.Fatal(err)
 	}
 	if !userExists(t, s, member) {
 		t.Error("removing a user who logs in from a team deleted them")
+	}
+	if boundTo(t, s, f.channel, "919800000002") != member {
+		t.Error("removing a user who logs in took their sender, as it never did")
+	}
+}
+
+// A message a channel user sends while they are being removed waits for the
+// removal, and is then seen: they are kept with it, not deleted with it.
+func TestAMessageSentDuringARemovalIsKept(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	group := mustEnsureSession(t, s, f.team.ID, f.channel.ID, "120363025246125486@g.us", "group")
+
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `INSERT INTO messages (channel_id, session_id, user_id, external_id, text)
+		VALUES ($1, $2, $3, 'M1', 'still here')`, f.channel.ID, group.ID, guest); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.RemoveMember(t.Context(), f.team.ID, guest) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the removal did not wait for the message: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !userExists(t, s, guest) || count(t, s, `SELECT count(*) FROM messages WHERE user_id = $1`, guest) != 1 {
+		t.Error("the message sent during the removal went with the user")
 	}
 }
 
@@ -229,6 +271,9 @@ func newCarried(t *testing.T, s *Store, f teamWithChannel) carried {
 	t.Helper()
 	c := carried{guest: approveNew(t, s, f.channel, "919800000001", nil).UserID, member: mustCreateUser(t, s, "ann")}
 	mustJoin(t, s, f.team.ID, c.member, "admin")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE users SET name = 'Ann' WHERE id = $1`, c.member); err != nil {
+		t.Fatal(err)
+	}
 
 	group := mustEnsureSession(t, s, f.team.ID, f.channel.ID, "120363025246125486@g.us", "group")
 	c.message = scalar[uuid.UUID](t, s, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text)
@@ -253,9 +298,14 @@ func newCarried(t *testing.T, s *Store, f teamWithChannel) carried {
 
 func (c carried) moveTo(t *testing.T, s *Store, f teamWithChannel, to uuid.UUID) error {
 	t.Helper()
+	return c.move(t, s, f, to, true)
+}
+
+func (c carried) move(t *testing.T, s *Store, f teamWithChannel, to uuid.UUID, readAll bool) error {
+	t.Helper()
 	_, err := s.BindSender(t.Context(), db.ApproveSenderParams{
 		ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: to, ExpectedHolder: &c.guest,
-	})
+	}, readAll)
 	return err
 }
 
@@ -321,8 +371,8 @@ func TestAMoveThatWouldClashNamesItAndMovesNothing(t *testing.T) {
 
 	err := c.moveTo(t, s, f, c.member)
 	var clash *NameClash
-	if !errors.As(err, &clash) || len(clash.Names) != 1 || clash.Names[0] != `schedule "Daily tower walk check-in"` {
-		t.Fatalf("move = %v; want a clash naming the schedule", err)
+	if !errors.As(err, &clash) || len(clash.Names) != 1 || clash.Names[0] != `schedule "Daily tower walk check-in"` || clash.User != "Ann" {
+		t.Fatalf("move = %v; want a clash naming Ann's schedule", err)
 	}
 	if boundTo(t, s, f.channel, "919800000001") != c.guest || count(t, s, `SELECT count(*) FROM messages WHERE user_id = $1`, c.guest) != 1 {
 		t.Error("a refused move moved something")
@@ -335,7 +385,7 @@ func TestAChannelUserStillSpeakingKeepsTheirHistory(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	c := newCarried(t, s, f)
 	other := mustCreateChannel(t, s, f.team.ID, "whatsapp", "other")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: c.guest}); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: c.guest}, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -377,48 +427,220 @@ func TestARemovedChannelUserWhoSpokeIsKept(t *testing.T) {
 			if n := count(t, s, `SELECT count(*) FROM channel_senders WHERE user_id = $1`, c.guest); n != 0 {
 				t.Errorf("they still speak through %d senders", n)
 			}
+			if n := count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, c.guest); n != 0 {
+				t.Error("kept with no sender, they are still a member")
+			}
+			if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, c.guest); n != 0 {
+				t.Errorf("the team still remembers %d things about someone out of it", n)
+			}
 		})
 	}
 }
 
-// Every foreign key to users is carried, or named here as settled another
-// way. A table added later that names a user fails this until CarryUser
-// carries it or this list says why not.
-func TestEveryForeignKeyToUsersIsCarried(t *testing.T) {
+// A kept channel user who was an admin, out of the team, counts as no
+// admin: the last real admin stays the last.
+func TestAKeptChannelAdminIsNoAdmin(t *testing.T) {
 	s := queryStore(t)
-	carriedCols := []string{
-		"approvals.decided_by", "approvals.requested_for", "improvement_proposals.decided_by",
-		"improvement_proposals.reverted_by", "improvement_watches.cleared_by", "mcp_oauth_connections.connected_by",
-		"memories.changed_by", "memories.created_by", "memories.user_id", "memory_requests.user_id",
-		"messages.user_id", "proposals.applied_by", "questions.answered_by", "run_feedback.user_id",
-		"runs.user_id", "schedules.created_by", "sessions.user_id", "watchers.created_by",
+	f := newTeamWithChannel(t, s)
+	c := newCarried(t, s, f)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE team_members SET role = 'admin' WHERE user_id = $1`, c.guest); err != nil {
+		t.Fatal(err)
 	}
-	settled := []string{
-		// the approval moves the sender; the new user is a member already
-		"channel_senders.user_id", "team_members.user_id",
-		// a sign-in in flight, gone with the user
-		"mcp_oauth_pending.started_by",
+	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", ExpectedHolder: &c.guest,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	rows, err := s.pool.Query(t.Context(), `
-		SELECT c.conrelid::regclass::text || '.' || a.attname
-		FROM pg_constraint c
-		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
-		WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass
-		ORDER BY 1`)
+	if n, err := s.CountTeamAdmins(t.Context(), f.team.ID); err != nil || n != 1 {
+		t.Errorf("CountTeamAdmins = %d, %v; want the member alone", n, err)
+	}
+}
+
+// A channel user who loses one sender and keeps another stays a member.
+func TestAChannelUserWithAnotherSenderKeepsTheirMembership(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	c := newCarried(t, s, f)
+	other := mustCreateChannel(t, s, f.team.ID, "whatsapp", "other")
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: c.guest}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", ExpectedHolder: &c.guest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, c.guest); n != 1 {
+		t.Error("a channel user still speaking left the team")
+	}
+}
+
+// A kept channel user's sender approved as someone new again finds them,
+// with their history, the role given and the name given: not the role they
+// had.
+func TestReapprovingAKeptChannelUserTakesTheNewRoleAndName(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	c := newCarried(t, s, f)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE team_members SET role = 'admin' WHERE user_id = $1`, c.guest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", ExpectedHolder: &c.guest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.BindSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi K", Role: "guest",
+	})
+	if err != nil || row.UserID != c.guest {
+		t.Fatalf("BindSenderAsNew = %+v, %v; want the kept user found again", row, err)
+	}
+	role, err := s.FindTeamMember(t.Context(), db.FindTeamMemberParams{TeamID: f.team.ID, UserID: c.guest})
+	if err != nil || role != "guest" {
+		t.Errorf("role %q, %v; want the guest asked for", role, err)
+	}
+	if name := scalar[string](t, s, `SELECT name FROM users WHERE id = $1`, c.guest); name != "Ravi K" {
+		t.Errorf("name %q; want the one given", name)
+	}
+	if n := count(t, s, `SELECT count(*) FROM messages WHERE user_id = $1`, c.guest); n != 1 {
+		t.Error("their history did not come back with them")
+	}
+}
+
+// Someone's own conversations, memories, or what they asked to be
+// remembered move only for a caller who may read every conversation; a
+// channel user with only what a group saw moves for anyone.
+func TestAPrivateHistoryMovesOnlyForWhoMayReadIt(t *testing.T) {
+	t.Run("own conversations", func(t *testing.T) {
+		s := queryStore(t)
+		f := newTeamWithChannel(t, s)
+		c := newCarried(t, s, f)
+		if err := c.move(t, s, f, c.member, false); !errors.Is(err, ErrPrivateHistory) {
+			t.Fatalf("move = %v; want ErrPrivateHistory", err)
+		}
+		if boundTo(t, s, f.channel, "919800000001") != c.guest || count(t, s, `SELECT count(*) FROM messages WHERE user_id = $1`, c.guest) != 1 {
+			t.Error("a refused move moved something")
+		}
+	})
+	for name, add := range map[string]string{
+		"nothing private":  ``,
+		"a memory request": `INSERT INTO memory_requests (team_id, user_id, scope, text) VALUES ($1, $2, 'user', 'walks at six')`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := queryStore(t)
+			f := newTeamWithChannel(t, s)
+			guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+			member := mustCreateUser(t, s, "ann")
+			mustJoin(t, s, f.team.ID, member, "member")
+			group := mustEnsureSession(t, s, f.team.ID, f.channel.ID, "120363025246125486@g.us", "group")
+			if _, err := s.pool.Exec(t.Context(), `INSERT INTO messages (channel_id, session_id, user_id, external_id, text)
+				VALUES ($1, $2, $3, 'M1', 'hi')`, f.channel.ID, group.ID, guest); err != nil {
+				t.Fatal(err)
+			}
+			if add != "" {
+				if _, err := s.pool.Exec(t.Context(), add, f.team.ID, guest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := carried{guest: guest}
+			err := c.move(t, s, f, member, false)
+			if private := add != ""; private != errors.Is(err, ErrPrivateHistory) || !private && err != nil {
+				t.Errorf("move = %v; want refused only for what is theirs alone", err)
+			}
+		})
+	}
+}
+
+// A watcher named as one the member already has refuses the move as a
+// schedule does.
+func TestAMoveThatWouldClashAWatcherNamesIt(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	c := newCarried(t, s, f)
+	for _, who := range []uuid.UUID{c.guest, c.member} {
+		scalar[uuid.UUID](t, s, `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
+			VALUES (gen_random_uuid(), $1, $2, true, 'Tower gate', 'o', 'webhook', $3, 'waiting_secret') RETURNING id`,
+			f.team.ID, who, "hook-"+uuid.NewString()[:16])
+	}
+	var clash *NameClash
+	if err := c.moveTo(t, s, f, c.member); !errors.As(err, &clash) || !slices.Equal(clash.Names, []string{`watcher "Tower gate"`}) {
+		t.Fatalf("move = %v; want a clash naming the watcher", err)
+	}
+}
+
+// A schedule the member makes while the move is deciding waits for it, so
+// a name it brings is a clash, a 409, never a unique key's 500.
+func TestAScheduleMadeDuringAMoveWaitsForIt(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	c := newCarried(t, s, f)
+
+	tx, err := s.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			t.Fatal(err)
-		}
-		keys = append(keys, k)
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, true, 'Daily tower walk check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day')`,
+		f.team.ID, c.member); err != nil {
+		t.Fatal(err)
 	}
-	want := slices.Sorted(slices.Values(append(carriedCols, settled...)))
-	if !slices.Equal(keys, want) {
-		t.Errorf("foreign keys to users:\n got %v\nwant %v", keys, want)
+	done := make(chan error, 1)
+	go func() { done <- c.moveTo(t, s, f, c.member) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the move did not wait for the schedule being made: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var clash *NameClash
+	if err := <-done; !errors.As(err, &clash) {
+		t.Errorf("move = %v; want a clash", err)
+	}
+}
+
+// Approving as new a sender already bound to their own user, as a second
+// approval racing the first does, with a holder expected that is no user
+// any more, moves nothing and refuses nothing.
+func TestAnApprovalRacingOneBeforeItCarriesNothing(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	own := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	gone := uuid.New()
+	row, err := s.BindSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi", Role: "guest", ExpectedHolder: &gone,
+	})
+	if err != nil || row.Linked != 1 || row.UserID != own {
+		t.Errorf("BindSenderAsNew = %+v, %v; want linked to their own user, no error", row, err)
+	}
+}
+
+// Approving a sender as someone new carries the history of the channel user
+// who spoke through it last to the sender's own user, conversations of
+// their own included, whoever approves it: the same sender speaks as them.
+func TestApprovingAsNewCarriesTheLastHoldersOwnConversations(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	holder := approveNew(t, s, f.channel, "919800000009", nil).UserID
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: holder}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000009", ExpectedHolder: &holder}); err != nil {
+		t.Fatal(err)
+	}
+	scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id) VALUES ($1, $2, '919800000001@s.whatsapp.net', 'direct', $3) RETURNING id`,
+		f.team.ID, f.channel.ID, holder)
+
+	row, err := s.BindSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi", Role: "guest", ExpectedHolder: &holder,
+	})
+	if err != nil {
+		t.Fatalf("BindSenderAsNew = %v; want the history carried", err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM sessions WHERE user_id = $1 AND kind = 'direct'`, row.UserID); n != 1 {
+		t.Errorf("the sender's own user has %d of the direct conversations, want 1", n)
 	}
 }

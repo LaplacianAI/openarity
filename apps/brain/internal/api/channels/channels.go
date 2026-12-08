@@ -57,10 +57,10 @@ type Store interface {
 	FindChannelSender(ctx context.Context, arg db.FindChannelSenderParams) (uuid.UUID, error)
 	ListRolePermissions(ctx context.Context, role string) ([]string, error)
 	FindPendingSenderName(ctx context.Context, arg db.FindPendingSenderNameParams) (string, error)
-	BindSender(ctx context.Context, arg db.ApproveSenderParams) (db.ApproveSenderRow, error)
+	BindSender(ctx context.Context, arg db.ApproveSenderParams, readAll bool) (db.ApproveSenderRow, error)
 	BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams) (db.ApproveSenderAsNewRow, error)
 	UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bool, error)
-	UserHistory(ctx context.Context, userID uuid.UUID) (db.UserHistoryRow, error)
+	FindChannelUserRole(ctx context.Context, arg db.FindChannelUserRoleParams) (string, error)
 }
 
 type Secrets interface {

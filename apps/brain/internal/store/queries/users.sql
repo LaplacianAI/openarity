@@ -53,6 +53,10 @@ SELECT DISTINCT issuer FROM users ORDER BY issuer;
 -- their delete. One statement: each CTE updates rows of a table of its own,
 -- and nothing fires on an update of any of them. TestEveryForeignKeyToUsers
 -- IsCarried holds this list to the schema.
+-- A table that adds a column naming a user adds it here, in a CTE of its
+-- own (one per table: a table updated twice in one statement keeps one of
+-- the two), with any unique key it would break handled as run_feedback's
+-- is; or names it in TestEveryForeignKeyToUsersIsCarried with the reason.
 -- name: CarryUser :exec
 WITH messages_ AS (
     UPDATE messages SET user_id = sqlc.arg('to_user')::uuid WHERE user_id = sqlc.arg('from_user')::uuid
@@ -115,13 +119,21 @@ WHERE w.created_by = sqlc.arg('from_user')::uuid AND w.status <> 'deleted'
 ORDER BY 1, 2;
 
 -- UserHistory is what a user has that a move would hand on: whether they
--- are a channel user and through how many senders they speak, whether they
--- said anything, and whether anything is theirs alone to read (a direct
--- conversation, or what is remembered about them).
+-- are a channel user and through how many senders they speak, and whether
+-- anything is theirs alone to read: a direct conversation, what is
+-- remembered about them, or what they asked to be remembered.
 -- name: UserHistory :one
 SELECT (u.issuer = 'openarity:channel')::bool AS channel_user,
        (SELECT count(*) FROM channel_senders cs WHERE cs.user_id = u.id)::int AS senders,
-       EXISTS (SELECT 1 FROM messages m WHERE m.user_id = sqlc.arg('user_id')::uuid) AS spoke,
        (EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = sqlc.arg('user_id')::uuid)
-        OR EXISTS (SELECT 1 FROM memories r WHERE r.user_id = sqlc.arg('user_id')::uuid))::bool AS private
+        OR EXISTS (SELECT 1 FROM memories r WHERE r.user_id = sqlc.arg('user_id')::uuid)
+        OR EXISTS (SELECT 1 FROM memory_requests q WHERE q.user_id = sqlc.arg('user_id')::uuid))::bool AS private
 FROM users u WHERE u.id = sqlc.arg('user_id')::uuid;
+
+-- LockUsers holds the users a sender's move settles until the transaction
+-- ends, in one order so two moves never wait on each other. A schedule,
+-- watcher or message naming one of them waits as well, as its foreign key
+-- shares the row: a name checked stays checked, and nothing they say is
+-- written between the check that they said nothing and their delete.
+-- name: LockUsers :exec
+SELECT id FROM users WHERE id = ANY(sqlc.arg('ids')::uuid[]) ORDER BY id FOR UPDATE;

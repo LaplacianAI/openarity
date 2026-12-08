@@ -13,6 +13,11 @@ import (
 	"github.com/LaplacianAI/openarity/apps/cli/internal/output/printer"
 )
 
+// moveNeeds is what approving a sender may need: moving one whose user had
+// conversations of their own also takes session:read_all, which the brain
+// checks after sender:approve.
+const moveNeeds = "sender:approve (and session:read_all to move a sender whose user has conversations of their own)"
+
 const seenLayout = "2006-01-02 15:04"
 
 func itoa(n int32) string { return strconv.FormatInt(int64(n), 10) }
@@ -204,7 +209,7 @@ func newApproveCmd(opts *cli.Options) *cobra.Command {
 			}
 
 			if err := cli.NoContent(api.ApproveChannelSenderWithResponse(cmd.Context(), team, channel, body)); err != nil {
-				return cli.Needs(err, "sender:approve")
+				return cli.Needs(err, moveNeeds)
 			}
 
 			view := client.ChannelSender{SenderRef: ref}
@@ -262,7 +267,7 @@ func newUpdateSenderCmd(opts *cli.Options) *cobra.Command {
 				}
 				if err := cli.NoContent(api.ApproveChannelSenderWithResponse(cmd.Context(), team, channel,
 					client.ApproveChannelSenderJSONRequestBody{SenderRef: ref, UserID: &id})); err != nil {
-					return cli.Needs(err, "sender:approve")
+					return cli.Needs(err, moveNeeds)
 				}
 				return printUpdated(opts, ref, "now speaks as "+id.String())
 			}
