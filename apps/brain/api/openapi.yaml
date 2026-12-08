@@ -7132,7 +7132,7 @@ components:
           type: string
         text:
           type: string
-    SessionEventUI:
+    SessionEventUi:
       type: object
       description: |
         The data of a `ui` frame on a session's stream. A run showing the person something beyond words with `show`: `spec` is one A2UI 1.0 message, a `createSurface` whose `catalogId` is `urn:openarity:a2ui:catalog:1` (the basic catalog's Text, Row, Column, Card, List, Divider, ChoicePicker and TextField, and Table), checked by the brain before it is stored. `agent` is the agent of the run that showed it, which for a delegate is not the one answering. In a channel's conversation it is posted to the channel as text. A choice or a field is answered by the person's next message.
