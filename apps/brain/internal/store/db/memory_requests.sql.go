@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const claimMemoryRequest = `-- name: ClaimMemoryRequest :one
@@ -265,8 +266,9 @@ WHERE team_id = $1 AND scope = $2 AND status = 'active'
   AND agent_id IS NOT DISTINCT FROM $3
   AND session_id IS NOT DISTINCT FROM $4
   AND user_id IS NOT DISTINCT FROM $5
+  AND (valid_until IS NULL OR valid_until >= $6::date)
 ORDER BY created_at DESC, id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type ListOwnerActiveMemoriesParams struct {
@@ -275,6 +277,7 @@ type ListOwnerActiveMemoriesParams struct {
 	AgentID   *uuid.UUID
 	SessionID *uuid.UUID
 	UserID    *uuid.UUID
+	Today     pgtype.Date
 	PageSize  int32
 }
 
@@ -285,8 +288,10 @@ type ListOwnerActiveMemoriesRow struct {
 	ValidUntil string
 }
 
-// An owner's active memories, which a request is compared with: newest
-// first, so a list cut short keeps what was said last.
+// An owner's memories that hold today, which a request is compared with:
+// one that has ended is neither shown to the model nor counted, as the
+// owner's limit does not count it. Newest first, so a list cut short keeps
+// what was said last.
 func (q *Queries) ListOwnerActiveMemories(ctx context.Context, arg ListOwnerActiveMemoriesParams) ([]ListOwnerActiveMemoriesRow, error) {
 	rows, err := q.db.Query(ctx, listOwnerActiveMemories,
 		arg.TeamID,
@@ -294,6 +299,7 @@ func (q *Queries) ListOwnerActiveMemories(ctx context.Context, arg ListOwnerActi
 		arg.AgentID,
 		arg.SessionID,
 		arg.UserID,
+		arg.Today,
 		arg.PageSize,
 	)
 	if err != nil {

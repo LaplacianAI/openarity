@@ -59,14 +59,17 @@ SELECT coalesce(ts.memory, true)::bool AS memory, coalesce(ts.memory_user, true)
 FROM teams t LEFT JOIN team_settings ts ON ts.team_id = t.id
 WHERE t.id = sqlc.arg(team_id);
 
--- An owner's active memories, which a request is compared with: newest
--- first, so a list cut short keeps what was said last.
+-- An owner's memories that hold today, which a request is compared with:
+-- one that has ended is neither shown to the model nor counted, as the
+-- owner's limit does not count it. Newest first, so a list cut short keeps
+-- what was said last.
 -- name: ListOwnerActiveMemories :many
 SELECT id, text, always, coalesce(to_char(valid_until, 'YYYY-MM-DD'), '')::text AS valid_until FROM memories
 WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope) AND status = 'active'
   AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
   AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
+  AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 

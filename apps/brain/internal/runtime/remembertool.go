@@ -172,7 +172,8 @@ func (t *rememberTool) queue(ctx context.Context, scope memory.Scope, a remember
 }
 
 // notStored is the store failing, told to the agent plainly: what the
-// store said stays in the error's cause, for the logs, not the model.
+// store said is the error's cause, which errors.Is and errors.As reach and
+// the model does not read.
 func notStored(err error) error { return storeFailure{err} }
 
 type storeFailure struct{ cause error }

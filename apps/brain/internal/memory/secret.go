@@ -30,16 +30,17 @@ var secretShapes = []struct {
 // always, and "password: …" or "my password is …" when the value has a
 // digit or a symbol, so "password: rotate it every 90 days" is a fact and
 // "password: hunter2!" is not. A key or token's value is long as well. The
-// name may end a longer one, as DB_PASSWORD or GITHUB_TOKEN do, so it starts
-// after anything but a letter or a digit, an underscore included.
+// name may end a longer one, as DB_PASSWORD, GITHUB_TOKEN or dbPassword do,
+// so anything may come before it; nothing but a separator after it. This is
+// a net for the usual shapes, not every way a secret can be written.
 var valued = []struct {
 	what string
 	re   *regexp.Regexp
 	// least is the shortest value taken for a secret.
 	least int
 }{
-	{"a password", regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|pwd)\b["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 6},
-	{"a key or a token", regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|token)\b["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 16},
+	{"a password", regexp.MustCompile(`(?i)(?:password|passwd|pwd)\b["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 6},
+	{"a key or a token", regexp.MustCompile(`(?i)(?:api[_-]?key|access[_-]?token|auth[_-]?token|(?:secret|private)[_-]?key|secret|token)\b["']?\s*(?P<sep>[:=]|is\b)\s*["']?(?P<value>[^\s"']+)`), 16},
 }
 
 // LooksSecret is what a text holds that looks like a secret, or "".

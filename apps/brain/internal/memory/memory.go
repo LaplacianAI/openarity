@@ -601,7 +601,8 @@ func lock(ctx context.Context, q *db.Queries, team, id uuid.UUID) (db.Memory, er
 		return db.Memory{}, fmt.Errorf("reading the memory: %w", err)
 	}
 	// Every write takes its locks in one order: a person's membership, the
-	// owner's, then the row's. A write that took them another way would
+	// owner's, then the row's; a memory request being finished holds its
+	// own row before them all. A write that took them another way would
 	// deadlock with one that did not. The membership is held so a removal
 	// that forgets the person cannot pass a write of their memory.
 	o := OwnerOf(m)

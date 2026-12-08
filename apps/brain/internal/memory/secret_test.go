@@ -49,6 +49,11 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"an env token", "GITHUB_TOKEN=" + fakeTail[:24]},
 		{"a client secret", "client_secret=" + fakeTail[:24]},
 		{"a JSON refresh token", `"refresh_token": "` + fakeTail[:24] + `"`},
+		{"a secret key", "SECRET_KEY=" + fakeTail[:24]},
+		{"a private key setting", "private_key=" + fakeTail[:24]},
+		{"a camelCase password", "dbPassword=hunter2"},
+		{"a camelCase API key", "stripeApiKey=" + fakeTail[:24]},
+		{"a camelCase token", "githubToken: " + fakeTail[:24]},
 	}
 	for _, c := range secrets {
 		t.Run(c.name, func(t *testing.T) {
@@ -69,6 +74,8 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"a rotation setting", "DB_PASSWORD_ROTATION: rotate every 90 days"},
 		{"is begins a word", "password isolation-policy-v2 applies to staging"},
 		{"is not", "The password isn't rotated."},
+		{"passwordless", "passwordless: enabled for staff since 2024"},
+		{"a count of tokens", "tokens: 5000 a run at most"},
 	}
 	for _, c := range facts {
 		t.Run(c.name, func(t *testing.T) {
