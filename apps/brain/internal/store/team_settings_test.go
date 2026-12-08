@@ -391,6 +391,36 @@ func TestTeamSettingsRefuseWhatTheAPIWould(t *testing.T) {
 			},
 			"team_settings_sandbox_room_image_memory",
 		},
+		"own with no reference": {
+			func(p *db.UpsertTeamSettingsParams) { own := "own"; p.SandboxRoomImage = &own },
+			"team_settings_sandbox_own_image",
+		},
+		"a reference with lite": {
+			func(p *db.UpsertTeamSettingsParams) { ref := "ghcr.io/acme/room:1"; p.SandboxOwnImage = &ref },
+			"team_settings_sandbox_own_image",
+		},
+		"an empty reference": {
+			func(p *db.UpsertTeamSettingsParams) {
+				own, ref := "own", ""
+				p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+			},
+			"team_settings_sandbox_own_image_length",
+		},
+		"a reference past 255 bytes": {
+			func(p *db.UpsertTeamSettingsParams) {
+				own, ref := "own", strings.Repeat("a", 256)
+				p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+			},
+			"team_settings_sandbox_own_image_length",
+		},
+		"own beside an own e2b template": {
+			func(p *db.UpsertTeamSettingsParams) {
+				own, ref, e2b, tpl, key := "own", "ghcr.io/acme/room:1", "e2b", "ours", uuid.New()
+				p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+				p.SandboxProvider, p.SandboxTemplate, p.SandboxSecretID = e2b, &tpl, &key
+			},
+			"team_settings_sandbox_own_image_no_template",
+		},
 	} {
 		t.Run(label, func(t *testing.T) {
 			p := settings(team.ID)
@@ -614,5 +644,26 @@ func TestRecordingADeletedSecretIsIdempotent(t *testing.T) {
 	}
 	if got := secretPaths(t, s); !samePaths(got, []string{path}) {
 		t.Errorf("tombstones = %v, want one at %q", got, path)
+	}
+}
+
+// A team on its own image keeps the reference, and an E2B team's template
+// built of it is kept as any other.
+func TestAnOwnImageAndItsTemplateAreKept(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "own")
+	p := settings(team.ID)
+	own, ref := "own", "ghcr.io/acme/room:1"
+	p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+	if got := mustUpsertSettings(t, s, p); got.SandboxRoomImage != "own" || got.SandboxOwnImage == nil || *got.SandboxOwnImage != ref {
+		t.Fatalf("saved %q %v, want own %s", got.SandboxRoomImage, got.SandboxOwnImage, ref)
+	}
+	if _, err := s.SaveE2BTemplate(t.Context(), db.SaveE2BTemplateParams{
+		TeamID: team.ID, SandboxSecretID: uuid.New(), Name: "openarity-sandbox-own-f747beaa6f33", RoomImage: "own",
+		Status: "building", TemplateID: ptrTo("tpl"), BuildID: ptrTo("b1"),
+	}); err != nil {
+		t.Fatalf("SaveE2BTemplate of an own image: %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -764,7 +765,7 @@ func TestTheBrainChoosesTheRoomImage(t *testing.T) {
 	latest := keeper.Images{}
 	override := keeper.Images{Override: "registry.example/room:7", Commit: "abc1234"}
 	both := keeper.Images{Override: "registry.example/room:7", OverrideStandard: "registry.example/room:7-standard", Commit: "abc1234"}
-	lite, standard := sandbox.Lite, sandbox.Standard
+	lite, standard, own := sandbox.Lite, sandbox.Standard, sandbox.Own
 
 	for name, tc := range map[string]struct {
 		images   keeper.Images
@@ -792,8 +793,18 @@ func TestTheBrainChoosesTheRoomImage(t *testing.T) {
 		"standard's e2b template":          {commit, sandbox.E2B, "", standard, "openarity-sandbox-standard-abc1234"},
 		"standard's e2b, no commit":        {latest, sandbox.E2B, "", standard, "openarity-sandbox-standard-latest"},
 		"e2b's own template still wins":    {commit, sandbox.E2B, "ours", standard, "ours"},
+
+		"own on sandboxd is its reference":    {commit, sandbox.Sandboxd, "", own, ownRef},
+		"own ignores the operator's override": {both, sandbox.Sandboxd, "", own, ownRef},
+		"own on daytona says it is an image":  {commit, sandbox.Daytona, "", own, "image:" + ownRef},
+		"own's e2b template is its hash":      {commit, sandbox.E2B, "", own, "openarity-sandbox-own-f747beaa6f33"},
+		"own's e2b, any commit":               {latest, sandbox.E2B, "", own, "openarity-sandbox-own-f747beaa6f33"},
 	} {
-		if got := tc.images.For(tc.provider, tc.template, tc.image); got != tc.want {
+		ref := ""
+		if tc.image == own {
+			ref = ownRef
+		}
+		if got := tc.images.For(tc.provider, tc.template, tc.image, ref); got != tc.want {
 			t.Errorf("%s: image = %q, want %q", name, got, tc.want)
 		}
 	}
@@ -849,6 +860,94 @@ func TestATeamsRoomImageIsWhatItsRoomsStartFrom(t *testing.T) {
 	w.ensure(k, want())
 	if made = w.rooms.Created(); len(made) != 3 || made[2].Image != "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234" {
 		t.Fatalf("%d rooms made, the last from %q; want a third, from lite", len(made), made[len(made)-1].Image)
+	}
+}
+
+// ownRef is a team's own image, as tests name it.
+const ownRef = "ghcr.io/acme/room:1"
+
+// useOwnImage puts the team on its own image, ref.
+func (w *world) useOwnImage(ref string) {
+	w.t.Helper()
+	if _, err := w.store.Pool().Exec(w.t.Context(),
+		`UPDATE team_settings SET sandbox_room_image = 'own', sandbox_own_image = $2 WHERE team_id = $1`, w.team, ref); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A team on its own image gets rooms of it, once they say they speak the
+// brain's contract; a new reference is a new room.
+func TestAnOwnImagesRoomStartsFromItsReference(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	k := w.keeper()
+	w.useOwnImage(ownRef)
+
+	if got := call(t, w.ensure(k, want())); got != http.StatusOK {
+		t.Fatalf("the own image's room answered %d", got)
+	}
+	if made := w.rooms.Created(); len(made) != 1 || made[0].Image != ownRef {
+		t.Fatalf("rooms made = %+v, want one from %s", made, ownRef)
+	}
+
+	w.ensure(k, want())
+	if n := len(w.rooms.Created()); n != 1 {
+		t.Fatalf("%d rooms made: the own image's room was not reused", n)
+	}
+
+	w.useOwnImage("ghcr.io/acme/room:2")
+	w.ensure(k, want())
+	if made := w.rooms.Created(); len(made) != 2 || made[1].Image != "ghcr.io/acme/room:2" {
+		t.Fatalf("rooms made = %+v, want the new reference's room", made)
+	}
+}
+
+// An own image built FROM a tag older than the brain's contract is refused
+// as soon as its room answers, not after the start timeout, and leaves
+// neither a room nor a row: rebuilding the image is the only way on.
+func TestAnOwnImageOlderThanTheContractIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
+
+	for name, said := range map[string]string{
+		"says nothing":   "",
+		"says less":      strconv.Itoa(sandbox.RoomContract - 1),
+		"says no number": "one",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.rooms.Contract = said
+			w.useOwnImage(ownRef)
+
+			began := time.Now()
+			_, err := w.keeper().Ensure(t.Context(), w.owner, w.team, want())
+			if !errors.Is(err, sandbox.ErrRefused) || !strings.Contains(err.Error(), "rebuild the image FROM") {
+				t.Fatalf("Ensure = %v, want ErrRefused saying to rebuild", err)
+			}
+			if took := time.Since(began); took > time.Second {
+				t.Errorf("refused after %s: the start timeout was waited out", took)
+			}
+			if w.rooms.Live() != 0 || len(w.rooms.Deleted()) != 1 {
+				t.Errorf("%d rooms live, %d deleted; want the room deleted", w.rooms.Live(), len(w.rooms.Deleted()))
+			}
+			if n := countRows(t, w, `SELECT count(*) FROM sandbox_rooms WHERE team_id = $1`, w.team); n != 0 {
+				t.Errorf("%d rooms recorded", n)
+			}
+		})
+	}
+}
+
+// The contract is asked only of an own image's rooms: the brain's images are
+// built at its commit, and an operator's mirror of one may say nothing.
+func TestTheBrainsImagesAreNotAskedTheContract(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = ""
+	if got := call(t, w.ensure(w.keeper(), want())); got != http.StatusOK {
+		t.Fatalf("a lite room that says no contract answered %d", got)
 	}
 }
 

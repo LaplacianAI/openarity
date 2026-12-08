@@ -80,7 +80,8 @@ func TestDownIsAGatewaysStatus(t *testing.T) {
 }
 
 // The images, and what each adds: Lite nothing, so names from before the
-// choice still match; Standard its suffix and its floor.
+// choice still match; Standard its suffix and its floor; Own its suffix, its
+// rooms sized by the team.
 func TestEachImageSaysWhatItAdds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -91,6 +92,7 @@ func TestEachImageSaysWhatItAdds(t *testing.T) {
 	}{
 		{image: sandbox.Lite, valid: true, floor: 0, suffix: ""},
 		{image: sandbox.Standard, valid: true, floor: 768, suffix: "-standard"},
+		{image: sandbox.Own, valid: true, floor: 0, suffix: "-own"},
 		{image: "gpu", valid: false, floor: 0, suffix: ""},
 		{image: "", valid: false, floor: 0, suffix: ""},
 	} {
@@ -103,5 +105,15 @@ func TestEachImageSaysWhatItAdds(t *testing.T) {
 		if got := tc.image.Suffix(); got != tc.suffix {
 			t.Errorf("%q.Suffix() = %q, want %q", tc.image, got, tc.suffix)
 		}
+	}
+}
+
+// The sandbox module sets the header and is a module of its own, so the name
+// is pinned on both sides: renamed on one, every own image's room would read
+// as older than any brain accepts.
+func TestTheRoomContractHeaderIsTheOneRoomsSet(t *testing.T) {
+	t.Parallel()
+	if sandbox.RoomContractHeader != "Openarity-Room-Contract" {
+		t.Fatalf("RoomContractHeader = %q", sandbox.RoomContractHeader)
 	}
 }

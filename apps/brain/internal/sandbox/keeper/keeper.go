@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -118,6 +119,13 @@ type Want struct {
 	// TokenEnv names the environment variable the room reads its bearer
 	// token from. Callers send the token, and the room refuses without it.
 	TokenEnv string
+
+	// contract is the least sandbox.RoomContract a room must say it speaks
+	// before it is used; 0 asks nothing. The keeper sets it for a team's own
+	// image, the one image not built at the brain's commit. Unexported, so a
+	// caller cannot set it and the hash never holds it: the image's reference,
+	// which the hash does hold, is what makes a room another one.
+	contract int
 }
 
 // Store is the part of the database the keeper uses.
@@ -158,17 +166,18 @@ type Images struct {
 
 // For is what a room of image starts from at a provider; template is the
 // team's E2B template, if it named one, which is its image whatever the team
-// chose. With none, an E2B room starts from the template the brain builds of
+// chose, and own the reference of the team's own image, when image is Own.
+// With no template, an E2B room starts from the template the brain builds of
 // the image (Templates).
-func (i Images) For(p sandbox.Provider, template string, image sandbox.Image) string {
+func (i Images) For(p sandbox.Provider, template string, image sandbox.Image, own string) string {
 	if p == sandbox.E2B {
 		if template != "" {
 			return template
 		}
-		return i.E2BName(sandbox.Shape{Image: image})
+		return i.E2BName(sandbox.Shape{Image: image, Own: own})
 	}
 
-	ref := i.ref(image)
+	ref := i.ref(image, own)
 	if p == sandbox.Daytona {
 		// Daytona reads a bare name as a snapshot; this prefix says it is an
 		// image to build from.
@@ -177,9 +186,12 @@ func (i Images) For(p sandbox.Provider, template string, image sandbox.Image) st
 	return ref
 }
 
-// ref is the room image itself: the operator's, or the one published with
-// the brain's commit, its tag carrying the image's suffix.
-func (i Images) ref(image sandbox.Image) string {
+// ref is the room image itself: the team's own, the operator's, or the one
+// published with the brain's commit, its tag carrying the image's suffix.
+func (i Images) ref(image sandbox.Image, own string) string {
+	if image == sandbox.Own {
+		return own
+	}
 	if o := i.override(image); o != "" {
 		return o
 	}
@@ -188,6 +200,12 @@ func (i Images) ref(image sandbox.Image) string {
 		tag = "sha-" + i.Commit
 	}
 	return ImageRepository + ":" + tag + image.Suffix()
+}
+
+// base is what a team's own image is built FROM, as the person is told it:
+// lite's reference at this brain's commit, standard's beside it.
+func (i Images) base() string {
+	return i.ref(sandbox.Lite, "") + " (or " + i.ref(sandbox.Standard, "") + ")"
 }
 
 func (i Images) override(image sandbox.Image) string {
@@ -282,6 +300,9 @@ func (k *Keeper) ensure(ctx context.Context, o Owner, team uuid.UUID, w Want) (s
 	}
 	if w.Workspace {
 		w.Size = cfg.size
+	}
+	if cfg.image == sandbox.Own {
+		w.contract = sandbox.RoomContract
 	}
 
 	old, err := k.store.GetSandboxRoom(ctx, db.GetSandboxRoomParams{OwnerKind: o.Kind, OwnerID: o.ID})
@@ -607,8 +628,14 @@ func (k *Keeper) await(parent context.Context, rooms sandbox.Rooms, roomID strin
 	for {
 		base, err := rooms.URL(ctx, roomID, w.Port)
 		if err == nil {
-			if last = k.healthy(ctx, base, w, token); last == nil {
+			last = k.healthy(ctx, base, w, token)
+			if last == nil {
 				return endpointOf(base, w, token), nil
+			}
+			// A room too old for the brain stays too old: waiting longer
+			// only spends the start timeout.
+			if errors.Is(last, sandbox.ErrRefused) {
+				return sandbox.Endpoint{}, last
 			}
 		} else {
 			last = err
@@ -770,7 +797,28 @@ func (k *Keeper) healthy(ctx context.Context, base sandbox.Endpoint, w Want, tok
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the room answered %d", resp.StatusCode)
 	}
-	return nil
+	return k.speaks(resp.Header, w)
+}
+
+// speaks is whether a room that answered as ready speaks the contract w asks
+// for. Only a team's own image is asked: its rooms carry the shim of whatever
+// tag it was built FROM. One that says less, or nothing (an image from before
+// the header), is sandbox.ErrRefused, told so the person can rebuild it.
+func (k *Keeper) speaks(h http.Header, w Want) error {
+	if w.contract == 0 {
+		return nil
+	}
+	said, err := strconv.Atoi(h.Get(sandbox.RoomContractHeader))
+	if err != nil {
+		said = 0
+	}
+	if said >= w.contract {
+		return nil
+	}
+	return fmt.Errorf("%w: the team's own room image is older than this Openarity: its rooms speak version %d "+
+		"of the room contract and the brain needs %d. Nothing ran, and calling again will not help: tell the person "+
+		"that a team admin must rebuild the image FROM %s and save it again in Settings, under Sandbox",
+		sandbox.ErrRefused, said, w.contract, k.images.base())
 }
 
 // remove deletes a room this call made, on a context that survives the call
@@ -821,8 +869,10 @@ type teamSandbox struct {
 	keyID    uuid.UUID
 	// size is the team's workspace size, or nil for the provider's.
 	size *sandbox.Size
-	// image is the room image the team chose.
+	// image is the room image the team chose, and own its reference when
+	// that is the team's own.
 	image sandbox.Image
+	own   string
 }
 
 func (k *Keeper) settings(ctx context.Context, team uuid.UUID) (teamSandbox, error) {
@@ -850,6 +900,9 @@ func (k *Keeper) settings(ctx context.Context, team uuid.UUID) (teamSandbox, err
 	}
 	if s.SandboxTemplate != nil {
 		cfg.template = *s.SandboxTemplate
+	}
+	if s.SandboxOwnImage != nil {
+		cfg.own = *s.SandboxOwnImage
 	}
 	// The table holds a size whole or not at all. A team's own E2B template
 	// was built at a size of its own, which a room cannot change, so the
@@ -888,9 +941,9 @@ func (k *Keeper) image(ctx context.Context, team uuid.UUID, w Want, cfg teamSand
 		if w.Workspace {
 			size = cfg.size
 		}
-		return k.templates.Image(ctx, team, cfg.keyID, sandbox.Shape{Image: cfg.image, Size: size})
+		return k.templates.Image(ctx, team, cfg.keyID, sandbox.Shape{Image: cfg.image, Own: cfg.own, Size: size})
 	}
-	return k.images.For(cfg.provider, cfg.template, cfg.image), nil
+	return k.images.For(cfg.provider, cfg.template, cfg.image, cfg.own), nil
 }
 
 // rooms is the client for a provider, with the key a team saved under keyID.

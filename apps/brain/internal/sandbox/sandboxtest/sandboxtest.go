@@ -43,6 +43,10 @@ type Rooms struct {
 	CreateErr, StartErr, DeleteErr, StopErr, ResumeErr error
 	// NeverHealthy makes rooms that are started and never answer /healthz.
 	NeverHealthy bool
+	// Contract is the room contract version /healthz says, as the sandbox's
+	// shim and workspace say it; empty says nothing, as an image from before
+	// the header does.
+	Contract string
 	// Exit makes rooms whose command exits as it starts or resumes, so:
 	// they never answer, and Exited says how they ended.
 	Exit *sandbox.Exit
@@ -230,7 +234,7 @@ func (r *Rooms) IsStopped(id string) bool {
 func (rm *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	rm.rooms.mu.Lock()
 	up := rm.started && !rm.rooms.NeverHealthy && rm.exit == nil
-	token, stopped := rm.token, rm.stopped
+	token, stopped, contract := rm.token, rm.stopped, rm.rooms.Contract
 	rm.rooms.mu.Unlock()
 	if stopped {
 		http.Error(w, "the room is stopped", http.StatusBadGateway)
@@ -239,6 +243,9 @@ func (rm *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	switch req.URL.Path {
 	case "/healthz":
+		if contract != "" {
+			w.Header().Set(sandbox.RoomContractHeader, contract)
+		}
 		if !up {
 			http.Error(w, "starting", http.StatusServiceUnavailable)
 			return

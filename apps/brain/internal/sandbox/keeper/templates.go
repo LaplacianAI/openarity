@@ -94,7 +94,14 @@ func (t *Templates) At(now func() time.Time) *Templates {
 // notices when a mutable tag moves, so a new image under the same tag needs
 // the row deleted to rebuild.
 func (i Images) E2BName(shape sandbox.Shape) string {
-	name := E2BTemplate + shape.Image.Suffix() + "-" + i.e2bRelease(shape.Image)
+	release := i.e2bRelease(shape.Image)
+	if shape.Image == sandbox.Own {
+		// The team's own image is named for its reference, not the brain's
+		// release: an upgrade of the brain builds nothing new, and a new
+		// reference builds a template of its own.
+		release = refHash(shape.Own)
+	}
+	name := E2BTemplate + shape.Image.Suffix() + "-" + release
 	if k := sizeKey(shape.Size); k != "" {
 		name += "-" + k
 	}
@@ -113,7 +120,13 @@ func (i Images) e2bRelease(image sandbox.Image) string {
 	if o == "" {
 		return "latest"
 	}
-	sum := sha256.Sum256([]byte(o))
+	return refHash(o)
+}
+
+// refHash is a reference as a template's name carries it: short, and the
+// same for the same reference.
+func refHash(ref string) string {
+	sum := sha256.Sum256([]byte(ref))
 	return hex.EncodeToString(sum[:6])
 }
 
@@ -181,6 +194,11 @@ func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, shape sandbo
 		t.ready.Store(cached, struct{}{})
 		return name, nil
 	}
+	if shape.Image == sandbox.Own {
+		// The newest own template built is another reference, which the team
+		// replaced on purpose: its rooms wait for this one.
+		return "", t.notBuilt(row)
+	}
 	prev, found, err := t.lastReady(ctx, team, key, shape)
 	if err != nil {
 		return "", err
@@ -192,18 +210,22 @@ func (t *Templates) Image(ctx context.Context, team, key uuid.UUID, shape sandbo
 		}
 		return prev, nil
 	}
-	switch row.Status {
-	case TemplateBuilding:
-		return "", sandbox.ErrPreparing
-	default:
-		reason := "it failed"
-		if row.Error != nil {
-			reason = *row.Error
-		}
-		return "", fmt.Errorf("%w: the team's sandbox template did not build at E2B (%s). Nothing ran, "+
-			"and calling again soon will not help: tell the person, since a team admin sees why in Settings, "+
-			"under Sandbox, and saving it there builds it again", sandbox.ErrRefused, reason)
+	return "", t.notBuilt(row)
+}
+
+// notBuilt is why a room cannot start from row's template yet: it is
+// building, or it failed.
+func (t *Templates) notBuilt(row db.E2BTemplate) error {
+	if row.Status == TemplateBuilding {
+		return sandbox.ErrPreparing
 	}
+	reason := "it failed"
+	if row.Error != nil {
+		reason = *row.Error
+	}
+	return fmt.Errorf("%w: the team's sandbox template did not build at E2B (%s). Nothing ran, "+
+		"and calling again soon will not help: tell the person, since a team admin sees why in Settings, "+
+		"under Sandbox, and saving it there builds it again", sandbox.ErrRefused, reason)
 }
 
 // lastReady is the newest template already built under key at shape, of any
@@ -226,7 +248,7 @@ func (t *Templates) start(ctx context.Context, team, key uuid.UUID, name string,
 	if err != nil {
 		return db.E2BTemplate{}, err
 	}
-	b, err := client.BuildTemplate(ctx, name, t.images.ref(shape.Image), shape.Size)
+	b, err := client.BuildTemplate(ctx, name, t.images.ref(shape.Image, shape.Own), shape.Size)
 	if err != nil && ctx.Err() != nil {
 		return db.E2BTemplate{}, err
 	}

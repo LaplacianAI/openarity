@@ -50,15 +50,15 @@ func TestTheRoomImageIsChosenFromTheCommitAndTheOverride(t *testing.T) {
 	revision = "0123456789abcdef0123456789abcdef01234567"
 
 	images := roomImages(&config.Config{})
-	if got, want := images.For(sandbox.Sandboxd, "", sandbox.Lite), "ghcr.io/laplacianai/openarity-sandbox:sha-0123456789abcdef0123456789abcdef01234567"; got != want {
+	if got, want := images.For(sandbox.Sandboxd, "", sandbox.Lite, ""), "ghcr.io/laplacianai/openarity-sandbox:sha-0123456789abcdef0123456789abcdef01234567"; got != want {
 		t.Errorf("image = %q, want %q", got, want)
 	}
 
 	images = roomImages(&config.Config{SandboxImage: "registry.example/room:7", SandboxImageStandard: "registry.example/room:7-standard"})
-	if got := images.For(sandbox.Daytona, "", sandbox.Lite); got != "image:registry.example/room:7" {
+	if got := images.For(sandbox.Daytona, "", sandbox.Lite, ""); got != "image:registry.example/room:7" {
 		t.Errorf("image = %q, want the operator's", got)
 	}
-	if got := images.For(sandbox.Sandboxd, "", sandbox.Standard); got != "registry.example/room:7-standard" {
+	if got := images.For(sandbox.Sandboxd, "", sandbox.Standard, ""); got != "registry.example/room:7-standard" {
 		t.Errorf("standard image = %q, want the operator's standard", got)
 	}
 }

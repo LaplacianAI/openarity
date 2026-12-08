@@ -591,3 +591,34 @@ func TestAStandardSizedRoomFallsBackOnlyToItsOwnShape(t *testing.T) {
 		t.Fatalf("Image = %q, %v; want the older standard template of the same size, %q", got, err, want)
 	}
 }
+
+// An E2B team's own image is built into its account as a template named for
+// the reference, and a room never falls back to another own template while
+// a new reference builds: the team replaced that image on purpose.
+func TestAnOwnImageIsBuiltAsATemplateAndNeverFallsBack(t *testing.T) {
+	t.Parallel()
+	w, e, tpl, _ := e2bWorld(t)
+	first := sandbox.Shape{Image: sandbox.Own, Own: ownRef}
+	if _, err := tpl.Want(t.Context(), w.team, w.keyID, first, 0); err != nil {
+		t.Fatal(err)
+	}
+	if want := "openarity-sandbox-own-f747beaa6f33 " + ownRef; e.builds() != 1 || e.asked[0] != want {
+		t.Fatalf("builds asked = %v, want %q", e.asked, want)
+	}
+	e.state = sandbox.BuildReady
+	if err := tpl.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	e.state = sandbox.BuildRunning
+	second := sandbox.Shape{Image: sandbox.Own, Own: "ghcr.io/acme/room:2"}
+	if got, err := tpl.Image(t.Context(), w.team, w.keyID, second); !errors.Is(err, sandbox.ErrPreparing) {
+		t.Fatalf("Image = %q, %v; want ErrPreparing, not the first reference's template", got, err)
+	}
+	if want := "openarity-sandbox-own-4a43131919fa ghcr.io/acme/room:2"; e.builds() != 2 || e.asked[1] != want {
+		t.Fatalf("builds asked = %v, want %q", e.asked, want)
+	}
+	if got, err := tpl.Image(t.Context(), w.team, w.keyID, first); err != nil || got != "openarity-sandbox-own-f747beaa6f33" {
+		t.Fatalf("the first reference, built: %q, %v", got, err)
+	}
+}
