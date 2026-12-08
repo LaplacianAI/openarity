@@ -60,7 +60,7 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 		return err
 	}
 	// A group's handles are tagged before the send's deadline starts, under
-	// the read's own (groupRead): a read that hangs must not spend the time
+	// the read's own (groupReadFor): a read that hangs must not spend the time
 	// the send is given. A poll or a file has no text, so it asks nothing.
 	p.Text, p.Mentions = a.tags(ctx, c, cli, to, p)
 	// The upload and the send have a deadline by size, as an HTTP post has:
@@ -134,11 +134,16 @@ func (a *Accounts) tags(ctx context.Context, c *conn, cli Client, to types.JID, 
 	if len(handles) == 0 {
 		return p.Text, p.Mentions
 	}
-	r := c.groupMembers(ctx, cli, to, a.now, a.groupRead)
+	r := c.groupMembers(ctx, cli, to, a.now, a.groupReadFor)
 	if r.failed != nil {
-		msg := "whatsapp: a group's members were not read; its handles are sent untagged"
-		if r.old {
+		var msg string
+		switch {
+		case r.by == nil:
+			msg = "whatsapp: a group's members were not read; its handles are sent untagged"
+		case r.old:
 			msg = "whatsapp: a group's members were not read; its handles are tagged by the members read last"
+		default:
+			msg = "whatsapp: a group's members were not read; its handles are tagged by the members another part just read"
 		}
 		a.logger.WarnContext(ctx, msg, "channel_id", c.channel.ID, "error", r.failed)
 	}

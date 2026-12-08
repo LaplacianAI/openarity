@@ -579,11 +579,13 @@ Meanwhile the members read last still tag, for up to an hour past their ten
 minutes: a member removed in that hour may still be tagged, which is better
 than no tag for an hour of WhatsApp trouble. A failure is marked on what is
 kept when it is learnt, so members another part read meanwhile stay. A
-failed read is logged once, saying whether the handles went untagged or
-were tagged by the members read last; parts that ask at the same moment may
-each log theirs. A read the caller cancelled is neither kept as a failure
-nor logged; one that ran out of time is a failure, and so is an answer with
-no group.
+failed read is logged once, saying whether the handles went untagged, or
+were tagged by the members read last, or by members another part just
+read; parts that ask at the same moment may each log theirs. A read the
+caller gave up on, cancelled or out of its own time, is neither kept as a
+failure nor logged; one that ran out of its own 10 seconds is a failure,
+and so is an answer with no group. A part's pace, typing, read and longest
+post fit inside the reply's lease (`TestAPartFitsItsLease`).
 
 Digits no member has stay plain text, as nobody is tagged by a guessed
 address. Members that cannot be read tag nobody new, and the part still

@@ -158,7 +158,8 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 
 // A read that fails is not asked again for membersFailFor: meanwhile the
 // members read last tag, unsaid, for up to membersStaleFor past membersFor.
-// A read the caller cancelled is no failure; one that ran out of time, or
+// A read the caller gave up on, cancelled or out of its own time, is no
+// failure; one that ran out of its own time, or
 // answers with no group, is. A read has readFor, and is stamped when it ends.
 func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
@@ -227,6 +228,31 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 		cli.groupErr = nil
 		if r := ask(t, c, cli, now.Add(time.Second)); r.by == nil || cli.groupAsks != 2 {
 			t.Errorf("after a cancelled read: %+v, asked %d; want asked again at once", r, cli.groupAsks)
+		}
+	})
+	t.Run("the caller out of its own time", func(t *testing.T) {
+		c, cli := setup(t)
+		cli.groupErr = context.DeadlineExceeded
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+		if r := c.groupMembers(ctx, cli, walkers, clock(now), membersReadFor); r.failed != nil {
+			t.Fatalf("a caller out of time: %+v; want no news of the group", r)
+		}
+		cli.groupErr = nil
+		if r := ask(t, c, cli, now.Add(time.Second)); r.by == nil || cli.groupAsks != 2 {
+			t.Errorf("after the caller ran out of time: %+v, asked %d; want asked again at once", r, cli.groupAsks)
+		}
+	})
+	t.Run("a failure while another part read them", func(t *testing.T) {
+		c, cli := setup(t)
+		cli.groupErr = rateLimited
+		cli.onGroup = func(context.Context) error {
+			c.groups.put(walkers, membersOf(groupOf(false), now), now)
+			return nil
+		}
+		r := ask(t, c, cli, now)
+		if r.failed == nil || r.old || r.by[dLID.User] != dLID {
+			t.Errorf("a failure while another part read them: %+v; want said, the fresh members, not old", r)
 		}
 	})
 	t.Run("hung, cut at its own deadline", func(t *testing.T) {

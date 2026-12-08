@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -606,7 +607,7 @@ func TestAFileToAGroupAsksNothing(t *testing.T) {
 // the part goes untagged with the whole of the send's time.
 func TestAHungReadLeavesTheSendItsTime(t *testing.T) {
 	f, ch, cli := connected(t)
-	f.a.groupRead = 2 * time.Second
+	f.a.groupReadFor = 2 * time.Second
 	cli.onGroup = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 	req := groupPart(t, 1, "@55293492875486 walk?")
 	began := time.Now()
@@ -614,7 +615,7 @@ func TestAHungReadLeavesTheSendItsTime(t *testing.T) {
 		t.Fatalf("Post = %v; want the part sent", err)
 	}
 	if took := time.Since(began); took > 5*time.Second {
-		t.Errorf("Post took %v; want the read cut at its own %v", took, f.a.groupRead)
+		t.Errorf("Post took %v; want the read cut at its own %v", took, f.a.groupReadFor)
 	}
 	if text, mentions := sentText(cli, 0); text != "@55293492875486 walk?" || len(mentions) != 0 {
 		t.Errorf("sent %q mentioning %v", text, mentions)
@@ -754,5 +755,37 @@ func TestPartsToTwoGroupsAtOnceTagTheirOwn(t *testing.T) {
 		if got := s.msg.GetExtendedTextMessage().GetContextInfo().GetMentionedJID(); !slices.Equal(got, want) {
 			t.Errorf("to %v mentioning %v, want %v", s.to, got, want)
 		}
+	}
+}
+
+// A failed read while another part read the members says they are what
+// tagged, not an older list, nor nobody.
+func TestAFailureWhileAnotherPartReadSaysSo(t *testing.T) {
+	f, ch, cli := connected(t)
+	c := f.a.conn(ch)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	cli.groupErr = errors.New("rate limited")
+	cli.onGroup = func(context.Context) error {
+		c.groups.put(walkers, membersOf(groupOf(false), now), now)
+		return nil
+	}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 walk?")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("mentioning %v; want the member", mentions)
+	}
+	if !strings.Contains(f.log.String(), "another part just read") {
+		t.Errorf("the warning does not say which members tagged:\n%s", f.log.String())
+	}
+}
+
+// Everything a part does before its post, the pace, typing and a read of
+// its group, and the longest post itself fit inside the lease it is sent
+// under.
+func TestAPartFitsItsLease(t *testing.T) {
+	if took := chatGap + typingMax + typingJitter + membersReadFor + gateway.PostTimeout(math.MaxInt); took >= gateway.ReplyLease {
+		t.Errorf("a part may take %v, past its %v lease", took, gateway.ReplyLease)
 	}
 }

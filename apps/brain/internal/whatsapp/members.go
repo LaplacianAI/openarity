@@ -178,15 +178,20 @@ func (c *conn) groupMembers(ctx context.Context, cli Client, group types.JID, no
 		c.groups.put(group, m, end)
 		return groupRead{by: m.by}
 	}
-	// A caller who gave up says nothing of the group; a read that ran out
-	// of time does.
-	if errors.Is(ctx.Err(), context.Canceled) {
+	// A caller who gave up, cancelled or out of its own time, says nothing
+	// of the group; a read that ran out of its own time does.
+	if ctx.Err() != nil {
 		by := m.lastRead(end)
 		return groupRead{by: by, old: by != nil}
 	}
 	m = c.groups.fail(group, end)
+	failed := fmt.Errorf("reading the group's members: %w", err)
+	if m.fresh(end) {
+		// Another part read them meanwhile: they are no older list.
+		return groupRead{by: m.by, failed: failed}
+	}
 	by := m.lastRead(end)
-	return groupRead{by: by, old: by != nil, failed: fmt.Errorf("reading the group's members: %w", err)}
+	return groupRead{by: by, old: by != nil, failed: failed}
 }
 
 // selfUsers are the account's own users, by phone number and by LID.
