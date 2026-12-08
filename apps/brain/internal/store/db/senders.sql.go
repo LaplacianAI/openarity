@@ -247,6 +247,7 @@ JOIN channels c ON c.id = $1::uuid
 JOIN team_members tm ON tm.team_id = c.team_id AND tm.user_id = u.id
 WHERE u.issuer = 'openarity:channel'
   AND u.subject = $1::uuid::text || ':' || $2::text
+FOR UPDATE OF tm
 `
 
 type FindChannelUserRoleParams struct {
@@ -256,7 +257,8 @@ type FindChannelUserRoleParams struct {
 
 // FindChannelUserRole is the role in the channel's team of the channel user
 // a sender approved as someone new would find again, if they are still in
-// it: approving them anew keeps that role.
+// it: approving them anew keeps that role. The membership is locked, so the
+// role read is the one the approval keeps.
 func (q *Queries) FindChannelUserRole(ctx context.Context, arg FindChannelUserRoleParams) (string, error) {
 	row := q.db.QueryRow(ctx, findChannelUserRole, arg.ChannelID, arg.SenderRef)
 	var role string

@@ -1964,19 +1964,36 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   emptied user. `TestEveryForeignKeyToUsersIsCarried` holds the list to the
   schema. A schedule or watcher named as one the new user has refuses the
   move with 409, naming the user and each name, rather than rename
-  someone's quietly; a run both rated keeps the new user's rating. Both
-  users are locked first (`LockUsers`, in id order), so a schedule the new
-  user makes meanwhile, or a message the old one sends, waits for the move:
-  a name checked stays checked, and nothing said is deleted with the user.
+  someone's quietly; a run both rated keeps the new user's rating.
+
+  Both users are locked (`LockUsers`, in id order) before the binding is
+  written. Writing it shares the new user's row through its foreign key, so
+  a lock taken after would let two moves into one user each share it, then
+  each wait on the other to upgrade; taken first, moves into one user, or
+  into each other's, wait their turn. A schedule or watcher the new user
+  makes meanwhile, or a message the old one sends, waits too, as its
+  foreign key shares the row: a name checked stays checked, and nothing
+  said is deleted with the user. A rename or restore of the new user's
+  schedule takes no such lock, so a name's unique key refusing the carry is
+  answered as the same 409. One deadlock is left: an edit of the old user's
+  own memory at the same moment, which Postgres breaks by failing one of
+  the two, losing nothing. Approving as someone new locks the sender's own
+  channel user when it exists; one made by another approval between the
+  lock and the insert is found by the insert's conflict, and nothing of
+  theirs is carried.
+
   Since the new user can then read the old one's direct conversations,
   memories and memory requests, only a caller who reads every conversation
   already (`session:read_all`, which admins have) may move a sender whose
   user has any: anyone else gets 403, moving it to themselves included, as
   nobody proves to be the person behind a WhatsApp number by approving it.
-  The store decides that in the transaction (`ErrPrivateHistory`); the
-  handler only says whether the caller may read all. Approving a sender as
-  someone new asks nothing: the old user spoke through that sender last, so
-  their history stays with whoever speaks through it.
+  The store decides that in the transaction (`ErrPrivateHistory`), and asks
+  the handler whether the caller may read all only then. Approving a
+  sender as someone new asks nothing of it: the old user spoke through
+  that sender last, so their history stays with whoever speaks through it.
+  It does ask, in the transaction, whether the caller may grant the role
+  the sender's own user still has in the team, as that role is kept
+  (`ErrRoleNotCovered`).
 
   Carried with the history is what the old user could do: their schedules
   and watchers run as the new user, with the new user's role, and approvals
@@ -1992,7 +2009,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   nobody speaks as them, so they hold no role, count as no admin, and their
   schedules and watchers pause at the next fire, as their maker may not
   start runs. Such users accumulate, one row and their messages each, as
-  long as the conversations they were in are kept. Their sender coming back
+  long as the conversations they were in are kept. Deleting a channel
+  takes its senders, so its channel users are settled the same way in the
+  same transaction; channel users left speaking as nobody by channels
+  deleted before were settled by
+  `20261224100000_settle_senderless_channel_users`. Their sender coming back
   and approved as someone new finds them again, with their history, the
   role and name given; approved onto a member instead, it does not merge
   them, as nothing then says the two are one: approve it as someone new,

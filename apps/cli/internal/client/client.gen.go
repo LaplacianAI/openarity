@@ -7222,6 +7222,10 @@ type ClientInterface interface {
 	// Requires `channel:write` in this team. Its signing secret is deleted
 	// with it — Postgres cascades do not reach the secret store.
 	//
+	// Its senders go with it. A channel user left speaking as no sender is
+	// deleted, unless they said something elsewhere: then they are kept,
+	// out of the team, with what the team remembers about them forgotten.
+	//
 	// A `telegram` channel's bot is told to stop posting (deleteWebhook)
 	// first. That is best effort: Telegram refusing or out of reach never
 	// keeps the channel.
@@ -10151,6 +10155,10 @@ func (c *Client) CreateChannel(ctx context.Context, id TeamID, body CreateChanne
 //
 // Requires `channel:write` in this team. Its signing secret is deleted
 // with it — Postgres cascades do not reach the secret store.
+//
+// Its senders go with it. A channel user left speaking as no sender is
+// deleted, unless they said something elsewhere: then they are kept,
+// out of the team, with what the team remembers about them forgotten.
 //
 // A `telegram` channel's bot is told to stop posting (deleteWebhook)
 // first. That is best effort: Telegram refusing or out of reach never
@@ -21238,6 +21246,10 @@ type ClientWithResponsesInterface interface {
 	// Requires `channel:write` in this team. Its signing secret is deleted
 	// with it — Postgres cascades do not reach the secret store.
 	//
+	// Its senders go with it. A channel user left speaking as no sender is
+	// deleted, unless they said something elsewhere: then they are kept,
+	// out of the team, with what the team remembers about them forgotten.
+	//
 	// A `telegram` channel's bot is told to stop posting (deleteWebhook)
 	// first. That is best effort: Telegram refusing or out of reach never
 	// keeps the channel.
@@ -30454,6 +30466,10 @@ func (c *ClientWithResponses) CreateChannelWithResponse(ctx context.Context, id 
 //
 // Requires `channel:write` in this team. Its signing secret is deleted
 // with it — Postgres cascades do not reach the secret store.
+//
+// Its senders go with it. A channel user left speaking as no sender is
+// deleted, unless they said something elsewhere: then they are kept,
+// out of the team, with what the team remembers about them forgotten.
 //
 // A `telegram` channel's bot is told to stop posting (deleteWebhook)
 // first. That is best effort: Telegram refusing or out of reach never

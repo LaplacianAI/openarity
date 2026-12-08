@@ -197,6 +197,40 @@ func TestApproveReportsARefusal(t *testing.T) {
 	}
 }
 
+// A move the brain refuses for its own reason, a 403 past the route's
+// check or a long 409, shows that reason whole and fails; the route's own
+// 403 names the permission.
+func TestApproveShowsAMovesRefusalWhole(t *testing.T) {
+	const private = "moving this sender hands their own conversations and memories to that user; " +
+		"only someone who may read every conversation in the team (session:read_all), such as an admin, may move it"
+	clash := "Ann already has " + strings.Repeat(`schedule "Daily tower walk check-in", `, 6) +
+		`watcher "Tower gate"; a user has one schedule or watcher by a name, so rename one of each, then move the sender`
+	for name, tc := range map[string]struct {
+		status     int
+		body, want string
+	}{
+		"own conversations": {http.StatusForbidden, private, "session:read_all), such as an admin"},
+		"a long clash":      {http.StatusConflict, clash, "then move the sender"},
+		"the route's 403":   {http.StatusForbidden, "forbidden", "it needs sender:approve"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			routes := senderRoutes()
+			routes["GET /teams/{id}/members"] = clitest.Reply{Status: http.StatusOK, Body: oneMember}
+			routes["POST /teams/{id}/channels/{channelID}/senders"] = clitest.Reply{Status: tc.status, Body: tc.body}
+			clitest.Routes(t, routes)
+
+			out, err := clitest.Execute(t, commands, "channels", "senders", "approve",
+				"platform", "support", "U01ABC", "asha")
+			if err == nil {
+				t.Fatalf("a refused approval reported success:\n%s", out)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v; want it to say %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // --- removing ---
 
 func TestRemoveSendsTheRefAsAQueryParameter(t *testing.T) {

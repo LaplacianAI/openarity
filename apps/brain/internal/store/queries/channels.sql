@@ -31,6 +31,14 @@ WHERE c.id = $1 AND t.deleted_at IS NULL;
 -- name: DeleteChannel :exec
 DELETE FROM channels WHERE id = $1;
 
+-- ListChannelUsersOf is the channel users a channel's senders speak as,
+-- whom deleting it, and its senders with it, may leave speaking as nobody.
+-- name: ListChannelUsersOf :many
+SELECT DISTINCT cs.user_id FROM channel_senders cs
+JOIN users u ON u.id = cs.user_id
+WHERE cs.channel_id = $1 AND u.issuer = 'openarity:channel'
+ORDER BY cs.user_id;
+
 -- Each channel with when it was last used and how many of its sessions were
 -- active in the last day, by the session rule: a member who cannot open a
 -- direct session is not told when it last moved. last_message_at comes

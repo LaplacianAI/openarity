@@ -8,81 +8,172 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// BindSender is ApproveSender, with the user the sender spoke as settled
-// when it was their last binding (settleLostSender): their history carried
-// to the new user, then the user deleted, or kept out of the team for what
-// they said. readAll is whether the caller may read every conversation in
-// the team (session:read_all): a history of someone's own conversations
-// and memories moves only for one who may, else ErrPrivateHistory.
-func (s *Store) BindSender(ctx context.Context, arg db.ApproveSenderParams, readAll bool) (db.ApproveSenderRow, error) {
+// Ask is a question about the caller the store asks in the transaction,
+// only when its answer decides something: whether they may read every
+// conversation in the team.
+type Ask func(ctx context.Context) (bool, error)
+
+// MayGrant is whether the caller may let someone speak with role.
+type MayGrant func(ctx context.Context, role string) (bool, error)
+
+// BindSender is ApproveSender. When it moved the last binding of a channel
+// user, their history goes to the new user, and they are deleted, or kept
+// out of the team for what they said (carryAndDrop). Their own
+// conversations and memories move only when mayReadAll says yes, else
+// ErrPrivateHistory. Both users are locked before the binding is written.
+func (s *Store) BindSender(ctx context.Context, arg db.ApproveSenderParams, mayReadAll Ask) (db.ApproveSenderRow, error) {
 	var row db.ApproveSenderRow
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := lockUsers(ctx, q, arg.ExpectedHolder, arg.UserID); err != nil {
+			return err
+		}
 		var err error
 		if row, err = q.ApproveSender(ctx, arg); err != nil {
 			return err
 		}
-		return settleLostSender(ctx, q, row.Linked > 0, arg.ExpectedHolder, arg.UserID, readAll)
+		if from, ok := lost(row.Linked > 0, arg.ExpectedHolder, arg.UserID); ok {
+			return carryAndDrop(ctx, q, from, arg.UserID, mayReadAll)
+		}
+		return nil
 	})
 	return row, err
 }
 
-// BindSenderAsNew is ApproveSenderAsNew, settled as BindSender is. Whoever
-// held the sender spoke through it last, so their history goes to the user
-// the same sender speaks as now, and no caller's reach is asked.
-func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams) (db.ApproveSenderAsNewRow, error) {
+// BindSenderAsNew is ApproveSenderAsNew, settled as BindSender is. The
+// sender's own channel user, found again while still in the team, keeps
+// their role, so mayGrant must say yes to it, else ErrRoleNotCovered; it is
+// read and locked in the transaction, so it is the role kept. The holder
+// spoke through this sender last, so their history goes to whoever speaks
+// through it now, and no caller's reach is asked.
+func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams, mayGrant MayGrant) (db.ApproveSenderAsNewRow, error) {
 	var row db.ApproveSenderAsNewRow
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		var err error
+		if arg.ExpectedHolder != nil {
+			if err := q.LockUsersAndChannelUser(ctx, db.LockUsersAndChannelUserParams{
+				Ids: []uuid.UUID{*arg.ExpectedHolder}, Subject: arg.ChannelID.String() + ":" + arg.SenderRef,
+			}); err != nil {
+				return fmt.Errorf("locking the users the approval settles: %w", err)
+			}
+		}
+		kept, err := q.FindChannelUserRole(ctx, db.FindChannelUserRoleParams{ChannelID: arg.ChannelID, SenderRef: arg.SenderRef})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("reading the sender's own user's role: %w", err)
+		case kept != arg.Role:
+			ok, err := mayGrant(ctx, kept)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return ErrRoleNotCovered
+			}
+		}
 		if row, err = q.ApproveSenderAsNew(ctx, arg); err != nil {
 			return err
 		}
-		return settleLostSender(ctx, q, row.Linked > 0, arg.ExpectedHolder, row.UserID, true)
+		if from, ok := lost(row.Linked > 0, arg.ExpectedHolder, row.UserID); ok {
+			return carryAndDrop(ctx, q, from, row.UserID, sameSender)
+		}
+		return nil
 	})
 	return row, err
 }
 
-// UnbindSender is RemoveSender, settled as BindSender is, with nobody to
-// carry to.
+// sameSender lets a history move to whoever speaks through the sender that
+// its user spoke through last.
+func sameSender(context.Context) (bool, error) { return true, nil }
+
+// UnbindSender is RemoveSender, with the user who lost their last binding
+// deleted, or kept out of the team for what they said (dropLost).
 func (s *Store) UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bool, error) {
 	var removed bool
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := lockUsers(ctx, q, arg.ExpectedHolder); err != nil {
+			return err
+		}
 		var err error
 		if removed, err = q.RemoveSender(ctx, arg); err != nil {
 			return err
 		}
-		return settleLostSender(ctx, q, removed, arg.ExpectedHolder, uuid.Nil, false)
+		if removed && arg.ExpectedHolder != nil {
+			return dropLost(ctx, q, *arg.ExpectedHolder)
+		}
+		return nil
 	})
 	return removed, err
 }
 
-// ErrPrivateHistory is a move refused because it would hand someone's own
-// conversations and memories to a user the caller could not read them for.
-var ErrPrivateHistory = errors.New("moving this sender hands their own conversations and memories to that user; " +
-	"only someone who may read every conversation in the team (session:read_all), such as an admin, may move it")
-
-// settleLostSender settles the channel user a binding was taken from, if it
-// was their last: moved to someone (to), everything they had goes with it
-// (carry); removed (to is uuid.Nil), nothing does. Then the user is deleted,
-// or, if they said something nobody took, kept out of the team. Only a
-// binding that moved, from a holder that is not its new one. Both users are
-// locked first, so what is checked holds until the transaction ends.
-func settleLostSender(ctx context.Context, q *db.Queries, moved bool, from *uuid.UUID, to uuid.UUID, readAll bool) error {
-	if !moved || from == nil || *from == to {
-		return nil
-	}
-	if err := q.LockUsers(ctx, []uuid.UUID{*from, to}); err != nil {
-		return fmt.Errorf("locking the users the move settles: %w", err)
-	}
-	if to != uuid.Nil {
-		if err := carry(ctx, q, *from, to, readAll); err != nil {
+// DeleteChannel deletes a channel, and its senders with it, then settles
+// each channel user it leaves speaking as nobody as a removed sender's is.
+func (s *Store) DeleteChannel(ctx context.Context, id uuid.UUID) error {
+	return s.InTx(ctx, func(q *db.Queries) error {
+		users, err := q.ListChannelUsersOf(ctx, id)
+		if err != nil {
+			return fmt.Errorf("reading the channel's users: %w", err)
+		}
+		if len(users) > 0 {
+			if err := q.LockUsers(ctx, users); err != nil {
+				return fmt.Errorf("locking the channel's users: %w", err)
+			}
+		}
+		if err := q.DeleteChannel(ctx, id); err != nil {
 			return err
 		}
+		for _, u := range users {
+			if err := dropLost(ctx, q, u); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// lockUsers locks the holder a binding is taken from and the users it goes
+// to (LockUsers), before the binding is written. A binding held by nobody
+// settles nobody, and locks nothing.
+func lockUsers(ctx context.Context, q *db.Queries, holder *uuid.UUID, to ...uuid.UUID) error {
+	if holder == nil {
+		return nil
 	}
-	return dropLost(ctx, q, *from)
+	if err := q.LockUsers(ctx, append([]uuid.UUID{*holder}, to...)); err != nil {
+		return fmt.Errorf("locking the users the move settles: %w", err)
+	}
+	return nil
+}
+
+// lost is the user a binding that moved was taken from: its holder, when
+// it moved and the holder is not its new user.
+func lost(moved bool, holder *uuid.UUID, to uuid.UUID) (uuid.UUID, bool) {
+	if !moved || holder == nil || *holder == to {
+		return uuid.Nil, false
+	}
+	return *holder, true
+}
+
+var (
+	// ErrPrivateHistory is a move refused because it would hand someone's
+	// own conversations and memories to a user the caller may not read them
+	// for.
+	ErrPrivateHistory = errors.New("moving this sender hands their own conversations and memories to that user")
+	// ErrRoleNotCovered is an approval refused because the sender's own user
+	// keeps a role the caller may not grant.
+	ErrRoleNotCovered = errors.New("the sender's own user keeps a role the caller may not grant")
+)
+
+// carryAndDrop hands a channel user's history to the user their last
+// sender went to (carry), then deletes them, or keeps them out of the team
+// for what they said (dropLost).
+func carryAndDrop(ctx context.Context, q *db.Queries, from, to uuid.UUID, mayReadAll Ask) error {
+	if err := carry(ctx, q, from, to, mayReadAll); err != nil {
+		return err
+	}
+	return dropLost(ctx, q, from)
 }
 
 // dropLost deletes a channel user no sender speaks as, unless they said
@@ -109,7 +200,7 @@ func dropLost(ctx context.Context, q *db.Queries, user uuid.UUID) error {
 // was moved to, so they are one person with one history. A user who logs
 // in, or a channel user still speaking through another sender, keeps theirs.
 // It is the one place that decides whether a move carries.
-func carry(ctx context.Context, q *db.Queries, from, to uuid.UUID, readAll bool) error {
+func carry(ctx context.Context, q *db.Queries, from, to uuid.UUID, mayReadAll Ask) error {
 	h, err := q.UserHistory(ctx, from)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -120,21 +211,23 @@ func carry(ctx context.Context, q *db.Queries, from, to uuid.UUID, readAll bool)
 	if !h.ChannelUser || h.Senders > 0 {
 		return nil
 	}
-	if h.Private && !readAll {
-		return ErrPrivateHistory
+	if h.Private {
+		ok, err := mayReadAll(ctx)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrPrivateHistory
+		}
 	}
 	clashes, err := q.UserNameClashes(ctx, db.UserNameClashesParams{FromUser: from, ToUser: to})
 	if err != nil {
 		return fmt.Errorf("checking the names the move would bring: %w", err)
 	}
 	if len(clashes) > 0 {
-		user, err := q.GetUser(ctx, to)
-		if err != nil {
-			return fmt.Errorf("reading the user the sender moves to: %w", err)
-		}
-		c := &NameClash{User: "that user"}
-		if user.Name != nil && *user.Name != "" {
-			c.User = *user.Name
+		c := &NameClash{}
+		if n := clashes[0].ToName; n != nil {
+			c.User = *n
 		}
 		for _, row := range clashes {
 			c.Names = append(c.Names, fmt.Sprintf("%s %q", row.Kind, row.Name))
@@ -142,9 +235,29 @@ func carry(ctx context.Context, q *db.Queries, from, to uuid.UUID, readAll bool)
 		return c
 	}
 	if err := q.CarryUser(ctx, db.CarryUserParams{FromUser: from, ToUser: to}); err != nil {
+		if c, ok := clashOf(err); ok {
+			return c
+		}
 		return fmt.Errorf("handing the channel user %s's history on: %w", from, err)
 	}
 	return nil
+}
+
+// clashOf is a carry refused by a name unique key: a schedule or watcher of
+// the new user renamed, or restored, between the check and the carry, which
+// the users' lock does not hold back.
+func clashOf(err error) (*NameClash, bool) {
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != "23505" {
+		return nil, false
+	}
+	switch pg.ConstraintName {
+	case "schedules_name_key":
+		return &NameClash{Names: []string{"a schedule by a name this move would bring"}}, true
+	case "watchers_name_key":
+		return &NameClash{Names: []string{"a watcher by a name this move would bring"}}, true
+	}
+	return nil, false
 }
 
 // NameClash is a move refused because the user a sender moves to already
@@ -152,14 +265,19 @@ func carry(ctx context.Context, q *db.Queries, from, to uuid.UUID, readAll bool)
 // has one schedule, and one watcher, by a name, and renaming someone's
 // quietly would surprise them.
 type NameClash struct {
-	// User is the name of the user the sender moves to.
+	// User is the name of the user the sender moves to, "" when unknown.
 	User string
-	// Names are each one, as `schedule "Daily check-in"`.
+	// Names are each one, as `schedule "Daily check-in"`, or as "a schedule
+	// by a name this move would bring" when which is not known.
 	Names []string
 }
 
 func (e *NameClash) Error() string {
-	return e.User + " already has " + strings.Join(e.Names, ", ") +
+	who := e.User
+	if who == "" {
+		who = "the user the sender moves to"
+	}
+	return who + " already has " + strings.Join(e.Names, ", ") +
 		"; a user has one schedule or watcher by a name, so rename one of each, then move the sender"
 }
 

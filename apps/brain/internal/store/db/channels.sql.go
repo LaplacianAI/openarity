@@ -96,6 +96,35 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 	return i, err
 }
 
+const listChannelUsersOf = `-- name: ListChannelUsersOf :many
+SELECT DISTINCT cs.user_id FROM channel_senders cs
+JOIN users u ON u.id = cs.user_id
+WHERE cs.channel_id = $1 AND u.issuer = 'openarity:channel'
+ORDER BY cs.user_id
+`
+
+// ListChannelUsersOf is the channel users a channel's senders speak as,
+// whom deleting it, and its senders with it, may leave speaking as nobody.
+func (q *Queries) ListChannelUsersOf(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listChannelUsersOf, channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelsByTeam = `-- name: ListChannelsByTeam :many
 SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word,
     latest.last_message_at,

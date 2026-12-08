@@ -103,14 +103,16 @@ UPDATE mcp_oauth_connections SET connected_by = sqlc.arg('to_user')::uuid WHERE 
 -- to_user already has in the same team: carried, they would break the
 -- one-name-a-maker rule.
 -- name: UserNameClashes :many
-SELECT 'schedule'::text AS kind, s.name
+SELECT 'schedule'::text AS kind, s.name,
+       (SELECT u.name FROM users u WHERE u.id = sqlc.arg('to_user')::uuid) AS to_name
 FROM schedules s
 WHERE s.created_by = sqlc.arg('from_user')::uuid AND s.status <> 'deleted'
   AND EXISTS (SELECT 1 FROM schedules t
               WHERE t.team_id = s.team_id AND t.created_by = sqlc.arg('to_user')::uuid
                 AND lower(t.name) = lower(s.name) AND t.status <> 'deleted')
 UNION ALL
-SELECT 'watcher'::text, w.name
+SELECT 'watcher'::text, w.name,
+       (SELECT u.name FROM users u WHERE u.id = sqlc.arg('to_user')::uuid)
 FROM watchers w
 WHERE w.created_by = sqlc.arg('from_user')::uuid AND w.status <> 'deleted'
   AND EXISTS (SELECT 1 FROM watchers t
@@ -131,9 +133,21 @@ SELECT (u.issuer = 'openarity:channel')::bool AS channel_user,
 FROM users u WHERE u.id = sqlc.arg('user_id')::uuid;
 
 -- LockUsers holds the users a sender's move settles until the transaction
--- ends, in one order so two moves never wait on each other. A schedule,
--- watcher or message naming one of them waits as well, as its foreign key
--- shares the row: a name checked stays checked, and nothing they say is
--- written between the check that they said nothing and their delete.
+-- ends, in id order. It is taken before the binding is written: that write
+-- shares the new user's row through its foreign key, and two moves into one
+-- user that each shared it first would each wait on the other to upgrade.
+-- A schedule, watcher or message naming one of them waits as well, as its
+-- foreign key shares the row: a name checked stays checked, and nothing
+-- they say is written between the check that they said nothing and their
+-- delete.
 -- name: LockUsers :exec
 SELECT id FROM users WHERE id = ANY(sqlc.arg('ids')::uuid[]) ORDER BY id FOR UPDATE;
+
+-- LockUsersAndChannelUser is LockUsers with the channel user a sender
+-- approved as someone new is keyed to, when they exist already, in the same
+-- id order. One made by this approval is locked by its insert.
+-- name: LockUsersAndChannelUser :exec
+SELECT id FROM users
+WHERE id = ANY(sqlc.arg('ids')::uuid[])
+   OR (issuer = 'openarity:channel' AND subject = sqlc.arg('subject')::text)
+ORDER BY id FOR UPDATE;

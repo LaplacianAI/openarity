@@ -247,13 +247,15 @@ SELECT (SELECT count(*) FROM linked) AS linked,
 
 -- FindChannelUserRole is the role in the channel's team of the channel user
 -- a sender approved as someone new would find again, if they are still in
--- it: approving them anew keeps that role.
+-- it: approving them anew keeps that role. The membership is locked, so the
+-- role read is the one the approval keeps.
 -- name: FindChannelUserRole :one
 SELECT tm.role FROM users u
 JOIN channels c ON c.id = sqlc.arg('channel_id')::uuid
 JOIN team_members tm ON tm.team_id = c.team_id AND tm.user_id = u.id
 WHERE u.issuer = 'openarity:channel'
-  AND u.subject = sqlc.arg('channel_id')::uuid::text || ':' || sqlc.arg('sender_ref')::text;
+  AND u.subject = sqlc.arg('channel_id')::uuid::text || ':' || sqlc.arg('sender_ref')::text
+FOR UPDATE OF tm;
 
 -- FindPendingSenderName is the name a waiting sender gave, for a channel
 -- user approved with none of its own.
