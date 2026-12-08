@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow/types"
@@ -41,12 +42,12 @@ type members struct {
 }
 
 // membersOf is a group's members as WhatsApp lists them, but the account
-// itself, whose users are self: a reply never tags its own sender. A group
-// sends to the account at its LID or its number, and self holds both.
+// itself, whose users are self: a reply never tags its own sender. The
+// account is known by any of its users, as its LID may not be known yet.
 func membersOf(info *types.GroupInfo, at time.Time, self ...string) members {
 	m := members{by: make(map[string]types.JID, 2*len(info.Participants)), read: at}
 	for _, p := range info.Participants {
-		if p.JID.IsEmpty() || slices.Contains(self, p.JID.User) {
+		if p.JID.IsEmpty() || isSelf(self, p.JID, p.PhoneNumber) {
 			continue
 		}
 		for _, j := range []types.JID{p.LID, p.JID} {
@@ -58,35 +59,97 @@ func membersOf(info *types.GroupInfo, at time.Time, self ...string) members {
 	return m
 }
 
-// usable is the members to tag by: those read within membersFor, or, while
-// WhatsApp cannot be read, within membersStaleFor more.
-func (m members) usable(now time.Time, stale bool) (map[string]types.JID, bool) {
-	limit := membersFor
-	if stale {
-		limit += membersStaleFor
+func isSelf(self []string, js ...types.JID) bool {
+	for _, j := range js {
+		if slices.Contains(self, j.User) {
+			return true
+		}
 	}
-	if m.by == nil || now.Sub(m.read) >= limit {
-		return nil, false
-	}
-	return m.by, true
+	return false
 }
 
-// members is the group's members, read from WhatsApp about once in
-// membersFor, and not again within membersFailFor of a failed read; one
-// that fails is answered from the last members read, for membersStaleFor.
-// The connection's lock is not held while it asks.
-func (c *conn) members(ctx context.Context, cli Client, group types.JID, now time.Time) (map[string]types.JID, error) {
-	c.mu.Lock()
-	m := c.groups[group]
-	c.mu.Unlock()
-	if by, ok := m.usable(now, false); ok {
-		return by, nil
+// fresh is whether the members were read within membersFor.
+func (m members) fresh(now time.Time) bool {
+	return m.by != nil && now.Sub(m.read) < membersFor
+}
+
+// lastRead is the members read last, while within membersStaleFor past
+// membersFor; nil when there are none so recent.
+func (m members) lastRead(now time.Time) map[string]types.JID {
+	if m.by == nil || now.Sub(m.read) >= membersFor+membersStaleFor {
+		return nil
 	}
-	if !m.failed.IsZero() && now.Sub(m.failed) < membersFailFor {
-		if by, ok := m.usable(now, true); ok {
-			return by, nil
+	return m.by
+}
+
+// waiting is whether a read failed within membersFailFor.
+func (m members) waiting(now time.Time) bool {
+	return !m.failed.IsZero() && now.Sub(m.failed) < membersFailFor
+}
+
+// groupCache is what a connection knows of the members of groups whose
+// parts held a handle. Its lock is its own, and never held while WhatsApp
+// is asked.
+type groupCache struct {
+	mu sync.Mutex
+	by map[types.JID]members
+}
+
+func (g *groupCache) get(group types.JID) members {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.by[group]
+}
+
+// put keeps a group's members as read.
+func (g *groupCache) put(group types.JID, m members, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.evict(now)
+	g.by[group] = m
+}
+
+// fail marks a group's read failed, on what is kept now: members another
+// part read meanwhile are kept. It is that entry.
+func (g *groupCache) fail(group types.JID, now time.Time) members {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.evict(now)
+	m := g.by[group]
+	m.failed = now
+	g.by[group] = m
+	return m
+}
+
+// evict forgets groups whose members are past use and whose failure is
+// past its wait. The lock is held.
+func (g *groupCache) evict(now time.Time) {
+	if g.by == nil {
+		g.by = map[types.JID]members{}
+	}
+	for j, m := range g.by {
+		if m.lastRead(now) == nil && !m.waiting(now) {
+			delete(g.by, j)
 		}
-		return nil, errors.New("the group's members could not be read a moment ago")
+	}
+}
+
+// errMembersWaiting is a group not asked about, as a read of it failed
+// within membersFailFor: that failure was said once, as it happened.
+var errMembersWaiting = errors.New("the group's members could not be read a moment ago")
+
+// groupMembers is the members to tag a group's handles by, read from
+// WhatsApp about once in membersFor. A read that fails, or the wait
+// after one (errMembersWaiting), is an error with the members read last
+// still given while within membersStaleFor, or nil. The map is shared:
+// it is never changed.
+func (c *conn) groupMembers(ctx context.Context, cli Client, group types.JID, now time.Time) (map[string]types.JID, error) {
+	m := c.groups.get(group)
+	if m.fresh(now) {
+		return m.by, nil
+	}
+	if m.waiting(now) {
+		return m.lastRead(now), errMembersWaiting
 	}
 	info, err := cli.GetGroupInfo(ctx, group)
 	if err == nil && info == nil {
@@ -95,33 +158,13 @@ func (c *conn) members(ctx context.Context, cli Client, group types.JID, now tim
 	if err != nil {
 		// A read the caller gave up on says nothing about the group.
 		if ctx.Err() == nil {
-			m.failed = now
-			c.keepGroup(group, m, now)
+			m = c.groups.fail(group, now)
 		}
-		if by, ok := m.usable(now, true); ok {
-			return by, nil
-		}
-		return nil, fmt.Errorf("reading the group's members: %w", err)
+		return m.lastRead(now), fmt.Errorf("reading the group's members: %w", err)
 	}
 	m = membersOf(info, now, c.selfUsers()...)
-	c.keepGroup(group, m, now)
+	c.groups.put(group, m, now)
 	return m.by, nil
-}
-
-// keepGroup keeps what was learnt of a group, and forgets groups whose
-// members are past use and whose failure is past its wait.
-func (c *conn) keepGroup(group types.JID, m members, now time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.groups == nil {
-		c.groups = map[types.JID]members{}
-	}
-	for g, old := range c.groups {
-		if _, ok := old.usable(now, true); !ok && now.Sub(old.failed) >= membersFailFor {
-			delete(c.groups, g)
-		}
-	}
-	c.groups[group] = m
 }
 
 // selfUsers are the account's own users, by phone number and by LID.
@@ -141,12 +184,12 @@ func (c *conn) selfUsers() []string {
 }
 
 // tag is a group part's text and the people it mentions, once its handles
-// of members are tagged: the part's own mentions first, each at the address
+// (gwa.Handles of the text) of members are tagged: the part's own mentions first, each at the address
 // the group sends them at, then each member a handle names, at most
 // mention.KeptMax in all and each once. A handle of a member tagged is
 // written as the address the mention carries, as WhatsApp draws a tag only
 // there; any other handle stays as the model wrote it.
-func tag(text string, own []string, by map[string]types.JID) (string, []string) {
+func tag(text string, handles, own []string, by map[string]types.JID) (string, []string) {
 	var mentions []string
 	seen := map[string]bool{}
 	add := func(j string) bool {
@@ -169,7 +212,7 @@ func tag(text string, own []string, by map[string]types.JID) (string, []string) 
 		add(s)
 	}
 	retag := map[string]string{}
-	for _, h := range gwa.Handles(text) {
+	for _, h := range handles {
 		j, ok := by[h]
 		if !ok || !add(j.String()) {
 			continue

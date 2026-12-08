@@ -462,8 +462,10 @@ func TestATaggedPartIsSentOnceAndKeepsItsQuote(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := cli.sent[0].msg.GetExtendedTextMessage().GetContextInfo()
-	if ci.GetStanzaID() != "Q1" || !slices.Equal(ci.GetMentionedJID(), []string{dLID.String()}) {
-		t.Errorf("context %+v; want the quote and the tag", ci)
+	if ci.GetStanzaID() != "Q1" || ci.GetParticipant() != quoted.Info.Sender.String() ||
+		ci.GetQuotedMessage().GetConversation() != "who is coming?" ||
+		!slices.Equal(ci.GetMentionedJID(), []string{dLID.String()}) {
+		t.Errorf("context %+v; want the quote whole and the tag", ci)
 	}
 
 	asks := cli.groupAsks
@@ -494,6 +496,120 @@ func TestAPartNeverTagsTheAccountItself(t *testing.T) {
 				t.Errorf("mentioning %v; want the member alone", mentions)
 			}
 		})
+	}
+}
+
+// The account whose LID is not known yet is still no member to tag, in a
+// group that sends to it by LID.
+func TestAPartNeverTagsTheAccountWhoseLIDIsNotKnown(t *testing.T) {
+	f, ch, cli := connected(t)
+	pn := types.NewJID(linkedJID.User, types.DefaultUserServer)
+	lid := types.NewJID("88888888888888", types.HiddenUserServer)
+	g := groupOf(false)
+	g.Participants = append(g.Participants, types.GroupParticipant{JID: lid, LID: lid, PhoneNumber: pn})
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: g}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@88888888888888 and @55293492875486")); err != nil {
+		t.Fatal(err)
+	}
+	if _, mentions := sentText(cli, 0); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("mentioning %v; want the member alone", mentions)
+	}
+}
+
+// The "you wait" notice's own mention, in a group by phone, is sent at the
+// number, with its handle written as the number: one mention.
+func TestANoticeInAGroupByPhoneMentionsTheNumberOnce(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(true)}
+	if err := f.a.Post(t.Context(), ch, groupPart(t, 1, "@55293492875486 you wait", dLID.String())); err != nil {
+		t.Fatal(err)
+	}
+	if text, mentions := sentText(cli, 0); text != "@919876500001 you wait" || !slices.Equal(mentions, []string{dPN.String()}) {
+		t.Errorf("sent %q mentioning %v", text, mentions)
+	}
+}
+
+// A failed read is said once, not by each part in its wait; while the
+// members read last are within their stale hour they still tag, and the
+// warning says so.
+func TestAFailedReadIsSaidOnce(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	post := func(n int) {
+		t.Helper()
+		if err := f.a.Post(t.Context(), ch, groupPart(t, n, "@55293492875486 walk?")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli.groupErr = errors.New("rate limited")
+	post(1)
+	post(2)
+	if got := strings.Count(f.log.String(), "sent untagged"); got != 1 {
+		t.Errorf("warned %d times for one failed read; want once:\n%s", got, f.log.String())
+	}
+	if !strings.Contains(f.log.String(), "channel_id="+ch.String()) {
+		t.Errorf("the warning names no channel:\n%s", f.log.String())
+	}
+	if text, mentions := sentText(cli, 1); text != "@55293492875486 walk?" || len(mentions) != 0 {
+		t.Errorf("in the wait, sent %q mentioning %v", text, mentions)
+	}
+
+	cli.groupErr = nil
+	now = now.Add(membersFailFor)
+	post(3)
+	cli.groupErr = errors.New("rate limited")
+	now = now.Add(membersFor + time.Minute)
+	post(4)
+	if _, mentions := sentText(cli, 3); !slices.Equal(mentions, []string{dLID.String()}) {
+		t.Errorf("a failed read past %v mentions %v; want the members read last", membersFor, mentions)
+	}
+	if !strings.Contains(f.log.String(), "tagged by the members read last") {
+		t.Errorf("tagging by members read last was not said:\n%s", f.log.String())
+	}
+}
+
+// Parts posted at once to one group, as its reads fail and then work, are
+// each sent, and those after the wait tag.
+func TestPartsToOneGroupAtOnceAsItsReadsFailAndRecover(t *testing.T) {
+	f, ch, cli := connected(t)
+	cli.groups = map[types.JID]*types.GroupInfo{walkers: groupOf(false)}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	f.a.now = func() time.Time { return now }
+	wave := func(from int, text string) {
+		t.Helper()
+		errs := make(chan error, 8)
+		for i := range 8 {
+			go func() { errs <- f.a.Post(t.Context(), ch, groupPart(t, from+i, text)) }()
+		}
+		for range 8 {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cli.mu.Lock()
+	cli.groupErr = errors.New("rate limited")
+	cli.mu.Unlock()
+	wave(0, "@55293492875486 one")
+	cli.mu.Lock()
+	cli.groupErr = nil
+	cli.mu.Unlock()
+	now = now.Add(membersFailFor)
+	wave(100, "@55293492875486 two")
+
+	cli.mu.Lock()
+	defer cli.mu.Unlock()
+	if len(cli.sent) != 16 {
+		t.Fatalf("sent %d parts; want 16", len(cli.sent))
+	}
+	for _, s := range cli.sent {
+		ext := s.msg.GetExtendedTextMessage()
+		tagged := len(ext.GetContextInfo().GetMentionedJID()) == 1
+		if strings.HasSuffix(ext.GetText(), "two") != tagged {
+			t.Errorf("%q tagged %v; want the second wave alone tagged", ext.GetText(), tagged)
+		}
 	}
 }
 

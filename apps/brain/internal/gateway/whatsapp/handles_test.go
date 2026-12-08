@@ -30,6 +30,9 @@ func TestAHandleIsDigitsAfterAnAtStandingAlone(t *testing.T) {
 		{"an address", "x@1234567.com and @1234567.org", nil},
 		{"a sentence's end", "ask @1234567.", []string{"1234567"}},
 		{"a lone @", "no handle at all, just @", nil},
+		{"in a URL", "https://t.me/@1234567 and wa.me/@55293492875486", nil},
+		{"in code", "run `@1234567` as is", nil},
+		{"after a ( or a *", "(@1234567) *@7654321*", []string{"1234567", "7654321"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := Handles(c.text); !slices.Equal(got, c.want) {

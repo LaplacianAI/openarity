@@ -9,15 +9,15 @@ import (
 )
 
 // handleMax bounds the digits of a handle the model may write back: a LID
-// or a phone number's user. Its least is mention.NumberDigits, as fewer is
-// nothing a model is shown as a handle.
+// or a phone number's user. Its least is mention.NumberDigits, as
+// mention.NumberAt finds it.
 const handleMax = 20
 
 // Handles are the digits of each handle text holds, once each, in order:
-// an @ and mention.NumberDigits to handleMax digits, as HandleOf writes one,
-// with no letter, digit or _ touching either side and no domain after it.
-// "@55293492875486" is one; "a@5529…", "@12", "@5529…x" and "@1234567.com"
-// are not.
+// one mention.NumberAt finds, of at most handleMax digits, with no letter,
+// digit or _ touching either side, and no / or ` before it, as a URL's path
+// and a code span are no one to tag. "@55293492875486" is one; "a@5529…",
+// "@12", "@5529…x", "@1234567.com", "t.me/@1234567" and "`@1234567`" are not.
 func Handles(text string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -56,20 +56,19 @@ func eachHandle(text string, f func(start, end int, digits string)) {
 			return
 		}
 		start := i + at
-		end := start + 1
-		for end < len(text) && text[end] >= '0' && text[end] <= '9' {
-			end++
-		}
-		i = end
-		if n := end - start - 1; n < mention.NumberDigits || n > handleMax || mention.DomainAt(text, end) {
+		i = start + 1
+		tok, ok := mention.NumberAt(text, start)
+		if !ok || len(tok)-1 > handleMax {
 			continue
 		}
+		end := start + len(tok)
+		i = end
 		prev, _ := utf8.DecodeLastRuneInString(text[:start])
 		next, _ := utf8.DecodeRuneInString(text[end:])
-		if start > 0 && isWord(prev) || end < len(text) && isWord(next) {
+		if start > 0 && (isWord(prev) || prev == '/' || prev == '`') || end < len(text) && isWord(next) {
 			continue
 		}
-		f(start, end, text[start+1:end])
+		f(start, end, tok[1:])
 	}
 }
 

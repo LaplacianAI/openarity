@@ -118,19 +118,26 @@ func (a *Accounts) message(ctx context.Context, c *conn, cli Client, to types.JI
 // tags is a group part's text and the people it mentions: those the part
 // names, and each handle in its text that is one of the group's members
 // (tag). A handle nobody in the group has stays plain text, as nobody is
-// tagged by a guessed address, and members that cannot be read tag nobody
-// new: the part still goes. A direct chat is never asked about.
+// tagged by a guessed address. While the members cannot be read, those
+// read last tag for a while, then nobody new is tagged; each failed read is
+// said once, and the part still goes. A direct chat is never asked about.
 func (a *Accounts) tags(ctx context.Context, c *conn, cli Client, to types.JID, p gwa.Part) (string, []string) {
-	if to.Server != types.GroupServer || len(gwa.Handles(p.Text)) == 0 {
+	if to.Server != types.GroupServer {
 		return p.Text, p.Mentions
 	}
-	by, err := c.members(ctx, cli, to, a.now())
-	if err != nil {
-		a.logger.WarnContext(ctx, "whatsapp: a group's members were not read; its handles are sent untagged",
-			"channel_id", c.channel.ID, "error", err)
+	handles := gwa.Handles(p.Text)
+	if len(handles) == 0 {
 		return p.Text, p.Mentions
 	}
-	return tag(p.Text, p.Mentions, by)
+	by, err := c.groupMembers(ctx, cli, to, a.now())
+	if err != nil && !errors.Is(err, errMembersWaiting) {
+		msg := "whatsapp: a group's members were not read; its handles are sent untagged"
+		if by != nil {
+			msg = "whatsapp: a group's members were not read; its handles are tagged by the members read last"
+		}
+		a.logger.WarnContext(ctx, msg, "channel_id", c.channel.ID, "error", err)
+	}
+	return tag(p.Text, handles, p.Mentions, by)
 }
 
 // document uploads a file and is the message naming it. WhatsApp keeps

@@ -544,9 +544,10 @@ would have put how a name is shown inside WhatsApp's code.
 A model writes back the handle it was shown, `@55293492875486`, and WhatsApp
 tags someone only when the message names them in its mentions as well. So
 the WhatsApp holder's poster, which holds the connection, reads the handles
-in a group part's text (`gateway/whatsapp.Handles`: an `@` and 7 to 20
-digits, `mention.NumberDigits` being the least a model is shown, that no
-letter, digit or `_` touches and no domain follows), and tags each one that
+in a group part's text (`gateway/whatsapp.Handles`: a number
+`mention.NumberAt` finds, the scanner `mention.Show` hides numbers by, of 7
+to 20 digits, that no letter, digit or `_` touches, with no `/` or `` ` ``
+before it, as a URL's path and a code span tag nobody), and tags each one that
 is a member of the group, by the address the group sends them at. A group
 that addresses its members by phone number is sent the number in place of
 the LID the model wrote (`gateway/whatsapp.Retag`), as WhatsApp shows a tag
@@ -556,17 +557,25 @@ only where the text names the address it carries; the model never sees it.
 Members are keyed by their LID and by the address the group sends them at,
 never by a phone number the group does not send at: in a group by LID, a
 handle of a number the model was never shown finds nobody, so a reply cannot
-learn whose number is in the group. The account itself is no member to tag.
+learn whose number is in the group. The account itself is no member to tag,
+known by its number or its LID, so before its LID is known too. Keys are
+bare users, as a handle is; a LID and a phone number of the same digits
+would collide, and do not occur.
 A part's own mentions, the "you wait" notice's, are mapped to the same
 addresses, so one person is mentioned once; a part mentions at most 32 in
 all, its own first, as a message keeps at most 32. A member past that stays
 as the model wrote them.
 
 A group's members are read with `GetGroupInfo`, about once in ten minutes a
-group, kept on the connection. A read that fails is not tried again for 30
-seconds, and the members read last are used meanwhile, up to an hour past
-their ten minutes; a read the caller gave up on is not kept as a failure,
-and an answer with no group is one. Digits no member has stay plain text, as
+group, kept on the connection under a lock of their own. A read that fails
+is not tried again for 30 seconds, and the members read last are used
+meanwhile, up to an hour past their ten minutes: a member removed in that
+hour may still be tagged, which is better than no tag for an hour of
+WhatsApp trouble, and the warning says which it did. A failure is marked on
+what is kept when it is learnt, so members another part read meanwhile
+stay. A failure is logged once, as it happens, not by every part in its
+wait. A read the caller gave up on is not kept as a failure, and an answer
+with no group is one. Digits no member has stay plain text, as
 nobody is tagged by a guessed address. Members that cannot be read tag
 nobody new, and the part still goes: a tag is a nicety, a lost answer is
 not. A direct chat is never asked about, as a tag in it does nothing.

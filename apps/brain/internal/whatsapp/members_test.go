@@ -11,6 +11,7 @@ import (
 
 	"go.mau.fi/whatsmeow/types"
 
+	gwa "github.com/LaplacianAI/openarity/apps/brain/internal/gateway/whatsapp"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 )
 
@@ -33,6 +34,11 @@ func TestAGroupsMembersAreKeyedByWhatTheModelWasShown(t *testing.T) {
 	}
 	if _, ok := m.by[self.LID.User]; ok {
 		t.Error("the account itself is a member to tag")
+	}
+
+	unknownLID := membersOf(byLID, time.Time{}, "919000000001")
+	if _, ok := unknownLID.by[self.LID.User]; ok {
+		t.Error("the account, its LID not known, is a member to tag by its number")
 	}
 
 	byPhone := membersOf(groupOf(true), time.Time{})
@@ -70,6 +76,12 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 			[]string{dPN.String()},
 		},
 		{
+			"punctuation round each, in a group by phone", "*@55293492875486* (@55293492875486), @55293492875486's",
+			nil, byPhone,
+			"*@919876500001* (@919876500001), @919876500001's",
+			[]string{dPN.String()},
+		},
+		{
 			"own and a handle of the same", "@55293492875486 hi",
 			[]string{dLID.String()},
 			byLID,
@@ -78,13 +90,24 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			text, got := tag(c.text, c.own, c.by)
+			text, got := tag(c.text, gwa.Handles(c.text), c.own, c.by)
 			if text != c.wantText || !slices.Equal(got, c.want) {
 				t.Errorf("tag = %q %v; want %q %v", text, got, c.wantText, c.want)
 			}
 		})
 	}
 
+	t.Run("many nobody has, then a member", func(t *testing.T) {
+		var text strings.Builder
+		for i := range 40 {
+			fmt.Fprintf(&text, "@7000000%04d ", i)
+		}
+		text.WriteString("@55293492875486")
+		out, got := tag(text.String(), gwa.Handles(text.String()), nil, byLID)
+		if out != text.String() || !slices.Equal(got, []string{dLID.String()}) {
+			t.Errorf("tagged %v, text changed %v; want the member alone and the text as is", got, out != text.String())
+		}
+	})
 	t.Run("the cap counts the part's own", func(t *testing.T) {
 		g := &types.GroupInfo{}
 		var text string
@@ -96,7 +119,7 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 		}
 		by := membersOf(g, time.Time{}).by
 		first := types.NewJID("55293492870000", types.HiddenUserServer)
-		out, got := tag(text, []string{"someone@s.whatsapp.net"}, by)
+		out, got := tag(text, gwa.Handles(text), []string{"someone@s.whatsapp.net"}, by)
 		if len(got) != mention.KeptMax {
 			t.Fatalf("mentions %d; want %d in all", len(got), mention.KeptMax)
 		}
@@ -114,9 +137,9 @@ func TestTagMentionsEachMemberOnceWithinTheCap(t *testing.T) {
 }
 
 // A read that fails is not asked again for membersFailFor, and the members
-// read last are used meanwhile for up to membersStaleFor past membersFor;
-// a read the caller gave up on, or that answers with no group, is not kept
-// as one that worked.
+// read last are given meanwhile, with the failure, for up to membersStaleFor
+// past membersFor; a read the caller gave up on, or that answers with no
+// group, is not kept as one that worked.
 func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	setup := func(t *testing.T) (*conn, *fakeClient) {
@@ -127,17 +150,17 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 	}
 	ask := func(t *testing.T, c *conn, cli *fakeClient, at time.Time) (map[string]types.JID, error) {
 		t.Helper()
-		return c.members(t.Context(), cli, walkers, at)
+		return c.groupMembers(t.Context(), cli, walkers, at)
 	}
 
 	t.Run("a failure waits", func(t *testing.T) {
 		c, cli := setup(t)
 		cli.groupErr = errors.New("rate limited")
-		if _, err := ask(t, c, cli, now); err == nil {
-			t.Fatal("a failed read with nothing known answered")
+		if by, err := ask(t, c, cli, now); err == nil || errors.Is(err, errMembersWaiting) || by != nil {
+			t.Fatalf("a failed read with nothing known: %v, %v", by, err)
 		}
-		if _, err := ask(t, c, cli, now.Add(membersFailFor-time.Second)); err == nil || cli.groupAsks != 1 {
-			t.Errorf("asked %d times within %v of a failure; want once, and still no members", cli.groupAsks, membersFailFor)
+		if by, err := ask(t, c, cli, now.Add(membersFailFor-time.Second)); !errors.Is(err, errMembersWaiting) || by != nil || cli.groupAsks != 1 {
+			t.Errorf("within %v of a failure: %v, %v, asked %d; want the wait, no members, asked once", membersFailFor, by, err, cli.groupAsks)
 		}
 		cli.groupErr = nil
 		if by, err := ask(t, c, cli, now.Add(membersFailFor)); err != nil || by[dLID.User] != dLID || cli.groupAsks != 2 {
@@ -150,10 +173,13 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 			t.Fatal(err)
 		}
 		cli.groupErr = errors.New("rate limited")
-		if by, err := ask(t, c, cli, now.Add(membersFor)); err != nil || by[dLID.User] != dLID {
-			t.Errorf("a failed read past %v: %v, %v; want the members read last", membersFor, by, err)
+		if by, err := ask(t, c, cli, now.Add(membersFor)); err == nil || by[dLID.User] != dLID {
+			t.Errorf("a failed read past %v: %v, %v; want the failure and the members read last", membersFor, by, err)
 		}
-		if _, err := ask(t, c, cli, now.Add(membersFor+membersStaleFor)); err == nil {
+		if by, err := ask(t, c, cli, now.Add(membersFor+time.Second)); !errors.Is(err, errMembersWaiting) || by[dLID.User] != dLID {
+			t.Errorf("in the wait after: %v, %v; want the wait and the members read last", by, err)
+		}
+		if by, _ := ask(t, c, cli, now.Add(membersFor+membersStaleFor)); by != nil {
 			t.Error("members past their stale hour were used")
 		}
 	})
@@ -163,7 +189,7 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 		if _, err := ask(t, c, cli, now); err == nil {
 			t.Fatal("no group answered as members")
 		}
-		if by, ok := c.groups[walkers].usable(now, true); ok {
+		if by := c.groups.get(walkers).lastRead(now); by != nil {
 			t.Errorf("no group kept as members %v", by)
 		}
 	})
@@ -172,7 +198,7 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 		cli.groupErr = context.Canceled
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := c.members(ctx, cli, walkers, now); err == nil {
+		if _, err := c.groupMembers(ctx, cli, walkers, now); err == nil {
 			t.Fatal("a cancelled read answered")
 		}
 		cli.groupErr = nil
@@ -188,11 +214,47 @@ func TestAGroupThatCannotBeReadIsAskedAboutSparingly(t *testing.T) {
 			t.Fatal(err)
 		}
 		cli.groupErr = errors.New("rate limited")
-		if _, err := c.members(t.Context(), cli, other, now.Add(membersFor+time.Minute)); err == nil {
+		if _, err := c.groupMembers(t.Context(), cli, other, now.Add(membersFor+time.Minute)); err == nil {
 			t.Fatal("the other group answered")
 		}
-		if by, err := ask(t, c, cli, now.Add(membersFor+2*time.Minute)); err != nil || by == nil {
-			t.Errorf("this group's members went with the other's failure: %v", err)
+		if by, _ := ask(t, c, cli, now.Add(membersFor+2*time.Minute)); by == nil {
+			t.Error("this group's members went with the other's failure")
 		}
 	})
+}
+
+// A failure is marked on what the cache holds then, so members another part
+// read while this one waited on WhatsApp are kept.
+func TestAFailedReadKeepsMembersReadMeanwhile(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	var g groupCache
+	g.put(walkers, membersOf(groupOf(false), now), now)
+	m := g.fail(walkers, now)
+	if !m.fresh(now) || !m.waiting(now) {
+		t.Errorf("after a failure: fresh %v, waiting %v; want the members read meanwhile, and the wait", m.fresh(now), m.waiting(now))
+	}
+	if got := g.get(walkers); got.by == nil || got.failed != now {
+		t.Errorf("kept %+v", got)
+	}
+}
+
+// A group past its stale hour and its failure's wait is forgotten when
+// another group is read; one within either is kept.
+func TestGroupsPastUseAreForgotten(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	a := types.NewJID("120363000000000001", types.GroupServer)
+	b := types.NewJID("120363000000000002", types.GroupServer)
+	c := types.NewJID("120363000000000003", types.GroupServer)
+	var g groupCache
+	g.put(a, membersOf(groupOf(false), now), now)
+	g.put(b, membersOf(groupOf(false), now), now)
+	later := now.Add(membersFor + membersStaleFor + time.Minute)
+	g.fail(b, later.Add(-time.Second))
+	g.put(c, membersOf(groupOf(false), later), later)
+	if _, ok := g.by[a]; ok {
+		t.Error("a group past use was kept")
+	}
+	if _, ok := g.by[b]; !ok {
+		t.Error("a group within its failure's wait was forgotten")
+	}
 }
