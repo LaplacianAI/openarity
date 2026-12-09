@@ -2,8 +2,8 @@ package store
 
 import "testing"
 
-// addMessageMentions is the migration before the settled requests' index.
-const addMessageMentions = 20261223090000
+// validateUIEvent is the migration before the settled requests' index.
+const validateUIEvent = 20261224090100
 
 // The index the memory sweep's purge reads is built, valid, and goes with a
 // roll back; migrating again builds it again.
@@ -17,7 +17,7 @@ func TestTheSettledRequestsIndexComesAndGoes(t *testing.T) {
 	if !scalar[bool](t, s, valid) {
 		t.Fatal("the settled requests' index is missing or invalid")
 	}
-	downTo(t, s, addMessageMentions)
+	downTo(t, s, validateUIEvent)
 	if scalar[bool](t, s, `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'memory_requests_settled_idx')`) {
 		t.Error("rolled back, the index survived")
 	}
