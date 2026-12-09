@@ -23,9 +23,29 @@ func (q *Queries) CountMessagesBySession(ctx context.Context, sessionID uuid.UUI
 	return count, err
 }
 
+const getSurfaceChoice = `-- name: GetSurfaceChoice :one
+SELECT text FROM messages
+WHERE session_id = $1::uuid AND choice IS NOT NULL
+  AND choice->>'surface' = $2::text
+`
+
+type GetSurfaceChoiceParams struct {
+	SessionID uuid.UUID
+	Surface   string
+}
+
+// The message a surface's choice became in a conversation, if a tap has
+// answered it: what was chosen, as the conversation reads it.
+func (q *Queries) GetSurfaceChoice(ctx context.Context, arg GetSurfaceChoiceParams) (string, error) {
+	row := q.db.QueryRow(ctx, getSurfaceChoice, arg.SessionID, arg.Surface)
+	var text string
+	err := row.Scan(&text)
+	return text, err
+}
+
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::jsonb, '[]'))
+INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions, choice)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::jsonb, '[]'), $10::jsonb)
 ON CONFLICT (channel_id, external_id) DO NOTHING
 RETURNING id
 `
@@ -40,6 +60,7 @@ type InsertMessageParams struct {
 	SenderName string
 	Answer     bool
 	Mentions   []byte
+	Choice     []byte
 }
 
 // InsertMessage returns the id it wrote, and no row at all for a replay. Both
@@ -68,6 +89,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (u
 		arg.SenderName,
 		arg.Answer,
 		arg.Mentions,
+		arg.Choice,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -75,7 +97,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (u
 }
 
 const listMessagesBySession = `-- name: ListMessagesBySession :many
-SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions FROM messages
+SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions, choice FROM messages
 WHERE session_id = $1 AND NOT answer
   AND (NOT $2::bool
    OR (received_at, id) < ($3::timestamptz, $4::uuid))
@@ -121,6 +143,7 @@ func (q *Queries) ListMessagesBySession(ctx context.Context, arg ListMessagesByS
 			&i.SenderName,
 			&i.Answer,
 			&i.Mentions,
+			&i.Choice,
 		); err != nil {
 			return nil, err
 		}

@@ -110,7 +110,7 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
-	if err := r.told(ctx, seq, text); err != nil {
+	if err := r.told(ctx, seq, text, nil); err != nil {
 		return "", err
 	}
 	return "Sent. Carry on; your answer still comes at the end, without repeating this.", nil
@@ -146,9 +146,10 @@ func (r *replying) record(ctx context.Context, kind string, payload any) (int32,
 
 // told delivers what say wrote, posting it where the tree answers a
 // channel, and only once it reached the person marks them as having heard.
-func (r *replying) told(ctx context.Context, seq int32, text string) error {
+// detail is what a provider may draw in place of text, or nil.
+func (r *replying) told(ctx context.Context, seq int32, text string, detail []byte) error {
 	if r.toChannel {
-		if err := r.post(ctx, seq, text); err != nil {
+		if err := r.post(ctx, seq, text, detail); err != nil {
 			return err
 		}
 	}
@@ -171,8 +172,10 @@ func (r *replying) prefix() string {
 // said event is already written, so a post that fails leaves it in the run's
 // trace and counted, and the model is told it did not reach the person, not
 // to try again: the event stands as the record of what it meant to say.
-func (r *replying) post(ctx context.Context, seq int32, text string) error {
-	n, err := r.store.InsertSaidReply(ctx, db.InsertSaidReplyParams{RunID: r.run.ID, EventSeq: seq, Text: r.prefix() + text})
+func (r *replying) post(ctx context.Context, seq int32, text string, detail []byte) error {
+	n, err := r.store.InsertSaidReply(ctx, db.InsertSaidReplyParams{
+		RunID: r.run.ID, EventSeq: seq, Text: r.prefix() + text, Detail: detail,
+	})
 	if err != nil {
 		return fmt.Errorf("it did not reach the person; do not send it again, put it in your answer: %w", err)
 	}

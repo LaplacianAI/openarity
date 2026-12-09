@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
 const (
@@ -312,6 +313,20 @@ type Outbound struct {
 	Prompt *approval.Prompt
 	// Notice is a notice's detail, for answering a tap where it was made.
 	Notice *ReplyNotice
+	// Surface is what a run showed, for a platform that draws it; Text
+	// already says it in words, so a platform that draws nothing sends Text.
+	Surface *Shown
+}
+
+// Shown is a surface as a provider draws it: its blocks, in order, and the
+// A2UI message for a client that draws the whole of it. A tap on its choice
+// names it by Outbound.ID, in Choice.Surface.
+type Shown struct {
+	Blocks  []surface.Block
+	Message json.RawMessage
+	// By is the delegate whose surface it is, which Text names before its
+	// words; empty for the run answering.
+	By string
 }
 
 // OutFile is a file a run sent, as a platform sends it: its name, the type

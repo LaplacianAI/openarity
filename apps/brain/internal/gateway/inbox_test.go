@@ -46,6 +46,13 @@ type inboxStore struct {
 	questionGone       bool
 	lockedRuns         []uuid.UUID
 
+	// shown is each surface a run showed, by "<run>:<seq>/<session>";
+	// notices, each notice queued.
+	shown   map[string]db.GetShownReplyRow
+	notices []db.InsertNoticeParams
+	// pending is the requests waiting in every conversation.
+	pending []db.Approval
+
 	stored   map[string]db.InsertMessageParams
 	ids      map[string]uuid.UUID
 	sessions map[string]db.Session
@@ -323,6 +330,14 @@ func (f *inboxStore) InsertMessage(_ context.Context, arg db.InsertMessageParams
 	key := arg.ChannelID.String() + "/" + arg.ExternalID
 	if _, seen := f.stored[key]; seen {
 		return uuid.Nil, pgx.ErrNoRows
+	}
+	// messages_one_choice_per_surface: not the arbiter, so an error.
+	if surface := choiceSurface(arg.Choice); surface != "" {
+		for _, m := range f.stored {
+			if m.SessionID == arg.SessionID && choiceSurface(m.Choice) == surface {
+				return uuid.Nil, errors.New("duplicate key value violates unique constraint \"messages_one_choice_per_surface\"")
+			}
+		}
 	}
 
 	id := uuid.New()
@@ -1073,7 +1088,7 @@ func TestAFailedTeamLockIsReported(t *testing.T) {
 // The inbox's own tests ask nothing; a conversation with no request waiting
 // takes every yes and no as an ordinary message.
 func (f *inboxStore) ListPendingApprovalsBySession(context.Context, uuid.UUID) ([]db.Approval, error) {
-	return nil, nil
+	return f.pending, nil
 }
 
 func (f *inboxStore) GetApproval(context.Context, db.GetApprovalParams) (db.Approval, error) {
@@ -1088,6 +1103,7 @@ func (f *inboxStore) DecideApproval(context.Context, db.DecideApprovalParams) (d
 	return db.Approval{}, pgx.ErrNoRows
 }
 
-func (f *inboxStore) InsertNotice(context.Context, db.InsertNoticeParams) (int64, error) {
-	return 0, nil
+func (f *inboxStore) InsertNotice(_ context.Context, arg db.InsertNoticeParams) (int64, error) {
+	f.notices = append(f.notices, arg)
+	return 1, nil
 }

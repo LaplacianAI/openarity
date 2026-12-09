@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	goruntime "runtime"
 	"strings"
 	"sync"
@@ -201,7 +202,7 @@ func TestOnAChannelWhatWasSaidIsAReplyKickedNow(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := db.InsertSaidReplyParams{RunID: f.run.ID, EventSeq: 7, Text: tc.want}
-			if len(f.store.replies) != 1 || f.store.replies[0] != want {
+			if len(f.store.replies) != 1 || !reflect.DeepEqual(f.store.replies[0], want) {
 				t.Errorf("replies = %+v, want %+v", f.store.replies, want)
 			}
 			if len(f.kicked) != 1 || f.kicked[0] != 7 {

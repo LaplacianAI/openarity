@@ -85,9 +85,22 @@ type interaction struct {
 		} `json:"blocks"`
 	} `json:"message"`
 	Actions []struct {
-		ActionID string `json:"action_id"`
-		Value    string `json:"value"`
+		ActionID       string `json:"action_id"`
+		BlockID        string `json:"block_id"`
+		Value          string `json:"value"`
+		SelectedOption *struct {
+			Value string `json:"value"`
+		} `json:"selected_option"`
 	} `json:"actions"`
+	// State is what the message's inputs hold, by block and action: the
+	// options ticked when Send is pressed.
+	State struct {
+		Values map[string]map[string]struct {
+			SelectedOptions []struct {
+				Value string `json:"value"`
+			} `json:"selected_options"`
+		} `json:"values"`
+	} `json:"state"`
 	View *struct {
 		ID              string `json:"id"`
 		CallbackID      string `json:"callback_id"`
@@ -158,10 +171,11 @@ func tapOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
 			break
 		}
 	}
-	if decision == "" {
+	ref, at, chose := p.choiceOf()
+	switch {
+	case decision == "" && !chose:
 		return gateway.Result{}, nil
-	}
-	if id == "" || len(id) > maxApprovalID {
+	case decision != "" && (id == "" || len(id) > maxApprovalID):
 		return gateway.Result{}, errors.New("slack: a button naming no usable approval")
 	}
 	if p.TriggerID == "" || len(p.TriggerID) > maxID {
@@ -184,14 +198,19 @@ func tapOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
 	if err != nil {
 		return gateway.Result{}, fmt.Errorf("slack: %w", err)
 	}
-	return gateway.Result{Messages: []gateway.Inbound{{
+	in := gateway.Inbound{
 		ExternalID: "tap:" + p.TriggerID,
 		Author:     gateway.Author{Ref: p.User.ID, DisplayName: p.name()},
 		Session:    session,
 		Text:       text,
 		SentAt:     req.ReceivedAt,
-		Answer:     &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw},
-	}}}, nil
+	}
+	if decision != "" {
+		in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw}
+	} else {
+		in.Choice = &gateway.Choice{Surface: ref, Options: at, Handle: raw}
+	}
+	return gateway.Result{Messages: []gateway.Inbound{in}}, nil
 }
 
 func submissionOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
@@ -230,13 +249,18 @@ func submissionOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, e
 	}}}, nil
 }
 
-// original is the tapped message words: its markdown block, which is what
-// Reply drew, or else its fallback text.
+// original is the tapped message's words: its markdown blocks, which are
+// what Reply drew (an approval's one, a surface's each), or else its
+// fallback text.
 func (p *interaction) original() string {
+	var words []string
 	for _, b := range p.Message.Blocks {
 		if b.Type == "markdown" && strings.TrimSpace(b.Text) != "" {
-			return strings.TrimSpace(b.Text)
+			words = append(words, strings.TrimSpace(b.Text))
 		}
+	}
+	if len(words) > 0 {
+		return strings.Join(words, "\n\n")
 	}
 	return strings.TrimSpace(p.Message.Text)
 }

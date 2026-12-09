@@ -25,6 +25,13 @@ const (
 	shownAsks = "Shown. Their answer is their next message: end your turn now, without saying it again."
 )
 
+// shown is a surface's reply detail: the A2UI message, for a channel that
+// draws it, and the delegate whose it is, which its text names.
+type shown struct {
+	Surface json.RawMessage `json:"surface"`
+	By      string          `json:"by,omitempty"`
+}
+
 // showing is the tool, told to the person as reply is: the same tree, the
 // same limit, the same channel, with a ui event where reply writes a said one.
 type showing struct{ *replying }
@@ -37,10 +44,10 @@ func (s showing) tool() agent.Tool {
 			"with the id \"root\", e.g. [{\"id\":\"root\",\"component\":\"Table\",\"columns\":[\"Agent\",\"Spent\"],"+
 			"\"rows\":[[\"Triage\",12]]}]. Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. "+
 			"Table {columns, rows}. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
-			"multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into dataModel. It is sent "+
-			"to their chat as text, %d characters at most. At most one ChoicePicker or TextField: their next "+
-			"message answers it, so after showing one, end your turn. It counts with reply toward the most you "+
-			"tell them in a task.", maxReply),
+			"multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into dataModel. Their chat "+
+			"draws it where it can and sends it as text where it cannot, %d characters at most. At most one "+
+			"ChoicePicker or TextField: their next message, typed or tapped, answers it, so after showing one, end "+
+			"your turn. It counts with reply toward the most you tell them in a task.", maxReply),
 		Schema: json.RawMessage(`{"type":"object","properties":{` +
 			`"components":{"type":"array","minItems":1,"items":{"type":"object",` +
 			`"properties":{"id":{"type":"string"},"component":{"type":"string","enum":["` +
@@ -79,7 +86,11 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", err
 	}
-	if err := s.told(ctx, seq, text); err != nil {
+	detail, err := json.Marshal(shown{Surface: msg, By: strings.TrimSuffix(s.prefix(), ": ")})
+	if err != nil {
+		return "", fmt.Errorf("nothing was shown: %w", err)
+	}
+	if err := s.told(ctx, seq, text, detail); err != nil {
 		return "", err
 	}
 	if surf.Asks() {

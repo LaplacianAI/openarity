@@ -21,6 +21,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
 const (
@@ -378,8 +379,28 @@ func withDetail(out *Outbound, detail []byte) error {
 			return fmt.Errorf("reading the notice: %w", err)
 		}
 		out.Notice = &n
+	case "event":
+		out.Surface = shownOf(detail)
 	}
 	return nil
+}
+
+// shownOf is what show stored on its reply, checked again; nil for a step
+// that is words, or for a surface that no longer reads, which is then sent
+// as the text it was stored with rather than given up.
+func shownOf(detail []byte) *Shown {
+	var d struct {
+		Surface json.RawMessage `json:"surface"`
+		By      string          `json:"by"`
+	}
+	if json.Unmarshal(detail, &d) != nil || len(d.Surface) == 0 {
+		return nil
+	}
+	s, _, err := surface.FromMessage(d.Surface)
+	if err != nil {
+		return nil
+	}
+	return &Shown{Blocks: s.Blocks(), Message: d.Surface, By: d.By}
 }
 
 // fileOf is a file reply's file, just before it is sent: its size and how

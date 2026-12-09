@@ -52,8 +52,11 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
 	}
-	if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
-		return out, err
+	// A tap's words are what was chosen, never a typed yes.
+	if m.Choice == nil {
+		if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
+			return out, err
+		}
 	}
 
 	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
@@ -132,7 +135,13 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, builder bool) (
 	return "", nil
 }
 
+// asksUs is whether a stored message asks the bot. A tap on a surface the
+// bot showed asks it wherever the channel answers, as a tap on its prompt
+// does, with no mention and no word.
 func asksUs(ch Channel, s db.Session, m Delivery) bool {
+	if m.Choice != nil {
+		return answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound)
+	}
 	return addressed(ch.answering(), SessionKind(s.Kind), m.Inbound)
 }
 

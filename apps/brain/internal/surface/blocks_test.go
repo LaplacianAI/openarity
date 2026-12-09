@@ -1,0 +1,132 @@
+package surface
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestBlocksFlattenTheTreeInOrder(t *testing.T) {
+	s := mustParse(t, `{"components":[
+	  {"id":"root","component":"Column","children":["card","row","list","d","t","f"]},
+	  {"id":"card","component":"Card","child":"h"},
+	  {"id":"h","component":"Text","text":"Spend\nthis week"},
+	  {"id":"row","component":"Row","children":["a","b"]},
+	  {"id":"a","component":"Text","text":"left"},
+	  {"id":"b","component":"Text","text":"right"},
+	  {"id":"list","component":"List","children":["i1","i2"]},
+	  {"id":"i1","component":"Text","text":"one"},
+	  {"id":"i2","component":"Text","text":"two"},
+	  {"id":"d","component":"Divider"},
+	  {"id":"t","component":"Table","columns":["A","B"],"rows":[["x\ny",1]]},
+	  {"id":"f","component":"TextField","label":"Your email"}
+	]}`)
+	got := s.Blocks()
+	want := []Block{
+		{Kind: BlockText, Text: "Spend\nthis week"},
+		{Kind: BlockText, Text: "left   right"},
+		{Kind: BlockList, Text: "- one\n- two", Items: []string{"one", "two"}},
+		{Kind: BlockDivider, Text: "———"},
+		{Kind: BlockTable, Text: "A | B\nx y | 1", Columns: []string{"A", "B"}, Rows: [][]string{{"x y", "1"}}},
+		{Kind: BlockText, Text: "Tell me: Your email"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Blocks =\n%#v\nwant\n%#v", got, want)
+	}
+}
+
+func TestAChoiceBlockCarriesItsOptionsAndItsWords(t *testing.T) {
+	s := mustParse(t, sample)
+	blocks := s.Blocks()
+	last := blocks[len(blocks)-1]
+	if last.Kind != BlockChoice || last.Choice == nil {
+		t.Fatalf("last block = %#v, want the choice", last)
+	}
+	want := Choice{Label: "Pause Digest?", Options: []Option{{"Yes", "y"}, {"No", "n"}}}
+	if !reflect.DeepEqual(*last.Choice, want) {
+		t.Errorf("Choice = %#v, want %#v", *last.Choice, want)
+	}
+	if !strings.HasSuffix(last.Text, "Reply with a number.") {
+		t.Errorf("a choice's words are what Plain says: %q", last.Text)
+	}
+	c, ok := s.Choice()
+	if !ok || !reflect.DeepEqual(c, want) {
+		t.Errorf("Choice() = %#v, %v", c, ok)
+	}
+	if _, ok := mustParse(t, `{"components":[{"id":"root","component":"Text","text":"x"}]}`).Choice(); ok {
+		t.Error("a surface with no ChoicePicker has no choice")
+	}
+}
+
+func TestPickNamesOnlyTheOptionsAndAsManyAsMayBeChosen(t *testing.T) {
+	one := Choice{Options: []Option{{"Yes", "y"}, {"No", "n"}, {"Later", "l"}}}
+	many := one
+	many.Multi = true
+	cases := []struct {
+		name string
+		c    Choice
+		at   []int
+		want []Option
+		ok   bool
+	}{
+		{"one of one", one, []int{1}, []Option{{"No", "n"}}, true},
+		{"several, in the options' order", many, []int{2, 0}, []Option{{"Yes", "y"}, {"Later", "l"}}, true},
+		{"several where one may be", one, []int{0, 1}, nil, false},
+		{"past the last", one, []int{3}, nil, false},
+		{"before the first", one, []int{-1}, nil, false},
+		{"one named twice", many, []int{0, 0}, nil, false},
+		{"nothing", many, nil, nil, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := c.c.Pick(c.at)
+			if ok != c.ok || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("Pick(%v) = %v, %v; want %v, %v", c.at, got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
+func TestFromMessageReadsBackWhatMessageWrote(t *testing.T) {
+	s := mustParse(t, sample)
+	raw, err := s.Message("call-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, id, err := FromMessage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "call-1" || back.Plain() != s.Plain() || !reflect.DeepEqual(back.Blocks(), s.Blocks()) {
+		t.Errorf("read back as %q: %q", id, back.Plain())
+	}
+}
+
+// A stored message is checked again: one changed since, or written against
+// another catalogue, is refused rather than drawn.
+func TestFromMessageRefusesWhatParseWould(t *testing.T) {
+	raw, err := mustParse(t, sample).Message("call-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := string(raw)
+	cases := []struct{ name, in, want string }{
+		{"another version", strings.Replace(good, `"version":"1.0"`, `"version":"0.9"`, 1), "version"},
+		{"another catalogue", strings.Replace(good, CatalogID, "urn:other", 1), "catalog"},
+		{"no surface id", strings.Replace(good, `"surfaceId":"call-1"`, `"surfaceId":""`, 1), "surface id"},
+		{"a component not in the catalogue", strings.Replace(good, `"component":"Table"`, `"component":"Image"`, 1), "not a component"},
+		{"more after the message", good + `{}`, "more after"},
+		{"an unknown field", strings.Replace(good, `"createSurface":{`, `"createSurface":{"script":"x",`, 1), "script"},
+		{"another message", `{"version":"1.0","deleteSurface":{"surfaceId":"call-1"}}`, "deleteSurface"},
+		{"two questions", strings.Replace(good, `{"id":"h","component":"Text","text":{"@path":"/title"}}`,
+			`{"id":"h","component":"TextField","label":"x"}`, 1), "asks one thing"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, _, err := FromMessage([]byte(c.in))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("FromMessage = %v, want an error containing %q", err, c.want)
+			}
+		})
+	}
+}

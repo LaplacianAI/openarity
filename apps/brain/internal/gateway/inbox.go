@@ -16,6 +16,7 @@ import (
 
 type Messages interface {
 	InsertMessage(ctx context.Context, arg db.InsertMessageParams) (uuid.UUID, error)
+	Choices
 }
 
 type Sessions interface {
@@ -248,6 +249,31 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 		}
 	}
 
+	// A tap on a surface becomes the words of what was chosen, as if typed,
+	// once it names an option shown here to someone who may ask the team
+	// anything; else it is refused before it is stored, as an approval tap
+	// naming nothing is, and the surface stays open for someone who may.
+	var p picked
+	if m.Choice != nil {
+		may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
+		if err != nil {
+			return Delivered{}, outcome{}, fmt.Errorf("may %s start runs: %w", m.UserID, err)
+		}
+		if !may {
+			d.Unanswered = "the sender's member may not start runs"
+			return d, outcome{unanswered: d.Unanswered}, nil
+		}
+		var ok bool
+		if p, ok, err = matchChoice(ctx, q, session, *m.Choice); err != nil {
+			return Delivered{}, outcome{}, err
+		}
+		if !ok {
+			d.Unanswered = "a choice on nothing shown in this conversation"
+			return d, outcome{unanswered: d.Unanswered}, nil
+		}
+		m.Text = p.text
+	}
+
 	var sentAt *time.Time
 	if !m.SentAt.IsZero() {
 		at := m.SentAt
@@ -262,8 +288,11 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 		Text:       m.Text,
 		SentAt:     sentAt,
 		SenderName: CleanName(m.Author.DisplayName),
-		Answer:     m.Answer != nil,
-		Mentions:   mention.Encode(kept(m)),
+		// A later tap on an answered surface is kept as the record of it,
+		// out of the conversation's reads, as a spent approval tap is.
+		Answer:   m.Answer != nil || p.taken != "",
+		Mentions: mention.Encode(kept(m)),
+		Choice:   choiceRecord(m, p),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -289,12 +318,37 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 	}
 
 	d.Message = messageID
+	if p.taken != "" {
+		out, err := settle(ctx, chat{q: q, ch: ch, s: session, m: m, message: messageID}, p)
+		if err != nil {
+			return Delivered{}, outcome{}, err
+		}
+		d.Unanswered = "a choice on a surface already answered"
+		out.unanswered = d.Unanswered
+		return d, out, nil
+	}
 	out, err := answer(ctx, q, ch, session, m, t, messageID, via)
 	if err != nil {
 		return Delivered{}, outcome{}, err
 	}
+	if m.Choice != nil {
+		told, err := settle(ctx, chat{q: q, ch: ch, s: session, m: m, message: messageID}, p)
+		if err != nil {
+			return Delivered{}, outcome{}, err
+		}
+		out.notice = told.notice
+	}
 	d.Run, d.Steered, d.Unanswered = out.run, out.steered, out.unanswered
 	return d, out, nil
+}
+
+// choiceRecord is messages.choice for the first tap on a surface, which the
+// one-per-surface index keeps first; nil for any other message.
+func choiceRecord(m Delivery, p picked) []byte {
+	if m.Choice == nil || p.taken != "" {
+		return nil
+	}
+	return p.record
 }
 
 func participant(m Delivery) *uuid.UUID {

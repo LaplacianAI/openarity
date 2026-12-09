@@ -461,3 +461,27 @@ func TestCustomSendsARunsSteps(t *testing.T) {
 		t.Error("custom is not an EventReplier")
 	}
 }
+
+// A choice on a surface is the reply's id and the positions chosen; the
+// gateway turns them into the words chosen.
+func TestParseReadsAChoice(t *testing.T) {
+	t.Parallel()
+
+	body := `{
+	  "id": "m-10",
+	  "author": { "ref": "u-1", "display_name": "Asha" },
+	  "session": { "ref": "t-1", "kind": "thread" },
+	  "choice": { "surface": "0192f5c4-7d1e-7c3a-9b2e-4f6a8d0c1e23:7", "options": [0, 2] }
+	}`
+	res, err := custom.New().Parse(request(t, body), nil)
+	if err != nil || len(res.Messages) != 1 {
+		t.Fatalf("Parse: %+v, %v", res, err)
+	}
+	c := res.Messages[0].Choice
+	if c == nil || c.Surface != "0192f5c4-7d1e-7c3a-9b2e-4f6a8d0c1e23:7" || len(c.Options) != 2 || c.Options[1] != 2 {
+		t.Errorf("choice = %+v", c)
+	}
+	if err := res.Messages[0].Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+}

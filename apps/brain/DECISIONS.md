@@ -18,6 +18,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   answers, and a surface asks one thing at most. It shares reply's limit of ten things a
   tree tells (`CountSaidInTree` counts `ui` too), and a delegate's surface
   reaches its parent's report as the text its channel was sent.
+- **A channel draws a surface from its reply, and a tap is a message.**
+  `show` stores the A2UI message on its reply's `detail`; the sender checks
+  it again (`surface.FromMessage`) and hands the provider `Outbound.Surface`,
+  the surface flattened into `Blocks`, so an adapter draws values and never
+  the tree. One that no longer reads is sent as its text. A tap is an
+  `Inbound.Choice` naming the surface by its reply's id (`<run id>:<seq>`)
+  and the options by position, because no platform control can hold a 200
+  character value: Slack's menu options take 150, and Telegram's whole
+  `callback_data` takes 64 bytes. The gateway turns it into a stored message
+  from the tapper, reading the question and the labels, so the run reads it as
+  a typed answer. That means no new wait path beside `ask`, and a tap is not
+  an approval, which is yes or no on a call, not a choice. The first tap wins
+  through a unique index on `(session_id, choice->>'surface')`; a later one
+  is kept out of reads and told privately. A tap is refused before it is
+  stored when its sender may not start runs, so the surface stays open.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

@@ -503,10 +503,16 @@ func (s Surface) checkOne(c component) error {
 		if n := len(c.Options); n < 2 || n > maxOptions {
 			return fmt.Errorf("a ChoicePicker has 2 to %d options", maxOptions)
 		}
+		values := make(map[string]bool, len(c.Options))
 		for _, o := range c.Options {
 			if o.Label == "" || o.Value == "" || runes(o.Label) > maxLabel || runes(o.Value) > maxLabel {
 				return fmt.Errorf("an option has a label and a value, each 1 to %d characters", maxLabel)
 			}
+			// A tap names its option by value, so two alike would be one.
+			if values[o.Value] {
+				return fmt.Errorf("two options have the value %q; each is its own", o.Value)
+			}
+			values[o.Value] = true
 		}
 		return s.fit(c.Label, maxLabel)
 	case textFieldC:

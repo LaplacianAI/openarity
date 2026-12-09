@@ -131,7 +131,7 @@ apps/brain/
   internal/improve/    with improvement on: each finished run judged in the background, the ones worth learning from digested into signatures; and the improver: patterns over the bar, a pass per agent that proposes changes, each screened before it is stored; a pass is one workflow, begun once, one running an agent, held to the team's tokens a pass and minutes a try, and failed when its worker goes silent; and the watch: each applied change's next ten judged runs against the ones before, flagged when worse than the agent's own noise or costlier; a model that asks to be left (a 429 or 503 that is not about quota) is waited out by a pass, as it asks (5 s to 10 min a wait, 2 min if it says nothing) with a durable sleep, up to 30 minutes, and leaves a check or digest for the next hour without spending its retries
   internal/memory/     what a team's agents remember: the rules every write is held to in one transaction, its own or an approval's (the owner's lock, its count and always block, an edit a new row replacing the old, a person's own deleted rather than kept), and the blocks a run's prompt carries
   internal/mention/    a message's mentions as a model is shown them: by name, with a handle to name them back by, and never a phone number
-  internal/surface/    what show takes: an A2UI 1.0 surface checked against a closed catalogue (no HTML, script or address), its text for any channel, and the createSurface message a client draws
+  internal/surface/    what show takes: an A2UI 1.0 surface checked against a closed catalogue (no HTML, script or address), its text for any channel, the blocks a chat draws, and the createSurface message a client draws and FromMessage reads back
   internal/purge/      erasing deleted teams once TEAM_PURGE_AFTER has passed
   internal/triggers/   runs nobody asked for just then: a person's schedules, their rules (limits, the minimum interval, confirming an agent's proposal), fired on a minute tick in a conversation of their own
     when/              a schedule's time rules, with no database: the next fire, what is due after a gap, the grace, the hour the clocks repeat
@@ -145,7 +145,7 @@ apps/brain/
     keep.go            a tool's file kept as its conversation's attachment: reserved, sealed, its call recorded
     sendfile.go        send_file(id, caption): a conversation's file handed to its person, a file_sent event and, on a channel, a reply
     reply.go           reply(text): telling the person something mid-run, a said event and, on a channel, a step; a delegate's too, under its name
-    show.go            show(components, dataModel?): a table, list, choice or field shown to the person, a ui event (A2UI 1.0) and, on a channel, its text; counted with reply
+    show.go            show(components, dataModel?): a table, list, choice or field shown to the person, a ui event (A2UI 1.0) and, on a channel, a reply carrying its text and the surface a provider may draw; counted with reply
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
     aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one short request of its own
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one
