@@ -13,8 +13,8 @@ SHIM_TOKEN=… sandbox shim --listen :8080 -- npx --offline mcp-mail-server@2.1.
 - `DELETE /mcp`: ends the caller's session.
 - `GET /healthz`: `200` once the server has answered `initialize`. Every answer,
   a `503` too, carries `Openarity-Room-Contract`, the version of what the shim
-  and the workspace say to the brain, which it will use to refuse a room built
-  from an older image. sandboxd's own `/healthz` does not carry it.
+  and the workspace say to the brain, which it uses to refuse a team's own
+  image built FROM an older tag. sandboxd's own `/healthz` does not carry it.
 
 It starts the server once and shares it between every caller. It exits
 non-zero when the server does. With `SHIM_EXIT_FILE` set to an absolute path,

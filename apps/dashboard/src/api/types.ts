@@ -905,7 +905,8 @@ export type SandboxProvider = "none" | "e2b" | "daytona" | "sandboxd";
  * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
  * adds a browser, the office and PDF tools, and Go.
  */
-export type RoomImage = "lite" | "standard";
+/** What a team's rooms start from; own is the team's image, built FROM one of ours. */
+export type RoomImage = "lite" | "standard" | "own";
 
 /** A workspace room's memory, CPUs and disk, as the brain takes them. */
 export type WorkspaceSize = { memory_mb: number; cpus: number; disk_mb: number };
@@ -963,6 +964,8 @@ export type TeamSettings = {
      * brain that predates the choice, which runs lite.
      */
     room_image?: RoomImage;
+    /** The team's image reference while room_image is own; null otherwise. */
+    own_image?: string | null;
     /**
      * E2B with no template of the team's own: the brain's build of its room
      * image in the team's account. Null before one is asked for, and absent

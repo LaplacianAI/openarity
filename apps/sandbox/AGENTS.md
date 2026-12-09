@@ -40,7 +40,7 @@ apps/sandbox/
     child.go        the server on stdio: one MCP session, ids of the shim's own, answers routed back
     sessions.go     the callers sharing it: session ids, idle expiry, requests in flight
     handler.go      the HTTP side: POST, DELETE, the bearer token, /healthz, and /file for what the server saved
-  internal/contract/  the version the shim's and workspace's /healthz carry as Openarity-Room-Contract, which the brain will check to refuse a room built from an older image
+  internal/contract/  the version the shim's and workspace's /healthz carry as Openarity-Room-Contract, which the brain checks to refuse a team's own image built FROM an older tag
   internal/api/     sandboxd's HTTP: the rooms API (bearer), the proxy to a room's port (X-Sandboxd-Token)
   internal/rooms/   rooms on Docker: create, start, delete, the memory budget, the image allow-list and pulls, Harden (every container's fixed settings)
   internal/guard/   the egress guard: a listener per room and port, SNI routing, the private-address refusal; proxy.go, a public room's forward proxy

@@ -214,6 +214,10 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "the team's compaction settings changed while saving; read them again and retry", http.StatusConflict)
 			return
 		}
+		if violates(err, "team_settings_sandbox_own_image") || violates(err, "team_settings_sandbox_own_image_no_template") {
+			http.Error(w, "the team's room image or its own image changed while saving; read them again and retry", http.StatusConflict)
+			return
+		}
 		if violates(err, "team_settings_sandbox_room_image_memory") {
 			http.Error(w, "the team's room image or workspace size changed while saving; read them again and retry", http.StatusConflict)
 			return
@@ -251,19 +255,19 @@ func (h *handler) build(ctx context.Context, row db.TeamSetting, req buildReques
 		row.SandboxTemplate != nil || row.SandboxSecretID == nil {
 		return nil
 	}
-	size, image := roomSize(row), sandboxpkg.Image(row.SandboxRoomImage)
+	size, image, own := roomSize(row), sandboxpkg.Image(row.SandboxRoomImage), ownImage(row)
 	var b db.E2BTemplate
 	var err error
 	found := true
 	if req == askForBuild {
 		if size != nil {
-			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image}, 0); err != nil {
+			if _, err := h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, OwnRef: own}, 0); err != nil {
 				h.logger.WarnContext(ctx, "the team's default room template was not asked for", "team_id", row.TeamID, "error", err)
 			}
 		}
-		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, Size: size}, 0)
+		b, err = h.templates.Want(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, OwnRef: own, Size: size}, 0)
 	} else {
-		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, Size: size})
+		b, found, err = h.templates.Current(ctx, row.TeamID, *row.SandboxSecretID, sandboxpkg.Shape{Image: image, OwnRef: own, Size: size})
 	}
 	if err != nil {
 		h.logger.WarnContext(ctx, "the team's room template was not read or asked for", "team_id", row.TeamID, "error", err)
@@ -432,6 +436,7 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 			IdleMinutes:   row.SandboxIdleMinutes,
 			WorkspaceSize: sizeOf(row),
 			RoomImage:     row.SandboxRoomImage,
+			OwnImage:      row.SandboxOwnImage,
 		},
 		Browser:                browserView(row),
 		Improvement:            row.Improvement,
@@ -531,12 +536,26 @@ func lifecycle(p *db.UpsertTeamSettingsParams, s *sandboxRequest, stored *db.Tea
 	// Null keeps the stored image (the query's COALESCE), so a save that
 	// leaves it out never resets it.
 	p.SandboxRoomImage = s.RoomImage
+	// The own image's reference, as the image: null keeps the stored one
+	// (the query's COALESCE). A save that moves to lite or standard clears
+	// it; one that leaves the image out leaves both, so the table's pairing
+	// holds against a save that crossed it.
+	p.SandboxOwnImage = s.OwnImage
+	p.ClearOwnImage = s.RoomImage != nil && sandboxpkg.Image(*s.RoomImage) != sandboxpkg.Own
 	if s.WorkspaceSize.Set {
 		p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb = nil, nil, nil
 		if z := s.WorkspaceSize.Value; z != nil {
 			p.SandboxWorkspaceMemoryMb, p.SandboxWorkspaceCpus, p.SandboxWorkspaceDiskMb = &z.MemoryMB, &z.CPUs, &z.DiskMB
 		}
 	}
+}
+
+// ownImage is the team's own image's reference, or "" when it has none.
+func ownImage(row db.TeamSetting) string {
+	if row.SandboxOwnImage == nil {
+		return ""
+	}
+	return *row.SandboxOwnImage
 }
 
 // roomSize is the team's workspace size as the sandbox port takes it.

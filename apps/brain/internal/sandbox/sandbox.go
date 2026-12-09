@@ -26,10 +26,10 @@ const (
 	Sandboxd Provider = "sandboxd"
 )
 
-// An Image is which of the brain's room images a team's rooms start from.
-// The team chooses it beside its provider; the brain resolves it to a
-// reference each provider takes. What differs between the images is said
-// here, by its methods, and nowhere else.
+// An Image is which room image a team's rooms start from: one of the brain's,
+// or the team's own. The team chooses it beside its provider; the brain
+// resolves it to a reference each provider takes. What differs between the
+// images is said here, by its methods, and nowhere else.
 type Image string
 
 const (
@@ -38,6 +38,11 @@ const (
 	Lite Image = "lite"
 	// Standard is Lite with a browser, the office and PDF tools, and Go.
 	Standard Image = "standard"
+	// Own is the team's own image, built FROM one of the brain's with the
+	// programs its skills call. The team names its reference; the brain knows
+	// nothing of what is in it, and checks only that its rooms speak the
+	// contract (RoomContract) the brain does.
+	Own Image = "own"
 )
 
 // MinMemoryMBStandard is the least memory a standard room is sized at: what
@@ -47,13 +52,13 @@ const (
 const MinMemoryMBStandard = 768
 
 // ImageChoices names the images as an error message lists them.
-var ImageChoices = string(Lite) + " or " + string(Standard)
+var ImageChoices = string(Lite) + ", " + string(Standard) + " or " + string(Own)
 
 // Valid is whether i names one of the images.
-func (i Image) Valid() bool { return i == Lite || i == Standard }
+func (i Image) Valid() bool { return i == Lite || i == Standard || i == Own }
 
 // MinMemoryMB is the least memory a room of the image is sized at; Lite has
-// no floor of its own.
+// no floor of its own, and the team sizes its own image's rooms.
 func (i Image) MinMemoryMB() int {
 	if i == Standard {
 		return MinMemoryMBStandard
@@ -65,11 +70,25 @@ func (i Image) MinMemoryMB() int {
 // under: nothing for Lite, whose names are the ones from before a team could
 // choose, so what was published and built then still matches.
 func (i Image) Suffix() string {
-	if i == Standard {
+	switch i {
+	case Standard:
 		return "-standard"
+	case Own:
+		return "-own"
+	case Lite:
 	}
 	return ""
 }
+
+// RoomContractHeader is where a room's shim and workspace say, on every
+// /healthz answer, the version of the API they speak to the brain; the
+// sandbox module's internal/contract sets it. RoomContract is the least
+// version this brain speaks to: a team's own image built FROM an older tag
+// says less, or nothing (read as 0), and its rooms are refused.
+const (
+	RoomContractHeader = "Openarity-Room-Contract"
+	RoomContract       = 1
+)
 
 // ShimPort is where the shim listens in every room.
 const ShimPort = 8080
@@ -129,7 +148,9 @@ type Size struct {
 // nil for the provider's own. An E2B template is built at one shape.
 type Shape struct {
 	Image Image
-	Size  *Size
+	// OwnRef is the team's own image's reference, when Image is Own.
+	OwnRef string
+	Size   *Size
 }
 
 // A Network is what a room may reach.

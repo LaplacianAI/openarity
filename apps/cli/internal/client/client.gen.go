@@ -1331,16 +1331,19 @@ func (e ProposalState) Valid() bool {
 
 // Defines values for RoomImage.
 const (
-	Lite     RoomImage = "lite"
-	Standard RoomImage = "standard"
+	RoomImageLite     RoomImage = "lite"
+	RoomImageOwn      RoomImage = "own"
+	RoomImageStandard RoomImage = "standard"
 )
 
 // Valid indicates whether the value is a known member of the RoomImage enum.
 func (e RoomImage) Valid() bool {
 	switch e {
-	case Lite:
+	case RoomImageLite:
 		return true
-	case Standard:
+	case RoomImageOwn:
+		return true
+	case RoomImageStandard:
 		return true
 	default:
 		return false
@@ -4512,13 +4515,19 @@ type Reply struct {
 
 // RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
 // every team's default. `standard` is lite with a browser (Chromium),
-// Go, and the office and PDF tools. A change gives the team's rooms new
-// ones on their next use, without the files of the old ones.
+// Go, and the office and PDF tools. `own` is the team's own image,
+// `own_image`, built FROM one of the brain's with whatever programs its
+// skills call; its rooms are refused, when they start, if they speak an
+// older room contract than the brain does, and the person is told to
+// rebuild it. A change gives the team's rooms new ones on their next
+// use, without the files of the old ones.
 //
 // In a save, leave it out to keep the stored image. `standard` is
 // refused with a `template` of the team's own, and with a workspace
 // size under 768 MB of memory, whether that size is sent or stored; a
-// save that crosses another save doing the other is a 409.
+// save that crosses another save doing the other is a 409. `own` is
+// refused with a `template` of the team's own, and without an
+// `own_image` sent or stored.
 type RoomImage string
 
 // Run defines model for Run.
@@ -4738,8 +4747,8 @@ type SandboxProvider string
 
 // SandboxSettings Where the team's rooms run: its command MCP servers' and its agents'
 // workspaces. What a room starts from is the team's `room_image`, which
-// the brain resolves for the provider, unless an E2B team names a
-// template of its own.
+// the brain resolves for the provider (with `own`, the team's
+// `own_image`), unless an E2B team names a template of its own.
 type SandboxSettings struct {
 	// IdleMinutes How long a running workspace may go unused before it is stopped;
 	// null is the deployment's OPENARITY_SANDBOX_IDLE.
@@ -4753,6 +4762,11 @@ type SandboxSettings struct {
 	// KeySet Whether a key is stored. The key itself is never returned.
 	KeySet bool `json:"key_set" yaml:"key_set"`
 
+	// OwnImage The reference of the team's own image when `room_image` is `own`; null with any other.
+	//
+	// Examples: ghcr.io/acme/room:1
+	OwnImage *string `json:"own_image,omitempty" yaml:"own_image,omitempty"`
+
 	// Provider `none` runs no command servers. `e2b` is hosted and takes a key and no
 	// url; `daytona` takes a key, and a url when self-hosted; `sandboxd` is
 	// self-hosted and takes a url and its token as the key.
@@ -4760,19 +4774,25 @@ type SandboxSettings struct {
 
 	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
 	// every team's default. `standard` is lite with a browser (Chromium),
-	// Go, and the office and PDF tools. A change gives the team's rooms new
-	// ones on their next use, without the files of the old ones.
+	// Go, and the office and PDF tools. `own` is the team's own image,
+	// `own_image`, built FROM one of the brain's with whatever programs its
+	// skills call; its rooms are refused, when they start, if they speak an
+	// older room contract than the brain does, and the person is told to
+	// rebuild it. A change gives the team's rooms new ones on their next
+	// use, without the files of the old ones.
 	//
 	// In a save, leave it out to keep the stored image. `standard` is
 	// refused with a `template` of the team's own, and with a workspace
 	// size under 768 MB of memory, whether that size is sent or stored; a
-	// save that crosses another save doing the other is a 409.
+	// save that crosses another save doing the other is a 409. `own` is
+	// refused with a `template` of the team's own, and without an
+	// `own_image` sent or stored.
 	RoomImage RoomImage `json:"room_image" yaml:"room_image"`
 
 	// Template E2B only: a template of the team's own that rooms start from,
 	// whatever the `room_image`; null for the one the brain builds of the
 	// team's room image in its E2B account (see `template_build`). Every
-	// other provider is given the brain's image.
+	// other provider is given the team's room image.
 	Template *string `json:"template,omitempty" yaml:"template,omitempty"`
 
 	// TemplateBuild E2B with no template of the team's own: the brain's build of its
@@ -4803,6 +4823,15 @@ type SandboxSettingsRequest struct {
 	// KeepHours Omit it to keep the stored value.
 	KeepHours *int32 `json:"keep_hours,omitempty" yaml:"keep_hours,omitempty"`
 
+	// OwnImage With `room_image` `own`: the image's reference, as Docker reads
+	// one (registry/path:tag or @sha256 digest). Omit it to keep the
+	// stored one while the image stays `own`; refused with any other
+	// image, which forgets the stored one.
+	//
+	//
+	// Examples: ghcr.io/acme/room:1
+	OwnImage *string `json:"own_image,omitempty" yaml:"own_image,omitempty"`
+
 	// Provider `none` runs no command servers. `e2b` is hosted and takes a key and no
 	// url; `daytona` takes a key, and a url when self-hosted; `sandboxd` is
 	// self-hosted and takes a url and its token as the key.
@@ -4810,13 +4839,19 @@ type SandboxSettingsRequest struct {
 
 	// RoomImage What the team's rooms start from. `lite` is Node, Python and uv, and
 	// every team's default. `standard` is lite with a browser (Chromium),
-	// Go, and the office and PDF tools. A change gives the team's rooms new
-	// ones on their next use, without the files of the old ones.
+	// Go, and the office and PDF tools. `own` is the team's own image,
+	// `own_image`, built FROM one of the brain's with whatever programs its
+	// skills call; its rooms are refused, when they start, if they speak an
+	// older room contract than the brain does, and the person is told to
+	// rebuild it. A change gives the team's rooms new ones on their next
+	// use, without the files of the old ones.
 	//
 	// In a save, leave it out to keep the stored image. `standard` is
 	// refused with a `template` of the team's own, and with a workspace
 	// size under 768 MB of memory, whether that size is sent or stored; a
-	// save that crosses another save doing the other is a 409.
+	// save that crosses another save doing the other is a 409. `own` is
+	// refused with a `template` of the team's own, and without an
+	// `own_image` sent or stored.
 	RoomImage *RoomImage `json:"room_image,omitempty" yaml:"room_image,omitempty"`
 
 	// Template E2B only, optional; a template name, or owner/name for another team's public one
@@ -5643,8 +5678,8 @@ type TeamSettings struct {
 
 	// Sandbox Where the team's rooms run: its command MCP servers' and its agents'
 	// workspaces. What a room starts from is the team's `room_image`, which
-	// the brain resolves for the provider, unless an E2B team names a
-	// template of its own.
+	// the brain resolves for the provider (with `own`, the team's
+	// `own_image`), unless an E2B team names a template of its own.
 	Sandbox SandboxSettings `json:"sandbox" yaml:"sandbox"`
 	Search  SearchSettings  `json:"search" yaml:"search"`
 

@@ -1537,11 +1537,44 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   would be left at a provider nothing can authenticate to. A room's token is
   `teams/<team>/sandbox/rooms/<row id>`: the row id is new for every room, so
   a tombstoned token can never be a live room's.
-- **A team chooses which of the brain's room images its rooms start from,
-  never a reference.** `team_settings.sandbox_room_image` is `lite` or
-  `standard`, beside the provider, and covers every room of the team, its
-  workspaces and its command servers alike: a per-server image was designed
-  and dropped (2026-12-01), since teams, not servers, differ in what they run.
+- **A team chooses which room image its rooms start from: one of the
+  brain's, or its own.** `team_settings.sandbox_room_image` is `lite`,
+  `standard` or `own`, beside the provider, and covers every room of the
+  team, its workspaces and its command servers alike: a per-server image was
+  designed and dropped (2026-12-01), since teams, not servers, differ in what
+  they run. `own` (2026-12-08, "bring your own tools") replaced "never a
+  reference", which had kept every room's shim at the brain's commit:
+  - **What it is.** A reference in `sandbox_own_image`, an image the team
+    builds FROM one of the brain's with whatever programs its skills call, so
+    any tool that is skills plus a program runs without the brain naming it.
+    It is kept only while the image is own, never beside a team's own E2B
+    template, and the table holds both (`team_settings_sandbox_own_image`,
+    `..._no_template`). A save that leaves it out keeps what the table holds
+    when it runs (the upsert's `COALESCE`), and only a save that moves to lite
+    or standard clears it, so a save made from an old read never puts back a
+    replaced reference.
+  - **The room contract keeps it safe.** The shim and the workspace say a
+    version on every `/healthz` (`Openarity-Room-Contract`, the sandbox's
+    `internal/contract`), and the keeper refuses an own image's room that says
+    less than `sandbox.RoomContract`, or nothing, as soon as it answers, with
+    `sandbox.ErrRefused` telling the person to rebuild it FROM this commit's
+    image under a new tag or digest (the same reference is the same room, and
+    the same E2B template). A refused room is kept, running or stopped again,
+    never replaced: a workspace's files survive a brain that moved on, until
+    the team's keep hours pass and the reaper deletes the stopped room, and
+    the room is used again once its image speaks. The brain's own images are not
+    asked. `RoomContract` never exceeds the sandbox's `Version`, which a test
+    reads from its source. The header guards compatibility, not trust: a room
+    that lies about it gets only what its token already gives.
+  - **Where it may come from.** sandboxd pulls only under its operator's
+    `SANDBOXD_IMAGES`, so an operator decides whether own images run there.
+    Daytona and E2B pull from whatever registry the reference names, in the
+    team's own account; a tagless reference is a moving `latest`. E2B builds
+    it as `openarity-sandbox-own-<hash12>`, and a room never falls back to
+    another own template while a new reference builds.
+  - **During a deploy** a brain from before reads `own` as lite, and one
+    saving lite over an own team's row trips the table's pairing as a 500,
+    not the 409 this brain maps it to; both pass once every brain is on it.
   sandboxd and Daytona start from `openarity-sandbox:sha-<the brain's commit>`
   (the image build passes it as `REVISION`, since its context has no `.git`),
   with `-standard` added for standard, or `:latest[-standard]` when the commit

@@ -304,7 +304,10 @@ func checkSandbox(s sandboxRequest, stored *db.TeamSetting, allow func(netip.Add
 		}
 		// A team with no provider may keep an image, which its rooms use once
 		// it has one.
-		return checkRoomImage(s, stored)
+		if err := checkRoomImage(s, stored); err != nil {
+			return err
+		}
+		return checkOwnImage(s, stored)
 	case string(sandboxpkg.E2B), string(sandboxpkg.Daytona), string(sandboxpkg.Sandboxd):
 	default:
 		return errors.New("sandbox.provider must be none, e2b, daytona or sandboxd")
@@ -314,6 +317,9 @@ func checkSandbox(s sandboxRequest, stored *db.TeamSetting, allow func(netip.Add
 		return err
 	}
 	if err := checkRoomImage(s, stored); err != nil {
+		return err
+	}
+	if err := checkOwnImage(s, stored); err != nil {
 		return err
 	}
 	switch {
@@ -415,6 +421,53 @@ func workspaceMemoryMB(s sandboxRequest, stored *db.TeamSetting) (int, bool) {
 func keepsSandboxKey(stored *db.TeamSetting, s sandboxRequest) bool {
 	return stored != nil && stored.SandboxSecretID != nil && stored.SandboxProvider == s.Provider &&
 		sameURL(stored.SandboxUrl, s.URL)
+}
+
+// maxOwnImageBytes is the longest own image reference taken, which the
+// table holds too (team_settings_sandbox_own_image_length).
+const maxOwnImageBytes = 255
+
+// ownImageRef is an image reference as Docker reads one: an optional
+// registry host (with a port), a lowercase repository path, an optional tag
+// and an optional sha256 digest. It cannot start with a scheme or a
+// provider's prefix (Daytona's image:), and carries no spaces.
+var ownImageRef = regexp.MustCompile(`^` +
+	`(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?/)?` +
+	`[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*` +
+	`(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?` +
+	`(?:@sha256:[a-f0-9]{64})?$`)
+
+// checkOwnImage holds a save to own_image's rule: it comes with room_image
+// own and goes without it, it is a reference an image can be pulled by, and a
+// team's own E2B template, already its own image, never stands beside it.
+// The reference may be sent, or kept from what is stored while the image
+// stays own. The table holds the pairing too, for two saves that cross.
+func checkOwnImage(s sandboxRequest, stored *db.TeamSetting) error {
+	image, err := roomImageOf(s, stored)
+	if err != nil {
+		return err
+	}
+	if image != sandboxpkg.Own {
+		if s.OwnImage != nil {
+			return fmt.Errorf("sandbox.own_image is for room_image %s; this save leaves the image %s", sandboxpkg.Own, image)
+		}
+		return nil
+	}
+	if s.Template != nil {
+		return fmt.Errorf("sandbox.room_image %s cannot be used with sandbox.template: the team's own E2B template "+
+			"is already its own image; send one or the other", sandboxpkg.Own)
+	}
+	if s.OwnImage == nil {
+		if stored != nil && stored.SandboxOwnImage != nil {
+			return nil
+		}
+		return fmt.Errorf("sandbox.own_image is required with room_image %s: the image's reference, "+
+			"built FROM one of Openarity's room images", sandboxpkg.Own)
+	}
+	if ref := *s.OwnImage; len(ref) > maxOwnImageBytes || !ownImageRef.MatchString(ref) {
+		return fmt.Errorf("sandbox.own_image must be an image reference, such as ghcr.io/acme/room:1, at most %d bytes", maxOwnImageBytes)
+	}
+	return nil
 }
 
 const maxTemplateBytes = 128
