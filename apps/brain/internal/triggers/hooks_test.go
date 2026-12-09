@@ -294,6 +294,38 @@ func TestADeliveryWhileTheLastRunWorksIsHeld(t *testing.T) {
 	}
 }
 
+// A delivery while a bind moving the maker's sender holds their user is
+// held rather than waited on (the bind waits for the watcher's row), and
+// released once the bind is done.
+func TestADeliveryWhileABindHoldsTheMakerIsHeld(t *testing.T) {
+	h := newHooking(t)
+	v := h.hook(t, "releases", 0)
+	bind := h.holdUser(t, h.maker)
+
+	done := make(chan error, 1)
+	go func() { done <- h.service.Deliver(t.Context(), *v.HookID, h.ours(v.Secret, "v1", "1")) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the delivery waited for the bind holding its maker")
+	}
+	if got := h.checks(t, v.ID); !same(got, "held") || h.runs.count() != 0 {
+		t.Fatalf("checks %v and %d runs, want the delivery held and no run", got, h.runs.count())
+	}
+	if err := bind.Rollback(t.Context()); err != nil {
+		t.Fatalf("let the maker go: %v", err)
+	}
+	if n := h.release(t); n != 1 {
+		t.Fatalf("released %d once the bind was done, want one", n)
+	}
+	if _, input := h.lastRun(t, v.ID); !strings.Contains(input, "v1") {
+		t.Errorf("the held delivery did not reach the run:\n%s", input)
+	}
+}
+
 // A delivery over the team's hourly cap is kept for later.
 func TestADeliveryOverTheHourlyCapIsKept(t *testing.T) {
 	h := newHooking(t)

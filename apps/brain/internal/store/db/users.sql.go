@@ -170,9 +170,10 @@ const keyShareUser = `-- name: KeyShareUser :one
 SELECT id FROM users WHERE id = $1 FOR KEY SHARE
 `
 
-// KeyShareUser holds a user a memory names, before their membership is
-// read, as LockUsers is taken before memberships: none of them is that user
-// deleted meanwhile.
+// KeyShareUser holds a user before any row that names them is written or
+// read under lock: a memory about them, before their membership; a message
+// they sent, before its conversation. None of them is that user deleted
+// meanwhile, and a bind moving them waits for it, or it for the bind.
 func (q *Queries) KeyShareUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, keyShareUser, id)
 	var id_2 uuid.UUID
@@ -298,8 +299,8 @@ SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE
 // KeyShareTeam) and before memberships and senders, as every path that
 // takes more than one of those takes them. A schedule, watcher or message
 // naming one of them waits too, as its foreign key shares the row: a name
-// checked stays checked, and nothing they say is written between the check
-// that they said nothing and their delete.
+// checked stays checked, and nothing naming them is written between the
+// check that nothing does and their delete.
 func (q *Queries) LockUsers(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, lockUsers, ids)
 	if err != nil {
@@ -360,6 +361,21 @@ func (q *Queries) PromoteToSuperAdmin(ctx context.Context, id uuid.UUID) (User, 
 		&i.Name,
 	)
 	return i, err
+}
+
+const tryKeyShareUser = `-- name: TryKeyShareUser :one
+SELECT id FROM users WHERE id = $1 FOR KEY SHARE SKIP LOCKED
+`
+
+// TryKeyShareUser is KeyShareUser for a caller that already holds a row a
+// bind would rewrite, a schedule or watcher it claimed: no row is a user
+// held by a bind (or gone), and the caller lets go and tries again rather
+// than wait on a bind that waits on it.
+func (q *Queries) TryKeyShareUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, tryKeyShareUser, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const upsertUser = `-- name: UpsertUser :one

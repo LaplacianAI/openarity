@@ -55,7 +55,7 @@ RETURNING tm.team_id
 `
 
 // DropLostChannelMember takes a channel user no sender speaks as any more
-// out of their teams, as one kept for what they said: nobody speaks as
+// out of their teams, as one kept because something names them: nobody speaks as
 // them, so they hold no role, count as no admin, and their schedules and
 // watchers stop at the next fire (the maker may not start runs). The teams
 // it left are returned, for what is remembered about them there.

@@ -308,6 +308,47 @@ func TestAChangeWhileItsRunWorksIsHeld(t *testing.T) {
 	}
 }
 
+// A change seen while a bind moving the maker's sender holds their user is
+// held, as for a busy run, rather than waited on: the bind waits for the
+// watcher's row. It runs at the next check once the bind is done.
+func TestAChangeWhileABindHoldsTheMakerIsHeld(t *testing.T) {
+	w := newWatching(t)
+	w.site.set("/price", pricePage("$10"))
+	none := time.Duration(0)
+	v := w.watcher(t, WatcherInput{
+		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		Selector: ".price", Every: time.Hour, Cooldown: &none,
+	})
+	w.look(t, 0)
+	bind := w.holdUser(t, w.maker)
+
+	w.site.set("/price", pricePage("$12"))
+	w.clock = w.clock.Add(time.Hour)
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.checker.CheckDue(t.Context(), 50)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("CheckDue: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the check waited for the bind holding its maker")
+	}
+	if got := w.checks(t, v.ID); got[len(got)-1] != "held" || w.runs.count() != 0 {
+		t.Fatalf("checks %v and %d runs, want the change held and no run", got, w.runs.count())
+	}
+	if err := bind.Rollback(t.Context()); err != nil {
+		t.Fatalf("let the maker go: %v", err)
+	}
+	w.look(t, time.Hour)
+	if got := w.checks(t, v.ID); got[len(got)-1] != "changed" || w.runs.count() != 1 {
+		t.Errorf("checks %v, want the held change run once the bind is done", got)
+	}
+}
+
 // A feed's new items are its change, newest first.
 func TestAFeedsNewItemsAreItsChange(t *testing.T) {
 	w := newWatching(t)

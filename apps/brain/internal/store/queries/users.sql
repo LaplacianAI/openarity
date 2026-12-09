@@ -148,8 +148,8 @@ FROM users u WHERE u.id = sqlc.arg('user_id')::uuid;
 -- KeyShareTeam) and before memberships and senders, as every path that
 -- takes more than one of those takes them. A schedule, watcher or message
 -- naming one of them waits too, as its foreign key shares the row: a name
--- checked stays checked, and nothing they say is written between the check
--- that they said nothing and their delete.
+-- checked stays checked, and nothing naming them is written between the
+-- check that nothing does and their delete.
 -- name: LockUsers :many
 SELECT id FROM users WHERE id = ANY(sqlc.arg('ids')::uuid[]) ORDER BY id FOR UPDATE;
 
@@ -159,11 +159,19 @@ SELECT id FROM users WHERE id = ANY(sqlc.arg('ids')::uuid[]) ORDER BY id FOR UPD
 -- name: LockChannelUser :exec
 SELECT id FROM users WHERE id = $1 AND issuer = 'openarity:channel' FOR UPDATE;
 
--- KeyShareUser holds a user a memory names, before their membership is
--- read, as LockUsers is taken before memberships: none of them is that user
--- deleted meanwhile.
+-- KeyShareUser holds a user before any row that names them is written or
+-- read under lock: a memory about them, before their membership; a message
+-- they sent, before its conversation. None of them is that user deleted
+-- meanwhile, and a bind moving them waits for it, or it for the bind.
 -- name: KeyShareUser :one
 SELECT id FROM users WHERE id = $1 FOR KEY SHARE;
+
+-- TryKeyShareUser is KeyShareUser for a caller that already holds a row a
+-- bind would rewrite, a schedule or watcher it claimed: no row is a user
+-- held by a bind (or gone), and the caller lets go and tries again rather
+-- than wait on a bind that waits on it.
+-- name: TryKeyShareUser :one
+SELECT id FROM users WHERE id = $1 FOR KEY SHARE SKIP LOCKED;
 
 -- LockUsersAndChannelUser is LockUsers with the channel user a sender
 -- approved as someone new is keyed to, when they exist already, in the same

@@ -67,6 +67,11 @@ type inboxStore struct {
 	calls        []db.InsertMessageParams
 	sessionCalls []db.EnsureSessionParams
 
+	// userGone is the sender's user deleted since they were resolved; trail
+	// is each hold and the session, in the order a delivery took them.
+	userGone bool
+	trail    []string
+
 	// Runs, as answering a message sees them. active is the channel run
 	// answering each session; steers are what was added to a run; created is
 	// every run started. mayNot and noModel make the sender or the team unable
@@ -273,7 +278,21 @@ func inboxFor(store *inboxStore) *Inbox {
 	return NewInbox(store, &enqueued{store: store}, slog.New(slog.DiscardHandler))
 }
 
+func (f *inboxStore) ShareChannel(_ context.Context, id uuid.UUID) (uuid.UUID, error) {
+	f.trail = append(f.trail, "channel")
+	return uuid.Nil, nil
+}
+
+func (f *inboxStore) KeyShareUser(_ context.Context, id uuid.UUID) (uuid.UUID, error) {
+	f.trail = append(f.trail, "user")
+	if f.userGone {
+		return uuid.Nil, pgx.ErrNoRows
+	}
+	return id, nil
+}
+
 func (f *inboxStore) LockLiveTeam(_ context.Context, id uuid.UUID) (uuid.UUID, error) {
+	f.trail = append(f.trail, "team")
 	f.locks = append(f.locks, id)
 	if f.lockErr != nil {
 		return uuid.Nil, f.lockErr
@@ -290,6 +309,7 @@ func (f *inboxStore) ReserveObjects(_ context.Context, arg db.ReserveObjectsPara
 }
 
 func (f *inboxStore) EnsureSession(_ context.Context, arg db.EnsureSessionParams) (db.Session, error) {
+	f.trail = append(f.trail, "session")
 	f.sessionCalls = append(f.sessionCalls, arg)
 	if f.sessionErr != nil {
 		return db.Session{}, f.sessionErr
@@ -399,6 +419,53 @@ func TestDeliverWritesTheMessage(t *testing.T) {
 	}
 	if got.SessionID != store.sessions[ch.ID.String()+"/c-1"].ID {
 		t.Error("the message was not stored against the session that was resolved")
+	}
+}
+
+// A bind moving the sender holds their user while it rewrites their
+// conversation. A delivery that took the conversation first and then wanted
+// the user would wait for the bind as the bind waits for it, so the user is
+// held before the session, after the channel and its team.
+func TestADeliveryHoldsItsUserBeforeItsSession(t *testing.T) {
+	t.Parallel()
+
+	for _, via := range []string{"channel", "dashboard"} {
+		store := newInboxStore()
+		ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+		var err error
+		if via == "channel" {
+			err = inboxFor(store).Deliver(t.Context(), ch, []Delivery{delivery("m-1", "hi")})
+		} else {
+			_, err = inboxFor(store).DeliverOne(t.Context(), ch, delivery("m-1", "hi"))
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", via, err)
+		}
+		if want := []string{"channel", "team", "user", "session"}; !slices.Equal(store.trail, want) {
+			t.Errorf("%s took %v, want %v", via, store.trail, want)
+		}
+	}
+}
+
+// A sender whose user a bind deleted after they were resolved writes
+// nothing, and says so, so the retry resolves them to who they are now.
+func TestADeliveryWhoseUserWentWritesNothing(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	store.userGone = true
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+
+	err := inboxFor(store).Deliver(t.Context(), ch, []Delivery{delivery("m-1", "hi")})
+	if !errors.Is(err, ErrSenderGone) {
+		t.Fatalf("Deliver = %v, want ErrSenderGone", err)
+	}
+	if len(store.sessionCalls) != 0 || len(store.calls) != 0 || len(store.stored) != 0 {
+		t.Errorf("wrote a session or a message for a user who is gone: %d sessions, %d messages",
+			len(store.sessionCalls), len(store.calls))
+	}
+	if _, err := inboxFor(store).DeliverOne(t.Context(), ch, delivery("m-2", "hi")); !errors.Is(err, ErrSenderGone) {
+		t.Errorf("DeliverOne = %v, want ErrSenderGone", err)
 	}
 }
 

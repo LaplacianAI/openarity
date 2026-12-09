@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -241,5 +242,58 @@ func TestARoleChangeAndAMemoryEditDoNotDeadlock(t *testing.T) {
 		if editErr != nil || roleErr != nil {
 			t.Fatalf("round %d: edit %v, role %v", round, editErr, roleErr)
 		}
+	}
+}
+
+// A member's removal locks the channel user, then deletes their
+// membership. A change of name and role takes the user (the rename) before
+// the membership (the role), so it waits on the removal holding nothing the
+// removal wants. The other way round, each would wait on the other.
+func TestANameAndRoleChangeWaitsOnARemovalHoldingNothingItWants(t *testing.T) {
+	w := newMemberWorld(t)
+	ctx := t.Context()
+	guest := w.user("openarity:channel", "c:919800000001", "member")
+
+	conn, err := pgx.Connect(ctx, w.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(ctx)) })
+	removal, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = removal.Rollback(context.WithoutCancel(ctx)) })
+	var pid int32
+	if err := removal.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removal.Exec(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, guest); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		name, role := "Ravi", "guest"
+		done <- w.store.UpdateMember(ctx, w.team, guest, teams.MemberChange{Name: &name, Role: &role})
+	}()
+	watch, err := pgx.Connect(ctx, w.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = watch.Close(context.WithoutCancel(ctx)) })
+	waitBlockedBy(t, watch, pid)
+
+	if _, err := removal.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removal.Exec(ctx, `DELETE FROM team_members WHERE team_id = $1 AND user_id = $2`, w.team, guest); err != nil {
+		t.Fatalf("the change held the membership while it waited for the user: %v", err)
+	}
+	if err := removal.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil && !errors.Is(err, teams.ErrNotMember) {
+		t.Fatalf("UpdateMember = %v", err)
 	}
 }

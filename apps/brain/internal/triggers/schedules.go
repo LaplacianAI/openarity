@@ -632,6 +632,9 @@ func (s *Service) RunNow(ctx context.Context, who Who, ref Ref) (uuid.UUID, erro
 		}
 		slot := when.Slot{ScheduledFor: now, Outcome: when.Started, Local: now.In(zoneOr(row.Timezone)).Format(when.LocalLayout)}
 		st, err := start(ctx, q, *row, l, slot, now, true)
+		if errors.Is(err, errMakerHeld) {
+			return refuse(Conflict, "the person who made this schedule is being moved to another user; try again in a moment")
+		}
 		if err != nil {
 			return err
 		}

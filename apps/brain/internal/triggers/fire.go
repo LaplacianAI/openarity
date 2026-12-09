@@ -121,8 +121,12 @@ func (e *fireFailed) Unwrap() error { return e.err }
 func (f *Firer) putOff(ctx context.Context, bad *fireFailed) error {
 	counts := !passing(bad.err)
 	now := f.now()
-	f.logger.ErrorContext(ctx, "A schedule could not fire; trying it again later",
-		"schedule_id", bad.id, "its_own", counts, "error", bad.err)
+	if errors.Is(bad.err, errMakerHeld) {
+		f.logger.InfoContext(ctx, "A schedule's maker is being moved; firing it again later", "schedule_id", bad.id)
+	} else {
+		f.logger.ErrorContext(ctx, "A schedule could not fire; trying it again later",
+			"schedule_id", bad.id, "its_own", counts, "error", bad.err)
+	}
 	_, err := f.store.DeferFailedFire(ctx, db.DeferFailedFireParams{
 		ID: bad.id, Counts: counts, StuckBefore: now.Add(-stuckAfter),
 		PauseAfter: store.PauseAfter, RetryAt: now.Add(retryAfter),
@@ -133,12 +137,19 @@ func (f *Firer) putOff(ctx context.Context, bad *fireFailed) error {
 	return nil
 }
 
+// errMakerHeld is a fire whose maker a bind holds (gate.held): it rolls
+// back, letting the bind go on, and fires on the next try.
+var errMakerHeld = errors.New("the schedule's maker is being moved to another user")
+
 // passing is an error from the database's state rather than the schedule's:
 // a lost connection (08), the server short of resources (53), a deadlock or
 // a serialization failure (40), a statement timeout or the server shutting
-// down (57), a lock timeout, or a connection that failed or timed out before
-// any of those. Trying again is its remedy.
+// down (57), a lock timeout, a maker held by a bind, or a connection that
+// failed or timed out before any of those. Trying again is its remedy.
 func passing(err error) bool {
+	if errors.Is(err, errMakerHeld) {
+		return true
+	}
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
 		for _, class := range []string{"08", "40", "53", "57"} {
@@ -264,6 +275,8 @@ func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot w
 	switch {
 	case err != nil:
 		return started{}, err
+	case g.held:
+		return started{}, errMakerHeld
 	case g.busy:
 		return started{outcome: skippedBusy}, record(skippedBusy)
 	case g.outcome != "":

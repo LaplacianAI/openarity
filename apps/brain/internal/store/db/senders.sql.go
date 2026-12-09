@@ -154,7 +154,7 @@ type ApproveSenderAsNewRow struct {
 // ApproveSender is. The user is keyed on the channel and the ref, so
 // approving the same sender again finds the same user: one still in the
 // team keeps its name and a role since changed (the handler covers that
-// role too); one kept for what they said, out of the team, comes back with
+// role too); one kept out of the team because something names them comes back with
 // the name and role given, and their history.
 //
 // The binding is written while the ref is unbound, already bound to this
@@ -210,8 +210,9 @@ WHERE u.id = $1 AND u.issuer = 'openarity:channel'
 // ratings and what they asked remembered (DropLostChannelMember takes them
 // out of the team instead). approvals, questions, proposals, improvements
 // and connections name them only to say who decided, and are blanked. A
-// user who logs in is never touched. The settle migration,
-// 20261224100000_settle_senderless_channel_users, repeats this rule.
+// user who logs in is never touched. TestTheKeepRuleNamesEveryHistoryADeleteWouldTake
+// holds this list to the foreign keys to users. The settle migration,
+// 20261224100000_settle_senderless_channel_users, ran a copy of it once.
 func (q *Queries) DeleteLostChannelUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteLostChannelUser, id)
 	if err != nil {

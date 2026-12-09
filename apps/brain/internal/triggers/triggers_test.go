@@ -310,6 +310,68 @@ func TestAFireStartsOneRunInTheSchedulesConversationAsItsMaker(t *testing.T) {
 	}
 }
 
+// holdUser is a bind moving a user's sender, from another connection: it
+// holds the user as LockUsers does until the test lets go.
+func (w *world) holdUser(t *testing.T, id uuid.UUID) pgx.Tx {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), w.raw.Config().ConnString())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(t.Context())) })
+	tx, err := conn.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	if _, err := tx.Exec(t.Context(), `SELECT id FROM users WHERE id = $1 FOR UPDATE`, id); err != nil {
+		t.Fatalf("hold the user: %v", err)
+	}
+	return tx
+}
+
+// A bind moving the maker's sender holds their user and then waits for the
+// schedule's row, which a fire holds from its claim. So the fire does not
+// wait for the user: it lets go, uncounted, and fires on its next try. Run
+// now says to try again.
+func TestAFireWhoseMakerABindHoldsFiresOnItsNextTry(t *testing.T) {
+	w := newWorld(t)
+	v := w.make(t, hourly("summary"))
+	w.clock = *v.NextFireAt
+	bind := w.holdUser(t, w.maker)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.firer.FireDue(t.Context(), 100, time.Minute)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("FireDue: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fire waited for the bind holding its maker")
+	}
+	if n := w.count(t, `SELECT count(*) FROM runs WHERE session_id = $1`, v.SessionID); n != 0 {
+		t.Errorf("%d runs started while the maker was held, want 0", n)
+	}
+	if n := w.count(t, `SELECT consecutive_failures FROM schedules WHERE id = $1`, v.ID); n != 0 {
+		t.Errorf("consecutive_failures = %d, want 0: a held maker is not the schedule's failure", n)
+	}
+	_, err := w.service.RunNow(t.Context(), w.who(), Ref{ID: v.ID})
+	kindIs(t, err, Conflict, "being moved")
+
+	if err := bind.Rollback(t.Context()); err != nil {
+		t.Fatalf("let the maker go: %v", err)
+	}
+	w.clock = w.clock.Add(retryAfter)
+	if fired, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil || fired != 1 {
+		t.Fatalf("FireDue after the bind = %d, %v; want 1", fired, err)
+	}
+	w.onlyRun(t, v.ID)
+}
+
 // Two workers on one due schedule fire it once: SKIP LOCKED keeps the second
 // off the row, and the fire's key is the last guard.
 func TestTwoWorkersFireATimeOnce(t *testing.T) {

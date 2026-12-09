@@ -20,14 +20,18 @@ type MayReadAll func(ctx context.Context) (bool, error)
 // asks it in the transaction, of the role a sender's own user keeps.
 type MayGrant func(ctx context.Context, role string) (bool, error)
 
-// Every path here that takes more than one lock takes them in one order:
-// the channel, its team, the users, then memberships and senders. A memory
-// write takes the team, then the user, then the membership (memory.ownerIn),
-// and a role change the team first: none waits on a path that waits on it.
+// Every path that takes more than one of these locks takes them in one
+// order: the channel, its team, the users, then the rows that name them
+// (memberships, senders, conversations). Elsewhere: a memory write takes
+// the team, the user, then the membership (memory.ownerIn); a role change
+// the team first (UpdateMember); a delivered message the channel, team and
+// sender before its conversation (gateway.hold); a fire, holding its
+// schedule's row, only tries for its maker (triggers.gateOf). None waits on
+// a path that waits on it. DECISIONS.md says which pairs are tested.
 
 // BindSender is ApproveSender. When it moved the last binding of a channel
 // user, their history goes to the new user, and they are deleted, or kept
-// out of the team for what they said (carryAndDrop). Their own
+// out of the team when anything still names them (carryAndDrop). Their own
 // conversations and memories move only when mayReadAll says yes, else
 // ErrPrivateHistory. A new user deleted while this was decided is ErrGone.
 func (s *Store) BindSender(ctx context.Context, arg db.ApproveSenderParams, mayReadAll MayReadAll) (db.ApproveSenderRow, error) {
@@ -75,6 +79,8 @@ func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewPa
 		kept, err := q.FindChannelUserRole(ctx, db.FindChannelUserRoleParams{ChannelID: arg.ChannelID, SenderRef: arg.SenderRef})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
+			// No user of the sender's own yet: the approval makes one, with
+			// the role given, so there is no kept role to cover.
 		case err != nil:
 			return fmt.Errorf("reading the sender's own user's role: %w", err)
 		case kept != arg.Role:
@@ -90,7 +96,7 @@ func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewPa
 			return err
 		}
 		if from, ok := lost(row.Linked > 0, arg.ExpectedHolder, row.UserID); ok {
-			return carryAndDrop(ctx, q, from, row.UserID, sameSender)
+			return carryAndDrop(ctx, q, from, row.UserID, alwaysMayRead)
 		}
 		return nil
 	})
@@ -98,7 +104,8 @@ func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewPa
 }
 
 // UnbindSender is RemoveSender, with the user who lost their last binding
-// deleted, or kept out of the team for what they said (dropLost).
+// deleted, or kept out of the team when anything still names them
+// (dropLost).
 func (s *Store) UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bool, error) {
 	var removed bool
 	err := s.InTx(ctx, func(q *db.Queries) error {
@@ -152,7 +159,7 @@ func (s *Store) DeleteChannel(ctx context.Context, id uuid.UUID) error {
 
 // RemoveMember takes a user out of a team with what the team's agents
 // remember about them. A channel user, who exists for that team alone,
-// loses their senders there and is deleted, unless they said something.
+// loses their senders there and is deleted, unless anything names them.
 func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
 		// A channel user is locked first, as every path locks users before

@@ -1990,11 +1990,24 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   bound to it between reading its users and its delete. A member's removal
   locks a channel user before their membership; a memory write about a
   user takes the team, the user, then the membership; a role change takes
-  the team, renames the user, then changes the membership. So any two of
-  them wait on each other in turn, never on each other at once; each pair
-  is tested. The holder is locked only when there is one, and a new user
-  deleted while the move waits is `ErrGone`, the 409 of a binding that
-  changed.
+  the team, renames the user, then changes the membership. A message
+  delivered takes the channel, its team, then its sender's user, before
+  the conversation it lands in (a bind rewrites that conversation holding
+  the user); a sender whose user went meanwhile is `ErrSenderGone`, which
+  a channel's retry resolves again. A schedule's fire or a watcher's run
+  holds its own row from the claim, which a bind rewrites, so it only tries
+  for its maker's user (`TryKeyShareUser`, `SKIP LOCKED`): held, a fire is
+  put off a minute, uncounted, and a watcher holds what it had, as for a
+  busy run. So the paths wait on each other in turn, never on each other at
+  once. The pairs tested: bind and bind; a removal with a bind, an unbind
+  and a channel's delete; a channel's delete with a bind and an unbind; a
+  memory write with a removal; a role change with a memory write; a name
+  and role change with a removal; a delivery, a fire, a page watcher and a
+  webhook watcher each with a bind. A role change with a bind, and a memory
+  write with a bind, an unbind or a channel's delete, follow the order and
+  are not tested. The holder is locked only when there is one, and a new
+  user deleted while the move waits is `ErrGone`, the 409 of a binding
+  that changed.
 
   A schedule or watcher the new user makes meanwhile, or a message the old
   one sends, waits too, as its foreign key shares the row: a name checked
@@ -2006,7 +2019,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   insert's conflict, and nothing of theirs is carried. The permission
   questions the store asks the handler (`MayReadAll`, `MayGrant`) use a
   second connection while the transaction holds its locks: they read roles,
-  which none of those locks hold.
+  which none of those locks hold. So a move asking holds two of the pool's
+  ten connections for a moment; ten moves asking at the same instant would
+  each hold one and wait for a second until their requests' deadlines.
+  Moves are an admin's clicks, so that is accepted rather than threading
+  the transaction through the authorizer.
 
   Since the new user can then read the old one's direct conversations,
   memories and memory requests, only a caller who reads every conversation
@@ -2044,8 +2061,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   long as the conversations they were in are kept. Deleting a channel
   takes its senders, so its channel users are settled the same way in the
   same transaction; those left speaking as nobody by channels deleted before
-  are settled by `20261224100000_settle_senderless_channel_users`, by the
-  same rule. Their sender coming back
+  are settled by `20261224100000_settle_senderless_channel_users`, by a copy
+  of the rule as it stood then. `TestTheKeepRuleNamesEveryHistoryADeleteWouldTake`
+  holds the rule to the schema: a foreign key to users whose delete would
+  take the row must be in it, or say why not. Their sender coming back
   and approved as someone new finds them again, with their history, the
   role and name given; approved onto a member instead, it does not merge
   them, as nothing then says the two are one: approve it as someone new,

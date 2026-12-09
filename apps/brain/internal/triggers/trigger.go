@@ -117,7 +117,11 @@ type gate struct {
 	outcome, pause string
 	// busy is its last run still working: a schedule skips the time, a
 	// watcher holds the change.
-	busy    bool
+	busy bool
+	// held is its maker's user held by a bind moving their sender, which
+	// waits for this trigger's row: a schedule's fire tries again shortly, a
+	// watcher holds the change as it does for a busy run.
+	held    bool
 	session db.Session
 }
 
@@ -129,6 +133,15 @@ type gate struct {
 func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Time) (gate, error) {
 	if t.maker == nil {
 		return gate{outcome: skippedMaker, pause: MakerGone}, nil
+	}
+	// The maker's user is held before any row naming them is written, as
+	// every path takes users before their rows. A bind moving the maker's
+	// sender holds them and waits for this trigger's row, which this
+	// transaction holds, so this one does not wait for it.
+	if _, err := q.TryKeyShareUser(ctx, *t.maker); errors.Is(err, pgx.ErrNoRows) {
+		return gate{held: true}, nil
+	} else if err != nil {
+		return gate{}, fmt.Errorf("hold the %s's maker: %w", t.noun, err)
 	}
 	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: t.team, UserID: *t.maker, Action: runWrite})
 	if err != nil {

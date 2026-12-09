@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -40,7 +41,11 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 		return id
 	}
 	silent, spoke, speaking := user("gone:1", "admin"), user("gone:2", "admin"), user("here:3", "guest")
-	talked, asked := user("gone:4", "member"), user("gone:5", "guest")
+	// One channel user for each row that keeps them, named by it alone.
+	kept := map[string]uuid.UUID{}
+	for i, k := range keeps {
+		kept[k.col] = user(fmt.Sprintf("kept:%d", i), "member")
+	}
 	login := scalar[uuid.UUID](t, s, `INSERT INTO users (issuer, subject) VALUES ('https://id.test', 'ann') RETURNING id`)
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin')`, team, login); err != nil {
 		t.Fatal(err)
@@ -56,11 +61,8 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '919800000003', $2)`, channel, speaking); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(t.Context(), `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id) VALUES ($1, $2, 'd@s.whatsapp.net', 'direct', $3)`, team, channel, talked); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(t.Context(), `INSERT INTO memory_requests (team_id, user_id, scope, text) VALUES ($1, $2, 'user', 'walks at six')`, team, asked); err != nil {
-		t.Fatal(err)
+	for _, k := range keeps {
+		k.seed(t, s, team, channel, kept[k.col])
 	}
 
 	if _, err := p.UpTo(t.Context(), settleSenderlessChannelUsers); err != nil {
@@ -77,10 +79,10 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 	if count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, speaking) != 1 {
 		t.Error("a channel user still speaking left the team")
 	}
-	for name, id := range map[string]uuid.UUID{"a conversation": talked, "a memory request": asked} {
+	for col, id := range kept {
 		if count(t, s, `SELECT count(*) FROM users WHERE id = $1`, id) != 1 ||
 			count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, id) != 0 {
-			t.Errorf("a channel user with only %s was not kept out of the team", name)
+			t.Errorf("a channel user named only by %s was not kept out of the team", col)
 		}
 	}
 	if count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, login) != 1 {

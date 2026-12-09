@@ -6,8 +6,10 @@ SET LOCAL lock_timeout = '3s';
 -- their teams with what those teams remember about them. Deleting a channel
 -- took its senders and left its channel users members, admins among them;
 -- this settles those already left. Idempotent: a second run finds nobody.
--- The rule is DeleteLostChannelUser's (queries/senders.sql): keep the two
--- the same.
+-- The rule is a copy of DeleteLostChannelUser's (queries/senders.sql) as it
+-- stood when this was written. A migration runs once, so a later change to
+-- that query is not made here: it needs a migration of its own if users it
+-- would settle differently already exist.
 DELETE FROM users u
 WHERE u.issuer = 'openarity:channel'
   AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)

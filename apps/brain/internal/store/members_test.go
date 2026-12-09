@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -705,6 +706,22 @@ func TestEveryForeignKeyToUsersIsCarried(t *testing.T) {
 	}
 }
 
+// waitBlockedBy waits until another backend waits on a lock tx holds, so a
+// test goes on once what it races is in place rather than after a guess.
+func waitBlockedBy(t *testing.T, s *Store, tx pgx.Tx) {
+	t.Helper()
+	var pid int32
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if count(t, s, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid) > 0 {
+			return
+		}
+	}
+	t.Fatal("nothing waited on the transaction's locks")
+}
+
 // deadlocked is an error Postgres broke a deadlock with.
 func deadlocked(err error) bool {
 	var pg *pgconn.PgError
@@ -841,11 +858,7 @@ func TestABindWhileItsChannelIsDeletedIsSettled(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- s.DeleteChannel(t.Context(), f.channel.ID) }()
-	select {
-	case err := <-done:
-		t.Fatalf("the delete did not wait for the bind: %v", err)
-	case <-time.After(300 * time.Millisecond):
-	}
+	waitBlockedBy(t, s, tx)
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -880,7 +893,7 @@ func TestAMoveToAUserDeletedMeanwhileIsGone(t *testing.T) {
 		}, readsAll)
 		done <- err
 	}()
-	time.Sleep(300 * time.Millisecond)
+	waitBlockedBy(t, s, tx)
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1101,7 +1114,7 @@ func TestARenameDuringAMoveIsAClash(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.moveTo(t, s, f, c.member) }()
-	time.Sleep(300 * time.Millisecond)
+	waitBlockedBy(t, s, tx)
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1139,7 +1152,7 @@ func TestABindTakesItsChannelBeforeItsUsers(t *testing.T) {
 		}, readsAll)
 		done <- err
 	}()
-	time.Sleep(300 * time.Millisecond)
+	waitBlockedBy(t, s, tx)
 	if _, err := tx.Exec(t.Context(), `SET LOCAL lock_timeout = '2s'`); err != nil {
 		t.Fatal(err)
 	}
