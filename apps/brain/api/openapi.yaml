@@ -8821,8 +8821,8 @@ components:
       description: |
         Where the team's rooms run: its command MCP servers' and its agents'
         workspaces. What a room starts from is the team's `room_image`, which
-        the brain resolves for the provider, unless an E2B team names a
-        template of its own.
+        the brain resolves for the provider (with `own`, the team's
+        `own_image`), unless an E2B team names a template of its own.
       properties:
         provider:
           $ref: "#/components/schemas/SandboxProvider"
@@ -8838,7 +8838,7 @@ components:
             E2B only: a template of the team's own that rooms start from,
             whatever the `room_image`; null for the one the brain builds of the
             team's room image in its E2B account (see `template_build`). Every
-            other provider is given the brain's image.
+            other provider is given the team's room image.
         key_set:
           type: boolean
           description: Whether a key is stored. The key itself is never returned.
@@ -8866,6 +8866,11 @@ components:
           description: The size of the team's workspace rooms; null is the provider's own.
         room_image:
           $ref: "#/components/schemas/RoomImage"
+        own_image:
+          type: string
+          nullable: true
+          description: The reference of the team's own image when `room_image` is `own`; null with any other.
+          examples: ["ghcr.io/acme/room:1"]
         template_build:
           $ref: "#/components/schemas/SandboxTemplateBuild"
           nullable: true
@@ -8877,17 +8882,23 @@ components:
 
     RoomImage:
       type: string
-      enum: [lite, standard]
+      enum: [lite, standard, own]
       description: |
         What the team's rooms start from. `lite` is Node, Python and uv, and
         every team's default. `standard` is lite with a browser (Chromium),
-        Go, and the office and PDF tools. A change gives the team's rooms new
-        ones on their next use, without the files of the old ones.
+        Go, and the office and PDF tools. `own` is the team's own image,
+        `own_image`, built FROM one of the brain's with whatever programs its
+        skills call; its rooms are refused, when they start, if they speak an
+        older room contract than the brain does, and the person is told to
+        rebuild it. A change gives the team's rooms new ones on their next
+        use, without the files of the old ones.
 
         In a save, leave it out to keep the stored image. `standard` is
         refused with a `template` of the team's own, and with a workspace
         size under 768 MB of memory, whether that size is sent or stored; a
-        save that crosses another save doing the other is a 409.
+        save that crosses another save doing the other is a 409. `own` is
+        refused with a `template` of the team's own, and without an
+        `own_image` sent or stored.
 
     WorkspaceSize:
       type: object
@@ -9211,6 +9222,16 @@ components:
           description: Omit it to keep the stored size; null is the provider's.
         room_image:
           $ref: "#/components/schemas/RoomImage"
+        own_image:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: |
+            With `room_image` `own`: the image's reference, as Docker reads
+            one (registry/path:tag or @sha256 digest). Omit it to keep the
+            stored one while the image stays `own`; refused with any other
+            image, which forgets the stored one.
+          examples: ["ghcr.io/acme/room:1"]
 
     BrowserSettingsRequest:
       type: object

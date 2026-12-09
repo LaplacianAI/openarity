@@ -1269,6 +1269,26 @@ describe("a team's room image", () => {
     expect(within(sandbox).getByText(/Your template is your rooms' image/)).toBeInTheDocument();
   });
 
+  it("shows a team's own image as its choice, with its reference, and keeps it on a save", async () => {
+    const OWN: TeamSettings = {
+      ...SANDBOXD,
+      sandbox: { ...SANDBOXD.sandbox, room_image: "own", own_image: "ghcr.io/acme/rooms:1" },
+    };
+    expect(draftOf(OWN).roomImage).toBe("own");
+    expect(isDirty("sandbox", draftOf(OWN), OWN)).toBe(false);
+    expect(sandboxOf(ask({ keepHours: "48" }, OWN))).not.toHaveProperty("room_image");
+
+    brain({ ...team(["team:settings"]), "GET /teams/{id}/settings": { body: OWN } });
+    at("tools");
+    const sandbox = await screen.findByRole("region", { name: "Sandbox" });
+    const image = within(sandbox).getByRole("radiogroup", { name: "Room image" });
+    expect(within(image).getByRole("radio", { name: "Own" })).toBeChecked();
+    expect(
+      within(sandbox).getByText(/Your team's own image.*Now ghcr\.io\/acme\/rooms:1\./),
+    ).toBeInTheDocument();
+    expect(within(sandbox).queryByText(/undefined/)).toBeNull();
+  });
+
   it("says no room image while the team has no sandbox", async () => {
     brain({ ...team(["team:settings"]), "GET /teams/{id}/settings": { body: NEVER } });
     at("tools");

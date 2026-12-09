@@ -7,6 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
@@ -80,7 +84,8 @@ func TestDownIsAGatewaysStatus(t *testing.T) {
 }
 
 // The images, and what each adds: Lite nothing, so names from before the
-// choice still match; Standard its suffix and its floor.
+// choice still match; Standard its suffix and its floor; Own its suffix, its
+// rooms sized by the team.
 func TestEachImageSaysWhatItAdds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -91,6 +96,7 @@ func TestEachImageSaysWhatItAdds(t *testing.T) {
 	}{
 		{image: sandbox.Lite, valid: true, floor: 0, suffix: ""},
 		{image: sandbox.Standard, valid: true, floor: 768, suffix: "-standard"},
+		{image: sandbox.Own, valid: true, floor: 0, suffix: "-own"},
 		{image: "gpu", valid: false, floor: 0, suffix: ""},
 		{image: "", valid: false, floor: 0, suffix: ""},
 	} {
@@ -103,5 +109,37 @@ func TestEachImageSaysWhatItAdds(t *testing.T) {
 		if got := tc.image.Suffix(); got != tc.suffix {
 			t.Errorf("%q.Suffix() = %q, want %q", tc.image, got, tc.suffix)
 		}
+	}
+}
+
+// The sandbox module sets the header and is a module of its own, so the name
+// is pinned on both sides: renamed on one, every own image's room would read
+// as older than any brain accepts.
+func TestTheRoomContractHeaderIsTheOneRoomsSet(t *testing.T) {
+	t.Parallel()
+	if sandbox.RoomContractHeader != "Openarity-Room-Contract" {
+		t.Fatalf("RoomContractHeader = %q", sandbox.RoomContractHeader)
+	}
+}
+
+// The brain must never need more than rooms built at its own commit say, or
+// every own image would be refused however fresh. The sandbox module is not
+// importable from here, so its version is read from its source.
+func TestTheBrainNeedsNoMoreThanRoomsOfItsCommitSay(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "sandbox", "internal", "contract", "contract.go"))
+	if err != nil {
+		t.Fatalf("reading the sandbox's contract: %v", err)
+	}
+	m := regexp.MustCompile(`(?m)^\s*Version\s*=\s*(\d+)\s*$`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("the sandbox's contract.go has no Version = <n> line")
+	}
+	rooms, err := strconv.Atoi(string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sandbox.RoomContract > rooms {
+		t.Fatalf("the brain needs contract %d and rooms of its commit say %d", sandbox.RoomContract, rooms)
 	}
 }

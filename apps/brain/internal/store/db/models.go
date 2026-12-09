@@ -876,6 +876,7 @@ type TeamSetting struct {
 	MemoryMaxChars                int16
 	MemoryAlwaysBytes             int32
 	MemoryMaxPerOwner             int32
+	SandboxOwnImage               *string
 }
 
 type User struct {

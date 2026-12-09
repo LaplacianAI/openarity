@@ -275,7 +275,7 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().BoolVar(&f.noSize, "no-workspace-size", false, "return to the provider's own size, which also gives each conversation a new workspace")
 	cmd.Flags().StringVar(&f.roomImage, "room-image", "",
 		fmt.Sprintf("what the team's rooms start from: %s, or %s (a browser, Go and office tools, at least %d MB). A change gives each room a new one, without its files",
-			client.Lite, client.Standard, minMemoryMBStandard))
+			client.RoomImageLite, client.RoomImageStandard, minMemoryMBStandard))
 	cmd.Flags().StringVar(&f.browser, "browser", "",
 		"what runs drive pages in: none, browserless, steel, lightpanda, cdp, browserbase, hyperbrowser, anchor, kernel or brightdata")
 	cmd.Flags().StringVar(&f.browserURL, "browser-url", "",
@@ -405,9 +405,9 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 	case changed("stop-idle-minutes") && (f.idleMinutes < 1 || f.idleMinutes > 1440):
 		return fmt.Errorf("--stop-idle-minutes is a count of minutes, 1 to 1440, not %d", f.idleMinutes)
 	case changed("room-image") && !client.RoomImage(f.roomImage).Valid():
-		return fmt.Errorf("--room-image is %s or %s, not %q", client.Lite, client.Standard, f.roomImage)
-	case f.roomImage == string(client.Standard) && changed("workspace-memory-mb") && f.memoryMB < minMemoryMBStandard:
-		return fmt.Errorf("--room-image %s needs --workspace-memory-mb of at least %d, not %d", client.Standard, minMemoryMBStandard, f.memoryMB)
+		return fmt.Errorf("--room-image is %s or %s, not %q", client.RoomImageLite, client.RoomImageStandard, f.roomImage)
+	case f.roomImage == string(client.RoomImageStandard) && changed("workspace-memory-mb") && f.memoryMB < minMemoryMBStandard:
+		return fmt.Errorf("--room-image %s needs --workspace-memory-mb of at least %d, not %d", client.RoomImageStandard, minMemoryMBStandard, f.memoryMB)
 	case changed("workspace-memory-mb") && (f.memoryMB < 256 || f.memoryMB > 65536):
 		return fmt.Errorf("--workspace-memory-mb is 256 to 65536, not %d", f.memoryMB)
 	case changed("workspace-cpus") && (f.cpus < 1 || f.cpus > 16):
