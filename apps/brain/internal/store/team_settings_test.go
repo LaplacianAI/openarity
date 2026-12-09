@@ -735,3 +735,37 @@ func TestASaveForTheStoredOwnImageNeedsNotSendBoth(t *testing.T) {
 		t.Fatalf("a reference for a team now on lite = %v, want team_settings_sandbox_own_image to refuse it", err)
 	}
 }
+
+// A save that pairs badly is refused by the table for a team that has a
+// settings row, as every team made since StartTeamSettings has: the upsert
+// updates it, and the row it leaves is checked. Only a team with no row at
+// all gets the INSERT row, which pairs on its own and is lite with no
+// reference. The API refuses both first (checkOwnImage).
+func TestASaveThatPairsBadlyIsRefusedOrLite(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	own, ref := "own", "ghcr.io/acme/room:1"
+	for name, edit := range map[string]func(p *db.UpsertTeamSettingsParams){
+		"own with no reference": func(p *db.UpsertTeamSettingsParams) { p.SandboxRoomImage = &own },
+		"a reference with lite": func(p *db.UpsertTeamSettingsParams) { p.SandboxOwnImage = &ref },
+	} {
+		t.Run(name, func(t *testing.T) {
+			team := mustCreate(t, s, "pair-"+name)
+			p := settings(team.ID)
+			edit(&p)
+			_, err := s.UpsertTeamSettings(t.Context(), p)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.ConstraintName != "team_settings_sandbox_own_image" {
+				t.Fatalf("with a settings row: %v, want team_settings_sandbox_own_image to refuse it", err)
+			}
+
+			if _, err := s.Pool().Exec(t.Context(), `DELETE FROM team_settings WHERE team_id = $1`, team.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := mustUpsertSettings(t, s, p); got.SandboxRoomImage != "lite" || got.SandboxOwnImage != nil {
+				t.Fatalf("with no row: saved %q %v, want lite and no reference", got.SandboxRoomImage, got.SandboxOwnImage)
+			}
+		})
+	}
+}

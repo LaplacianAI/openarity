@@ -212,3 +212,16 @@ func TestAnOwnImageOfExactly255BytesIsSaved(t *testing.T) {
 		t.Fatalf("own_image = %v, want the 255-byte reference", got.Sandbox.OwnImage)
 	}
 }
+
+// A reference sent alone by a team that never saved is refused: there is no
+// stored own image for it to be the reference of.
+func TestAReferenceAloneOnAFirstSaveIsRefused(t *testing.T) {
+	e := newEnv()
+	rec := e.save(t, withSandbox(`{`+sbx+`,"own_image":"`+ownRef+`"}`))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "this save leaves the image lite") {
+		t.Fatalf("got %d %q, want 400", rec.Code, rec.Body)
+	}
+	if len(e.store.upserts) != 0 {
+		t.Fatal("a refused save wrote something")
+	}
+}

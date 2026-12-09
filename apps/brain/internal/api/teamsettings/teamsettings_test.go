@@ -73,23 +73,6 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 	if f.upsertErr != nil {
 		return db.TeamSetting{}, f.upsertErr
 	}
-	// The table's own-image pairing, as Postgres checks it: on the INSERT
-	// row first, built as the query builds it (own only with a reference,
-	// the reference only with own), before ON CONFLICT updates, and again on
-	// the row the update leaves, below.
-	insertImage, insertOwn := "lite", (*string)(nil)
-	if p.SandboxRoomImage != nil {
-		insertImage = *p.SandboxRoomImage
-	}
-	if insertImage == "own" {
-		insertOwn = p.SandboxOwnImage
-		if insertOwn == nil {
-			insertImage = "lite"
-		}
-	}
-	if (insertImage == "own") != (insertOwn != nil) {
-		return db.TeamSetting{}, ownImageViolation
-	}
 	row := db.TeamSetting{
 		TeamID:                 p.TeamID,
 		ModelName:              p.ModelName,
@@ -162,6 +145,8 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 	if p.SandboxKeepHours != nil {
 		row.SandboxKeepHours = *p.SandboxKeepHours
 	}
+	// The table's own-image pairing on the row the update leaves. How the
+	// query's INSERT row pairs is the store's to prove, on Postgres.
 	if (row.SandboxRoomImage == "own") != (row.SandboxOwnImage != nil) {
 		return db.TeamSetting{}, ownImageViolation
 	}

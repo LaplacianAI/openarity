@@ -60,8 +60,8 @@ INSERT INTO team_settings (
     -- CONFLICT turns it into the update below, even when a row is there. So
     -- the row takes own only with a reference beside it, and is lite (and no
     -- reference) otherwise: a save that sends own alone, or a reference alone,
-    -- is for the stored row, which the update pairs. A first save on own
-    -- always sends its reference; the API refuses one that does not.
+    -- is for the stored row, which the update pairs and the CHECK holds. Only
+    -- a team with no settings row keeps this row; the API validates first.
     CASE WHEN COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') = 'own' AND sqlc.narg(sandbox_own_image)::text IS NULL
         THEN 'lite' ELSE COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') END,
     CASE WHEN COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') = 'own' THEN sqlc.narg(sandbox_own_image)::text END,

@@ -980,6 +980,47 @@ func TestARefusedRunningRoomKeepsItsFiles(t *testing.T) {
 	}
 }
 
+// A command server's own-image room is kept when refused, as a workspace is:
+// replacing it would make a room refused again.
+func TestARefusedServerRoomIsKept(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, want())
+
+	w.rooms.SetContract("")
+	if _, err := k.Ensure(t.Context(), w.owner, w.team, want()); !errors.Is(err, sandbox.ErrRefused) {
+		t.Fatalf("Ensure = %v, want ErrRefused", err)
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 {
+		t.Fatalf("created %d, deleted %v; want the room kept", len(w.rooms.Created()), w.rooms.Deleted())
+	}
+}
+
+// The provider refusing to resume a room is another refusal: that room is
+// replaced, as before, own image or not.
+func TestAResumeTheProviderRefusesIsReplaced(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, want())
+	if err := k.Stop(t.Context(), w.owner, w.team, idle); err != nil {
+		t.Fatal(err)
+	}
+
+	w.rooms.ResumeErr = sandbox.ErrRefused
+	w.ensure(k, want())
+	if len(w.rooms.Created()) != 2 {
+		t.Fatalf("%d rooms made, want the refused resume replaced", len(w.rooms.Created()))
+	}
+}
+
 // A stopped own-image workspace is resumed to be asked, and refused, kept
 // with its files and stopped again: its row still says stopped, so nothing
 // else would stop it.
