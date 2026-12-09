@@ -21,7 +21,8 @@ import (
 // The route's own 403 ("forbidden") names sender:approve.
 func approved(res *client.ApproveChannelSenderResponse, err error) error {
 	if err == nil && res != nil {
-		why := strings.TrimSpace(string(res.Body))
+		// The text names schedules and watchers other members wrote.
+		why := cli.Safe(strings.TrimSpace(string(res.Body)))
 		switch {
 		case res.StatusCode() == http.StatusForbidden && why != "" && why != "forbidden":
 			return fmt.Errorf("%w: %s", cli.ErrForbidden, why)

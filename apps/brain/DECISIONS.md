@@ -1966,21 +1966,33 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   move with 409, naming the user and each name, rather than rename
   someone's quietly; a run both rated keeps the new user's rating.
 
-  Both users are locked (`LockUsers`, in id order) before the binding is
-  written. Writing it shares the new user's row through its foreign key, so
-  a lock taken after would let two moves into one user each share it, then
-  each wait on the other to upgrade; taken first, moves into one user, or
-  into each other's, wait their turn. A schedule or watcher the new user
-  makes meanwhile, or a message the old one sends, waits too, as its
-  foreign key shares the row: a name checked stays checked, and nothing
-  said is deleted with the user. A rename or restore of the new user's
-  schedule takes no such lock, so a name's unique key refusing the carry is
-  answered as the same 409. One deadlock is left: an edit of the old user's
-  own memory at the same moment, which Postgres breaks by failing one of
-  the two, losing nothing. Approving as someone new locks the sender's own
-  channel user when it exists; one made by another approval between the
-  lock and the insert is found by the insert's conflict, and nothing of
-  theirs is carried.
+  Locks go in one order in every path that takes more than one: the
+  channel, its team, the users (`LockUsers`, in id order), then memberships
+  and senders. A bind shares the channel and the team first, then locks the
+  holder and the new user before the binding is written: writing it shares
+  the new user's row through its foreign key, and a lock taken after would
+  let two moves into one user each share it, then each wait on the other to
+  upgrade. A channel's delete locks the channel first, so no sender is
+  bound to it between reading its users and its delete. A member's removal
+  locks a channel user before their membership; a memory write about a
+  user takes the team, the user, then the membership; a role change takes
+  the team, renames the user, then changes the membership. So any two of
+  them wait on each other in turn, never on each other at once; each pair
+  is tested. The holder is locked only when there is one, and a new user
+  deleted while the move waits is `ErrGone`, the 409 of a binding that
+  changed.
+
+  A schedule or watcher the new user makes meanwhile, or a message the old
+  one sends, waits too, as its foreign key shares the row: a name checked
+  stays checked, and nothing said is deleted with the user. A rename or
+  restore of the new user's schedule takes no such lock, so a name's unique
+  key refusing the carry is answered as the same 409. Approving as someone
+  new locks the sender's own channel user when it exists; one made by
+  another approval between the lock and the insert is found by the
+  insert's conflict, and nothing of theirs is carried. The permission
+  questions the store asks the handler (`MayReadAll`, `MayGrant`) use a
+  second connection while the transaction holds its locks: they read roles,
+  which none of those locks hold.
 
   Since the new user can then read the old one's direct conversations,
   memories and memory requests, only a caller who reads every conversation
@@ -2002,27 +2014,34 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the new user's role already: everything the sender says from then on is
   said with it.
 
-  Removing a sender, or the member, keeps a channel user who said anything,
-  so the conversations they were in still read as they were; deleting them
-  would cascade into every message. Kept with no sender, they leave their
+  Removing a sender, or the member, keeps a channel user anything names
+  (what they said, their conversations, runs, schedules and watchers,
+  ratings, or what they asked remembered), and deletes the rest; what
+  carries only who decided something is blanked with them. Ratings a carry
+  leaves, of runs the new user rated too, are dropped, so they keep nobody.
+  `messages` has no index on its user; the check reads it per user settled,
+  which is rare, and an index waits until it shows. So the conversations
+  they were in still read as they were; deleting them would cascade into
+  every message. Kept with no sender, they leave their
   teams with what the teams remember about them (`DropLostChannelMember`):
   nobody speaks as them, so they hold no role, count as no admin, and their
   schedules and watchers pause at the next fire, as their maker may not
   start runs. Such users accumulate, one row and their messages each, as
   long as the conversations they were in are kept. Deleting a channel
   takes its senders, so its channel users are settled the same way in the
-  same transaction; channel users left speaking as nobody by channels
-  deleted before were settled by
-  `20261224100000_settle_senderless_channel_users`. Their sender coming back
+  same transaction; those left speaking as nobody by channels deleted before
+  are settled by `20261224100000_settle_senderless_channel_users`, by the
+  same rule. Their sender coming back
   and approved as someone new finds them again, with their history, the
   role and name given; approved onto a member instead, it does not merge
   them, as nothing then says the two are one: approve it as someone new,
   then move it.
 - **A role changes in place, and the last admin keeps theirs.** `PATCH
   /teams/{id}/members/{userID}` locks the team's row before it counts the
-  admins, so two admins demoting each other at once leave one, not none. The
-  transaction lives in `cmd/brain`, as `StartRun` does, with its errors in
-  `internal/api/teams`.
+  admins, so two admins demoting each other at once leave one, not none. A
+  rename comes before the role, so the user is locked before the
+  membership, as every path takes them. The transaction lives in
+  `cmd/brain`, as `StartRun` does, with its errors in `internal/api/teams`.
 - **Every run is told the date and time, in its message.** A model otherwise
   takes its training cutoff for today, and reads a date already past as one
   still to come. A run's first message starts `Now: <weekday, date, hh:mm>

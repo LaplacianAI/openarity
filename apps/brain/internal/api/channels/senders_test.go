@@ -176,7 +176,7 @@ func (f *fakeStore) ListRolePermissions(_ context.Context, role string) ([]strin
 
 // BindSender asks mayReadAll only for a private move, as the store does,
 // and refuses one the caller may not read, writing nothing.
-func (f *fakeStore) BindSender(ctx context.Context, arg db.ApproveSenderParams, mayReadAll store.Ask) (db.ApproveSenderRow, error) {
+func (f *fakeStore) BindSender(ctx context.Context, arg db.ApproveSenderParams, mayReadAll store.MayReadAll) (db.ApproveSenderRow, error) {
 	if f.senders.approveErr != nil {
 		return db.ApproveSenderRow{}, f.senders.approveErr
 	}
@@ -1414,6 +1414,22 @@ func TestAMoveCarriesOwnConversationsOnlyForWhoMayReadThem(t *testing.T) {
 			t.Errorf("failed at %q; want the session:read_all question", last)
 		}
 	})
+}
+
+// A move or removal whose channel or new user was deleted while it was
+// decided is the 409 of a binding that changed: look again.
+func TestAChangeWhoseUserWentIsAConflict(t *testing.T) {
+	t.Parallel()
+
+	f := newSenderFixture(t)
+	f.store.senders.approveErr = store.ErrGone
+	if rec := f.approveUser(t, "U01ABC", f.userID); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "look again") {
+		t.Errorf("approve = %d %q; want 409, look again", rec.Code, rec.Body)
+	}
+	f.store.senders.removeErr = store.ErrGone
+	if rec := f.do(t, http.MethodDelete, f.base()+"?ref=U01ABC", ""); rec.Code != http.StatusConflict {
+		t.Errorf("remove = %d %q; want 409", rec.Code, rec.Body)
+	}
 }
 
 // A move the store refuses for a name the new user already has is a 409

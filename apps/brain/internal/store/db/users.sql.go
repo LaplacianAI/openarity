@@ -89,6 +89,18 @@ func (q *Queries) CarryUser(ctx context.Context, arg CarryUserParams) error {
 	return err
 }
 
+const dropLeftRatings = `-- name: DropLeftRatings :exec
+DELETE FROM run_feedback WHERE user_id = $1
+`
+
+// DropLeftRatings deletes the ratings a carry left a user: those of runs
+// the new user rated too, whose rating stays. Left, they would keep the
+// emptied user from being deleted.
+func (q *Queries) DropLeftRatings(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, dropLeftRatings, userID)
+	return err
+}
+
 const findUsersBySubject = `-- name: FindUsersBySubject :many
 SELECT id, issuer, subject, email
 FROM users
@@ -152,6 +164,20 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.Name,
 	)
 	return i, err
+}
+
+const keyShareUser = `-- name: KeyShareUser :one
+SELECT id FROM users WHERE id = $1 FOR KEY SHARE
+`
+
+// KeyShareUser holds a user a memory names, before their membership is
+// read, as LockUsers is taken before memberships: none of them is that user
+// deleted meanwhile.
+func (q *Queries) KeyShareUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, keyShareUser, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const listUserIssuers = `-- name: ListUserIssuers :many
@@ -236,6 +262,18 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUse
 	return items, nil
 }
 
+const lockChannelUser = `-- name: LockChannelUser :exec
+SELECT id FROM users WHERE id = $1 AND issuer = 'openarity:channel' FOR UPDATE
+`
+
+// LockChannelUser is LockUsers for one user, when they are a channel user:
+// a member removed is deleted only then, and a user who logs in is not
+// held up.
+func (q *Queries) LockChannelUser(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockChannelUser, id)
+	return err
+}
+
 const lockFirstUserBootstrap = `-- name: LockFirstUserBootstrap :exec
 SELECT pg_advisory_xact_lock($1::bigint)
 `
@@ -249,21 +287,37 @@ func (q *Queries) LockFirstUserBootstrap(ctx context.Context, key int64) error {
 	return err
 }
 
-const lockUsers = `-- name: LockUsers :exec
+const lockUsers = `-- name: LockUsers :many
 SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE
 `
 
-// LockUsers holds the users a sender's move settles until the transaction
-// ends, in id order. It is taken before the binding is written: that write
-// shares the new user's row through its foreign key, and two moves into one
-// user that each shared it first would each wait on the other to upgrade.
-// A schedule, watcher or message naming one of them waits as well, as its
-// foreign key shares the row: a name checked stays checked, and nothing
-// they say is written between the check that they said nothing and their
-// delete.
-func (q *Queries) LockUsers(ctx context.Context, ids []uuid.UUID) error {
-	_, err := q.db.Exec(ctx, lockUsers, ids)
-	return err
+// LockUsers holds the users a sender's bind, unbind or channel's delete
+// settles until the transaction ends, in id order, and is the users it
+// found: one deleted meanwhile is not among them. It is taken before the
+// binding is written, after the channel and the team (ShareChannel,
+// KeyShareTeam) and before memberships and senders, as every path that
+// takes more than one of those takes them. A schedule, watcher or message
+// naming one of them waits too, as its foreign key shares the row: a name
+// checked stays checked, and nothing they say is written between the check
+// that they said nothing and their delete.
+func (q *Queries) LockUsers(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockUsers, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockUsersAndChannelUser = `-- name: LockUsersAndChannelUser :exec
@@ -366,27 +420,30 @@ func (q *Queries) UserHistory(ctx context.Context, userID uuid.UUID) (UserHistor
 }
 
 const userNameClashes = `-- name: UserNameClashes :many
-SELECT 'schedule'::text AS kind, s.name,
-       (SELECT u.name FROM users u WHERE u.id = $1::uuid) AS to_name
-FROM schedules s
-WHERE s.created_by = $2::uuid AND s.status <> 'deleted'
-  AND EXISTS (SELECT 1 FROM schedules t
-              WHERE t.team_id = s.team_id AND t.created_by = $1::uuid
-                AND lower(t.name) = lower(s.name) AND t.status <> 'deleted')
-UNION ALL
-SELECT 'watcher'::text, w.name,
-       (SELECT u.name FROM users u WHERE u.id = $1::uuid)
-FROM watchers w
-WHERE w.created_by = $2::uuid AND w.status <> 'deleted'
-  AND EXISTS (SELECT 1 FROM watchers t
-              WHERE t.team_id = w.team_id AND t.created_by = $1::uuid
-                AND lower(t.name) = lower(w.name) AND t.status <> 'deleted')
+SELECT c.kind, c.name, u.name AS to_name
+FROM (
+    SELECT 'schedule'::text AS kind, s.name
+    FROM schedules s
+    WHERE s.created_by = $1::uuid AND s.status <> 'deleted'
+      AND EXISTS (SELECT 1 FROM schedules t
+                  WHERE t.team_id = s.team_id AND t.created_by = $2::uuid
+                    AND lower(t.name) = lower(s.name) AND t.status <> 'deleted')
+    UNION ALL
+    SELECT 'watcher'::text, w.name
+    FROM watchers w
+    WHERE w.created_by = $1::uuid AND w.status <> 'deleted'
+      AND EXISTS (SELECT 1 FROM watchers t
+                  WHERE t.team_id = w.team_id AND t.created_by = $2::uuid
+                    AND lower(t.name) = lower(w.name) AND t.status <> 'deleted')
+) c
+CROSS JOIN users u
+WHERE u.id = $2::uuid
 ORDER BY 1, 2
 `
 
 type UserNameClashesParams struct {
-	ToUser   uuid.UUID
 	FromUser uuid.UUID
+	ToUser   uuid.UUID
 }
 
 type UserNameClashesRow struct {
@@ -399,7 +456,7 @@ type UserNameClashesRow struct {
 // to_user already has in the same team: carried, they would break the
 // one-name-a-maker rule.
 func (q *Queries) UserNameClashes(ctx context.Context, arg UserNameClashesParams) ([]UserNameClashesRow, error) {
-	rows, err := q.db.Query(ctx, userNameClashes, arg.ToUser, arg.FromUser)
+	rows, err := q.db.Query(ctx, userNameClashes, arg.FromUser, arg.ToUser)
 	if err != nil {
 		return nil, err
 	}

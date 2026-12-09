@@ -36,6 +36,11 @@ SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2;
 -- lands before their removal or not at all.
 SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE;
 
+-- KeyShareTeam holds a team against a lock of its own: a write that may meet
+-- a role change takes it first, as a role change takes the team first.
+-- name: KeyShareTeam :exec
+SELECT id FROM teams WHERE id = $1 FOR KEY SHARE;
+
 -- LockTeamMembership serialises changes to one team's roles: demoting the
 -- last admin is refused by counting the admins, and two demotions counted at
 -- once would each see the other still there.

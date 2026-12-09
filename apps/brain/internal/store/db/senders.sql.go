@@ -193,15 +193,25 @@ DELETE FROM users u
 WHERE u.id = $1 AND u.issuer = 'openarity:channel'
   AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.created_by = u.id)
+  AND NOT EXISTS (SELECT 1 FROM watchers w WHERE w.created_by = u.id)
+  AND NOT EXISTS (SELECT 1 FROM run_feedback f WHERE f.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM memory_requests q WHERE q.user_id = u.id)
 `
 
 // DeleteLostChannelUser deletes a channel user no sender speaks as any more:
 // one whose last binding was moved to somebody else or removed, or who was
-// removed from their team. Nobody can log in as one, so with no binding it
-// is a member that can do nothing. One who said anything is kept, as
-// deleting them would delete what they said from every conversation it is
-// in (DropLostChannelMember takes them out of the team instead). A user who
-// logs in is never touched.
+// removed from their team, or whose channel was deleted. Nobody can log in
+// as one, so with no binding it is a member that can do nothing. One with
+// anything that names them is kept, as deleting them would delete or blank
+// it: what they said, their conversations, runs, schedules and watchers,
+// ratings and what they asked remembered (DropLostChannelMember takes them
+// out of the team instead). approvals, questions, proposals, improvements
+// and connections name them only to say who decided, and are blanked. A
+// user who logs in is never touched. The settle migration,
+// 20261224100000_settle_senderless_channel_users, repeats this rule.
 func (q *Queries) DeleteLostChannelUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteLostChannelUser, id)
 	if err != nil {

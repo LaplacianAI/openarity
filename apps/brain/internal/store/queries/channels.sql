@@ -31,6 +31,17 @@ WHERE c.id = $1 AND t.deleted_at IS NULL;
 -- name: DeleteChannel :exec
 DELETE FROM channels WHERE id = $1;
 
+-- LockChannel holds a channel being deleted, so no sender is bound to it
+-- between reading its users and its delete: a bind shares it first.
+-- name: LockChannel :exec
+SELECT id FROM channels WHERE id = $1 FOR UPDATE;
+
+-- ShareChannel is the first lock a sender's bind takes, the channel's, and
+-- its team, whose lock the bind takes next. Locks go channel, team, users,
+-- memberships, senders, in every path that takes more than one.
+-- name: ShareChannel :one
+SELECT team_id FROM channels WHERE id = $1 FOR KEY SHARE;
+
 -- ListChannelUsersOf is the channel users a channel's senders speak as,
 -- whom deleting it, and its senders with it, may leave speaking as nobody.
 -- name: ListChannelUsersOf :many

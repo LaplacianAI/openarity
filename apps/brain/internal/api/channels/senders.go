@@ -446,6 +446,8 @@ func refused(w http.ResponseWriter, err error) bool {
 			"(session:read_all), such as an admin, may move it", http.StatusForbidden)
 	case errors.Is(err, store.ErrRoleNotCovered):
 		http.Error(w, errMoreAccess, http.StatusForbidden)
+	case errors.Is(err, store.ErrGone):
+		http.Error(w, errMoved, http.StatusConflict)
 	case errors.As(err, &clash):
 		http.Error(w, clash.Error(), http.StatusConflict)
 	default:
@@ -517,6 +519,9 @@ func (h *handler) removeSender(w http.ResponseWriter, r *http.Request) {
 	removed, err := h.store.UnbindSender(r.Context(), db.RemoveSenderParams{
 		ChannelID: channel.ID, SenderRef: ref, ExpectedHolder: holder,
 	})
+	if refused(w, err) {
+		return
+	}
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to remove sender", err)
 		return

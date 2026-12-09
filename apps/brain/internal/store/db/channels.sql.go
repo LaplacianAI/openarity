@@ -255,6 +255,31 @@ func (q *Queries) ListLiveChannelsOf(ctx context.Context, providers []string) ([
 	return items, nil
 }
 
+const lockChannel = `-- name: LockChannel :exec
+SELECT id FROM channels WHERE id = $1 FOR UPDATE
+`
+
+// LockChannel holds a channel being deleted, so no sender is bound to it
+// between reading its users and its delete: a bind shares it first.
+func (q *Queries) LockChannel(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockChannel, id)
+	return err
+}
+
+const shareChannel = `-- name: ShareChannel :one
+SELECT team_id FROM channels WHERE id = $1 FOR KEY SHARE
+`
+
+// ShareChannel is the first lock a sender's bind takes, the channel's, and
+// its team, whose lock the bind takes next. Locks go channel, team, users,
+// memberships, senders, in every path that takes more than one.
+func (q *Queries) ShareChannel(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, shareChannel, id)
+	var team_id uuid.UUID
+	err := row.Scan(&team_id)
+	return team_id, err
+}
+
 const updateChannel = `-- name: UpdateChannel :one
 UPDATE channels
 SET reply_url = CASE WHEN $1::bool THEN $2 ELSE reply_url END,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/teams"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -204,5 +206,40 @@ func TestAMemberChangeWaitsForTheTeamsLock(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("after the lock was released: %v", err)
+	}
+}
+
+// A member's role changed while a memory of theirs is edited waits in turn:
+// both take the team, then the user, then the membership.
+func TestARoleChangeAndAMemoryEditDoNotDeadlock(t *testing.T) {
+	w := newMemberWorld(t)
+	svc := memory.New(w.store.Store)
+	for round := range 20 {
+		person := w.user("https://idp", fmt.Sprintf("person-%d", round), "member")
+		mine := memory.Owner{Scope: memory.User, UserID: person}
+		m, err := svc.Add(t.Context(), w.team, mine, memory.Draft{Text: fmt.Sprintf("Works in IST, %d.", round)}, person)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var editErr, roleErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, editErr = svc.Edit(t.Context(), w.team, m.ID, memory.Draft{Text: fmt.Sprintf("Works in CET, %d.", round)}, person)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			role := "guest"
+			roleErr = w.store.UpdateMember(t.Context(), w.team, person, teams.MemberChange{Role: &role})
+		}()
+		close(start)
+		wg.Wait()
+		if editErr != nil || roleErr != nil {
+			t.Fatalf("round %d: edit %v, role %v", round, editErr, roleErr)
+		}
 	}
 }

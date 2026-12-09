@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,11 +16,11 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// yes and no answer whether the caller may read every conversation;
-// grantAll lets them grant any role.
-func yes(context.Context) (bool, error)              { return true, nil }
-func no(context.Context) (bool, error)               { return false, nil }
-func grantAll(context.Context, string) (bool, error) { return true, nil }
+// readsAll and readsNone answer whether the caller may read every
+// conversation; grantsAll lets them grant any role.
+func readsAll(context.Context) (bool, error)          { return true, nil }
+func readsNone(context.Context) (bool, error)         { return false, nil }
+func grantsAll(context.Context, string) (bool, error) { return true, nil }
 
 type teamWithChannel struct {
 	team    db.Team
@@ -43,7 +44,7 @@ func approveNew(t *testing.T, s *Store, ch db.Channel, ref string, holder *uuid.
 	t.Helper()
 	row, err := s.BindSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
 		ChannelID: ch.ID, SenderRef: ref, Name: "Ravi", Role: "guest", ExpectedHolder: holder,
-	}, grantAll)
+	}, grantsAll)
 	if err != nil {
 		t.Fatalf("BindSenderAsNew(%q): %v", ref, err)
 	}
@@ -112,7 +113,7 @@ func TestSomeoneNewDoesNotTakeABindingNobodyChecked(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	member := mustCreateUser(t, s, "ann")
 	mustJoin(t, s, f.team.ID, member, "member")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member}, yes); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member}, readsAll); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,7 +141,7 @@ func TestAChannelUserLeftWithNoSenderIsDeleted(t *testing.T) {
 			mustJoin(t, s, f.team.ID, member, "member")
 			if row, err := s.BindSender(t.Context(), db.ApproveSenderParams{
 				ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member, ExpectedHolder: &guest,
-			}, yes); err != nil || row.Linked != 1 {
+			}, readsAll); err != nil || row.Linked != 1 {
 				t.Fatalf("BindSender: %v, %+v", err, row)
 			}
 		},
@@ -179,7 +180,7 @@ func TestAChannelUserWithAnotherSenderIsKept(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
 	other := mustCreateChannel(t, s, f.team.ID, "whatsapp", "other")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: guest}, yes); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: guest}, readsAll); err != nil {
 		t.Fatal(err)
 	}
 
@@ -197,7 +198,7 @@ func TestARemovedLoginUserIsKept(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	member := mustCreateUser(t, s, "ann")
 	mustJoin(t, s, f.team.ID, member, "member")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000002", UserID: member}, no); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000002", UserID: member}, readsNone); err != nil {
 		t.Fatal(err)
 	}
 
@@ -313,9 +314,9 @@ func (c carried) moveTo(t *testing.T, s *Store, f teamWithChannel, to uuid.UUID)
 
 func (c carried) move(t *testing.T, s *Store, f teamWithChannel, to uuid.UUID, readAll bool) error {
 	t.Helper()
-	ask := no
+	ask := readsNone
 	if readAll {
-		ask = yes
+		ask = readsAll
 	}
 	_, err := s.BindSender(t.Context(), db.ApproveSenderParams{
 		ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: to, ExpectedHolder: &c.guest,
@@ -371,6 +372,9 @@ func TestAMemberKeepsTheirOwnRatingOfARun(t *testing.T) {
 	if v := scalar[string](t, s, `SELECT value FROM run_feedback WHERE run_id = $1 AND user_id = $2`, c.run, c.member); v != "down" {
 		t.Errorf("the member's rating is %q, want their own down", v)
 	}
+	if userExists(t, s, c.guest) {
+		t.Error("the rating the carry left kept the emptied user")
+	}
 }
 
 // A schedule named as one the member already has refuses the move with the
@@ -399,7 +403,7 @@ func TestAChannelUserStillSpeakingKeepsTheirHistory(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	c := newCarried(t, s, f)
 	other := mustCreateChannel(t, s, f.team.ID, "whatsapp", "other")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: c.guest}, yes); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: c.guest}, readsAll); err != nil {
 		t.Fatal(err)
 	}
 
@@ -476,7 +480,7 @@ func TestAChannelUserWithAnotherSenderKeepsTheirMembership(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	c := newCarried(t, s, f)
 	other := mustCreateChannel(t, s, f.team.ID, "whatsapp", "other")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: c.guest}, yes); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000001", UserID: c.guest}, readsAll); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{
@@ -506,7 +510,7 @@ func TestReapprovingAKeptChannelUserTakesTheNewRoleAndName(t *testing.T) {
 	}
 	row, err := s.BindSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
 		ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi K", Role: "guest",
-	}, grantAll)
+	}, grantsAll)
 	if err != nil || row.UserID != c.guest {
 		t.Fatalf("BindSenderAsNew = %+v, %v; want the kept user found again", row, err)
 	}
@@ -626,7 +630,7 @@ func TestAnApprovalRacingOneBeforeItCarriesNothing(t *testing.T) {
 	gone := uuid.New()
 	row, err := s.BindSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
 		ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi", Role: "guest", ExpectedHolder: &gone,
-	}, grantAll)
+	}, grantsAll)
 	if err != nil || row.Linked != 1 || row.UserID != own {
 		t.Errorf("BindSenderAsNew = %+v, %v; want linked to their own user, no error", row, err)
 	}
@@ -639,7 +643,7 @@ func TestApprovingAsNewCarriesTheLastHoldersOwnConversations(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	holder := approveNew(t, s, f.channel, "919800000009", nil).UserID
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: holder}, no); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: holder}, readsNone); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000009", ExpectedHolder: &holder}); err != nil {
@@ -650,7 +654,7 @@ func TestApprovingAsNewCarriesTheLastHoldersOwnConversations(t *testing.T) {
 
 	row, err := s.BindSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
 		ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi", Role: "guest", ExpectedHolder: &holder,
-	}, grantAll)
+	}, grantsAll)
 	if err != nil {
 		t.Fatalf("BindSenderAsNew = %v; want the history carried", err)
 	}
@@ -701,33 +705,54 @@ func TestEveryForeignKeyToUsersIsCarried(t *testing.T) {
 	}
 }
 
-// Two moves into one member at once, and two moves each into the other's
-// user, wait on each other in turn: neither deadlocks, as both users are
-// locked, in one order, before a binding is written.
-func TestConcurrentMovesDoNotDeadlock(t *testing.T) {
-	deadlocked := func(err error) bool {
-		var pg *pgconn.PgError
-		return errors.As(err, &pg) && pg.Code == "40P01"
+// deadlocked is an error Postgres broke a deadlock with.
+func deadlocked(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "40P01"
+}
+
+// together runs each of fs at once, from one start, and is their errors.
+func together(fs ...func() error) []error {
+	start := make(chan struct{})
+	errs := make([]error, len(fs))
+	var wg sync.WaitGroup
+	for i, f := range fs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = f()
+		}()
 	}
+	close(start)
+	wg.Wait()
+	return errs
+}
+
+// Three moves into one member at once, and two moves each into the other's
+// user, wait on each other in turn: users are locked, in one order, before
+// a binding is written. A move whose new user went first is refused
+// cleanly (ErrGone), never by a deadlock.
+func TestConcurrentMovesDoNotDeadlock(t *testing.T) {
 	t.Run("into one member", func(t *testing.T) {
 		s := queryStore(t)
 		f := newTeamWithChannel(t, s)
 		member := mustCreateUser(t, s, "ann")
 		mustJoin(t, s, f.team.ID, member, "member")
-		for round := range 10 {
-			refs := []string{fmt.Sprintf("91980000%02d01", round), fmt.Sprintf("91980000%02d02", round)}
-			holders := []uuid.UUID{approveNew(t, s, f.channel, refs[0], nil).UserID, approveNew(t, s, f.channel, refs[1], nil).UserID}
-			errs := make(chan error, 2)
-			for i := range 2 {
-				go func() {
+		for round := range 30 {
+			var moves []func() error
+			for i := range 3 {
+				ref := fmt.Sprintf("9198%04d%04d", round, i)
+				holder := approveNew(t, s, f.channel, ref, nil).UserID
+				moves = append(moves, func() error {
 					_, err := s.BindSender(t.Context(), db.ApproveSenderParams{
-						ChannelID: f.channel.ID, SenderRef: refs[i], UserID: member, ExpectedHolder: &holders[i],
-					}, yes)
-					errs <- err
-				}()
+						ChannelID: f.channel.ID, SenderRef: ref, UserID: member, ExpectedHolder: &holder,
+					}, readsAll)
+					return err
+				})
 			}
-			for range 2 {
-				if err := <-errs; err != nil {
+			for _, err := range together(moves...) {
+				if err != nil {
 					t.Fatalf("round %d: a move into one member: %v", round, err)
 				}
 			}
@@ -736,27 +761,157 @@ func TestConcurrentMovesDoNotDeadlock(t *testing.T) {
 	t.Run("into each other", func(t *testing.T) {
 		s := queryStore(t)
 		f := newTeamWithChannel(t, s)
-		for round := range 10 {
-			refs := []string{fmt.Sprintf("91980001%02d01", round), fmt.Sprintf("91980001%02d02", round)}
+		for round := range 30 {
+			refs := []string{fmt.Sprintf("9197%04d0001", round), fmt.Sprintf("9197%04d0002", round)}
 			users := []uuid.UUID{approveNew(t, s, f.channel, refs[0], nil).UserID, approveNew(t, s, f.channel, refs[1], nil).UserID}
-			errs := make(chan error, 2)
-			for i := range 2 {
-				go func() {
+			move := func(i int) func() error {
+				return func() error {
 					_, err := s.BindSender(t.Context(), db.ApproveSenderParams{
 						ChannelID: f.channel.ID, SenderRef: refs[i], UserID: users[1-i], ExpectedHolder: &users[i],
-					}, yes)
-					errs <- err
-				}()
+					}, readsAll)
+					return err
+				}
 			}
-			for range 2 {
-				// The second may fail, its new user deleted by the first;
-				// never by a deadlock.
-				if err := <-errs; deadlocked(err) {
-					t.Fatalf("round %d: opposed moves deadlocked: %v", round, err)
+			for _, err := range together(move(0), move(1)) {
+				if err != nil && !errors.Is(err, ErrGone) {
+					t.Fatalf("round %d: opposed moves: %v; want each to land or find its user gone", round, err)
 				}
 			}
 		}
 	})
+}
+
+// Removing a channel user from the team at once with a move, a removal of
+// their sender, or a delete of their channel, and a move or removal of a
+// sender at once with its channel's delete, wait in turn: every path locks
+// the channel, then users, then memberships and senders.
+func TestRemovalsAndMovesDoNotDeadlock(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	member := mustCreateUser(t, s, "ann")
+	mustJoin(t, s, f.team.ID, member, "member")
+	for round := range 40 {
+		ref := fmt.Sprintf("9196%04d0001", round)
+		ch := mustCreateChannel(t, s, f.team.ID, "whatsapp", fmt.Sprintf("round-%d", round))
+		guest := approveNew(t, s, ch, ref, nil).UserID
+		mustEnsureSession(t, s, f.team.ID, ch.ID, fmt.Sprintf("%s@s.whatsapp.net", ref), "direct")
+		bind := func() error {
+			_, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: ch.ID, SenderRef: ref, UserID: member, ExpectedHolder: &guest}, readsAll)
+			return err
+		}
+		unbind := func() error {
+			_, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{ChannelID: ch.ID, SenderRef: ref, ExpectedHolder: &guest})
+			return err
+		}
+		remove := func() error { return s.RemoveMember(t.Context(), f.team.ID, guest) }
+		del := func() error { return s.DeleteChannel(t.Context(), ch.ID) }
+		pair := [][2]func() error{{remove, bind}, {remove, unbind}, {remove, del}, {bind, del}, {unbind, del}}[round%5]
+		for _, err := range together(pair[0], pair[1]) {
+			if deadlocked(err) {
+				t.Fatalf("round %d: deadlocked: %v", round, err)
+			}
+			if err != nil && !errors.Is(err, ErrGone) {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+	}
+}
+
+// A sender bound while its channel is being deleted waits for the delete
+// to read the channel's users, or the delete for it: the user it binds is
+// settled either way, never left a member speaking as nobody.
+func TestABindWhileItsChannelIsDeletedIsSettled(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	var guest uuid.UUID
+	if err := tx.QueryRow(t.Context(), `INSERT INTO users (issuer, subject) VALUES ('openarity:channel', $1) RETURNING id`,
+		f.channel.ID.String()+":919800000001").Scan(&guest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'guest')`, f.team.ID, guest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '919800000001', $2)`, f.channel.ID, guest); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.DeleteChannel(t.Context(), f.channel.ID) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the delete did not wait for the bind: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if userExists(t, s, guest) {
+		t.Error("the user the bind made is left, speaking as nobody")
+	}
+}
+
+// A move to a user deleted while it waits for them is refused as gone, a
+// 409, not a foreign key's 500.
+func TestAMoveToAUserDeletedMeanwhileIsGone(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	member := mustCreateUser(t, s, "ann")
+	mustJoin(t, s, f.team.ID, member, "member")
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, member); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.BindSender(t.Context(), db.ApproveSenderParams{
+			ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member, ExpectedHolder: &guest,
+		}, readsAll)
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrGone) {
+		t.Fatalf("move = %v; want ErrGone", err)
+	}
+	if boundTo(t, s, f.channel, "919800000001") != guest {
+		t.Error("a refused move moved the sender")
+	}
+}
+
+// A channel user with nothing said but other history, a conversation of
+// their own, is kept when their sender goes, out of the team: deleting them
+// would blank or delete it.
+func TestAChannelUserWithOnlyAConversationIsKeptOutOfTheTeam(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	mustEnsureSession(t, s, f.team.ID, f.channel.ID, "919800000001@s.whatsapp.net", "direct")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET user_id = $1 WHERE channel_id = $2`, guest, f.channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", ExpectedHolder: &guest}); err != nil {
+		t.Fatal(err)
+	}
+	if !userExists(t, s, guest) || count(t, s, `SELECT count(*) FROM sessions WHERE user_id = $1`, guest) != 1 {
+		t.Error("a user with a conversation of their own was deleted with it")
+	}
+	if count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, guest) != 0 {
+		t.Error("kept with no sender, they are still a member")
+	}
 }
 
 // Deleting a channel takes its senders, and settles each channel user it
@@ -773,7 +928,7 @@ func TestDeletingAChannelSettlesItsChannelUsers(t *testing.T) {
 	}
 	elsewhere := approveNew(t, s, f.channel, "919800000003", nil).UserID
 	other := mustCreateChannel(t, s, f.team.ID, "whatsapp", "other")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000003", UserID: elsewhere}, no); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: other.ID, SenderRef: "919800000003", UserID: elsewhere}, readsNone); err != nil {
 		t.Fatal(err)
 	}
 	group := mustEnsureSession(t, s, f.team.ID, other.ID, "120363025246125499@g.us", "group")
@@ -956,5 +1111,45 @@ func TestARenameDuringAMoveIsAClash(t *testing.T) {
 	}
 	if boundTo(t, s, f.channel, "919800000001") != c.guest {
 		t.Error("a refused move moved the sender")
+	}
+}
+
+// A bind takes its channel before its users, as a channel's delete does.
+// A new binding's foreign key shares the channel, so a bind that locked its
+// user first would wait on the delete for the channel while the delete
+// waits on it for the user; taken first, the bind waits holding nothing.
+func TestABindTakesItsChannelBeforeItsUsers(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT id FROM channels WHERE id = $1 FOR UPDATE`, f.channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		// "This is Ravi too": a second sender, bound to the same user.
+		_, err := s.BindSender(t.Context(), db.ApproveSenderParams{
+			ChannelID: f.channel.ID, SenderRef: "919800000002", UserID: guest,
+		}, readsAll)
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := tx.Exec(t.Context(), `SET LOCAL lock_timeout = '2s'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `SELECT id FROM users WHERE id = $1 FOR UPDATE`, guest); err != nil {
+		t.Fatalf("the bind held its user while it waited for the channel: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -7223,7 +7223,8 @@ type ClientInterface interface {
 	// with it — Postgres cascades do not reach the secret store.
 	//
 	// Its senders go with it. A channel user left speaking as no sender is
-	// deleted, unless they said something elsewhere: then they are kept,
+	// deleted, unless they have a history elsewhere (what they said, their
+	// conversations, runs, schedules or watchers): then they are kept,
 	// out of the team, with what the team remembers about them forgotten.
 	//
 	// A `telegram` channel's bot is told to stop posting (deleteWebhook)
@@ -7409,8 +7410,9 @@ type ClientInterface interface {
 	// a mistaken removal recoverable — and what makes removal alone
 	// ineffective against somebody persistent.
 	//
-	// A channel user left speaking as no sender is deleted, unless they said
-	// something: then they are kept, out of the team, so the conversations
+	// A channel user left speaking as no sender is deleted, unless they have
+	// a history (what they said, their conversations, runs, schedules or
+	// watchers): then they are kept, out of the team, so the conversations
 	// they were in still read as they were. Approving their sender as
 	// someone new later finds them again.
 	//
@@ -7480,9 +7482,10 @@ type ClientInterface interface {
 	// into the team with `new.role` and the name given, and their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
-	// to someone else or was removed, is deleted, unless they said
-	// something nobody took: then they are kept, out of the team, with what
-	// the team remembers about them forgotten.
+	// to someone else or was removed, is deleted, unless a history nobody
+	// took names them (what they said, their conversations, runs, schedules
+	// or watchers): then they are kept, out of the team, with what the team
+	// remembers about them forgotten.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -7535,9 +7538,10 @@ type ClientInterface interface {
 	// into the team with `new.role` and the name given, and their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
-	// to someone else or was removed, is deleted, unless they said
-	// something nobody took: then they are kept, out of the team, with what
-	// the team remembers about them forgotten.
+	// to someone else or was removed, is deleted, unless a history nobody
+	// took names them (what they said, their conversations, runs, schedules
+	// or watchers): then they are kept, out of the team, with what the team
+	// remembers about them forgotten.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8035,7 +8039,8 @@ type ClientInterface interface {
 	// Requires `membership:write` in this team. Removing someone who is not a
 	// member succeeds: the caller asked for a state, and that state holds.
 	// A channel user, who exists for this team alone, loses their senders
-	// in it and is deleted, unless they said something: then they are kept,
+	// in it and is deleted, unless they have a history (what they said, their
+	// conversations, runs, schedules or watchers): then they are kept,
 	// with no team and no sender, so the conversations they were in still
 	// read as they were.
 	//
@@ -10157,7 +10162,8 @@ func (c *Client) CreateChannel(ctx context.Context, id TeamID, body CreateChanne
 // with it — Postgres cascades do not reach the secret store.
 //
 // Its senders go with it. A channel user left speaking as no sender is
-// deleted, unless they said something elsewhere: then they are kept,
+// deleted, unless they have a history elsewhere (what they said, their
+// conversations, runs, schedules or watchers): then they are kept,
 // out of the team, with what the team remembers about them forgotten.
 //
 // A `telegram` channel's bot is told to stop posting (deleteWebhook)
@@ -10403,8 +10409,9 @@ func (c *Client) PairChannel(ctx context.Context, id TeamID, channelID openapi_t
 // a mistaken removal recoverable — and what makes removal alone
 // ineffective against somebody persistent.
 //
-// A channel user left speaking as no sender is deleted, unless they said
-// something: then they are kept, out of the team, so the conversations
+// A channel user left speaking as no sender is deleted, unless they have
+// a history (what they said, their conversations, runs, schedules or
+// watchers): then they are kept, out of the team, so the conversations
 // they were in still read as they were. Approving their sender as
 // someone new later finds them again.
 //
@@ -10494,9 +10501,10 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 // into the team with `new.role` and the name given, and their history.
 //
 // A channel user left speaking as no sender, because their sender moved
-// to someone else or was removed, is deleted, unless they said
-// something nobody took: then they are kept, out of the team, with what
-// the team remembers about them forgotten.
+// to someone else or was removed, is deleted, unless a history nobody
+// took names them (what they said, their conversations, runs, schedules
+// or watchers): then they are kept, out of the team, with what the team
+// remembers about them forgotten.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10559,9 +10567,10 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 // into the team with `new.role` and the name given, and their history.
 //
 // A channel user left speaking as no sender, because their sender moved
-// to someone else or was removed, is deleted, unless they said
-// something nobody took: then they are kept, out of the team, with what
-// the team remembers about them forgotten.
+// to someone else or was removed, is deleted, unless a history nobody
+// took names them (what they said, their conversations, runs, schedules
+// or watchers): then they are kept, out of the team, with what the team
+// remembers about them forgotten.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -11429,7 +11438,8 @@ func (c *Client) AddTeamMember(ctx context.Context, id TeamID, body AddTeamMembe
 // Requires `membership:write` in this team. Removing someone who is not a
 // member succeeds: the caller asked for a state, and that state holds.
 // A channel user, who exists for this team alone, loses their senders
-// in it and is deleted, unless they said something: then they are kept,
+// in it and is deleted, unless they have a history (what they said, their
+// conversations, runs, schedules or watchers): then they are kept,
 // with no team and no sender, so the conversations they were in still
 // read as they were.
 //
@@ -21247,7 +21257,8 @@ type ClientWithResponsesInterface interface {
 	// with it — Postgres cascades do not reach the secret store.
 	//
 	// Its senders go with it. A channel user left speaking as no sender is
-	// deleted, unless they said something elsewhere: then they are kept,
+	// deleted, unless they have a history elsewhere (what they said, their
+	// conversations, runs, schedules or watchers): then they are kept,
 	// out of the team, with what the team remembers about them forgotten.
 	//
 	// A `telegram` channel's bot is told to stop posting (deleteWebhook)
@@ -21437,8 +21448,9 @@ type ClientWithResponsesInterface interface {
 	// a mistaken removal recoverable — and what makes removal alone
 	// ineffective against somebody persistent.
 	//
-	// A channel user left speaking as no sender is deleted, unless they said
-	// something: then they are kept, out of the team, so the conversations
+	// A channel user left speaking as no sender is deleted, unless they have
+	// a history (what they said, their conversations, runs, schedules or
+	// watchers): then they are kept, out of the team, so the conversations
 	// they were in still read as they were. Approving their sender as
 	// someone new later finds them again.
 	//
@@ -21512,9 +21524,10 @@ type ClientWithResponsesInterface interface {
 	// into the team with `new.role` and the name given, and their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
-	// to someone else or was removed, is deleted, unless they said
-	// something nobody took: then they are kept, out of the team, with what
-	// the team remembers about them forgotten.
+	// to someone else or was removed, is deleted, unless a history nobody
+	// took names them (what they said, their conversations, runs, schedules
+	// or watchers): then they are kept, out of the team, with what the team
+	// remembers about them forgotten.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21567,9 +21580,10 @@ type ClientWithResponsesInterface interface {
 	// into the team with `new.role` and the name given, and their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
-	// to someone else or was removed, is deleted, unless they said
-	// something nobody took: then they are kept, out of the team, with what
-	// the team remembers about them forgotten.
+	// to someone else or was removed, is deleted, unless a history nobody
+	// took names them (what they said, their conversations, runs, schedules
+	// or watchers): then they are kept, out of the team, with what the team
+	// remembers about them forgotten.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22107,7 +22121,8 @@ type ClientWithResponsesInterface interface {
 	// Requires `membership:write` in this team. Removing someone who is not a
 	// member succeeds: the caller asked for a state, and that state holds.
 	// A channel user, who exists for this team alone, loses their senders
-	// in it and is deleted, unless they said something: then they are kept,
+	// in it and is deleted, unless they have a history (what they said, their
+	// conversations, runs, schedules or watchers): then they are kept,
 	// with no team and no sender, so the conversations they were in still
 	// read as they were.
 	//
@@ -30468,7 +30483,8 @@ func (c *ClientWithResponses) CreateChannelWithResponse(ctx context.Context, id 
 // with it — Postgres cascades do not reach the secret store.
 //
 // Its senders go with it. A channel user left speaking as no sender is
-// deleted, unless they said something elsewhere: then they are kept,
+// deleted, unless they have a history elsewhere (what they said, their
+// conversations, runs, schedules or watchers): then they are kept,
 // out of the team, with what the team remembers about them forgotten.
 //
 // A `telegram` channel's bot is told to stop posting (deleteWebhook)
@@ -30694,8 +30710,9 @@ func (c *ClientWithResponses) PairChannelWithResponse(ctx context.Context, id Te
 // a mistaken removal recoverable — and what makes removal alone
 // ineffective against somebody persistent.
 //
-// A channel user left speaking as no sender is deleted, unless they said
-// something: then they are kept, out of the team, so the conversations
+// A channel user left speaking as no sender is deleted, unless they have
+// a history (what they said, their conversations, runs, schedules or
+// watchers): then they are kept, out of the team, so the conversations
 // they were in still read as they were. Approving their sender as
 // someone new later finds them again.
 //
@@ -30781,9 +30798,10 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 // into the team with `new.role` and the name given, and their history.
 //
 // A channel user left speaking as no sender, because their sender moved
-// to someone else or was removed, is deleted, unless they said
-// something nobody took: then they are kept, out of the team, with what
-// the team remembers about them forgotten.
+// to someone else or was removed, is deleted, unless a history nobody
+// took names them (what they said, their conversations, runs, schedules
+// or watchers): then they are kept, out of the team, with what the team
+// remembers about them forgotten.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30842,9 +30860,10 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 // into the team with `new.role` and the name given, and their history.
 //
 // A channel user left speaking as no sender, because their sender moved
-// to someone else or was removed, is deleted, unless they said
-// something nobody took: then they are kept, out of the team, with what
-// the team remembers about them forgotten.
+// to someone else or was removed, is deleted, unless a history nobody
+// took names them (what they said, their conversations, runs, schedules
+// or watchers): then they are kept, out of the team, with what the team
+// remembers about them forgotten.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -31604,7 +31623,8 @@ func (c *ClientWithResponses) AddTeamMemberWithResponse(ctx context.Context, id 
 // Requires `membership:write` in this team. Removing someone who is not a
 // member succeeds: the caller asked for a state, and that state holds.
 // A channel user, who exists for this team alone, loses their senders
-// in it and is deleted, unless they said something: then they are kept,
+// in it and is deleted, unless they have a history (what they said, their
+// conversations, runs, schedules or watchers): then they are kept,
 // with no team and no sender, so the conversations they were in still
 // read as they were.
 //

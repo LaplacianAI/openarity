@@ -123,6 +123,17 @@ func (q *Queries) FindTeamMemberUser(ctx context.Context, arg FindTeamMemberUser
 	return i, err
 }
 
+const keyShareTeam = `-- name: KeyShareTeam :exec
+SELECT id FROM teams WHERE id = $1 FOR KEY SHARE
+`
+
+// KeyShareTeam holds a team against a lock of its own: a write that may meet
+// a role change takes it first, as a role change takes the team first.
+func (q *Queries) KeyShareTeam(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, keyShareTeam, id)
+	return err
+}
+
 const listTeamMembers = `-- name: ListTeamMembers :many
 SELECT u.id, u.subject, u.email, tm.role, u.name, (u.issuer = 'openarity:channel')::bool AS channel_user
 FROM team_members tm

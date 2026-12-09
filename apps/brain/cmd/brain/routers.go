@@ -182,7 +182,8 @@ type teamStore struct{ *store.Store }
 
 // UpdateMember changes a member's role or a channel user's name. The team's
 // row is locked first, so two demotions cannot each count the other as the
-// admin who remains.
+// admin who remains; then the user's, by the rename, then the membership's,
+// as every path that takes more than one of them does.
 func (s teamStore) UpdateMember(ctx context.Context, teamID, userID uuid.UUID, c teams.MemberChange) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
 		if err := q.LockTeamMembership(ctx, teamID); err != nil {
@@ -198,6 +199,11 @@ func (s teamStore) UpdateMember(ctx context.Context, teamID, userID uuid.UUID, c
 		if c.Name != nil && !m.ChannelUser {
 			return teams.ErrNotChannelUser
 		}
+		if c.Name != nil {
+			if _, err := q.SetChannelUserName(ctx, db.SetChannelUserNameParams{ID: userID, Name: c.Name}); err != nil {
+				return fmt.Errorf("renaming the channel user: %w", err)
+			}
+		}
 		if c.Role != nil && *c.Role != m.Role {
 			if m.Role == "admin" {
 				admins, err := q.CountTeamAdmins(ctx, teamID)
@@ -210,11 +216,6 @@ func (s teamStore) UpdateMember(ctx context.Context, teamID, userID uuid.UUID, c
 			}
 			if err := q.SetTeamMemberRole(ctx, db.SetTeamMemberRoleParams{TeamID: teamID, UserID: userID, Role: *c.Role}); err != nil {
 				return err
-			}
-		}
-		if c.Name != nil {
-			if _, err := q.SetChannelUserName(ctx, db.SetChannelUserNameParams{ID: userID, Name: c.Name}); err != nil {
-				return fmt.Errorf("renaming the channel user: %w", err)
 			}
 		}
 		return nil

@@ -209,9 +209,10 @@ func TestApproveShowsAMovesRefusalWhole(t *testing.T) {
 		status     int
 		body, want string
 	}{
-		"own conversations": {http.StatusForbidden, private, "session:read_all), such as an admin"},
-		"a long clash":      {http.StatusConflict, clash, "then move the sender"},
-		"the route's 403":   {http.StatusForbidden, "forbidden", "it needs sender:approve"},
+		"own conversations":     {http.StatusForbidden, private, "session:read_all), such as an admin"},
+		"a long clash":          {http.StatusConflict, clash, "then move the sender"},
+		"the route's 403":       {http.StatusForbidden, "forbidden", "it needs sender:approve"},
+		"a name with an escape": {http.StatusConflict, "Ann already has schedule \"\x1b[2Jwalk\"; rename one", `\x1b[2J`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			routes := senderRoutes()
@@ -226,6 +227,9 @@ func TestApproveShowsAMovesRefusalWhole(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v; want it to say %q", err, tc.want)
+			}
+			if strings.ContainsRune(err.Error(), 0x1b) {
+				t.Errorf("err = %q; an escape reached the terminal", err)
 			}
 		})
 	}
