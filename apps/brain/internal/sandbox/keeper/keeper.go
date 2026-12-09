@@ -58,6 +58,10 @@ const (
 	// probeTimeout bounds one health check, of a room being reused or of
 	// one starting.
 	probeTimeout = 5 * time.Second
+	// restopTimeout bounds stopping again a room refused for its age: a stop
+	// is slower than a probe at some providers, and one cut short leaves the
+	// room running while its row says stopped.
+	restopTimeout = time.Minute
 
 	// TokenKey is the key of a room's token in its secret.
 	TokenKey = "token"
@@ -173,6 +177,8 @@ func (i Images) For(p sandbox.Provider, template string, shape sandbox.Shape) st
 		if template != "" {
 			return template
 		}
+		// The default template's name: the size is the template's to carry,
+		// and a sized one is the keeper's Templates to choose.
 		return i.E2BName(sandbox.Shape{Image: shape.Image, OwnRef: shape.OwnRef})
 	}
 
@@ -387,8 +393,10 @@ func (k *Keeper) Find(ctx context.Context, o Owner, team uuid.UUID, w Want) (san
 
 // reuse is the owner's room as it is, when it is the one wanted and it
 // answers. A room the provider lost, or that does not answer, is not an
-// error: the caller makes another. Any other trouble is, because replacing a
-// room on a provider that is only down would pile up rooms.
+// error: the caller makes another. A room that answers but is refused for its
+// age (sandbox.ErrRefused) is, and is kept as it is. Any other trouble is an
+// error too, because replacing a room on a provider that is only down would
+// pile up rooms.
 func (k *Keeper) reuse(
 	ctx context.Context, rooms sandbox.Rooms, row *db.SandboxRoom, cfg teamSandbox,
 	team uuid.UUID, w Want,
@@ -456,6 +464,8 @@ func (k *Keeper) resume(
 	case errors.Is(err, sandbox.ErrFull):
 		return sandbox.Endpoint{}, false, err
 	case errors.Is(err, sandbox.ErrNotFound), errors.Is(err, sandbox.ErrRefused):
+		// The provider refusing the resume, not the room refused for its age:
+		// that is await's, below, and keeps the room.
 		k.logger.InfoContext(ctx, "keeper: a stopped room could not be resumed, replacing it",
 			"owner_kind", row.OwnerKind, "owner_id", row.OwnerID, "room", row.RoomID, "error", err)
 		return sandbox.Endpoint{}, false, nil
@@ -464,14 +474,13 @@ func (k *Keeper) resume(
 	}
 	ep, err := k.await(ctx, rooms, row.RoomID, w, token)
 	if err != nil {
-		if ctx.Err() != nil {
-			return sandbox.Endpoint{}, false, err
-		}
 		// Refused for its age, as reuse refuses a running one: kept with its
-		// files, and stopped again, since its row still says stopped and
-		// nothing else would stop it before the reaper deletes it.
+		// files, and stopped again, even for a caller that has gone.
 		if errors.Is(err, sandbox.ErrRefused) {
 			k.restop(ctx, rooms, row)
+			return sandbox.Endpoint{}, false, err
+		}
+		if ctx.Err() != nil {
 			return sandbox.Endpoint{}, false, err
 		}
 		k.logger.InfoContext(ctx, "keeper: a resumed room does not answer, replacing it",
@@ -810,6 +819,19 @@ func (k *Keeper) healthy(ctx context.Context, base sandbox.Endpoint, w Want, tok
 		return fmt.Errorf("the room answered %d", resp.StatusCode)
 	}
 	return k.speaks(resp.Header, w)
+}
+
+// restop stops again a room resumed only to be refused for its age, on a
+// context that outlives the caller's, as remove does: a running room costs
+// money, and its row still says stopped, so nothing else would stop it
+// before the reaper deletes it.
+func (k *Keeper) restop(ctx context.Context, rooms sandbox.Rooms, row *db.SandboxRoom) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restopTimeout)
+	defer cancel()
+	if err := rooms.Stop(sctx, row.RoomID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+		k.logger.WarnContext(ctx, "keeper: a room refused for its age was not stopped again",
+			"owner_kind", row.OwnerKind, "owner_id", row.OwnerID, "room", row.RoomID, "error", err)
+	}
 }
 
 // remove deletes a room this call made, on a context that survives the call

@@ -55,9 +55,16 @@ INSERT INTO team_settings (
     COALESCE(sqlc.narg(sandbox_keep_hours)::integer, 24), sqlc.narg(sandbox_idle_minutes),
     sqlc.narg(sandbox_workspace_memory_mb), sqlc.narg(sandbox_workspace_cpus), sqlc.narg(sandbox_workspace_disk_mb),
     -- Null keeps what is stored, or lite on a first save.
-    COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite'),
-    -- A first save has nothing stored to keep.
-    sqlc.narg(sandbox_own_image),
+    -- The image and its own reference pair in this row too: Postgres checks
+    -- the INSERT row against team_settings_sandbox_own_image before ON
+    -- CONFLICT turns it into the update below, even when a row is there. So
+    -- the row takes own only with a reference beside it, and is lite (and no
+    -- reference) otherwise: a save that sends own alone, or a reference alone,
+    -- is for the stored row, which the update pairs. A first save on own
+    -- always sends its reference; the API refuses one that does not.
+    CASE WHEN COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') = 'own' AND sqlc.narg(sandbox_own_image)::text IS NULL
+        THEN 'lite' ELSE COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') END,
+    CASE WHEN COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') = 'own' THEN sqlc.narg(sandbox_own_image)::text END,
     -- Null keeps what is stored, or the default on a first save.
     COALESCE(sqlc.narg(memory)::bool, true), COALESCE(sqlc.narg(memory_user)::bool, true),
     COALESCE(sqlc.narg(memory_max_chars)::smallint, 500),

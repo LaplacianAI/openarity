@@ -1,14 +1,11 @@
 package keeper
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // speaks is whether a room that answered as ready speaks the contract w asks
@@ -33,15 +30,4 @@ func (k *Keeper) speaks(h http.Header, w Want) error {
 		"that a team admin must rebuild the image FROM %s, push it under a new tag or digest, and save that "+
 		"reference in Settings, under Sandbox; saving the same reference again keeps the room it has",
 		sandbox.ErrRefused, said, w.contract, k.images.base())
-}
-
-// restop stops again a room resumed only to be refused, on a context that
-// outlives the caller's, as remove does: a running room costs money.
-func (k *Keeper) restop(ctx context.Context, rooms sandbox.Rooms, row *db.SandboxRoom) {
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
-	defer cancel()
-	if err := rooms.Stop(sctx, row.RoomID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
-		k.logger.WarnContext(ctx, "keeper: a room refused for its age was not stopped again",
-			"owner_kind", row.OwnerKind, "owner_id", row.OwnerID, "room", row.RoomID, "error", err)
-	}
 }

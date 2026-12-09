@@ -42,6 +42,7 @@ func TestTheOwnImageIsKeptOnlyWhileTheImageIsOwn(t *testing.T) {
 		"the sandbox sent without it":   {withSandbox(`{` + sbx + `}`), "own", ptr(ownRef)},
 		"room_image own sent again":     {withSandbox(`{` + sbx + `,"room_image":"own"}`), "own", ptr(ownRef)},
 		"a new reference":               {withSandbox(`{` + sbx + `,"room_image":"own","own_image":"ghcr.io/acme/room:2"}`), "own", ptr("ghcr.io/acme/room:2")},
+		"a new reference alone":         {withSandbox(`{` + sbx + `,"own_image":"ghcr.io/acme/room:2"}`), "own", ptr("ghcr.io/acme/room:2")},
 		"a save of something else":      {withSandbox(""), "own", ptr(ownRef)},
 		"back to lite":                  {withSandbox(`{` + sbx + `,"room_image":"lite"}`), "lite", nil},
 		"on to standard":                {withSandbox(`{` + sbx + `,"room_image":"standard"}`), "standard", nil},

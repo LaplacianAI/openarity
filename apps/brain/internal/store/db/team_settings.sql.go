@@ -359,9 +359,16 @@ INSERT INTO team_settings (
     COALESCE($39::integer, 24), $40,
     $41, $42, $43,
     -- Null keeps what is stored, or lite on a first save.
-    COALESCE($44::text, 'lite'),
-    -- A first save has nothing stored to keep.
-    $45,
+    -- The image and its own reference pair in this row too: Postgres checks
+    -- the INSERT row against team_settings_sandbox_own_image before ON
+    -- CONFLICT turns it into the update below, even when a row is there. So
+    -- the row takes own only with a reference beside it, and is lite (and no
+    -- reference) otherwise: a save that sends own alone, or a reference alone,
+    -- is for the stored row, which the update pairs. A first save on own
+    -- always sends its reference; the API refuses one that does not.
+    CASE WHEN COALESCE($44::text, 'lite') = 'own' AND $45::text IS NULL
+        THEN 'lite' ELSE COALESCE($44::text, 'lite') END,
+    CASE WHEN COALESCE($44::text, 'lite') = 'own' THEN $45::text END,
     -- Null keeps what is stored, or the default on a first save.
     COALESCE($46::bool, true), COALESCE($47::bool, true),
     COALESCE($48::smallint, 500),

@@ -911,9 +911,13 @@ func TestAnOwnImageOlderThanTheContractIsRefusedAtOnce(t *testing.T) {
 	t.Parallel()
 
 	for name, said := range map[string]string{
-		"says nothing":   "",
-		"says less":      strconv.Itoa(sandbox.RoomContract - 1),
-		"says no number": "one",
+		"says nothing":        "",
+		"says less":           strconv.Itoa(sandbox.RoomContract - 1),
+		"says no number":      "one",
+		"says too much":       "99999999999999999999",
+		"says a sign":         "+1",
+		"says past 16 bits":   "70000",
+		"says less than none": "-1",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1008,6 +1012,19 @@ func TestARefusedStoppedRoomIsStoppedAgain(t *testing.T) {
 	w.ensure(k, workspace())
 	if len(w.rooms.Created()) != 1 || rowOf(t, w).StoppedAt != nil {
 		t.Fatal("the room was not resumed once it spoke the contract")
+	}
+}
+
+// A room of a newer image than the brain, speaking more of the contract,
+// is used: the brain asks for at least its own version.
+func TestAnOwnImageNewerThanTheBrainIsUsed(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract + 1)
+	w.useOwnImage(ownRef)
+	if got := call(t, w.ensure(w.keeper(), want())); got != http.StatusOK {
+		t.Fatalf("a newer own image's room answered %d", got)
 	}
 }
 

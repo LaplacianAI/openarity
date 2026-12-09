@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
@@ -71,6 +72,23 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 	f.upserts = append(f.upserts, p)
 	if f.upsertErr != nil {
 		return db.TeamSetting{}, f.upsertErr
+	}
+	// The table's own-image pairing, as Postgres checks it: on the INSERT
+	// row first, built as the query builds it (own only with a reference,
+	// the reference only with own), before ON CONFLICT updates, and again on
+	// the row the update leaves, below.
+	insertImage, insertOwn := "lite", (*string)(nil)
+	if p.SandboxRoomImage != nil {
+		insertImage = *p.SandboxRoomImage
+	}
+	if insertImage == "own" {
+		insertOwn = p.SandboxOwnImage
+		if insertOwn == nil {
+			insertImage = "lite"
+		}
+	}
+	if (insertImage == "own") != (insertOwn != nil) {
+		return db.TeamSetting{}, ownImageViolation
 	}
 	row := db.TeamSetting{
 		TeamID:                 p.TeamID,
@@ -144,9 +162,16 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 	if p.SandboxKeepHours != nil {
 		row.SandboxKeepHours = *p.SandboxKeepHours
 	}
+	if (row.SandboxRoomImage == "own") != (row.SandboxOwnImage != nil) {
+		return db.TeamSetting{}, ownImageViolation
+	}
 	f.row = &row
 	return row, nil
 }
+
+// ownImageViolation is the table refusing a row whose image and own image do
+// not pair.
+var ownImageViolation = &pgconn.PgError{Code: "23514", ConstraintName: "team_settings_sandbox_own_image"}
 
 // Names are unique per team ignoring case, as agents_team_name_key has them.
 func (f *fakeStore) GetAgentByName(_ context.Context, p db.GetAgentByNameParams) (db.Agent, error) {

@@ -1560,8 +1560,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     `sandbox.ErrRefused` telling the person to rebuild it FROM this commit's
     image under a new tag or digest (the same reference is the same room, and
     the same E2B template). A refused room is kept, running or stopped again,
-    never replaced: a workspace's files survive a brain that moved on, and the
-    room is used again once its image speaks. The brain's own images are not
+    never replaced: a workspace's files survive a brain that moved on, until
+    the team's keep hours pass and the reaper deletes the stopped room, and
+    the room is used again once its image speaks. The brain's own images are not
     asked. `RoomContract` never exceeds the sandbox's `Version`, which a test
     reads from its source. The header guards compatibility, not trust: a room
     that lies about it gets only what its token already gives.

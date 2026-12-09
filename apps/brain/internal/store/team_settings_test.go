@@ -695,3 +695,43 @@ func TestASaveThatLeavesTheOwnImageOutKeepsTheNewestOne(t *testing.T) {
 		t.Fatalf("after moving to lite: %q %v, want lite and no reference", got.SandboxRoomImage, got.SandboxOwnImage)
 	}
 }
+
+// Postgres checks the upsert's INSERT row against the image's pairing before
+// ON CONFLICT updates, even when a row is there. The INSERT row pairs on its
+// own, so a save that sends a reference alone, or own alone, is for the
+// stored row; and the row the update leaves is still checked, so a reference
+// sent for a team no longer on own is refused.
+func TestASaveForTheStoredOwnImageNeedsNotSendBoth(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "own-insert-row")
+	own, lite, first, second := "own", "lite", "ghcr.io/acme/room:1", "ghcr.io/acme/room:2"
+
+	p := settings(team.ID)
+	p.SandboxRoomImage, p.SandboxOwnImage = &own, &first
+	mustUpsertSettings(t, s, p)
+
+	alone := settings(team.ID)
+	alone.SandboxOwnImage = &second
+	if got := mustUpsertSettings(t, s, alone); got.SandboxRoomImage != "own" || *got.SandboxOwnImage != second {
+		t.Fatalf("a reference alone: %q %v, want own %s", got.SandboxRoomImage, got.SandboxOwnImage, second)
+	}
+
+	again := settings(team.ID)
+	again.SandboxRoomImage = &own
+	if got := mustUpsertSettings(t, s, again); got.SandboxRoomImage != "own" || *got.SandboxOwnImage != second {
+		t.Fatalf("own alone: %q %v, want own %s kept", got.SandboxRoomImage, got.SandboxOwnImage, second)
+	}
+
+	back := settings(team.ID)
+	back.SandboxRoomImage, back.ClearOwnImage = &lite, true
+	mustUpsertSettings(t, s, back)
+	stale := settings(team.ID)
+	stale.SandboxOwnImage = &first
+	_, err := s.UpsertTeamSettings(t.Context(), stale)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "team_settings_sandbox_own_image" {
+		t.Fatalf("a reference for a team now on lite = %v, want team_settings_sandbox_own_image to refuse it", err)
+	}
+}
