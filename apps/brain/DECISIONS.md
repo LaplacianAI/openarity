@@ -2094,7 +2094,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   long as the conversations they were in are kept. Deleting a channel
   takes its senders, so its channel users are settled the same way in the
   same transaction; those left speaking as nobody by channels deleted before
-  are settled by `20261224100000_settle_senderless_channel_users`, by a copy
+  are settled by `20261226090000_settle_senderless_channel_users`, by a copy
   of the rule as it stood then. `TestTheKeepRuleNamesEveryHistoryADeleteWouldTake`
   holds the rule to the schema: a foreign key to users whose delete would
   take the row must be in it, or say why not. Their sender coming back

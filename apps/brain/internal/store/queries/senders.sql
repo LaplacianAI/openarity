@@ -273,7 +273,7 @@ SELECT sender_name FROM pending_senders WHERE channel_id = $1 AND sender_ref = $
 -- and connections name them only to say who decided, and are blanked. A
 -- user who logs in is never touched. TestTheKeepRuleNamesEveryHistoryADeleteWouldTake
 -- holds this list to the foreign keys to users. The settle migration,
--- 20261224100000_settle_senderless_channel_users, ran a copy of it once.
+-- 20261226090000_settle_senderless_channel_users, ran a copy of it once.
 -- name: DeleteLostChannelUser :execrows
 DELETE FROM users u
 WHERE u.id = $1 AND u.issuer = 'openarity:channel'

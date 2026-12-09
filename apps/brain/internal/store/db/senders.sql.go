@@ -212,7 +212,7 @@ WHERE u.id = $1 AND u.issuer = 'openarity:channel'
 // and connections name them only to say who decided, and are blanked. A
 // user who logs in is never touched. TestTheKeepRuleNamesEveryHistoryADeleteWouldTake
 // holds this list to the foreign keys to users. The settle migration,
-// 20261224100000_settle_senderless_channel_users, ran a copy of it once.
+// 20261226090000_settle_senderless_channel_users, ran a copy of it once.
 func (q *Queries) DeleteLostChannelUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteLostChannelUser, id)
 	if err != nil {
