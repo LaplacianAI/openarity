@@ -12,6 +12,7 @@ import {
   type RoomImageView,
   roomImageChoices,
   roomImageView,
+  SET_OWN_IMAGE,
 } from "@/lib/team-settings/room-image";
 import { keepLowered, providerChanged, sizeChanged } from "@/lib/team-settings/workspace";
 
@@ -190,6 +191,7 @@ function RoomImageChoice({
   providerChanged: boolean;
   onChange: (patch: Partial<SettingsDraft>) => void;
 }) {
+  const replaces = view.replacesRooms && !providerChanged;
   const leavesOwn = ownImage !== null && view.image !== "own";
   return (
     <div className="space-y-4 border-t border-rule pt-4">
@@ -220,14 +222,20 @@ function RoomImageChoice({
             </>
           )}
         </p>
-        {(view.replacesRooms && !providerChanged) || leavesOwn ? (
+        {replaces || leavesOwn ? (
           <Notice>
-            {view.replacesRooms && !providerChanged
-              ? "Saving replaces every room: each conversation gets a new workspace, without the files in its old one, and each command server a new room. "
-              : null}
-            {leavesOwn
-              ? "Your own image's reference is cleared, and Own leaves this list: set it again with oa teams settings set --own-image, or through the API."
-              : null}
+            {replaces ? (
+              <span>
+                Saving replaces every room: each conversation gets a new workspace, without the
+                files in its old one, and each command server a new room.{" "}
+              </span>
+            ) : null}
+            {leavesOwn ? (
+              <span>
+                Your own image's reference is cleared, and Own leaves this list: set it again with{" "}
+                {SET_OWN_IMAGE}, or through the API.
+              </span>
+            ) : null}
           </Notice>
         ) : null}
       </fieldset>

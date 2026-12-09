@@ -30,11 +30,14 @@ export function roomImageChoices(
     : ROOM_IMAGES;
 }
 
+/** How a team names its own image, which this page cannot yet. */
+export const SET_OWN_IMAGE = "oa teams settings set --own-image";
+
 /** What each image has, said under the choice. */
 export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
   lite: "Node, Python and uv. Starts fastest.",
   standard: `Lite plus a browser (Chromium), Go, and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least ${STANDARD_MIN_GB} GB.`,
-  own: "Your team's own image, built from one of ours with your tools added. It is set with oa teams settings set --own-image, or through the API.",
+  own: `Your team's own image, built from one of ours with your tools added. It is set with ${SET_OWN_IMAGE}, or through the API.`,
 };
 
 /** The draft fields the room image is decided from. */

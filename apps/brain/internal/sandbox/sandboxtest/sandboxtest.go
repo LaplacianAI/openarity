@@ -35,6 +35,7 @@ type Ask struct {
 	Left time.Duration
 }
 
+// ask records an op on a room with its context's state as the call came.
 func ask(ctx context.Context, op, id string) Ask {
 	a := Ask{Op: op, ID: id, Done: ctx.Err()}
 	if d, ok := ctx.Deadline(); ok {

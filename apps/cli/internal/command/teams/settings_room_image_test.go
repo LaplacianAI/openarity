@@ -54,31 +54,106 @@ func TestSettingsSetSendsAnOwnImage(t *testing.T) {
 // A refused image, or standard with too small a workspace, is refused here,
 // in the flags' own words, before anything is sent.
 func TestSettingsSetRefusesARoomImageItCannotSend(t *testing.T) {
-	for want, args := range map[string][]string{
-		`--room-image is lite, standard or own, not "gpu"`: {"--room-image", "gpu"},
-		`--room-image is lite, standard or own, not ""`:    {"--room-image", ""},
-		"--room-image own needs --own-image":               {"--room-image", "own"},
-		"--own-image takes an image's reference":           {"--own-image", "  "},
-		"--own-image is for --room-image own; --room-image lite leaves": {
-			"--room-image", "lite", "--own-image", "ghcr.io/acme/room:1",
+	for _, tc := range []struct {
+		name, saved, want string
+		args              []string
+	}{
+		{"unknown image", daytonaSaved, `--room-image is lite, standard or own, not "gpu"`, []string{"--room-image", "gpu"}},
+		{"empty image", daytonaSaved, `--room-image is lite, standard or own, not ""`, []string{"--room-image", ""}},
+		{"own with no reference sent or stored", daytonaSaved, "--room-image own needs --own-image", []string{"--room-image", "own"}},
+		{"empty reference", daytonaSaved, "--own-image takes an image's reference", []string{"--own-image", "  "}},
+		{
+			"reference beside lite", daytonaSaved, "--own-image is for --room-image own; --room-image lite leaves",
+			[]string{"--room-image", "lite", "--own-image", "ghcr.io/acme/room:1"},
 		},
-		"--own-image cannot be used with --e2b-template": {
-			"--own-image", "ghcr.io/acme/room:1", "--e2b-template", "acme/ours",
+		{
+			"reference beside a template", daytonaSaved, "--own-image cannot be used with --e2b-template",
+			[]string{"--own-image", "ghcr.io/acme/room:1", "--e2b-template", "acme/ours"},
 		},
-		"needs --workspace-memory-mb of at least 768": {
-			"--room-image", "standard", "--workspace-memory-mb", "512", "--workspace-cpus", "1", "--workspace-disk-mb", "1024",
+		{
+			"reference while a template is stored", e2bSaved, `the e2b template "acme/openarity-sandbox": add --no-e2b-template`,
+			[]string{"--own-image", "ghcr.io/acme/room:1"},
+		},
+		{
+			"template while an own image is stored", ownSaved, "add --room-image lite or standard",
+			[]string{"--e2b-template", "acme/ours"},
+		},
+		{
+			"standard under its memory", daytonaSaved, "needs --workspace-memory-mb of at least 768",
+			[]string{"--room-image", "standard", "--workspace-memory-mb", "512", "--workspace-cpus", "1", "--workspace-disk-mb", "1024"},
 		},
 	} {
-		script := settingsRoutes(t, daytonaSaved, http.StatusOK)
-		_, err := clitest.Execute(t, commands, append([]string{"teams", "settings", "set", teamID}, args...)...)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%v: err = %v, want %q", args, err, want)
-		}
-		if n := script.Calls(http.MethodPut, settingsPath); n != 0 {
-			t.Errorf("%v: %d saves sent, want none", args, n)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			script := settingsRoutes(t, tc.saved, http.StatusOK)
+			_, err := clitest.Execute(t, commands, append([]string{"teams", "settings", "set", teamID}, tc.args...)...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+			if n := script.Calls(http.MethodPut, settingsPath); n != 0 {
+				t.Errorf("%d saves sent, want none", n)
+			}
+		})
 	}
 }
+
+// What the stored settings allow is sent: a template cleared for an own
+// image, an own image left for one of ours with a template, and own named
+// again for a team that has its reference stored, which the brain keeps.
+func TestSettingsSetSendsWhatTheStoredSettingsAllow(t *testing.T) {
+	for _, tc := range []struct {
+		name, saved string
+		args        []string
+		want        map[string]any
+		absent      []string
+	}{
+		{
+			"template cleared for an own image", e2bSaved,
+			[]string{"--own-image", "ghcr.io/acme/room:1", "--no-e2b-template"},
+			map[string]any{"room_image": "own", "own_image": "ghcr.io/acme/room:1"},
+			[]string{"template"},
+		},
+		{
+			"own left for lite with a template", ownE2BSaved,
+			[]string{"--room-image", "lite", "--e2b-template", "acme/ours"},
+			map[string]any{"room_image": "lite", "template": "acme/ours"},
+			[]string{"own_image"},
+		},
+		{
+			"own named again with its reference stored", ownSaved,
+			[]string{"--room-image", "own"},
+			map[string]any{"room_image": "own"},
+			[]string{"own_image"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := settingsRoutes(t, tc.saved, http.StatusOK)
+			if _, err := clitest.Execute(t, commands, append([]string{"teams", "settings", "set", teamID}, tc.args...)...); err != nil {
+				t.Fatal(err)
+			}
+			s := sandbox(t, put(t, script))
+			for k, v := range tc.want {
+				if s[k] != v {
+					t.Errorf("%s = %v, want %v; sandbox = %v", k, s[k], v, s)
+				}
+			}
+			for _, k := range tc.absent {
+				if v, ok := s[k]; ok && v != nil {
+					t.Errorf("%s = %v was sent", k, v)
+				}
+			}
+		})
+	}
+}
+
+const ownSaved = `{"model":null,
+  "search":{"provider":"none","url":null,"key_set":false},
+  "sandbox":{"provider":"daytona","url":"https://daytona.example","key_set":true,"room_image":"own","own_image":"ghcr.io/acme/room:1"},
+  "improvement":false,"compaction_messages":100,"updated_at":"2026-11-18T09:00:00Z"}`
+
+const ownE2BSaved = `{"model":null,
+  "search":{"provider":"none","url":null,"key_set":false},
+  "sandbox":{"provider":"e2b","url":null,"key_set":true,"room_image":"own","own_image":"ghcr.io/acme/room:1"},
+  "improvement":false,"compaction_messages":100,"updated_at":"2026-11-18T09:00:00Z"}`
 
 // show names the team's room image.
 func TestSettingsShowNamesTheRoomImage(t *testing.T) {
