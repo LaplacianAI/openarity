@@ -903,9 +903,9 @@ export type SandboxProvider = "none" | "e2b" | "daytona" | "sandboxd";
 
 /**
  * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
- * adds a browser, the office and PDF tools, and Go.
+ * adds a browser, the office and PDF tools, and Go; `own` is the team's own
+ * image, built FROM one of ours, named by `own_image`.
  */
-/** What a team's rooms start from; own is the team's image, built FROM one of ours. */
 export type RoomImage = "lite" | "standard" | "own";
 
 /** A workspace room's memory, CPUs and disk, as the brain takes them. */
