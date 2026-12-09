@@ -135,7 +135,7 @@ apps/brain/
   internal/triggers/   runs nobody asked for just then: a person's schedules, their rules (limits, the minimum interval, confirming an agent's proposal), fired on a minute tick in a conversation of their own
     when/              a schedule's time rules, with no database: the next fire, what is due after a gap, the grace, the hour the clocks repeat
   internal/retention/  deletes DBOS's record of finished scheduled work, and of the batches a job names, after a week
-  internal/whatsapp/   WhatsApp numbers linked as devices: leases, connections, pairing, paced sending
+  internal/whatsapp/   WhatsApp numbers linked as devices: leases, connections, pairing, paced sending, a reply's handles tagged as the group's members
   internal/runtime/    a run: the agent built from its row, executed, recorded
     build.go           the Spec, its granted MCP tools as discovery recorded them, and skills, the one settings read; Patterns and Loops
     servers.go         a run's MCP servers, each opened by the first call to one of its tools
