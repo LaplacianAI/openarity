@@ -15,35 +15,49 @@ const STANDARD_MIN_GB = STANDARD_MIN_MB / 1024;
 export const ROOM_IMAGES: readonly SegmentOption<RoomImage>[] = [
   { value: "lite", label: "Lite" },
   { value: "standard", label: "Standard" },
+  { value: "own", label: "Own" },
 ];
-
-/**
- * The choices for a stored team. Own is offered only to a team that has it,
- * which may keep it or leave it for Lite or Standard; the page cannot yet
- * name a new image.
- */
-export function roomImageChoices(
-  stored: Pick<TeamSettings, "sandbox">,
-): readonly SegmentOption<RoomImage>[] {
-  return storedImage(stored) === "own"
-    ? [...ROOM_IMAGES, { value: "own", label: "Own" }]
-    : ROOM_IMAGES;
-}
-
-/** How a team names its own image, which this page cannot yet. */
-export const SET_OWN_IMAGE = "oa teams settings set --own-image";
 
 /** What each image has, said under the choice. */
 export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
   lite: "Node, Python and uv. Starts fastest.",
   standard: `Lite plus a browser (Chromium), Go, and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least ${STANDARD_MIN_GB} GB.`,
-  own: `Your team's own image, built from one of ours with your tools added. It is set with ${SET_OWN_IMAGE}, or through the API.`,
+  own: "Your team's own image: one of ours, with the programs your skills call added.",
 };
+
+/** The longest image reference the brain keeps, in bytes. */
+export const OWN_IMAGE_MAX_BYTES = 255;
+
+/**
+ * An image reference as the brain takes one, kept in step with its
+ * ownImageRef: an optional registry host and port, a lowercase path, then a
+ * tag, a digest, or both.
+ */
+const OWN_IMAGE_REF = new RegExp(
+  "^" +
+    "(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?/)?" +
+    "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*" +
+    "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?" +
+    "(?:@sha256:[a-f0-9]{64})?$",
+);
+
+/** What is wrong with a typed reference, or null; an empty one is said on Save. */
+export function ownImageProblem(typed: string): string | null {
+  const ref = typed.trim();
+  if (ref === "") return null;
+  if (new TextEncoder().encode(ref).length > OWN_IMAGE_MAX_BYTES) {
+    return `An image reference is at most ${OWN_IMAGE_MAX_BYTES} characters.`;
+  }
+  if (!OWN_IMAGE_REF.test(ref)) {
+    return "This is not an image reference. Write it as Docker does, such as ghcr.io/acme/room:1, in lowercase.";
+  }
+  return null;
+}
 
 /** The draft fields the room image is decided from. */
 export type RoomImageDraft = Pick<
   SettingsDraft,
-  "sandbox" | "sandboxTemplate" | "roomImage" | "sizeCustom" | "sizeMemory"
+  "sandbox" | "sandboxTemplate" | "roomImage" | "ownImage" | "sizeCustom" | "sizeMemory"
 >;
 
 /** The image the team's rooms start from now; a brain that predates the choice runs lite. */
@@ -78,14 +92,28 @@ export type RoomImageView = {
   image: RoomImage;
   /** Whether saving would start the team's existing rooms from another image. */
   replacesRooms: boolean;
+  /** Whether saving clears the team's own image, for one of ours or a template. */
+  leavesOwn: boolean;
 };
+
+/** The reference the brain holds, or "" for a team not on its own image. */
+function storedRef(stored: TeamSettings): string {
+  return stored.sandbox?.own_image ?? "";
+}
 
 export function roomImageView(d: RoomImageDraft, stored: TeamSettings): RoomImageView {
   const own = hasOwnTemplate(d);
   const image = own ? "lite" : d.roomImage;
   // A team that had no sandbox has no rooms to replace.
   const hadRooms = (stored.sandbox?.provider ?? "none") !== "none";
-  return { own, image, replacesRooms: hadRooms && image !== storedImage(stored) };
+  // A new reference is a new image, as much as another choice is.
+  const newRef = image === "own" && d.ownImage.trim() !== storedRef(stored);
+  return {
+    own,
+    image,
+    replacesRooms: hadRooms && (image !== storedImage(stored) || newRef),
+    leavesOwn: storedImage(stored) === "own" && image !== "own",
+  };
 }
 
 /**
@@ -96,7 +124,7 @@ export function roomImageView(d: RoomImageDraft, stored: TeamSettings): RoomImag
 export function roomImageRequest(
   d: RoomImageDraft,
   stored: TeamSettings,
-): Pick<NonNullable<TeamSettingsRequest["sandbox"]>, "room_image"> | string {
+): Pick<NonNullable<TeamSettingsRequest["sandbox"]>, "room_image" | "own_image"> | string {
   const { image } = roomImageView(d, stored);
   if (image === "standard" && d.sizeCustom) {
     const memory = mbOf(d.sizeMemory);
@@ -104,5 +132,17 @@ export function roomImageRequest(
       return `The Standard room image needs a workspace of at least ${STANDARD_MIN_GB} GB of memory.`;
     }
   }
-  return image === storedImage(stored) ? {} : { room_image: image };
+  const out: Pick<
+    NonNullable<TeamSettingsRequest["sandbox"]>,
+    "room_image" | "own_image"
+  > = image === storedImage(stored) ? {} : { room_image: image };
+  if (image !== "own") return out;
+  // Own goes with its reference: the one typed, sent only when it is new,
+  // so a save that leaves it alone never undoes another tab's change.
+  const ref = d.ownImage.trim();
+  if (ref === "") return "Name your own image, such as ghcr.io/acme/room:1.";
+  const problem = ownImageProblem(ref);
+  if (problem) return problem;
+  if (ref !== storedRef(stored)) out.own_image = ref;
+  return out;
 }

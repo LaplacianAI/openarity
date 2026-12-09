@@ -36,6 +36,8 @@ type DraftFields = EfficiencyDraft &
     sandboxKey: string;
     /** What the team's rooms start from. */
     roomImage: RoomImage;
+    /** The own image's reference, as typed; kept while another image is chosen. */
+    ownImage: string;
     browser: BrowserProvider;
     browserURL: string;
     /** Typed only; the stored key is never read back. */
@@ -83,6 +85,7 @@ export function draftOf(s: TeamSettings): SettingsDraft {
     sandboxTemplate: s.sandbox?.template ?? "",
     sandboxKey: "",
     roomImage: storedImage(s),
+    ownImage: s.sandbox?.own_image ?? "",
     ...workspaceOf(s.sandbox),
     // A brain from before browsers sends none: the team has none.
     browser: s.browser?.provider ?? "none",
@@ -131,6 +134,7 @@ export const FIELDS: Record<Group, (keyof SettingsDraft)[]> = {
     "sandboxTemplate",
     "sandboxKey",
     "roomImage",
+    "ownImage",
     ...WORKSPACE_FIELDS,
   ],
   browser: ["browser", "browserURL", "browserKey", "dropBrowserKey"],
@@ -208,6 +212,8 @@ export function isDirty(group: Group, d: SettingsDraft, stored: TeamSettings): b
     WORKSPACE_FIELD_SET.has(f) ||
     // With no sandbox chosen no image is sent, so a choice made and left is no change.
     (f === "roomImage" && d.sandbox === "none") ||
+    // A reference is sent only with own: typed and left for another image, it is no change.
+    (f === "ownImage" && (d.sandbox === "none" || d.roomImage !== "own")) ||
     (EFFICIENCY_NUMBER_FIELDS.has(f) && !d.efficiency) ||
     (REPLAY_NUMBER_FIELDS.has(f) && !d.replay)
       ? false

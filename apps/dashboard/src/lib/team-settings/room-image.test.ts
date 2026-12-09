@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { RoomImage, SandboxProvider, TeamSettings } from "@/api/types";
 import {
   hasOwnTemplate,
+  ownImageProblem,
   ROOM_IMAGE_ABOUT,
   ROOM_IMAGES,
   type RoomImageDraft,
-  roomImageChoices,
   roomImageRequest,
   roomImageView,
   storedImage,
@@ -23,6 +23,7 @@ const draft = (patch: Partial<RoomImageDraft> = {}): RoomImageDraft => ({
   sandbox: "sandboxd",
   sandboxTemplate: "",
   roomImage: "lite",
+  ownImage: "",
   sizeCustom: false,
   sizeMemory: "2",
   ...patch,
@@ -56,7 +57,7 @@ describe("roomImageView", () => {
       draft({ sandbox: "e2b", sandboxTemplate: "acme/ours", roomImage: "standard" }),
       asSettings(stored("e2b")),
     );
-    expect(view).toEqual({ own: true, image: "lite", replacesRooms: false });
+    expect(view).toEqual({ own: true, image: "lite", replacesRooms: false, leavesOwn: false });
   });
 
   it("replaces rooms only when the image a save leaves differs", () => {
@@ -108,36 +109,75 @@ describe("roomImageRequest", () => {
 });
 
 describe("an own image", () => {
-  const own: Pick<TeamSettings, "sandbox"> = {
-    sandbox: {
-      provider: "sandboxd",
-      url: null,
-      key_set: true,
-      room_image: "own",
-      own_image: "ghcr.io/acme/rooms:1",
-    },
-  };
+  const REF = "ghcr.io/acme/rooms:1";
+  const own = asSettings({
+    sandbox: { provider: "sandboxd", url: null, key_set: true, room_image: "own", own_image: REF },
+  });
+  const lite = asSettings(stored("sandboxd", "lite"));
 
-  it("has words for every image", () => {
+  it("is offered to every team, with words for every image", () => {
+    expect(ROOM_IMAGES.map((c) => c.value)).toEqual(["lite", "standard", "own"]);
     for (const image of ["lite", "standard", "own"] as const) {
       expect(ROOM_IMAGE_ABOUT[image]).toMatch(/\S/);
     }
   });
 
-  it("is offered only to a team that has one", () => {
-    expect(roomImageChoices(stored("sandboxd", "lite"))).toBe(ROOM_IMAGES);
-    expect(roomImageChoices(stored("sandboxd", "standard"))).toBe(ROOM_IMAGES);
-    expect(roomImageChoices(own).map((c) => c.value)).toEqual(["lite", "standard", "own"]);
-  });
-
-  it("is kept by a save that leaves it chosen, which sends no image", () => {
-    expect(roomImageRequest(draft({ roomImage: "own" }), asSettings(own))).toEqual({});
-  });
-
-  it("is left by choosing one of ours, which the brain takes as clearing it", () => {
-    expect(roomImageRequest(draft({ roomImage: "lite" }), asSettings(own))).toEqual({
-      room_image: "lite",
+  it("is chosen with its reference, trimmed", () => {
+    expect(roomImageRequest(draft({ roomImage: "own", ownImage: ` ${REF} ` }), lite)).toEqual({
+      room_image: "own",
+      own_image: REF,
     });
-    expect(roomImageView(draft({ roomImage: "lite" }), asSettings(own)).replacesRooms).toBe(true);
+  });
+
+  it("needs a reference to be chosen, and says so before the brain does", () => {
+    expect(roomImageRequest(draft({ roomImage: "own", ownImage: "  " }), lite)).toMatch(
+      /Name your own image/,
+    );
+    expect(roomImageRequest(draft({ roomImage: "own", ownImage: "Not A Ref" }), lite)).toMatch(
+      /not an image reference/,
+    );
+  });
+
+  it("sends nothing while it and its reference stay as they are", () => {
+    expect(roomImageRequest(draft({ roomImage: "own", ownImage: REF }), own)).toEqual({});
+    expect(roomImageView(draft({ roomImage: "own", ownImage: REF }), own).replacesRooms).toBe(
+      false,
+    );
+  });
+
+  it("sends a new reference alone, which replaces the rooms", () => {
+    const d = draft({ roomImage: "own", ownImage: "ghcr.io/acme/rooms:2" });
+    expect(roomImageRequest(d, own)).toEqual({ own_image: "ghcr.io/acme/rooms:2" });
+    expect(roomImageView(d, own).replacesRooms).toBe(true);
+  });
+
+  it("is left by choosing one of ours, which clears it and replaces the rooms", () => {
+    const d = draft({ roomImage: "lite", ownImage: REF });
+    expect(roomImageRequest(d, own)).toEqual({ room_image: "lite" });
+    expect(roomImageView(d, own)).toMatchObject({ replacesRooms: true, leavesOwn: true });
+    expect(roomImageView(draft({ roomImage: "own", ownImage: REF }), own).leavesOwn).toBe(false);
+    expect(roomImageView(d, lite).leavesOwn).toBe(false);
+  });
+});
+
+describe("ownImageProblem", () => {
+  it("takes what the brain takes", () => {
+    for (const ref of [
+      "ghcr.io/acme/room:1",
+      "localhost:5000/room",
+      "acme/room",
+      `ghcr.io/acme/room@sha256:${"a".repeat(64)}`,
+      `ghcr.io/acme/room:1@sha256:${"0".repeat(64)}`,
+      "",
+    ]) {
+      expect(ownImageProblem(ref), ref).toBeNull();
+    }
+  });
+
+  it("refuses what the brain refuses, saying how to write it", () => {
+    for (const ref of ["Acme/Room", "ghcr.io/acme/room:", "room@sha256:abc", "a b", "-room"]) {
+      expect(ownImageProblem(ref), ref).toMatch(/not an image reference/);
+    }
+    expect(ownImageProblem(`r/${"a".repeat(254)}`)).toMatch(/at most 255/);
   });
 });

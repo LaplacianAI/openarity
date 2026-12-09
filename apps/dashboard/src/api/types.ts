@@ -1048,6 +1048,11 @@ export type TeamSettingsRequest = {
      * of the team's own, and with a workspace size under 768 MB.
      */
     room_image?: RoomImage;
+    /**
+     * With `room_image` own: the image's reference. Left out, the stored one
+     * stays while the image stays own; leaving own clears it.
+     */
+    own_image?: string;
   };
   /**
    * Left out, the stored browser stays. `api_key` left out keeps the stored
