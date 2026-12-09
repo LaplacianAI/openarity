@@ -182,11 +182,30 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 	if err != nil || n != 4 {
 		t.Errorf("CountSaidInTree = %d, %v; want the tree's 4, the one never posted too", n, err)
 	}
+	// What a run showed is told too: words and surfaces share one limit.
+	if _, err := appendEvent(t, s, child, "w-1", "ui"); err != nil {
+		t.Fatal(err)
+	}
+	n, err = s.CountSaidInTree(t.Context(), root.ID)
+	if err != nil || n != 5 {
+		t.Errorf("CountSaidInTree after a ui event = %d, %v; want 5", n, err)
+	}
 	// On a channel, what reached the person: its own words, without the name
 	// its post carries, and not the one whose post failed.
 	told, err := s.ListRunSaid(t.Context(), child)
 	if err != nil || !slices.Equal(told, []string{"first", "second"}) {
 		t.Errorf("ListRunSaid = %q, %v; want what was posted", told, err)
+	}
+	// What it showed is told by the text its reply carries, without its
+	// name; the ui event above, never posted, is not.
+	shown, err := appendEvent(t, s, child, "w-1", "ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	say(t, s, child, shown, "billing: Agent | Spent\nTriage | 12")
+	told, err = s.ListRunSaid(t.Context(), child)
+	if err != nil || !slices.Equal(told, []string{"first", "second", "Agent | Spent\nTriage | 12"}) {
+		t.Errorf("ListRunSaid = %q, %v; want the shown text, without the name", told, err)
 	}
 
 	// On the dashboard the event is the delivery: every one is listed.
@@ -199,6 +218,10 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 	}
 	saysOnRun(t, s, direct.ID, "a")
 	saysOnRun(t, s, direct.ID, "b")
+	// A surface reaches nobody without its reply: none is listed.
+	if _, err := appendEvent(t, s, direct.ID, "w-1", "ui"); err != nil {
+		t.Fatal(err)
+	}
 	if told, err := s.ListRunSaid(t.Context(), direct.ID); err != nil || !slices.Equal(told, []string{"a", "b"}) {
 		t.Errorf("ListRunSaid with no channel = %q, %v", told, err)
 	}

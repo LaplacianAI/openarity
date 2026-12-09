@@ -117,19 +117,23 @@ func TestATreesLatestWorkIsReadAcrossItsRuns(t *testing.T) {
 	}
 	write(childRun, "tool_result", `{"name":"stripe__refund","output":"secret"}`)
 	write(childRun, "tool_call", `{"name":"stripe__refund","arguments":"{\"card\":\"4242\"}"}`)
+	write(childRun, "ui", `{"tool_call_id":"c2","agent":"billing","spec":{"version":"1.0","createSurface":{"surfaceId":"IBAN-77"}}}`)
 
 	got, err := s.ListTreeEventsTail(t.Context(), db.ListTreeEventsTailParams{RootRunID: root.ID, Lines: 30})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Kind != "tool_call" || got[0].AgentName != "billing" || got[1].Kind != "delegated" {
-		t.Fatalf("ListTreeEventsTail = %+v, want the call then the delegation, and no result", got)
+	if len(got) != 3 || got[0].Kind != "ui" || got[1].Kind != "tool_call" || got[1].AgentName != "billing" || got[2].Kind != "delegated" {
+		t.Fatalf("ListTreeEventsTail = %+v, want the surface, the call, then the delegation, and no result", got)
 	}
-	if strings.Contains(string(got[0].Payload), "4242") || !strings.Contains(string(got[0].Payload), "stripe__refund") {
-		t.Errorf("the call reads %s: want its name, never its arguments", got[0].Payload)
+	if strings.Contains(string(got[0].Payload), "IBAN-77") {
+		t.Errorf("the surface reads %s: want that it was shown, never its spec", got[0].Payload)
+	}
+	if strings.Contains(string(got[1].Payload), "4242") || !strings.Contains(string(got[1].Payload), "stripe__refund") {
+		t.Errorf("the call reads %s: want its name, never its arguments", got[1].Payload)
 	}
 	if one, err := s.ListTreeEventsTail(t.Context(), db.ListTreeEventsTailParams{RootRunID: root.ID, Lines: 1}); err != nil ||
-		len(one) != 1 || one[0].Kind != "tool_call" {
+		len(one) != 1 || one[0].Kind != "ui" {
 		t.Errorf("one line = %+v, %v; want the newest", one, err)
 	}
 }

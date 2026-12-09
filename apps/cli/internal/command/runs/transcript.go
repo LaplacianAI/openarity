@@ -213,6 +213,11 @@ func (t *transcript) event(f frame, p payload) error {
 		t.fileSent(p)
 	case "said":
 		t.toldPerson(p)
+	case "ui":
+		// The A2UI message is for a client that draws it: the dashboard, or a
+		// channel's text. A line says it was shown.
+		t.block()
+		t.line(t.paint.mark("›") + " " + t.clipAfter("› ", "showed the person a surface"))
 	case "asked":
 		t.asked(p)
 	case "answered":

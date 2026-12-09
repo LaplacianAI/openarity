@@ -240,6 +240,17 @@
         "status": { "type": "string", "enum": ["answered", "expired", "cancelled"] }
       }
     },
+    "ui": {
+      "type": "object",
+      "required": ["tool_call_id", "agent", "spec"],
+      "properties": {
+        "at": { "$ref": "#/$defs/envelope/properties/at" },
+        "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
+        "tool_call_id": { "type": "string", "description": "The call that showed it." },
+        "agent": { "type": "string", "description": "The agent of the run that showed it; for a delegate, not the one answering." },
+        "spec": { "type": "object", "description": "One A2UI 1.0 message, a createSurface with its components and data model. Kept as written, so a client reads what a newer brain wrote." }
+      }
+    },
     "custom": {
       "type": "object",
       "required": ["name"],

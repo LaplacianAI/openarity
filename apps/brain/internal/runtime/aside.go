@@ -252,7 +252,7 @@ func workLine(w db.ListTreeEventsTailRow) (string, bool) {
 		line = w.AgentName + " handed a task to " + p.Agent
 	case "tool_call":
 		// Each of these is an event of its own.
-		if p.Name == DelegateToolName || p.Name == ReplyToolName || p.Name == AskToolName || p.Name == PlanToolName {
+		if p.Name == DelegateToolName || p.Name == ReplyToolName || p.Name == ShowToolName || p.Name == AskToolName || p.Name == PlanToolName {
 			return "", false
 		}
 		line = w.AgentName + " called " + p.Name
@@ -264,6 +264,8 @@ func workLine(w db.ListTreeEventsTailRow) (string, bool) {
 		line = w.AgentName + "'s plan: " + strings.Join(items, "; ")
 	case "said":
 		line = w.AgentName + " told the person: " + p.Text
+	case "ui":
+		line = w.AgentName + " showed the person a table, list, choice or form"
 	case "asked":
 		line = w.AgentName + " asked the person: " + p.Question
 	case "finished":

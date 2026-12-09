@@ -263,6 +263,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	say, says, saying := b.replyFor(run, l, reach)
 	built.saying = saying
+	show, shows := b.showFor(run, saying)
 	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern)
 	if cannotAsk != nil {
 		built.Unavailable = append(built.Unavailable, *cannotAsk)
@@ -270,7 +271,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	var held catalogue
 	if a.ID != uuid.Nil {
 		held, err = b.tools(ctx, a.ID, l.Narrow,
-			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks}, gates, &built)
+			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks, show: shows}, gates, &built)
 		if err != nil {
 			built.Close()
 			return Built{}, err
@@ -363,7 +364,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	for _, t := range []struct {
 		tool agent.Tool
 		held bool
-	}{{say, says}, {question, asks}} {
+	}{{say, says}, {show, shows}, {question, asks}} {
 		if !t.held {
 			continue
 		}
@@ -709,7 +710,7 @@ var toolNameShape = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 // reservedFor is which of the brain's own tools a run holds, whose names an
 // MCP server's tool may not take.
-type reservedFor struct{ hub, web, browse, work, reply, ask bool }
+type reservedFor struct{ hub, web, browse, work, reply, ask, show bool }
 
 func reserved(name string, r reservedFor) bool {
 	switch name {
@@ -731,6 +732,8 @@ func reserved(name string, r reservedFor) bool {
 		return r.reply
 	case AskToolName:
 		return r.ask
+	case ShowToolName:
+		return r.show
 	}
 	if slices.Contains(BrowserToolNames, name) {
 		return r.browse

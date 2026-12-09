@@ -42,6 +42,7 @@ const (
 	KindSaid             Kind = "said"
 	KindAsked            Kind = "asked"
 	KindAnswered         Kind = "answered"
+	KindUI               Kind = "ui"
 	KindCustom           Kind = "custom"
 )
 
@@ -51,7 +52,7 @@ func Kinds() []Kind {
 		KindMessage, KindMessageConsumed, KindRunStarted, KindStepStarted,
 		KindTextMessageChunk, KindReasoningChunk, KindToolCallChunk, KindToolCallResult,
 		KindUsage, KindCompacted, KindRunFinished,
-		KindApprovalRequest, KindApprovalDecided, KindRunWaiting, KindFileSent, KindSaid, KindAsked, KindAnswered, KindCustom,
+		KindApprovalRequest, KindApprovalDecided, KindRunWaiting, KindFileSent, KindSaid, KindAsked, KindAnswered, KindUI, KindCustom,
 	}
 }
 
@@ -275,6 +276,19 @@ type Answered struct {
 	Status     string `json:"status"`
 }
 
+// UI is a run showing its person something to read or answer beyond words,
+// by the call that showed it (show): Spec is one A2UI message, a
+// createSurface with its components and data model, for a client to draw as
+// it can. A channel's person is sent it as text as well; a client that draws
+// none may show nothing.
+// Agent is the run's agent, which for a delegate is not the one answering.
+// Spec is kept as it came, so a client reads what a newer brain wrote.
+type UI struct {
+	ToolCallID string          `json:"tool_call_id"`
+	Agent      string          `json:"agent"`
+	Spec       json.RawMessage `json:"spec"`
+}
+
 // Custom is an event the catalog has no kind for: a server's own, named.
 type Custom struct {
 	Name  string          `json:"name"`
@@ -307,5 +321,6 @@ func (FileSent) Kind() Kind          { return KindFileSent }
 func (Said) Kind() Kind              { return KindSaid }
 func (Asked) Kind() Kind             { return KindAsked }
 func (Answered) Kind() Kind          { return KindAnswered }
+func (UI) Kind() Kind                { return KindUI }
 func (Custom) Kind() Kind            { return KindCustom }
 func (u Unknown) Kind() Kind         { return u.Of }

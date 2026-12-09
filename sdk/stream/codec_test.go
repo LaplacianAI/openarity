@@ -37,6 +37,7 @@ func samples() []Event {
 		Said{ToolCallID: "c3", Agent: "release", Text: "v0.4.0 is tagged"},
 		Asked{ToolCallID: "c4", QuestionID: "q1", Agent: "release", Question: "Tag v1.0.0 or v0.4.0?"},
 		Answered{QuestionID: "q1", ToolCallID: "c4", Status: "answered"},
+		UI{ToolCallID: "c5", Agent: "release", Spec: json.RawMessage(`{"version":"1.0","createSurface":{"surfaceId":"c5","components":[]}}`)},
 		Custom{Name: "wrap_up", Value: json.RawMessage(`{"left":40}`)},
 	}
 }

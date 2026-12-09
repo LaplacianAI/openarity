@@ -4,6 +4,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 
 ## Decisions worth not relitigating
 
+- **A run shows a surface as A2UI 1.0, and a channel reads it as text.**
+  `show` takes A2UI's basic catalog restricted to Text, Column, Row, Card,
+  List, Divider, ChoicePicker and TextField, plus Table, which the basic
+  catalog lacks (so the catalog is ours, `urn:openarity:a2ui:catalog:1`).
+  Unknown components and fields are refused, every binding must resolve, and
+  what is stored is re-encoded from what was checked, with hidden characters
+  removed. It is given only to runs that answer a channel: the dashboard
+  draws no surface yet and is sent no text, so a surface there would reach
+  nobody. A ChoicePicker or TextField does not park the run: the tool tells
+  the model to end its turn, and the person's next message, which any
+  message in that chat can be, answers it; parking waits for tappable
+  answers, and a surface asks one thing at most. It shares reply's limit of ten things a
+  tree tells (`CountSaidInTree` counts `ui` too), and a delegate's surface
+  reaches its parent's report as the text its channel was sent.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the
