@@ -32,7 +32,7 @@ var settingFlags = []string{
 	"compaction-messages", "compaction-tokens-min", "compaction-tokens-max", "hub", "no-hub",
 	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
-	"room-image",
+	"room-image", "own-image",
 	"browser", "browser-url", "browser-key-stdin", "no-browser-key",
 	"memory", "memory-user", "memory-max-chars", "memory-always-bytes", "memory-max-per-owner",
 }
@@ -42,7 +42,7 @@ var settingFlags = []string{
 var sandboxFlags = []string{
 	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
-	"room-image",
+	"room-image", "own-image",
 }
 
 // minMemoryMBStandard is the least workspace memory the standard room image
@@ -149,6 +149,7 @@ type settingsFlags struct {
 	diskMB        int32
 	noSize        bool
 	roomImage     string
+	ownImage      string
 
 	browser         string
 	browserURL      string
@@ -274,8 +275,10 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().Int32Var(&f.diskMB, "workspace-disk-mb", 0, "a workspace room's disk, 256 to 262144")
 	cmd.Flags().BoolVar(&f.noSize, "no-workspace-size", false, "return to the provider's own size, which also gives each conversation a new workspace")
 	cmd.Flags().StringVar(&f.roomImage, "room-image", "",
-		fmt.Sprintf("what the team's rooms start from: %s, or %s (a browser, Go and office tools, at least %d MB). A change gives each room a new one, without its files",
-			client.RoomImageLite, client.RoomImageStandard, minMemoryMBStandard))
+		fmt.Sprintf("what the team's rooms start from: %s; %s (a browser, Go and office tools, at least %d MB); or %s, an image of the team's own named by --own-image. A change gives each room a new one, without its files",
+			client.RoomImageLite, client.RoomImageStandard, minMemoryMBStandard, client.RoomImageOwn))
+	cmd.Flags().StringVar(&f.ownImage, "own-image", "",
+		"an image of the team's own for its rooms, built FROM one of Openarity's with the team's tools added, as Docker names it (ghcr.io/acme/room:1, or a digest); sets --room-image own. A new reference gives each room a new one, without its files")
 	cmd.Flags().StringVar(&f.browser, "browser", "",
 		"what runs drive pages in: none, browserless, steel, lightpanda, cdp, browserbase, hyperbrowser, anchor, kernel or brightdata")
 	cmd.Flags().StringVar(&f.browserURL, "browser-url", "",
@@ -405,7 +408,15 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 	case changed("stop-idle-minutes") && (f.idleMinutes < 1 || f.idleMinutes > 1440):
 		return fmt.Errorf("--stop-idle-minutes is a count of minutes, 1 to 1440, not %d", f.idleMinutes)
 	case changed("room-image") && !client.RoomImage(f.roomImage).Valid():
-		return fmt.Errorf("--room-image is %s or %s, not %q", client.RoomImageLite, client.RoomImageStandard, f.roomImage)
+		return fmt.Errorf("--room-image is %s, %s or %s, not %q", client.RoomImageLite, client.RoomImageStandard, client.RoomImageOwn, f.roomImage)
+	case changed("own-image") && strings.TrimSpace(f.ownImage) == "":
+		return errors.New("--own-image takes an image's reference, such as ghcr.io/acme/room:1; --room-image lite or standard leaves the team's own image")
+	case changed("own-image") && changed("room-image") && f.roomImage != string(client.RoomImageOwn):
+		return fmt.Errorf("--own-image is for --room-image %s; --room-image %s leaves the team's own image", client.RoomImageOwn, f.roomImage)
+	case f.roomImage == string(client.RoomImageOwn) && !changed("own-image"):
+		return fmt.Errorf("--room-image %s needs --own-image, the image's reference, such as ghcr.io/acme/room:1", client.RoomImageOwn)
+	case changed("own-image") && changed("e2b-template"):
+		return errors.New("--own-image cannot be used with --e2b-template: a template of the team's own is already its rooms' image")
 	case f.roomImage == string(client.RoomImageStandard) && changed("workspace-memory-mb") && f.memoryMB < minMemoryMBStandard:
 		return fmt.Errorf("--room-image %s needs --workspace-memory-mb of at least %d, not %d", client.RoomImageStandard, minMemoryMBStandard, f.memoryMB)
 	case changed("workspace-memory-mb") && (f.memoryMB < 256 || f.memoryMB > 65536):
@@ -674,6 +685,10 @@ func (f *settingsFlags) applySandbox(
 	if changed("room-image") {
 		img := client.RoomImage(f.roomImage)
 		s.RoomImage = &img
+	}
+	if changed("own-image") {
+		ref, own := strings.TrimSpace(f.ownImage), client.RoomImageOwn
+		s.OwnImage, s.RoomImage = &ref, &own
 	}
 	return &s
 }
@@ -974,6 +989,9 @@ func printSandbox(table *printer.Table, opts *cli.Options, s client.SandboxSetti
 		}
 		table.Row(label("sandbox key"), value(key))
 		table.Row(label("room image"), value(string(s.RoomImage)))
+		if s.OwnImage != nil {
+			table.Row(label("own image"), value(cli.Safe(*s.OwnImage)))
+		}
 		printWorkspaceLife(table, opts, s)
 	}
 }

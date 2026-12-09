@@ -1098,6 +1098,43 @@ func TestARefusalOutlivesACallerThatGaveUp(t *testing.T) {
 	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || rowOf(t, w).RoomID != room {
 		t.Fatal("the refused room was replaced or deleted")
 	}
+	asked := w.rooms.Asked()
+	outlives(t, asked[len(asked)-1], "stop")
+}
+
+// A room whose start the caller gives up on is deleted all the same: it is
+// useless and costs money, so the delete does not end with the caller.
+func TestAStartGivenUpOnStillDeletesItsRoom(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	gives := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, r.Context().Err()
+	})}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	connect := func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil }
+	k := keeper.New(w.store, w.secrets, connect, gives, keeper.Images{}, logger).Starting(2*time.Second, 10*time.Millisecond)
+
+	if _, err := k.Ensure(ctx, w.owner, w.team, want()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Ensure = %v, want context.Canceled", err)
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 1 {
+		t.Fatalf("created %d, deleted %v; want the room deleted", len(w.rooms.Created()), w.rooms.Deleted())
+	}
+	asked := w.rooms.Asked()
+	outlives(t, asked[len(asked)-1], "delete")
+}
+
+// outlives holds a cleanup to running on a live context of its own, bounded
+// by a deadline no later than the keeper's minute.
+func outlives(t *testing.T, a sandboxtest.Ask, op string) {
+	t.Helper()
+	if a.Op != op || a.Done != nil || a.Left <= 0 || a.Left > time.Minute {
+		t.Fatalf("%s asked as %+v, want a live context with at most a minute left", op, a)
+	}
 }
 
 // A room of a newer image than the brain, speaking more of the contract,

@@ -34,7 +34,7 @@ export function roomImageChoices(
 export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
   lite: "Node, Python and uv. Starts fastest.",
   standard: `Lite plus a browser (Chromium), Go, and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least ${STANDARD_MIN_GB} GB.`,
-  own: "Your team's own image, built from one of ours with your tools added. It is set through the API.",
+  own: "Your team's own image, built from one of ours with your tools added. It is set with oa teams settings set --own-image, or through the API.",
 };
 
 /** The draft fields the room image is decided from. */

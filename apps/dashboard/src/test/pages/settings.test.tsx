@@ -1283,10 +1283,19 @@ describe("a team's room image", () => {
     const sandbox = await screen.findByRole("region", { name: "Sandbox" });
     const image = within(sandbox).getByRole("radiogroup", { name: "Room image" });
     expect(within(image).getByRole("radio", { name: "Own" })).toBeChecked();
-    expect(
-      within(sandbox).getByText(/Your team's own image.*Now ghcr\.io\/acme\/rooms:1\./),
-    ).toBeInTheDocument();
-    expect(within(sandbox).queryByText(/undefined/)).toBeNull();
+    expect(image).toHaveAccessibleDescription(
+      /^Your team's own image.* Now ghcr\.io\/acme\/rooms:1\. Workspaces/,
+    );
+    // A reference may run to 255 bytes with nowhere to break.
+    expect(within(sandbox).getByText("ghcr.io/acme/rooms:1")).toHaveClass("break-all");
+    expect(sandbox).not.toHaveTextContent(/undefined/);
+    expect(within(sandbox).queryByText(/reference is cleared/)).toBeNull();
+
+    // Leaving it says what is lost, as well as the rooms.
+    await userEvent.click(within(image).getByRole("radio", { name: "Lite" }));
+    const notice = within(sandbox).getByRole("status");
+    expect(notice).toHaveTextContent("Saving replaces every room");
+    expect(notice).toHaveTextContent(/reference is cleared, and Own leaves this list/);
   });
 
   it("says no room image while the team has no sandbox", async () => {

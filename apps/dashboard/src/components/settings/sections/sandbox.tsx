@@ -184,12 +184,13 @@ function RoomImageChoice({
 }: {
   view: RoomImageView;
   choices: readonly SegmentOption<RoomImage>[];
-  /** The stored own image's reference, said while own stays chosen. */
+  /** The stored own image's reference: said while own stays chosen, and cleared by leaving it. */
   ownImage: string | null;
   /** Whether saving would move to another sandbox, whose notice says the same. */
   providerChanged: boolean;
   onChange: (patch: Partial<SettingsDraft>) => void;
 }) {
+  const leavesOwn = ownImage !== null && view.image !== "own";
   return (
     <div className="space-y-4 border-t border-rule pt-4">
       <h3 className="text-sm font-medium">Rooms</h3>
@@ -204,14 +205,29 @@ function RoomImageChoice({
           onChange={(roomImage) => onChange({ roomImage })}
         />
         <p id="settings-room-image-hint" className="text-xs text-muted-foreground">
-          {view.own
-            ? "Your template is your rooms' image. Clear it to choose one here."
-            : `${ROOM_IMAGE_ABOUT[view.image]}${view.image === "own" && ownImage ? ` Now ${ownImage}.` : ""} Workspaces and command servers both start from it.`}
+          {view.own ? (
+            "Your template is your rooms' image. Clear it to choose one here."
+          ) : (
+            <>
+              {ROOM_IMAGE_ABOUT[view.image]}
+              {view.image === "own" && ownImage ? (
+                <>
+                  {" "}
+                  Now <span className="break-all font-mono">{ownImage}</span>.
+                </>
+              ) : null}{" "}
+              Workspaces and command servers both start from it.
+            </>
+          )}
         </p>
-        {view.replacesRooms && !providerChanged ? (
+        {(view.replacesRooms && !providerChanged) || leavesOwn ? (
           <Notice>
-            Saving replaces every room: each conversation gets a new workspace, without the files in
-            its old one, and each command server a new room.
+            {view.replacesRooms && !providerChanged
+              ? "Saving replaces every room: each conversation gets a new workspace, without the files in its old one, and each command server a new room. "
+              : null}
+            {leavesOwn
+              ? "Your own image's reference is cleared, and Own leaves this list: set it again with oa teams settings set --own-image, or through the API."
+              : null}
           </Notice>
         ) : null}
       </fieldset>

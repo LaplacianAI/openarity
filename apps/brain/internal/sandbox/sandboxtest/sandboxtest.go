@@ -25,6 +25,24 @@ import (
 // provider's carries its own token.
 const ProviderHeader = "X-Sandboxtest-Provider"
 
+// Ask is how a Stop or a Delete was asked: whether the context it came on
+// was already done, and how long it had left.
+type Ask struct {
+	Op, ID string
+	// Done is the context's error when the call came, nil while it was live.
+	Done error
+	// Left is the time to the context's deadline; zero with none.
+	Left time.Duration
+}
+
+func ask(ctx context.Context, op, id string) Ask {
+	a := Ask{Op: op, ID: id, Done: ctx.Err()}
+	if d, ok := ctx.Deadline(); ok {
+		a.Left = time.Until(d)
+	}
+	return a
+}
+
 // Rooms is a provider whose rooms are httptest servers.
 type Rooms struct {
 	// TokenEnv is the variable a room reads its bearer token from.
@@ -38,6 +56,7 @@ type Rooms struct {
 	starts  [][]string
 	stops   []string
 	resumes []string
+	asked   []Ask
 
 	// CreateErr, StartErr, DeleteErr, StopErr and ResumeErr fail those calls.
 	CreateErr, StartErr, DeleteErr, StopErr, ResumeErr error
@@ -154,8 +173,9 @@ func (r *Rooms) URL(_ context.Context, id string, _ int) (sandbox.Endpoint, erro
 	return sandbox.Endpoint{URL: rm.srv.URL, Header: http.Header{ProviderHeader: {"1"}}}, nil
 }
 
-func (r *Rooms) Delete(_ context.Context, id string) error {
+func (r *Rooms) Delete(ctx context.Context, id string) error {
 	r.mu.Lock()
+	r.asked = append(r.asked, ask(ctx, "delete", id))
 	if r.DeleteErr != nil {
 		err := r.DeleteErr
 		r.mu.Unlock()
@@ -177,9 +197,10 @@ func (r *Rooms) Delete(_ context.Context, id string) error {
 }
 
 // Stop stops the room: it answers nothing until it is resumed.
-func (r *Rooms) Stop(_ context.Context, id string) error {
+func (r *Rooms) Stop(ctx context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.asked = append(r.asked, ask(ctx, "stop", id))
 	if r.StopErr != nil {
 		return r.StopErr
 	}
@@ -214,6 +235,13 @@ func (r *Rooms) Stops() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.stops...)
+}
+
+// Asked is every Stop and Delete, in order, with its context's state.
+func (r *Rooms) Asked() []Ask {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Ask(nil), r.asked...)
 }
 
 func (r *Rooms) Resumes() []string {
