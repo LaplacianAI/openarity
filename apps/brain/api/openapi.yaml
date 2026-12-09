@@ -1427,7 +1427,9 @@ paths:
         A file a run hands the person is `file_sent`, and something it tells
         them while it works is `said`. A run that asks them something it
         cannot go on without says so in `asked`, waits in `run_waiting`, its
-        `reason` `question`, and hears how it ended in `answered`.
+        `reason` `question`, and hears how it ended in `answered`. Something
+        it shows them beyond words, a table, a list, a choice or a field, is
+        `ui`: one A2UI 1.0 message.
         Events the catalog has no kind for are `custom`, named by the kind
         the run recorded. The stream does not end: it follows the
         conversation until the client leaves, with a `: keep-alive` comment
@@ -7130,6 +7132,26 @@ components:
           type: string
         text:
           type: string
+    SessionEventUi:
+      type: object
+      description: |
+        The data of a `ui` frame on a session's stream. A run showing the person something beyond words with `show`: `spec` is one A2UI 1.0 message, a `createSurface` whose `catalogId` is `urn:openarity:a2ui:catalog:1` (the basic catalog's Text, Row, Column, Card, List, Divider, ChoicePicker and TextField, and Table), checked by the brain before it is stored. `agent` is the agent of the run that showed it, which for a delegate is not the one answering. Only a run answering a channel shows one, and it is posted to the channel as text; a conversation read only on the dashboard has none yet. A choice or a field, one at most, is answered by the person's next message.
+      required: [tool_call_id, agent, spec]
+      properties:
+        at:
+          type: string
+          format: date-time
+        run_id:
+          type: string
+          format: uuid
+        tool_call_id:
+          type: string
+          description: The call that showed it; the surface's `surfaceId` too.
+        agent:
+          type: string
+        spec:
+          type: object
+          additionalProperties: true
     SessionEventAsked:
       type: object
       description: |

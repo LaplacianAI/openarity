@@ -149,6 +149,11 @@ func TestEveryRecordedKindBecomesItsEvent(t *testing.T) {
 			eventRow(25, "answered", &run, `{"question_id":"q1","tool_call_id":"c11","status":"cancelled"}`),
 			stream.Answered{QuestionID: "q1", ToolCallID: "c11", Status: "cancelled"},
 		},
+		// As the runtime writes it (show.go): the A2UI message kept as it is.
+		{
+			eventRow(26, "ui", &run, `{"tool_call_id":"c12","agent":"release","spec":{"version":"1.0"}}`),
+			stream.UI{ToolCallID: "c12", Agent: "release", Spec: json.RawMessage(`{"version":"1.0"}`)},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.row.Kind, func(t *testing.T) {
@@ -188,6 +193,7 @@ func TestARowThatCannotBeReadIsAnError(t *testing.T) {
 		"a broken decision":  eventRow(9, "approval_decided", &run, `[`),
 		"a broken file sent": eventRow(10, "file_sent", &run, `[`),
 		"a broken said":      eventRow(11, "said", &run, `[`),
+		"a broken ui":        eventRow(12, "ui", &run, `[`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := envelopeOf(row); err == nil {

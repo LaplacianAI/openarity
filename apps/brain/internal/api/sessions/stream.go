@@ -205,6 +205,8 @@ func eventOf(row db.ListSessionEventsRow) (stream.Event, error) {
 		return decode[stream.Asked](row.Payload)
 	case "answered":
 		return decode[stream.Answered](row.Payload)
+	case "ui":
+		return decode[stream.UI](row.Payload)
 	}
 	return stream.Custom{Name: row.Kind, Value: row.Payload}, nil
 }

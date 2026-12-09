@@ -120,6 +120,12 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 // the write held together, and nothing else, so a post's latency is no other
 // tree's wait.
 func (r *replying) say(ctx context.Context, call, text string) (int32, error) {
+	return r.record(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text})
+}
+
+// record is say for what the tree tells its person in any form: a said event,
+// or a ui event, each counted in the one limit.
+func (r *replying) record(ctx context.Context, kind string, payload any) (int32, error) {
 	mu := sayingFor(r.run.RootRunID)
 	mu.Lock()
 	defer mu.Unlock()
@@ -131,7 +137,7 @@ func (r *replying) say(ctx context.Context, call, text string) (int32, error) {
 		return 0, fmt.Errorf("the person has been told %d things while this task went on, the most it tells them; "+
 			"keep the rest for your answer", repliesPerTree)
 	}
-	seq, err := r.note(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text})
+	seq, err := r.note(ctx, kind, payload)
 	if err != nil {
 		return 0, fmt.Errorf("nothing was sent: %w", err)
 	}
@@ -210,7 +216,7 @@ func replyText(s, prefix string) (string, error) {
 	}
 	s = strings.TrimSpace(b.String())
 	if s == "" {
-		return "", errors.New("there is nothing to send; say what to tell them")
+		return "", errNoWords
 	}
 	if most := maxReply - utf8.RuneCountInString(prefix); utf8.RuneCountInString(s) > most {
 		return "", fmt.Errorf("that is %d characters; one message is %d at most, so keep the rest for your answer",
@@ -227,6 +233,26 @@ const (
 	// flagTags is how many tags spell a flag, before the cancel tag.
 	flagTags = 5
 )
+
+// errNoWords is a message with nothing left in it to send.
+var errNoWords = errors.New("there is nothing to send; say what to tell them")
+
+// visible is s without what hidden drops, its line breaks kept and a tab a
+// space: what a surface stores, so a client that draws it draws only what a
+// person can see.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case hidden(r):
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // hidden is a character a person would not see that can still carry text to
 // whoever reads the reply next, a model among them: a control character, a

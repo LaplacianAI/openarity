@@ -1170,6 +1170,18 @@ func TestWhatTheRunSaidIsShownUnderALine(t *testing.T) {
 	}
 }
 
+// What the run showed is a line saying so, not the message a client draws.
+func TestWhatTheRunShowedIsOneLine(t *testing.T) {
+	stream := frameOf("1", "ui", `{"tool_call_id":"c1","agent":"release","spec":{"version":"1.0","createSurface":{"surfaceId":"c1","components":[]}}}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if !strings.HasPrefix(out, "› showed the person a surface\n") || strings.Contains(out, "createSurface") {
+		t.Errorf("out = %q", out)
+	}
+}
+
 // A question the run asked is a line saying so with the question under it,
 // made safe like an answer, and how it ended is a line of its own.
 func TestAQuestionAndItsEndAreShown(t *testing.T) {

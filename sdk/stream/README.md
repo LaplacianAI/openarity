@@ -82,6 +82,7 @@ with the envelope's `at` and `run_id` beside the event's own fields.
 | `said` | a run telling the person something while it works (`reply`), with the agent that said it |
 | `asked` | a run asking the person something and waiting (`ask`); their next message is the answer |
 | `answered` | how a question ended: `answered`, `expired` or `cancelled` |
+| `ui` | a run showing the person something beyond words (`show`): one A2UI 1.0 message in `spec`, for a client to draw as it can, with the agent that showed it |
 | `custom` | a server's own event, named |
 
 The names follow [AG-UI](https://docs.ag-ui.com/concepts/events)'s, so an

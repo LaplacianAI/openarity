@@ -75,10 +75,11 @@ SELECT EXISTS (
 SELECT r.agent_name, e.kind, e.payload, e.created_at
 FROM runs r
 CROSS JOIN LATERAL (
-    -- A call's arguments are never read: the work, not news of it.
-    SELECT ev.kind, (ev.payload - 'arguments'::text)::jsonb AS payload, ev.created_at, ev.seq FROM run_events ev
+    -- A call's arguments are never read: the work, not news of it; nor a
+    -- surface's spec, of which the line says only that it was shown.
+    SELECT ev.kind, (ev.payload - 'arguments'::text - 'spec'::text)::jsonb AS payload, ev.created_at, ev.seq FROM run_events ev
     WHERE ev.run_id = r.id
-      AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'asked', 'finished')
+      AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'ui', 'asked', 'finished')
     ORDER BY ev.seq DESC
     LIMIT sqlc.arg('lines')::int
 ) e
