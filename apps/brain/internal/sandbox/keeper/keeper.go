@@ -58,10 +58,12 @@ const (
 	// probeTimeout bounds one health check, of a room being reused or of
 	// one starting.
 	probeTimeout = 5 * time.Second
-	// restopTimeout bounds stopping again a room refused for its age: a stop
-	// is slower than a probe at some providers, and one cut short leaves the
-	// room running while its row says stopped.
-	restopTimeout = time.Minute
+	// cleanupTimeout bounds deleting a room that failed to start, or
+	// stopping again one refused for its age, on a context the caller's
+	// cancelling does not cut short: either is slower than a probe at some
+	// providers, and one cut short leaves a room running that nothing else
+	// will stop.
+	cleanupTimeout = time.Minute
 
 	// TokenKey is the key of a room's token in its secret.
 	TokenKey = "token"
@@ -826,7 +828,7 @@ func (k *Keeper) healthy(ctx context.Context, base sandbox.Endpoint, w Want, tok
 // money, and its row still says stopped, so nothing else would stop it
 // before the reaper deletes it.
 func (k *Keeper) restop(ctx context.Context, rooms sandbox.Rooms, row *db.SandboxRoom) {
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restopTimeout)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	if err := rooms.Stop(sctx, row.RoomID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
 		k.logger.WarnContext(ctx, "keeper: a room refused for its age was not stopped again",
@@ -837,7 +839,9 @@ func (k *Keeper) restop(ctx context.Context, rooms sandbox.Rooms, row *db.Sandbo
 // remove deletes a room this call made, on a context that survives the call
 // being cancelled; the room is useless and costs money.
 func (k *Keeper) remove(ctx context.Context, rooms sandbox.Rooms, roomID string) {
-	err := rooms.Delete(context.WithoutCancel(ctx), roomID)
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	err := rooms.Delete(dctx, roomID)
 	if err != nil && !errors.Is(err, sandbox.ErrNotFound) {
 		k.logger.WarnContext(ctx, "keeper: a room that failed to start was not deleted", "error", err)
 	}

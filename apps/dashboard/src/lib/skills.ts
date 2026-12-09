@@ -53,12 +53,12 @@ export type BuiltinNeed = "sandbox" | "standard";
 
 /**
  * What the team's rooms lack, or null. Nothing is said until the settings
- * are read, nor for an E2B template of the team's own, which is its rooms'
- * image and may well hold the tools.
+ * are read, nor for an E2B template or an image of the team's own, which is
+ * its rooms' image and may well hold the tools.
  */
 export function builtinNeeds(settings: TeamSettings | undefined): BuiltinNeed | null {
   if (!settings) return null;
   if ((settings.sandbox?.provider ?? "none") === "none") return "sandbox";
-  if (storedOwnTemplate(settings)) return null;
+  if (storedOwnTemplate(settings) || storedImage(settings) === "own") return null;
   return storedImage(settings) === "standard" ? null : "standard";
 }

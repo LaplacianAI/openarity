@@ -995,8 +995,9 @@ func TestARefusedServerRoomIsKept(t *testing.T) {
 	if _, err := k.Ensure(t.Context(), w.owner, w.team, want()); !errors.Is(err, sandbox.ErrRefused) {
 		t.Fatalf("Ensure = %v, want ErrRefused", err)
 	}
-	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 {
-		t.Fatalf("created %d, deleted %v; want the room kept", len(w.rooms.Created()), w.rooms.Deleted())
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || len(w.rooms.Stops()) != 0 || len(w.rooms.Resumes()) != 0 {
+		t.Fatalf("created %d, deleted %v, stops %v, resumes %v; want the room left as it was",
+			len(w.rooms.Created()), w.rooms.Deleted(), w.rooms.Stops(), w.rooms.Resumes())
 	}
 }
 
@@ -1014,10 +1015,15 @@ func TestAResumeTheProviderRefusesIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	old := rowOf(t, w).RoomID
+
 	w.rooms.ResumeErr = sandbox.ErrRefused
 	w.ensure(k, want())
-	if len(w.rooms.Created()) != 2 {
+	if len(w.rooms.Created()) != 2 || rowOf(t, w).RoomID == old {
 		t.Fatalf("%d rooms made, want the refused resume replaced", len(w.rooms.Created()))
+	}
+	if d := w.rooms.Deleted(); len(d) != 1 || d[0] != old {
+		t.Fatalf("deleted %v, want the old room %s", d, old)
 	}
 }
 
@@ -1053,6 +1059,44 @@ func TestARefusedStoppedRoomIsStoppedAgain(t *testing.T) {
 	w.ensure(k, workspace())
 	if len(w.rooms.Created()) != 1 || rowOf(t, w).StoppedAt != nil {
 		t.Fatal("the room was not resumed once it spoke the contract")
+	}
+}
+
+// A caller that gives up while a resumed room is being refused is still told
+// the refusal, and the room is still stopped again and kept: the refusal is
+// checked before the caller's context, and the stop outlives it.
+func TestARefusalOutlivesACallerThatGaveUp(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	w.ensure(w.keeper(), workspace())
+	room := rowOf(t, w).RoomID
+	if err := w.keeper().Stop(t.Context(), w.owner, w.team, idle); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The room answers its health check speaking no contract, and the
+	// caller gives up as it does.
+	gives := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	connect := func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil }
+	k := keeper.New(w.store, w.secrets, connect, gives, keeper.Images{}, logger).Starting(2*time.Second, 10*time.Millisecond)
+
+	if _, err := k.Ensure(ctx, w.owner, w.team, workspace()); !errors.Is(err, sandbox.ErrRefused) {
+		t.Fatalf("Ensure = %v, want ErrRefused", err)
+	}
+	if len(w.rooms.Stops()) != 2 || !w.rooms.IsStopped(room) {
+		t.Fatalf("stops %v, stopped %v; want the room stopped again", w.rooms.Stops(), w.rooms.IsStopped(room))
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || rowOf(t, w).RoomID != room {
+		t.Fatal("the refused room was replaced or deleted")
 	}
 }
 

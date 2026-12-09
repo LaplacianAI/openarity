@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { RoomImage, SandboxProvider, TeamSettings } from "@/api/types";
 import {
   hasOwnTemplate,
+  ROOM_IMAGE_ABOUT,
+  ROOM_IMAGES,
   type RoomImageDraft,
+  roomImageChoices,
   roomImageRequest,
   roomImageView,
   storedImage,
@@ -101,5 +104,40 @@ describe("roomImageRequest", () => {
         asSettings(stored("sandboxd")),
       ),
     ).toEqual({});
+  });
+});
+
+describe("an own image", () => {
+  const own: Pick<TeamSettings, "sandbox"> = {
+    sandbox: {
+      provider: "sandboxd",
+      url: null,
+      key_set: true,
+      room_image: "own",
+      own_image: "ghcr.io/acme/rooms:1",
+    },
+  };
+
+  it("has words for every image", () => {
+    for (const image of ["lite", "standard", "own"] as const) {
+      expect(ROOM_IMAGE_ABOUT[image]).toMatch(/\S/);
+    }
+  });
+
+  it("is offered only to a team that has one", () => {
+    expect(roomImageChoices(stored("sandboxd", "lite"))).toBe(ROOM_IMAGES);
+    expect(roomImageChoices(stored("sandboxd", "standard"))).toBe(ROOM_IMAGES);
+    expect(roomImageChoices(own).map((c) => c.value)).toEqual(["lite", "standard", "own"]);
+  });
+
+  it("is kept by a save that leaves it chosen, which sends no image", () => {
+    expect(roomImageRequest(draft({ roomImage: "own" }), asSettings(own))).toEqual({});
+  });
+
+  it("is left by choosing one of ours, which the brain takes as clearing it", () => {
+    expect(roomImageRequest(draft({ roomImage: "lite" }), asSettings(own))).toEqual({
+      room_image: "lite",
+    });
+    expect(roomImageView(draft({ roomImage: "lite" }), asSettings(own)).replacesRooms).toBe(true);
   });
 });
