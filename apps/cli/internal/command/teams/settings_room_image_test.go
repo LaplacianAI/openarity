@@ -79,6 +79,10 @@ func TestSettingsSetRefusesARoomImageItCannotSend(t *testing.T) {
 			[]string{"--e2b-template", "acme/ours"},
 		},
 		{
+			"template beside own, its reference stored", ownSaved, "--e2b-template cannot be used with --room-image own",
+			[]string{"--room-image", "own", "--e2b-template", "acme/ours"},
+		},
+		{
 			"standard under its memory", daytonaSaved, "needs --workspace-memory-mb of at least 768",
 			[]string{"--room-image", "standard", "--workspace-memory-mb", "512", "--workspace-cpus", "1", "--workspace-disk-mb", "1024"},
 		},
