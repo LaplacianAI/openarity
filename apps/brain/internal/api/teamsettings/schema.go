@@ -20,7 +20,7 @@ type search struct {
 }
 
 // sandbox is where the team's command MCP servers run. The key is never
-// shown; what a room starts from is the brain's choice, not the team's.
+// shown. A room starts from one of the brain's images, or the team's own.
 type sandbox struct {
 	Provider string  `json:"provider"`
 	URL      *string `json:"url"`
@@ -33,8 +33,10 @@ type sandbox struct {
 	// WorkspaceSize is the team's size for its workspace rooms; null is the
 	// provider's own.
 	WorkspaceSize *size `json:"workspace_size"`
-	// RoomImage is the image the team's rooms start from: lite or standard.
-	RoomImage string `json:"room_image"`
+	// RoomImage is the image the team's rooms start from: lite, standard or
+	// own; OwnImage is the own image's reference, null with any other.
+	RoomImage string  `json:"room_image"`
+	OwnImage  *string `json:"own_image"`
 	// TemplateBuild is the room template the brain builds in an E2B team's
 	// account, when the team names none of its own; null otherwise, or when
 	// none has been asked for yet.
@@ -128,8 +130,12 @@ type sandboxRequest struct {
 	KeepHours     *int32       `json:"keep_hours"`
 	IdleMinutes   maybe[int32] `json:"idle_minutes"`
 	WorkspaceSize maybe[size]  `json:"workspace_size"`
-	// RoomImage is lite or standard; left out, the stored one stays.
+	// RoomImage is lite, standard or own; left out, the stored one stays.
 	RoomImage *string `json:"room_image"`
+	// OwnImage is the reference of the team's own image, built FROM one of
+	// the brain's, for room_image own; left out, the stored one stays while
+	// the image stays own.
+	OwnImage *string `json:"own_image"`
 }
 
 // size is a workspace room's memory, CPUs and disk.

@@ -557,6 +557,20 @@ describe("what the team's rooms need for one", () => {
     ).toBe("standard");
   });
 
+  it("asks nothing of a team whose own image may well hold the tools", () => {
+    expect(
+      builtinNeeds(
+        settingsWith({
+          provider: "sandboxd",
+          url: null,
+          key_set: true,
+          room_image: "own",
+          own_image: "ghcr.io/acme/rooms:1",
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it("asks nothing of a team whose own template is its rooms' image", () => {
     expect(
       builtinNeeds(

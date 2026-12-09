@@ -391,6 +391,36 @@ func TestTeamSettingsRefuseWhatTheAPIWould(t *testing.T) {
 			},
 			"team_settings_sandbox_room_image_memory",
 		},
+		"own with no reference": {
+			func(p *db.UpsertTeamSettingsParams) { own := "own"; p.SandboxRoomImage = &own },
+			"team_settings_sandbox_own_image",
+		},
+		"a reference with lite": {
+			func(p *db.UpsertTeamSettingsParams) { ref := "ghcr.io/acme/room:1"; p.SandboxOwnImage = &ref },
+			"team_settings_sandbox_own_image",
+		},
+		"an empty reference": {
+			func(p *db.UpsertTeamSettingsParams) {
+				own, ref := "own", ""
+				p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+			},
+			"team_settings_sandbox_own_image_length",
+		},
+		"a reference past 255 bytes": {
+			func(p *db.UpsertTeamSettingsParams) {
+				own, ref := "own", strings.Repeat("a", 256)
+				p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+			},
+			"team_settings_sandbox_own_image_length",
+		},
+		"own beside an own e2b template": {
+			func(p *db.UpsertTeamSettingsParams) {
+				own, ref, e2b, tpl, key := "own", "ghcr.io/acme/room:1", "e2b", "ours", uuid.New()
+				p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+				p.SandboxProvider, p.SandboxTemplate, p.SandboxSecretID = e2b, &tpl, &key
+			},
+			"team_settings_sandbox_own_image_no_template",
+		},
 	} {
 		t.Run(label, func(t *testing.T) {
 			p := settings(team.ID)
@@ -614,5 +644,128 @@ func TestRecordingADeletedSecretIsIdempotent(t *testing.T) {
 	}
 	if got := secretPaths(t, s); !samePaths(got, []string{path}) {
 		t.Errorf("tombstones = %v, want one at %q", got, path)
+	}
+}
+
+// A team on its own image keeps the reference, and an E2B team's template
+// built of it is kept as any other.
+func TestAnOwnImageAndItsTemplateAreKept(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "own")
+	p := settings(team.ID)
+	own, ref := "own", "ghcr.io/acme/room:1"
+	p.SandboxRoomImage, p.SandboxOwnImage = &own, &ref
+	if got := mustUpsertSettings(t, s, p); got.SandboxRoomImage != "own" || got.SandboxOwnImage == nil || *got.SandboxOwnImage != ref {
+		t.Fatalf("saved %q %v, want own %s", got.SandboxRoomImage, got.SandboxOwnImage, ref)
+	}
+	if _, err := s.SaveE2BTemplate(t.Context(), db.SaveE2BTemplateParams{
+		TeamID: team.ID, SandboxSecretID: uuid.New(), Name: "openarity-sandbox-own-f747beaa6f33", RoomImage: "own",
+		Status: "building", TemplateID: ptrTo("tpl"), BuildID: ptrTo("b1"),
+	}); err != nil {
+		t.Fatalf("SaveE2BTemplate of an own image: %v", err)
+	}
+}
+
+// A save that leaves the reference out keeps the one the table holds when it
+// runs, not one the caller read before: another save's new reference stays.
+// Only a save that clears it, moving to another image, forgets it.
+func TestASaveThatLeavesTheOwnImageOutKeepsTheNewestOne(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "own-race")
+	own, first, second, lite := "own", "ghcr.io/acme/room:1", "ghcr.io/acme/room:2", "lite"
+
+	p := settings(team.ID)
+	p.SandboxRoomImage, p.SandboxOwnImage = &own, &first
+	mustUpsertSettings(t, s, p)
+	p.SandboxOwnImage = &second
+	mustUpsertSettings(t, s, p)
+
+	stale := settings(team.ID)
+	if got := mustUpsertSettings(t, s, stale); got.SandboxRoomImage != "own" || got.SandboxOwnImage == nil || *got.SandboxOwnImage != second {
+		t.Fatalf("after a save that left it out: %q %v, want own %s", got.SandboxRoomImage, got.SandboxOwnImage, second)
+	}
+
+	back := settings(team.ID)
+	back.SandboxRoomImage, back.ClearOwnImage = &lite, true
+	if got := mustUpsertSettings(t, s, back); got.SandboxRoomImage != "lite" || got.SandboxOwnImage != nil {
+		t.Fatalf("after moving to lite: %q %v, want lite and no reference", got.SandboxRoomImage, got.SandboxOwnImage)
+	}
+}
+
+// Postgres checks the upsert's INSERT row against the image's pairing before
+// ON CONFLICT updates, even when a row is there. The INSERT row pairs on its
+// own, so a save that sends a reference alone, or own alone, is for the
+// stored row; and the row the update leaves is still checked, so a reference
+// sent for a team no longer on own is refused.
+func TestASaveForTheStoredOwnImageNeedsNotSendBoth(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "own-insert-row")
+	own, lite, first, second := "own", "lite", "ghcr.io/acme/room:1", "ghcr.io/acme/room:2"
+
+	p := settings(team.ID)
+	p.SandboxRoomImage, p.SandboxOwnImage = &own, &first
+	mustUpsertSettings(t, s, p)
+
+	alone := settings(team.ID)
+	alone.SandboxOwnImage = &second
+	if got := mustUpsertSettings(t, s, alone); got.SandboxRoomImage != "own" || *got.SandboxOwnImage != second {
+		t.Fatalf("a reference alone: %q %v, want own %s", got.SandboxRoomImage, got.SandboxOwnImage, second)
+	}
+
+	again := settings(team.ID)
+	again.SandboxRoomImage = &own
+	if got := mustUpsertSettings(t, s, again); got.SandboxRoomImage != "own" || *got.SandboxOwnImage != second {
+		t.Fatalf("own alone: %q %v, want own %s kept", got.SandboxRoomImage, got.SandboxOwnImage, second)
+	}
+
+	back := settings(team.ID)
+	back.SandboxRoomImage, back.ClearOwnImage = &lite, true
+	mustUpsertSettings(t, s, back)
+	stale := settings(team.ID)
+	stale.SandboxOwnImage = &first
+	_, err := s.UpsertTeamSettings(t.Context(), stale)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "team_settings_sandbox_own_image" {
+		t.Fatalf("a reference for a team now on lite = %v, want team_settings_sandbox_own_image to refuse it", err)
+	}
+}
+
+// A save that pairs badly is refused by the table for a team that has a
+// settings row, as every team made since StartTeamSettings has: the upsert
+// updates it, and the row it leaves is checked. Only a team with no row at
+// all gets the INSERT row, which pairs on its own and is lite with no
+// reference. The API refuses both first (checkOwnImage).
+func TestASaveThatPairsBadlyIsRefusedOrLite(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	own, ref := "own", "ghcr.io/acme/room:1"
+	for name, edit := range map[string]func(p *db.UpsertTeamSettingsParams){
+		"own with no reference": func(p *db.UpsertTeamSettingsParams) { p.SandboxRoomImage = &own },
+		"a reference with lite": func(p *db.UpsertTeamSettingsParams) { p.SandboxOwnImage = &ref },
+	} {
+		t.Run(name, func(t *testing.T) {
+			team := mustCreate(t, s, "pair-"+name)
+			p := settings(team.ID)
+			edit(&p)
+			_, err := s.UpsertTeamSettings(t.Context(), p)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.ConstraintName != "team_settings_sandbox_own_image" {
+				t.Fatalf("with a settings row: %v, want team_settings_sandbox_own_image to refuse it", err)
+			}
+
+			if _, err := s.Pool().Exec(t.Context(), `DELETE FROM team_settings WHERE team_id = $1`, team.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := mustUpsertSettings(t, s, p); got.SandboxRoomImage != "lite" || got.SandboxOwnImage != nil {
+				t.Fatalf("with no row: saved %q %v, want lite and no reference", got.SandboxRoomImage, got.SandboxOwnImage)
+			}
+		})
 	}
 }
