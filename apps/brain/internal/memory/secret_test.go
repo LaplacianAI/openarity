@@ -54,6 +54,14 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"a camelCase password", "dbPassword=hunter2"},
 		{"a camelCase API key", "stripeApiKey=" + fakeTail[:24]},
 		{"a camelCase token", "githubToken: " + fakeTail[:24]},
+		{"a password that starts with a slash", "password=/Zx9!k#2"},
+		{"a token in another scheme", "token: abc://" + fakeTail[:16]},
+		{"a webhook address", "secret=https://hooks.slack.com/services/T0/B0/" + fakeTail[:24]},
+		{"an address with a query", "token: https://api.example.com/v1?key=" + fakeTail[:20]},
+		{"an address with a name in it", "token: https://bot@api.example.com/hooks"},
+		{"an address with a fragment", "token: https://app.example.com/#access=" + fakeTail[:20]},
+		{"an address with no host", "token: https:///" + fakeTail[:20]},
+		{"a name run into is", "passwordis hunter2!"},
 	}
 	for _, c := range secrets {
 		t.Run(c.name, func(t *testing.T) {
@@ -79,6 +87,8 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"a plural name", "passwords: hunter2xx and the like are banned"},
 		{"a path", "pwd=/srv/app"},
 		{"an address", "Secret: https://wiki.example.com/secrets"},
+		{"an address ending a sentence", "The secret: https://wiki.example.com/security/secrets."},
+		{"a path in brackets", "Deploys run from the app's dir (pwd=/srv/app)."},
 	}
 	for _, c := range facts {
 		t.Run(c.name, func(t *testing.T) {

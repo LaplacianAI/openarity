@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
@@ -30,8 +31,8 @@ var secretShapes = []struct {
 // always, and "password: …" or "my password is …" when the value has a
 // digit or a symbol, so "password: rotate it every 90 days" is a fact and
 // "password: hunter2!" is not. A key or token's value is long as well. A
-// value that is a path or an address ("/srv/app", "https://…") says where
-// a secret is, not what. The name must end a word, and may end a longer
+// value that only says where something is ("/srv/app", a wiki's address) is
+// not a secret; see where. The name must end a word, and may end a longer
 // one, as DB_PASSWORD, GITHUB_TOKEN or dbPassword do: a separator follows
 // it, so "passwords:" and "tokens:" are not one. This is a net for the
 // usual shapes, not every way a secret can be written.
@@ -63,9 +64,28 @@ func LooksSecret(text string) string {
 	return ""
 }
 
-// where is a value that says where something is: a path or an address.
+// plainPath is a path of plain names: letters, digits, dots, hyphens and
+// underscores between its slashes.
+var plainPath = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+/?$`)
+
+// where is a value that says where something is, not what: a path of plain
+// names, or a web address with no name, password, query or fragment in it
+// and at most two parts to its path. A longer address can carry its secret
+// in the path, as a webhook's does.
 func where(value string) bool {
-	return strings.HasPrefix(value, "/") || strings.Contains(value, "://")
+	value = strings.TrimRight(value, ".,;:!?)")
+	if plainPath.MatchString(value) {
+		return true
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	path := strings.Trim(u.Path, "/")
+	return path == "" || strings.Count(path, "/") < 2
 }
 
 // unlikeAWord is a character a word in a sentence does not hold: a digit or

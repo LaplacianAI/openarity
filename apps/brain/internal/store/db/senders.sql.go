@@ -250,6 +250,47 @@ func (q *Queries) FindPendingSenderName(ctx context.Context, arg FindPendingSend
 	return sender_name, err
 }
 
+const forgetLostChannelUserMemberships = `-- name: ForgetLostChannelUserMemberships :exec
+DELETE FROM team_members tm
+WHERE tm.user_id = $1
+  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1)
+`
+
+// A lost channel user's memberships, then their memory requests, then their
+// memories: deleted before the user, one statement each, in the order a
+// memory request being finished holds them. Left to the user's cascade, the
+// user's row would be locked first, and a finish inserting a memory waits
+// on it while holding the membership the cascade waits on.
+func (q *Queries) ForgetLostChannelUserMemberships(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetLostChannelUserMemberships, userID)
+	return err
+}
+
+const forgetLostChannelUserMemories = `-- name: ForgetLostChannelUserMemories :exec
+DELETE FROM memories m
+WHERE m.user_id = $1::uuid
+  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1)
+`
+
+func (q *Queries) ForgetLostChannelUserMemories(ctx context.Context, dollar_1 uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetLostChannelUserMemories, dollar_1)
+	return err
+}
+
+const forgetLostChannelUserMemoryRequests = `-- name: ForgetLostChannelUserMemoryRequests :exec
+DELETE FROM memory_requests r
+WHERE r.user_id = $1::uuid
+  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1)
+`
+
+func (q *Queries) ForgetLostChannelUserMemoryRequests(ctx context.Context, dollar_1 uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetLostChannelUserMemoryRequests, dollar_1)
+	return err
+}
+
 const linkChannelSender = `-- name: LinkChannelSender :exec
 INSERT INTO channel_senders (channel_id, sender_ref, user_id)
 VALUES ($1, $2, $3)

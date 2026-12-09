@@ -34,14 +34,17 @@ WHERE id = sqlc.arg(id) AND status = 'queued';
 -- the cursor, so a page of requests the model keeps failing on does not
 -- hide the ones behind it.
 -- name: ListUnstartedMemoryRequests :many
-SELECT id, created_at FROM memory_requests
+SELECT id, team_id, created_at FROM memory_requests
 WHERE status = 'queued' AND created_at < now() - make_interval(secs => sqlc.arg(after_seconds)::int)
   AND (created_at, id) > (sqlc.arg(after_created)::timestamptz, sqlc.arg(after_id)::uuid)
 ORDER BY created_at, id
 LIMIT sqlc.arg(page_size);
 
 -- Requests refused or found a duplicate a while ago: nothing points at them,
--- and their text is what someone said.
+-- and their text is what someone said. A person forgetting their requests
+-- at the same moment may delete some of the same rows in another order;
+-- should the two deadlock, Postgres ends one, and the next hour's purge, or
+-- the person asking again, deletes what it left.
 -- name: DeleteSettledMemoryRequests :execrows
 DELETE FROM memory_requests
 WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => sqlc.arg(after_days)::int);

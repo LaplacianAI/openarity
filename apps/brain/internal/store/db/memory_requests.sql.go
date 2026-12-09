@@ -63,7 +63,10 @@ WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval
 `
 
 // Requests refused or found a duplicate a while ago: nothing points at them,
-// and their text is what someone said.
+// and their text is what someone said. A person forgetting their requests
+// at the same moment may delete some of the same rows in another order;
+// should the two deadlock, Postgres ends one, and the next hour's purge, or
+// the person asking again, deletes what it left.
 func (q *Queries) DeleteSettledMemoryRequests(ctx context.Context, afterDays int32) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteSettledMemoryRequests, afterDays)
 	if err != nil {
@@ -392,7 +395,7 @@ func (q *Queries) ListOwnerWaitingMemories(ctx context.Context, arg ListOwnerWai
 }
 
 const listUnstartedMemoryRequests = `-- name: ListUnstartedMemoryRequests :many
-SELECT id, created_at FROM memory_requests
+SELECT id, team_id, created_at FROM memory_requests
 WHERE status = 'queued' AND created_at < now() - make_interval(secs => $1::int)
   AND (created_at, id) > ($2::timestamptz, $3::uuid)
 ORDER BY created_at, id
@@ -408,6 +411,7 @@ type ListUnstartedMemoryRequestsParams struct {
 
 type ListUnstartedMemoryRequestsRow struct {
 	ID        uuid.UUID
+	TeamID    uuid.UUID
 	CreatedAt time.Time
 }
 
@@ -429,7 +433,7 @@ func (q *Queries) ListUnstartedMemoryRequests(ctx context.Context, arg ListUnsta
 	var items []ListUnstartedMemoryRequestsRow
 	for rows.Next() {
 		var i ListUnstartedMemoryRequestsRow
-		if err := rows.Scan(&i.ID, &i.CreatedAt); err != nil {
+		if err := rows.Scan(&i.ID, &i.TeamID, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

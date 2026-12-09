@@ -245,6 +245,29 @@ SELECT (SELECT count(*) FROM linked) AS linked,
 -- name: FindPendingSenderName :one
 SELECT sender_name FROM pending_senders WHERE channel_id = $1 AND sender_ref = $2;
 
+-- A lost channel user's memberships, then their memory requests, then their
+-- memories: deleted before the user, one statement each, in the order a
+-- memory request being finished holds them. Left to the user's cascade, the
+-- user's row would be locked first, and a finish inserting a memory waits
+-- on it while holding the membership the cascade waits on.
+-- name: ForgetLostChannelUserMemberships :exec
+DELETE FROM team_members tm
+WHERE tm.user_id = $1
+  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1);
+
+-- name: ForgetLostChannelUserMemoryRequests :exec
+DELETE FROM memory_requests r
+WHERE r.user_id = $1::uuid
+  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1);
+
+-- name: ForgetLostChannelUserMemories :exec
+DELETE FROM memories m
+WHERE m.user_id = $1::uuid
+  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1);
+
 -- DeleteLostChannelUser deletes a channel user no sender speaks as any more:
 -- one whose last binding was moved to somebody else or removed. Nobody can
 -- log in as one, so with no binding it is a member of the team that can do

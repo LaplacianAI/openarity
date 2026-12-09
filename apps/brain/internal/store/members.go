@@ -56,6 +56,15 @@ func tidy(ctx context.Context, q *db.Queries, moved bool, from *uuid.UUID, to uu
 	if !moved || from == nil || *from == to {
 		return nil
 	}
+	// What the user's delete would cascade to, first, in memory's order:
+	// the membership, the requests, the memories, then the user.
+	for _, forget := range []func(context.Context, uuid.UUID) error{
+		q.ForgetLostChannelUserMemberships, q.ForgetLostChannelUserMemoryRequests, q.ForgetLostChannelUserMemories,
+	} {
+		if err := forget(ctx, *from); err != nil {
+			return fmt.Errorf("forgetting the channel user %s left with no sender: %w", *from, err)
+		}
+	}
 	if _, err := q.DeleteLostChannelUser(ctx, *from); err != nil {
 		return fmt.Errorf("deleting the channel user %s left with no sender: %w", *from, err)
 	}

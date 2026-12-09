@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,7 +30,7 @@ func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
 		return nil
 	}
 	return s.store.InTx(ctx, func(q *db.Queries) error {
-		if err := holdMember(ctx, q, id); err != nil {
+		if err := holdAskersMembership(ctx, q, id); err != nil {
 			return err
 		}
 		req, err := q.ClaimMemoryRequest(ctx, id)
@@ -41,19 +40,20 @@ func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
 		if err != nil {
 			return fmt.Errorf("holding the memory request: %w", err)
 		}
-		done, err := s.finish(ctx, q, req, o)
+		r, err := s.settle(ctx, q, req, o)
 		if err != nil {
 			return err
 		}
-		return q.FinishMemoryRequest(ctx, done)
+		return q.FinishMemoryRequest(ctx, r.params(req.ID))
 	})
 }
 
-// holdMember takes a person's own request's membership, before its row. A
+// holdAskersMembership takes the membership of the person a request is for,
+// when it is for their own memory, before the request's row. A
 // request's team, scope and person never change, so the membership read
 // here is the one settle checks. One gone, or a request gone, is left to
 // the claim and settle that follow.
-func holdMember(ctx context.Context, q *db.Queries, id uuid.UUID) error {
+func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) error {
 	req, err := q.GetMemoryRequest(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -69,11 +69,6 @@ func holdMember(ctx context.Context, q *db.Queries, id uuid.UUID) error {
 		return fmt.Errorf("holding the person's membership: %w", err)
 	}
 	return nil
-}
-
-func (s *Sorter) finish(ctx context.Context, q *db.Queries, req db.MemoryRequest, o Outcome) (db.FinishMemoryRequestParams, error) {
-	r, err := s.settle(ctx, q, req, o)
-	return r.params(req.ID), err
 }
 
 // settled is how a request finished.
@@ -121,6 +116,8 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 	// the owner's locks, as writing one does: requests finished at once see
 	// each other's.
 	if err := memory.HoldOwner(ctx, q, req.TeamID, owner); err != nil {
+		// HoldOwner is NotFound only for a person's own memory, when they
+		// are no longer in the team.
 		if memory.KindOf(err) == memory.NotFound {
 			return refusal(memory.MayNotKeep), nil
 		}
@@ -156,7 +153,7 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 
 	draft := memory.Draft{Text: o.Text, Always: req.Always, ValidUntil: until}
 	if owner.Scope == memory.User {
-		if may, err := s.mayKeep(ctx, st); err != nil || !may {
+		if may, err := mayKeep(ctx, st.q, st.req.TeamID, st.owner.UserID); err != nil || !may {
 			return refusal(memory.MayNotKeep), err
 		}
 	}
@@ -202,7 +199,7 @@ func (s *Sorter) repeats(ctx context.Context, st settling, o Outcome) (settled, 
 	if m.ValidUntil.Valid {
 		until = m.ValidUntil.Time.Format(time.DateOnly)
 	}
-	ended := until != "" && until < s.today(st.set.Timezone).Time.Format(time.DateOnly)
+	ended := until != "" && until < s.heldDay(st.set.Timezone).Time.Format(time.DateOnly)
 	if ended || !(fact{always: m.Always, until: until}).flagsMatch(asked) {
 		return settled{}, nil
 	}
@@ -247,7 +244,7 @@ func (s *Sorter) active(ctx context.Context, r ownerLists, team uuid.UUID, owner
 	agentID, sessionID, userID := owner.IDs()
 	rows, err := r.ListOwnerActiveMemories(ctx, db.ListOwnerActiveMemoriesParams{
 		TeamID: team, Scope: string(owner.Scope), AgentID: agentID, SessionID: sessionID, UserID: userID,
-		Today: s.today(set.Timezone), PageSize: set.MaxPerOwner,
+		Today: s.heldDay(set.Timezone), PageSize: set.MaxPerOwner,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("reading the owner's memories: %w", err)
@@ -265,7 +262,7 @@ func (s *Sorter) waiting(ctx context.Context, r ownerLists, team uuid.UUID, owne
 	agentID, sessionID, _ := owner.IDs()
 	rows, err := r.ListOwnerWaitingMemories(ctx, db.ListOwnerWaitingMemoriesParams{
 		TeamID: team, Scope: string(owner.Scope), AgentID: agentID, SessionID: sessionID,
-		Today: s.today(set.Timezone), PageSize: set.MaxPerOwner,
+		Today: s.heldDay(set.Timezone), PageSize: set.MaxPerOwner,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("reading the owner's memories waiting for approval: %w", err)
@@ -273,10 +270,10 @@ func (s *Sorter) waiting(ctx context.Context, r ownerLists, team uuid.UUID, owne
 	return rows, nil
 }
 
-// today is the day a memory's last day is held to while it is sorted: the
+// heldDay is the day a memory's last day is held to while it is sorted: the
 // team's, or UTC's, which memories are read by, whichever is later. A last
 // day before it has passed.
-func (s *Sorter) today(zoneName string) pgtype.Date {
+func (s *Sorter) heldDay(zoneName string) pgtype.Date {
 	now := s.now()
 	day := now.In(zone(zoneName)).Format(time.DateOnly)
 	if utc := now.UTC().Format(time.DateOnly); utc > day {
@@ -314,21 +311,6 @@ func (s *Sorter) same(ctx context.Context, st settling, d memory.Draft) (settled
 	return settled{}, nil
 }
 
-// fact is what makes two memories say the same: their text, whether every
-// prompt carries them, and their last day ("" for none).
-type fact struct {
-	text   string
-	always bool
-	until  string
-}
-
-// same is the same text but for case and spacing, with the same flags.
-func (f fact) same(o fact) bool {
-	return f.flagsMatch(o) && strings.EqualFold(oneLine(f.text), oneLine(o.text))
-}
-
-func (f fact) flagsMatch(o fact) bool { return f.always == o.always && f.until == o.until }
-
 // target is the memory the outcome replaces or corrects, read again now: one
 // gone, replaced or another owner's since it was asked is refused.
 func (s *Sorter) target(ctx context.Context, st settling, o Outcome) (*db.Memory, string, error) {
@@ -355,16 +337,22 @@ func (s *Sorter) until(day, zoneName string) (*time.Time, error) {
 	if err != nil {
 		return nil, fmt.Errorf("its end date %q is not a date", day)
 	}
-	if day < s.today(zoneName).Time.Format(time.DateOnly) {
+	if day < s.heldDay(zoneName).Time.Format(time.DateOnly) {
 		return nil, fmt.Errorf("its end date %s has passed", day)
 	}
 	return &t, nil
 }
 
+// memberMay asks whether a member may do something; the store does, and a
+// transaction.
+type memberMay interface {
+	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
+}
+
 // mayKeep is whether the person who asked may keep a memory of their own,
 // as they may write one by hand: a guest, or someone who has left, may not.
-func (s *Sorter) mayKeep(ctx context.Context, st settling) (bool, error) {
-	may, err := st.q.MemberMay(ctx, db.MemberMayParams{TeamID: st.req.TeamID, UserID: st.owner.UserID, Action: memory.WriteAction})
+func mayKeep(ctx context.Context, r memberMay, team, user uuid.UUID) (bool, error) {
+	may, err := r.MemberMay(ctx, db.MemberMayParams{TeamID: team, UserID: user, Action: memory.WriteAction})
 	if err != nil {
 		return false, fmt.Errorf("checking the person may keep a memory: %w", err)
 	}

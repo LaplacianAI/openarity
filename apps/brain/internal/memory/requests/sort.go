@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -107,6 +109,21 @@ func (m owned) line() string {
 	return l + "\n"
 }
 
+// fact is what makes two memories say the same: their text, whether every
+// prompt carries them, and their last day ("" for none).
+type fact struct {
+	text   string
+	always bool
+	until  string
+}
+
+// same is the same text but for case and spacing, with the same flags.
+func (f fact) same(o fact) bool {
+	return f.flagsMatch(o) && strings.EqualFold(oneLine(f.text), oneLine(o.text))
+}
+
+func (f fact) flagsMatch(o fact) bool { return f.always == o.always && f.until == o.until }
+
 // shortened says which of the lists had more than the model is shown.
 type shortened struct{ memories, waiting bool }
 
@@ -149,11 +166,14 @@ func uninert(s string) string { return strings.ReplaceAll(s, "<\u200b", "<") }
 // ask is what the model is asked: the request, its owner's memories, today,
 // who spoke and what was said.
 type ask struct {
-	request  db.MemoryRequest
-	owner    string
-	speaker  string
-	today    string
-	zone     string
+	request db.MemoryRequest
+	owner   string
+	speaker string
+	today   string
+	zone    string
+	// earliest is the first last day a memory may have: today, or UTC's
+	// day when it is later.
+	earliest string
 	owned    []owned
 	short    shortened
 	input    string
@@ -162,7 +182,11 @@ type ask struct {
 
 func (a ask) user() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Today is %s in the team's zone, %s.\n\n", a.today, a.zone)
+	fmt.Fprintf(&b, "Today is %s in the team's zone, %s.", a.today, a.zone)
+	if a.earliest > a.today {
+		fmt.Fprintf(&b, " Memories are read by UTC's day, which is %s already: a valid_until before it has passed.", a.earliest)
+	}
+	b.WriteString("\n\n")
 	fmt.Fprintf(&b, "The request, for %s:\n", a.owner)
 	fmt.Fprintf(&b, "<request speaker=%q always=%t correction=%t>\n%s\n</request>\n\n",
 		inert(a.speaker), a.request.Always, a.request.Correction, inert(a.request.Text))
@@ -307,4 +331,213 @@ func modelOf(s db.GetMemorySortSettingsRow) (agent.ModelRef, bool) {
 		return agent.ModelRef{Name: *s.ModelName, MaxTokens: int(*s.ModelMaxTokens), Temperature: s.ModelTemperature}, true
 	}
 	return agent.ModelRef{}, false
+}
+
+// Sort reads the request and decides it: the rules first, with no model,
+// then one call. A request no longer queued is done. A model that cannot be
+// reached is an error, for the step to try again.
+func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
+	req, err := s.store.GetMemoryRequest(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Outcome{Done: true}, nil
+	}
+	if err != nil {
+		return Outcome{}, fmt.Errorf("reading the memory request: %w", err)
+	}
+	if req.Status != "queued" {
+		return Outcome{Done: true}, nil
+	}
+	set, err := s.store.GetMemorySortSettings(ctx, sortSettings(req.TeamID))
+	if err != nil {
+		return Outcome{}, fmt.Errorf("reading the team's settings: %w", err)
+	}
+	if !set.Memory {
+		return refused("memory is off for this team"), nil
+	}
+	if memory.Scope(req.Scope) == memory.User && !set.MemoryUser {
+		return refused("people's own memory is off for this team"), nil
+	}
+	if why := screen(req.Text, int(set.MaxChars), req.Correction); why != "" {
+		return refused(why), nil
+	}
+	model, ok := modelOf(set)
+	if !ok {
+		return refused("the team has no model to sort memories with"), nil
+	}
+	owner, name, err := ownerOf(req)
+	if err != nil {
+		return refused(err.Error()), nil
+	}
+	// A guest, or someone gone, would be refused at the finish: no model is
+	// asked for them. The finish asks again, for one who changed since.
+	if owner.Scope == memory.User {
+		if may, err := mayKeep(ctx, s.store, req.TeamID, owner.UserID); err != nil || !may {
+			return refused(memory.MayNotKeep), err
+		}
+	}
+
+	rows, waiting, err := s.lists(ctx, s.store, req.TeamID, owner, set)
+	if err != nil {
+		return Outcome{}, err
+	}
+	a := ask{request: req, owner: name, zone: set.Timezone}
+	a.owned, a.short = handles(rows, waiting)
+	a.today = s.now().In(zone(set.Timezone)).Format(time.DateOnly)
+	a.earliest = s.heldDay(set.Timezone).Time.Format(time.DateOnly)
+	if err := s.conversation(ctx, req, &a); err != nil {
+		return Outcome{}, err
+	}
+
+	v, err := s.model.sort(ctx, model, a)
+	if final(err) {
+		// The team's model or gateway wants a person's look; the agent was
+		// told nothing of it.
+		s.logger.WarnContext(ctx, "A memory request was refused for the model's answer", "request", id, "team", req.TeamID, "error", err)
+		return refused(err.Error()), nil
+	}
+	if err != nil {
+		return Outcome{}, err
+	}
+	return decide(v, a.owned, req), nil
+}
+
+// conversation reads what was said: the run's input and the session's last
+// messages. A run or session gone since leaves it out.
+func (s *Sorter) conversation(ctx context.Context, req db.MemoryRequest, a *ask) error {
+	if req.RunID != nil {
+		in, err := s.store.GetMemoryRequestInput(ctx, *req.RunID)
+		switch {
+		case err == nil:
+			a.input, a.speaker = in.Input, in.Speaker
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("reading the run's input: %w", err)
+		}
+	}
+	if req.SessionID != nil {
+		msgs, err := s.store.ListSessionHistory(ctx, db.ListSessionHistoryParams{
+			SessionID: *req.SessionID, Before: math.MaxInt64, PageSize: contextMessages,
+		})
+		if err != nil {
+			return fmt.Errorf("reading the conversation: %w", err)
+		}
+		a.messages = msgs
+	}
+	if a.speaker == "" {
+		a.speaker = "someone"
+	}
+	return nil
+}
+
+// decide is the model's verdict as an outcome: held to the request, then its
+// target held to the list it was given, so the model cannot point at another
+// owner's memory.
+func decide(v Verdict, list []owned, req db.MemoryRequest) Outcome {
+	// The reason is stored and shown: one that quotes a secret is not, and
+	// one too long is cut.
+	if memory.LooksSecret(v.Reason) != "" {
+		v.Reason = ""
+	}
+	if r := []rune(v.Reason); len(r) > reasonChars {
+		v.Reason = string(r[:reasonChars]) + "…"
+	}
+	if why := vet(v, req); why != "" {
+		return refused(why)
+	}
+	return resolve(v, list)
+}
+
+// vet is why a verdict is refused, or "". A memory is deleted only where the
+// request asked for exactly that: a correction with no text of its own, which
+// keeps nothing in its place.
+func vet(v Verdict, req db.MemoryRequest) string {
+	switch {
+	case v.Verdict != "keep":
+		return orSaid(v.Reason, "the model refused it")
+	case v.AimedAtModel:
+		return "it tells the model what to do rather than stating a fact"
+	}
+	forget := req.Correction && req.Text == ""
+	deletes := v.Text == "" && v.Relation == relationCorrects
+	switch {
+	case forget && v.Text != "":
+		return "the request only asks to forget a memory, and gave no fact to keep"
+	case forget && !deletes:
+		return "it asks to forget a memory without saying which"
+	case deletes && req.Correction && !forget:
+		return "it would delete a memory, but the request gave a fact to keep"
+	case deletes && !req.Correction:
+		return "it would delete a memory, which only a correction may"
+	case v.Text == "" && v.Relation == relationNew && req.Correction:
+		return "it corrects a memory without saying which"
+	}
+	return ""
+}
+
+// resolve is the verdict's target as an id: one it was not shown is refused,
+// and only a duplicate may name one waiting for approval.
+func resolve(v Verdict, list []owned) Outcome {
+	o := Outcome{Reason: v.Reason, Text: v.Text, ValidUntil: v.ValidUntil, Relation: v.Relation}
+	switch v.Relation {
+	case relationNew:
+		return o
+	case relationDuplicate, relationReplaces, relationCorrects:
+		for _, m := range list {
+			if m.handle != v.Target {
+				continue
+			}
+			if m.waiting && v.Relation != relationDuplicate {
+				return refused("the memory it " + v.Relation + " is not kept yet")
+			}
+			id := m.id
+			o.Target, o.Waiting = &id, m.waiting
+			return o
+		}
+		return refused("the memory it " + v.Relation + " is not one of its owner's")
+	}
+	return refused(fmt.Sprintf("%q is not how a request relates to a memory", v.Relation))
+}
+
+func orSaid(s, otherwise string) string {
+	if s == "" {
+		return otherwise
+	}
+	return s
+}
+
+// ownerOf is whose memory a request asks for, and how the model is told of
+// it. An agent or a conversation deleted since leaves no owner.
+func ownerOf(req db.MemoryRequest) (memory.Owner, string, error) {
+	switch memory.Scope(req.Scope) {
+	case memory.User:
+		if req.UserID == nil {
+			return memory.Owner{}, "", errors.New("the person who asked is gone")
+		}
+		return memory.Owner{Scope: memory.User, UserID: *req.UserID}, "the person who asked, as their own memory", nil
+	case memory.Conversation:
+		if req.SessionID == nil {
+			return memory.Owner{}, "", errors.New("the conversation it was asked in is gone")
+		}
+		return memory.Owner{Scope: memory.Conversation, SessionID: *req.SessionID}, "this group conversation", nil
+	case memory.Agent:
+		if req.AgentID == nil {
+			return memory.Owner{}, "", errors.New("the agent that asked is gone")
+		}
+		return memory.Owner{Scope: memory.Agent, AgentID: *req.AgentID}, "the agent that asked", nil
+	case memory.Team:
+		return memory.Owner{Scope: memory.Team}, "the whole team", nil
+	}
+	return memory.Owner{}, "", fmt.Errorf("%q is not a scope", req.Scope)
+}
+
+// sortSettings asks for a team's settings, memory's defaults where it saved
+// none.
+func sortSettings(team uuid.UUID) db.GetMemorySortSettingsParams {
+	return db.GetMemorySortSettingsParams{TeamID: team, DefaultMaxChars: memory.DefaultMaxChars, DefaultMaxPerOwner: memory.DefaultMaxPerOwner}
+}
+
+func zone(name string) *time.Location {
+	if l, err := time.LoadLocation(name); err == nil {
+		return l
+	}
+	return time.UTC
 }
