@@ -1276,6 +1276,13 @@ describe("a team's room image", () => {
     };
     expect(draftOf(OWN)).toMatchObject({ roomImage: "own", ownImage: "ghcr.io/acme/rooms:1" });
     expect(isDirty("sandbox", draftOf(OWN), OWN)).toBe(false);
+    // A reference typed and left for another image is never sent, so it is no change.
+    expect(
+      isDirty("sandbox", { ...draftOf(SANDBOXD), ownImage: "ghcr.io/acme/rooms:1" }, SANDBOXD),
+    ).toBe(false);
+    expect(isDirty("sandbox", { ...draftOf(OWN), ownImage: "ghcr.io/acme/rooms:2" }, OWN)).toBe(
+      true,
+    );
     expect(sandboxOf(ask({ keepHours: "48" }, OWN))).not.toHaveProperty("room_image");
     expect(sandboxOf(ask({ keepHours: "48" }, OWN))).not.toHaveProperty("own_image");
 
