@@ -1,4 +1,5 @@
 import type { RoomImage, TeamSettings, TeamSettingsRequest } from "@/api/types";
+import type { SegmentOption } from "@/components/choices";
 import type { SettingsDraft } from "@/lib/team-settings/draft";
 import { mbOf } from "@/lib/team-settings/workspace";
 
@@ -11,15 +12,29 @@ export const STANDARD_MIN_MB = 768;
 const STANDARD_MIN_GB = STANDARD_MIN_MB / 1024;
 
 /** The images a team chooses from, as the page offers them. */
-export const ROOM_IMAGES = [
+export const ROOM_IMAGES: readonly SegmentOption<RoomImage>[] = [
   { value: "lite", label: "Lite" },
   { value: "standard", label: "Standard" },
-] as const satisfies readonly { value: RoomImage; label: string }[];
+];
+
+/**
+ * The choices for a stored team. Own is offered only to a team that has it,
+ * which may keep it or leave it for Lite or Standard; the page cannot yet
+ * name a new image.
+ */
+export function roomImageChoices(
+  stored: Pick<TeamSettings, "sandbox">,
+): readonly SegmentOption<RoomImage>[] {
+  return storedImage(stored) === "own"
+    ? [...ROOM_IMAGES, { value: "own", label: "Own" }]
+    : ROOM_IMAGES;
+}
 
 /** What each image has, said under the choice. */
 export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
   lite: "Node, Python and uv. Starts fastest.",
   standard: `Lite plus a browser (Chromium), Go, and office tools for Word, Excel, PowerPoint and PDF. Needs a workspace of at least ${STANDARD_MIN_GB} GB.`,
+  own: "Your team's own image, built from one of ours with your tools added. It is set through the API.",
 };
 
 /** The draft fields the room image is decided from. */

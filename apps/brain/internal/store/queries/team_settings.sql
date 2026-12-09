@@ -22,7 +22,7 @@ INSERT INTO team_settings (
     improvement_replay_minutes, improvement_replay_daily,
     sandbox_keep_hours, sandbox_idle_minutes,
     sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb,
-    sandbox_room_image,
+    sandbox_room_image, sandbox_own_image,
     memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner
 ) VALUES (
     sqlc.arg(team_id),
@@ -55,7 +55,16 @@ INSERT INTO team_settings (
     COALESCE(sqlc.narg(sandbox_keep_hours)::integer, 24), sqlc.narg(sandbox_idle_minutes),
     sqlc.narg(sandbox_workspace_memory_mb), sqlc.narg(sandbox_workspace_cpus), sqlc.narg(sandbox_workspace_disk_mb),
     -- Null keeps what is stored, or lite on a first save.
-    COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite'),
+    -- The image and its own reference pair in this row too: Postgres checks
+    -- the INSERT row against team_settings_sandbox_own_image before ON
+    -- CONFLICT turns it into the update below, even when a row is there. So
+    -- the row takes own only with a reference beside it, and is lite (and no
+    -- reference) otherwise: a save that sends own alone, or a reference alone,
+    -- is for the stored row, which the update pairs and the CHECK holds. Only
+    -- a team with no settings row keeps this row; the API validates first.
+    CASE WHEN COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') = 'own' AND sqlc.narg(sandbox_own_image)::text IS NULL
+        THEN 'lite' ELSE COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') END,
+    CASE WHEN COALESCE(sqlc.narg(sandbox_room_image)::text, 'lite') = 'own' THEN sqlc.narg(sandbox_own_image)::text END,
     -- Null keeps what is stored, or the default on a first save.
     COALESCE(sqlc.narg(memory)::bool, true), COALESCE(sqlc.narg(memory_user)::bool, true),
     COALESCE(sqlc.narg(memory_max_chars)::smallint, 500),
@@ -92,6 +101,12 @@ ON CONFLICT (team_id) DO UPDATE SET
     sandbox_workspace_disk_mb   = EXCLUDED.sandbox_workspace_disk_mb,
     -- Null keeps the stored image, as the improvement settings below do.
     sandbox_room_image          = COALESCE(sqlc.narg(sandbox_room_image)::text, team_settings.sandbox_room_image),
+    -- Null keeps what is stored, read in this statement rather than from
+    -- the caller's earlier read, so a save that leaves it out never undoes
+    -- another's new reference; a save that moves to lite or standard clears
+    -- it. The pairing with the image is the table's CHECK.
+    sandbox_own_image           = CASE WHEN sqlc.arg(clear_own_image)::bool THEN NULL
+        ELSE COALESCE(sqlc.narg(sandbox_own_image)::text, team_settings.sandbox_own_image) END,
     improvement_daily_passes = COALESCE(sqlc.narg(improvement_daily_passes)::smallint, team_settings.improvement_daily_passes),
     improvement_pass_tokens  = COALESCE(sqlc.narg(improvement_pass_tokens)::integer, team_settings.improvement_pass_tokens),
     improvement_pass_minutes = COALESCE(sqlc.narg(improvement_pass_minutes)::smallint, team_settings.improvement_pass_minutes),

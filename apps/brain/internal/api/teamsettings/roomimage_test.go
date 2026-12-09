@@ -75,7 +75,7 @@ func TestABadRoomImageIsRefusedAndNothingIsSaved(t *testing.T) {
 	}{
 		"not an image": {
 			body: `{` + sbx + `,"room_image":"gpu"}`,
-			says: "sandbox.room_image must be lite or standard",
+			says: "sandbox.room_image must be lite, standard or own",
 		},
 		"standard just under its floor": {
 			body: `{` + sbx + `,"room_image":"standard","workspace_size":{"memory_mb":767,"cpus":1,"disk_mb":1024}}`,
@@ -102,7 +102,7 @@ func TestABadRoomImageIsRefusedAndNothingIsSaved(t *testing.T) {
 		},
 		"not an image, with no provider": {
 			body: `{"provider":"none","room_image":"gpu"}`,
-			says: "sandbox.room_image must be lite or standard",
+			says: "sandbox.room_image must be lite, standard or own",
 		},
 		"standard with no provider and a template": {
 			body: `{"provider":"none","template":"ours","room_image":"standard"}`,

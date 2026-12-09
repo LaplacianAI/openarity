@@ -1,5 +1,5 @@
-import type { SandboxTemplateBuild, TeamSettings } from "@/api/types";
-import { Choice, Segments } from "@/components/choices";
+import type { RoomImage, SandboxTemplateBuild, TeamSettings } from "@/api/types";
+import { Choice, type SegmentOption, Segments } from "@/components/choices";
 import { Field } from "@/components/registry-bits";
 import { Notice, Section, type SectionProps } from "@/components/settings/section";
 import { Input } from "@/components/ui/input";
@@ -9,8 +9,8 @@ import type { SettingsDraft } from "@/lib/team-settings/draft";
 import {
   hasOwnTemplate,
   ROOM_IMAGE_ABOUT,
-  ROOM_IMAGES,
   type RoomImageView,
+  roomImageChoices,
   roomImageView,
 } from "@/lib/team-settings/room-image";
 import { keepLowered, providerChanged, sizeChanged } from "@/lib/team-settings/workspace";
@@ -177,10 +177,15 @@ function Workspaces({
  */
 function RoomImageChoice({
   view,
+  choices,
+  ownImage,
   providerChanged,
   onChange,
 }: {
   view: RoomImageView;
+  choices: readonly SegmentOption<RoomImage>[];
+  /** The stored own image's reference, said while own stays chosen. */
+  ownImage: string | null;
   /** Whether saving would move to another sandbox, whose notice says the same. */
   providerChanged: boolean;
   onChange: (patch: Partial<SettingsDraft>) => void;
@@ -194,14 +199,14 @@ function RoomImageChoice({
           label="Room image"
           describedBy="settings-room-image-hint"
           value={view.image}
-          options={ROOM_IMAGES}
+          options={choices}
           disabled={view.own}
           onChange={(roomImage) => onChange({ roomImage })}
         />
         <p id="settings-room-image-hint" className="text-xs text-muted-foreground">
           {view.own
             ? "Your template is your rooms' image. Clear it to choose one here."
-            : `${ROOM_IMAGE_ABOUT[view.image]} Workspaces and command servers both start from it.`}
+            : `${ROOM_IMAGE_ABOUT[view.image]}${view.image === "own" && ownImage ? ` Now ${ownImage}.` : ""} Workspaces and command servers both start from it.`}
         </p>
         {view.replacesRooms && !providerChanged ? (
           <Notice>
@@ -335,7 +340,13 @@ export function SandboxSection({
               onChange={(e) => set({ sandboxKey: e.target.value })}
             />
           </Field>
-          <RoomImageChoice view={image} providerChanged={moved} onChange={set} />
+          <RoomImageChoice
+            view={image}
+            choices={roomImageChoices(stored)}
+            ownImage={stored.sandbox?.own_image ?? null}
+            providerChanged={moved}
+            onChange={set}
+          />
           <Workspaces
             draft={draft}
             sizeChanged={sizeChanged(draft, stored)}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
@@ -124,6 +125,14 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 		SandboxWorkspaceCpus:     p.SandboxWorkspaceCpus,
 		SandboxWorkspaceDiskMb:   p.SandboxWorkspaceDiskMb,
 	}
+	// As the upsert's CASE: cleared, else the one sent, else the one stored.
+	switch {
+	case p.ClearOwnImage:
+	case p.SandboxOwnImage != nil:
+		row.SandboxOwnImage = p.SandboxOwnImage
+	case f.row != nil:
+		row.SandboxOwnImage = f.row.SandboxOwnImage
+	}
 	// The tables' defaults, as the upsert's COALESCEs have them.
 	row.SandboxRoomImage = "lite"
 	if f.row != nil && f.row.SandboxRoomImage != "" {
@@ -136,9 +145,18 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 	if p.SandboxKeepHours != nil {
 		row.SandboxKeepHours = *p.SandboxKeepHours
 	}
+	// The table's own-image pairing on the row the update leaves. How the
+	// query's INSERT row pairs is the store's to prove, on Postgres.
+	if (row.SandboxRoomImage == "own") != (row.SandboxOwnImage != nil) {
+		return db.TeamSetting{}, ownImageViolation
+	}
 	f.row = &row
 	return row, nil
 }
+
+// ownImageViolation is the table refusing a row whose image and own image do
+// not pair.
+var ownImageViolation = &pgconn.PgError{Code: "23514", ConstraintName: "team_settings_sandbox_own_image"}
 
 // Names are unique per team ignoring case, as agents_team_name_key has them.
 func (f *fakeStore) GetAgentByName(_ context.Context, p db.GetAgentByNameParams) (db.Agent, error) {
@@ -329,7 +347,8 @@ type wire struct {
 			CPUs     int32 `json:"cpus"`
 			DiskMB   int32 `json:"disk_mb"`
 		} `json:"workspace_size"`
-		RoomImage string `json:"room_image"`
+		RoomImage string  `json:"room_image"`
+		OwnImage  *string `json:"own_image"`
 		// A pointer, so a null is told from an object.
 		TemplateBuild *struct {
 			Name      string    `json:"name"`

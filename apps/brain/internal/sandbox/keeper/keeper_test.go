@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -764,7 +765,7 @@ func TestTheBrainChoosesTheRoomImage(t *testing.T) {
 	latest := keeper.Images{}
 	override := keeper.Images{Override: "registry.example/room:7", Commit: "abc1234"}
 	both := keeper.Images{Override: "registry.example/room:7", OverrideStandard: "registry.example/room:7-standard", Commit: "abc1234"}
-	lite, standard := sandbox.Lite, sandbox.Standard
+	lite, standard, own := sandbox.Lite, sandbox.Standard, sandbox.Own
 
 	for name, tc := range map[string]struct {
 		images   keeper.Images
@@ -792,8 +793,18 @@ func TestTheBrainChoosesTheRoomImage(t *testing.T) {
 		"standard's e2b template":          {commit, sandbox.E2B, "", standard, "openarity-sandbox-standard-abc1234"},
 		"standard's e2b, no commit":        {latest, sandbox.E2B, "", standard, "openarity-sandbox-standard-latest"},
 		"e2b's own template still wins":    {commit, sandbox.E2B, "ours", standard, "ours"},
+
+		"own on sandboxd is its reference":    {commit, sandbox.Sandboxd, "", own, ownRef},
+		"own ignores the operator's override": {both, sandbox.Sandboxd, "", own, ownRef},
+		"own on daytona says it is an image":  {commit, sandbox.Daytona, "", own, "image:" + ownRef},
+		"own's e2b template is its hash":      {commit, sandbox.E2B, "", own, "openarity-sandbox-own-f747beaa6f33"},
+		"own's e2b, any commit":               {latest, sandbox.E2B, "", own, "openarity-sandbox-own-f747beaa6f33"},
 	} {
-		if got := tc.images.For(tc.provider, tc.template, tc.image); got != tc.want {
+		shape := sandbox.Shape{Image: tc.image}
+		if tc.image == own {
+			shape.OwnRef = ownRef
+		}
+		if got := tc.images.For(tc.provider, tc.template, shape); got != tc.want {
 			t.Errorf("%s: image = %q, want %q", name, got, tc.want)
 		}
 	}
@@ -849,6 +860,268 @@ func TestATeamsRoomImageIsWhatItsRoomsStartFrom(t *testing.T) {
 	w.ensure(k, want())
 	if made = w.rooms.Created(); len(made) != 3 || made[2].Image != "ghcr.io/laplacianai/openarity-sandbox:sha-abc1234" {
 		t.Fatalf("%d rooms made, the last from %q; want a third, from lite", len(made), made[len(made)-1].Image)
+	}
+}
+
+// ownRef is a team's own image, as tests name it.
+const ownRef = "ghcr.io/acme/room:1"
+
+// useOwnImage puts the team on its own image, ref.
+func (w *world) useOwnImage(ref string) {
+	w.t.Helper()
+	if _, err := w.store.Pool().Exec(w.t.Context(),
+		`UPDATE team_settings SET sandbox_room_image = 'own', sandbox_own_image = $2 WHERE team_id = $1`, w.team, ref); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A team on its own image gets rooms of it, once they say they speak the
+// brain's contract; a new reference is a new room.
+func TestAnOwnImagesRoomStartsFromItsReference(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	k := w.keeper()
+	w.useOwnImage(ownRef)
+
+	if got := call(t, w.ensure(k, want())); got != http.StatusOK {
+		t.Fatalf("the own image's room answered %d", got)
+	}
+	if made := w.rooms.Created(); len(made) != 1 || made[0].Image != ownRef {
+		t.Fatalf("rooms made = %+v, want one from %s", made, ownRef)
+	}
+
+	w.ensure(k, want())
+	if n := len(w.rooms.Created()); n != 1 {
+		t.Fatalf("%d rooms made: the own image's room was not reused", n)
+	}
+
+	w.useOwnImage("ghcr.io/acme/room:2")
+	w.ensure(k, want())
+	if made := w.rooms.Created(); len(made) != 2 || made[1].Image != "ghcr.io/acme/room:2" {
+		t.Fatalf("rooms made = %+v, want the new reference's room", made)
+	}
+}
+
+// An own image built FROM a tag older than the brain's contract is refused
+// as soon as its room answers, not after the start timeout, and leaves
+// neither a room nor a row: rebuilding the image is the only way on.
+func TestAnOwnImageOlderThanTheContractIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
+
+	for name, said := range map[string]string{
+		"says nothing":        "",
+		"says less":           strconv.Itoa(sandbox.RoomContract - 1),
+		"says no number":      "one",
+		"says too much":       "99999999999999999999",
+		"says a sign":         "+1",
+		"says past 16 bits":   "70000",
+		"says less than none": "-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.rooms.Contract = said
+			w.useOwnImage(ownRef)
+
+			// A start timeout far past any slow CI: a refusal that waited it
+			// out is told from one at the first answer.
+			k := w.keeper().Starting(time.Minute, 10*time.Millisecond)
+			began := time.Now()
+			_, err := k.Ensure(t.Context(), w.owner, w.team, want())
+			if !errors.Is(err, sandbox.ErrRefused) || !strings.Contains(err.Error(), "rebuild the image FROM") ||
+				!strings.Contains(err.Error(), "under a new tag or digest") {
+				t.Fatalf("Ensure = %v, want ErrRefused saying to rebuild under a new tag", err)
+			}
+			if took := time.Since(began); took > 30*time.Second {
+				t.Errorf("refused after %s: the start timeout was waited out", took)
+			}
+			if w.rooms.Live() != 0 || len(w.rooms.Deleted()) != 1 {
+				t.Errorf("%d rooms live, %d deleted; want the room deleted", w.rooms.Live(), len(w.rooms.Deleted()))
+			}
+			if n := countRows(t, w, `SELECT count(*) FROM sandbox_rooms WHERE team_id = $1`, w.team); n != 0 {
+				t.Errorf("%d rooms recorded", n)
+			}
+		})
+	}
+}
+
+// A running own-image workspace whose image a contract bump leaves behind is
+// refused, never replaced: replacing it would delete the files the model
+// wrote, for a room refused again. Once the image speaks the contract, the
+// same room is used.
+func TestARefusedRunningRoomKeepsItsFiles(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, workspace())
+	room := rowOf(t, w).RoomID
+
+	w.rooms.SetContract(strconv.Itoa(sandbox.RoomContract - 1))
+	if _, err := k.Ensure(t.Context(), w.owner, w.team, workspace()); !errors.Is(err, sandbox.ErrRefused) || errors.Is(err, sandbox.ErrReplaced) {
+		t.Fatalf("Ensure = %v, want ErrRefused and no replacement", err)
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || len(w.rooms.Stops()) != 0 || len(w.rooms.Resumes()) != 0 {
+		t.Fatalf("created %d, deleted %v, stops %v, resumes %v; want the room left as it was",
+			len(w.rooms.Created()), w.rooms.Deleted(), w.rooms.Stops(), w.rooms.Resumes())
+	}
+	if row := rowOf(t, w); row.RoomID != room || row.StoppedAt != nil {
+		t.Fatalf("row = %+v, want the same running room", row)
+	}
+
+	w.rooms.SetContract(strconv.Itoa(sandbox.RoomContract))
+	w.ensure(k, workspace())
+	if len(w.rooms.Created()) != 1 || rowOf(t, w).RoomID != room {
+		t.Fatal("the room was not used again once it spoke the contract")
+	}
+}
+
+// A command server's own-image room is kept when refused, as a workspace is:
+// replacing it would make a room refused again.
+func TestARefusedServerRoomIsKept(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, want())
+
+	w.rooms.SetContract("")
+	if _, err := k.Ensure(t.Context(), w.owner, w.team, want()); !errors.Is(err, sandbox.ErrRefused) {
+		t.Fatalf("Ensure = %v, want ErrRefused", err)
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || len(w.rooms.Stops()) != 0 || len(w.rooms.Resumes()) != 0 {
+		t.Fatalf("created %d, deleted %v, stops %v, resumes %v; want the room left as it was",
+			len(w.rooms.Created()), w.rooms.Deleted(), w.rooms.Stops(), w.rooms.Resumes())
+	}
+}
+
+// The provider refusing to resume a room is another refusal: that room is
+// replaced, as before, own image or not.
+func TestAResumeTheProviderRefusesIsReplaced(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, want())
+	if err := k.Stop(t.Context(), w.owner, w.team, idle); err != nil {
+		t.Fatal(err)
+	}
+
+	old := rowOf(t, w).RoomID
+
+	w.rooms.ResumeErr = sandbox.ErrRefused
+	w.ensure(k, want())
+	if len(w.rooms.Created()) != 2 || rowOf(t, w).RoomID == old {
+		t.Fatalf("%d rooms made, want the refused resume replaced", len(w.rooms.Created()))
+	}
+	if d := w.rooms.Deleted(); len(d) != 1 || d[0] != old {
+		t.Fatalf("deleted %v, want the old room %s", d, old)
+	}
+}
+
+// A stopped own-image workspace is resumed to be asked, and refused, kept
+// with its files and stopped again: its row still says stopped, so nothing
+// else would stop it.
+func TestARefusedStoppedRoomIsStoppedAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	k := w.keeper()
+	w.ensure(k, workspace())
+	room := rowOf(t, w).RoomID
+	if err := k.Stop(t.Context(), w.owner, w.team, idle); err != nil {
+		t.Fatal(err)
+	}
+
+	w.rooms.SetContract("")
+	if _, err := k.Ensure(t.Context(), w.owner, w.team, workspace()); !errors.Is(err, sandbox.ErrRefused) {
+		t.Fatalf("Ensure = %v, want ErrRefused", err)
+	}
+	if len(w.rooms.Resumes()) != 1 || len(w.rooms.Stops()) != 2 || !w.rooms.IsStopped(room) {
+		t.Fatalf("resumes %v, stops %v, stopped %v; want resumed once and stopped again",
+			w.rooms.Resumes(), w.rooms.Stops(), w.rooms.IsStopped(room))
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || rowOf(t, w).StoppedAt == nil {
+		t.Fatal("the stopped room was replaced, deleted or marked running")
+	}
+
+	w.rooms.SetContract(strconv.Itoa(sandbox.RoomContract))
+	w.ensure(k, workspace())
+	if len(w.rooms.Created()) != 1 || rowOf(t, w).StoppedAt != nil {
+		t.Fatal("the room was not resumed once it spoke the contract")
+	}
+}
+
+// A caller that gives up while a resumed room is being refused is still told
+// the refusal, and the room is still stopped again and kept: the refusal is
+// checked before the caller's context, and the stop outlives it.
+func TestARefusalOutlivesACallerThatGaveUp(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract)
+	w.useOwnImage(ownRef)
+	w.ensure(w.keeper(), workspace())
+	room := rowOf(t, w).RoomID
+	if err := w.keeper().Stop(t.Context(), w.owner, w.team, idle); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The room answers its health check speaking no contract, and the
+	// caller gives up as it does.
+	gives := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	connect := func(sandbox.Provider, string, string) (sandbox.Rooms, error) { return w.rooms, nil }
+	k := keeper.New(w.store, w.secrets, connect, gives, keeper.Images{}, logger).Starting(2*time.Second, 10*time.Millisecond)
+
+	if _, err := k.Ensure(ctx, w.owner, w.team, workspace()); !errors.Is(err, sandbox.ErrRefused) {
+		t.Fatalf("Ensure = %v, want ErrRefused", err)
+	}
+	if len(w.rooms.Stops()) != 2 || !w.rooms.IsStopped(room) {
+		t.Fatalf("stops %v, stopped %v; want the room stopped again", w.rooms.Stops(), w.rooms.IsStopped(room))
+	}
+	if len(w.rooms.Created()) != 1 || len(w.rooms.Deleted()) != 0 || rowOf(t, w).RoomID != room {
+		t.Fatal("the refused room was replaced or deleted")
+	}
+}
+
+// A room of a newer image than the brain, speaking more of the contract,
+// is used: the brain asks for at least its own version.
+func TestAnOwnImageNewerThanTheBrainIsUsed(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = strconv.Itoa(sandbox.RoomContract + 1)
+	w.useOwnImage(ownRef)
+	if got := call(t, w.ensure(w.keeper(), want())); got != http.StatusOK {
+		t.Fatalf("a newer own image's room answered %d", got)
+	}
+}
+
+// The contract is asked only of an own image's rooms: the brain's images are
+// built at its commit, and an operator's mirror of one may say nothing.
+func TestTheBrainsImagesAreNotAskedTheContract(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.rooms.Contract = ""
+	if got := call(t, w.ensure(w.keeper(), want())); got != http.StatusOK {
+		t.Fatalf("a lite room that says no contract answered %d", got)
 	}
 }
 

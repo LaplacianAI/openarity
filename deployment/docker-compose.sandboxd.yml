@@ -84,7 +84,9 @@
 #   printf %s "$SANDBOXD_TOKEN" | oa teams settings set <team> \
 #       --sandbox sandboxd --sandbox-url http://<SANDBOXD_BIND>:9090 --sandbox-key-stdin
 #
-# The brain chooses the image; a team never names one.
+# The brain resolves a team's room image: lite or standard, or the team's own
+# image, which sandboxd pulls only if it is under SANDBOXD_IMAGES. Add a
+# team's registry there to let its own images run on this sandboxd.
 #
 # Memory is budgeted: a room gets 768 MiB, and a create that would take the
 # rooms past SANDBOXD_MEMORY_BUDGET is refused with 503. Its home, where npx
