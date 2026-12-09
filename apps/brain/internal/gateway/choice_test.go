@@ -3,12 +3,15 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
@@ -321,5 +324,79 @@ func TestAStepCarriesItsSurfaceOnlyWhenItReads(t *testing.T) {
 		if err := withDetail(&out, detail); err != nil || out.Surface != nil {
 			t.Errorf("%s: withDetail = %v, %+v; want text", name, err, out.Surface)
 		}
+	}
+}
+
+// Two first taps at once: both read the surface as open, and the index lets
+// one in. The one that lost is delivered again, not refused to the platform:
+// it is told what was chosen and starts nothing.
+func TestATapThatLosesTheRaceIsToldWhatWasChosen(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("tap-2", "")
+	_, ref := a.show(t, d, false)
+	a.store.rival = &db.InsertMessageParams{
+		ExternalID: "tap-1", Text: "Pause Digest? → Yes",
+		Choice: []byte(`{"surface":"` + ref + `","values":["y"]}`),
+	}
+	if err := a.deliver(t, tapOn(d, ref, `{"h":2}`, 1)); err != nil {
+		t.Fatalf("Deliver = %v, want the lost tap told, not an error", err)
+	}
+	m := a.store.stored[a.ch.ID.String()+"/tap-2"]
+	if !m.Answer || m.Choice != nil {
+		t.Errorf("the losing tap was stored as %+v", m)
+	}
+	if len(a.store.created) != 0 {
+		t.Errorf("the losing tap started %d runs", len(a.store.created))
+	}
+	if len(a.store.notices) != 1 || a.store.notices[0].Text != "Already answered: Pause Digest? → Yes" {
+		t.Errorf("notices = %+v", a.store.notices)
+	}
+}
+
+// Only a tap losing its surface's race is delivered again: any other
+// unique violation, or one on a message that is no tap, is the error it was.
+func TestOnlyALostTapIsDeliveredAgain(t *testing.T) {
+	t.Parallel()
+
+	race := &pgconn.PgError{Code: "23505", ConstraintName: "messages_one_choice_per_surface"}
+	other := &pgconn.PgError{Code: "23505", ConstraintName: "messages_channel_id_external_id_key"}
+	tapped := tapOn(delivery("t", ""), "r:1", "", 0)
+	typed := delivery("t", "hi")
+	for name, tc := range map[string]struct {
+		m    Delivery
+		err  error
+		want bool
+	}{
+		"a tap that lost":            {tapped, fmt.Errorf("store message: %w", race), true},
+		"a tap, another constraint":  {tapped, other, false},
+		"a typed message, the index": {typed, race, false},
+		"a tap, another error":       {tapped, errors.New("connection reset"), false},
+		"a tap, no error":            {tapped, nil, false},
+	} {
+		if got := lostTap(tc.m, tc.err); got != tc.want {
+			t.Errorf("%s: lostTap = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A tap nothing could answer now (no run working, and none can start) is
+// refused before it is stored, so the surface stays open.
+func TestATapNothingCanAnswerLeavesTheSurfaceOpen(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.store.noModel = true
+	d := delivery("tap-1", "")
+	_, ref := a.show(t, d, false)
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.store.stored) != 0 || len(a.store.notices) != 0 {
+		t.Errorf("stored %d, noticed %d; want the surface left open", len(a.store.stored), len(a.store.notices))
+	}
+	if !strings.Contains(a.log.String(), "no model") {
+		t.Errorf("the refusal does not say why: %s", a.log.String())
 	}
 }

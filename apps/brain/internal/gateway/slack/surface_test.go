@@ -242,3 +242,54 @@ func TestATapOnAChoiceThatChoosesNothingIsNothing(t *testing.T) {
 		})
 	}
 }
+
+// tapOriginal is the words a tap on a message of these markdown blocks keeps
+// to settle it under.
+func tapOriginal(t *testing.T, action string, blocks ...string) string {
+	t.Helper()
+	var bs []string
+	for _, b := range blocks {
+		raw, _ := json.Marshal(b)
+		bs = append(bs, `{"type":"markdown","text":`+string(raw)+`}`)
+	}
+	payload := `{"type":"block_actions","user":{"id":"U2147483697","username":"asha"},` +
+		`"trigger_id":"13345224609.738474920.8088930838d88f008e0",` +
+		`"container":{"type":"message","channel_id":"C2147483705","thread_ts":"1763544601.000300"},` +
+		`"channel":{"id":"C2147483705"},` +
+		`"message":{"type":"message","thread_ts":"1763544601.000300","blocks":[` + strings.Join(bs, ",") + `,{"type":"actions"}]},` +
+		`"response_url":"` + hookURL + `","actions":[` + action + `]}`
+	in := tap(t, payload)
+	var raw json.RawMessage
+	switch {
+	case in.Choice != nil:
+		raw = in.Choice.Handle
+	case in.Answer != nil:
+		raw = in.Answer.Handle
+	}
+	var h struct {
+		Original string `json:"original"`
+	}
+	if err := json.Unmarshal(raw, &h); err != nil {
+		t.Fatal(err)
+	}
+	return h.Original
+}
+
+// The words a settled message keeps are whole blocks, as many as fit, so a
+// table's code block is never cut open; a first block too long alone is cut
+// and its code block closed. An approval's one block is kept as it was.
+func TestASettledMessageKeepsWholeBlocks(t *testing.T) {
+	pick := `{"action_id":"openarity_pick:0","block_id":"choice:` + surfaceRef + `","value":"0","type":"button"}`
+	table := "```\n" + strings.Repeat("Triage  12\n", 300) + "```" // 3,307 characters
+	if got := tapOriginal(t, pick, "Spend this week", table, "Pause Digest?"); got != "Spend this week\n\n…" {
+		t.Errorf("kept %q, want the blocks that fit, then an ellipsis", got)
+	}
+	got := tapOriginal(t, pick, table)
+	if n := len([]rune(got)); n > 3000 || !strings.HasSuffix(got, "\n```") || strings.Count(got, "```") != 2 {
+		t.Errorf("a table too long alone kept %d characters, ending %q", n, got[len(got)-10:])
+	}
+	approve := `{"action_id":"openarity_approve","block_id":"approval:ap-1","value":"ap-1","type":"button"}`
+	if got := tapOriginal(t, approve, "I'd like to open an issue."); got != "I'd like to open an issue." {
+		t.Errorf("an approval kept %q", got)
+	}
+}

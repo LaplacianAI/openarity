@@ -66,8 +66,6 @@ func surfaceBlocks(sh *gateway.Shown, ref string) ([]block, bool) {
 		case surface.BlockText, surface.BlockList:
 			// A list's words are already its markdown.
 			md(b.Text)
-		default:
-			md(b.Text)
 		}
 	}
 	if len(out) > maxBlocks || words > messageLimits.Runes {
@@ -151,12 +149,13 @@ func fenced(columns []string, rows [][]string) string {
 // choiceOf reads a tap on a surface's choice: a button names its option, a
 // menu its selected one, and Send what the checkboxes or menu above it hold.
 // A tick before Send is nothing yet. ok is false for a tap on none of ours.
-func (p *interaction) choiceOf() (ref string, at []int, ok bool) {
+func (p *interaction) choiceOf() (string, []int, bool) {
 	for _, a := range p.Actions {
 		r, isChoice := strings.CutPrefix(a.BlockID, choicePrefix)
 		if !isChoice {
 			continue
 		}
+		var at []int
 		switch {
 		case strings.HasPrefix(a.ActionID, actionPick+":"):
 			at = positions(a.Value)

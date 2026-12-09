@@ -389,14 +389,7 @@ func withDetail(out *Outbound, detail []byte) error {
 // that is words, or for a surface that no longer reads, which is then sent
 // as the text it was stored with rather than given up.
 func shownOf(detail []byte) *Shown {
-	var d struct {
-		Surface json.RawMessage `json:"surface"`
-		By      string          `json:"by"`
-	}
-	if json.Unmarshal(detail, &d) != nil || len(d.Surface) == 0 {
-		return nil
-	}
-	s, _, err := surface.FromMessage(d.Surface)
+	s, d, err := surface.FromDetail(detail)
 	if err != nil {
 		return nil
 	}

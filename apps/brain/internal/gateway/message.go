@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
 type SessionKind string
@@ -115,12 +117,9 @@ type Choice struct {
 	Handle json.RawMessage
 }
 
-// The bounds of a Choice: a reply id is a run's id and a sequence, and a
-// surface has 12 options at most.
-const (
-	maxSurfaceRef = 64
-	maxOptions    = 12
-)
+// maxSurfaceRef bounds a Choice's surface: a reply id is a run's id and a
+// sequence.
+const maxSurfaceRef = 64
 
 // Decision is what a person chose on a request.
 type Decision string
@@ -183,8 +182,8 @@ func (in Inbound) Validate() error {
 			return errors.New("both an Answer and a Choice; a tap is one or the other")
 		case c.Surface == "" || len(c.Surface) > maxSurfaceRef:
 			return fmt.Errorf("a Choice names its surface in 1 to %d bytes", maxSurfaceRef)
-		case len(c.Options) == 0 || len(c.Options) > maxOptions:
-			return fmt.Errorf("a Choice names 1 to %d options", maxOptions)
+		case len(c.Options) == 0 || len(c.Options) > surface.MaxOptions:
+			return fmt.Errorf("a Choice names 1 to %d options", surface.MaxOptions)
 		}
 	}
 

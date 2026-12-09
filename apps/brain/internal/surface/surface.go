@@ -43,8 +43,10 @@ const (
 	maxCell       = 200
 	maxColumns    = 8
 	maxRows       = 50
-	maxOptions    = 12
-	maxID         = 64
+	// MaxOptions is the most a ChoicePicker has, and so the most a tap
+	// names.
+	MaxOptions = 12
+	maxID      = 64
 	// maxData is the data model, as the JSON the run wrote.
 	maxData = 16 << 10
 	// maxInput is everything a run sends for one surface.
@@ -500,15 +502,16 @@ func (s Surface) checkOne(c component) error {
 	case tableC:
 		return checkTable(c)
 	case choicePickerC:
-		if n := len(c.Options); n < 2 || n > maxOptions {
-			return fmt.Errorf("a ChoicePicker has 2 to %d options", maxOptions)
+		if n := len(c.Options); n < 2 || n > MaxOptions {
+			return fmt.Errorf("a ChoicePicker has 2 to %d options", MaxOptions)
 		}
 		values := make(map[string]bool, len(c.Options))
 		for _, o := range c.Options {
 			if o.Label == "" || o.Value == "" || runes(o.Label) > maxLabel || runes(o.Value) > maxLabel {
 				return fmt.Errorf("an option has a label and a value, each 1 to %d characters", maxLabel)
 			}
-			// A tap names its option by value, so two alike would be one.
+			// A tap's answer is stored, and read by the run, as the values
+			// chosen, so two alike would read as one.
 			if values[o.Value] {
 				return fmt.Errorf("two options have the value %q; each is its own", o.Value)
 			}

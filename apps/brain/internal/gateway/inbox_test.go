@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -52,6 +53,11 @@ type inboxStore struct {
 	notices []db.InsertNoticeParams
 	// pending is the requests waiting in every conversation.
 	pending []db.Approval
+	// rival is a tap on the same surface that another transaction commits
+	// while this one runs: the next choice inserted loses to it, and it is
+	// there once that transaction rolls back.
+	rival     *db.InsertMessageParams
+	committed []db.InsertMessageParams
 
 	stored   map[string]db.InsertMessageParams
 	ids      map[string]uuid.UUID
@@ -122,6 +128,9 @@ func (f *inboxStore) InTx(_ context.Context, fn func(Queries) error) error {
 	defer func() { f.inTx = false }()
 	if err := fn(f); err != nil {
 		f.stored, f.ids, f.sessions, f.attachments = stored, ids, sessions, attachments
+		for _, m := range f.committed {
+			f.stored[m.ChannelID.String()+"/"+m.ExternalID] = m
+		}
 		f.reserved = reserved
 		f.active, f.steers, f.created = active, steers, created
 		return err
@@ -331,11 +340,19 @@ func (f *inboxStore) InsertMessage(_ context.Context, arg db.InsertMessageParams
 	if _, seen := f.stored[key]; seen {
 		return uuid.Nil, pgx.ErrNoRows
 	}
-	// messages_one_choice_per_surface: not the arbiter, so an error.
+	// messages_one_choice_per_surface: not the arbiter, so an error, as
+	// pgx reports it.
 	if surface := choiceSurface(arg.Choice); surface != "" {
+		if f.rival != nil {
+			rival := *f.rival
+			rival.SessionID, rival.ChannelID = arg.SessionID, arg.ChannelID
+			f.committed = append(f.committed, rival)
+			f.rival = nil
+			return uuid.Nil, &pgconn.PgError{Code: "23505", ConstraintName: "messages_one_choice_per_surface"}
+		}
 		for _, m := range f.stored {
 			if m.SessionID == arg.SessionID && choiceSurface(m.Choice) == surface {
-				return uuid.Nil, errors.New("duplicate key value violates unique constraint \"messages_one_choice_per_surface\"")
+				return uuid.Nil, &pgconn.PgError{Code: "23505", ConstraintName: "messages_one_choice_per_surface"}
 			}
 		}
 	}

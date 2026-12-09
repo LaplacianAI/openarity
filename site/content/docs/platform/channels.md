@@ -565,8 +565,8 @@ fill in) a run answering a channel shows it with its `show` tool. What it
 shows is checked before anything is sent: a small set of components in the
 [A2UI](https://a2ui.org) 1.0 format, with no HTML, script or address a client
 would load. Slack draws it: words as text, a table in lined-up columns, a
-divider, and a choice as buttons (up to five), a menu, or checkboxes with a
-Send button. Tapping is the same as typing the answer. A `custom` channel is
+divider, and a choice as buttons (up to five), a menu, or checkboxes (a menu
+past ten) with a Send button. Tapping is the same as typing the answer. A `custom` channel is
 sent the A2UI message to draw itself. Every other channel, and a surface too
 big for one Slack message, gets it as text: one message of 4,000 characters
 at most, a delegate's under its agent's name, with a choice numbered so you
@@ -590,7 +590,11 @@ whoever writes next, not only the person who asked. A tap becomes a message
 from whoever tapped, reading the question and what they chose ("Pause Digest?
 → Yes"), and needs no mention. Anyone who may ask the team for something there
 may tap. The first tap answers: Slack replaces the controls with who chose
-what, and a later tap is told privately what was chosen. A surface asks one thing
+what, under the message's words (as many whole paragraphs as fit in 3,000
+characters), and a later tap is told privately what was chosen. A tap when
+the team cannot answer at all, as with no model set, is not taken, so the
+choice stays open. Typing an answer does not close the choice: a tap after
+it is read too. A surface asks one thing
 at most, and counts among the ten things a run says. A run on the dashboard,
 or a schedule's or a watcher's, has no `show`: the dashboard draws no surface
 yet. On the session's stream it is a `ui` event holding the A2UI message;

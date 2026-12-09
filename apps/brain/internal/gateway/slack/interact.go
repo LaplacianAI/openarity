@@ -193,7 +193,7 @@ func tapOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
 	}
 	raw, err := json.Marshal(handle{
 		ResponseURL: p.ResponseURL, TriggerID: p.TriggerID, Ref: session.Ref, Kind: session.Kind,
-		Original: clipRunes(p.original(), maxOriginal),
+		Original: p.original(),
 	})
 	if err != nil {
 		return gateway.Result{}, fmt.Errorf("slack: %w", err)
@@ -249,9 +249,9 @@ func submissionOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, e
 	}}}, nil
 }
 
-// original is the tapped message's words: its markdown blocks, which are
-// what Reply drew (an approval's one, a surface's each), or else its
-// fallback text.
+// original is the tapped message's words, as kept in a handle: its markdown
+// blocks, which are what Reply drew (an approval's one, a surface's each), or
+// else its fallback text; at most maxOriginal characters.
 func (p *interaction) original() string {
 	var words []string
 	for _, b := range p.Message.Blocks {
@@ -259,10 +259,48 @@ func (p *interaction) original() string {
 			words = append(words, strings.TrimSpace(b.Text))
 		}
 	}
-	if len(words) > 0 {
-		return strings.Join(words, "\n\n")
+	if len(words) == 0 {
+		words = []string{strings.TrimSpace(p.Message.Text)}
 	}
-	return strings.TrimSpace(p.Message.Text)
+	return keepWhole(words, maxOriginal)
+}
+
+// keepWhole joins blocks as paragraphs, as many whole ones as fit in most
+// characters, then an ellipsis: a block is never cut, so a table's code
+// block always closes. Only a first block too long alone is cut, and then
+// its code block is closed for it.
+func keepWhole(blocks []string, most int) string {
+	var kept []string
+	n := 0
+	for i, b := range blocks {
+		size := utf8.RuneCountInString(b)
+		if i > 0 {
+			size += 2
+		}
+		if n+size > most {
+			if len(kept) == 0 {
+				return closeFence(clipRunes(b, most-4))
+			}
+			return strings.Join(kept, "\n\n") + "\n\n…"
+		}
+		kept = append(kept, b)
+		n += size
+	}
+	return strings.Join(kept, "\n\n")
+}
+
+// closeFence closes a code block text left open.
+func closeFence(text string) string {
+	open := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			open = !open
+		}
+	}
+	if open {
+		return text + "\n```"
+	}
+	return text
 }
 
 func (p *interaction) name() string {

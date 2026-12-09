@@ -86,17 +86,46 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 // sender would draw it: none for a surface that no longer reads, so nothing
 // on it can be chosen.
 func storedChoice(detail []byte) (surface.Choice, bool) {
-	var d struct {
-		Surface json.RawMessage `json:"surface"`
-	}
-	if json.Unmarshal(detail, &d) != nil {
-		return surface.Choice{}, false
-	}
-	shown, _, err := surface.FromMessage(d.Surface)
+	shown, _, err := surface.FromDetail(detail)
 	if err != nil {
 		return surface.Choice{}, false
 	}
 	return shown.Choice()
+}
+
+// acceptChoice is a tap on a surface, matched, or why it is refused before
+// it is stored: its sender may not start runs, it names nothing shown here,
+// or nothing could answer it now (no run is working and none can start), so
+// the surface stays open rather than spent on a tap nobody reads. A later tap
+// on an answered surface is accepted, to be told what was chosen.
+func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (picked, string, error) {
+	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
+	if err != nil {
+		return picked{}, "", fmt.Errorf("may %s start runs: %w", m.UserID, err)
+	}
+	if !may {
+		return picked{}, "the sender's member may not start runs", nil
+	}
+	p, ok, err := matchChoice(ctx, q, s, *m.Choice)
+	switch {
+	case err != nil:
+		return picked{}, "", err
+	case !ok:
+		return picked{}, "a choice on nothing shown in this conversation", nil
+	case p.taken != "":
+		return p, "", nil
+	}
+	_, err = q.ActiveSessionRun(ctx, s.ID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		why, err := cannotRun(ctx, q, ch.TeamID, s.Builder)
+		if err != nil || why != "" {
+			return picked{}, why, err
+		}
+	case err != nil:
+		return picked{}, "", fmt.Errorf("active run in session %s: %w", s.ID, err)
+	}
+	return p, "", nil
 }
 
 // surfaceRef reads a surface's name, its reply's id: "<run id>:<seq>".

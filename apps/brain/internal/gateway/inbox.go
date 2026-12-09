@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -117,7 +118,8 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 	var out outcome
 	var d Delivered
 	refused := false
-	if err := i.store.InTx(ctx, func(q Queries) error {
+	if err := i.inTx(ctx, m, func(q Queries) error {
+		refused = false
 		if _, err := q.LockLiveTeam(ctx, ch.TeamID); err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("lock team %s: %w", ch.TeamID, err)
@@ -147,7 +149,8 @@ func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error 
 	for n, m := range msgs {
 		refused := false
 		var out outcome
-		if err := i.store.InTx(ctx, func(q Queries) error {
+		if err := i.inTx(ctx, m, func(q Queries) error {
+			refused = false
 			if _, err := q.LockLiveTeam(ctx, ch.TeamID); err != nil {
 				if !errors.Is(err, pgx.ErrNoRows) {
 					return fmt.Errorf("lock team %s: %w", ch.TeamID, err)
@@ -167,6 +170,25 @@ func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error 
 		i.follow(ctx, ch, m, out)
 	}
 	return nil
+}
+
+// inTx delivers m in a transaction. A tap that raced another to answer the
+// same surface, and lost, fails on messages_one_choice_per_surface and rolls
+// back; delivered again, once, the winner is committed and it is told what
+// was chosen, rather than the platform being told to retry.
+func (i *Inbox) inTx(ctx context.Context, m Delivery, fn func(Queries) error) error {
+	err := i.store.InTx(ctx, fn)
+	if lostTap(m, err) {
+		err = i.store.InTx(ctx, fn)
+	}
+	return err
+}
+
+// lostTap is whether err is a tap losing the race for its surface.
+func lostTap(m Delivery, err error) bool {
+	var pg *pgconn.PgError
+	return m.Choice != nil && errors.As(err, &pg) &&
+		pg.Code == "23505" && pg.ConstraintName == "messages_one_choice_per_surface"
 }
 
 // follow acts on what a stored message started, once it is committed: a run
@@ -250,26 +272,17 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 	}
 
 	// A tap on a surface becomes the words of what was chosen, as if typed,
-	// once it names an option shown here to someone who may ask the team
-	// anything; else it is refused before it is stored, as an approval tap
-	// naming nothing is, and the surface stays open for someone who may.
+	// or is refused before it is stored (acceptChoice), so the surface stays
+	// open for someone whose tap can be answered.
 	var p picked
 	if m.Choice != nil {
-		may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
-		if err != nil {
-			return Delivered{}, outcome{}, fmt.Errorf("may %s start runs: %w", m.UserID, err)
-		}
-		if !may {
-			d.Unanswered = "the sender's member may not start runs"
-			return d, outcome{unanswered: d.Unanswered}, nil
-		}
-		var ok bool
-		if p, ok, err = matchChoice(ctx, q, session, *m.Choice); err != nil {
+		var why string
+		if p, why, err = acceptChoice(ctx, q, ch, session, m); err != nil {
 			return Delivered{}, outcome{}, err
 		}
-		if !ok {
-			d.Unanswered = "a choice on nothing shown in this conversation"
-			return d, outcome{unanswered: d.Unanswered}, nil
+		if why != "" {
+			d.Unanswered = why
+			return d, outcome{unanswered: why}, nil
 		}
 		m.Text = p.text
 	}
@@ -318,8 +331,9 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 	}
 
 	d.Message = messageID
+	c := chat{q: q, ch: ch, s: session, m: m, message: messageID}
 	if p.taken != "" {
-		out, err := settle(ctx, chat{q: q, ch: ch, s: session, m: m, message: messageID}, p)
+		out, err := settle(ctx, c, p)
 		if err != nil {
 			return Delivered{}, outcome{}, err
 		}
@@ -332,7 +346,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 		return Delivered{}, outcome{}, err
 	}
 	if m.Choice != nil {
-		told, err := settle(ctx, chat{q: q, ch: ch, s: session, m: m, message: messageID}, p)
+		told, err := settle(ctx, c, p)
 		if err != nil {
 			return Delivered{}, outcome{}, err
 		}

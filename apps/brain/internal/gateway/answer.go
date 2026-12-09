@@ -59,12 +59,15 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 	}
 
-	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
-	if err != nil {
-		return outcome{}, fmt.Errorf("may %s start runs: %w", m.UserID, err)
-	}
-	if !may {
-		return outcome{unanswered: "the sender's member may not start runs"}, nil
+	// acceptChoice asked this of a tap before it was stored.
+	if m.Choice == nil {
+		may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
+		if err != nil {
+			return outcome{}, fmt.Errorf("may %s start runs: %w", m.UserID, err)
+		}
+		if !may {
+			return outcome{unanswered: "the sender's member may not start runs"}, nil
+		}
 	}
 
 	// A run that asked its person something is waiting on this: the

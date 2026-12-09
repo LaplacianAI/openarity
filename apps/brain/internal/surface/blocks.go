@@ -152,6 +152,28 @@ func (s Surface) choiceOf(c component) *Choice {
 	return ch
 }
 
+// Detail is the detail of a reply that shows a surface: the createSurface
+// message, and the delegate whose it is, which the reply's text names; empty
+// for the run answering. The runtime writes it and the gateway reads it.
+type Detail struct {
+	Surface json.RawMessage `json:"surface"`
+	By      string          `json:"by,omitempty"`
+}
+
+// FromDetail reads a reply's detail back into its surface, checked again as
+// FromMessage does; an error for one that holds none or no longer reads.
+func FromDetail(detail []byte) (Surface, Detail, error) {
+	var d Detail
+	if err := json.Unmarshal(detail, &d); err != nil {
+		return Surface{}, Detail{}, fmt.Errorf("not a surface's detail: %w", err)
+	}
+	s, _, err := FromMessage(d.Surface)
+	if err != nil {
+		return Surface{}, Detail{}, err
+	}
+	return s, d, nil
+}
+
 // FromMessage reads a createSurface message Message wrote, and its surface
 // id, checking it again as Parse does: a channel draws from what was stored,
 // so a row changed since, or one written by an older brain, is refused

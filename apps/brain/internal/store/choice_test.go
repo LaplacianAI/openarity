@@ -3,9 +3,11 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -87,5 +89,43 @@ func TestOneChoicePerSurfaceInAConversation(t *testing.T) {
 	}
 	if _, err := s.GetSurfaceChoice(t.Context(), db.GetSurfaceChoiceParams{SessionID: c.session.ID, Surface: "r:9"}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("an unanswered surface: %v, want no row", err)
+	}
+}
+
+// Two taps on one surface at once, each in its own transaction: one is
+// stored, and the other fails on the index by name, which is how the inbox
+// knows to deliver it again.
+func TestTwoTapsAtOnceOneIsStored(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	c := newConversation(t, s, "race")
+
+	errs := make(chan error, 2)
+	var start sync.WaitGroup
+	start.Add(1)
+	for _, ext := range []string{"t1", "t2"} {
+		go func() {
+			start.Wait()
+			m := message(c.channel, c.session, c.user, ext, "x")
+			m.Choice = []byte(`{"surface":"r:4","values":["y"]}`)
+			_, err := s.InsertMessage(t.Context(), m)
+			errs <- err
+		}()
+	}
+	start.Done()
+	var ok, lost int
+	for range 2 {
+		var pg *pgconn.PgError
+		switch err := <-errs; {
+		case err == nil:
+			ok++
+		case errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "messages_one_choice_per_surface":
+			lost++
+		default:
+			t.Errorf("unexpected: %v", err)
+		}
+	}
+	if ok != 1 || lost != 1 {
+		t.Errorf("%d stored and %d lost, want one each", ok, lost)
 	}
 }

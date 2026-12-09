@@ -159,13 +159,22 @@ func (r *replying) told(ctx context.Context, seq int32, text string, detail []by
 	return nil
 }
 
-// prefix is what a delegate's words carry on a channel: its agent's name, as
-// they are its own. A root's carry nothing.
-func (r *replying) prefix() string {
+// delegate is whose words they are on a channel, when not the root's: the
+// delegate's agent's name. A root's are nobody's but the conversation's.
+func (r *replying) delegate() string {
 	if r.run.ParentRunID == nil || !r.toChannel {
 		return ""
 	}
-	return r.run.AgentName + ": "
+	return r.run.AgentName
+}
+
+// prefix is what a delegate's words carry on a channel: its agent's name, as
+// they are its own. A root's carry nothing.
+func (r *replying) prefix() string {
+	if d := r.delegate(); d != "" {
+		return d + ": "
+	}
+	return ""
 }
 
 // post queues what was said for the tree's channel and has it sent now. The

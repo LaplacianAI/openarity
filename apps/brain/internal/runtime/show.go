@@ -25,13 +25,6 @@ const (
 	shownAsks = "Shown. Their answer is their next message: end your turn now, without saying it again."
 )
 
-// shown is a surface's reply detail: the A2UI message, for a channel that
-// draws it, and the delegate whose it is, which its text names.
-type shown struct {
-	Surface json.RawMessage `json:"surface"`
-	By      string          `json:"by,omitempty"`
-}
-
 // showing is the tool, told to the person as reply is: the same tree, the
 // same limit, the same channel, with a ui event where reply writes a said one.
 type showing struct{ *replying }
@@ -86,7 +79,7 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", err
 	}
-	detail, err := json.Marshal(shown{Surface: msg, By: strings.TrimSuffix(s.prefix(), ": ")})
+	detail, err := json.Marshal(surface.Detail{Surface: msg, By: s.delegate()})
 	if err != nil {
 		return "", fmt.Errorf("nothing was shown: %w", err)
 	}

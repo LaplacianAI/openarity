@@ -31,8 +31,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   a typed answer. That means no new wait path beside `ask`, and a tap is not
   an approval, which is yes or no on a call, not a choice. The first tap wins
   through a unique index on `(session_id, choice->>'surface')`; a later one
-  is kept out of reads and told privately. A tap is refused before it is
-  stored when its sender may not start runs, so the surface stays open.
+  is kept out of reads and told privately, and one that raced the winner and
+  lost on the index is delivered again, once, to be told the same. A tap is
+  refused before it is stored when its sender may not start runs, or when
+  nothing could answer it now (no run working and none able to start), so
+  the surface stays open. Anyone who may write in the chat may tap, not only
+  the person asked: a group's surface is the group's, as its next typed
+  message is (design question 3). A typed answer does not close a surface:
+  the run cannot tell a typed reply to it from any other message, so a later
+  tap is still read, as a later typed answer would be.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

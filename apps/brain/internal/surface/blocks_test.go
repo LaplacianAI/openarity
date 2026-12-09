@@ -1,6 +1,7 @@
 package surface
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -128,5 +129,26 @@ func TestFromMessageRefusesWhatParseWould(t *testing.T) {
 				t.Fatalf("FromMessage = %v, want an error containing %q", err, c.want)
 			}
 		})
+	}
+}
+
+// A reply's detail reads back into its surface and whose it is; one with no
+// surface, or one that is not the detail show writes, does not.
+func TestFromDetailReadsWhatShowWrote(t *testing.T) {
+	msg, err := mustParse(t, sample).Message("call-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(Detail{Surface: msg, By: "researcher"})
+	s, d, err := FromDetail(raw)
+	if err != nil || d.By != "researcher" || s.Plain() != mustParse(t, sample).Plain() {
+		t.Fatalf("FromDetail = %q, %+v, %v", s.Plain(), d, err)
+	}
+	for name, in := range map[string]string{
+		"no surface": `{"by":"x"}`, "a caption": `{"caption":"x"}`, "not JSON": `{`, "null": `null`,
+	} {
+		if _, _, err := FromDetail([]byte(in)); err == nil {
+			t.Errorf("%s: read as a surface", name)
+		}
 	}
 }
