@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -103,5 +104,246 @@ func TestALostChannelUserWaitsOnTheMembershipFirst(t *testing.T) {
 	}
 	if userExists(t, s, guest) {
 		t.Error("the channel user is still there with no sender")
+	}
+}
+
+// whatTheyHave writes a memory of their own and a request for one for a
+// person in a team.
+func whatTheyHave(t *testing.T, s *Store, team, user uuid.UUID) {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO memories (team_id, scope, user_id, text, source)
+		VALUES ($1, 'user', $2, 'Works in IST.', 'person')`, team, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO memory_requests (team_id, user_id, scope, text)
+		VALUES ($1, $2, 'user', 'I work in IST.')`, team, user); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A sender approved for a channel user while their last binding is removed:
+// the removal waits for the approval, then finds them with a sender and
+// leaves them whole: their membership, their memories and both bindings'
+// user.
+func TestASenderBoundWhileTheUserIsDeletedKeepsThem(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	whatTheyHave(t, s, f.team.ID, guest)
+	record(t, s, f.channel.ID, "919800000002", "Ravi again")
+
+	// An approval of the second sender for the guest, held open, as
+	// BindSender runs it.
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	approval := db.New(tx)
+	if err := approval.LockChannelUser(t.Context(), guest); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := approval.ApproveSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000002", UserID: guest}); err != nil || row.Linked != 1 {
+		t.Fatalf("ApproveSender: %v, %+v", err, row)
+	}
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	unbound := make(chan error, 1)
+	go func() {
+		_, err := s.UnbindSender(context.WithoutCancel(t.Context()), db.RemoveSenderParams{
+			ChannelID: f.channel.ID, SenderRef: "919800000001", ExpectedHolder: &guest,
+		})
+		unbound <- err
+	}()
+	waitBlockedBy(t, s, pid, "the removal waits on the approval")
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-unbound; err != nil {
+		t.Fatalf("UnbindSender: %v", err)
+	}
+	if !userExists(t, s, guest) || boundTo(t, s, f.channel, "919800000002") != guest {
+		t.Fatal("the guest, or their new binding, is gone")
+	}
+	if n := count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, guest); n != 1 {
+		t.Errorf("%d memberships, want the guest's one", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, guest) + count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, guest); n != 2 {
+		t.Errorf("%d memories and requests left, want both", n)
+	}
+}
+
+// While a channel user's removal holds them, a sender bound to them waits
+// for it.
+func TestABindWaitsWhileItsUserIsHeld(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	record(t, s, f.channel.ID, "919800000002", "Ravi again")
+
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	if err := db.New(tx).LockChannelUser(t.Context(), guest); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	bound := make(chan error, 1)
+	go func() {
+		_, err := s.BindSender(context.WithoutCancel(t.Context()), db.ApproveSenderParams{
+			ChannelID: f.channel.ID, SenderRef: "919800000002", UserID: guest,
+		})
+		bound <- err
+	}()
+	waitBlockedBy(t, s, pid, "the bind waits on the held user")
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-bound; err != nil {
+		t.Fatalf("BindSender: %v", err)
+	}
+}
+
+// A login user's sender moved to someone else leaves them as they were:
+// their membership, memories and requests.
+func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	ann := mustCreateUser(t, s, "ann")
+	ben := mustCreateUser(t, s, "ben")
+	mustJoin(t, s, f.team.ID, ann, "member")
+	mustJoin(t, s, f.team.ID, ben, "member")
+	whatTheyHave(t, s, f.team.ID, ann)
+	record(t, s, f.channel.ID, "919800000001", "Ann")
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: ann}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := s.BindSender(t.Context(), db.ApproveSenderParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: ben, ExpectedHolder: &ann,
+	}); err != nil || row.Linked != 1 {
+		t.Fatalf("moving the sender: %v, %+v", err, row)
+	}
+	if !userExists(t, s, ann) || count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, ann) != 1 {
+		t.Fatal("the login user, or their membership, is gone")
+	}
+	if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, ann) + count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, ann); n != 2 {
+		t.Errorf("%d memories and requests left, want both", n)
+	}
+}
+
+// A channel user left with no sender goes with their memories and their
+// requests for one.
+func TestALostChannelUserGoesWithWhatTheyHad(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	whatTheyHave(t, s, f.team.ID, guest)
+	if removed, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{
+		ChannelID: f.channel.ID, SenderRef: "919800000001", ExpectedHolder: &guest,
+	}); err != nil || !removed {
+		t.Fatalf("UnbindSender: %v, %v", err, removed)
+	}
+	if userExists(t, s, guest) {
+		t.Error("the channel user is still there with no sender")
+	}
+	if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, guest) + count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, guest); n != 0 {
+		t.Errorf("%d memories and requests left for a deleted user", n)
+	}
+}
+
+// Two channel users' locks are taken in the order of their ids. A bind
+// moving a sender between them waits on the lower one holding nothing, so
+// another writer holding the lower and taking the higher never deadlocks
+// with it.
+func TestABindHoldsItsUsersInIDOrder(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	member := mustCreateUser(t, s, "ann")
+	mustJoin(t, s, f.team.ID, member, "member")
+	lower, higher := guest, member
+	if bytes.Compare(member[:], guest[:]) < 0 {
+		lower, higher = member, guest
+	}
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	other := db.New(tx)
+	if err := other.LockChannelUser(t.Context(), lower); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	moved := make(chan error, 1)
+	go func() {
+		_, err := s.BindSender(context.WithoutCancel(t.Context()), db.ApproveSenderParams{
+			ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member, ExpectedHolder: &guest,
+		})
+		moved <- err
+	}()
+	waitBlockedBy(t, s, pid, "the move waits on the lower user")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := other.LockChannelUser(ctx, higher); err != nil {
+		t.Fatalf("taking the higher user beside the move: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-moved; err != nil {
+		t.Fatalf("BindSender: %v", err)
+	}
+	if boundTo(t, s, f.channel, "919800000001") != member {
+		t.Error("the sender did not move")
+	}
+}
+
+// A sender approved as someone new waits while the user holding it is held.
+func TestABindAsNewWaitsWhileItsHolderIsHeld(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	if err := db.New(tx).LockChannelUser(t.Context(), guest); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	moved := make(chan db.ApproveSenderAsNewRow, 1)
+	failed := make(chan error, 1)
+	go func() {
+		row, err := s.BindSenderAsNew(context.WithoutCancel(t.Context()), db.ApproveSenderAsNewParams{
+			ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi K", Role: "guest", ExpectedHolder: &guest,
+		})
+		failed <- err
+		moved <- row
+	}()
+	waitBlockedBy(t, s, pid, "the approval waits on the held user")
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-failed; err != nil {
+		t.Fatalf("BindSenderAsNew: %v", err)
+	}
+	if row := <-moved; boundTo(t, s, f.channel, "919800000001") != row.UserID || !userExists(t, s, row.UserID) {
+		t.Error("the sender is not bound to the user the approval made")
 	}
 }

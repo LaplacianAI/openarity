@@ -2,6 +2,7 @@ package requests
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,23 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
+
+// waitForLockWaiters waits for n transactions to wait on an owner's lock,
+// and fails when they never do: nothing then took it.
+func (w *world) waitForLockWaiters(t *testing.T, n int) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("%d waiting on the owner's lock", n), func() bool { return w.count(t, ownerLocks, false) >= n })
+}
+
+// waitForRowWaiters waits for n transactions to wait on a lock while running
+// a statement on a table.
+func (w *world) waitForRowWaiters(t *testing.T, table string, n int, what string) {
+	t.Helper()
+	eventually(t, what, func() bool {
+		return w.count(t, `SELECT count(*) FROM pg_stat_activity
+			WHERE wait_event_type = 'Lock' AND datname = current_database() AND query ILIKE '%' || $1::text || '%'`, table) >= n
+	})
+}
 
 // Two workers finishing one request finish it once: one proposal.
 func TestTwoWorkersFinishOnce(t *testing.T) {
@@ -482,7 +500,8 @@ func TestYourOwnIsHeldInMemorysLockOrder(t *testing.T) {
 		t.Error("finishing held the owner's lock while it waited on the membership")
 	}
 	if w.count(t, `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-		WHERE c.relname = 'memory_requests' AND l.mode = 'RowShareLock' AND l.granted`) != 0 {
+		WHERE c.relname = 'memory_requests' AND l.mode = 'RowShareLock' AND l.granted
+		  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`) != 0 {
 		t.Error("finishing held its request while it waited on the membership")
 	}
 	if err := tx.Commit(t.Context()); err != nil {

@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
@@ -26,10 +25,17 @@ import (
 // person's requests, so the two meet first on the membership and never
 // hold one each of the other's.
 func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
+	_, err := s.finish(ctx, id, o)
+	return err
+}
+
+// finish is Finish, and whether it was this call that finished the request.
+func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, error) {
 	if o.Done {
-		return nil
+		return false, nil
 	}
-	return s.store.InTx(ctx, func(q *db.Queries) error {
+	var finished bool
+	err := s.store.InTx(ctx, func(q *db.Queries) error {
 		if err := holdAskersMembership(ctx, q, id); err != nil {
 			return err
 		}
@@ -44,8 +50,13 @@ func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
 		if err != nil {
 			return err
 		}
-		return q.FinishMemoryRequest(ctx, r.params(req.ID))
+		if err := q.FinishMemoryRequest(ctx, r.params(req.ID)); err != nil {
+			return err
+		}
+		finished = true
+		return nil
 	})
+	return finished && err == nil, err
 }
 
 // holdAskersMembership takes the membership of the person a request is for,
@@ -147,14 +158,21 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 		return refusal(err.Error()), nil
 	}
 	target, why, err := s.target(ctx, st, o)
-	if err != nil || why != "" {
-		return refusal(why), err
+	if err != nil {
+		return settled{}, err
+	}
+	if why != "" {
+		return refusal(why), nil
 	}
 
 	draft := memory.Draft{Text: o.Text, Always: req.Always, ValidUntil: until}
 	if owner.Scope == memory.User {
-		if may, err := mayKeep(ctx, st.q, st.req.TeamID, st.owner.UserID); err != nil || !may {
-			return refusal(memory.MayNotKeep), err
+		may, err := mayKeep(ctx, st.q, st.req.TeamID, st.owner.UserID)
+		if err != nil {
+			return settled{}, err
+		}
+		if !may {
+			return refusal(memory.MayNotKeep), nil
 		}
 	}
 	if target == nil {
@@ -199,7 +217,7 @@ func (s *Sorter) repeats(ctx context.Context, st settling, o Outcome) (settled, 
 	if m.ValidUntil.Valid {
 		until = m.ValidUntil.Time.Format(time.DateOnly)
 	}
-	ended := until != "" && until < s.heldDay(st.set.Timezone).Time.Format(time.DateOnly)
+	ended := until != "" && until < heldDay(s.now(), st.set.Timezone)
 	if ended || !(fact{always: m.Always, until: until}).flagsMatch(asked) {
 		return settled{}, nil
 	}
@@ -220,67 +238,6 @@ func (s *Sorter) activeOf(ctx context.Context, st settling, id uuid.UUID) (*db.M
 		return nil, nil
 	}
 	return &m, nil
-}
-
-// ownerLists reads an owner's memories; the store does, and a transaction.
-type ownerLists interface {
-	ListOwnerActiveMemories(ctx context.Context, arg db.ListOwnerActiveMemoriesParams) ([]db.ListOwnerActiveMemoriesRow, error)
-	ListOwnerWaitingMemories(ctx context.Context, arg db.ListOwnerWaitingMemoriesParams) ([]db.ListOwnerWaitingMemoriesRow, error)
-}
-
-// lists is an owner's memories that hold today, newest first, and those
-// proposed for it and waiting for approval.
-func (s *Sorter) lists(ctx context.Context, r ownerLists, team uuid.UUID, owner memory.Owner, set db.GetMemorySortSettingsRow) ([]db.ListOwnerActiveMemoriesRow, []db.ListOwnerWaitingMemoriesRow, error) {
-	active, err := s.active(ctx, r, team, owner, set)
-	if err != nil {
-		return nil, nil, err
-	}
-	waiting, err := s.waiting(ctx, r, team, owner, set)
-	return active, waiting, err
-}
-
-// active is an owner's memories that hold today, newest first.
-func (s *Sorter) active(ctx context.Context, r ownerLists, team uuid.UUID, owner memory.Owner, set db.GetMemorySortSettingsRow) ([]db.ListOwnerActiveMemoriesRow, error) {
-	agentID, sessionID, userID := owner.IDs()
-	rows, err := r.ListOwnerActiveMemories(ctx, db.ListOwnerActiveMemoriesParams{
-		TeamID: team, Scope: string(owner.Scope), AgentID: agentID, SessionID: sessionID, UserID: userID,
-		Today: s.heldDay(set.Timezone), PageSize: set.MaxPerOwner,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reading the owner's memories: %w", err)
-	}
-	return rows, nil
-}
-
-// waiting is the new memories proposed for an owner, waiting for approval,
-// that would hold today, newest first. A person's own memory is kept, never
-// proposed, so none waits for one.
-func (s *Sorter) waiting(ctx context.Context, r ownerLists, team uuid.UUID, owner memory.Owner, set db.GetMemorySortSettingsRow) ([]db.ListOwnerWaitingMemoriesRow, error) {
-	if owner.Scope == memory.User {
-		return nil, nil
-	}
-	agentID, sessionID, _ := owner.IDs()
-	rows, err := r.ListOwnerWaitingMemories(ctx, db.ListOwnerWaitingMemoriesParams{
-		TeamID: team, Scope: string(owner.Scope), AgentID: agentID, SessionID: sessionID,
-		Today: s.heldDay(set.Timezone), PageSize: set.MaxPerOwner,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reading the owner's memories waiting for approval: %w", err)
-	}
-	return rows, nil
-}
-
-// heldDay is the day a memory's last day is held to while it is sorted: the
-// team's, or UTC's, which memories are read by, whichever is later. A last
-// day before it has passed.
-func (s *Sorter) heldDay(zoneName string) pgtype.Date {
-	now := s.now()
-	day := now.In(zone(zoneName)).Format(time.DateOnly)
-	if utc := now.UTC().Format(time.DateOnly); utc > day {
-		day = utc
-	}
-	t, _ := time.Parse(time.DateOnly, day)
-	return pgtype.Date{Time: t, Valid: true}
 }
 
 // same is a new memory settled as a duplicate of one that says the same
@@ -337,26 +294,10 @@ func (s *Sorter) until(day, zoneName string) (*time.Time, error) {
 	if err != nil {
 		return nil, fmt.Errorf("its end date %q is not a date", day)
 	}
-	if day < s.heldDay(zoneName).Time.Format(time.DateOnly) {
+	if day < heldDay(s.now(), zoneName) {
 		return nil, fmt.Errorf("its end date %s has passed", day)
 	}
 	return &t, nil
-}
-
-// memberMay asks whether a member may do something; the store does, and a
-// transaction.
-type memberMay interface {
-	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
-}
-
-// mayKeep is whether the person who asked may keep a memory of their own,
-// as they may write one by hand: a guest, or someone who has left, may not.
-func mayKeep(ctx context.Context, r memberMay, team, user uuid.UUID) (bool, error) {
-	may, err := r.MemberMay(ctx, db.MemberMayParams{TeamID: team, UserID: user, Action: memory.WriteAction})
-	if err != nil {
-		return false, fmt.Errorf("checking the person may keep a memory: %w", err)
-	}
-	return may, nil
 }
 
 // keep writes a person's own memory, which they asked for themselves: a new

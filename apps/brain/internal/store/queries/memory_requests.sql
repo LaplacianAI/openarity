@@ -41,13 +41,16 @@ ORDER BY created_at, id
 LIMIT sqlc.arg(page_size);
 
 -- Requests refused or found a duplicate a while ago: nothing points at them,
--- and their text is what someone said. A person forgetting their requests
--- at the same moment may delete some of the same rows in another order;
--- should the two deadlock, Postgres ends one, and the next hour's purge, or
--- the person asking again, deletes what it left.
+-- and their text is what someone said. Any row held is skipped: the purge
+-- never waits on a person forgetting their requests at the same moment, so
+-- the two cannot deadlock. A row skipped goes next hour.
 -- name: DeleteSettledMemoryRequests :execrows
 DELETE FROM memory_requests
-WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => sqlc.arg(after_days)::int);
+WHERE id IN (
+    SELECT id FROM memory_requests
+    WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => sqlc.arg(after_days)::int)
+    FOR UPDATE SKIP LOCKED
+);
 
 -- What sorting a request reads: the team's settings for memory, its model
 -- and its zone. A team that never saved its settings has memory's defaults,

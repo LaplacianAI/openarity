@@ -335,6 +335,21 @@ func TestRememberIsReservedWhereItIsHeld(t *testing.T) {
 	}
 }
 
+// A run holding both show and remember reserves both names: an MCP tool may
+// take neither. Holding one reserves only that one.
+func TestShowAndRememberAreReservedSideBySide(t *testing.T) {
+	both := reservedFor{show: true, remember: true}
+	if !reserved(ShowToolName, both) || !reserved(RememberToolName, both) {
+		t.Error("a run holding both left one name to an MCP tool")
+	}
+	if reserved(RememberToolName, reservedFor{show: true}) {
+		t.Error("holding show reserved remember")
+	}
+	if reserved(ShowToolName, reservedFor{remember: true}) {
+		t.Error("holding remember reserved show")
+	}
+}
+
 // A store that fails is told to the agent plainly: what the store said stays
 // in the error's cause, out of what the model reads.
 func TestAStoreFailureIsToldPlainly(t *testing.T) {

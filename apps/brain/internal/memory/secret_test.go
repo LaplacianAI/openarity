@@ -62,6 +62,14 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"an address with a fragment", "token: https://app.example.com/#access=" + fakeTail[:20]},
 		{"an address with no host", "token: https:///" + fakeTail[:20]},
 		{"a name run into is", "passwordis hunter2!"},
+		{"a token that starts with a slash", "token: /Zx9aB3dE5fG7hI9jK1"},
+		{"a password that is one path part", "password=/Hunter2024"},
+		{"a password ending in a bang", "password=/Zx9aB3dE5fG7!"},
+		{"a short password ending in a bang", "password=/Secret!"},
+		{"a Telegram bot address", "token: https://api.telegram.org/bot123456:" + fakeTail[:35] + "/getMe"},
+		{"a Telegram bot token in prose", "The bot answers as 123456789:" + fakeTail[:35] + " in the support group."},
+		{"a token as an address's path", "secret: https://example.com/" + fakeTail[:24]},
+		{"an address with three parts", "secret: https://docs.example.com/team/ops/runbook"},
 	}
 	for _, c := range secrets {
 		t.Run(c.name, func(t *testing.T) {
@@ -89,6 +97,8 @@ func TestASecretsShapeIsFound(t *testing.T) {
 		{"an address", "Secret: https://wiki.example.com/secrets"},
 		{"an address ending a sentence", "The secret: https://wiki.example.com/security/secrets."},
 		{"a path in brackets", "Deploys run from the app's dir (pwd=/srv/app)."},
+		{"a deep path of names", "pwd=/var/lib/postgresql/18/main"},
+		{"an address of two parts ending a sentence", "The secret: https://wiki.example.com/security/rotation."},
 	}
 	for _, c := range facts {
 		t.Run(c.name, func(t *testing.T) {

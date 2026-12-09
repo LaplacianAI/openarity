@@ -252,15 +252,15 @@ func (j *Job) sweepOnce(ctx context.Context, now time.Time) error {
 // was is in the worker's log, not here.
 const gaveUp = "it was not sorted within a day: the team's model failed every try, or no worker took it"
 
-// giveUp refuses a request tried for a day, and says so in the log once it
-// has: a queue no worker reads looks the same from here as a model failing
-// every try.
+// giveUp refuses a request tried for a day, and says so in the log when it
+// was this that finished it, not another worker meanwhile. A queue no
+// worker reads looks the same from here as a model failing every try.
 func (j *Job) giveUp(ctx context.Context, r db.ListUnstartedMemoryRequestsRow) error {
-	if err := j.sorter.Finish(ctx, r.ID, refused(gaveUp)); err != nil {
-		return err
+	finished, err := j.sorter.finish(ctx, r.ID, refused(gaveUp))
+	if finished {
+		j.sorter.logger.WarnContext(ctx, "A memory request was given up after a day", "request", r.ID, "team", r.TeamID)
 	}
-	j.sorter.logger.WarnContext(ctx, "A memory request was given up after a day", "request", r.ID, "team", r.TeamID)
-	return nil
+	return err
 }
 
 // purgeSettled deletes, on the hour, the requests refused or found a

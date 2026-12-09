@@ -245,28 +245,35 @@ SELECT (SELECT count(*) FROM linked) AS linked,
 -- name: FindPendingSenderName :one
 SELECT sender_name FROM pending_senders WHERE channel_id = $1 AND sender_ref = $2;
 
+-- A channel user's bindings change one writer at a time: every bind and
+-- unbind takes this before it touches them. A sender approved for a user while they are deleted waits,
+-- and finds them gone, rather than being bound to a user with no membership
+-- or cascaded away with them. Taken in the order of the ids.
+-- name: LockChannelUser :exec
+SELECT pg_advisory_xact_lock(hashtext('channel-user'), hashtext(sqlc.arg(user_id)::uuid::text));
+
+-- A channel user no sender speaks as any more, read under LockChannelUser.
+-- name: IsLostChannelUser :one
+SELECT EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.id = sqlc.arg(user_id)::uuid AND u.issuer = 'openarity:channel'
+      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+)::bool;
+
 -- A lost channel user's memberships, then their memory requests, then their
 -- memories: deleted before the user, one statement each, in the order a
 -- memory request being finished holds them. Left to the user's cascade, the
 -- user's row would be locked first, and a finish inserting a memory waits
--- on it while holding the membership the cascade waits on.
--- name: ForgetLostChannelUserMemberships :exec
-DELETE FROM team_members tm
-WHERE tm.user_id = $1
-  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
-  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1);
+-- on it while holding the membership the cascade waits on. Run only for a
+-- user IsLostChannelUser found lost, under LockChannelUser.
+-- name: ForgetChannelUserMemberships :exec
+DELETE FROM team_members WHERE user_id = sqlc.arg(user_id)::uuid;
 
--- name: ForgetLostChannelUserMemoryRequests :exec
-DELETE FROM memory_requests r
-WHERE r.user_id = $1::uuid
-  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
-  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1);
+-- name: ForgetChannelUserMemoryRequests :exec
+DELETE FROM memory_requests WHERE user_id = sqlc.arg(user_id)::uuid;
 
--- name: ForgetLostChannelUserMemories :exec
-DELETE FROM memories m
-WHERE m.user_id = $1::uuid
-  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.issuer = 'openarity:channel')
-  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = $1);
+-- name: ForgetChannelUserMemories :exec
+DELETE FROM memories WHERE user_id = sqlc.arg(user_id)::uuid;
 
 -- DeleteLostChannelUser deletes a channel user no sender speaks as any more:
 -- one whose last binding was moved to somebody else or removed. Nobody can

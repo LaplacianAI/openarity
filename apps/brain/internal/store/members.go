@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -15,6 +16,9 @@ import (
 func (s *Store) BindSender(ctx context.Context, arg db.ApproveSenderParams) (db.ApproveSenderRow, error) {
 	var row db.ApproveSenderRow
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := lockChannelUsers(ctx, q, &arg.UserID, arg.ExpectedHolder); err != nil {
+			return err
+		}
 		var err error
 		if row, err = q.ApproveSender(ctx, arg); err != nil {
 			return err
@@ -28,6 +32,11 @@ func (s *Store) BindSender(ctx context.Context, arg db.ApproveSenderParams) (db.
 func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams) (db.ApproveSenderAsNewRow, error) {
 	var row db.ApproveSenderAsNewRow
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		// The new user is the statement's own; only the one it may leave
+		// with no sender is locked.
+		if err := lockChannelUsers(ctx, q, arg.ExpectedHolder); err != nil {
+			return err
+		}
 		var err error
 		if row, err = q.ApproveSenderAsNew(ctx, arg); err != nil {
 			return err
@@ -41,6 +50,9 @@ func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewPa
 func (s *Store) UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bool, error) {
 	var removed bool
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := lockChannelUsers(ctx, q, arg.ExpectedHolder); err != nil {
+			return err
+		}
 		var err error
 		if removed, err = q.RemoveSender(ctx, arg); err != nil {
 			return err
@@ -50,20 +62,50 @@ func (s *Store) UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bo
 	return removed, err
 }
 
+// lockChannelUsers takes LockChannelUser for each user given, in the order
+// of their ids, so two binds moving senders each way between two users
+// cannot hold one each.
+func lockChannelUsers(ctx context.Context, q *db.Queries, users ...*uuid.UUID) error {
+	var ids []uuid.UUID
+	for _, u := range users {
+		if u != nil && !slices.Contains(ids, *u) {
+			ids = append(ids, *u)
+		}
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	for _, id := range ids {
+		if err := q.LockChannelUser(ctx, id); err != nil {
+			return fmt.Errorf("holding the channel user %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
 // tidy deletes the channel user a binding was taken from, if it was their
 // last. Only a binding that moved, from a holder that is not its new one.
+// The caller holds the user's LockChannelUser, so no sender is bound to them
+// between the check and the delete.
 func tidy(ctx context.Context, q *db.Queries, moved bool, from *uuid.UUID, to uuid.UUID) error {
 	if !moved || from == nil || *from == to {
 		return nil
 	}
+	lost, err := q.IsLostChannelUser(ctx, *from)
+	if err != nil {
+		return fmt.Errorf("reading whether the channel user %s has a sender left: %w", *from, err)
+	}
+	if !lost {
+		return nil
+	}
 	// What the user's delete would cascade to, first, in memory's order:
-	// the membership, the requests, the memories, then the user.
-	for _, forget := range []func(context.Context, uuid.UUID) error{
-		q.ForgetLostChannelUserMemberships, q.ForgetLostChannelUserMemoryRequests, q.ForgetLostChannelUserMemories,
-	} {
-		if err := forget(ctx, *from); err != nil {
-			return fmt.Errorf("forgetting the channel user %s left with no sender: %w", *from, err)
-		}
+	// the memberships, the requests, the memories, then the user.
+	if err := q.ForgetChannelUserMemberships(ctx, *from); err != nil {
+		return fmt.Errorf("removing the channel user %s from their teams: %w", *from, err)
+	}
+	if err := q.ForgetChannelUserMemoryRequests(ctx, *from); err != nil {
+		return fmt.Errorf("forgetting what the channel user %s asked to remember: %w", *from, err)
+	}
+	if err := q.ForgetChannelUserMemories(ctx, *from); err != nil {
+		return fmt.Errorf("forgetting the channel user %s's memories: %w", *from, err)
 	}
 	if _, err := q.DeleteLostChannelUser(ctx, *from); err != nil {
 		return fmt.Errorf("deleting the channel user %s left with no sender: %w", *from, err)

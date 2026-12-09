@@ -371,8 +371,12 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	// A guest, or someone gone, would be refused at the finish: no model is
 	// asked for them. The finish asks again, for one who changed since.
 	if owner.Scope == memory.User {
-		if may, err := mayKeep(ctx, s.store, req.TeamID, owner.UserID); err != nil || !may {
-			return refused(memory.MayNotKeep), err
+		may, err := mayKeep(ctx, s.store, req.TeamID, owner.UserID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if !may {
+			return refused(memory.MayNotKeep), nil
 		}
 	}
 
@@ -382,8 +386,9 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	}
 	a := ask{request: req, owner: name, zone: set.Timezone}
 	a.owned, a.short = handles(rows, waiting)
-	a.today = s.now().In(zone(set.Timezone)).Format(time.DateOnly)
-	a.earliest = s.heldDay(set.Timezone).Time.Format(time.DateOnly)
+	now := s.now()
+	a.today = now.In(zone(set.Timezone)).Format(time.DateOnly)
+	a.earliest = heldDay(now, set.Timezone)
 	if err := s.conversation(ctx, req, &a); err != nil {
 		return Outcome{}, err
 	}

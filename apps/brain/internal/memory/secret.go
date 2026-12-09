@@ -3,6 +3,7 @@ package memory
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -22,6 +23,7 @@ var secretShapes = []struct {
 	{"a Slack token", regexp.MustCompile(`\bxox[abpr]-[A-Za-z0-9-]{10,}`)},
 	{"a Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
 	{"a private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+	{"a Telegram bot token", regexp.MustCompile(`\b(?:bot)?\d{6,}:[A-Za-z0-9_-]{30,}`)},
 	{"a signed token", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)},
 	{"a bearer token", regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*`)},
 	{"an address with a password in it", regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@`)},
@@ -70,12 +72,14 @@ var plainPath = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+/?$`)
 
 // where is a value that says where something is, not what: a path of plain
 // names, or a web address with no name, password, query or fragment in it
-// and at most two parts to its path. A longer address can carry its secret
-// in the path, as a webhook's does.
+// and at most two parts to its path, none of them shaped like a token. A
+// longer address can carry its secret in the path, as a webhook's does.
+// Only the punctuation that closes a sentence or a bracket is trimmed: a
+// "!" or "?" may end a password.
 func where(value string) bool {
-	value = strings.TrimRight(value, ".,;:!?)")
+	value = strings.TrimRight(value, ".,;)")
 	if plainPath.MatchString(value) {
-		return true
+		return !slices.ContainsFunc(strings.Split(value, "/"), tokenLike)
 	}
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -85,7 +89,17 @@ func where(value string) bool {
 		return false
 	}
 	path := strings.Trim(u.Path, "/")
-	return path == "" || strings.Count(path, "/") < 2
+	if path == "" {
+		return true
+	}
+	parts := strings.Split(path, "/")
+	return len(parts) <= 2 && !slices.ContainsFunc(parts, tokenLike)
+}
+
+// tokenLike is a part of a path or an address that reads like a key, not a
+// name: eight characters or more, with letters and digits in it.
+func tokenLike(part string) bool {
+	return len(part) >= 8 && strings.ContainsFunc(part, unicode.IsLetter) && strings.ContainsFunc(part, unicode.IsDigit)
 }
 
 // unlikeAWord is a character a word in a sentence does not hold: a digit or

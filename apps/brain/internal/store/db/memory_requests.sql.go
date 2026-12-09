@@ -59,14 +59,17 @@ func (q *Queries) CountRunMemoryRequests(ctx context.Context, runID uuid.UUID) (
 
 const deleteSettledMemoryRequests = `-- name: DeleteSettledMemoryRequests :execrows
 DELETE FROM memory_requests
-WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => $1::int)
+WHERE id IN (
+    SELECT id FROM memory_requests
+    WHERE status IN ('refused', 'duplicate') AND finished_at < now() - make_interval(days => $1::int)
+    FOR UPDATE SKIP LOCKED
+)
 `
 
 // Requests refused or found a duplicate a while ago: nothing points at them,
-// and their text is what someone said. A person forgetting their requests
-// at the same moment may delete some of the same rows in another order;
-// should the two deadlock, Postgres ends one, and the next hour's purge, or
-// the person asking again, deletes what it left.
+// and their text is what someone said. Any row held is skipped: the purge
+// never waits on a person forgetting their requests at the same moment, so
+// the two cannot deadlock. A row skipped goes next hour.
 func (q *Queries) DeleteSettledMemoryRequests(ctx context.Context, afterDays int32) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteSettledMemoryRequests, afterDays)
 	if err != nil {
