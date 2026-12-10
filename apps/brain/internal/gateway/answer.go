@@ -52,16 +52,18 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
 	}
-	if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
-		return out, err
+	// A tap's words are what was chosen, never a typed yes.
+	if m.Choice == nil {
+		if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
+			return out, err
+		}
 	}
 
-	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
-	if err != nil {
-		return outcome{}, fmt.Errorf("may %s start runs: %w", m.UserID, err)
-	}
-	if !may {
-		return outcome{unanswered: "the sender's member may not start runs"}, nil
+	// acceptChoice asked this of a tap before it was stored.
+	if m.Choice == nil {
+		if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
+			return outcome{unanswered: why}, err
+		}
 	}
 
 	// A run that asked its person something is waiting on this: the
@@ -108,6 +110,19 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	return outcome{run: id}, nil
 }
 
+// mayStart is why the sender may not start runs, or "" when they may: the
+// one check for a typed message and a tap alike.
+func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string, error) {
+	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: teamID, UserID: userID, Action: "run:write"})
+	if err != nil {
+		return "", fmt.Errorf("may %s start runs: %w", userID, err)
+	}
+	if !may {
+		return "the sender's member may not start runs", nil
+	}
+	return "", nil
+}
+
 // cannotRun is why the agent that answers this conversation cannot run, or
 // "" when it can: the builder needs the team's model, the hub that or an
 // agent chosen to be it.
@@ -132,7 +147,13 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, builder bool) (
 	return "", nil
 }
 
+// asksUs is whether a stored message asks the bot. A tap on a surface the
+// bot showed asks it wherever the channel answers, as a tap on its prompt
+// does, with no mention and no word.
 func asksUs(ch Channel, s db.Session, m Delivery) bool {
+	if m.Choice != nil {
+		return answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound)
+	}
 	return addressed(ch.answering(), SessionKind(s.Kind), m.Inbound)
 }
 

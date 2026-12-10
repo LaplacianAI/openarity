@@ -26,6 +26,7 @@ internal/gateway/
   answer.go         whether a stored message starts a run, steers one (giving up its sender's own requests), or is left
   question.go       a message that answers a run's question: its own conversation's, or its sender's schedule's or watcher's in the same chat
   approve.go        an answer given in the chat (typed, a tap, a vote): matched to its request and decided
+  choice.go         a tap on a surface a run showed: matched to its reply and options, stored as the words chosen, the first tap settling it
   send.go           the outbox's replies and notices: claim, build through the provider, post, mark
   job.go            the reply queue, the kick a finished run sends, the sweep
   providertest/     the conformance suite every adapter runs
@@ -263,6 +264,15 @@ step a person would follow first, a reply of kind `event` with its own id
 (`<run id>:<seq>`), tried twice and quoting nothing. Only an `EventReplier`
 takes the mode; `telegram` and `custom` are. The runtime decides which steps
 are told and in what words, and writes each after its run event.
+
+A reply of kind `event` that `show` wrote carries `Outbound.Surface`: the
+surface flattened into `surface.Block`s (text, list, table, divider, choice),
+each with its words, so a provider draws the kinds it knows and writes the
+rest, and the A2UI message for one that draws it whole (`custom`). `Text` is
+always the surface in words, which a provider that draws nothing sends. A
+tap on a choice is `Inbound.Choice`: the surface by its reply's id,
+`Outbound.ID`, and the options by position. The gateway does the rest
+(`choice.go`): the adapter only reads which control was pressed.
 
 A provider that says no inside a 2xx, as Slack's `"ok": false` does, sets
 `Accepted` on the `OutboundRequest` it builds: the poster and the download

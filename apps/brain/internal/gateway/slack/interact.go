@@ -85,9 +85,22 @@ type interaction struct {
 		} `json:"blocks"`
 	} `json:"message"`
 	Actions []struct {
-		ActionID string `json:"action_id"`
-		Value    string `json:"value"`
+		ActionID       string `json:"action_id"`
+		BlockID        string `json:"block_id"`
+		Value          string `json:"value"`
+		SelectedOption *struct {
+			Value string `json:"value"`
+		} `json:"selected_option"`
 	} `json:"actions"`
+	// State is what the message's inputs hold, by block and action: the
+	// options ticked when Send is pressed.
+	State struct {
+		Values map[string]map[string]struct {
+			SelectedOptions []struct {
+				Value string `json:"value"`
+			} `json:"selected_options"`
+		} `json:"values"`
+	} `json:"state"`
 	View *struct {
 		ID              string `json:"id"`
 		CallbackID      string `json:"callback_id"`
@@ -158,10 +171,11 @@ func tapOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
 			break
 		}
 	}
-	if decision == "" {
+	ref, at, chose := p.choiceOf()
+	switch {
+	case decision == "" && !chose:
 		return gateway.Result{}, nil
-	}
-	if id == "" || len(id) > maxApprovalID {
+	case decision != "" && (id == "" || len(id) > maxApprovalID):
 		return gateway.Result{}, errors.New("slack: a button naming no usable approval")
 	}
 	if p.TriggerID == "" || len(p.TriggerID) > maxID {
@@ -179,19 +193,24 @@ func tapOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
 	}
 	raw, err := json.Marshal(handle{
 		ResponseURL: p.ResponseURL, TriggerID: p.TriggerID, Ref: session.Ref, Kind: session.Kind,
-		Original: clipRunes(p.original(), maxOriginal),
+		Original: p.original(),
 	})
 	if err != nil {
 		return gateway.Result{}, fmt.Errorf("slack: %w", err)
 	}
-	return gateway.Result{Messages: []gateway.Inbound{{
+	in := gateway.Inbound{
 		ExternalID: "tap:" + p.TriggerID,
 		Author:     gateway.Author{Ref: p.User.ID, DisplayName: p.name()},
 		Session:    session,
 		Text:       text,
 		SentAt:     req.ReceivedAt,
-		Answer:     &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw},
-	}}}, nil
+	}
+	if decision != "" {
+		in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw}
+	} else {
+		in.Choice = &gateway.Choice{Surface: ref, Options: at, Handle: raw}
+	}
+	return gateway.Result{Messages: []gateway.Inbound{in}}, nil
 }
 
 func submissionOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
@@ -230,15 +249,70 @@ func submissionOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, e
 	}}}, nil
 }
 
-// original is the tapped message words: its markdown block, which is what
-// Reply drew, or else its fallback text.
+// original is the tapped message's words, as kept in a handle: its markdown
+// blocks, which are what Reply drew (an approval's one, a surface's each), or
+// else its fallback text; at most maxOriginal characters.
 func (p *interaction) original() string {
+	var words []string
 	for _, b := range p.Message.Blocks {
 		if b.Type == "markdown" && strings.TrimSpace(b.Text) != "" {
-			return strings.TrimSpace(b.Text)
+			words = append(words, strings.TrimSpace(b.Text))
 		}
 	}
-	return strings.TrimSpace(p.Message.Text)
+	if len(words) == 0 {
+		words = []string{strings.TrimSpace(p.Message.Text)}
+	}
+	return keepWhole(words, maxOriginal)
+}
+
+// keepWhole joins blocks as paragraphs, as many whole ones as fit in most
+// characters, then an ellipsis, all within most: a block is never cut, so a
+// table's code block always closes. Only a first block too long alone is
+// cut, and then its code block is closed for it.
+func keepWhole(blocks []string, most int) string {
+	const (
+		sep  = "\n\n"
+		more = sep + "…"
+		// fence is the room closeFence may need: a line break and ```.
+		fence = len("\n```")
+	)
+	sepLen, moreLen := utf8.RuneCountInString(sep), utf8.RuneCountInString(more)
+	var kept []string
+	n := 0
+	for i, b := range blocks {
+		size := utf8.RuneCountInString(b)
+		if i > 0 {
+			size += sepLen
+		}
+		// The last block needs no room for the ellipsis after it.
+		room := most
+		if i < len(blocks)-1 {
+			room -= moreLen
+		}
+		if n+size > room {
+			if len(kept) == 0 {
+				return closeFence(clipRunes(b, most-fence))
+			}
+			return strings.Join(kept, sep) + more
+		}
+		kept = append(kept, b)
+		n += size
+	}
+	return strings.Join(kept, sep)
+}
+
+// closeFence closes a code block text left open.
+func closeFence(text string) string {
+	open := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			open = !open
+		}
+	}
+	if open {
+		return text + "\n```"
+	}
+	return text
 }
 
 func (p *interaction) name() string {

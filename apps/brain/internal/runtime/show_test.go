@@ -88,8 +88,27 @@ func TestOnAChannelWhatWasShownIsSaidAsText(t *testing.T) {
 				t.Fatalf("show = %q, %v; a surface with a choice ends the turn", got, err)
 			}
 			want := tc.prefix + "Agent | Spent\nTriage | 12\nDigest | 41k\nPause Digest?\n1. Yes\n2. No\nReply with a number."
-			if len(f.store.replies) != 1 || f.store.replies[0] != (db.InsertSaidReplyParams{RunID: f.run.ID, EventSeq: 7, Text: want}) {
-				t.Errorf("replies = %+v, want %q at seq 7", f.store.replies, want)
+			if len(f.store.replies) != 1 {
+				t.Fatalf("replies = %+v, want one", f.store.replies)
+			}
+			r := f.store.replies[0]
+			if r.RunID != f.run.ID || r.EventSeq != 7 || r.Text != want {
+				t.Errorf("reply = %+v, want %q at seq 7", r, want)
+			}
+			// The reply carries what was shown, for a channel that draws it,
+			// and whose it is: the same message the ui event holds.
+			var detail struct {
+				Surface json.RawMessage `json:"surface"`
+				By      string          `json:"by"`
+			}
+			if err := json.Unmarshal(r.Detail, &detail); err != nil {
+				t.Fatalf("detail %s: %v", r.Detail, err)
+			}
+			if ev, ok := f.notes[0].payload.(stream.UI); !ok || string(detail.Surface) != string(ev.Spec) {
+				t.Errorf("the reply's surface is not the event's: %s", detail.Surface)
+			}
+			if wantBy := strings.TrimSuffix(tc.prefix, ": "); detail.By != wantBy {
+				t.Errorf("by = %q, want %q", detail.By, wantBy)
 			}
 			if len(f.kicked) != 1 || f.kicked[0] != 7 {
 				t.Errorf("kicked %v, want the reply's seq", f.kicked)

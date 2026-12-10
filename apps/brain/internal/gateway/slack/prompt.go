@@ -28,13 +28,15 @@ type block struct {
 	Elements []element `json:"elements,omitempty"`
 }
 
-// element is a button, or the line of a context block.
+// element is a button, a menu, checkboxes, or the line of a context block.
 type element struct {
-	Type     string `json:"type"`
-	Text     any    `json:"text,omitempty"`
-	ActionID string `json:"action_id,omitempty"`
-	Value    string `json:"value,omitempty"`
-	Style    string `json:"style,omitempty"`
+	Type        string         `json:"type"`
+	Text        any            `json:"text,omitempty"`
+	ActionID    string         `json:"action_id,omitempty"`
+	Value       string         `json:"value,omitempty"`
+	Style       string         `json:"style,omitempty"`
+	Placeholder *plain         `json:"placeholder,omitempty"`
+	Options     []choiceOption `json:"options,omitempty"`
 }
 
 type plain struct {
