@@ -7,7 +7,7 @@ import (
 
 // beforeSettledIndex is the migration before the settled requests' index:
 // rolling back to it undoes that index alone.
-const beforeSettledIndex = 20261225090100
+const beforeSettledIndex = 20261226090100
 
 // The index the memory sweep's purge reads is built on the purge's column
 // and rows, valid, and goes with a roll back; migrating again builds it
