@@ -21,14 +21,14 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
-import { SentChip, SentPicture } from "@/components/file-chip";
+import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
 import { LiveBadge, StatusPill } from "@/components/status";
 import { Mono } from "@/components/ui-bits";
 import { fromStream } from "@/lib/approvals";
-import { isPicture } from "@/lib/attach";
+import { isPicture, playable } from "@/lib/attach";
 import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
@@ -74,7 +74,10 @@ export function ConversationView({
   /** The session's runs as listed, for what the stream does not carry: the hub, a reply's fate. */
   rows: Run[];
   people: People;
-  /** Downloads a file sent with a message, and fetches a picture's bytes to draw; without it, files are named only. */
+  /**
+   * Downloads a file sent with a message, and fetches a picture's bytes to
+   * draw or a clip's to play; without it, files are named only.
+   */
   files?: SentFiles;
   /** What the page shows under a run besides its answer: the builder's proposal, on Build. */
   afterRun?: (runId: string) => ReactNode;
@@ -110,18 +113,18 @@ export function ConversationView({
   );
 }
 
-/** What the page does with a file sent in the conversation: download it, or read its bytes to draw it. */
+/** What the page does with a file sent in the conversation: download it, or read its bytes to draw or play it. */
 export type SentFiles = {
   open: (f: SessionEventFile) => void;
-  load: (f: SessionEventFile) => Promise<Blob>;
+  load: (f: SessionEventFile, signal?: AbortSignal) => Promise<Blob>;
 };
 
 /** A file to show, keyed apart from its id: one file sent twice is two. */
 export type SentFileItem = SessionEventFile & { key?: string };
 
 /**
- * Files sent: pictures as tiles, then the rest as chips, each kind in the
- * order sent. `who` names whose they are, for the lists' labels.
+ * Files sent: pictures as tiles, sound and video as players, then the rest
+ * as chips, each kind in the order sent. `who` names whose they are, for the lists' labels.
  */
 export function SentFilesView({
   sent,
@@ -133,8 +136,16 @@ export function SentFilesView({
   who?: string;
 }) {
   if (sent.length === 0) return null;
-  const pictures = files ? sent.filter((f) => isPicture(f.media_type)) : [];
-  const others = sent.filter((f) => !pictures.includes(f));
+  // Without a way to read the bytes, every file is a chip.
+  const pictures: SentFileItem[] = [];
+  const media: { f: SentFileItem; kind: "audio" | "video" }[] = [];
+  const others: SentFileItem[] = [];
+  for (const f of sent) {
+    const kind = files ? playable(f.media_type) : null;
+    if (files && isPicture(f.media_type)) pictures.push(f);
+    else if (kind) media.push({ f, kind });
+    else others.push(f);
+  }
   return (
     <div className="mt-2 space-y-1.5">
       {pictures.length > 0 && files ? (
@@ -146,7 +157,24 @@ export function SentFilesView({
                 name={f.filename}
                 size={f.size}
                 mediaType={f.media_type}
-                load={() => files.load(f)}
+                load={(signal) => files.load(f, signal)}
+                onOpen={() => files.open(f)}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {media.length > 0 && files ? (
+        <ul aria-label={`Sound and video${who} sent`} className="flex flex-wrap gap-1.5">
+          {media.map(({ f, kind }) => (
+            <li key={f.key ?? f.id} className="min-w-0">
+              <SentMedia
+                id={f.id}
+                name={f.filename}
+                size={f.size}
+                mediaType={f.media_type}
+                kind={kind}
+                load={(signal) => files.load(f, signal)}
                 onOpen={() => files.open(f)}
               />
             </li>

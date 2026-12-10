@@ -463,11 +463,21 @@ func TestACellAskingTooMuchIsRefused(t *testing.T) {
 }
 
 // fakeChild is a child written in shell, to say what a real one never would.
+//
+// The script is written beside it and copied into place by cp. A file this
+// process writes is open for writing for a moment, and a parallel test that
+// forks then hands that descriptor to its child until the child execs; run
+// meanwhile, the script fails with "text file busy" (golang/go#22315). Only
+// cp ever opens the copy for writing, and cp has exited before it is run.
 func fakeChild(t *testing.T, script string) *Pool {
 	t.Helper()
-	path := t.TempDir() + "/child"
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+	dir := t.TempDir()
+	src, path := dir+"/script", dir+"/child"
+	if err := os.WriteFile(src, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), "cp", src, path).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v: %s", err, out)
 	}
 	p, err := New(Config{Path: path, Children: 1, Logger: discardLogger()})
 	if err != nil {

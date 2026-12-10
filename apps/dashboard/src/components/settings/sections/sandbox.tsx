@@ -1,5 +1,5 @@
-import type { RoomImage, SandboxTemplateBuild, TeamSettings } from "@/api/types";
-import { Choice, type SegmentOption, Segments } from "@/components/choices";
+import type { SandboxTemplateBuild, TeamSettings } from "@/api/types";
+import { Choice, Segments } from "@/components/choices";
 import { Field } from "@/components/registry-bits";
 import { Notice, Section, type SectionProps } from "@/components/settings/section";
 import { Input } from "@/components/ui/input";
@@ -8,11 +8,12 @@ import { SANDBOXES } from "@/lib/team-settings/catalogue";
 import type { SettingsDraft } from "@/lib/team-settings/draft";
 import {
   hasOwnTemplate,
+  OWN_IMAGE_MAX_BYTES,
+  ownImageProblem,
   ROOM_IMAGE_ABOUT,
+  ROOM_IMAGES,
   type RoomImageView,
-  roomImageChoices,
   roomImageView,
-  SET_OWN_IMAGE,
 } from "@/lib/team-settings/room-image";
 import { keepLowered, providerChanged, sizeChanged } from "@/lib/team-settings/workspace";
 
@@ -174,25 +175,24 @@ function Workspaces({
 /**
  * What every room of the team starts from: its conversations' workspaces and
  * its command servers' rooms alike. A template of the team's own is its
- * image, so the choice is switched off while one is named.
+ * image, so the choice is switched off while one is named. Own takes the
+ * reference of an image the team built from one of ours.
  */
 function RoomImageChoice({
   view,
-  choices,
   ownImage,
   providerChanged,
   onChange,
 }: {
   view: RoomImageView;
-  choices: readonly SegmentOption<RoomImage>[];
-  /** The stored own image's reference: said while own stays chosen, and cleared by leaving it. */
-  ownImage: string | null;
+  /** The own image's reference as typed. */
+  ownImage: string;
   /** Whether saving would move to another sandbox, whose notice says the same. */
   providerChanged: boolean;
   onChange: (patch: Partial<SettingsDraft>) => void;
 }) {
   const replaces = view.replacesRooms && !providerChanged;
-  const leavesOwn = ownImage !== null && view.image !== "own";
+  const bytes = new TextEncoder().encode(ownImage.trim()).length;
   return (
     <div className="space-y-4 border-t border-rule pt-4">
       <h3 className="text-sm font-medium">Rooms</h3>
@@ -202,43 +202,47 @@ function RoomImageChoice({
           label="Room image"
           describedBy="settings-room-image-hint"
           value={view.image}
-          options={choices}
+          options={ROOM_IMAGES}
           disabled={view.own}
           onChange={(roomImage) => onChange({ roomImage })}
         />
         <p id="settings-room-image-hint" className="text-xs text-muted-foreground">
-          {view.own ? (
-            "Your template is your rooms' image. Clear it to choose one here."
-          ) : (
-            <>
-              {ROOM_IMAGE_ABOUT[view.image]}
-              {view.image === "own" && ownImage ? (
-                <>
-                  {" "}
-                  Now <span className="break-all font-mono">{ownImage}</span>.
-                </>
-              ) : null}{" "}
-              Workspaces and command servers both start from it.
-            </>
-          )}
+          {view.own
+            ? "Your template is your rooms' image. Clear it to choose one here."
+            : `${ROOM_IMAGE_ABOUT[view.image]} Workspaces and command servers both start from it.`}
         </p>
-        {replaces || leavesOwn ? (
-          <Notice>
-            {replaces ? (
-              <span>
-                Saving replaces every room: each conversation gets a new workspace, without the
-                files in its old one, and each command server a new room.{" "}
-              </span>
-            ) : null}
-            {leavesOwn ? (
-              <span>
-                Your own image's reference is cleared, and Own leaves this list: set it again with{" "}
-                {SET_OWN_IMAGE}, or through the API.
-              </span>
-            ) : null}
-          </Notice>
-        ) : null}
       </fieldset>
+      {view.image === "own" ? (
+        <Field
+          label="Image reference"
+          htmlFor="settings-own-image"
+          limit={bytes > OWN_IMAGE_MAX_BYTES - 55 ? `${bytes} of ${OWN_IMAGE_MAX_BYTES}` : null}
+          hint="Build it from one of ours, at this version of Openarity, and push it where your sandbox can pull it. A room from an older build is refused until you build it again."
+          error={ownImageProblem(ownImage)}
+        >
+          <Input
+            id="settings-own-image"
+            className="font-mono"
+            placeholder="ghcr.io/acme/room:1"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            value={ownImage}
+            onChange={(e) => onChange({ ownImage: e.target.value })}
+          />
+        </Field>
+      ) : null}
+      {replaces || view.leavesOwn ? (
+        <Notice>
+          {replaces
+            ? "Saving replaces every room: each conversation gets a new workspace, without the files in its old one, and each command server a new room."
+            : null}
+          {replaces && view.leavesOwn ? " " : null}
+          {view.leavesOwn
+            ? "Your own image's reference is cleared; choose Own and name it again to go back."
+            : null}
+        </Notice>
+      ) : null}
     </div>
   );
 }
@@ -366,8 +370,7 @@ export function SandboxSection({
           </Field>
           <RoomImageChoice
             view={image}
-            choices={roomImageChoices(stored)}
-            ownImage={stored.sandbox?.own_image ?? null}
+            ownImage={draft.ownImage}
             providerChanged={moved}
             onChange={set}
           />

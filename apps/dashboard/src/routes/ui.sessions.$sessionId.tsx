@@ -368,7 +368,7 @@ function Conversation({
               }
               files={{
                 open: (f) => void download(f),
-                load: (f) => downloadAttachment(teamId, sessionId, f.id),
+                load: (f, signal) => downloadAttachment(teamId, sessionId, f.id, signal),
               }}
             />
           )}

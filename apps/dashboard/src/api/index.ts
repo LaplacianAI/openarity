@@ -327,9 +327,11 @@ export function downloadAttachment(
   teamId: string,
   sessionId: string,
   attachmentId: string,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   return request<Blob>(`/teams/${teamId}/sessions/${sessionId}/attachments/${attachmentId}`, {
     blob: true,
+    ...(signal ? { signal } : {}),
   });
 }
 

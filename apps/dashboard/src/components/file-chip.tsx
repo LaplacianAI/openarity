@@ -2,21 +2,26 @@
  * A file as one small chip: what kind it is (or, for a picture, the picture),
  * its name with the extension kept when the name is cut, and its size. In the
  * composer it can be removed and shows how much of it has been sent; under a
- * message that was sent it downloads, and a picture shows as a tile.
+ * message that was sent it downloads, a picture shows as a tile, and a sound
+ * or a video plays once pressed.
  */
 import { useQuery } from "@tanstack/react-query";
 import {
   CircleX,
+  Download,
   FileArchive,
   FileAudio,
   File as FileIcon,
   FileImage,
   FileText,
+  FileVideo,
+  LoaderCircle,
+  Play,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { isPicture, splitName } from "@/lib/attach";
+import { isPicture, playable, splitName } from "@/lib/attach";
 import { fileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -26,11 +31,13 @@ function KindIcon({ mediaType, className }: { mediaType: string; className?: str
     ? FileImage
     : t.startsWith("audio/")
       ? FileAudio
-      : t.includes("zip")
-        ? FileArchive
-        : t === "application/pdf" || t.startsWith("text/") || t === ""
-          ? FileText
-          : FileIcon;
+      : t.startsWith("video/")
+        ? FileVideo
+        : t.includes("zip")
+          ? FileArchive
+          : t === "application/pdf" || t.startsWith("text/") || t === ""
+            ? FileText
+            : FileIcon;
   return <Icon aria-hidden className={cn("size-3.5 shrink-0", className)} />;
 }
 
@@ -46,12 +53,13 @@ function Name({ name }: { name: string }) {
 
 /**
  * An object URL for bytes this page holds, revoked when the component that
- * drew them goes. Typed as a raster picture, so the browser draws it as one.
+ * drew them goes. Typed as a raster picture, a sound or a video, so the
+ * browser draws or plays it as one and never as a page.
  */
 function useObjectURL(bytes: Blob | null | undefined, mediaType: string): string | null {
   const [url, setURL] = useState<string | null>(null);
   useEffect(() => {
-    if (!bytes || !isPicture(mediaType)) return;
+    if (!bytes || !(isPicture(mediaType) || playable(mediaType))) return;
     const made = URL.createObjectURL(bytes.slice(0, bytes.size, mediaType.toLowerCase()));
     setURL(made);
     return () => {
@@ -80,7 +88,8 @@ export function AttachedChip({
   progress?: number;
   onRemove: () => void;
 }) {
-  const preview = useObjectURL(refused ? null : file, file.type);
+  // Only a picture previews here: a sound or a video is its icon until it is sent.
+  const preview = useObjectURL(refused || !isPicture(file.type) ? null : file, file.type);
   const going = sending && progress !== undefined;
   return (
     <li
@@ -188,14 +197,10 @@ export function SentPicture({
   name: string;
   size: number;
   mediaType: string;
-  load: () => Promise<Blob>;
+  load: (signal?: AbortSignal) => Promise<Blob>;
   onOpen: () => void;
 }) {
-  const bytes = useQuery({
-    queryKey: ["attachment-bytes", id],
-    queryFn: load,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const bytes = useAttachmentBytes(id, load);
   const url = useObjectURL(bytes.data, mediaType);
   if (bytes.isError)
     return <SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />;
@@ -223,6 +228,195 @@ export function SentPicture({
         </span>
       )}
     </button>
+  );
+}
+
+/**
+ * A sent file's bytes, fetched with the token, as a link could not be. A
+ * picture's are kept while the page lives, as it is drawn again on every
+ * visit; a clip's only while it is on screen, and not fetched until asked
+ * for. Leaving mid-fetch cancels it.
+ */
+function useAttachmentBytes(
+  id: string,
+  load: (signal?: AbortSignal) => Promise<Blob>,
+  clip?: { asked: boolean },
+) {
+  return useQuery({
+    queryKey: ["attachment-bytes", id],
+    queryFn: ({ signal }) => load(signal),
+    staleTime: Number.POSITIVE_INFINITY,
+    ...(clip ? { enabled: clip.asked, gcTime: 0 } : {}),
+  });
+}
+
+const pressable =
+  "transition-[background-color,scale] duration-(--dur-press) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.97] motion-reduce:active:scale-100";
+
+/** Play, or a spinner while the bytes come; the loading is said aloud too. */
+function PlayButton({
+  name,
+  loading,
+  onPlay,
+  className,
+  children,
+}: {
+  name: string;
+  loading: boolean;
+  onPlay: () => void;
+  className: string;
+  children?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={loading ? `Loading ${name}` : `Play ${name}`}
+      aria-busy={loading || undefined}
+      disabled={loading}
+      onClick={onPlay}
+      className={cn(className, "disabled:cursor-progress", pressable)}
+    >
+      {children ?? null}
+      {loading ? (
+        <LoaderCircle aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />
+      ) : (
+        <Play aria-hidden className="size-4 translate-x-px fill-current" />
+      )}
+    </button>
+  );
+}
+
+/**
+ * A sound or a video sent with a message. Nothing is fetched until play is
+ * pressed, so a conversation of large clips costs nothing to open; then its
+ * bytes are fetched with the token and the browser's own player plays them
+ * from memory, where seeking needs nothing of the brain, and takes the
+ * focus play had. Download stays beside it, from the bytes already here once
+ * played. If the bytes never come, or the browser cannot play them, it is a
+ * chip that downloads.
+ */
+export function SentMedia({
+  id,
+  name,
+  size,
+  mediaType,
+  kind,
+  load,
+  onOpen,
+}: {
+  id: string;
+  name: string;
+  size: number;
+  mediaType: string;
+  kind: "audio" | "video";
+  load: (signal?: AbortSignal) => Promise<Blob>;
+  onOpen: () => void;
+}) {
+  const [asked, setAsked] = useState(false);
+  const [unplayable, setUnplayable] = useState(false);
+  const bytes = useAttachmentBytes(id, load, { asked });
+  const url = useObjectURL(bytes.data, mediaType);
+  const player = useRef<HTMLMediaElement | null>(null);
+  // Pressed, it plays as soon as it can and takes the focus the button had;
+  // a browser that holds autoplay back leaves the player's own button.
+  useEffect(() => {
+    if (!url || !asked) return;
+    player.current?.focus();
+    Promise.resolve()
+      .then(() => player.current?.play())
+      .catch(() => {});
+  }, [url, asked]);
+
+  if (bytes.isError || unplayable)
+    return <SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />;
+
+  const loading = asked && !url;
+  const download = (
+    <button
+      type="button"
+      aria-label={`Download ${name}`}
+      onClick={() => (bytes.data ? saveDownload(bytes.data, name) : onOpen())}
+      className={cn(
+        "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground",
+        pressable,
+      )}
+    >
+      <Download aria-hidden className="size-3.5" />
+    </button>
+  );
+  const caption = (
+    <span className="flex min-w-0 items-center gap-1.5 text-xs">
+      <Name name={name} />
+      <span className="shrink-0 text-muted-foreground tabular-nums">{fileSize(size)}</span>
+    </span>
+  );
+  const status = (
+    <span role="status" className="sr-only">
+      {loading ? `Loading ${name}` : ""}
+    </span>
+  );
+  const media = {
+    ref: (el: HTMLMediaElement | null) => {
+      player.current = el;
+    },
+    src: url ?? undefined,
+    controls: true,
+    // Focusable from code in every browser, so play hands its focus over.
+    tabIndex: -1,
+    "aria-label": name,
+    onError: () => setUnplayable(true),
+  };
+  const play = () => setAsked(true);
+
+  if (kind === "video") {
+    return (
+      <figure className="w-80 max-w-full space-y-1">
+        {status}
+        {url ? (
+          // No captions track: a tool's clip comes with none to give.
+          <video
+            {...media}
+            playsInline
+            className="aspect-video w-full rounded-lg bg-muted ring-1 ring-sheet-edge transition-opacity duration-(--dur-press) ease-(--ease-out) starting:opacity-0"
+          />
+        ) : (
+          <PlayButton
+            name={name}
+            loading={loading}
+            onPlay={play}
+            className="grid aspect-video w-full place-items-center rounded-lg bg-muted ring-1 ring-sheet-edge ring-inset hover:bg-foreground/8 [&>svg]:box-content [&>svg]:rounded-full [&>svg]:bg-background [&>svg]:p-3 [&>svg]:ring-1 [&>svg]:ring-sheet-edge"
+          />
+        )}
+        <figcaption className="flex items-center justify-between gap-2">
+          {caption}
+          {download}
+        </figcaption>
+      </figure>
+    );
+  }
+
+  return (
+    <div className="flex w-80 max-w-full flex-col gap-1">
+      {status}
+      <div className={cn(chip, "h-9 w-full gap-1 pr-0.5 pl-0.5")}>
+        {url ? null : (
+          <PlayButton
+            name={name}
+            loading={loading}
+            onPlay={play}
+            className="grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted [&>svg]:size-3.5"
+          />
+        )}
+        <span className="min-w-0 flex-1 pl-1">{caption}</span>
+        {download}
+      </div>
+      {url ? (
+        <audio
+          {...media}
+          className="h-9 w-full transition-opacity duration-(--dur-press) ease-(--ease-out) starting:opacity-0"
+        />
+      ) : null}
+    </div>
   );
 }
 
