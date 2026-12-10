@@ -55,6 +55,14 @@ type body struct {
 	} `json:"session"`
 
 	Attachments []attachment `json:"attachments"`
+
+	// Choice answers a surface a reply showed: the reply's id, and the
+	// options chosen by position, counted from 0. The message is then
+	// what was chosen, and text is ignored.
+	Choice *struct {
+		Surface string `json:"surface"`
+		Options []int  `json:"options"`
+	} `json:"choice"`
 }
 
 type attachment struct {
@@ -170,7 +178,13 @@ func (b body) inbound(sentAt time.Time) gateway.Inbound {
 		})
 	}
 
+	var choice *gateway.Choice
+	if b.Choice != nil {
+		choice = &gateway.Choice{Surface: b.Choice.Surface, Options: b.Choice.Options}
+	}
+
 	return gateway.Inbound{
+		Choice:     choice,
 		ExternalID: b.ID,
 		Text:       b.Text,
 		ReplyTo:    b.ReplyTo,
@@ -241,6 +255,11 @@ type replyBody struct {
 	Approval *approval.Prompt `json:"approval,omitempty"`
 	// File is a file a run sent (kind "file"), inline; Text is its name.
 	File *replyFile `json:"file,omitempty"`
+	// Surface is what a run showed (kind "event"), as an A2UI 1.0
+	// createSurface message, for a receiver that draws it; Text says it in
+	// words. A choice on it is answered by posting a message with choice
+	// {surface: this reply's id, options: [positions]}.
+	Surface json.RawMessage `json:"surface,omitempty"`
 }
 
 // Reply is the signed POST of out to the channel's reply URL. The id lets the
@@ -258,6 +277,9 @@ func (provider) Reply(
 	}
 
 	b := replyBody{ID: out.ID, InReplyTo: out.InReplyTo, Kind: out.Kind, Text: out.Text, Approval: out.Prompt}
+	if out.Surface != nil {
+		b.Surface = out.Surface.Message
+	}
 	if out.Kind == "file" {
 		file, err := fileOf(out)
 		if err != nil {

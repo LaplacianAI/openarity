@@ -187,3 +187,37 @@ func TestTheRefLimitCountsCharactersNotBytes(t *testing.T) {
 		t.Errorf("a ref of %d characters was refused: %v", SenderRefMax, err)
 	}
 }
+
+// A Choice names a surface and at least one option, never more than a
+// surface has, and is never also an Answer.
+func TestValidateBoundsAChoice(t *testing.T) {
+	t.Parallel()
+
+	base := Inbound{ExternalID: "tap-1", Author: Author{Ref: "U01AA"}, Session: Session{Ref: "D04ABC", Kind: SessionDirect}}
+	twelve := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+	for name, tc := range map[string]struct {
+		c      Choice
+		answer bool
+		want   string
+	}{
+		"well formed":        {Choice{Surface: "r:7", Options: []int{0}}, false, ""},
+		"twelve options":     {Choice{Surface: "r:7", Options: twelve}, false, ""},
+		"no surface":         {Choice{Options: []int{0}}, false, "names its surface"},
+		"a surface too long": {Choice{Surface: strings.Repeat("r", 65), Options: []int{0}}, false, "names its surface"},
+		"no options":         {Choice{Surface: "r:7"}, false, "1 to 12 options"},
+		"thirteen options":   {Choice{Surface: "r:7", Options: append(twelve, 12)}, false, "1 to 12 options"},
+		"also an answer":     {Choice{Surface: "r:7", Options: []int{0}}, true, "one or the other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := base
+			in.Choice = &tc.c
+			if tc.answer {
+				in.Answer = &Answer{ApprovalID: "a1", Decision: Approve}
+			}
+			err := in.Validate()
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("Validate = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

@@ -123,7 +123,7 @@ function Conversation({ teamId, session }: { teamId: string; session?: string })
     ? {
         open: (f) =>
           void downloadAttachment(teamId, session, f.id).then((b) => saveDownload(b, f.filename)),
-        load: (f) => downloadAttachment(teamId, session, f.id),
+        load: (f, signal) => downloadAttachment(teamId, session, f.id, signal),
       }
     : undefined;
 

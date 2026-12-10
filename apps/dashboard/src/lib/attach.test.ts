@@ -7,6 +7,7 @@ import {
   isPicture,
   MAX_FILE_BYTES,
   MAX_FILES,
+  playable,
   refusal,
   sendContent,
   splitName,
@@ -126,5 +127,18 @@ describe("isPicture", () => {
     expect(isPicture("image/webp")).toBe(true);
     expect(isPicture("image/svg+xml")).toBe(false);
     expect(isPicture("application/pdf")).toBe(false);
+  });
+});
+
+describe("playable", () => {
+  it("plays the sound and video the brain keeps, and nothing else", () => {
+    expect(playable("video/mp4")).toBe("video");
+    expect(playable("video/webm")).toBe("video");
+    expect(playable("audio/mpeg")).toBe("audio");
+    expect(playable("audio/wave")).toBe("audio");
+    expect(playable("Audio/WAVE; codecs=1")).toBe("audio");
+    for (const t of ["audio/wav", "video/quicktime", "audio/ogg", "image/png", "text/html", ""]) {
+      expect(playable(t), t).toBeNull();
+    }
   });
 });

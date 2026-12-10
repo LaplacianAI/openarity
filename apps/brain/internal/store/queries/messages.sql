@@ -14,10 +14,17 @@
 -- message id is unique within its channel, and a retry that arrived after a
 -- session closed would otherwise be stored twice under two sessions.
 -- name: InsertMessage :one
-INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce(sqlc.narg('mentions')::jsonb, '[]'))
+INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions, choice)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce(sqlc.narg('mentions')::jsonb, '[]'), sqlc.narg('choice')::jsonb)
 ON CONFLICT (channel_id, external_id) DO NOTHING
 RETURNING id;
+
+-- The message a surface's choice became in a conversation, if a tap has
+-- answered it: what was chosen, as the conversation reads it.
+-- name: GetSurfaceChoice :one
+SELECT text FROM messages
+WHERE session_id = sqlc.arg('session_id')::uuid AND choice IS NOT NULL
+  AND choice->>'surface' = sqlc.arg('surface')::text;
 
 -- name: ListMessagesBySession :many
 SELECT * FROM messages

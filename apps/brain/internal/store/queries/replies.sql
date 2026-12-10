@@ -283,10 +283,12 @@ WHERE r.id = sqlc.arg('run_id')::uuid;
 -- channel as a step is, whatever its reply mode: the person is waiting on it,
 -- as on a waiting line. Named by its said event, so a write retried is one
 -- reply. Read again here, so a conversation that can no longer be posted to
--- is sent nothing.
+-- is sent nothing. detail is what show drew ({surface, ...}), for a
+-- provider that draws it; null for words.
 -- name: InsertSaidReply :execrows
-INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, event_seq)
-SELECT r.team_id, r.id, root.session_id, s.channel_id, 'event', sqlc.arg('text')::text, sqlc.arg('event_seq')::integer
+INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, event_seq, detail)
+SELECT r.team_id, r.id, root.session_id, s.channel_id, 'event', sqlc.arg('text')::text, sqlc.arg('event_seq')::integer,
+       sqlc.narg('detail')::jsonb
 FROM runs r
 JOIN runs root ON root.id = r.root_run_id
 JOIN sessions s ON s.id = root.session_id
@@ -330,3 +332,11 @@ WHERE e.run_id = sqlc.arg('run_id')::uuid AND e.kind IN ('said', 'ui')
   AND (rp.id IS NOT NULL
        OR (e.kind = 'said' AND (s.channel_id IS NULL OR ch.provider = 'dashboard')))
 ORDER BY e.seq;
+
+-- The surface a run showed in a conversation, named as its reply is
+-- (<run id>:<seq>), for a tap on it: only in the conversation it was shown
+-- in, so a tap cannot name another's.
+-- name: GetShownReply :one
+SELECT run_id, detail FROM replies
+WHERE run_id = sqlc.arg('run_id')::uuid AND event_seq = sqlc.arg('event_seq')::integer
+  AND session_id = sqlc.arg('session_id')::uuid AND detail ? 'surface';

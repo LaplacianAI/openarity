@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -45,6 +46,20 @@ type inboxStore struct {
 	answeredEvents     []uuid.UUID
 	questionGone       bool
 	lockedRuns         []uuid.UUID
+
+	// shown is each surface a run showed, by "<run>:<seq>/<session>";
+	// notices, each notice queued.
+	shown   map[string]db.GetShownReplyRow
+	notices []db.InsertNoticeParams
+	// pending is the requests waiting in every conversation.
+	pending []db.Approval
+	// rival is a tap on the same surface that another transaction commits
+	// while this one runs: the next choice inserted loses to it, and it is
+	// there once that transaction rolls back.
+	rival     *db.InsertMessageParams
+	committed []db.InsertMessageParams
+	// rivals is how many choice inserts in a row lose the race outright.
+	rivals int
 
 	stored   map[string]db.InsertMessageParams
 	ids      map[string]uuid.UUID
@@ -115,6 +130,9 @@ func (f *inboxStore) InTx(_ context.Context, fn func(Queries) error) error {
 	defer func() { f.inTx = false }()
 	if err := fn(f); err != nil {
 		f.stored, f.ids, f.sessions, f.attachments = stored, ids, sessions, attachments
+		for _, m := range f.committed {
+			f.stored[m.ChannelID.String()+"/"+m.ExternalID] = m
+		}
 		f.reserved = reserved
 		f.active, f.steers, f.created = active, steers, created
 		return err
@@ -323,6 +341,26 @@ func (f *inboxStore) InsertMessage(_ context.Context, arg db.InsertMessageParams
 	key := arg.ChannelID.String() + "/" + arg.ExternalID
 	if _, seen := f.stored[key]; seen {
 		return uuid.Nil, pgx.ErrNoRows
+	}
+	// messages_one_choice_per_surface: not the arbiter, so an error, as
+	// pgx reports it.
+	if surface := choiceSurface(arg.Choice); surface != "" {
+		if f.rivals > 0 {
+			f.rivals--
+			return uuid.Nil, &pgconn.PgError{Code: "23505", ConstraintName: "messages_one_choice_per_surface"}
+		}
+		if f.rival != nil {
+			rival := *f.rival
+			rival.SessionID, rival.ChannelID = arg.SessionID, arg.ChannelID
+			f.committed = append(f.committed, rival)
+			f.rival = nil
+			return uuid.Nil, &pgconn.PgError{Code: "23505", ConstraintName: "messages_one_choice_per_surface"}
+		}
+		for _, m := range f.stored {
+			if m.SessionID == arg.SessionID && choiceSurface(m.Choice) == surface {
+				return uuid.Nil, &pgconn.PgError{Code: "23505", ConstraintName: "messages_one_choice_per_surface"}
+			}
+		}
 	}
 
 	id := uuid.New()
@@ -1073,7 +1111,7 @@ func TestAFailedTeamLockIsReported(t *testing.T) {
 // The inbox's own tests ask nothing; a conversation with no request waiting
 // takes every yes and no as an ordinary message.
 func (f *inboxStore) ListPendingApprovalsBySession(context.Context, uuid.UUID) ([]db.Approval, error) {
-	return nil, nil
+	return f.pending, nil
 }
 
 func (f *inboxStore) GetApproval(context.Context, db.GetApprovalParams) (db.Approval, error) {
@@ -1088,6 +1126,7 @@ func (f *inboxStore) DecideApproval(context.Context, db.DecideApprovalParams) (d
 	return db.Approval{}, pgx.ErrNoRows
 }
 
-func (f *inboxStore) InsertNotice(context.Context, db.InsertNoticeParams) (int64, error) {
-	return 0, nil
+func (f *inboxStore) InsertNotice(_ context.Context, arg db.InsertNoticeParams) (int64, error) {
+	f.notices = append(f.notices, arg)
+	return 1, nil
 }

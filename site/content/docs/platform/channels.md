@@ -564,9 +564,13 @@ Where a layout reads better than prose (a table, a list, a choice, a field to
 fill in) a run answering a channel shows it with its `show` tool. What it
 shows is checked before anything is sent: a small set of components in the
 [A2UI](https://a2ui.org) 1.0 format, with no HTML, script or address a client
-would load. The channel is sent it as text, one message of 4,000 characters at
-most, a delegate's under its agent's name; a choice is numbered, and your next
-message is the answer:
+would load. Slack draws it: words as text, a table in lined-up columns, a
+divider, and a choice as buttons (up to five), a menu, or checkboxes (a menu
+past ten) with a Send button. Tapping is the same as typing the answer. A `custom` channel is
+sent the A2UI message to draw itself. Every other channel, and a surface too
+big for one Slack message, gets it as text: one message of 4,000 characters
+at most, a delegate's under its agent's name, with a choice numbered so you
+reply with a number:
 
 ```text
 you    how much did each agent spend this week?
@@ -581,14 +585,22 @@ you    1
 ```
 
 Nothing waits for the answer: the run ends its turn, and the next message in
-the chat starts the next run, as any message does. In a group that is
-whoever writes next, not only the person who asked. A surface asks one thing
-at most, and counts among the ten things a run says. A run on the dashboard,
-or a schedule's or a watcher's, has no `show`: the dashboard draws no surface
-yet. On the session's stream it is a `ui` event holding the A2UI message;
-`oa runs events` prints a line saying a surface was shown. An MCP server's
-tool named `show` is unavailable to a run that holds this one, as with
-`reply` and `ask`.
+the chat starts the next run, as any message does. In a group that is whoever
+writes next, not only the person who asked. A tap becomes a message from
+whoever tapped, reading the question and what they chose ("Pause Digest? →
+Yes"), and needs no mention. Anyone who may ask the team for something there
+may tap. The first tap answers: Slack replaces the controls with who chose
+what, under the message's words (as many whole paragraphs as fit in 3,000
+characters), and a later tap is told privately what was chosen. A tap when the
+team cannot answer at all, as with no model set, or in a chat the channel no
+longer answers in, is not taken, so the choice stays open. Typing an answer
+does not close the choice: a tap after it is read too. A surface asks one
+thing at most, and counts among the ten things a run says. A run on the
+dashboard, or a schedule's or a watcher's, has no `show`: the dashboard draws
+no surface yet. On the session's stream it is a `ui` event holding the A2UI
+message; `oa runs events` prints a line saying a surface was shown. An MCP
+server's tool named `show` is unavailable to a run that holds this one, as
+with `reply` and `ask`.
 
 ### What a reply looks like
 
@@ -629,6 +641,27 @@ no code. The brain's short word on an answer given in the chat is a reply of
 A step is a reply of `kind` `event`, with no `in_reply_to`. Its `id` is the
 run's and the step's, `<run id>:<n>`, so dropping a repeat by `id` drops only
 that step.
+
+A step that shows you something (with `show`) also carries `surface`: the
+A2UI 1.0 `createSurface` message, for a receiver that draws it. `text` says
+it in words, for one that does not. To answer its choice with a control,
+post a message with `choice`: the reply's `id`, and the options chosen,
+counted from 0 in the order the surface lists them. The brain stores it as
+the words of what was chosen, and `text` is ignored:
+
+```json
+{
+  "id": "ticket-42-msg-8",
+  "author": { "ref": "agent-17", "display_name": "Asha" },
+  "session": { "ref": "ticket-42", "kind": "direct" },
+  "choice": { "surface": "0192f5c4-7d1e-7c3a-9b2e-4f6a8d0c1e23:7", "options": [0] }
+}
+```
+
+A choice naming no surface shown in that conversation, or no option it has,
+is stored as nothing. A second choice on the same surface is kept out of the
+conversation, starts nothing, and is answered with a `notice` saying what
+was chosen.
 
 A file the agent hands the person (with `send_file`) is a reply of `kind`
 `file`, sent before the run's answer, with no `in_reply_to`. `text` is the

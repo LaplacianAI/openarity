@@ -210,3 +210,36 @@ func TestAnAnswerCarriesNoApproval(t *testing.T) {
 		t.Errorf("an answer carries an approval: %s", reqs[0].Body)
 	}
 }
+
+// What a run showed reaches the receiver whole, as the A2UI message, beside
+// its words, for a receiver that draws it.
+func TestAShownSurfaceCarriesItsMessage(t *testing.T) {
+	t.Parallel()
+
+	out := outbound()
+	out.Kind = "event"
+	msg := json.RawMessage(`{"version":"1.0","createSurface":{"surfaceId":"call-1"}}`)
+	out.Surface = &gateway.Shown{Message: msg}
+	reqs, err := replier(t).Reply(to(), out, creds(), replyAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		ID      string          `json:"id"`
+		Text    string          `json:"text"`
+		Surface json.RawMessage `json:"surface"`
+	}
+	if err := json.Unmarshal(only(t, reqs).Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != out.ID || got.Text != out.Text || string(got.Surface) != string(msg) {
+		t.Errorf("the reply carries %+v", got)
+	}
+	plain, err := replier(t).Reply(to(), outbound(), creds(), replyAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(plain[0].Body, []byte(`"surface"`)) {
+		t.Errorf("words carry a surface: %s", plain[0].Body)
+	}
+}

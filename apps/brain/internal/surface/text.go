@@ -11,43 +11,49 @@ import (
 // next message. Only a Text keeps its line breaks: a label, an option or a
 // cell is one line, so none can pass for another.
 func (s Surface) Plain() string {
+	return strings.TrimSpace(s.plain(s.byID(), root))
+}
+
+func (s Surface) byID() map[string]component {
 	byID := make(map[string]component, len(s.components))
 	for _, c := range s.components {
 		byID[c.ID] = c
 	}
-	var render func(id string) string
-	render = func(id string) string {
-		c := byID[id]
-		switch c.Component {
-		case textC:
-			return s.str(c.Text)
-		case columnC:
-			return join(c.Children, "\n", render)
-		case rowC:
-			return join(c.Children, "   ", render)
-		case cardC:
-			return render(c.Child)
-		case listC:
-			var lines []string
-			for _, k := range c.Children {
-				if item := render(k); item != "" {
-					lines = append(lines, "- "+strings.ReplaceAll(item, "\n", "\n  "))
-				}
+	return byID
+}
+
+// plain is one component and all under it as text.
+func (s Surface) plain(byID map[string]component, id string) string {
+	render := func(id string) string { return s.plain(byID, id) }
+	c := byID[id]
+	switch c.Component {
+	case textC:
+		return s.str(c.Text)
+	case columnC:
+		return join(c.Children, "\n", render)
+	case rowC:
+		return join(c.Children, "   ", render)
+	case cardC:
+		return render(c.Child)
+	case listC:
+		var lines []string
+		for _, k := range c.Children {
+			if item := render(k); item != "" {
+				lines = append(lines, "- "+strings.ReplaceAll(item, "\n", "\n  "))
 			}
-			return strings.Join(lines, "\n")
-		case dividerC:
-			// Not ---, which a Markdown channel reads as a heading's underline.
-			return "———"
-		case tableC:
-			return table(c)
-		case choicePickerC:
-			return s.choice(c)
-		case textFieldC:
-			return "Tell me: " + oneLine(s.str(c.Label))
 		}
-		return ""
+		return strings.Join(lines, "\n")
+	case dividerC:
+		// Not ---, which a Markdown channel reads as a heading's underline.
+		return "———"
+	case tableC:
+		return table(c)
+	case choicePickerC:
+		return s.choice(c)
+	case textFieldC:
+		return "Tell me: " + oneLine(s.str(c.Label))
 	}
-	return strings.TrimSpace(render(root))
+	return ""
 }
 
 func join(ids []string, sep string, render func(string) string) string {

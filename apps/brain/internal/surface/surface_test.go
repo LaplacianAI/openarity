@@ -140,6 +140,7 @@ func TestEveryRuleRefusesWhatItGuards(t *testing.T) {
 		{"table of objects", one(`{"id":"root","component":"Table","columns":["a"],"rows":[[{"x":1}]]}`), "table cell"},
 		{"one option", one(`{"id":"root","component":"ChoicePicker","options":[{"label":"a","value":"a"}]}`), "2 to 12 options"},
 		{"13 options", one(`{"id":"root","component":"ChoicePicker","options":[` + strings.TrimSuffix(strings.Repeat(`{"label":"a","value":"a"},`, 13), ",") + `]}`), "2 to 12 options"},
+		{"two options with one value", one(`{"id":"root","component":"ChoicePicker","options":[{"label":"a","value":"x"},{"label":"b","value":"x"}]}`), "two options have the value"},
 		{"an option with no value", one(`{"id":"root","component":"ChoicePicker","options":[{"label":"a"},{"label":"b","value":"b"}]}`), "a label and a value"},
 		{"two questions in one surface", `{"components":[{"id":"root","component":"Column","children":["a","b"]},{"id":"a","component":"ChoicePicker","options":` + two + `},{"id":"b","component":"TextField","label":"x"}]}`, "asks one thing"},
 		{"a field with no label", one(`{"id":"root","component":"TextField"}`), "takes a label"},
@@ -174,7 +175,11 @@ func TestEveryRuleRefusesWhatItGuards(t *testing.T) {
 func TestASurfaceAtEveryCapIsTaken(t *testing.T) {
 	cols := strings.TrimSuffix(strings.Repeat(`"c",`, 8), ",")
 	row := "[" + strings.TrimSuffix(strings.Repeat(`"x",`, 8), ",") + "]"
-	opts := strings.TrimSuffix(strings.Repeat(`{"label":"a","value":"a"},`, 12), ",")
+	var o []string
+	for i := range 12 {
+		o = append(o, fmt.Sprintf(`{"label":"a","value":"v%d"}`, i))
+	}
+	opts := strings.Join(o, ",")
 	deep := `{"components":[{"id":"root","component":"Card","child":"a"},{"id":"a","component":"Card","child":"b"},` +
 		`{"id":"b","component":"Card","child":"c"},{"id":"c","component":"Card","child":"d"},` +
 		`{"id":"d","component":"Card","child":"e"},{"id":"e","component":"Text","text":"x"}]}`

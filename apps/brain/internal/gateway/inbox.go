@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -16,6 +17,7 @@ import (
 
 type Messages interface {
 	InsertMessage(ctx context.Context, arg db.InsertMessageParams) (uuid.UUID, error)
+	Choices
 }
 
 type Sessions interface {
@@ -116,7 +118,8 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 	var out outcome
 	var d Delivered
 	refused := false
-	if err := i.store.InTx(ctx, func(q Queries) error {
+	if err := i.inTx(ctx, m, func(q Queries) error {
+		refused = false
 		if _, err := q.LockLiveTeam(ctx, ch.TeamID); err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("lock team %s: %w", ch.TeamID, err)
@@ -146,7 +149,8 @@ func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error 
 	for n, m := range msgs {
 		refused := false
 		var out outcome
-		if err := i.store.InTx(ctx, func(q Queries) error {
+		if err := i.inTx(ctx, m, func(q Queries) error {
+			refused = false
 			if _, err := q.LockLiveTeam(ctx, ch.TeamID); err != nil {
 				if !errors.Is(err, pgx.ErrNoRows) {
 					return fmt.Errorf("lock team %s: %w", ch.TeamID, err)
@@ -166,6 +170,25 @@ func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error 
 		i.follow(ctx, ch, m, out)
 	}
 	return nil
+}
+
+// inTx delivers m in a transaction. A tap that raced another to answer the
+// same surface, and lost, fails on messages_one_choice_per_surface and rolls
+// back; delivered again, once, the winner is committed and it is told what
+// was chosen, rather than the platform being told to retry.
+func (i *Inbox) inTx(ctx context.Context, m Delivery, fn func(Queries) error) error {
+	err := i.store.InTx(ctx, fn)
+	if lostTap(m, err) {
+		err = i.store.InTx(ctx, fn)
+	}
+	return err
+}
+
+// lostTap is whether err is a tap losing the race for its surface.
+func lostTap(m Delivery, err error) bool {
+	var pg *pgconn.PgError
+	return m.Choice != nil && errors.As(err, &pg) &&
+		pg.Code == "23505" && pg.ConstraintName == "messages_one_choice_per_surface"
 }
 
 // follow acts on what a stored message started, once it is committed: a run
@@ -248,6 +271,22 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 		}
 	}
 
+	// A tap on a surface becomes the words of what was chosen, as if typed,
+	// or is refused before it is stored (acceptChoice), so the surface stays
+	// open for someone whose tap can be answered.
+	var p picked
+	if m.Choice != nil {
+		var why string
+		if p, why, err = acceptChoice(ctx, q, ch, session, m); err != nil {
+			return Delivered{}, outcome{}, err
+		}
+		if why != "" {
+			d.Unanswered = why
+			return d, outcome{unanswered: why}, nil
+		}
+		m.Text = p.text
+	}
+
 	var sentAt *time.Time
 	if !m.SentAt.IsZero() {
 		at := m.SentAt
@@ -262,8 +301,11 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 		Text:       m.Text,
 		SentAt:     sentAt,
 		SenderName: CleanName(m.Author.DisplayName),
-		Answer:     m.Answer != nil,
-		Mentions:   mention.Encode(kept(m)),
+		// A later tap on an answered surface is kept as the record of it,
+		// out of the conversation's reads, as a spent approval tap is.
+		Answer:   m.Answer != nil || p.taken != "",
+		Mentions: mention.Encode(kept(m)),
+		Choice:   choiceRecord(m, p),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -289,12 +331,38 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 	}
 
 	d.Message = messageID
+	c := chat{q: q, ch: ch, s: session, m: m, message: messageID}
+	if p.taken != "" {
+		out, err := settle(ctx, c, p)
+		if err != nil {
+			return Delivered{}, outcome{}, err
+		}
+		d.Unanswered = "a choice on a surface already answered"
+		out.unanswered = d.Unanswered
+		return d, out, nil
+	}
 	out, err := answer(ctx, q, ch, session, m, t, messageID, via)
 	if err != nil {
 		return Delivered{}, outcome{}, err
 	}
+	if m.Choice != nil {
+		told, err := settle(ctx, c, p)
+		if err != nil {
+			return Delivered{}, outcome{}, err
+		}
+		out.notice = told.notice
+	}
 	d.Run, d.Steered, d.Unanswered = out.run, out.steered, out.unanswered
 	return d, out, nil
+}
+
+// choiceRecord is messages.choice for the first tap on a surface, which the
+// one-per-surface index keeps first; nil for any other message.
+func choiceRecord(m Delivery, p picked) []byte {
+	if m.Choice == nil || p.taken != "" {
+		return nil
+	}
+	return p.record
 }
 
 func participant(m Delivery) *uuid.UUID {
