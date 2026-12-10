@@ -1,6 +1,7 @@
 import type {
   Improvement,
   ImprovementChange,
+  ImprovementConversation,
   ImprovementFilter,
   ImprovementKind,
   ImprovementMark,
@@ -71,6 +72,87 @@ const OWNER_WORDS: Record<ImprovementMemory["scope"], string> = {
 export function ownerWords(item: Pick<Improvement, "agent" | "memory">): string {
   if (item.agent) return item.agent.name;
   return item.memory ? OWNER_WORDS[item.memory.scope] : "";
+}
+
+/** A memory's fact as it is now and as it would be: null on the side it is not on. */
+export type MemoryFact = { before: string | null; after: string | null };
+
+/** The fact a memory proposal makes, replaces or drops, from its text change. */
+export function memoryFact(item: Pick<Improvement, "changes">): MemoryFact {
+  const text = item.changes.find((c) => c.field === "text" && c.type === "text");
+  if (!text || text.type === "list") return { before: null, after: null };
+  return { before: text.before, after: text.after };
+}
+
+/** How a memory reaches its owner's runs. */
+export function usedWords(always: boolean): string {
+  return always ? "In every prompt" : "Found by search";
+}
+
+const DAY = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** A memory's last day, "2026-12-12", as "12 Dec 2026"; read in UTC, as the brain keeps it. */
+export function dayWords(day: string): string {
+  const at = Date.parse(`${day}T00:00:00Z`);
+  return Number.isNaN(at) ? day : DAY.format(at);
+}
+
+/** One fact about how a memory is used: its value, and what it was when an edit changes it. */
+export type MemoryUse = { label: string; value: string; was?: string };
+
+/**
+ * How the memory a proposal makes is used: in every prompt or found by
+ * search, and its last day if it has one. An edit that changes either says
+ * what it was. A dropped memory is going, so nothing is said of its use.
+ */
+export function memoryUse(item: Pick<Improvement, "kind" | "memory" | "changes">): MemoryUse[] {
+  if (item.kind === "memory_drop" || !item.memory) return [];
+  const changed = (field: string) => {
+    const c = item.changes.find((x) => x.field === field && x.type === "value");
+    return c && c.type === "value" ? c : null;
+  };
+  const out: MemoryUse[] = [];
+  const always = changed("always");
+  out.push({
+    label: "Used",
+    value: usedWords(item.memory.always),
+    ...(always && item.kind === "memory_edit" ? { was: usedWords(always.before === "on") } : {}),
+  });
+  const until = changed("valid_until");
+  const was =
+    until && item.kind === "memory_edit"
+      ? until.before && until.before !== "none"
+        ? dayWords(until.before)
+        : "no last day"
+      : undefined;
+  if (item.memory.valid_until) {
+    out.push({
+      label: "Holds until",
+      value: dayWords(item.memory.valid_until),
+      ...(was ? { was } : {}),
+    });
+  } else if (was) {
+    out.push({ label: "Holds until", value: "no last day", was });
+  }
+  return out;
+}
+
+/** Where a memory was asked for: "a group conversation on ops-slack". */
+export function conversationWords(c: ImprovementConversation): string {
+  const kind =
+    c.kind === "direct"
+      ? "a direct conversation"
+      : c.kind === "group"
+        ? "a group conversation"
+        : c.kind === "thread"
+          ? "a thread"
+          : "a conversation";
+  return c.channel ? `${kind} on ${c.channel}` : kind;
 }
 
 /**

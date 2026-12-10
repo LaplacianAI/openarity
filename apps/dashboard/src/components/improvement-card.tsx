@@ -24,12 +24,16 @@ import { Mono } from "@/components/ui-bits";
 import { absoluteTime } from "@/lib/format";
 import {
   APPROVE,
+  conversationWords,
   costWords,
   fieldWords,
+  isMemoryKind,
   isScript,
   kindWords,
   listNames,
   MARK_WORDS,
+  memoryFact,
+  memoryUse,
   missingWrites,
   ownerWords,
   patternWords,
@@ -179,6 +183,103 @@ function Change({ change }: { change: ImprovementChange }) {
   );
 }
 
+const FACT = "rounded-md bg-sheet px-3 py-2 text-sm break-words whitespace-pre-wrap";
+
+/** One side of a memory proposal: a label, then the fact as a person wrote it. */
+function Fact({ label, text, muted }: { label: string; text: string; muted?: boolean }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className={cn(FACT, muted && "text-muted-foreground")}>{text}</p>
+    </div>
+  );
+}
+
+/**
+ * A memory proposal's change, read as a sentence rather than as exact
+ * characters: the fact it makes, the one it replaces above the one it
+ * becomes, or the one it drops; then how the memory reaches its owner's runs.
+ */
+export function MemoryChange({ item }: { item: Pick<Improvement, "kind" | "memory" | "changes"> }) {
+  const fact = memoryFact(item);
+  const use = memoryUse(item);
+  return (
+    <div className="space-y-3">
+      {item.kind === "memory_edit" ? (
+        <>
+          {fact.before !== null ? <Fact label="Now" text={fact.before} muted /> : null}
+          {fact.after !== null ? <Fact label="Becomes" text={fact.after} /> : null}
+        </>
+      ) : item.kind === "memory_drop" ? (
+        fact.before !== null ? (
+          <Fact label="Forgets" text={fact.before} muted />
+        ) : null
+      ) : fact.after !== null ? (
+        <Fact label="Remembers" text={fact.after} />
+      ) : null}
+      {use.length > 0 ? (
+        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          {use.map((u) => (
+            <div key={u.label} className="flex gap-1.5">
+              <dt className="text-muted-foreground">{u.label}</dt>
+              <dd>
+                {u.was ? (
+                  <>
+                    <span className="sr-only">from </span>
+                    <del className="text-muted-foreground [text-decoration:none]">{u.was}</del>
+                    <span aria-hidden> → </span>
+                    <span className="sr-only"> to </span>
+                  </>
+                ) : null}
+                <ins className="no-underline">{u.value}</ins>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Who asked for a memory, and where: what an approver weighs a fact by. The
+ * conversation is linked when the reader may open it, and named otherwise.
+ * The brain sends no speaker for someone who has left, or for a run no person
+ * started, so then it says only where it was asked.
+ */
+export function SaidBy({ item }: { item: Pick<Improvement, "speaker" | "conversation"> }) {
+  const { speaker, conversation } = item;
+  if (!speaker && !conversation) return null;
+  const words = conversation ? conversationWords(conversation) : "";
+  return (
+    <p className="text-xs text-muted-foreground break-words">
+      {speaker ? (
+        <>
+          Said by <span className="text-foreground">{speaker.name}</span>
+        </>
+      ) : (
+        "Asked"
+      )}
+      {conversation ? (
+        <>
+          {" in "}
+          {conversation.readable && conversation.id ? (
+            <Link
+              to="/ui/sessions/$sessionId"
+              params={{ sessionId: conversation.id }}
+              className="rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {words}
+            </Link>
+          ) : (
+            words
+          )}
+        </>
+      ) : null}
+    </p>
+  );
+}
+
 /**
  * How an applied change went: the headline in words, then the agent's usual
  * rate, cost, the pattern it targeted, votes and what was applied beside it.
@@ -319,6 +420,7 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
   // An efficiency change says what it aims to save, before what kind of change it is.
   const saves = item.goal === "efficiency" ? (item.saves ?? []) : [];
   const worse = replayWorse(item.replay);
+  const memory = isMemoryKind(item.kind);
 
   return (
     <div
@@ -399,16 +501,23 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
 
       <div className="space-y-1">
         <p className="text-sm break-words whitespace-pre-wrap">{item.why}</p>
-        <p className="text-sm text-muted-foreground break-words whitespace-pre-wrap">
-          Expects: {item.hypothesis}
-        </p>
+        {/* A memory's expectation is the same sentence on every one: that runs know it. */}
+        {memory ? null : (
+          <p className="text-sm text-muted-foreground break-words whitespace-pre-wrap">
+            Expects: {item.hypothesis}
+          </p>
+        )}
       </div>
 
-      <div className="space-y-3">
-        {item.changes.map((c) => (
-          <Change key={c.field} change={c} />
-        ))}
-      </div>
+      {memory ? (
+        <MemoryChange item={item} />
+      ) : (
+        <div className="space-y-3">
+          {item.changes.map((c) => (
+            <Change key={c.field} change={c} />
+          ))}
+        </div>
+      )}
 
       {item.replay && item.replay.status !== "off" ? (
         <TriedOnPastRuns
@@ -420,6 +529,8 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
       ) : null}
 
       {item.watch ? <Watch watch={item.watch} goal={item.goal} saves={item.saves} /> : null}
+
+      {memory ? <SaidBy item={item} /> : null}
 
       {item.runs.length > 0 ? (
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-muted-foreground">

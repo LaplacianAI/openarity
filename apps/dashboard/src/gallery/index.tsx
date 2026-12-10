@@ -6,12 +6,13 @@
  */
 import { type ReactNode, useId, useState } from "react";
 
-import type { Run, RunEvent, SessionEnvelope, SessionEvent } from "@/api/types";
+import type { Improvement, Run, RunEvent, SessionEnvelope, SessionEvent } from "@/api/types";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { AttachedChip } from "@/components/file-chip";
+import { MemoryChange, SaidBy } from "@/components/improvement-card";
 import { Markdown } from "@/components/markdown";
 import { Field, ReadOnlyNote, Tag, TextArea } from "@/components/registry-bits";
 import { RunView } from "@/components/run-detail";
@@ -580,6 +581,76 @@ function ConversationDemo() {
   );
 }
 
+type MemoryDemo = Pick<Improvement, "kind" | "memory" | "changes" | "speaker" | "conversation">;
+
+const MEMORY_STATES: { label: string; item: MemoryDemo }[] = [
+  {
+    label: "a new team memory, in every prompt, said in a group conversation",
+    item: {
+      kind: "memory_new",
+      changes: [
+        { field: "text", type: "text", before: null, after: "Prod runs on GKE in europe-west1." },
+        { field: "always", type: "value", before: "off", after: "on" },
+      ],
+      memory: { scope: "team", always: true, valid_until: null },
+      speaker: { id: "u1", name: "Priya Raman" },
+      conversation: { id: "s1", kind: "group", channel: "#release", readable: true },
+    },
+  },
+  {
+    label: "an edit: the fact it replaces above the one it becomes, with a last day",
+    item: {
+      kind: "memory_edit",
+      changes: [
+        {
+          field: "text",
+          type: "text",
+          before: "Deploys freeze on Fridays.",
+          after: "Deploys freeze on Fridays until the audit ends.",
+        },
+        { field: "valid_until", type: "value", before: "none", after: "2026-12-31" },
+      ],
+      memory: { scope: "team", always: false, valid_until: "2026-12-31" },
+      speaker: { id: "u2", name: "Arun" },
+      conversation: { id: "s2", kind: "thread", channel: "#ops", readable: true },
+    },
+  },
+  {
+    label: "a drop",
+    item: {
+      kind: "memory_drop",
+      changes: [
+        {
+          field: "text",
+          type: "text",
+          before: "The staging database is on port 5433.",
+          after: null,
+        },
+      ],
+      memory: { scope: "agent", always: false, valid_until: null },
+      speaker: null,
+      conversation: null,
+    },
+  },
+  {
+    label: "no speaker, in a conversation the reader cannot open",
+    item: {
+      kind: "memory_new",
+      changes: [
+        {
+          field: "text",
+          type: "text",
+          before: null,
+          after: "Invoices go out on the 1st of each month.",
+        },
+      ],
+      memory: { scope: "conversation", always: false, valid_until: null },
+      speaker: null,
+      conversation: { kind: "direct", readable: false },
+    },
+  },
+];
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -1022,6 +1093,19 @@ export default function Gallery() {
 
       <Section title="Conversation">
         <ConversationDemo />
+      </Section>
+
+      <Section title="Memory proposals">
+        <Grid>
+          {MEMORY_STATES.map((s) => (
+            <State key={s.label} label={s.label}>
+              <div className="space-y-3 rounded-lg bg-card px-4 py-3">
+                <MemoryChange item={s.item} />
+                <SaidBy item={s.item} />
+              </div>
+            </State>
+          ))}
+        </Grid>
       </Section>
 
       <Section title="Schedules">

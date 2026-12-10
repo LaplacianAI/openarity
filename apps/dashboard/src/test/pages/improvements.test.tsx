@@ -824,4 +824,130 @@ describe("a memory proposal", () => {
     expect(screen.queryByText(/general/)).toBeNull();
     expect(screen.getByRole("button", { name: /Approve/ })).toBeTruthy();
   });
+
+  const memoryProposal = (id: string, extra: Partial<Improvement>) =>
+    proposal(id, {
+      kind: "memory_new",
+      agent: null,
+      scope: null,
+      why: "Said in the release thread.",
+      hypothesis: "Runs that reach this memory know it without being told again.",
+      changes: [
+        { field: "text", type: "text", before: null, after: "Prod runs on GKE." },
+        { field: "always", type: "value", before: "off", after: "on" },
+      ],
+      memory: { scope: "team", owner: null, always: true, valid_until: null },
+      speaker: { id: "u1", name: "Priya" },
+      conversation: { id: "s1", kind: "group", channel: "#release", readable: true },
+      ...extra,
+    });
+
+  it("reads a new fact as prose, says how it is used and who said it where, and expects nothing", async () => {
+    brain({ ...team([...APPROVER, "memory:write"]), ...lists([memoryProposal("m1", {})]) });
+    at();
+    const fact = await screen.findByText("Prod runs on GKE.");
+    // A fact is read as a sentence: never in mono, never in a diff.
+    expect(fact.closest("pre, code, .font-mono")).toBeNull();
+    expect(screen.getByText("Remembers")).toBeTruthy();
+    expect(screen.getByText("Used").nextElementSibling?.textContent).toBe("In every prompt");
+    expect(screen.queryByText(/Holds until/)).toBeNull();
+    expect(screen.queryByText(/Expects:/)).toBeNull();
+    const said = screen.getByText(/Said by/);
+    expect(said.textContent).toBe("Said by Priya in a group conversation on #release");
+    expect(
+      within(said)
+        .getByRole("link", { name: "a group conversation on #release" })
+        .getAttribute("href"),
+    ).toBe("/ui/sessions/s1");
+  });
+
+  it("puts an edit's old fact above its new one, and says what its use was", async () => {
+    brain({
+      ...team([...APPROVER, "memory:write"]),
+      ...lists([
+        memoryProposal("m2", {
+          kind: "memory_edit",
+          changes: [
+            {
+              field: "text",
+              type: "text",
+              before: "Prod runs on EKS.",
+              after: "Prod runs on GKE.",
+            },
+            { field: "always", type: "value", before: "off", after: "on" },
+            { field: "valid_until", type: "value", before: "none", after: "2026-12-31" },
+          ],
+          memory: { scope: "team", owner: null, always: true, valid_until: "2026-12-31" },
+        }),
+      ]),
+    });
+    at();
+    const now = await screen.findByText("Prod runs on EKS.");
+    const becomes = screen.getByText("Prod runs on GKE.");
+    expect(now.compareDocumentPosition(becomes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Now")).toBeTruthy();
+    expect(screen.getByText("Becomes")).toBeTruthy();
+    expect(screen.getByText("Used").nextElementSibling?.textContent).toBe(
+      "from Found by search →  to In every prompt",
+    );
+    expect(screen.getByText("Holds until").nextElementSibling?.textContent).toBe(
+      "from no last day →  to 31 Dec 2026",
+    );
+  });
+
+  it("names the fact a drop forgets, and says nothing of a use it is losing", async () => {
+    brain({
+      ...team([...APPROVER, "memory:write"]),
+      ...lists([
+        memoryProposal("m3", {
+          kind: "memory_drop",
+          changes: [
+            { field: "text", type: "text", before: "Deploys freeze on Fridays.", after: null },
+            { field: "always", type: "value", before: "on", after: "off" },
+          ],
+          memory: { scope: "team", owner: null, always: true, valid_until: null },
+        }),
+      ]),
+    });
+    at();
+    await screen.findByText("Deploys freeze on Fridays.");
+    expect(screen.getByText("Forgets")).toBeTruthy();
+    expect(screen.getByText(/Memory dropped/)).toBeTruthy();
+    expect(screen.queryByText("Used")).toBeNull();
+  });
+
+  it("says only where it was asked with no speaker, naming a conversation it cannot open", async () => {
+    brain({
+      ...team([...APPROVER, "memory:write"]),
+      ...lists([
+        memoryProposal("m4", {
+          speaker: null,
+          // An id with readable false is still not a link: readable decides.
+          conversation: { id: "s9", kind: "direct", readable: false },
+        }),
+      ]),
+    });
+    at();
+    const asked = await screen.findByText(/Asked in/);
+    expect(asked.textContent).toBe("Asked in a direct conversation");
+    expect(within(asked).queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/Said by/)).toBeNull();
+  });
+
+  it("withholds Approve without memory:write, and an agent's without agent:write too", async () => {
+    brain({
+      ...team(["improvement:approve"]),
+      ...lists([
+        memoryProposal("m5", {
+          agent: { id: "a1", name: "support-bot" },
+          memory: { scope: "agent", owner: { id: "a1", name: "support-bot" }, always: false },
+        }),
+      ]),
+    });
+    at();
+    const note = await screen.findByText(/Approving this takes/);
+    expect(note.textContent).toContain("memory:write and agent:write");
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Reject/ })).toBeTruthy();
+  });
 });
