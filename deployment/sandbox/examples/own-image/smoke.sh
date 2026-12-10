@@ -28,7 +28,8 @@ trap 'exit 1' INT TERM
 
 fail() {
 	echo "smoke: $*" >&2
-	docker logs "$name" >&2 2>/dev/null || true
+	# Both streams: the room's programs log to stderr.
+	docker logs "$name" >&2 2>&1 || true
 	exit 1
 }
 

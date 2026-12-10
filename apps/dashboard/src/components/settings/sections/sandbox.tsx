@@ -8,6 +8,7 @@ import { SANDBOXES } from "@/lib/team-settings/catalogue";
 import type { SettingsDraft } from "@/lib/team-settings/draft";
 import {
   hasOwnTemplate,
+  OWN_IMAGE_COUNT_FROM,
   OWN_IMAGE_MAX_BYTES,
   ownImageProblem,
   ROOM_IMAGE_ABOUT,
@@ -216,7 +217,7 @@ function RoomImageChoice({
         <Field
           label="Image reference"
           htmlFor="settings-own-image"
-          limit={bytes > OWN_IMAGE_MAX_BYTES - 55 ? `${bytes} of ${OWN_IMAGE_MAX_BYTES}` : null}
+          limit={bytes > OWN_IMAGE_COUNT_FROM ? `${bytes} of ${OWN_IMAGE_MAX_BYTES} bytes` : null}
           hint="Build it from one of ours, at this version of Openarity, and push it where your sandbox can pull it. A room from an older build is refused until you build it again."
           error={ownImageProblem(ownImage)}
         >

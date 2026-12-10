@@ -41,10 +41,10 @@ brain's image, `sha-<commit>`. Add `-standard` to start from standard.
 machine.
 
 Install as root, as the example does. A room runs unprivileged on a read-only
-root, so nothing can be installed later. Every provider picks the room's user
-itself: sandboxd runs it as 65534, not the image's `sandbox` user. So leave
-what you install readable and runnable by any user, and nothing in
-`/home/sandbox`. Leave out `ENTRYPOINT` and `CMD`: the brain starts the room's
+root, so nothing can be installed later. Do not count on the image's `sandbox`
+user: sandboxd runs a room as 65534, and other providers may pick a user of
+their own. So leave what you install readable and runnable by any user, and
+nothing in `/home/sandbox`. Leave out `ENTRYPOINT` and `CMD`: the brain starts the room's
 command itself.
 
 Then save it. A team admin (the `team:settings` permission) opens Settings →

@@ -350,6 +350,9 @@ func (f *settingsFlags) checkRoomImage(changed func(string) bool) error {
 	switch {
 	case changed("room-image") && !client.RoomImage(f.roomImage).Valid():
 		return fmt.Errorf("--room-image is %s, %s or %s, not %q", client.RoomImageLite, client.RoomImageStandard, client.RoomImageOwn, f.roomImage)
+	// Said before what own needs, so adding --own-image never meets a second refusal.
+	case changed("e2b-template") && f.roomImage == string(client.RoomImageOwn):
+		return errors.New("--e2b-template cannot be used with --room-image own: a template of the team's own is already its rooms' image")
 	case !changed("own-image"):
 		return nil
 	case strings.TrimSpace(f.ownImage) == "":
@@ -374,8 +377,6 @@ func (f *settingsFlags) checkSaved(changed func(string) bool, cur client.Sandbox
 		return fmt.Errorf("--own-image cannot be used while the team has the e2b template %q: add --no-e2b-template", cli.Safe(*cur.Template))
 	case f.roomImage == string(client.RoomImageOwn) && !changed("own-image") && cur.OwnImage == nil:
 		return fmt.Errorf("--room-image %s needs --own-image, the image's reference, such as ghcr.io/acme/room:1", client.RoomImageOwn)
-	case changed("e2b-template") && f.roomImage == string(client.RoomImageOwn):
-		return errors.New("--e2b-template cannot be used with --room-image own: a template of the team's own is already its rooms' image")
 	case changed("e2b-template") && cur.RoomImage == client.RoomImageOwn && !changed("room-image"):
 		return errors.New("--e2b-template cannot be used while the team's rooms start from its own image: add --room-image lite or standard")
 	}

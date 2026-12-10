@@ -1283,6 +1283,10 @@ describe("a team's room image", () => {
     expect(isDirty("sandbox", { ...draftOf(OWN), ownImage: "ghcr.io/acme/rooms:2" }, OWN)).toBe(
       true,
     );
+    // Sent trimmed, so a space around the reference is no change to save.
+    expect(isDirty("sandbox", { ...draftOf(OWN), ownImage: " ghcr.io/acme/rooms:1 " }, OWN)).toBe(
+      false,
+    );
     expect(sandboxOf(ask({ keepHours: "48" }, OWN))).not.toHaveProperty("room_image");
     expect(sandboxOf(ask({ keepHours: "48" }, OWN))).not.toHaveProperty("own_image");
 

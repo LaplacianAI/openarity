@@ -253,7 +253,7 @@ function useAttachmentBytes(
 const pressable =
   "transition-[background-color,scale] duration-(--dur-press) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.97] motion-reduce:active:scale-100";
 
-/** Play, or a spinner while the bytes come; the loading is said aloud too. */
+/** Play, or a spinner while the bytes come; the status beside it says the loading aloud. */
 function PlayButton({
   name,
   loading,
@@ -270,7 +270,7 @@ function PlayButton({
   return (
     <button
       type="button"
-      aria-label={loading ? `Loading ${name}` : `Play ${name}`}
+      aria-label={`Play ${name}`}
       aria-busy={loading || undefined}
       disabled={loading}
       onClick={onPlay}
@@ -284,6 +284,12 @@ function PlayButton({
       )}
     </button>
   );
+}
+
+/** Whether nothing holds the focus: a button that held it has gone, and nothing else took it. */
+function focusIsLost(): boolean {
+  const a = document.activeElement;
+  return a === null || a === document.body;
 }
 
 /**
@@ -315,29 +321,48 @@ export function SentMedia({
   const [asked, setAsked] = useState(false);
   const [unplayable, setUnplayable] = useState(false);
   const bytes = useAttachmentBytes(id, load, { asked });
-  const url = useObjectURL(bytes.data, mediaType);
+  // The same file shown twice shares its bytes; each plays only where pressed.
+  const loaded = useObjectURL(bytes.data, mediaType);
+  const url = asked ? loaded : null;
+  const failed = bytes.isError || unplayable;
   const player = useRef<HTMLMediaElement | null>(null);
-  // Pressed, it plays as soon as it can and takes the focus the button had;
-  // a browser that holds autoplay back leaves the player's own button.
+  const fallback = useRef<HTMLSpanElement | null>(null);
+  // Pressed, it plays as soon as it can, and takes the focus the button lost
+  // unless the person has moved it on; a browser that holds autoplay back
+  // leaves the player's own button.
   useEffect(() => {
-    if (!url || !asked) return;
-    player.current?.focus();
+    if (!url) return;
+    if (focusIsLost()) player.current?.focus();
     Promise.resolve()
       .then(() => player.current?.play())
       .catch(() => {});
-  }, [url, asked]);
+  }, [url]);
+  // A failure after play was pressed hands the lost focus to the chip that
+  // downloads instead.
+  useEffect(() => {
+    if (failed && asked && focusIsLost()) fallback.current?.querySelector("button")?.focus();
+  }, [failed, asked]);
 
-  if (bytes.isError || unplayable)
-    return <SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />;
+  if (failed)
+    return (
+      <span ref={fallback} className="contents">
+        <span role="status" className="sr-only">
+          {asked ? `${name} could not be played. Download it instead.` : ""}
+        </span>
+        <SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />
+      </span>
+    );
 
   const loading = asked && !url;
   const download = (
     <button
       type="button"
       aria-label={`Download ${name}`}
+      // While the bytes come, a second fetch of them would only race the first.
+      disabled={loading}
       onClick={() => (bytes.data ? saveDownload(bytes.data, name) : onOpen())}
       className={cn(
-        "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground",
+        "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
         pressable,
       )}
     >
