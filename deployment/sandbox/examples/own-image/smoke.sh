@@ -1,57 +1,84 @@
 #!/bin/sh
-# Builds the example FROM a sandbox image and checks the room the brain would
-# get: its health check says the room contract, which the brain asks before
-# using an own image, and the example's programs run as the room's user on a
-# read-only root, as a provider runs it.
+# Builds the example FROM a sandbox image and starts its room as sandboxd
+# does (another user than the image's, no capabilities, a read-only root, a
+# noexec /tmp), then checks what the brain checks: the room's health check
+# says a room contract at least the brain's. Then it runs the example's
+# programs in the room. For your own image, replace the commands in the last
+# docker exec with your programs' own.
 #
 #   deployment/sandbox/examples/own-image/smoke.sh [base image]
 #
-# With no base, it builds this checkout's lite image first, so the contract
-# checked is the one this checkout's brain needs.
+# With no base, it builds this checkout's lite image first.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
+tag=own-image-smoke-$$
+name=$tag
 base=${1:-}
+built=""
+
+cleanup() {
+	docker rm -fv "$name" >/dev/null 2>&1 || true
+	# shellcheck disable=SC2086 # the tags are known to have no spaces
+	[ -z "$built" ] || docker rmi $built >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+fail() {
+	echo "smoke: $*" >&2
+	docker logs "$name" >&2 2>/dev/null || true
+	exit 1
+}
+
 if [ -z "$base" ]; then
-	base=openarity-sandbox:own-image-smoke-base
+	base=openarity-sandbox:$tag-base
 	docker build -q -f "$root/deployment/sandbox/Dockerfile" -t "$base" "$root" >/dev/null
+	built=$base
 fi
-image=openarity-sandbox:own-image-smoke
+image=openarity-sandbox:$tag
 docker build -q --build-arg "BASE=$base" -t "$image" "$here" >/dev/null
+built="$built $image"
 
-want=$(sed -n 's/^[[:space:]]*Version = \([0-9][0-9]*\)$/\1/p' "$root/apps/sandbox/internal/contract/contract.go")
-[ -n "$want" ] || { echo "smoke: cannot read the contract version" >&2; exit 1; }
+# The least contract the brain asks of an own image's room: sandbox.RoomContract.
+need=$(sed -n 's/^[[:space:]]*RoomContract[[:space:]]*= \([0-9][0-9]*\)$/\1/p' \
+	"$root/apps/brain/internal/sandbox/sandbox.go")
+[ -n "$need" ] || fail "cannot read the brain's RoomContract"
 
-name=own-image-smoke-$$
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-# An agent's workspace room, as a provider starts one; a command server's
-# shim says the same contract on its own /healthz.
-docker run -d --name "$name" --read-only --tmpfs /tmp \
-	--tmpfs /home/sandbox:uid=10001 --tmpfs /workspace:uid=10001 \
+# The flags are sandboxd's, as deployment/sandbox/standard/measure.sh keeps them.
+docker run -d --name "$name" --read-only --user 65534:65534 \
+	--cap-drop ALL --security-opt no-new-privileges \
+	--tmpfs /tmp:rw,noexec,nosuid,nodev \
+	--tmpfs /home/sandbox:rw,exec,nosuid,nodev,uid=65534,gid=65534,mode=0700 \
+	-v /workspace -e HOME=/home/sandbox \
 	-e WORKSPACE_TOKEN=smoke -p 127.0.0.1::8080 \
 	"$image" sandbox workspace --listen :8080 >/dev/null
 port=$(docker port "$name" 8080/tcp | head -n1 | sed 's/.*://')
+[ -n "$port" ] || fail "the room published no port; it did not start"
 
-said=
-for _ in $(seq 1 50); do
-	said=$(curl -fsS -o /dev/null -D - -H "Authorization: Bearer smoke" \
-		"http://127.0.0.1:$port/healthz" 2>/dev/null |
-		tr -d '\r' | sed -n 's/^[Oo]penarity-[Rr]oom-[Cc]ontract: *//p') && [ -n "$said" ] && break
-	sleep 0.2
+said=""
+tries=0
+while [ "$tries" -lt 50 ]; do
+	said=$(curl -fsS -o /dev/null -D - "http://127.0.0.1:$port/healthz" 2>/dev/null |
+		tr -d '\r' | sed -n 's/^[Oo]penarity-[Rr]oom-[Cc]ontract: *//p') || said=""
+	[ -n "$said" ] && break
+	tries=$((tries + 1))
+	sleep 1
 done
-if [ "$said" != "$want" ]; then
-	echo "smoke: /healthz says contract '${said}', want ${want}" >&2
-	exit 1
+if [ -z "$said" ]; then
+	if curl -fsS -o /dev/null "http://127.0.0.1:$port/healthz" 2>/dev/null; then
+		fail "the room answers but says no room contract: its image is older than the contract, want at least $need"
+	fi
+	fail "the room never answered its health check"
 fi
+case $said in *[!0-9]*) fail "the room says contract '$said', not a number" ;; esac
+[ "$said" -ge "$need" ] || fail "the room says contract $said, the brain needs at least $need"
 
-docker exec "$name" sh -c '
-	set -e
-	[ "$(id -un)" = sandbox ]
-	cd /tmp
+docker exec -w /workspace "$name" sh -ec '
 	echo "digraph { a -> b }" | dot -Tsvg > g.svg
 	qr "own image" > /dev/null
 	svgo -q g.svg -o g.min.svg
 	test -s g.min.svg
-'
-echo "smoke: ok: contract ${said}; dot, qr and svgo run as sandbox on a read-only root"
+' || fail "the example's programs did not run in the room"
+echo "smoke: ok: contract $said (the brain needs $need); dot, qr and svgo run in a room as sandboxd starts one"

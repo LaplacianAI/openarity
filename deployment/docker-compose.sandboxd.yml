@@ -63,8 +63,9 @@
 # SANDBOXD_IMAGES is the only place a room's image may come from: a comma
 # separated list of repository prefixes, with no tag. A create for any other
 # image is refused with 422 before anything is made, so a leaked token cannot
-# run an arbitrary image. A team's own room image (deployment/sandbox/examples/
-# own-image) runs only once its repository is listed here too. SANDBOXD_PULL lists full references (each under
+# run an arbitrary image. A team's own room image runs only once its
+# repository is listed here too: see deployment/sandbox/examples/own-image.
+# SANDBOXD_PULL lists full references (each under
 # SANDBOXD_IMAGES) that sandboxd pulls in the background when it starts, so
 # the first room does not wait for the download; a failure is only logged.
 #

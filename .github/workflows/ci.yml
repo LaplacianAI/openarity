@@ -67,7 +67,8 @@ jobs:
               - 'deployment/sandbox/Dockerfile.dockerignore'
               - 'deployment/sandbox/standard/**'
               - 'deployment/sandbox/skills/**'
-              - 'deployment/sandbox/examples/**'
+              - 'deployment/sandbox/examples/own-image/Dockerfile'
+              - 'deployment/sandbox/examples/own-image/smoke.sh'
               - 'apps/sandbox/**'
               - '.github/workflows/ci.yml'
             cli:
@@ -554,7 +555,7 @@ jobs:
           push: false
           # Lite is kept, so a team's own image can be built FROM it below.
           load: ${{ matrix.target == 'lite' }}
-          tags: openarity-sandbox:ci${{ matrix.suffix }}
+          tags: ${{ matrix.target == 'lite' && 'openarity-sandbox:ci' || '' }}
           # Reads main's cache; a pull request's build does not write it.
           cache-from: type=gha,scope=sandbox${{ matrix.suffix }}
 
@@ -563,6 +564,7 @@ jobs:
       # programs run as the room's user on a read-only root.
       - name: An own image built FROM it speaks the room contract
         if: matrix.target == 'lite'
+        timeout-minutes: 15
         # The docker driver's builder, which sees the image loaded above; the
         # one setup-buildx made keeps its own store and would pull the base.
         env:

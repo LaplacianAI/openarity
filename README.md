@@ -732,8 +732,9 @@ the API or `oa teams settings set --room-image`:
 Chromium, the office and PDF tools and Go), or `own`: an image the team builds
 FROM one of these with the programs its skills call, named by
 `--own-image`, so any tool that is skills plus a program runs. A brain refuses
-an own image's room that is older than it and says which image to rebuild
-from; on sandboxd its repository must be under `SANDBOXD_IMAGES`. How to build
+a room whose image speaks an older room contract than it does, and says which
+image to rebuild from; on sandboxd the image's repository must be under
+`SANDBOXD_IMAGES`. How to build
 one is in
 [deployment/sandbox/examples/own-image](deployment/sandbox/examples/own-image/README.md).
 Standard needs a workspace of at least 768 MB; operators who cap room memory

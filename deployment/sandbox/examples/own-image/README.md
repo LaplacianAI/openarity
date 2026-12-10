@@ -29,23 +29,31 @@ Python program in a venv and a Node program, the three places a program goes.
 Replace them with your tool's, pinned to versions:
 
 ```sh
-docker build \
+docker build --platform linux/amd64 \
   --build-arg BASE=ghcr.io/laplacianai/openarity-sandbox:sha-<commit> \
   -t ghcr.io/acme/room:1 deployment/sandbox/examples/own-image
 docker push ghcr.io/acme/room:1
 ```
 
 **`BASE` is the sandbox image of the brain you run:** the same tag as the
-brain's image, `sha-<commit>` or `latest`. Add `-standard` to start from
-standard. Install as root, as the example does: a room runs as the image's
-`sandbox` user on a read-only root, so nothing can be installed later. Leave
-out `ENTRYPOINT` and `CMD`: the brain starts the room's command itself.
+brain's image, `sha-<commit>`. Add `-standard` to start from standard.
+`--platform linux/amd64` builds what the providers run, even on an ARM
+machine.
 
-Then, under Settings → Sandbox, choose **Own** and name the reference. From a
-terminal:
+Install as root, as the example does. A room runs unprivileged on a read-only
+root, so nothing can be installed later. Every provider picks the room's user
+itself: sandboxd runs it as 65534, not the image's `sandbox` user. So leave
+what you install readable and runnable by any user, and nothing in
+`/home/sandbox`. Leave out `ENTRYPOINT` and `CMD`: the brain starts the room's
+command itself.
+
+Then save it. A team admin (the `team:settings` permission) opens Settings →
+Tools → Sandbox, chooses **Own** under Room image, and names the reference.
+From a terminal:
 
 ```sh
 oa teams settings set <team> --own-image ghcr.io/acme/room:1
+oa teams settings show <team>     # room image own, and the reference
 ```
 
 Saving a new reference gives each of the team's rooms a new one, without the
@@ -75,24 +83,28 @@ tag keeps working. Rebuilding on every upgrade is the simple rule.
 - **Daytona** pulls the reference into the team's account, from any registry
   it can reach.
 - **E2B** builds the reference into the team's account as a template,
-  `openarity-sandbox-own-<hash>`. A team on an E2B template of its own already
-  has an own image, and cannot name one here as well.
+  `openarity-sandbox-own-<hash12>`, with the workspace size added when the
+  team sets one. A team on an E2B template of its own already has an own
+  image, and cannot name one here as well.
 
 A private registry needs the provider's own login to it. The brain holds no
-registry credentials. A reference without a tag is a moving `latest`; a tag
-or a digest is what you tested.
+registry credentials. A reference without a tag is a moving `latest`, and a
+tag can be pushed again; only a digest (`@sha256:…`) is exactly what you
+tested.
 
 ## Check it
 
-[`smoke.sh`](smoke.sh) builds the example and starts it as a provider would:
-the `sandbox` user, a read-only root. It checks that the room's health check
-says the contract this checkout's brain needs, and that the example's
-programs run:
+[`smoke.sh`](smoke.sh) builds the example and starts its room as sandboxd
+does: as user 65534, with no capabilities, on a read-only root with a noexec
+`/tmp`. It checks what the brain checks, that the room's health check says a
+room contract at least the brain's, and that the example's programs run in
+the room:
 
 ```sh
 deployment/sandbox/examples/own-image/smoke.sh                 # FROM this checkout's lite image
 deployment/sandbox/examples/own-image/smoke.sh <base image>    # FROM a published one
 ```
 
-For your own image, replace the commands at the end of the script, which run
-the example's three programs, with your programs' own.
+For your own image, replace the commands in the script's last `docker exec`,
+which run the example's three programs, with your programs' own. CI runs it
+FROM the lite image of every change to the room images.
