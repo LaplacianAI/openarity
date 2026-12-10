@@ -129,7 +129,7 @@ func TestATapIsStoredAsTheWordsOfWhatWasChosen(t *testing.T) {
 			if err := json.Unmarshal(n.Detail, &rn); err != nil {
 				t.Fatal(err)
 			}
-			if n.RunID != run || n.Text != "Asha chose No." || !rn.Settled || rn.Private || string(rn.Handle) != `{"h":1}` {
+			if n.RunID != run || n.Text != "Asha chose No for “Pause Digest?”." || !rn.Settled || rn.Private || string(rn.Handle) != `{"h":1}` {
 				t.Errorf("notice = %+v %+v, want the run's, settled, saying who chose what", n, rn)
 			}
 		})
@@ -287,9 +287,11 @@ func TestSurfaceRefIsARunAndASequence(t *testing.T) {
 		run.String() + ":7:extra":            false,
 		"{" + run.String() + "}:7":           false,
 	} {
-		if _, _, got := surfaceRef(ref); got != ok {
-			t.Errorf("surfaceRef(%q) = %v, want %v", ref, got, ok)
-		}
+		t.Run(ref, func(t *testing.T) {
+			if _, _, got := surfaceRef(ref); got != ok {
+				t.Errorf("surfaceRef(%q) = %v, want %v", ref, got, ok)
+			}
+		})
 	}
 }
 
@@ -320,10 +322,12 @@ func TestAStepCarriesItsSurfaceOnlyWhenItReads(t *testing.T) {
 		"not JSON":      []byte(`{`),
 		"changed since": []byte(tampered),
 	} {
-		out := Outbound{Kind: "event"}
-		if err := withDetail(&out, detail); err != nil || out.Surface != nil {
-			t.Errorf("%s: withDetail = %v, %+v; want text", name, err, out.Surface)
-		}
+		t.Run(name, func(t *testing.T) {
+			out := Outbound{Kind: "event"}
+			if err := withDetail(&out, detail); err != nil || out.Surface != nil {
+				t.Errorf("withDetail = %v, %+v; want text", err, out.Surface)
+			}
+		})
 	}
 }
 
@@ -375,9 +379,11 @@ func TestOnlyALostTapIsDeliveredAgain(t *testing.T) {
 		"a tap, another error":       {tapped, errors.New("connection reset"), false},
 		"a tap, no error":            {tapped, nil, false},
 	} {
-		if got := lostTap(tc.m, tc.err); got != tc.want {
-			t.Errorf("%s: lostTap = %v, want %v", name, got, tc.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			if got := lostTap(tc.m, tc.err); got != tc.want {
+				t.Errorf("lostTap = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -397,6 +403,46 @@ func TestATapNothingCanAnswerLeavesTheSurfaceOpen(t *testing.T) {
 		t.Errorf("stored %d, noticed %d; want the surface left open", len(a.store.stored), len(a.store.notices))
 	}
 	if !strings.Contains(a.log.String(), "no model") {
+		t.Errorf("the refusal does not say why: %s", a.log.String())
+	}
+}
+
+// A tap is delivered again once, not until it lands: one that loses the race
+// a second time is the error it was, for the platform to retry.
+func TestATapThatLosesTwiceIsAnError(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("tap-3", "")
+	_, ref := a.show(t, d, false)
+	a.store.rivals = 2
+	err := a.deliver(t, tapOn(d, ref, "", 1))
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.ConstraintName != "messages_one_choice_per_surface" {
+		t.Fatalf("Deliver = %v, want the second loss", err)
+	}
+	if len(a.store.created) != 0 || len(a.store.notices) != 0 {
+		t.Errorf("a tap that lost twice started %d runs and %d notices", len(a.store.created), len(a.store.notices))
+	}
+}
+
+// Where the channel answers is asked of a tap too: one from a chat it no
+// longer answers in (answers_in changed since the surface was shown) is
+// refused before it is stored, so nothing settles with no run to follow.
+func TestATapWhereTheChannelNoLongerAnswersIsRefused(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.ch.AnswersIn = AnswersInGroups
+	d := delivery("tap-1", "")
+	_, ref := a.show(t, d, false)
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.store.stored) != 0 || len(a.store.created) != 0 || len(a.store.notices) != 0 {
+		t.Errorf("stored %d, started %d, noticed %d; want nothing", len(a.store.stored), len(a.store.created), len(a.store.notices))
+	}
+	if !strings.Contains(a.log.String(), "no longer answers") {
 		t.Errorf("the refusal does not say why: %s", a.log.String())
 	}
 }

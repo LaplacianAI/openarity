@@ -293,3 +293,35 @@ func TestASettledMessageKeepsWholeBlocks(t *testing.T) {
 		t.Errorf("an approval kept %q", got)
 	}
 }
+
+// At the boundary: the last block may fill the budget exactly, an ellipsis
+// always fits inside it, a character is a rune not a byte, and an approval
+// too long alone is cut to the budget.
+func TestASettledMessageStaysWithinItsBudget(t *testing.T) {
+	pick := `{"action_id":"openarity_pick:0","block_id":"choice:` + surfaceRef + `","value":"0","type":"button"}`
+	approve := `{"action_id":"openarity_approve","block_id":"approval:ap-1","value":"ap-1","type":"button"}`
+	runes := func(s string) int { return len([]rune(s)) }
+	for name, tc := range map[string]struct {
+		action string
+		blocks []string
+		want   string
+	}{
+		"two blocks filling it exactly": {pick, []string{strings.Repeat("é", 1000), strings.Repeat("é", 1998)}, ""},
+		"one more character":            {pick, []string{strings.Repeat("é", 1000), strings.Repeat("é", 1999)}, strings.Repeat("é", 1000) + "\n\n…"},
+		"an ellipsis at the edge":       {pick, []string{strings.Repeat("é", 2996), "x", "y"}, strings.Repeat("é", 2996) + "\n\n…"},
+		"an approval too long alone":    {approve, []string{strings.Repeat("é", 3500)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := tapOriginal(t, tc.action, tc.blocks...)
+			if runes(got) > 3000 {
+				t.Errorf("kept %d characters", runes(got))
+			}
+			if tc.want != "" && got != tc.want {
+				t.Errorf("kept %d characters ending %q", runes(got), string([]rune(got)[runes(got)-5:]))
+			}
+		})
+	}
+	if got := tapOriginal(t, pick, strings.Repeat("é", 1000), strings.Repeat("é", 1998)); runes(got) != 3000 {
+		t.Errorf("two blocks of exactly the budget kept %d characters, want all 3000", runes(got))
+	}
+}

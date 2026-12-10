@@ -266,10 +266,11 @@ func (p *interaction) original() string {
 }
 
 // keepWhole joins blocks as paragraphs, as many whole ones as fit in most
-// characters, then an ellipsis: a block is never cut, so a table's code
-// block always closes. Only a first block too long alone is cut, and then
-// its code block is closed for it.
+// characters, then an ellipsis, all within most: a block is never cut, so a
+// table's code block always closes. Only a first block too long alone is
+// cut, and then its code block is closed for it.
 func keepWhole(blocks []string, most int) string {
+	const more = "\n\n…"
 	var kept []string
 	n := 0
 	for i, b := range blocks {
@@ -277,11 +278,16 @@ func keepWhole(blocks []string, most int) string {
 		if i > 0 {
 			size += 2
 		}
-		if n+size > most {
+		// The last block needs no room for the ellipsis after it.
+		room := most
+		if i < len(blocks)-1 {
+			room -= utf8.RuneCountInString(more)
+		}
+		if n+size > room {
 			if len(kept) == 0 {
 				return closeFence(clipRunes(b, most-4))
 			}
-			return strings.Join(kept, "\n\n") + "\n\n…"
+			return strings.Join(kept, "\n\n") + more
 		}
 		kept = append(kept, b)
 		n += size

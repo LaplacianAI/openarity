@@ -27,8 +27,11 @@ type Choices interface {
 type picked struct {
 	run uuid.UUID
 	// text is the question and the labels chosen: "Pause Digest? → Yes".
-	text   string
-	labels []string
+	text string
+	// answer is what was chosen as the settled message says it, naming the
+	// question, which a long message's kept words may have lost:
+	// "Yes for “Pause Digest?”".
+	answer string
 	// record is messages.choice: the surface and the values chosen.
 	record []byte
 	// taken is the earlier answer's words, when a tap answered it first.
@@ -68,9 +71,11 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 	if err != nil {
 		return picked{}, false, err
 	}
-	p := picked{run: row.RunID, labels: labels, record: record, text: strings.Join(labels, ", ")}
+	said := strings.Join(labels, ", ")
+	p := picked{run: row.RunID, record: record, text: said, answer: said}
 	if choice.Label != "" {
-		p.text = choice.Label + " → " + p.text
+		p.text = choice.Label + " → " + said
+		p.answer = said + " for “" + choice.Label + "”"
 	}
 	taken, err := q.GetSurfaceChoice(ctx, db.GetSurfaceChoiceParams{SessionID: s.ID, Surface: c.Surface})
 	switch {
@@ -95,16 +100,13 @@ func storedChoice(detail []byte) (surface.Choice, bool) {
 
 // acceptChoice is a tap on a surface, matched, or why it is refused before
 // it is stored: its sender may not start runs, it names nothing shown here,
-// or nothing could answer it now (no run is working and none can start), so
+// the channel no longer answers in this chat, or nothing could answer it now
+// (no run is working and none can start), so
 // the surface stays open rather than spent on a tap nobody reads. A later tap
 // on an answered surface is accepted, to be told what was chosen.
 func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (picked, string, error) {
-	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
-	if err != nil {
-		return picked{}, "", fmt.Errorf("may %s start runs: %w", m.UserID, err)
-	}
-	if !may {
-		return picked{}, "the sender's member may not start runs", nil
+	if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
+		return picked{}, why, err
 	}
 	p, ok, err := matchChoice(ctx, q, s, *m.Choice)
 	switch {
@@ -114,6 +116,9 @@ func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m De
 		return picked{}, "a choice on nothing shown in this conversation", nil
 	case p.taken != "":
 		return p, "", nil
+	case !answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound):
+		// Where the channel answers changed since the surface was shown.
+		return picked{}, "a choice where the channel no longer answers", nil
 	}
 	_, err = q.ActiveSessionRun(ctx, s.ID)
 	switch {
@@ -162,5 +167,5 @@ func settle(ctx context.Context, c chat, p picked) (outcome, error) {
 	if who == "" {
 		who = "Someone"
 	}
-	return c.tell(ctx, p.run, who+" chose "+strings.Join(p.labels, ", ")+".", ReplyNotice{Handle: handle, Settled: true})
+	return c.tell(ctx, p.run, who+" chose "+p.answer+".", ReplyNotice{Handle: handle, Settled: true})
 }

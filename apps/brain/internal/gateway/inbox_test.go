@@ -58,6 +58,8 @@ type inboxStore struct {
 	// there once that transaction rolls back.
 	rival     *db.InsertMessageParams
 	committed []db.InsertMessageParams
+	// rivals is how many choice inserts in a row lose the race outright.
+	rivals int
 
 	stored   map[string]db.InsertMessageParams
 	ids      map[string]uuid.UUID
@@ -343,6 +345,10 @@ func (f *inboxStore) InsertMessage(_ context.Context, arg db.InsertMessageParams
 	// messages_one_choice_per_surface: not the arbiter, so an error, as
 	// pgx reports it.
 	if surface := choiceSurface(arg.Choice); surface != "" {
+		if f.rivals > 0 {
+			f.rivals--
+			return uuid.Nil, &pgconn.PgError{Code: "23505", ConstraintName: "messages_one_choice_per_surface"}
+		}
 		if f.rival != nil {
 			rival := *f.rival
 			rival.SessionID, rival.ChannelID = arg.SessionID, arg.ChannelID

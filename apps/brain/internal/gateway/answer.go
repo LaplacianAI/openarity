@@ -61,12 +61,8 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 
 	// acceptChoice asked this of a tap before it was stored.
 	if m.Choice == nil {
-		may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: ch.TeamID, UserID: m.UserID, Action: "run:write"})
-		if err != nil {
-			return outcome{}, fmt.Errorf("may %s start runs: %w", m.UserID, err)
-		}
-		if !may {
-			return outcome{unanswered: "the sender's member may not start runs"}, nil
+		if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
+			return outcome{unanswered: why}, err
 		}
 	}
 
@@ -112,6 +108,19 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("hand run %s the message it answers: %w", id, err)
 	}
 	return outcome{run: id}, nil
+}
+
+// mayStart is why the sender may not start runs, or "" when they may: the
+// one check for a typed message and a tap alike.
+func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string, error) {
+	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: teamID, UserID: userID, Action: "run:write"})
+	if err != nil {
+		return "", fmt.Errorf("may %s start runs: %w", userID, err)
+	}
+	if !may {
+		return "the sender's member may not start runs", nil
+	}
+	return "", nil
 }
 
 // cannotRun is why the agent that answers this conversation cannot run, or
