@@ -15,6 +15,12 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
+// ownerLocks is the owner's locks of memories taken, or waited on, in this
+// test's database.
+const ownerLocks = `SELECT count(*) FROM pg_locks
+	WHERE locktype = 'advisory' AND classid::int = hashtext('memories') AND granted = $1
+	  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+
 // waitForLockWaiters waits for n transactions to wait on an owner's lock,
 // and fails when they never do: nothing then took it.
 func (w *world) waitForLockWaiters(t *testing.T, n int) {
@@ -432,6 +438,44 @@ func TestADuplicateOfAnEndedMemoryIsNew(t *testing.T) {
 	}
 	if f := w.finished(t, id); f.Status != "refused" || f.Reason == nil || !strings.Contains(*f.Reason, "has passed") {
 		t.Errorf("a duplicate of an ended memory: %+v, want taken as new and refused for its passed day", f)
+	}
+}
+
+// West of UTC the team's day lags: a memory whose last day is the team's
+// today has ended on UTC's, which memories are read by. Finished then, a
+// request repeating it is new, and one sorted then is not shown it.
+func TestWestOfUTCAMemoryEndingTheTeamsDayHasEnded(t *testing.T) {
+	w := newWorld(t)
+	w.exec(t, `UPDATE team_settings SET timezone = 'America/Los_Angeles' WHERE team_id = $1`, w.team)
+	ending := w.remember(t, memory.Owner{Scope: memory.Team}, "Deploys freeze on Fridays.")
+	w.exec(t, `UPDATE memories SET valid_until = '2026-12-05' WHERE id = $1`, ending)
+	// 20:00 UTC on the 5th is noon on the 5th in Los Angeles: both days agree.
+	noon := w.sorter.WithClock(func() time.Time { return time.Date(2026, 12, 5, 20, 0, 0, 0, time.UTC) })
+	// 03:00 UTC on the 6th is still the 5th in Los Angeles.
+	evening := w.sorter.WithClock(func() time.Time { return time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC) })
+
+	id := w.ask(t, "team", "Deploys freeze on Fridays.", false)
+	v := keep(relationDuplicate, "Deploys freeze on Fridays.", "m1")
+	v.ValidUntil = "2026-12-05"
+	w.answers(t, v)
+	o, err := noon.Sort(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := evening.Finish(t.Context(), id, o); err != nil {
+		t.Fatal(err)
+	}
+	if f := w.finished(t, id); f.Status != "refused" || f.Reason == nil || !strings.Contains(*f.Reason, "has passed") {
+		t.Errorf("a duplicate of a memory ended on UTC's day: %+v, want taken as new and refused for its passed day", f)
+	}
+
+	later := w.ask(t, "team", "Prod runs on GKE.", false)
+	w.answers(t, keep(relationNew, "Prod runs on GKE.", ""))
+	if _, err := evening.Sort(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.model.asked[1].Messages[0].Content[0].Text; strings.Contains(got, "Deploys freeze") {
+		t.Errorf("the model was shown a memory ended on UTC's day:\n%s", got)
 	}
 }
 

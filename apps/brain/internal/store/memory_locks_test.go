@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -213,6 +214,40 @@ func TestABindWaitsWhileItsUserIsHeld(t *testing.T) {
 
 // A login user's sender moved to someone else leaves them as they were:
 // their membership, memories and requests.
+// A removal waits on a bind or unbind holding the user, and goes after it:
+// without the hold, a bind moving the user's last sender and the removal
+// each wait on a row the other holds.
+func TestARemovalWaitsWhileItsUserIsHeld(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	if err := db.New(tx).LockChannelUser(t.Context(), guest); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	removed := make(chan error, 1)
+	go func() { removed <- s.RemoveMember(context.WithoutCancel(t.Context()), f.team.ID, guest) }()
+	waitBlockedBy(t, s, pid, "the removal waits on the held user")
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-removed; err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM users WHERE id = $1`, guest); n != 0 {
+		t.Error("the channel user outlived their removal")
+	}
+}
+
 func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
@@ -240,6 +275,37 @@ func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
 
 // A channel user left with no sender goes with their memories and their
 // requests for one.
+// The forgets are guarded in themselves: called for a user who logs in, or
+// a channel user a sender still speaks as, each deletes nothing.
+func TestTheForgetsLeaveAUserWhoIsNotLost(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	ann := mustCreateUser(t, s, "ann")
+	mustJoin(t, s, f.team.ID, ann, "member")
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	for _, user := range []uuid.UUID{ann, guest} {
+		whatTheyHave(t, s, f.team.ID, user)
+		if err := s.ForgetChannelUserMemberships(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ForgetChannelUserMemoryRequests(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ForgetChannelUserMemories(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, user); n != 1 {
+			t.Errorf("%s: %d memberships left, want 1", user, n)
+		}
+		if n := count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, user); n != 1 {
+			t.Errorf("%s: %d requests left, want 1", user, n)
+		}
+		if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, user); n != 1 {
+			t.Errorf("%s: %d memories left, want 1", user, n)
+		}
+	}
+}
+
 func TestALostChannelUserGoesWithWhatTheyHad(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
@@ -266,12 +332,14 @@ func TestABindHoldsItsUsersInIDOrder(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	// The member's id above the guest's: the bind names the member first, so
+	// only this way round does taking them as named, not sorted, deadlock.
 	member := mustCreateUser(t, s, "ann")
+	for i := 0; bytes.Compare(member[:], guest[:]) < 0; i++ {
+		member = mustCreateUser(t, s, fmt.Sprintf("ann%d", i))
+	}
 	mustJoin(t, s, f.team.ID, member, "member")
 	lower, higher := guest, member
-	if bytes.Compare(member[:], guest[:]) < 0 {
-		lower, higher = member, guest
-	}
 	tx, err := s.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)

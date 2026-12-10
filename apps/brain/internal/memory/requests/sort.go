@@ -380,15 +380,17 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 		}
 	}
 
-	rows, waiting, err := s.lists(ctx, s.store, req.TeamID, owner, set)
+	// One reading of the clock: the lists and the prompt name the same day.
+	now := s.now()
+	day := heldDay(now, set.Timezone)
+	rows, waiting, err := lists(ctx, s.store, req.TeamID, owner, set, day)
 	if err != nil {
 		return Outcome{}, err
 	}
 	a := ask{request: req, owner: name, zone: set.Timezone}
 	a.owned, a.short = handles(rows, waiting)
-	now := s.now()
 	a.today = now.In(zone(set.Timezone)).Format(time.DateOnly)
-	a.earliest = heldDay(now, set.Timezone)
+	a.earliest = day
 	if err := s.conversation(ctx, req, &a); err != nil {
 		return Outcome{}, err
 	}

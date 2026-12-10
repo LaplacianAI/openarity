@@ -109,6 +109,19 @@ func TestASecretsShapeIsFound(t *testing.T) {
 	}
 }
 
+// The net's edges, as where's comment says: kept so a change to them is a
+// decision, not an accident.
+func TestTheNetsEdges(t *testing.T) {
+	if LooksSecret("pwd=/opt/python3.12.1") == "" {
+		t.Error("a path with a version in it now passes: say so in where's comment")
+	}
+	for _, text := range []string{"password=/Hunter2", "token: /abcdefghijklmnopqrstuv"} {
+		if what := LooksSecret(text); what != "" {
+			t.Errorf("%q is now taken for %s: say so in where's comment", text, what)
+		}
+	}
+}
+
 // Screen holds a text to the memory rules and to a secret's shape, and lets
 // a correction with no text through.
 func TestScreen(t *testing.T) {

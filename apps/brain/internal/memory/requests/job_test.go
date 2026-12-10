@@ -209,12 +209,6 @@ func (w *world) count(t *testing.T, sql string, args ...any) int {
 	return n
 }
 
-// ownerLocks is the owner's locks of memories taken, or waited on, in this
-// test's database.
-const ownerLocks = `SELECT count(*) FROM pg_locks
-	WHERE locktype = 'advisory' AND classid::int = hashtext('memories') AND granted = $1
-	  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
-
 func keep(relation, text, target string) Verdict {
 	return Verdict{Verdict: "keep", Reason: "Priya said so in her chat.", Text: text, Relation: relation, Target: target}
 }
@@ -742,6 +736,34 @@ func TestAGiveUpThatFinishedNothingSaysNothing(t *testing.T) {
 	}
 	if f := w.finished(t, id); f.Reason == nil || *f.Reason != "finished meanwhile" {
 		t.Errorf("finished = %+v, want the first finish kept", f)
+	}
+}
+
+// A request another worker holds while it finishes it is skipped by the
+// give-up, not waited for: nothing is logged, and it stays the holder's.
+func TestAGiveUpSkipsARequestHeldElsewhere(t *testing.T) {
+	w := newWorld(t)
+	var logged strings.Builder
+	sorter := NewSorter(w.store, w.sorter.model, slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	id := w.ask(t, "team", "Asked yesterday.", false)
+	tx, err := w.store.Pool().Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM memory_requests WHERE id = $1 FOR UPDATE`, id); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := NewJob(sorter).giveUp(ctx, db.ListUnstartedMemoryRequestsRow{ID: id, TeamID: w.team}); err != nil {
+		t.Fatalf("giveUp beside a holder: %v", err)
+	}
+	if out := logged.String(); out != "" {
+		t.Errorf("logged %q for a request another worker holds", out)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memory_requests WHERE id = $1 AND finished_at IS NULL`, id); n != 1 {
+		t.Error("the give-up finished a request another worker holds")
 	}
 }
 

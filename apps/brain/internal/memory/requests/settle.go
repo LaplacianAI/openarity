@@ -56,6 +56,7 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 		finished = true
 		return nil
 	})
+	// finished is set inside the transaction: true only once it committed.
 	return finished && err == nil, err
 }
 
@@ -100,12 +101,14 @@ func (r settled) params(id uuid.UUID) db.FinishMemoryRequestParams {
 }
 
 // settling is a request being finished: the transaction holding it, whose
-// memory it asks for, and the team's settings as they are now.
+// memory it asks for, the team's settings as they are now, and the day a
+// memory is held to, read once.
 type settling struct {
 	q     *db.Queries
 	req   db.MemoryRequest
 	owner memory.Owner
 	set   db.GetMemorySortSettingsRow
+	day   string
 }
 
 func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest, o Outcome) (settled, error) {
@@ -134,7 +137,7 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 		}
 		return settled{}, err
 	}
-	st := settling{q: q, req: req, owner: owner, set: set}
+	st := settling{q: q, req: req, owner: owner, set: set, day: heldDay(s.now(), set.Timezone)}
 
 	if o.Relation == relationDuplicate {
 		same, err := s.repeats(ctx, st, o)
@@ -153,7 +156,7 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 	if why := screen(o.Text, int(set.MaxChars), drop); why != "" {
 		return refusal(why), nil
 	}
-	until, err := s.until(o.ValidUntil, set.Timezone)
+	until, err := ends(o.ValidUntil, st.day)
 	if err != nil {
 		return refusal(err.Error()), nil
 	}
@@ -198,7 +201,7 @@ func (s *Sorter) repeats(ctx context.Context, st settling, o Outcome) (settled, 
 	}
 	asked := fact{always: st.req.Always, until: o.ValidUntil}
 	if o.Waiting {
-		waiting, err := s.waiting(ctx, st.q, st.req.TeamID, st.owner, st.set)
+		waiting, err := waitingOn(ctx, st.q, st.req.TeamID, st.owner, st.set, st.day)
 		if err != nil {
 			return settled{}, err
 		}
@@ -217,7 +220,7 @@ func (s *Sorter) repeats(ctx context.Context, st settling, o Outcome) (settled, 
 	if m.ValidUntil.Valid {
 		until = m.ValidUntil.Time.Format(time.DateOnly)
 	}
-	ended := until != "" && until < heldDay(s.now(), st.set.Timezone)
+	ended := until != "" && until < st.day
 	if ended || !(fact{always: m.Always, until: until}).flagsMatch(asked) {
 		return settled{}, nil
 	}
@@ -249,7 +252,7 @@ func (s *Sorter) same(ctx context.Context, st settling, d memory.Draft) (settled
 	if d.ValidUntil != nil {
 		draft.until = d.ValidUntil.Format(time.DateOnly)
 	}
-	active, waiting, err := s.lists(ctx, st.q, st.req.TeamID, st.owner, st.set)
+	active, waiting, err := lists(ctx, st.q, st.req.TeamID, st.owner, st.set, st.day)
 	if err != nil {
 		return settled{}, err
 	}
@@ -284,9 +287,9 @@ func (s *Sorter) target(ctx context.Context, st settling, o Outcome) (*db.Memory
 	return m, "", nil
 }
 
-// until reads the date a fact ends, refusing one passed already: in the
-// team's zone, or in UTC, which memories are read by, whichever is later.
-func (s *Sorter) until(day, zoneName string) (*time.Time, error) {
+// ends reads the date a fact ends, refusing one before held: the day
+// heldDay gives, the team's or UTC's, whichever is later.
+func ends(day, held string) (*time.Time, error) {
 	if day == "" {
 		return nil, nil
 	}
@@ -294,7 +297,7 @@ func (s *Sorter) until(day, zoneName string) (*time.Time, error) {
 	if err != nil {
 		return nil, fmt.Errorf("its end date %q is not a date", day)
 	}
-	if day < heldDay(s.now(), zoneName) {
+	if day < held {
 		return nil, fmt.Errorf("its end date %s has passed", day)
 	}
 	return &t, nil

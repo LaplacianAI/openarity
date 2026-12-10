@@ -76,10 +76,15 @@ var plainPath = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+/?$`)
 // longer address can carry its secret in the path, as a webhook's does.
 // Only the punctuation that closes a sentence or a bracket is trimmed: a
 // "!" or "?" may end a password.
+//
+// It errs towards a secret: a part with a version in it, as python3.12, reads
+// as a token, and the memory is refused for a person to write without it;
+// a short or digitless one-part path after "password=" passes. Both are
+// pinned in TestTheNetsEdges.
 func where(value string) bool {
 	value = strings.TrimRight(value, ".,;)")
 	if plainPath.MatchString(value) {
-		return !slices.ContainsFunc(strings.Split(value, "/"), tokenLike)
+		return noTokenIn(strings.Split(value, "/"))
 	}
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -93,7 +98,12 @@ func where(value string) bool {
 		return true
 	}
 	parts := strings.Split(path, "/")
-	return len(parts) <= 2 && !slices.ContainsFunc(parts, tokenLike)
+	return len(parts) <= 2 && noTokenIn(parts)
+}
+
+// noTokenIn is parts of a path or an address none of which reads like a key.
+func noTokenIn(parts []string) bool {
+	return !slices.ContainsFunc(parts, tokenLike)
 }
 
 // tokenLike is a part of a path or an address that reads like a key, not a
