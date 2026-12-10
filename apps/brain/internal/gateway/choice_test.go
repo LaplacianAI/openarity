@@ -57,7 +57,14 @@ func (a *answering) show(t *testing.T, d Delivery, multi bool) (run uuid.UUID, r
 	if multi {
 		variant = "multipleSelection"
 	}
-	s, err := surface.Parse([]byte(strings.Replace(pauseDigest, "VARIANT", variant, 1)), nil)
+	return a.showSurface(t, d, strings.Replace(pauseDigest, "VARIANT", variant, 1))
+}
+
+// showSurface has a run show these components in the conversation d is in,
+// stored as show's reply stores them, and says how a tap names them.
+func (a *answering) showSurface(t *testing.T, d Delivery, components string) (run uuid.UUID, ref string) {
+	t.Helper()
+	s, err := surface.Parse([]byte(components), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +78,7 @@ func (a *answering) show(t *testing.T, d Delivery, multi bool) (run uuid.UUID, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	detail, err := json.Marshal(map[string]any{"surface": msg})
+	detail, err := json.Marshal(surface.Detail{Surface: msg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,17 +253,8 @@ func TestATapIsNeverATypedAnswer(t *testing.T) {
 
 	a := newAnswering()
 	d := delivery("tap-1", "")
-	run, ref := a.show(t, d, false)
-	// The same surface, without its question.
-	s, err := surface.Parse([]byte(`{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"yes","value":"y"},{"label":"no","value":"n"}]}]}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	msg, _ := s.Message("call-1")
-	detail, _ := json.Marshal(map[string]any{"surface": msg})
-	for k := range a.store.shown {
-		a.store.shown[k] = db.GetShownReplyRow{RunID: run, Detail: detail}
-	}
+	// A choice with no question, so its words are the label alone.
+	run, ref := a.showSurface(t, d, `{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"yes","value":"y"},{"label":"no","value":"n"}]}]}`)
 	a.store.pending = []db.Approval{{ID: uuid.New(), Code: "7K2F", RequestedFor: &d.UserID, RootRunID: run, Status: "pending"}}
 	if err := a.deliver(t, tapOn(d, ref, "", 0)); err != nil {
 		t.Fatal(err)
@@ -428,7 +426,8 @@ func TestATapThatLosesTwiceIsAnError(t *testing.T) {
 	if len(a.store.created) != 0 || len(a.store.notices) != 0 {
 		t.Errorf("a tap that lost twice started %d runs and %d notices", len(a.store.created), len(a.store.notices))
 	}
-	// Both losses were spent: it was delivered twice, and no more.
+	// Both losses were spent, so it was delivered twice; no run shows a
+	// third delivery did not follow, as one would have succeeded.
 	if a.store.rivals != 0 {
 		t.Errorf("delivered %d times, want 2", 2-a.store.rivals)
 	}
@@ -465,16 +464,7 @@ func TestAChoiceWithNoQuestionSettlesAsWhatWasChosen(t *testing.T) {
 
 	a := newAnswering()
 	d := delivery("tap-1", "")
-	run, ref := a.show(t, d, false)
-	s, err := surface.Parse([]byte(`{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"Yes","value":"y"},{"label":"No","value":"n"}]}]}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	msg, _ := s.Message("call-1")
-	detail, _ := json.Marshal(surface.Detail{Surface: msg})
-	for k := range a.store.shown {
-		a.store.shown[k] = db.GetShownReplyRow{RunID: run, Detail: detail}
-	}
+	_, ref := a.showSurface(t, d, `{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"Yes","value":"y"},{"label":"No","value":"n"}]}]}`)
 	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 1)); err != nil {
 		t.Fatal(err)
 	}
