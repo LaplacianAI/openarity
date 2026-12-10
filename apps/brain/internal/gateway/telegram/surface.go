@@ -29,7 +29,7 @@ const maxButtonText = 64
 func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 	var parts []string
 	if sh.By != "" {
-		parts = append(parts, escapeMarkdown(sh.By)+":")
+		parts = append(parts, escapeWords(sh.By)+":")
 	}
 	var keys *inlineKeyboard
 	for _, b := range sh.Blocks {
@@ -41,7 +41,7 @@ func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 				parts = append(parts, numbered(b.Choice)...)
 				continue
 			}
-			label := b.Choice.Label
+			label := escapeWords(b.Choice.Label)
 			if label == "" {
 				label = "Choose one:"
 			}
@@ -60,11 +60,11 @@ func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 func numbered(c *surface.Choice) []string {
 	var parts []string
 	if c.Label != "" {
-		parts = append(parts, c.Label)
+		parts = append(parts, escapeWords(c.Label))
 	}
 	items := make([]string, len(c.Options))
 	for i, o := range c.Options {
-		items[i] = strconv.Itoa(i+1) + ". " + o.Label
+		items[i] = strconv.Itoa(i+1) + ". " + escapeWords(o.Label)
 	}
 	return append(parts, strings.Join(items, "\n"), "Reply with the numbers you want.")
 }
@@ -114,4 +114,12 @@ func canonicalInt(s string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// escapeWords is escapeMarkdown for words Sanitize reads after them, as a
+// surface's are: a label or a name is words, never Markdown. It leaves < to
+// Sanitize, which writes it as &lt;; escaped here as well, the reader would
+// see "&lt;".
+func escapeWords(s string) string {
+	return strings.ReplaceAll(escapeMarkdown(s), `\<`, "<")
 }

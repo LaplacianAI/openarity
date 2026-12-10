@@ -45,7 +45,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   bytes `callback_data` takes; a choice of several stays numbered text, as
   Telegram has no checkboxes (design question 2). A table on Slack and
   Telegram is one code block padded per column (`markdown.Table`): it lines up
-  wherever code is set monospaced, and no cell is read as Markdown.
+  wherever code is set monospaced, and no cell is read as Markdown. On Telegram
+  a choice's question and options and a delegate's name are words, escaped as
+  Markdown, with `<` left to `Sanitize` (escaped twice it would read `&lt;`).
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

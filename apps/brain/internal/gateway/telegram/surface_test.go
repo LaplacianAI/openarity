@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -10,6 +11,8 @@ import (
 )
 
 const surfaceRef = "6f1c2a8e-4b1d-4c55-9a3e-2f7b8c9d0e11:7"
+
+var escapedTwice = regexp.MustCompile(`(^|[^\\])(\\\\)*\\&lt;`)
 
 func shownOut(t *testing.T, components, by string) gateway.Outbound {
 	t.Helper()
@@ -43,7 +46,7 @@ func TestASurfaceIsDrawnWithItsChoiceOnAKeyboard(t *testing.T) {
 		t.Fatalf("%d messages, want one", len(bodies))
 	}
 	b := bodies[0]
-	want := "researcher:\n\nSpend &lt;b>this&lt;/b> week\n\n```\nAgent   Spent\n------  -----\nTriage  12\nDigest  41k\n```\n\nPause Digest?"
+	want := "researcher:\n\nSpend &lt;b>this&lt;/b> week\n\n```\nAgent   Spent\n------  -----\nTriage  12\nDigest  41k\n```\n\nPause Digest\\?"
 	if b.RichMessage.Markdown != want {
 		t.Errorf("markdown\n%s\nwant\n%s", b.RichMessage.Markdown, want)
 	}
@@ -76,7 +79,7 @@ func TestOnlyAChoiceOfOneIsTapped(t *testing.T) {
 		"several": {
 			`{"components":[{"id":"root","component":"ChoicePicker","label":"Which?","variant":"multipleSelection",
 		  "options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`,
-			"Which?\n\n1. A\n2. B\n\nReply with the numbers you want.", false,
+			"Which\\?\n\n1. A\n2. B\n\nReply with the numbers you want.", false,
 		},
 		"several, no question": {
 			`{"components":[{"id":"root","component":"ChoicePicker","variant":"multipleSelection",
@@ -95,13 +98,45 @@ func TestOnlyAChoiceOfOneIsTapped(t *testing.T) {
 	}
 }
 
-// A delegate's name is its own words, never Markdown.
-func TestADelegatesNameIsEscaped(t *testing.T) {
+// A delegate's name, a choice's question and its options are words, never
+// Markdown or HTML: each character reads as itself, a < too, which Sanitize
+// writes as &lt; and is escaped nowhere else, so it never shows as "&lt;".
+func TestLabelsAndNamesAreWords(t *testing.T) {
 	t.Parallel()
 
-	b := replyKeyboard(t, shownOut(t, `{"components":[{"id":"root","component":"Text","text":"x"}]}`, "re_search*er"))[0]
-	if b.RichMessage.Markdown != `re\_search\*er:`+"\n\nx" {
-		t.Errorf("sent %q", b.RichMessage.Markdown)
+	for name, tc := range map[string]struct {
+		components, by, want string
+	}{
+		"a delegate's name": {
+			`{"components":[{"id":"root","component":"Text","text":"x"}]}`, "re_search*er<1>",
+			`re\_search\*er&lt;1\>:` + "\n\nx",
+		},
+		"a question": {
+			`{"components":[{"id":"root","component":"ChoicePicker","label":"*Pause* <b>Digest</b>?",
+		  "options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`, "",
+			`\*Pause\* &lt;b\>Digest&lt;\/b\>\?`,
+		},
+		"options of several": {
+			`{"components":[{"id":"root","component":"ChoicePicker","variant":"multipleSelection",
+		  "options":[{"label":"_a_","value":"a"},{"label":"[b](http://x)","value":"b"}]}]}`, "",
+			"1. \\_a\\_\n2. \\[b\\]\\(http\\:\\/\\/x\\)\n\nReply with the numbers you want.",
+		},
+		"a backslash before <": {
+			`{"components":[{"id":"root","component":"Text","text":"x"}]}`, `a\<b`,
+			`a\\&lt;b:` + "\n\nx",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := replyKeyboard(t, shownOut(t, tc.components, tc.by))[0]
+			if b.RichMessage.Markdown != tc.want {
+				t.Errorf("sent %q, want %q", b.RichMessage.Markdown, tc.want)
+			}
+			// An odd run of backslashes before &lt; escapes its &, and the
+			// reader sees "&lt;"; an even run is backslashes, then a <.
+			if escapedTwice.MatchString(b.RichMessage.Markdown) {
+				t.Errorf("a < escaped twice shows as &lt;: %q", b.RichMessage.Markdown)
+			}
+		})
 	}
 }
 
@@ -159,7 +194,7 @@ func TestALongSurfaceCarriesItsKeyboardOnTheLastMessage(t *testing.T) {
 		if (b.ReplyMarkup != nil) != last {
 			t.Errorf("message %d of %d: keyboard %v", i+1, len(bodies), b.ReplyMarkup != nil)
 		}
-		if last && !strings.HasSuffix(b.RichMessage.Markdown, "Pause Digest?") {
+		if last && !strings.HasSuffix(b.RichMessage.Markdown, `Pause Digest\?`) {
 			t.Errorf("the last message ends %q, want the question above its buttons", b.RichMessage.Markdown[max(0, len(b.RichMessage.Markdown)-30):])
 		}
 	}
