@@ -38,10 +38,11 @@ func downloadBudget(size int64) time.Duration {
 	return downloadBase + time.Duration(max(size, 0)/downloadMinRate)*time.Second
 }
 
-// renderable are the types a browser shows in place without running
+// renderable is the set of types a browser shows in place without running
 // anything of the file's: pictures, plain text, and the sound and video a
-// tool makes, which play in the page. HTML, SVG and PDF can run script on
-// this origin, so they download.
+// tool makes. HTML, SVG and PDF can run script on this origin, so they
+// download. The dashboard plays the same sound and video (lib/attach.ts
+// PLAYABLE); change both together.
 var renderable = map[string]bool{
 	"image/png":  true,
 	"image/jpeg": true,
@@ -176,6 +177,11 @@ func (h *handler) getAttachment(w http.ResponseWriter, r *http.Request) {
 func writeAttachment(w http.ResponseWriter, row db.Attachment) {
 	w.Header().Set("Content-Type", row.MediaType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Opened in place, a file is a document of this origin: sandboxed, it
+	// runs nothing whatever it turns out to hold. Only sandbox: a video opened
+	// from its link loads its own URL as its source, which default-src 'none'
+	// would refuse.
+	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("Content-Disposition", disposition(row.MediaType, row.Filename))
 	w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
 	w.Header().Set("Cache-Control", "private, no-store")

@@ -3293,12 +3293,26 @@ describe("writing in a conversation", () => {
     expect(seen.filter((x) => x.path.endsWith("/attachments/p1")).length).toBeGreaterThanOrEqual(1);
   });
 
-  // A clip may be 100 MB: nothing is fetched until play is pressed, then the
-  // browser's own player plays it from memory, and download stays beside it.
-  it("plays a sound or a video only once pressed, and downloads it beside", async () => {
-    const mp4 = { id: "v1", filename: "demo.mp4", media_type: "video/mp4", size: 12 << 20 };
-    const mp3 = { id: "a1", filename: "narration.mp3", media_type: "audio/mpeg", size: 3 << 20 };
-    const mov = { id: "q1", filename: "take.mov", media_type: "video/quicktime", size: 40 };
+  // Only a picture previews in the composer; anything else is its icon.
+  it("shows a sound as an icon in the composer, not a broken picture", async () => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() }),
+    );
+    accepted();
+    await open("?tab=messages");
+    await screen.findByRole("textbox", { name: "Reply" });
+    await userEvent.upload(picker(), doc("a.mp3", "audio/mpeg"));
+    const chips = screen.getByRole("list", { name: "Attached files" });
+    expect(within(chips).getByText("a")).toBeInTheDocument();
+    expect(chips.querySelector("img")).toBeNull();
+  });
+
+  /** A conversation whose one message carries these files, each fetched as CLIP. */
+  async function clips(
+    files: { id: string; filename: string; media_type: string; size: number }[],
+    reply: object = { text: "CLIP" },
+  ) {
     const seen = writer({
       [SESSION]: { body: MINE },
       [CONVO]: () =>
@@ -3306,86 +3320,82 @@ describe("writing in a conversation", () => {
           sf("message", {
             id: "m1",
             user_id: ME,
-            parts: [
-              { type: "file", file: mp4 },
-              { type: "file", file: mp3 },
-              { type: "file", file: mov },
-            ],
+            parts: files.map((file) => ({ type: "file", file })),
           }),
         ),
-      "GET /teams/{id}/sessions/{sid}/attachments/{aid}": { text: "CLIP" },
+      "GET /teams/{id}/sessions/{sid}/attachments/{aid}": reply,
     });
     vi.stubGlobal(
       "URL",
-      Object.assign(URL, {
-        createObjectURL: vi.fn(() => "blob:clip"),
-        revokeObjectURL: vi.fn(),
-      }),
+      Object.assign(URL, { createObjectURL: vi.fn(() => "blob:clip"), revokeObjectURL: vi.fn() }),
     );
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    const fetched = (id: string) => seen.filter((x) => x.path.endsWith(`/attachments/${id}`));
+    const played = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     await open("?tab=messages");
-
     const media = await screen.findByRole("list", { name: "Sound and video sent" });
-    const play = within(media).getByRole("button", { name: "Play demo.mp4" });
-    expect(within(media).getByRole("button", { name: "Play narration.mp3" })).toBeInTheDocument();
-    // A format the page does not play stays a file to download; one it plays is not also a chip.
-    const chips = screen.getByRole("list", { name: "Files sent" });
-    expect(
-      within(chips)
-        .getAllByRole("button")
-        .map((b) => b.getAttribute("aria-label")),
-    ).toEqual(["Download take.mov"]);
+    const fetched = (id: string) => seen.filter((x) => x.path.endsWith(`/attachments/${id}`));
+    return { media, fetched, played };
+  }
+  const MP4 = { id: "v1", filename: "demo.mp4", media_type: "video/mp4", size: 12 << 20 };
+  const MP3 = { id: "a1", filename: "narration.mp3", media_type: "audio/mpeg", size: 3 << 20 };
+  const labels = (list: HTMLElement) =>
+    within(list)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+
+  // A clip may be 100 MB: a conversation of them costs nothing to open.
+  it("fetches no clip until its play is pressed, and leaves the rest as chips", async () => {
+    const mov = { id: "q1", filename: "take.mov", media_type: "video/quicktime", size: 40 };
+    const { media, fetched } = await clips([MP4, MP3, mov]);
+    expect(labels(media)).toEqual([
+      "Play demo.mp4",
+      "Download demo.mp4",
+      "Play narration.mp3",
+      "Download narration.mp3",
+    ]);
+    // A format the page does not play is a file to download, and only that.
+    expect(labels(screen.getByRole("list", { name: "Files sent" }))).toEqual(["Download take.mov"]);
     expect(fetched("v1")).toHaveLength(0);
     expect(fetched("a1")).toHaveLength(0);
+  });
 
-    await userEvent.click(play);
+  it("plays a video once pressed, from memory, with the focus on its player", async () => {
+    const { media, fetched, played } = await clips([MP4, MP3]);
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
     const video = await within(media).findByLabelText("demo.mp4", { selector: "video" });
     expect(video).toHaveAttribute("src", "blob:clip");
     expect(video).toHaveAttribute("controls");
-    expect(fetched("v1").length).toBeGreaterThanOrEqual(1);
+    await waitFor(() => expect(played).toHaveBeenCalledTimes(1));
+    expect(video).toHaveFocus();
+    expect(fetched("v1")).toHaveLength(1);
     expect(fetched("a1")).toHaveLength(0);
+  });
 
+  it("plays a sound once pressed, and downloads it from the bytes it already has", async () => {
+    const { media, fetched } = await clips([MP3]);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     await userEvent.click(within(media).getByRole("button", { name: "Play narration.mp3" }));
     const audio = await within(media).findByLabelText("narration.mp3", { selector: "audio" });
     expect(audio).toHaveAttribute("src", "blob:clip");
 
     await userEvent.click(within(media).getByRole("button", { name: "Download narration.mp3" }));
-    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(fetched("a1")).toHaveLength(1);
   });
 
   it("names a clip as a file to download when its bytes can't be read", async () => {
-    writer({
-      [SESSION]: { body: MINE },
-      [CONVO]: () =>
-        conversation(
-          sf("message", {
-            id: "m1",
-            user_id: ME,
-            parts: [
-              {
-                type: "file",
-                file: { id: "v1", filename: "demo.webm", media_type: "video/webm", size: 2048 },
-              },
-            ],
-          }),
-        ),
-      "GET /teams/{id}/sessions/{sid}/attachments/{aid}": { status: 404, text: "gone" },
-    });
-    await open("?tab=messages");
-    const media = await screen.findByRole("list", { name: "Sound and video sent" });
+    const webm = { id: "v1", filename: "demo.webm", media_type: "video/webm", size: 2048 };
+    const { media } = await clips([webm], { status: 404, text: "gone" });
     await userEvent.click(within(media).getByRole("button", { name: "Play demo.webm" }));
-    expect(
-      await within(media).findByRole("button", { name: "Download demo.webm" }),
-    ).toBeInTheDocument();
-    // It falls back to one chip that downloads: no player, nothing left loading.
-    await waitFor(() =>
-      expect(
-        within(media)
-          .getAllByRole("button")
-          .map((b) => b.getAttribute("aria-label")),
-      ).toEqual(["Download demo.webm"]),
-    );
+    // One chip that downloads: no player, nothing left loading.
+    await waitFor(() => expect(labels(media)).toEqual(["Download demo.webm"]));
+    expect(media.querySelector("video")).toBeNull();
+  });
+
+  it("names a clip as a file to download when the browser can't play it", async () => {
+    const { media } = await clips([MP4]);
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
+    fireEvent.error(await within(media).findByLabelText("demo.mp4", { selector: "video" }));
+    await waitFor(() => expect(labels(media)).toEqual(["Download demo.mp4"]));
     expect(media.querySelector("video")).toBeNull();
   });
 

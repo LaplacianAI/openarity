@@ -68,11 +68,13 @@ export function isPicture(mediaType: string): boolean {
   return IMAGES.has(mediaType.toLowerCase());
 }
 
-/** The sound and video the page plays, as the brain stores a tool's files. */
+/**
+ * The sound and video the page plays, as the brain types a stored file. Kept
+ * in step with the brain's renderable set, which serves these in place.
+ */
 const PLAYABLE: Record<string, "audio" | "video"> = {
   "audio/mpeg": "audio",
   "audio/wave": "audio",
-  "audio/wav": "audio",
   "video/mp4": "video",
   "video/webm": "video",
 };

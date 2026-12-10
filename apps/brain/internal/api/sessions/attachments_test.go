@@ -181,6 +181,10 @@ func TestTheServedTypeComesFromTheRowAndNotTheFilename(t *testing.T) {
 				t.Errorf("X-Content-Type-Options = %q; without it the browser "+
 					"may sniff past the recorded type", got)
 			}
+			if got := rec.Result().Header.Get("Content-Security-Policy"); got != "sandbox" {
+				t.Errorf("Content-Security-Policy = %q, want sandbox: a file opened "+
+					"in place must run nothing on this origin", got)
+			}
 		})
 	}
 }
