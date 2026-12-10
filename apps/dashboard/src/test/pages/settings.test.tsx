@@ -1269,24 +1269,70 @@ describe("a team's room image", () => {
     expect(within(sandbox).getByText(/Your template is your rooms' image/)).toBeInTheDocument();
   });
 
-  it("shows a team's own image as its choice, with its reference, and keeps it on a save", async () => {
+  it("shows a team's own image with its reference, and says leaving it clears it", async () => {
     const OWN: TeamSettings = {
       ...SANDBOXD,
       sandbox: { ...SANDBOXD.sandbox, room_image: "own", own_image: "ghcr.io/acme/rooms:1" },
     };
-    expect(draftOf(OWN).roomImage).toBe("own");
+    expect(draftOf(OWN)).toMatchObject({ roomImage: "own", ownImage: "ghcr.io/acme/rooms:1" });
     expect(isDirty("sandbox", draftOf(OWN), OWN)).toBe(false);
+    // A reference typed and left for another image is never sent, so it is no change.
+    expect(
+      isDirty("sandbox", { ...draftOf(SANDBOXD), ownImage: "ghcr.io/acme/rooms:1" }, SANDBOXD),
+    ).toBe(false);
+    expect(isDirty("sandbox", { ...draftOf(OWN), ownImage: "ghcr.io/acme/rooms:2" }, OWN)).toBe(
+      true,
+    );
     expect(sandboxOf(ask({ keepHours: "48" }, OWN))).not.toHaveProperty("room_image");
+    expect(sandboxOf(ask({ keepHours: "48" }, OWN))).not.toHaveProperty("own_image");
 
     brain({ ...team(["team:settings"]), "GET /teams/{id}/settings": { body: OWN } });
     at("tools");
     const sandbox = await screen.findByRole("region", { name: "Sandbox" });
     const image = within(sandbox).getByRole("radiogroup", { name: "Room image" });
     expect(within(image).getByRole("radio", { name: "Own" })).toBeChecked();
-    expect(
-      within(sandbox).getByText(/Your team's own image.*Now ghcr\.io\/acme\/rooms:1\./),
-    ).toBeInTheDocument();
-    expect(within(sandbox).queryByText(/undefined/)).toBeNull();
+    expect(within(sandbox).getByLabelText("Image reference")).toHaveValue("ghcr.io/acme/rooms:1");
+    expect(sandbox).not.toHaveTextContent(/undefined/);
+    expect(within(sandbox).queryByRole("status")).toBeNull();
+
+    await userEvent.click(within(image).getByRole("radio", { name: "Lite" }));
+    expect(within(sandbox).queryByLabelText("Image reference")).toBeNull();
+    const notice = within(sandbox).getByRole("status");
+    expect(notice).toHaveTextContent("Saving replaces every room");
+    expect(notice).toHaveTextContent(/reference is cleared/);
+  });
+
+  it("names a new own image, checked as it is typed, and saves it with its reference", async () => {
+    const seen = brain({
+      ...team(["team:settings"]),
+      "GET /teams/{id}/settings": { body: SANDBOXD },
+      "PUT /teams/{id}/settings": { body: saved(SANDBOXD) },
+    });
+    at("tools");
+    const sandbox = await screen.findByRole("region", { name: "Sandbox" });
+    const image = within(sandbox).getByRole("radiogroup", { name: "Room image" });
+    await userEvent.click(within(image).getByRole("radio", { name: "Own" }));
+
+    const field = within(sandbox).getByLabelText("Image reference");
+    expect(field).toHaveValue("");
+    expect(field).toHaveAccessibleDescription(/Build it from one of ours/);
+    await userEvent.type(field, "GHCR.io/Acme");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(/not an image reference/);
+
+    await userEvent.clear(field);
+    await userEvent.type(field, "ghcr.io/acme/rooms:1");
+    expect(field).not.toHaveAttribute("aria-invalid", "true");
+    expect(within(sandbox).getByRole("status")).toHaveTextContent("Saving replaces every room");
+
+    await saveIn("Sandbox");
+    await waitFor(() => expect(put(seen)).toBeDefined());
+    expect(put(seen).sandbox).toEqual({
+      provider: "sandboxd",
+      url: "http://sandboxd:8080",
+      room_image: "own",
+      own_image: "ghcr.io/acme/rooms:1",
+    });
   });
 
   it("says no room image while the team has no sandbox", async () => {
