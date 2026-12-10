@@ -264,3 +264,45 @@ func run(s string, i int, c byte) int {
 	}
 	return n
 }
+
+// Table is a table in a code block, each column padded to its widest cell,
+// which a monospaced block lines up on any platform, whatever its own
+// tables can hold. A backtick in a cell is a modifier
+// letter apostrophe, so no cell can close the block.
+func Table(columns []string, rows [][]string) string {
+	all := make([][]string, 0, len(rows)+1)
+	width := make([]int, len(columns))
+	for _, r := range append([][]string{columns}, rows...) {
+		cells := make([]string, len(r))
+		for i, x := range r {
+			cells[i] = strings.ReplaceAll(x, "`", "ʼ")
+			width[i] = max(width[i], utf8.RuneCountInString(cells[i]))
+		}
+		all = append(all, cells)
+	}
+	var b strings.Builder
+	b.WriteString("```\n")
+	for n, r := range all {
+		for i, x := range r {
+			if i > 0 {
+				b.WriteString("  ")
+			}
+			b.WriteString(x)
+			if i < len(r)-1 {
+				b.WriteString(strings.Repeat(" ", width[i]-utf8.RuneCountInString(x)))
+			}
+		}
+		b.WriteString("\n")
+		if n == 0 {
+			for i, w := range width {
+				if i > 0 {
+					b.WriteString("  ")
+				}
+				b.WriteString(strings.Repeat("-", w))
+			}
+			b.WriteString("\n")
+		}
+	}
+	b.WriteString("```")
+	return b.String()
+}

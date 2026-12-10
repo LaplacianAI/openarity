@@ -40,7 +40,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   asked: a group's surface is the group's, as its next typed message is
   (design question 3). A typed answer does not close a surface: the run cannot
   tell a typed reply to it from any other message, so a later tap is still
-  read, as a later typed answer would be.
+  read, as a later typed answer would be. Telegram (PR 2b) puts a choice of
+  one on an inline keyboard, `c:<run id>:<seq>:<position>` in 52 of the 64
+  bytes `callback_data` takes; a choice of several stays numbered text, as
+  Telegram has no checkboxes (design question 2). A table on Slack and
+  Telegram is one code block padded per column (`markdown.Table`): it lines up
+  wherever code is set monospaced, and no cell is read as Markdown.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

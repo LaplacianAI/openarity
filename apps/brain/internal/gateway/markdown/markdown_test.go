@@ -155,3 +155,19 @@ func TestManyBlocksAreSplitBeforeTheBlockLimit(t *testing.T) {
 		}
 	}
 }
+
+// A table is a code block whose columns line up in a monospaced font: each
+// padded to its widest cell, counted in characters, with no trailing space,
+// and no cell able to close the block early.
+func TestATableIsACodeBlockWhoseColumnsLineUp(t *testing.T) {
+	got := Table([]string{"Agent", "Spent"}, [][]string{{"Triage", "12"}, {"Déjà`vu", "41k"}})
+	want := "```\nAgent    Spent\n-------  -----\nTriage   12\nDéjàʼvu  41k\n```"
+	if got != want {
+		t.Errorf("Table =\n%s\nwant\n%s", got, want)
+	}
+	rows := [][]string{{"a", "b"}}
+	Table([]string{"x", "y"}, rows)
+	if rows[0][0] != "a" {
+		t.Error("Table changed the rows it was given")
+	}
+}

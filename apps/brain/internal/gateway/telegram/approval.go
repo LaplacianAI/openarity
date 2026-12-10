@@ -116,17 +116,18 @@ func callbackData(data string) (gateway.Decision, string, bool) {
 	return "", "", false
 }
 
-// tap reads a press of one of our buttons as the sender answering a request in
-// the conversation the button was drawn in, so it lands in the session the
+// tap reads a press of one of our buttons as the sender answering a request,
+// or choosing on a surface, in the conversation the button was drawn in, so it lands in the session the
 // chat's messages do. A press that names nothing we drew, on a message
 // Telegram no longer shows us (its date is 0, and it says nothing of a topic)
 // or from nobody, is nothing to do.
-func tap(q *callbackQuery, at time.Time) gateway.Result {
+func tap(q *callbackQuery, sentAt time.Time) gateway.Result {
 	if q.ID == "" || q.From == nil || q.Message == nil || q.Message.Date == 0 {
 		return gateway.Result{}
 	}
-	decision, id, ok := callbackData(q.Data)
-	if !ok {
+	decision, id, isAnswer := callbackData(q.Data)
+	ref, at, isChoice := choiceData(q.Data)
+	if !isAnswer && !isChoice {
 		return gateway.Result{}
 	}
 	session, ok := sessionOf(q.Message)
@@ -137,13 +138,7 @@ func tap(q *callbackQuery, at time.Time) gateway.Result {
 	if err != nil {
 		return gateway.Result{}
 	}
-	var said string
-	for _, b := range buttons {
-		if b.decision == decision {
-			said = b.said
-		}
-	}
-	return gateway.Result{Messages: []gateway.Inbound{{
+	in := gateway.Inbound{
 		// A query id is unique to the tap; the prefix keeps it from ever
 		// equalling a message's "chat:message".
 		ExternalID: "callback:" + q.ID,
@@ -153,10 +148,20 @@ func tap(q *callbackQuery, at time.Time) gateway.Result {
 			IsBot:       q.From.IsBot,
 		},
 		Session: session,
-		Text:    said,
-		SentAt:  at,
-		Answer:  &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw},
-	}}}
+		SentAt:  sentAt,
+	}
+	if isChoice {
+		// The gateway writes what was chosen; Text is ignored.
+		in.Choice = &gateway.Choice{Surface: ref, Options: []int{at}, Handle: raw}
+		return gateway.Result{Messages: []gateway.Inbound{in}}
+	}
+	for _, b := range buttons {
+		if b.decision == decision {
+			in.Text = b.said
+		}
+	}
+	in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw}
+	return gateway.Result{Messages: []gateway.Inbound{in}}
 }
 
 type answerCallbackQuery struct {
