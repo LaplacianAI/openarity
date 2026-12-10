@@ -726,12 +726,19 @@ stopped, keeping its files, and a team may set its own idle minutes in
 Settings. A workspace also stops when its conversation's last run ends, and a
 stopped one is deleted after the team's keep hours (24 by default).
 
-Each team chooses its **room image** beside its provider, through the API or
-`oa teams settings set --room-image`:
-`lite` (Node, Python and uv; every team's default) or `standard` (lite with
-Chromium, the office and PDF tools and Go). Standard needs a workspace of at
-least 768 MB; operators who cap room memory in sandboxd should leave at least
-that.
+Each team chooses its **room image** beside its provider, in Settings, through
+the API or `oa teams settings set --room-image`:
+`lite` (Node, Python and uv; every team's default), `standard` (lite with
+Chromium, the office and PDF tools and Go), or `own`: an image the team builds
+FROM one of these with the programs its skills call, named by
+`--own-image`, so any tool that is skills plus a program runs. A brain refuses
+a room whose image speaks an older room contract than it does, and says which
+image to rebuild from; on sandboxd the image's repository must be under
+`SANDBOXD_IMAGES`. How to build
+one is in
+[deployment/sandbox/examples/own-image](deployment/sandbox/examples/own-image/README.md).
+Standard needs a workspace of at least 768 MB; operators who cap room memory
+in sandboxd should leave at least that.
 Changing it gives the team's rooms new ones on their next use, without their
 files.
 Empty `OPENARITY_SANDBOX_IMAGE` means the lite image published with this
