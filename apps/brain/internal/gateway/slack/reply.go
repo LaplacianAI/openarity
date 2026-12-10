@@ -17,6 +17,10 @@ import (
 // characters. Slack counts no blocks in it.
 var messageLimits = markdown.Limits{Runes: 12000, Blocks: 1 << 30}
 
+// maxNotification bounds the text a message with blocks carries for its
+// notification, which Slack shows in place of the blocks.
+const maxNotification = 3000
+
 // postMessage is chat.postMessage with markdown_text, which takes standard
 // Markdown as written. Unfurling is off: Slack's servers would fetch a link
 // in the answer to preview it, which sends whatever is in the URL somewhere
@@ -55,6 +59,19 @@ func (provider) Reply(
 	channel, thread, err := target(out.Session.Ref)
 	if err != nil {
 		return nil, err
+	}
+	if out.Surface != nil {
+		// What a run showed is drawn, with Text the notification's; one
+		// past what a message holds is sent as Text below.
+		if blocks, ok := surfaceBlocks(out.Surface, out.ID); ok {
+			req, err := postJSON(token, postBlocks{
+				Channel: channel, ThreadTS: thread, Text: clipRunes(Sanitize(out.Text), maxNotification), Blocks: blocks,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return []gateway.OutboundRequest{req}, nil
+		}
 	}
 	parts := markdown.Split(Sanitize(out.Text), messageLimits)
 	if len(parts) == 0 {

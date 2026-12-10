@@ -301,6 +301,33 @@ func (q *Queries) GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) 
 	return i, err
 }
 
+const getShownReply = `-- name: GetShownReply :one
+SELECT run_id, detail FROM replies
+WHERE run_id = $1::uuid AND event_seq = $2::integer
+  AND session_id = $3::uuid AND detail ? 'surface'
+`
+
+type GetShownReplyParams struct {
+	RunID     uuid.UUID
+	EventSeq  int32
+	SessionID uuid.UUID
+}
+
+type GetShownReplyRow struct {
+	RunID  uuid.UUID
+	Detail []byte
+}
+
+// The surface a run showed in a conversation, named as its reply is
+// (<run id>:<seq>), for a tap on it: only in the conversation it was shown
+// in, so a tap cannot name another's.
+func (q *Queries) GetShownReply(ctx context.Context, arg GetShownReplyParams) (GetShownReplyRow, error) {
+	row := q.db.QueryRow(ctx, getShownReply, arg.RunID, arg.EventSeq, arg.SessionID)
+	var i GetShownReplyRow
+	err := row.Scan(&i.RunID, &i.Detail)
+	return i, err
+}
+
 const giveUpReply = `-- name: GiveUpReply :execrows
 UPDATE replies SET status = 'failed', last_error = $1::text
 WHERE id = $2 AND status = 'pending' AND attempts = $3
@@ -538,13 +565,14 @@ func (q *Queries) InsertReply(ctx context.Context, arg InsertReplyParams) (Reply
 }
 
 const insertSaidReply = `-- name: InsertSaidReply :execrows
-INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, event_seq)
-SELECT r.team_id, r.id, root.session_id, s.channel_id, 'event', $1::text, $2::integer
+INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, event_seq, detail)
+SELECT r.team_id, r.id, root.session_id, s.channel_id, 'event', $1::text, $2::integer,
+       $3::jsonb
 FROM runs r
 JOIN runs root ON root.id = r.root_run_id
 JOIN sessions s ON s.id = root.session_id
 JOIN channels ch ON ch.id = s.channel_id
-WHERE r.id = $3::uuid
+WHERE r.id = $4::uuid
   AND root.reply_to_channel
   AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)
 ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING
@@ -553,6 +581,7 @@ ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING
 type InsertSaidReplyParams struct {
 	Text     string
 	EventSeq int32
+	Detail   []byte
 	RunID    uuid.UUID
 }
 
@@ -560,9 +589,15 @@ type InsertSaidReplyParams struct {
 // channel as a step is, whatever its reply mode: the person is waiting on it,
 // as on a waiting line. Named by its said event, so a write retried is one
 // reply. Read again here, so a conversation that can no longer be posted to
-// is sent nothing.
+// is sent nothing. detail is what show drew ({surface, ...}), for a
+// provider that draws it; null for words.
 func (q *Queries) InsertSaidReply(ctx context.Context, arg InsertSaidReplyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertSaidReply, arg.Text, arg.EventSeq, arg.RunID)
+	result, err := q.db.Exec(ctx, insertSaidReply,
+		arg.Text,
+		arg.EventSeq,
+		arg.Detail,
+		arg.RunID,
+	)
 	if err != nil {
 		return 0, err
 	}

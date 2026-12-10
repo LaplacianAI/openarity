@@ -7318,6 +7318,15 @@ type ClientInterface interface {
 	// is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 	// so a broken step never holds the answer back.
 	//
+	// A step a run shows with `show` is sent whatever the mode, and carries
+	// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+	// which says it in words. A message may answer its choice with
+	// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+	// 1 to 12 positions counted from 0; `text` is then ignored, and the
+	// message is stored as the question and the labels chosen. The first
+	// choice on a surface answers it; a later one starts nothing, and is
+	// told what was chosen.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
@@ -7366,6 +7375,15 @@ type ClientInterface interface {
 	// `kind` `event`, before the answer and with no `in_reply_to`. Its `id`
 	// is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 	// so a broken step never holds the answer back.
+	//
+	// A step a run shows with `show` is sent whatever the mode, and carries
+	// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+	// which says it in words. A message may answer its choice with
+	// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+	// 1 to 12 positions counted from 0; `text` is then ignored, and the
+	// message is stored as the question and the labels chosen. The first
+	// choice on a surface answers it; a later one starts nothing, and is
+	// told what was chosen.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10271,6 +10289,15 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 // is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 // so a broken step never holds the answer back.
 //
+// A step a run shows with `show` is sent whatever the mode, and carries
+// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+// which says it in words. A message may answer its choice with
+// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+// 1 to 12 positions counted from 0; `text` is then ignored, and the
+// message is stored as the question and the labels chosen. The first
+// choice on a surface answers it; a later one starts nothing, and is
+// told what was chosen.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
@@ -10329,6 +10356,15 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 // `kind` `event`, before the answer and with no `in_reply_to`. Its `id`
 // is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 // so a broken step never holds the answer back.
+//
+// A step a run shows with `show` is sent whatever the mode, and carries
+// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+// which says it in words. A message may answer its choice with
+// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+// 1 to 12 positions counted from 0; `text` is then ignored, and the
+// message is stored as the question and the labels chosen. The first
+// choice on a surface answers it; a later one starts nothing, and is
+// told what was chosen.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21362,6 +21398,15 @@ type ClientWithResponsesInterface interface {
 	// is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 	// so a broken step never holds the answer back.
 	//
+	// A step a run shows with `show` is sent whatever the mode, and carries
+	// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+	// which says it in words. A message may answer its choice with
+	// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+	// 1 to 12 positions counted from 0; `text` is then ignored, and the
+	// message is stored as the question and the labels chosen. The first
+	// choice on a surface answers it; a later one starts nothing, and is
+	// told what was chosen.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
@@ -21410,6 +21455,15 @@ type ClientWithResponsesInterface interface {
 	// `kind` `event`, before the answer and with no `in_reply_to`. Its `id`
 	// is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 	// so a broken step never holds the answer back.
+	//
+	// A step a run shows with `show` is sent whatever the mode, and carries
+	// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+	// which says it in words. A message may answer its choice with
+	// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+	// 1 to 12 positions counted from 0; `text` is then ignored, and the
+	// message is stored as the question and the labels chosen. The first
+	// choice on a surface answers it; a later one starts nothing, and is
+	// told what was chosen.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -30598,6 +30652,15 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 // is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 // so a broken step never holds the answer back.
 //
+// A step a run shows with `show` is sent whatever the mode, and carries
+// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+// which says it in words. A message may answer its choice with
+// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+// 1 to 12 positions counted from 0; `text` is then ignored, and the
+// message is stored as the question and the labels chosen. The first
+// choice on a surface answers it; a later one starts nothing, and is
+// told what was chosen.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
@@ -30652,6 +30715,15 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 // `kind` `event`, before the answer and with no `in_reply_to`. Its `id`
 // is the run's and the step's, `<run id>:<n>`, and it is tried twice,
 // so a broken step never holds the answer back.
+//
+// A step a run shows with `show` is sent whatever the mode, and carries
+// `surface` too: the A2UI 1.0 `createSurface` message, beside `text`,
+// which says it in words. A message may answer its choice with
+// `choice: {"surface": "<that reply's id>", "options": [<positions>]}`,
+// 1 to 12 positions counted from 0; `text` is then ignored, and the
+// message is stored as the question and the labels chosen. The first
+// choice on a surface answers it; a later one starts nothing, and is
+// told what was chosen.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

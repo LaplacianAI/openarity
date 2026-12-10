@@ -1,0 +1,171 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
+)
+
+// Choices is what a tap on a surface needs: the reply that showed it, and
+// whether a tap has answered it already.
+type Choices interface {
+	GetShownReply(ctx context.Context, arg db.GetShownReplyParams) (db.GetShownReplyRow, error)
+	GetSurfaceChoice(ctx context.Context, arg db.GetSurfaceChoiceParams) (string, error)
+}
+
+// picked is a tap on a surface, matched: the run that showed it, what the
+// conversation reads, and, once the surface is answered, the answer.
+type picked struct {
+	run uuid.UUID
+	// text is the question and the labels chosen: "Pause Digest? → Yes".
+	text string
+	// settledWords is what was chosen as the settled message says it,
+	// naming the question, which a long message's kept words may have lost:
+	// "Yes for “Pause Digest?”".
+	settledWords string
+	// record is messages.choice: the surface and the values chosen.
+	record []byte
+	// taken is the earlier answer's words, when a tap answered it first.
+	taken string
+}
+
+// matchChoice reads a tap on a surface in this conversation: the reply that
+// showed it, and the options it names. ok is false for a tap naming
+// no surface shown here, or an option the surface does not have: nothing a
+// person could have tapped, so it is refused before it is stored.
+func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked, bool, error) {
+	run, seq, ok := surfaceRef(c.Surface)
+	if !ok {
+		return picked{}, false, nil
+	}
+	row, err := q.GetShownReply(ctx, db.GetShownReplyParams{RunID: run, EventSeq: seq, SessionID: s.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return picked{}, false, nil
+	}
+	if err != nil {
+		return picked{}, false, fmt.Errorf("the surface %s: %w", c.Surface, err)
+	}
+	choice, ok := storedChoice(row.Detail)
+	if !ok {
+		return picked{}, false, nil
+	}
+	chosen, ok := choice.Pick(c.Options)
+	if !ok {
+		return picked{}, false, nil
+	}
+	labels := make([]string, len(chosen))
+	values := make([]string, len(chosen))
+	for i, o := range chosen {
+		labels[i], values[i] = o.Label, o.Value
+	}
+	record, err := json.Marshal(map[string]any{"surface": c.Surface, "values": values})
+	if err != nil {
+		return picked{}, false, err
+	}
+	said := strings.Join(labels, ", ")
+	p := picked{run: row.RunID, record: record, text: said, settledWords: said}
+	if choice.Label != "" {
+		p.text = choice.Label + " → " + said
+		p.settledWords = said + " for “" + choice.Label + "”"
+	}
+	taken, err := q.GetSurfaceChoice(ctx, db.GetSurfaceChoiceParams{SessionID: s.ID, Surface: c.Surface})
+	switch {
+	case err == nil:
+		p.taken = taken
+	case !errors.Is(err, pgx.ErrNoRows):
+		return picked{}, false, fmt.Errorf("the surface %s's answer: %w", c.Surface, err)
+	}
+	return p, true, nil
+}
+
+// storedChoice is the choice of the surface a reply's detail holds, as the
+// sender would draw it: none for a surface that no longer reads, so nothing
+// on it can be chosen.
+func storedChoice(detail []byte) (surface.Choice, bool) {
+	shown, _, err := surface.FromDetail(detail)
+	if err != nil {
+		return surface.Choice{}, false
+	}
+	return shown.Choice()
+}
+
+// acceptChoice is a tap on a surface, matched, or why it is refused before
+// it is stored: its sender may not start runs, it names nothing shown here,
+// the channel no longer answers in this chat, or nothing could answer it
+// now (no run is working and none can start), so the surface stays open
+// rather than spent on a tap nobody reads. A later tap on an answered
+// surface is accepted wherever it is, to be told what was chosen.
+func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (picked, string, error) {
+	if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
+		return picked{}, why, err
+	}
+	p, ok, err := matchChoice(ctx, q, s, *m.Choice)
+	switch {
+	case err != nil:
+		return picked{}, "", err
+	case !ok:
+		return picked{}, "a choice on nothing shown in this conversation", nil
+	case p.taken != "":
+		return p, "", nil
+	case !answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound):
+		// Where the channel answers changed since the surface was shown.
+		return picked{}, "a choice where the channel no longer answers", nil
+	}
+	_, err = q.ActiveSessionRun(ctx, s.ID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		why, err := cannotRun(ctx, q, ch.TeamID, s.Builder)
+		if err != nil || why != "" {
+			return picked{}, why, err
+		}
+	case err != nil:
+		return picked{}, "", fmt.Errorf("active run in session %s: %w", s.ID, err)
+	}
+	return p, "", nil
+}
+
+// surfaceRef reads a surface's name, its reply's id: "<run id>:<seq>".
+func surfaceRef(ref string) (uuid.UUID, int32, bool) {
+	r, s, ok := strings.Cut(ref, ":")
+	if !ok {
+		return uuid.Nil, 0, false
+	}
+	run, err := uuid.Parse(r)
+	if err != nil || run.String() != r {
+		return uuid.Nil, 0, false
+	}
+	seq, err := strconv.ParseInt(s, 10, 32)
+	if err != nil || seq < 0 || strconv.FormatInt(seq, 10) != s {
+		return uuid.Nil, 0, false
+	}
+	return run, int32(seq), true
+}
+
+// settle answers a tap where it was made, once its message is stored: the
+// first says who chose what in place of the controls, so nobody taps again;
+// a later one is told, privately, what was chosen. A platform that gave no
+// handle (one whose answer comes as a message) is told nothing of the first,
+// whose message is the answer, and the later one in the conversation.
+func settle(ctx context.Context, c chat, p picked) (outcome, error) {
+	handle := c.m.Choice.Handle
+	if p.taken != "" {
+		return c.tell(ctx, p.run, "Already answered: "+p.taken, ReplyNotice{Handle: handle, Private: true})
+	}
+	if len(handle) == 0 {
+		return outcome{}, nil
+	}
+	who := CleanName(c.m.Author.DisplayName)
+	if who == "" {
+		who = "Someone"
+	}
+	return c.tell(ctx, p.run, who+" chose "+p.settledWords+".", ReplyNotice{Handle: handle, Settled: true})
+}

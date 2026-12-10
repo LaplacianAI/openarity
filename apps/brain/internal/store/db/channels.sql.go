@@ -271,8 +271,7 @@ SELECT team_id FROM channels WHERE id = $1 FOR KEY SHARE
 `
 
 // ShareChannel is the first lock a sender's bind takes, the channel's, and
-// its team, whose lock the bind takes next. Locks go channel, team, users,
-// memberships, senders, in every path that takes more than one.
+// its team, whose lock the bind takes next (the order in store/members.go).
 func (q *Queries) ShareChannel(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, shareChannel, id)
 	var team_id uuid.UUID

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
 type SessionKind string
@@ -97,7 +99,27 @@ type Inbound struct {
 	// they pressed, as the conversation should read it. It is only an
 	// input: the gateway decides whether it may answer anything.
 	Answer *Answer
+
+	// Choice is a person choosing on a surface a run showed, with the
+	// platform's own control. The gateway turns it into the words of what
+	// was chosen and stores it as their message; Text is ignored.
+	Choice *Choice
 }
+
+// Choice names a surface by its reply's id, as Outbound.ID gave it, and the
+// options chosen by position, counted from 0: every platform's control can
+// carry a number, where an option's value may be too long for one.
+type Choice struct {
+	Surface string
+	Options []int
+	// Handle is what the platform needs to answer the tap where it was made,
+	// as for an Answer.
+	Handle json.RawMessage
+}
+
+// maxSurfaceRef bounds a Choice's surface: a reply id is a run's id and a
+// sequence.
+const maxSurfaceRef = 64
 
 // Decision is what a person chose on a request.
 type Decision string
@@ -152,6 +174,17 @@ func (in Inbound) Validate() error {
 	case SessionDirect, SessionGroup, SessionThread:
 	default:
 		return fmt.Errorf("session kind %q is not direct, group or thread", in.Session.Kind)
+	}
+
+	if c := in.Choice; c != nil {
+		switch {
+		case in.Answer != nil:
+			return errors.New("both an Answer and a Choice; a tap is one or the other")
+		case c.Surface == "" || len(c.Surface) > maxSurfaceRef:
+			return fmt.Errorf("a Choice names its surface in 1 to %d bytes", maxSurfaceRef)
+		case len(c.Options) == 0 || len(c.Options) > surface.MaxOptions:
+			return fmt.Errorf("a Choice names 1 to %d options", surface.MaxOptions)
+		}
 	}
 
 	for i, m := range in.Mentions {

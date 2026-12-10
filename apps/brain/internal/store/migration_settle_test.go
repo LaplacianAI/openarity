@@ -8,11 +8,11 @@ import (
 )
 
 const (
-	// validateSandboxOwnImage is 20261225090100_validate_sandbox_own_image.sql,
-	// the one before settling senderless channel users.
-	validateSandboxOwnImage = 20261225090100
-	// settleSenderlessChannelUsers is 20261226090000_settle_senderless_channel_users.sql.
-	settleSenderlessChannelUsers = 20261226090000
+	// indexMessageChoice is 20261226090100_index_message_choice.sql, the one
+	// before settling senderless channel users.
+	indexMessageChoice = 20261226090100
+	// settleSenderlessChannelUsers is 20261227090000_settle_senderless_channel_users.sql.
+	settleSenderlessChannelUsers = 20261227090000
 )
 
 // Channel users a deleted channel left as members are settled: one nothing
@@ -24,8 +24,8 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
-	if _, err := p.UpTo(t.Context(), validateSandboxOwnImage); err != nil {
-		t.Fatalf("UpTo(%d): %v", validateSandboxOwnImage, err)
+	if _, err := p.UpTo(t.Context(), indexMessageChoice); err != nil {
+		t.Fatalf("UpTo(%d): %v", indexMessageChoice, err)
 	}
 	// Roles are seeded from rbac.json at start, not by a migration.
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO roles (name) VALUES ('admin'), ('guest') ON CONFLICT DO NOTHING`); err != nil {
@@ -93,8 +93,8 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 	}
 
 	before := count(t, s, `SELECT count(*) FROM users`)
-	if _, err := p.DownTo(t.Context(), validateSandboxOwnImage); err != nil {
-		t.Fatalf("DownTo(%d): %v", validateSandboxOwnImage, err)
+	if _, err := p.DownTo(t.Context(), indexMessageChoice); err != nil {
+		t.Fatalf("DownTo(%d): %v", indexMessageChoice, err)
 	}
 	if _, err := p.UpTo(t.Context(), settleSenderlessChannelUsers); err != nil {
 		t.Fatalf("UpTo again: %v", err)

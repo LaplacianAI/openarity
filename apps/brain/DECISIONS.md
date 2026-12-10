@@ -18,6 +18,29 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   answers, and a surface asks one thing at most. It shares reply's limit of ten things a
   tree tells (`CountSaidInTree` counts `ui` too), and a delegate's surface
   reaches its parent's report as the text its channel was sent.
+- **A channel draws a surface from its reply, and a tap is a message.** `show`
+  stores the A2UI message on its reply's `detail`; the sender checks it again
+  (`surface.FromMessage`) and hands the provider `Outbound.Surface`, the
+  surface flattened into `Blocks`, so an adapter draws values and never the
+  tree. One that no longer reads is sent as its text. A tap is an
+  `Inbound.Choice` naming the surface by its reply's id (`<run id>:<seq>`) and
+  the options by position, because no platform control can hold a 200
+  character value: Slack's menu options take 150, and Telegram's whole
+  `callback_data` takes 64 bytes. The gateway turns it into a stored message
+  from the tapper, reading the question and the labels, so the run reads it as
+  a typed answer. That means no new wait path beside `ask`, and a tap is not
+  an approval, which is yes or no on a call, not a choice. The first tap wins
+  through a unique index on `(session_id, choice->>'surface')`; a later one is
+  kept out of reads and told privately, and one that raced the winner and lost
+  on the index is delivered again, once, to be told the same. A tap is refused
+  before it is stored when its sender may not start runs, when the channel no
+  longer answers in that chat (`answers_in` changed since), or when nothing
+  could answer it now (no run working and none able to start), so the surface
+  stays open. Anyone who may write in the chat may tap, not only the person
+  asked: a group's surface is the group's, as its next typed message is
+  (design question 3). A typed answer does not close a surface: the run cannot
+  tell a typed reply to it from any other message, so a later tap is still
+  read, as a later typed answer would be.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the
@@ -2095,7 +2118,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   long as the conversations they were in are kept. Deleting a channel
   takes its senders, so its channel users are settled the same way in the
   same transaction; those left speaking as nobody by channels deleted before
-  are settled by `20261226090000_settle_senderless_channel_users`, by a copy
+  are settled by `20261227090000_settle_senderless_channel_users`, by a copy
   of the rule as it stood then. `TestTheKeepRuleNamesEveryHistoryADeleteWouldTake`
   holds the rule to the schema: a foreign key to users whose delete would
   take the row must be in it, or say why not. Their sender coming back
