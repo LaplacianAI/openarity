@@ -22,7 +22,7 @@ import (
 // prompt is built for every turn and never kept in the transcript, so a
 // memory deleted is in no later turn. The builder has none; a delegate has
 // its agent's and the team's.
-func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, settings db.TeamSetting, built *Built) error {
+func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, sess *db.GetMemorySessionRow, settings db.TeamSetting, built *Built) error {
 	if run.Builder || !settings.Memory {
 		return nil
 	}
@@ -30,14 +30,8 @@ func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, settings
 	if a.ID != uuid.Nil {
 		p.AgentID = &a.ID
 	}
-	if run.ParentRunID == nil {
-		sess, err := b.store.GetMemorySession(ctx, db.GetMemorySessionParams{TeamID: run.TeamID, ID: run.SessionID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("reading the run's conversation for its memory: %w", err)
-		}
-		if err == nil {
-			p.SessionID, p.UserID = reachOfMemory(run, sess, settings.MemoryUser)
-		}
+	if sess != nil {
+		p.SessionID, p.UserID = reachOfMemory(run, *sess, settings.MemoryUser)
 	}
 	rows, err := b.store.ListPromptMemories(ctx, p)
 	if err != nil {
@@ -61,6 +55,23 @@ func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, settings
 	}
 	built.memories = blocks.IDs
 	return nil
+}
+
+// memorySession is a top-level run's conversation, as memory reads it: whose
+// memory its prompt carries, and what it may ask to remember. Nil for a
+// delegate, the builder, a team with memory off, and a conversation gone.
+func (b *Builder) memorySession(ctx context.Context, run db.Run, settings db.TeamSetting) (*db.GetMemorySessionRow, error) {
+	if run.ParentRunID != nil || run.Builder || !settings.Memory {
+		return nil, nil
+	}
+	sess, err := b.store.GetMemorySession(ctx, db.GetMemorySessionParams{TeamID: run.TeamID, ID: run.SessionID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading the run's conversation for its memory: %w", err)
+	}
+	return &sess, nil
 }
 
 // reachOfMemory is whose memory a top-level run reads besides its agent's and
