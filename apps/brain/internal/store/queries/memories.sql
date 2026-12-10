@@ -92,6 +92,14 @@ LIMIT 200;
 -- name: DeleteUserMemory :execrows
 DELETE FROM memories WHERE team_id = $1 AND id = $2 AND scope = 'user' AND user_id = $3;
 
+-- A person's requests for a memory of their own, which hold what they
+-- said. Deleted before their memories (ForgetUserMemories), in the order a
+-- request being finished holds its row and then a memory's: the two in one
+-- statement would take them in no set order.
+-- name: ForgetUserMemoryRequests :exec
+DELETE FROM memory_requests WHERE team_id = $1 AND scope = 'user' AND user_id = $2;
+
+-- A person's own memories. It counts them.
 -- name: ForgetUserMemories :execrows
 DELETE FROM memories WHERE team_id = $1 AND scope = 'user' AND user_id = $2;
 
@@ -116,8 +124,10 @@ WHERE id = ANY(sqlc.arg(ids)::uuid[])
 
 -- name: GetMemorySession :one
 -- A session's kind and person, for whether it holds conversation memory and
--- whose direct chat it is.
-SELECT id, kind, user_id FROM sessions WHERE team_id = $1 AND id = $2;
+-- whose direct chat it is; and whether a schedule or a watcher runs in it,
+-- where nobody is there to ask for their own memory.
+SELECT id, kind, user_id, (schedule_id IS NOT NULL OR watcher_id IS NOT NULL)::bool AS automated
+FROM sessions WHERE team_id = $1 AND id = $2;
 
 -- name: LockMemoryOwner :exec
 -- One owner's memories changed one write at a time, so two writes that each

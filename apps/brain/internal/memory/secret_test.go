@@ -1,0 +1,148 @@
+package memory
+
+import (
+	"strings"
+	"testing"
+)
+
+// Made-up credentials, joined at run time so a secret scanner reading the
+// source finds nothing whole.
+var (
+	fakeTail    = strings.Repeat("a1B2c3D4", 6)
+	fakeAWS     = "AKIA" + "ABCDEFGHIJKLMNOP"
+	fakeGitHub  = "ghp" + "_" + fakeTail[:36]
+	fakeStripe  = "sk" + "_live_" + fakeTail[:24]
+	fakeTest    = "sk" + "_test_" + fakeTail[:24]
+	fakeWebhook = "whsec" + "_" + fakeTail[:32]
+	fakeSlack   = "xoxb" + "-1234567890-abcdef"
+	fakeGoogle  = "AIza" + "SyA-" + fakeTail[:31]
+	fakeJWT     = "eyJ" + "hbGciOiJIUzI1." + "eyJzdWIiOiIxMjM0." + "SflKxwRJSMeKKF2QT4"
+)
+
+// Each shape of a secret is taken for one, and a fact that only mentions
+// one is not.
+func TestASecretsShapeIsFound(t *testing.T) {
+	secrets := []struct{ name, text string }{
+		{"an API key", "The key is sk-" + fakeTail[:24] + "."},
+		{"a Stripe live key", "Billing uses " + fakeStripe + "."},
+		{"a Stripe test key", "Staging billing uses " + fakeTest + "."},
+		{"a webhook secret", "The webhook signs with " + fakeWebhook},
+		{"an AWS access key", "AWS: " + fakeAWS},
+		{"an AWS secret key", "aws_secret_access_key = " + fakeTail[:40]},
+		{"a GitHub token", fakeGitHub},
+		{"a Slack token", fakeSlack},
+		{"a Google key", fakeGoogle},
+		{"a private key", "-----BEGIN OPENSSH " + "PRIVATE KEY-----"},
+		{"a JWT", fakeJWT},
+		{"a bearer header", "Authorization: Bearer " + fakeTail[:26]},
+		{"a DSN", "The DB is postgres://admin:pw@db.internal/app."},
+		{"an uppercase DSN", "The DB is POSTGRES://admin:pw@db.internal/app."},
+		{"password=", "The admin password=hunter2!"},
+		{"password:", "password: hunter2!"},
+		{"a quoted pwd", `"pwd": "s3cretly"`},
+		{"my password is", "My password is hunter22 for the VPN."},
+		{"api_key=", "api_key=" + fakeTail[:20]},
+		{"token:", "token: " + fakeTail[:20]},
+		{"an env password", "DB_PASSWORD=hunter2"},
+		{"an exported password", "export DB_PASSWORD=hunter2 before the deploy"},
+		{"an env API key", "STRIPE_API_KEY=" + fakeTail[:24]},
+		{"an env token", "GITHUB_TOKEN=" + fakeTail[:24]},
+		{"a client secret", "client_secret=" + fakeTail[:24]},
+		{"a JSON refresh token", `"refresh_token": "` + fakeTail[:24] + `"`},
+		{"a secret key", "SECRET_KEY=" + fakeTail[:24]},
+		{"a private key setting", "private_key=" + fakeTail[:24]},
+		{"a camelCase password", "dbPassword=hunter2"},
+		{"a camelCase API key", "stripeApiKey=" + fakeTail[:24]},
+		{"a camelCase token", "githubToken: " + fakeTail[:24]},
+		{"a password that starts with a slash", "password=/Zx9!k#2"},
+		{"a token in another scheme", "token: abc://" + fakeTail[:16]},
+		{"a webhook address", "secret=https://hooks.slack.com/services/T0/B0/" + fakeTail[:24]},
+		{"an address with a query", "token: https://api.example.com/v1?key=" + fakeTail[:20]},
+		{"an address with a name in it", "token: https://bot@api.example.com/hooks"},
+		{"an address with a fragment", "token: https://app.example.com/#access=" + fakeTail[:20]},
+		{"an address with no host", "token: https:///" + fakeTail[:20]},
+		{"a name run into is", "passwordis hunter2!"},
+		{"a token that starts with a slash", "token: /Zx9aB3dE5fG7hI9jK1"},
+		{"a password that is one path part", "password=/Hunter2024"},
+		{"a password ending in a bang", "password=/Zx9aB3dE5fG7!"},
+		{"a short password ending in a bang", "password=/Secret!"},
+		{"a Telegram bot address", "token: https://api.telegram.org/bot123456:" + fakeTail[:35] + "/getMe"},
+		{"a Telegram bot token in prose", "The bot answers as 123456789:" + fakeTail[:35] + " in the support group."},
+		{"a token as an address's path", "secret: https://example.com/" + fakeTail[:24]},
+		{"an address with three parts", "secret: https://docs.example.com/team/ops/runbook"},
+	}
+	for _, c := range secrets {
+		t.Run(c.name, func(t *testing.T) {
+			if LooksSecret(c.text) == "" {
+				t.Errorf("%q was not taken for a secret", c.text)
+			}
+		})
+	}
+	facts := []struct{ name, text string }{
+		{"a password policy", "The password policy: rotate every 90 days."},
+		{"a password reset", "The password reset flow is under Settings."},
+		{"a password rule", "password: rotate it every quarter"},
+		{"a hyphenated rule", "password: must-rotate"},
+		{"a docs link", "Docs live at https://docs.example.com/guide."},
+		{"bearer in prose", "Ask for a bearer token from the platform team."},
+		{"a short token", "The token is refreshed hourly."},
+		{"a secret in prose", "The secret is to deploy early in the week."},
+		{"a rotation setting", "DB_PASSWORD_ROTATION: rotate every 90 days"},
+		{"is begins a word", "password isolation-policy-v2 applies to staging"},
+		{"is not", "The password isn't rotated."},
+		{"passwordless", "passwordless: enabled for staff since 2024"},
+		{"a count of tokens", "tokens: 5000 a run at most"},
+		{"a plural name", "passwords: hunter2xx and the like are banned"},
+		{"a path", "pwd=/srv/app"},
+		{"an address", "Secret: https://wiki.example.com/secrets"},
+		{"an address ending a sentence", "The secret: https://wiki.example.com/security/secrets."},
+		{"a path in brackets", "Deploys run from the app's dir (pwd=/srv/app)."},
+		{"a deep path of names", "pwd=/var/lib/postgresql/18/main"},
+		{"an address of two parts ending a sentence", "The secret: https://wiki.example.com/security/rotation."},
+	}
+	for _, c := range facts {
+		t.Run(c.name, func(t *testing.T) {
+			if what := LooksSecret(c.text); what != "" {
+				t.Errorf("%q was taken for %s", c.text, what)
+			}
+		})
+	}
+}
+
+// The net's edges, as where's comment says: kept so a change to them is a
+// decision, not an accident.
+func TestTheNetsEdges(t *testing.T) {
+	if LooksSecret("pwd=/opt/python3.12.1") == "" {
+		t.Error("a path with a version in it now passes: say so in where's comment")
+	}
+	for _, text := range []string{"password=/Hunter2", "token: /abcdefghijklmnopqrstuv"} {
+		if what := LooksSecret(text); what != "" {
+			t.Errorf("%q is now taken for %s: say so in where's comment", text, what)
+		}
+	}
+}
+
+// Screen holds a text to the memory rules and to a secret's shape, and lets
+// a correction with no text through.
+func TestScreen(t *testing.T) {
+	if err := Screen("", 500, true); err != nil {
+		t.Errorf("a correction with no text: %v", err)
+	}
+	for _, c := range []struct {
+		text, want string
+		most       int
+	}{
+		{"", "needs some text", 500},
+		{strings.Repeat("x", 11), "at most", 10},
+		{"Prod\u200b runs on GKE", "", 500},
+		{"AWS: " + fakeAWS, "AWS access key", 500},
+	} {
+		err := Screen(c.text, c.most, false)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Screen(%q) = %v, want refused (%s)", c.text, err, c.want)
+		}
+	}
+	if err := Screen("Prod runs on GKE.", 500, false); err != nil {
+		t.Errorf("a fact: %v", err)
+	}
+}

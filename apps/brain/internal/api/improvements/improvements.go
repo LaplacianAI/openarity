@@ -25,7 +25,7 @@ const (
 	approveAction  = authz.Action("improvement:approve")
 	agentWrite     = authz.Action("agent:write")
 	skillWrite     = authz.Action("skill:write")
-	memoryWrite    = authz.Action("memory:write")
+	memoryWrite    = authz.Action(memory.WriteAction)
 	readEveryConvo = authz.Action("session:read_all")
 )
 

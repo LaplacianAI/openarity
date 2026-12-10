@@ -1,0 +1,378 @@
+package requests
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// Finish writes what sorting decided, in one transaction holding the
+// request: a person's own memory kept, any other proposed, or the request
+// marked a duplicate or refused. A request already finished, or held by
+// another worker finishing it, is left.
+//
+// Its locks come in memory's order with the request's row after the
+// membership: a person's membership, the request, the owner's memories,
+// then a memory's row. A removal deletes the membership before the
+// person's requests, so the two meet first on the membership and never
+// hold one each of the other's.
+func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
+	_, err := s.finish(ctx, id, o)
+	return err
+}
+
+// finish is Finish, and whether it was this call that finished the request.
+func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, error) {
+	if o.Done {
+		return false, nil
+	}
+	var finished bool
+	err := s.store.InTx(ctx, func(q *db.Queries) error {
+		if err := holdAskersMembership(ctx, q, id); err != nil {
+			return err
+		}
+		req, err := q.ClaimMemoryRequest(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("holding the memory request: %w", err)
+		}
+		r, err := s.settle(ctx, q, req, o)
+		if err != nil {
+			return err
+		}
+		if err := q.FinishMemoryRequest(ctx, r.params(req.ID)); err != nil {
+			return err
+		}
+		finished = true
+		return nil
+	})
+	// finished is set as the transaction's last step, before it commits: a
+	// failed commit leaves it true, so it counts only with no error.
+	return finished && err == nil, err
+}
+
+// holdAskersMembership takes the membership of the person a request is for,
+// when it is for their own memory, before the request's row. A
+// request's team, scope and person never change, so the membership read
+// here is the one settle checks. One gone, or a request gone, is left to
+// the claim and settle that follow.
+func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) error {
+	req, err := q.GetMemoryRequest(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading the memory request: %w", err)
+	}
+	if memory.Scope(req.Scope) != memory.User || req.UserID == nil {
+		return nil
+	}
+	_, err = q.ShareTeamMember(ctx, db.ShareTeamMemberParams{TeamID: req.TeamID, UserID: *req.UserID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("holding the person's membership: %w", err)
+	}
+	return nil
+}
+
+// settled is how a request finished.
+type settled struct {
+	status                        string
+	reason                        string
+	memory, proposal, duplicateOf *uuid.UUID
+}
+
+func refusal(reason string) settled { return settled{status: statusRefused, reason: reason} }
+
+func (r settled) params(id uuid.UUID) db.FinishMemoryRequestParams {
+	p := db.FinishMemoryRequestParams{ID: id, Status: r.status, MemoryID: r.memory, ProposalID: r.proposal, DuplicateOf: r.duplicateOf}
+	if r.reason != "" {
+		p.Reason = &r.reason
+	}
+	return p
+}
+
+// settling is a request being finished: the transaction holding it, whose
+// memory it asks for, the team's settings as they are now, and the day a
+// memory is held to, read once.
+type settling struct {
+	q     *db.Queries
+	req   db.MemoryRequest
+	owner memory.Owner
+	set   db.GetMemorySortSettingsRow
+	day   string
+}
+
+func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest, o Outcome) (settled, error) {
+	if o.Refused != "" {
+		return refusal(o.Refused), nil
+	}
+	set, err := q.GetMemorySortSettings(ctx, sortSettings(req.TeamID))
+	if err != nil {
+		return settled{}, fmt.Errorf("reading the team's settings: %w", err)
+	}
+	if !set.Memory {
+		return refusal("memory is off for this team"), nil
+	}
+	owner, _, err := ownerOf(req)
+	if err != nil {
+		return refusal(err.Error()), nil
+	}
+	// Everything below reads the owner's memories, and those waiting, under
+	// the owner's locks, as writing one does: requests finished at once see
+	// each other's.
+	if err := memory.HoldOwner(ctx, q, req.TeamID, owner); err != nil {
+		// HoldOwner is NotFound only for a person's own memory, when they
+		// are no longer in the team.
+		if memory.KindOf(err) == memory.NotFound {
+			return refusal(memory.MayNotKeep), nil
+		}
+		return settled{}, err
+	}
+	st := settling{q: q, req: req, owner: owner, set: set, day: heldDay(s.now(), set.Timezone)}
+
+	if o.Relation == relationDuplicate {
+		same, err := s.repeats(ctx, st, o)
+		if err != nil || same.status != "" {
+			return same, err
+		}
+		// What it repeats is gone since: it is new, in the model's words or,
+		// with none, the request's own.
+		if o.Text == "" {
+			o.Text = req.Text
+		}
+		o.Relation, o.Target, o.Waiting = relationNew, nil, false
+	}
+	drop := req.Text == "" && o.Text == "" && o.Relation == relationCorrects
+	// The model wrote the text kept: it meets the rules the request met.
+	if why := screen(o.Text, int(set.MaxChars), drop); why != "" {
+		return refusal(why), nil
+	}
+	until, err := ends(o.ValidUntil, st.day)
+	if err != nil {
+		return refusal(err.Error()), nil
+	}
+	target, why, err := s.target(ctx, st, o)
+	if err != nil {
+		return settled{}, err
+	}
+	if why != "" {
+		return refusal(why), nil
+	}
+
+	draft := memory.Draft{Text: o.Text, Always: req.Always, ValidUntil: until}
+	if owner.Scope == memory.User {
+		may, err := mayKeep(ctx, st.q, st.req.TeamID, st.owner.UserID)
+		if err != nil {
+			return settled{}, err
+		}
+		if !may {
+			return refusal(memory.MayNotKeep), nil
+		}
+	}
+	if target == nil {
+		if same, err := s.same(ctx, st, draft); err != nil || same.status != "" {
+			return same, err
+		}
+	}
+	if owner.Scope == memory.User {
+		return s.keep(ctx, st, draft, target)
+	}
+	return s.propose(ctx, st, o.Reason, draft, target)
+}
+
+const waitingReason = "the same is waiting for approval"
+
+// repeats is a duplicate settled, while what it repeats is still there and
+// the same fact: a memory still active, the owner's and not ended, or a
+// proposal still waiting, with the request's always and last day. Gone or
+// different, it settles nothing, and the request is taken as new.
+func (s *Sorter) repeats(ctx context.Context, st settling, o Outcome) (settled, error) {
+	if o.Target == nil {
+		return settled{}, nil
+	}
+	asked := fact{always: st.req.Always, until: o.ValidUntil}
+	if o.Waiting {
+		waiting, err := waitingOn(ctx, st.q, st.req.TeamID, st.owner, st.set, st.day)
+		if err != nil {
+			return settled{}, err
+		}
+		for _, r := range waiting {
+			if r.ID == *o.Target && (fact{always: r.Always, until: r.ValidUntil}).flagsMatch(asked) {
+				return settled{status: statusDuplicate, reason: waitingReason, proposal: o.Target}, nil
+			}
+		}
+		return settled{}, nil
+	}
+	m, err := s.activeOf(ctx, st, *o.Target)
+	if err != nil || m == nil {
+		return settled{}, err
+	}
+	until := ""
+	if m.ValidUntil.Valid {
+		until = m.ValidUntil.Time.Format(time.DateOnly)
+	}
+	ended := until != "" && until < st.day
+	if ended || !(fact{always: m.Always, until: until}).flagsMatch(asked) {
+		return settled{}, nil
+	}
+	return settled{status: statusDuplicate, duplicateOf: o.Target}, nil
+}
+
+// activeOf is the memory id names while it is active and the owner's; nil
+// when it is gone, replaced, or another owner's.
+func (s *Sorter) activeOf(ctx context.Context, st settling, id uuid.UUID) (*db.Memory, error) {
+	m, err := st.q.GetMemory(ctx, db.GetMemoryParams{TeamID: st.req.TeamID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading memory %s: %w", id, err)
+	}
+	if m.Status != memory.Active || memory.OwnerOf(m) != st.owner {
+		return nil, nil
+	}
+	return &m, nil
+}
+
+// same is a new memory settled as a duplicate of one that says the same
+// already: one that holds today, or one waiting for approval. Read under the
+// owner's lock, it catches what was kept, approved or proposed since the
+// request was sorted, by another request for the same fact as well.
+func (s *Sorter) same(ctx context.Context, st settling, d memory.Draft) (settled, error) {
+	draft := fact{text: d.Text, always: d.Always}
+	if d.ValidUntil != nil {
+		draft.until = d.ValidUntil.Format(time.DateOnly)
+	}
+	active, waiting, err := lists(ctx, st.q, st.req.TeamID, st.owner, st.set, st.day)
+	if err != nil {
+		return settled{}, err
+	}
+	for _, m := range active {
+		if (fact{text: m.Text, always: m.Always, until: m.ValidUntil}).same(draft) {
+			id := m.ID
+			return settled{status: statusDuplicate, duplicateOf: &id}, nil
+		}
+	}
+	for _, w := range waiting {
+		if (fact{text: w.Text, always: w.Always, until: w.ValidUntil}).same(draft) {
+			id := w.ID
+			return settled{status: statusDuplicate, reason: waitingReason, proposal: &id}, nil
+		}
+	}
+	return settled{}, nil
+}
+
+// target is the memory the outcome replaces or corrects, read again now: one
+// gone, replaced or another owner's since it was asked is refused.
+func (s *Sorter) target(ctx context.Context, st settling, o Outcome) (*db.Memory, string, error) {
+	if o.Target == nil {
+		return nil, "", nil
+	}
+	m, err := s.activeOf(ctx, st, *o.Target)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading the memory it %s: %w", o.Relation, err)
+	}
+	if m == nil {
+		return nil, "the memory it " + o.Relation + " changed since it was asked", nil
+	}
+	return m, "", nil
+}
+
+// ends reads the date a fact ends, refusing one before held: the day
+// heldDay gives, the team's or UTC's, whichever is later.
+func ends(day, held string) (*time.Time, error) {
+	if day == "" {
+		return nil, nil
+	}
+	t, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return nil, fmt.Errorf("its end date %q is not a date", day)
+	}
+	if day < held {
+		return nil, fmt.Errorf("its end date %s has passed", day)
+	}
+	return &t, nil
+}
+
+// keep writes a person's own memory, which they asked for themselves: a new
+// one, one replacing another, or one deleted that was wrong.
+func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *db.Memory) (settled, error) {
+	req, owner := st.req, st.owner
+	from := memory.Origin{By: owner.UserID, Source: memory.SourceRun, FromRun: req.RunID}
+	var (
+		m   db.Memory
+		err error
+	)
+	switch {
+	case target == nil:
+		m, err = s.memory.AddIn(ctx, st.q, req.TeamID, owner, d, from)
+	case d.Text == "":
+		n, err := st.q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: req.TeamID, ID: target.ID, UserID: &owner.UserID})
+		if err != nil {
+			return settled{}, fmt.Errorf("deleting the memory it corrects: %w", err)
+		}
+		if n == 0 {
+			return refusal("the memory it corrects changed since it was asked"), nil
+		}
+		return settled{status: statusKept, reason: "the memory it corrects was deleted"}, nil
+	default:
+		m, err = s.memory.EditIn(ctx, st.q, req.TeamID, target.ID, d, from)
+	}
+	if memory.KindOf(err) != 0 {
+		return refusal(err.Error()), nil
+	}
+	if err != nil {
+		return settled{}, err
+	}
+	return settled{status: statusKept, memory: &m.ID}, nil
+}
+
+// propose puts any other memory in the Improvements queue: a new one, an
+// edit of the memory it replaces or corrects, or a drop of one that was
+// wrong with nothing true to keep.
+func (s *Sorter) propose(ctx context.Context, st settling, why string, d memory.Draft, target *db.Memory) (settled, error) {
+	req := st.req
+	next := &proposals.MemoryState{Scope: string(st.owner.Scope), Text: d.Text, Always: d.Always}
+	next.AgentID, next.SessionID, _ = st.owner.IDs()
+	if d.ValidUntil != nil {
+		day := d.ValidUntil.Format(time.DateOnly)
+		next.ValidUntil = &day
+	}
+
+	n := proposals.Proposed{
+		TeamID: req.TeamID, Why: orSaid(why, "A run asked to remember this."),
+		Hypothesis: "Runs that reach this memory know it without being told again.",
+		Outsider:   req.Outsider, MemoryRequestID: &req.ID,
+	}
+	if req.RunID != nil {
+		n.RunIDs = []uuid.UUID{*req.RunID}
+	}
+	switch {
+	case target == nil:
+		n.Kind, n.After = proposals.KindMemoryNew, proposals.Snapshot{Memory: next}
+	case d.Text == "":
+		before := proposals.MemoryNow(*target)
+		n.Kind, n.Before = proposals.KindMemoryDrop, proposals.Snapshot{Memory: &before}
+	default:
+		before := proposals.MemoryNow(*target)
+		n.Kind, n.Before, n.After = proposals.KindMemoryEdit, proposals.Snapshot{Memory: &before}, proposals.Snapshot{Memory: next}
+	}
+	p, err := proposals.Create(ctx, st.q, n)
+	if proposals.Refused(err) {
+		return refusal(err.Error()), nil
+	}
+	if err != nil {
+		return settled{}, fmt.Errorf("proposing the memory: %w", err)
+	}
+	return settled{status: statusProposed, proposal: &p.ID}, nil
+}
