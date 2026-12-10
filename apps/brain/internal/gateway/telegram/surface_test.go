@@ -61,24 +61,121 @@ func TestASurfaceIsDrawnWithItsChoiceOnAKeyboard(t *testing.T) {
 	}
 }
 
-// A choice of several is its numbered text, answered by typing: Telegram has
-// no checkboxes. Words alone draw no keyboard, and a choice with no question
-// still says what the buttons are for.
+// A choice of several is numbered text answered by typing, how to answer
+// apart from the list: Telegram has no checkboxes. Words alone draw no
+// keyboard, and a choice with no question still says what the buttons are
+// for.
 func TestOnlyAChoiceOfOneIsTapped(t *testing.T) {
 	t.Parallel()
 
-	multi := replyKeyboard(t, shownOut(t, `{"components":[{"id":"root","component":"ChoicePicker","label":"Which?","variant":"multipleSelection",
-	  "options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`, ""))
-	if multi[0].ReplyMarkup != nil || multi[0].RichMessage.Markdown != "Which?\n1. A\n2. B\nReply with the numbers you want." {
-		t.Errorf("several: %q, keyboard %+v", multi[0].RichMessage.Markdown, multi[0].ReplyMarkup)
+	for name, tc := range map[string]struct {
+		components string
+		markdown   string
+		keyboard   bool
+	}{
+		"several": {
+			`{"components":[{"id":"root","component":"ChoicePicker","label":"Which?","variant":"multipleSelection",
+		  "options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`,
+			"Which?\n\n1. A\n2. B\n\nReply with the numbers you want.", false,
+		},
+		"several, no question": {
+			`{"components":[{"id":"root","component":"ChoicePicker","variant":"multipleSelection",
+		  "options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`,
+			"1. A\n2. B\n\nReply with the numbers you want.", false,
+		},
+		"words":       {`{"components":[{"id":"root","component":"Text","text":"Done."}]}`, "Done.", false},
+		"no question": {`{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`, "Choose one:", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := replyKeyboard(t, shownOut(t, tc.components, ""))[0]
+			if b.RichMessage.Markdown != tc.markdown || (b.ReplyMarkup != nil) != tc.keyboard {
+				t.Errorf("sent %q, keyboard %+v", b.RichMessage.Markdown, b.ReplyMarkup)
+			}
+		})
 	}
-	words := replyKeyboard(t, shownOut(t, `{"components":[{"id":"root","component":"Text","text":"Done."}]}`, ""))
-	if words[0].ReplyMarkup != nil || words[0].RichMessage.Markdown != "Done." {
-		t.Errorf("words: %q, keyboard %+v", words[0].RichMessage.Markdown, words[0].ReplyMarkup)
+}
+
+// A delegate's name is its own words, never Markdown.
+func TestADelegatesNameIsEscaped(t *testing.T) {
+	t.Parallel()
+
+	b := replyKeyboard(t, shownOut(t, `{"components":[{"id":"root","component":"Text","text":"x"}]}`, "re_search*er"))[0]
+	if b.RichMessage.Markdown != `re\_search\*er:`+"\n\nx" {
+		t.Errorf("sent %q", b.RichMessage.Markdown)
 	}
-	bare := replyKeyboard(t, shownOut(t, `{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`, ""))
-	if bare[0].ReplyMarkup == nil || bare[0].RichMessage.Markdown != "Choose one:" {
-		t.Errorf("no question: %q", bare[0].RichMessage.Markdown)
+}
+
+// At the most a surface holds, twelve options and the largest sequence, each
+// button's data is within Telegram's 64 bytes, and an option's label longer
+// than a button holds is cut, its data still its own.
+func TestAKeyboardStaysWithinTelegramsLimits(t *testing.T) {
+	t.Parallel()
+
+	var opts []string
+	for i := range 12 {
+		label := fmt.Sprintf("Option %d", i)
+		if i < 2 {
+			label = strings.Repeat("é", 70) + fmt.Sprint(i)
+		}
+		opts = append(opts, fmt.Sprintf(`{"label":%q,"value":"v%d"}`, label, i))
+	}
+	out := shownOut(t, `{"components":[{"id":"root","component":"ChoicePicker","label":"Pick","options":[`+strings.Join(opts, ",")+`]}]}`, "")
+	out.ID = strings.Split(surfaceRef, ":")[0] + ":2147483647"
+	rows := replyKeyboard(t, out)[0].ReplyMarkup.InlineKeyboard
+	if len(rows) != 12 {
+		t.Fatalf("%d rows, want 12", len(rows))
+	}
+	for i, row := range rows {
+		if n := len(row[0].CallbackData); n > 64 {
+			t.Errorf("row %d: callback_data is %d bytes", i, n)
+		}
+		if n := len([]rune(row[0].Text)); n > 64 {
+			t.Errorf("row %d: button text is %d characters", i, n)
+		}
+	}
+	if a, b := rows[0][0], rows[1][0]; a.Text != b.Text || a.CallbackData == b.CallbackData || !strings.HasSuffix(a.Text, "…") {
+		t.Errorf("two long labels sharing a prefix: %+v, %+v; want the same cut text and their own data", a, b)
+	}
+}
+
+// A surface too long for one message is several, in order, and only the last
+// carries the keyboard, under the question.
+func TestALongSurfaceCarriesItsKeyboardOnTheLastMessage(t *testing.T) {
+	t.Parallel()
+
+	var kids, comps []string
+	for i := range 20 {
+		kids = append(kids, fmt.Sprintf(`"t%d"`, i))
+		comps = append(comps, fmt.Sprintf(`{"id":"t%d","component":"Text","text":%q}`, i, strings.Repeat("word ", 399)))
+	}
+	in := `{"components":[{"id":"root","component":"Column","children":[` + strings.Join(kids, ",") + `,"pick"]},` +
+		strings.Join(comps, ",") + `,{"id":"pick","component":"ChoicePicker","label":"Pause Digest?","options":[{"label":"Yes","value":"y"},{"label":"No","value":"n"}]}]}`
+	bodies := replyKeyboard(t, shownOut(t, in, ""))
+	if len(bodies) < 2 {
+		t.Fatalf("%d messages, want several", len(bodies))
+	}
+	for i, b := range bodies {
+		last := i == len(bodies)-1
+		if (b.ReplyMarkup != nil) != last {
+			t.Errorf("message %d of %d: keyboard %v", i+1, len(bodies), b.ReplyMarkup != nil)
+		}
+		if last && !strings.HasSuffix(b.RichMessage.Markdown, "Pause Digest?") {
+			t.Errorf("the last message ends %q, want the question above its buttons", b.RichMessage.Markdown[max(0, len(b.RichMessage.Markdown)-30):])
+		}
+	}
+}
+
+// The first tap on a choice settles as an approval tap does: the keyboard is
+// taken away, the chat is told who chose what, and the press is answered.
+func TestAChoiceSettlesOnTelegram(t *testing.T) {
+	t.Parallel()
+
+	names, bodies := methods(t, noticeOf(gateway.ReplyNotice{Handle: tapHandle(), Settled: true}, "Asha chose No for “Pause Digest?”."))
+	if strings.Join(names, ",") != "editMessageReplyMarkup,sendRichMessage,answerCallbackQuery" {
+		t.Fatalf("methods %v", names)
+	}
+	if !strings.Contains(string(bodies[1]), "Asha chose No for “Pause Digest?”.") {
+		t.Errorf("the chat was told %s", bodies[1])
 	}
 }
 
@@ -122,15 +219,16 @@ func TestAnOptionsDataIsReadExactly(t *testing.T) {
 
 	run := strings.Split(surfaceRef, ":")[0]
 	for name, data := range map[string]string{
-		"no position":       "c:" + surfaceRef,
-		"a padded position": "c:" + surfaceRef + ":01",
-		"a signed position": "c:" + surfaceRef + ":+1",
-		"a negative one":    "c:" + surfaceRef + ":-1",
-		"a padded sequence": "c:" + run + ":07:1",
-		"an upper-case run": "c:" + strings.ToUpper(run) + ":7:1",
-		"no run":            "c:not-a-uuid:7:1",
-		"more after":        "c:" + surfaceRef + ":1:2",
-		"another letter":    "x:" + surfaceRef + ":1",
+		"no position":            "c:" + surfaceRef,
+		"a padded position":      "c:" + surfaceRef + ":01",
+		"a signed position":      "c:" + surfaceRef + ":+1",
+		"a negative one":         "c:" + surfaceRef + ":-1",
+		"a padded sequence":      "c:" + run + ":07:1",
+		"an upper-case run":      "c:" + strings.ToUpper(run) + ":7:1",
+		"no run":                 "c:not-a-uuid:7:1",
+		"more after":             "c:" + surfaceRef + ":1:2",
+		"another letter":         "x:" + surfaceRef + ":1",
+		"a position past an int": "c:" + surfaceRef + ":99999999999999999999",
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := telegramParse(tapBody(data))

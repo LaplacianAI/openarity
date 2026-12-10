@@ -265,40 +265,43 @@ func run(s string, i int, c byte) int {
 	return n
 }
 
-// Table is a table in a code block, each column padded to its widest cell,
-// which a monospaced block lines up on any platform, whatever its own
-// tables can hold. A backtick in a cell is a modifier
-// letter apostrophe, so no cell can close the block.
+// Table renders columns and rows as a code block, each column padded to its
+// widest cell in characters, so the columns line up wherever code is set
+// monospaced. A backtick becomes a modifier letter apostrophe (U+02BC), so no
+// cell can close the block. A row wider than the columns keeps its cells.
 func Table(columns []string, rows [][]string) string {
-	all := make([][]string, 0, len(rows)+1)
-	width := make([]int, len(columns))
-	for _, r := range append([][]string{columns}, rows...) {
-		cells := make([]string, len(r))
-		for i, x := range r {
-			cells[i] = strings.ReplaceAll(x, "`", "ʼ")
-			width[i] = max(width[i], utf8.RuneCountInString(cells[i]))
+	lines := make([][]string, 0, len(rows)+1)
+	var widths []int
+	for _, row := range append([][]string{columns}, rows...) {
+		cells := make([]string, len(row))
+		for i, cell := range row {
+			cells[i] = strings.ReplaceAll(cell, "`", "ʼ")
+			if i == len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[i] = max(widths[i], utf8.RuneCountInString(cells[i]))
 		}
-		all = append(all, cells)
+		lines = append(lines, cells)
 	}
 	var b strings.Builder
 	b.WriteString("```\n")
-	for n, r := range all {
-		for i, x := range r {
+	for n, cells := range lines {
+		for i, cell := range cells {
 			if i > 0 {
 				b.WriteString("  ")
 			}
-			b.WriteString(x)
-			if i < len(r)-1 {
-				b.WriteString(strings.Repeat(" ", width[i]-utf8.RuneCountInString(x)))
+			b.WriteString(cell)
+			if i < len(cells)-1 {
+				b.WriteString(strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell)))
 			}
 		}
 		b.WriteString("\n")
 		if n == 0 {
-			for i, w := range width {
+			for i := range columns {
 				if i > 0 {
 					b.WriteString("  ")
 				}
-				b.WriteString(strings.Repeat("-", w))
+				b.WriteString(strings.Repeat("-", widths[i]))
 			}
 			b.WriteString("\n")
 		}

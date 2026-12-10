@@ -566,7 +566,7 @@ shows is checked before anything is sent: a small set of components in the
 [A2UI](https://a2ui.org) 1.0 format, with no HTML, script or address a client
 would load. Slack draws it: words as text, a table in lined-up columns, a
 divider, and a choice as buttons (up to five), a menu, or checkboxes (a menu
-past ten) with a Send button. Telegram draws it as one rich message, a table
+past ten) with a Send button. Telegram draws it as a rich message (several, if it is long), a table
 in lined-up columns and a choice of one as a button per option; a choice of
 several stays numbered, as Telegram has no checkboxes. Tapping is the same as
 typing the answer. A `custom` channel is sent the A2UI message to draw itself.

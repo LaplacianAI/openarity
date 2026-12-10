@@ -171,3 +171,12 @@ func TestATableIsACodeBlockWhoseColumnsLineUp(t *testing.T) {
 		t.Error("Table changed the rows it was given")
 	}
 }
+
+// A row wider than the columns keeps its cells rather than panicking: the
+// surface's checks keep rows to their columns, and Table does not rely on it.
+func TestATableRowWiderThanItsColumnsKeepsItsCells(t *testing.T) {
+	got := Table([]string{"a"}, [][]string{{"x", "extra"}})
+	if want := "```\na\n-\nx  extra\n```"; got != want {
+		t.Errorf("Table =\n%s\nwant\n%s", got, want)
+	}
+}

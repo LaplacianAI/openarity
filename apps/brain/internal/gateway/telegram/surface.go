@@ -22,12 +22,14 @@ const maxButtonText = 64
 // surfaceText is what a run showed as rich Markdown, and the keyboard its
 // choice is tapped on: words as they are, a table in a code block so its
 // columns line up, and a choice of one as a row per option. A choice of
-// several is its numbered text, answered by typing (design question 2):
-// Telegram has no checkboxes. Nil keyboard where nothing is tapped.
+// several is numbered text answered by typing, as Telegram has no checkboxes
+// (DECISIONS.md, "A channel draws a surface"). A surface asks one thing at
+// most, so there is one keyboard at most; nil where nothing is tapped. A long
+// surface is several messages, the keyboard on the last.
 func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 	var parts []string
 	if sh.By != "" {
-		parts = append(parts, sh.By+":")
+		parts = append(parts, escapeMarkdown(sh.By)+":")
 	}
 	var keys *inlineKeyboard
 	for _, b := range sh.Blocks {
@@ -36,7 +38,7 @@ func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 			parts = append(parts, markdown.Table(b.Columns, b.Rows))
 		case surface.BlockChoice:
 			if b.Choice.Multi {
-				parts = append(parts, b.Text)
+				parts = append(parts, numbered(b.Choice)...)
 				continue
 			}
 			label := b.Choice.Label
@@ -50,6 +52,21 @@ func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 		}
 	}
 	return strings.Join(parts, "\n\n"), keys
+}
+
+// numbered is a choice of several as paragraphs: its question, its options
+// as a list, and how to answer, apart from the list so Markdown does not read
+// it as part of the last option.
+func numbered(c *surface.Choice) []string {
+	var parts []string
+	if c.Label != "" {
+		parts = append(parts, c.Label)
+	}
+	items := make([]string, len(c.Options))
+	for i, o := range c.Options {
+		items[i] = strconv.Itoa(i+1) + ". " + o.Label
+	}
+	return append(parts, strings.Join(items, "\n"), "Reply with the numbers you want.")
 }
 
 // choiceKeyboard is a row for each option, its button naming the surface and
@@ -66,7 +83,7 @@ func choiceKeyboard(c *surface.Choice, ref string) *inlineKeyboard {
 
 // choiceData reads an option's button: exactly what choiceKeyboard writes,
 // the surface's name and a position, and nothing else.
-func choiceData(data string) (ref string, at int, ok bool) {
+func choiceData(data string) (ref string, pos int, ok bool) {
 	rest, isChoice := strings.CutPrefix(data, choicePrefix)
 	if !isChoice {
 		return "", 0, false
@@ -79,12 +96,22 @@ func choiceData(data string) (ref string, at int, ok bool) {
 	if err != nil || run.String() != parts[0] {
 		return "", 0, false
 	}
-	for _, p := range parts[1:] {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 || strconv.Itoa(n) != p {
-			return "", 0, false
-		}
+	if _, ok := canonicalInt(parts[1]); !ok {
+		return "", 0, false
 	}
-	at, _ = strconv.Atoi(parts[2])
-	return parts[0] + ":" + parts[1], at, true
+	pos, ok = canonicalInt(parts[2])
+	if !ok {
+		return "", 0, false
+	}
+	return parts[0] + ":" + parts[1], pos, true
+}
+
+// canonicalInt reads a number written as strconv writes one: no sign, no
+// padding, nothing else.
+func canonicalInt(s string) (int, bool) {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || strconv.Itoa(n) != s {
+		return 0, false
+	}
+	return n, true
 }
