@@ -24,7 +24,7 @@ import (
 const (
 	// writeTeam is what the team's memory takes by hand; an agent's takes
 	// writeAgent, as changing the agent does.
-	writeTeam  = authz.Action("memory:write")
+	writeTeam  = authz.Action(memory.WriteAction)
 	writeAgent = authz.Action("agent:write")
 	// readConversations is what a group conversation's memory takes, to read
 	// or write: it says what the conversation settled, and only those who may

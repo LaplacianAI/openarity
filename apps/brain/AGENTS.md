@@ -130,6 +130,7 @@ apps/brain/
     rooms.go           the room effect: idle rooms expired, rooms deleted with the key that made them
   internal/improve/    with improvement on: each finished run judged in the background, the ones worth learning from digested into signatures; and the improver: patterns over the bar, a pass per agent that proposes changes, each screened before it is stored; a pass is one workflow, begun once, one running an agent, held to the team's tokens a pass and minutes a try, and failed when its worker goes silent; and the watch: each applied change's next ten judged runs against the ones before, flagged when worse than the agent's own noise or costlier; a model that asks to be left (a 429 or 503 that is not about quota) is waited out by a pass, as it asks (5 s to 10 min a wait, 2 min if it says nothing) with a durable sleep, up to 30 minutes, and leaves a check or digest for the next hour without spending its retries
   internal/memory/     what a team's agents remember: the rules every write is held to in one transaction, its own or an approval's (the owner's lock, its count and always block, an edit a new row replacing the old, a person's own deleted rather than kept), and the blocks a run's prompt carries
+    requests/          what runs ask to remember, sorted off a queue and a sweep: screened, made clear and compared with the owner's memories by one model call, then a person's own kept and the rest proposed
   internal/mention/    a message's mentions as a model is shown them: by name, with a handle to name them back by, and never a phone number
   internal/surface/    what show takes: an A2UI 1.0 surface checked against a closed catalogue (no HTML, script or address), its text for any channel, the blocks a chat draws, and the createSurface message a client draws and FromMessage reads back
   internal/purge/      erasing deleted teams once TEAM_PURGE_AFTER has passed
@@ -163,6 +164,7 @@ apps/brain/
     execute.go         one run: claim, heartbeat, run to the end, finish
     transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed, a script's with its record
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
+    remembertool.go    remember(text, scope, always?, correction?): who may ask for whose memory, at most 10 a run, queued for the memory job and kicked
     remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns

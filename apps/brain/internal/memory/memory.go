@@ -39,6 +39,19 @@ const (
 	Dropped  = "dropped"
 )
 
+// WriteAction is the permission writing a memory takes: the team's, a
+// conversation's, or one's own, by hand or by asking an agent. A guest has
+// none, so keeps no memory of their own.
+const WriteAction = "memory:write"
+
+// MayNotKeep is why someone without WriteAction keeps no memory of their own
+// when an agent asks for one.
+const MayNotKeep = "this person may not keep memories of their own (" + WriteAction + ")"
+
+// HasModel is whether a model setting names one to call: a name and the
+// tokens it may write.
+func HasModel(name *string, maxTokens *int32) bool { return name != nil && maxTokens != nil }
+
 // Where a memory came from.
 const (
 	// SourcePerson is a memory written by hand.
@@ -174,14 +187,14 @@ type Settings struct {
 
 // The columns' defaults, which a team that never saved its settings has.
 const (
-	defaultMaxChars    = 500
-	defaultAlwaysBytes = 2048
-	defaultMaxPerOwner = 200
+	DefaultMaxChars    = 500
+	DefaultAlwaysBytes = 2048
+	DefaultMaxPerOwner = 200
 )
 
 // DefaultSettings are a team's before it saves any.
 func DefaultSettings() Settings {
-	return Settings{On: true, User: true, MaxChars: defaultMaxChars, AlwaysBytes: defaultAlwaysBytes, MaxPerOwner: defaultMaxPerOwner}
+	return Settings{On: true, User: true, MaxChars: DefaultMaxChars, AlwaysBytes: DefaultAlwaysBytes, MaxPerOwner: DefaultMaxPerOwner}
 }
 
 // SettingsOf reads a team's stored settings.
@@ -397,9 +410,15 @@ func (s *Service) Delete(ctx context.Context, team, id, user uuid.UUID) error {
 	return nil
 }
 
-// Forget deletes every memory a person has in the team, and says how many.
+// Forget deletes every memory a person has in the team, and their requests
+// for one, and says how many memories.
 func (s *Service) Forget(ctx context.Context, team, user uuid.UUID) (int64, error) {
 	n, err := s.storeQueries(ctx, func(q *db.Queries) (int64, error) {
+		// The requests first, as a request being finished holds its row
+		// before a memory's.
+		if err := q.ForgetUserMemoryRequests(ctx, db.ForgetUserMemoryRequestsParams{TeamID: team, UserID: &user}); err != nil {
+			return 0, err
+		}
 		return q.ForgetUserMemories(ctx, db.ForgetUserMemoriesParams{TeamID: team, UserID: &user})
 	})
 	if err != nil {
@@ -598,20 +617,8 @@ func lock(ctx context.Context, q *db.Queries, team, id uuid.UUID) (db.Memory, er
 	if err != nil {
 		return db.Memory{}, fmt.Errorf("reading the memory: %w", err)
 	}
-	// Every write takes its locks in one order: a person's membership, the
-	// owner's, then the row's. A write that took them another way would
-	// deadlock with one that did not. The membership is held so a removal
-	// that forgets the person cannot pass a write of their memory.
-	o := OwnerOf(m)
-	if o.Scope == User {
-		if err := ownerIn(ctx, q, team, o); err != nil {
-			return db.Memory{}, err
-		}
-	}
-	agent, session, user := o.IDs()
-	err = q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: m.Scope, AgentID: agent, SessionID: session, UserID: user})
-	if err != nil {
-		return db.Memory{}, fmt.Errorf("locking the memories: %w", err)
+	if err := HoldOwner(ctx, q, team, OwnerOf(m)); err != nil {
+		return db.Memory{}, err
 	}
 	m, err = q.LockMemory(ctx, db.LockMemoryParams{TeamID: team, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -621,6 +628,26 @@ func lock(ctx context.Context, q *db.Queries, team, id uuid.UUID) (db.Memory, er
 		return db.Memory{}, fmt.Errorf("reading the memory: %w", err)
 	}
 	return m, nil
+}
+
+// HoldOwner takes an owner's locks, until the transaction ends, in the one
+// order every write of a memory takes them: a person's membership, then the
+// owner's memories, then (the caller's) a memory's row. A write that took
+// them another way would deadlock with one that did not. The membership is
+// held so a removal that forgets the person cannot pass a write of their
+// memory; a person not in the team is refused NotFound.
+func HoldOwner(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error {
+	if o.Scope == User {
+		if err := ownerIn(ctx, q, team, o); err != nil {
+			return err
+		}
+	}
+	agent, session, user := o.IDs()
+	err := q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user})
+	if err != nil {
+		return fmt.Errorf("locking the memories: %w", err)
+	}
+	return nil
 }
 
 func insert(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, text string, always bool, until pgtype.Date, replaces *uuid.UUID, from Origin) (db.Memory, error) {
