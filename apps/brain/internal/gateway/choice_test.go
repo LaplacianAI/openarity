@@ -357,6 +357,10 @@ func TestATapThatLosesTheRaceIsToldWhatWasChosen(t *testing.T) {
 	if len(a.store.notices) != 1 || a.store.notices[0].Text != "Already answered: Pause Digest? → Yes" {
 		t.Errorf("notices = %+v", a.store.notices)
 	}
+	// It lost, and was delivered again to find the winner.
+	if a.store.rival != nil || len(a.store.committed) != 1 {
+		t.Errorf("the race never happened: rival %v, committed %d", a.store.rival, len(a.store.committed))
+	}
 }
 
 // Only a tap losing its surface's race is delivered again: any other
@@ -423,6 +427,62 @@ func TestATapThatLosesTwiceIsAnError(t *testing.T) {
 	}
 	if len(a.store.created) != 0 || len(a.store.notices) != 0 {
 		t.Errorf("a tap that lost twice started %d runs and %d notices", len(a.store.created), len(a.store.notices))
+	}
+	// Both losses were spent: it was delivered twice, and no more.
+	if a.store.rivals != 0 {
+		t.Errorf("delivered %d times, want 2", 2-a.store.rivals)
+	}
+}
+
+// Where the channel answers is asked only of an open surface: a later tap on
+// an answered one is told what was chosen wherever it is, as the first tap
+// was taken where the channel answered.
+func TestALaterTapIsToldEvenWhereTheChannelNoLongerAnswers(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("tap-1", "")
+	_, ref := a.show(t, d, false)
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
+		t.Fatal(err)
+	}
+	a.ch.AnswersIn = AnswersInGroups
+	if err := a.deliver(t, tapOn(delivery("tap-2", ""), ref, `{"h":2}`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := a.store.stored[a.ch.ID.String()+"/tap-2"]
+	if !ok || !m.Answer || m.Choice != nil {
+		t.Fatalf("the later tap was stored as %+v (%v); want it kept out of reads", m, ok)
+	}
+	if len(a.store.notices) != 2 || a.store.notices[1].Text != "Already answered: Pause Digest? → Yes" {
+		t.Errorf("notices = %+v, want the later tap told what was chosen", a.store.notices)
+	}
+}
+
+// A choice with no question settles as what was chosen alone.
+func TestAChoiceWithNoQuestionSettlesAsWhatWasChosen(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("tap-1", "")
+	run, ref := a.show(t, d, false)
+	s, err := surface.Parse([]byte(`{"components":[{"id":"root","component":"ChoicePicker","options":[{"label":"Yes","value":"y"},{"label":"No","value":"n"}]}]}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := s.Message("call-1")
+	detail, _ := json.Marshal(surface.Detail{Surface: msg})
+	for k := range a.store.shown {
+		a.store.shown[k] = db.GetShownReplyRow{RunID: run, Detail: detail}
+	}
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.store.stored[a.ch.ID.String()+"/tap-1"].Text; got != "No" {
+		t.Errorf("stored %q, want the label alone", got)
+	}
+	if len(a.store.notices) != 1 || a.store.notices[0].Text != "Asha chose No." {
+		t.Errorf("notices = %+v", a.store.notices)
 	}
 }
 

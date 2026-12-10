@@ -28,10 +28,10 @@ type picked struct {
 	run uuid.UUID
 	// text is the question and the labels chosen: "Pause Digest? → Yes".
 	text string
-	// answer is what was chosen as the settled message says it, naming the
-	// question, which a long message's kept words may have lost:
+	// settledWords is what was chosen as the settled message says it,
+	// naming the question, which a long message's kept words may have lost:
 	// "Yes for “Pause Digest?”".
-	answer string
+	settledWords string
 	// record is messages.choice: the surface and the values chosen.
 	record []byte
 	// taken is the earlier answer's words, when a tap answered it first.
@@ -72,10 +72,10 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 		return picked{}, false, err
 	}
 	said := strings.Join(labels, ", ")
-	p := picked{run: row.RunID, record: record, text: said, answer: said}
+	p := picked{run: row.RunID, record: record, text: said, settledWords: said}
 	if choice.Label != "" {
 		p.text = choice.Label + " → " + said
-		p.answer = said + " for “" + choice.Label + "”"
+		p.settledWords = said + " for “" + choice.Label + "”"
 	}
 	taken, err := q.GetSurfaceChoice(ctx, db.GetSurfaceChoiceParams{SessionID: s.ID, Surface: c.Surface})
 	switch {
@@ -100,10 +100,10 @@ func storedChoice(detail []byte) (surface.Choice, bool) {
 
 // acceptChoice is a tap on a surface, matched, or why it is refused before
 // it is stored: its sender may not start runs, it names nothing shown here,
-// the channel no longer answers in this chat, or nothing could answer it now
-// (no run is working and none can start), so
-// the surface stays open rather than spent on a tap nobody reads. A later tap
-// on an answered surface is accepted, to be told what was chosen.
+// the channel no longer answers in this chat, or nothing could answer it
+// now (no run is working and none can start), so the surface stays open
+// rather than spent on a tap nobody reads. A later tap on an answered
+// surface is accepted wherever it is, to be told what was chosen.
 func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (picked, string, error) {
 	if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 		return picked{}, why, err
@@ -167,5 +167,5 @@ func settle(ctx context.Context, c chat, p picked) (outcome, error) {
 	if who == "" {
 		who = "Someone"
 	}
-	return c.tell(ctx, p.run, who+" chose "+p.answer+".", ReplyNotice{Handle: handle, Settled: true})
+	return c.tell(ctx, p.run, who+" chose "+p.settledWords+".", ReplyNotice{Handle: handle, Settled: true})
 }

@@ -585,22 +585,22 @@ you    1
 ```
 
 Nothing waits for the answer: the run ends its turn, and the next message in
-the chat starts the next run, as any message does. In a group that is
-whoever writes next, not only the person who asked. A tap becomes a message
-from whoever tapped, reading the question and what they chose ("Pause Digest?
-→ Yes"), and needs no mention. Anyone who may ask the team for something there
+the chat starts the next run, as any message does. In a group that is whoever
+writes next, not only the person who asked. A tap becomes a message from
+whoever tapped, reading the question and what they chose ("Pause Digest? →
+Yes"), and needs no mention. Anyone who may ask the team for something there
 may tap. The first tap answers: Slack replaces the controls with who chose
 what, under the message's words (as many whole paragraphs as fit in 3,000
-characters), and a later tap is told privately what was chosen. A tap when
-the team cannot answer at all, as with no model set, or in a chat the channel
-no longer answers in, is not taken, so the choice stays open. Typing an answer does not close the choice: a tap after
-it is read too. A surface asks one thing
-at most, and counts among the ten things a run says. A run on the dashboard,
-or a schedule's or a watcher's, has no `show`: the dashboard draws no surface
-yet. On the session's stream it is a `ui` event holding the A2UI message;
-`oa runs events` prints a line saying a surface was shown. An MCP server's
-tool named `show` is unavailable to a run that holds this one, as with
-`reply` and `ask`.
+characters), and a later tap is told privately what was chosen. A tap when the
+team cannot answer at all, as with no model set, or in a chat the channel no
+longer answers in, is not taken, so the choice stays open. Typing an answer
+does not close the choice: a tap after it is read too. A surface asks one
+thing at most, and counts among the ten things a run says. A run on the
+dashboard, or a schedule's or a watcher's, has no `show`: the dashboard draws
+no surface yet. On the session's stream it is a `ui` event holding the A2UI
+message; `oa runs events` prints a line saying a surface was shown. An MCP
+server's tool named `show` is unavailable to a run that holds this one, as
+with `reply` and `ask`.
 
 ### What a reply looks like
 

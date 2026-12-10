@@ -270,29 +270,35 @@ func (p *interaction) original() string {
 // table's code block always closes. Only a first block too long alone is
 // cut, and then its code block is closed for it.
 func keepWhole(blocks []string, most int) string {
-	const more = "\n\n…"
+	const (
+		sep  = "\n\n"
+		more = sep + "…"
+		// fence is the room closeFence may need: a line break and ```.
+		fence = len("\n```")
+	)
+	sepLen, moreLen := utf8.RuneCountInString(sep), utf8.RuneCountInString(more)
 	var kept []string
 	n := 0
 	for i, b := range blocks {
 		size := utf8.RuneCountInString(b)
 		if i > 0 {
-			size += 2
+			size += sepLen
 		}
 		// The last block needs no room for the ellipsis after it.
 		room := most
 		if i < len(blocks)-1 {
-			room -= utf8.RuneCountInString(more)
+			room -= moreLen
 		}
 		if n+size > room {
 			if len(kept) == 0 {
-				return closeFence(clipRunes(b, most-4))
+				return closeFence(clipRunes(b, most-fence))
 			}
-			return strings.Join(kept, "\n\n") + more
+			return strings.Join(kept, sep) + more
 		}
 		kept = append(kept, b)
 		n += size
 	}
-	return strings.Join(kept, "\n\n")
+	return strings.Join(kept, sep)
 }
 
 // closeFence closes a code block text left open.

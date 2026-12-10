@@ -295,33 +295,54 @@ func TestASettledMessageKeepsWholeBlocks(t *testing.T) {
 }
 
 // At the boundary: the last block may fill the budget exactly, an ellipsis
-// always fits inside it, a character is a rune not a byte, and an approval
-// too long alone is cut to the budget.
+// always fits inside it, a character is a rune not a byte, and a first block
+// too long alone is cut to the budget, ending in an ellipsis, its code block
+// closed.
 func TestASettledMessageStaysWithinItsBudget(t *testing.T) {
 	pick := `{"action_id":"openarity_pick:0","block_id":"choice:` + surfaceRef + `","value":"0","type":"button"}`
 	approve := `{"action_id":"openarity_approve","block_id":"approval:ap-1","value":"ap-1","type":"button"}`
 	runes := func(s string) int { return len([]rune(s)) }
+	thousand, filling := strings.Repeat("é", 1000), strings.Repeat("é", 1998)
 	for name, tc := range map[string]struct {
 		action string
 		blocks []string
-		want   string
+		check  func(got string) bool
 	}{
-		"two blocks filling it exactly": {pick, []string{strings.Repeat("é", 1000), strings.Repeat("é", 1998)}, ""},
-		"one more character":            {pick, []string{strings.Repeat("é", 1000), strings.Repeat("é", 1999)}, strings.Repeat("é", 1000) + "\n\n…"},
-		"an ellipsis at the edge":       {pick, []string{strings.Repeat("é", 2996), "x", "y"}, strings.Repeat("é", 2996) + "\n\n…"},
-		"an approval too long alone":    {approve, []string{strings.Repeat("é", 3500)}, ""},
+		"two blocks filling it exactly": {
+			pick,
+			[]string{thousand, filling},
+			func(got string) bool { return got == thousand+"\n\n"+filling },
+		},
+		"one more character": {
+			pick,
+			[]string{thousand, filling + "é"},
+			func(got string) bool { return got == thousand+"\n\n…" },
+		},
+		"an ellipsis at the edge": {
+			pick,
+			[]string{strings.Repeat("é", 2996), "x", "y"},
+			func(got string) bool { return got == strings.Repeat("é", 2996)+"\n\n…" },
+		},
+		"an approval too long alone": {
+			approve,
+			[]string{strings.Repeat("é", 3500)},
+			func(got string) bool { return runes(got) > 2900 && strings.HasSuffix(got, "…") },
+		},
+		"a code block too long alone": {
+			pick,
+			[]string{"```\n" + strings.Repeat("Triage  12\n", 400) + "```"},
+			func(got string) bool {
+				return strings.HasPrefix(got, "```\n") && strings.HasSuffix(got, "\n```") && strings.Count(got, "```") == 2
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := tapOriginal(t, tc.action, tc.blocks...)
-			if runes(got) > 3000 {
-				t.Errorf("kept %d characters", runes(got))
-			}
-			if tc.want != "" && got != tc.want {
-				t.Errorf("kept %d characters ending %q", runes(got), string([]rune(got)[runes(got)-5:]))
+			if n := runes(got); n > 3000 || !tc.check(got) {
+				tail := []rune(got)
+				tail = tail[max(0, len(tail)-12):]
+				t.Errorf("kept %d characters, ending %q", n, string(tail))
 			}
 		})
-	}
-	if got := tapOriginal(t, pick, strings.Repeat("é", 1000), strings.Repeat("é", 1998)); runes(got) != 3000 {
-		t.Errorf("two blocks of exactly the budget kept %d characters, want all 3000", runes(got))
 	}
 }
