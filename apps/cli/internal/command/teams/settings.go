@@ -23,26 +23,24 @@ const maxKeyBytes = 4096
 // one: a verdict is a few sentences, so this is generous.
 const defaultJudgeMaxTokens = 4096
 
-var settingFlags = []string{
+var settingFlags = slices.Concat([]string{
 	"model", "max-tokens", "temperature", "no-model",
 	"search", "search-url", "search-key-stdin", "no-search-key",
 	"improvement", "judge-model", "judge-max-tokens", "judge-temperature", "no-judge-model", "sample-share", "daily-passes", "pass-tokens", "pass-minutes", "daily-runs",
 	"efficiency", "efficiency-runs", "efficiency-days", "efficiency-spread", "efficiency-mark-runs", "efficiency-margin",
 	"replay", "replay-runs", "replay-tokens", "replay-minutes", "replay-daily",
 	"compaction-messages", "compaction-tokens-min", "compaction-tokens-max", "hub", "no-hub",
-	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
-	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
-	"room-image",
+}, sandboxFlags, []string{
 	"browser", "browser-url", "browser-key-stdin", "no-browser-key",
 	"memory", "memory-user", "memory-max-chars", "memory-always-bytes", "memory-max-per-owner",
-}
+})
 
 // sandboxFlags are the ones that send a sandbox at all. Without any, the
 // request leaves it out and the brain keeps the stored one, key and all.
 var sandboxFlags = []string{
 	"sandbox", "sandbox-url", "sandbox-key-stdin", "e2b-template", "no-e2b-template",
 	"keep-stopped-hours", "stop-idle-minutes", "no-stop-idle-minutes", "workspace-memory-mb", "workspace-cpus", "workspace-disk-mb", "no-workspace-size",
-	"room-image",
+	"room-image", "own-image",
 }
 
 // minMemoryMBStandard is the least workspace memory the standard room image
@@ -149,6 +147,7 @@ type settingsFlags struct {
 	diskMB        int32
 	noSize        bool
 	roomImage     string
+	ownImage      string
 
 	browser         string
 	browserURL      string
@@ -231,6 +230,9 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 
+			if err := f.checkSaved(changed, current.Sandbox); err != nil {
+				return err
+			}
 			req := f.apply(changed, current, keys{key, sandboxKey, browserKey})
 			body, err := f.body(changed, current, req)
 			if err != nil {
@@ -274,8 +276,10 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().Int32Var(&f.diskMB, "workspace-disk-mb", 0, "a workspace room's disk, 256 to 262144")
 	cmd.Flags().BoolVar(&f.noSize, "no-workspace-size", false, "return to the provider's own size, which also gives each conversation a new workspace")
 	cmd.Flags().StringVar(&f.roomImage, "room-image", "",
-		fmt.Sprintf("what the team's rooms start from: %s, or %s (a browser, Go and office tools, at least %d MB). A change gives each room a new one, without its files",
-			client.RoomImageLite, client.RoomImageStandard, minMemoryMBStandard))
+		fmt.Sprintf("what the team's rooms start from: %s; %s (a browser, Go and office tools, at least %d MB); or %s, an image of the team's own named by --own-image. A change gives each room a new one, without its files",
+			client.RoomImageLite, client.RoomImageStandard, minMemoryMBStandard, client.RoomImageOwn))
+	cmd.Flags().StringVar(&f.ownImage, "own-image", "",
+		"an image of the team's own for its rooms, built FROM one of Openarity's with the team's tools added, as Docker names it (ghcr.io/acme/room:1, or a digest); sets --room-image own. Not with an e2b template; --room-image lite or standard forgets it. A new reference gives each room a new one, without its files")
 	cmd.Flags().StringVar(&f.browser, "browser", "",
 		"what runs drive pages in: none, browserless, steel, lightpanda, cdp, browserbase, hyperbrowser, anchor, kernel or brightdata")
 	cmd.Flags().StringVar(&f.browserURL, "browser-url", "",
@@ -340,11 +344,50 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 	return cmd
 }
 
+// checkRoomImage holds the room image flags to what the brain takes, in
+// the flags' own words; checkSaved holds them to the stored settings.
+func (f *settingsFlags) checkRoomImage(changed func(string) bool) error {
+	switch {
+	case changed("room-image") && !client.RoomImage(f.roomImage).Valid():
+		return fmt.Errorf("--room-image is %s, %s or %s, not %q", client.RoomImageLite, client.RoomImageStandard, client.RoomImageOwn, f.roomImage)
+	case !changed("own-image"):
+		return nil
+	case strings.TrimSpace(f.ownImage) == "":
+		return errors.New("--own-image takes an image's reference, such as ghcr.io/acme/room:1")
+	case changed("room-image") && f.roomImage != string(client.RoomImageOwn):
+		return fmt.Errorf("--own-image is for --room-image %s; --room-image %s leaves the team's own image", client.RoomImageOwn, f.roomImage)
+	case changed("e2b-template"):
+		return errors.New("--own-image cannot be used with --e2b-template: a template of the team's own is already its rooms' image")
+	}
+	return nil
+}
+
+// checkSaved refuses, in the flags' own words, a sandbox change the brain
+// would refuse for the stored settings, which apply keeps wherever the flags
+// leave them: an own image and an E2B template are one or the other, and own
+// needs a reference, sent or stored.
+func (f *settingsFlags) checkSaved(changed func(string) bool, cur client.SandboxSettings) error {
+	switched := changed("sandbox") && client.SandboxProvider(f.sandbox) != cur.Provider
+	keepsTemplate := cur.Template != nil && !switched && !f.noE2BTemplate && !changed("e2b-template")
+	switch {
+	case changed("own-image") && keepsTemplate:
+		return fmt.Errorf("--own-image cannot be used while the team has the e2b template %q: add --no-e2b-template", cli.Safe(*cur.Template))
+	case f.roomImage == string(client.RoomImageOwn) && !changed("own-image") && cur.OwnImage == nil:
+		return fmt.Errorf("--room-image %s needs --own-image, the image's reference, such as ghcr.io/acme/room:1", client.RoomImageOwn)
+	case changed("e2b-template") && f.roomImage == string(client.RoomImageOwn):
+		return errors.New("--e2b-template cannot be used with --room-image own: a template of the team's own is already its rooms' image")
+	case changed("e2b-template") && cur.RoomImage == client.RoomImageOwn && !changed("room-image"):
+		return errors.New("--e2b-template cannot be used while the team's rooms start from its own image: add --room-image lite or standard")
+	}
+	return nil
+}
+
 func (f *settingsFlags) check(changed func(string) bool) error {
 	some := false
 	for _, name := range settingFlags {
 		some = some || changed(name)
 	}
+	roomErr := f.checkRoomImage(changed)
 	switch {
 	case !some:
 		return errors.New("name at least one setting to change; --help lists them")
@@ -404,8 +447,8 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 		return fmt.Errorf("--keep-stopped-hours is a count of hours, 1 to 720, not %d", f.keepHours)
 	case changed("stop-idle-minutes") && (f.idleMinutes < 1 || f.idleMinutes > 1440):
 		return fmt.Errorf("--stop-idle-minutes is a count of minutes, 1 to 1440, not %d", f.idleMinutes)
-	case changed("room-image") && !client.RoomImage(f.roomImage).Valid():
-		return fmt.Errorf("--room-image is %s or %s, not %q", client.RoomImageLite, client.RoomImageStandard, f.roomImage)
+	case roomErr != nil:
+		return roomErr
 	case f.roomImage == string(client.RoomImageStandard) && changed("workspace-memory-mb") && f.memoryMB < minMemoryMBStandard:
 		return fmt.Errorf("--room-image %s needs --workspace-memory-mb of at least %d, not %d", client.RoomImageStandard, minMemoryMBStandard, f.memoryMB)
 	case changed("workspace-memory-mb") && (f.memoryMB < 256 || f.memoryMB > 65536):
@@ -674,6 +717,12 @@ func (f *settingsFlags) applySandbox(
 	if changed("room-image") {
 		img := client.RoomImage(f.roomImage)
 		s.RoomImage = &img
+	}
+	// A reference is always own's: checkRoomImage refuses it beside lite or
+	// standard, so this never undoes the room image set above.
+	if changed("own-image") {
+		ref, own := strings.TrimSpace(f.ownImage), client.RoomImageOwn
+		s.OwnImage, s.RoomImage = &ref, &own
 	}
 	return &s
 }
@@ -974,6 +1023,9 @@ func printSandbox(table *printer.Table, opts *cli.Options, s client.SandboxSetti
 		}
 		table.Row(label("sandbox key"), value(key))
 		table.Row(label("room image"), value(string(s.RoomImage)))
+		if s.OwnImage != nil {
+			table.Row(label("own image"), value(cli.Safe(*s.OwnImage)))
+		}
 		printWorkspaceLife(table, opts, s)
 	}
 }

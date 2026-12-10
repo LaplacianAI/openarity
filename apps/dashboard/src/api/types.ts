@@ -903,9 +903,9 @@ export type SandboxProvider = "none" | "e2b" | "daytona" | "sandboxd";
 
 /**
  * What a team's rooms start from: `lite` is Node, Python and uv; `standard`
- * adds a browser, the office and PDF tools, and Go.
+ * adds a browser, the office and PDF tools, and Go; `own` is the team's own
+ * image, built FROM one of ours, named by `own_image`.
  */
-/** What a team's rooms start from; own is the team's image, built FROM one of ours. */
 export type RoomImage = "lite" | "standard" | "own";
 
 /** A workspace room's memory, CPUs and disk, as the brain takes them. */
@@ -1048,6 +1048,11 @@ export type TeamSettingsRequest = {
      * of the team's own, and with a workspace size under 768 MB.
      */
     room_image?: RoomImage;
+    /**
+     * With `room_image` own: the image's reference. Left out, the stored one
+     * stays while the image stays own; leaving own clears it.
+     */
+    own_image?: string;
   };
   /**
    * Left out, the stored browser stays. `api_key` left out keeps the stored
