@@ -121,8 +121,8 @@ func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) erro
 		// Before the membership, as a bind takes it before tidying: a bind
 		// moving this user's last sender would otherwise hold the sender's row
 		// the user's delete cascades to, while waiting on the membership.
-		if err := q.LockChannelUser(ctx, userID); err != nil {
-			return fmt.Errorf("holding the channel user %s: %w", userID, err)
+		if err := lockChannelUsers(ctx, q, &userID); err != nil {
+			return err
 		}
 		if err := q.RemoveTeamMember(ctx, db.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err

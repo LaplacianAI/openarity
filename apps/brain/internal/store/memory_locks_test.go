@@ -212,8 +212,6 @@ func TestABindWaitsWhileItsUserIsHeld(t *testing.T) {
 	}
 }
 
-// A login user's sender moved to someone else leaves them as they were:
-// their membership, memories and requests.
 // A removal waits on a bind or unbind holding the user, and goes after it:
 // without the hold, a bind moving the user's last sender and the removal
 // each wait on a row the other holds.
@@ -248,6 +246,8 @@ func TestARemovalWaitsWhileItsUserIsHeld(t *testing.T) {
 	}
 }
 
+// A login user's sender moved to someone else leaves them as they were:
+// their membership, memories and requests.
 func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
@@ -273,8 +273,6 @@ func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
 	}
 }
 
-// A channel user left with no sender goes with their memories and their
-// requests for one.
 // The forgets are guarded in themselves: called for a user who logs in, or
 // a channel user a sender still speaks as, each deletes nothing.
 func TestTheForgetsLeaveAUserWhoIsNotLost(t *testing.T) {
@@ -306,6 +304,8 @@ func TestTheForgetsLeaveAUserWhoIsNotLost(t *testing.T) {
 	}
 }
 
+// A channel user left with no sender goes with their memories and their
+// requests for one.
 func TestALostChannelUserGoesWithWhatTheyHad(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)

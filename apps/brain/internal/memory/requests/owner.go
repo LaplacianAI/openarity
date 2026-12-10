@@ -12,8 +12,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// ownerLists reads an owner's memories; the store does, and a transaction.
-// Both phases read through it, on the day heldDay gives once for each.
+// ownerLists reads an owner's memories, from the store or from a
+// transaction. Sort and settle each read through it, on one day: heldDay's,
+// read once for each.
 type ownerLists interface {
 	ListOwnerActiveMemories(ctx context.Context, arg db.ListOwnerActiveMemoriesParams) ([]db.ListOwnerActiveMemoriesRow, error)
 	ListOwnerWaitingMemories(ctx context.Context, arg db.ListOwnerWaitingMemoriesParams) ([]db.ListOwnerWaitingMemoriesRow, error)

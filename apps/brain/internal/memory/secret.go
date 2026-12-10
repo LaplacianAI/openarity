@@ -101,7 +101,7 @@ func where(value string) bool {
 	return len(parts) <= 2 && noTokenIn(parts)
 }
 
-// noTokenIn is parts of a path or an address none of which reads like a key.
+// noTokenIn is whether no part of a path or an address reads like a key.
 func noTokenIn(parts []string) bool {
 	return !slices.ContainsFunc(parts, tokenLike)
 }

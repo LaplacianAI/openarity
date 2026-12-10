@@ -56,7 +56,8 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 		finished = true
 		return nil
 	})
-	// finished is set inside the transaction: true only once it committed.
+	// finished is set as the transaction's last step, before it commits: a
+	// failed commit leaves it true, so it counts only with no error.
 	return finished && err == nil, err
 }
 
