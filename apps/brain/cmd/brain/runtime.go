@@ -140,6 +140,9 @@ func newRunJob(
 		// Any run that reaches its person, an automation's too, asks them.
 		WithReplies(dbStore).
 		WithQuestions(dbStore).
+		// A run asks to remember something: queued, and sorted by the memory
+		// job.
+		WithMemoryRequests(dbStore).
 		WithBrowsers(newBrowsers(secretStore, d.searchHTTP, reachable(cfg.MCPPrivateNetworks), net.DefaultResolver)).
 		WithCode(d.codeMemory())
 	if reg := newMCPRegistry(cfg); reg != nil {

@@ -250,6 +250,71 @@ func (q *Queries) FindPendingSenderName(ctx context.Context, arg FindPendingSend
 	return sender_name, err
 }
 
+const forgetChannelUserMemberships = `-- name: ForgetChannelUserMemberships :exec
+DELETE FROM team_members WHERE user_id = $1::uuid
+  AND EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
+      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+  )
+`
+
+// A lost channel user's memberships, then their memory requests, then their
+// memories: deleted before the user, one statement each, in the order a
+// memory request being finished holds them. Left to the user's cascade, the
+// user's row would be locked first, and a finish inserting a memory waits
+// on it while holding the membership the cascade waits on. Each deletes
+// nothing unless the user is lost, as DeleteLostChannelUser decides, so a
+// wrong call cannot strip a user who logs in; run under LockChannelUser.
+func (q *Queries) ForgetChannelUserMemberships(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetChannelUserMemberships, userID)
+	return err
+}
+
+const forgetChannelUserMemories = `-- name: ForgetChannelUserMemories :exec
+DELETE FROM memories WHERE user_id = $1::uuid
+  AND EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
+      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+  )
+`
+
+func (q *Queries) ForgetChannelUserMemories(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetChannelUserMemories, userID)
+	return err
+}
+
+const forgetChannelUserMemoryRequests = `-- name: ForgetChannelUserMemoryRequests :exec
+DELETE FROM memory_requests WHERE user_id = $1::uuid
+  AND EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
+      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+  )
+`
+
+func (q *Queries) ForgetChannelUserMemoryRequests(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetChannelUserMemoryRequests, userID)
+	return err
+}
+
+const isLostChannelUser = `-- name: IsLostChannelUser :one
+SELECT EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
+      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+)::bool
+`
+
+// A channel user no sender speaks as any more, read under LockChannelUser.
+func (q *Queries) IsLostChannelUser(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isLostChannelUser, userID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const linkChannelSender = `-- name: LinkChannelSender :exec
 INSERT INTO channel_senders (channel_id, sender_ref, user_id)
 VALUES ($1, $2, $3)
@@ -459,6 +524,20 @@ func (q *Queries) ListTeamPendingSenders(ctx context.Context, arg ListTeamPendin
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockChannelUser = `-- name: LockChannelUser :exec
+SELECT pg_advisory_xact_lock(hashtext('channel-user'), hashtext($1::uuid::text))
+`
+
+// A channel user's bindings change one writer at a time: every bind, unbind
+// and removal takes this before it touches them. A sender approved for a
+// user while they are deleted waits, and finds them gone, rather than being
+// bound to a user with no membership or cascaded away with them. Taken in
+// the order of the ids.
+func (q *Queries) LockChannelUser(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockChannelUser, userID)
+	return err
 }
 
 const noteWaitingSender = `-- name: NoteWaitingSender :one

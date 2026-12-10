@@ -119,6 +119,9 @@ type Executor struct {
 	kickEvent func(uuid.UUID, int32) error
 	// kickFile has a file a channel run sent go out now, named by its call.
 	kickFile func(uuid.UUID, string) error
+	// kickMemory has a run's memory request sorted now; nil until the job
+	// registers, and outside a worker.
+	kickMemory func(uuid.UUID) error
 
 	// notes holds, for each run executing here, the channel its recorder takes
 	// the brain's own events on, so they are written in order with the agent's.
@@ -156,6 +159,16 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		}
 		if err := e.kickEvent(id, seq); err != nil {
 			e.logger.Warn("reply not kicked; the sweep will send it", "run", id, "seq", seq, "err", err)
+		}
+	}
+	// Read when a run asks to remember, as the kicks are set once the job
+	// registers.
+	b.kickMemory = func(id uuid.UUID) {
+		if e.kickMemory == nil {
+			return
+		}
+		if err := e.kickMemory(id); err != nil {
+			e.logger.Warn("memory request not kicked; the sweep will sort it", "request", id, "err", err)
 		}
 	}
 	// Read when the file is sent, as the kicks are set once the job registers.

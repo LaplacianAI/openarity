@@ -67,6 +67,8 @@ jobs:
               - 'deployment/sandbox/Dockerfile.dockerignore'
               - 'deployment/sandbox/standard/**'
               - 'deployment/sandbox/skills/**'
+              - 'deployment/sandbox/examples/own-image/Dockerfile'
+              - 'deployment/sandbox/examples/own-image/smoke.sh'
               - 'apps/sandbox/**'
               - '.github/workflows/ci.yml'
             cli:
@@ -551,8 +553,23 @@ jobs:
           target: ${{ matrix.target }}
           platforms: linux/amd64
           push: false
+          # Lite is kept, so a team's own image can be built FROM it below.
+          load: ${{ matrix.target == 'lite' }}
+          tags: ${{ matrix.target == 'lite' && 'openarity-sandbox:ci' || '' }}
           # Reads main's cache; a pull request's build does not write it.
           cache-from: type=gha,scope=sandbox${{ matrix.suffix }}
+
+      # The example own image, built FROM this lite: its room says the
+      # contract this commit's brain asks before using an own image, and its
+      # programs run as the room's user on a read-only root.
+      - name: An own image built FROM it speaks the room contract
+        if: matrix.target == 'lite'
+        timeout-minutes: 15
+        # The docker driver's builder, which sees the image loaded above; the
+        # one setup-buildx made keeps its own store and would pull the base.
+        env:
+          BUILDX_BUILDER: default
+        run: deployment/sandbox/examples/own-image/smoke.sh openarity-sandbox:ci
 
   # The agent loop, as a library. It needs three databases because five session
   # stores ship with it and each one is only proved against the real server:
