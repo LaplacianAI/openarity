@@ -2103,15 +2103,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   said with it.
 
   Removing a sender, or the member, keeps a channel user anything names
-  (what they said, their conversations, runs, schedules and watchers,
-  ratings, or what they asked remembered), and deletes the rest; what
-  carries only who decided something is blanked with them. Ratings a carry
+  (what they said, their conversations, runs, schedules and watchers, or
+  ratings), and deletes the rest; what carries only who decided something
+  is blanked with them. What they asked the team to remember is not
+  history that keeps them: it goes with them, as their memories do and as
+  a removed member's requests do (#379). Ratings a carry
   leaves, of runs the new user rated too, are dropped, so they keep nobody.
   `messages` has no index on its user; the check reads it per user settled,
   which is rare, and an index waits until it shows. So the conversations
   they were in still read as they were; deleting them would cascade into
-  every message. Kept with no sender, they leave their
-  teams with what the teams remember about them (`DropLostChannelMember`):
+  every message. Kept with no sender, they leave their teams with what the
+  teams remember about them and what they asked them to remember
+  (`DropLostChannelMember`):
   nobody speaks as them, so they hold no role, count as no admin, and their
   schedules and watchers pause at the next fire, as their maker may not
   start runs. Such users accumulate, one row and their messages each, as

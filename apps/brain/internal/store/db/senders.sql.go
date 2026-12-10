@@ -198,7 +198,6 @@ WHERE u.id = $1 AND u.issuer = 'openarity:channel'
   AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.created_by = u.id)
   AND NOT EXISTS (SELECT 1 FROM watchers w WHERE w.created_by = u.id)
   AND NOT EXISTS (SELECT 1 FROM run_feedback f WHERE f.user_id = u.id)
-  AND NOT EXISTS (SELECT 1 FROM memory_requests q WHERE q.user_id = u.id)
 `
 
 // DeleteLostChannelUser deletes a channel user no sender speaks as any more:
@@ -207,12 +206,14 @@ WHERE u.id = $1 AND u.issuer = 'openarity:channel'
 // as one, so with no binding it is a member that can do nothing. One with
 // anything that names them is kept, as deleting them would delete or blank
 // it: what they said, their conversations, runs, schedules and watchers,
-// ratings and what they asked remembered (DropLostChannelMember takes them
-// out of the team instead). approvals, questions, proposals, improvements
-// and connections name them only to say who decided, and are blanked. A
-// user who logs in is never touched. TestTheKeepRuleNamesEveryHistoryADeleteWouldTake
-// holds this list to the foreign keys to users. The settle migration,
-// 20261226090000_settle_senderless_channel_users, ran a copy of it once.
+// and ratings (DropLostChannelMember takes them out of the team instead).
+// What the team remembers about them, and what they asked it to remember,
+// go with them, as a removed member's do. approvals, questions, proposals,
+// improvements and connections name them only to say who decided, and are
+// blanked. A user who logs in is never touched.
+// TestTheKeepRuleNamesEveryHistoryADeleteWouldTake holds this list to the
+// foreign keys to users. The settle migration,
+// 20261227090000_settle_senderless_channel_users, ran a copy of it once.
 func (q *Queries) DeleteLostChannelUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteLostChannelUser, id)
 	if err != nil {
@@ -293,71 +294,6 @@ func (q *Queries) FindPendingSenderName(ctx context.Context, arg FindPendingSend
 	var sender_name string
 	err := row.Scan(&sender_name)
 	return sender_name, err
-}
-
-const forgetChannelUserMemberships = `-- name: ForgetChannelUserMemberships :exec
-DELETE FROM team_members WHERE user_id = $1::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  )
-`
-
-// A lost channel user's memberships, then their memory requests, then their
-// memories: deleted before the user, one statement each, in the order a
-// memory request being finished holds them. Left to the user's cascade, the
-// user's row would be locked first, and a finish inserting a memory waits
-// on it while holding the membership the cascade waits on. Each deletes
-// nothing unless the user is lost, as DeleteLostChannelUser decides, so a
-// wrong call cannot strip a user who logs in; run under LockChannelUser.
-func (q *Queries) ForgetChannelUserMemberships(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, forgetChannelUserMemberships, userID)
-	return err
-}
-
-const forgetChannelUserMemories = `-- name: ForgetChannelUserMemories :exec
-DELETE FROM memories WHERE user_id = $1::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  )
-`
-
-func (q *Queries) ForgetChannelUserMemories(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, forgetChannelUserMemories, userID)
-	return err
-}
-
-const forgetChannelUserMemoryRequests = `-- name: ForgetChannelUserMemoryRequests :exec
-DELETE FROM memory_requests WHERE user_id = $1::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  )
-`
-
-func (q *Queries) ForgetChannelUserMemoryRequests(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, forgetChannelUserMemoryRequests, userID)
-	return err
-}
-
-const isLostChannelUser = `-- name: IsLostChannelUser :one
-SELECT EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-)::bool
-`
-
-// A channel user no sender speaks as any more, read under LockChannelUser.
-func (q *Queries) IsLostChannelUser(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, isLostChannelUser, userID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const linkChannelSender = `-- name: LinkChannelSender :exec

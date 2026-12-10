@@ -41,9 +41,6 @@ var keeps = []struct {
 		run := keepRun(t, s, team, channel, nil)
 		exec(t, s, `INSERT INTO run_feedback (run_id, team_id, user_id, value, via) VALUES ($1, $2, $3, 'up', 'dashboard')`, run, team, user)
 	}},
-	{"memory_requests.user_id", func(t *testing.T, s *Store, team, _, user uuid.UUID) {
-		exec(t, s, `INSERT INTO memory_requests (team_id, user_id, scope, text) VALUES ($1, $2, 'user', 'walks at six')`, team, user)
-	}},
 }
 
 func keepRun(t *testing.T, s *Store, team, channel uuid.UUID, user *uuid.UUID) uuid.UUID {
@@ -100,9 +97,9 @@ func TestTheKeepRuleNamesEveryHistoryADeleteWouldTake(t *testing.T) {
 	s := queryStore(t)
 	// Cascades that are not history: the user's senders (none are left when
 	// this runs), their membership (dropped as they leave), a sign-in in
-	// flight, and what the team remembers about them (forgotten as they
-	// leave).
-	settled := []string{"channel_senders.user_id", "team_members.user_id", "mcp_oauth_pending.started_by", "memories.user_id"}
+	// flight, and what the team remembers about them and what they asked it
+	// to remember (forgotten as they leave).
+	settled := []string{"channel_senders.user_id", "team_members.user_id", "mcp_oauth_pending.started_by", "memories.user_id", "memory_requests.user_id"}
 	rows, err := s.pool.Query(t.Context(), `
 		SELECT c.conrelid::regclass::text || '.' || a.attname
 		FROM pg_constraint c

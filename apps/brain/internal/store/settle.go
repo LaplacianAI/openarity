@@ -40,7 +40,8 @@ func carryAndDrop(ctx context.Context, q *db.Queries, from, to uuid.UUID, mayRea
 
 // dropLost deletes a channel user no sender speaks as, unless anything
 // names them (DeleteLostChannelUser); then they leave their teams instead,
-// with what those teams remember about them, as a member removed does.
+// with what those teams remember about them and what they asked them to
+// remember, as a member removed does.
 func dropLost(ctx context.Context, q *db.Queries, user uuid.UUID) error {
 	n, err := q.DeleteLostChannelUser(ctx, user)
 	if err != nil {
@@ -54,6 +55,9 @@ func dropLost(ctx context.Context, q *db.Queries, user uuid.UUID) error {
 		return fmt.Errorf("taking the kept channel user %s out of their team: %w", user, err)
 	}
 	for _, team := range teams {
+		if err := q.ForgetUserMemoryRequests(ctx, db.ForgetUserMemoryRequestsParams{TeamID: team, UserID: &user}); err != nil {
+			return fmt.Errorf("forgetting what %s asked the team to remember: %w", user, err)
+		}
 		if _, err := q.ForgetUserMemories(ctx, db.ForgetUserMemoriesParams{TeamID: team, UserID: &user}); err != nil {
 			return fmt.Errorf("forgetting what the team remembers about %s: %w", user, err)
 		}

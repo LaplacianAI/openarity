@@ -20,9 +20,10 @@ import (
 // another worker finishing it, is left.
 //
 // Its locks come in memory's order with the request's row after the
-// membership: a person's membership, the request, the owner's memories,
-// then a memory's row. A removal deletes the membership before the
-// person's requests, so the two meet first on the membership and never
+// membership: the team, the person, their membership (as a memory write
+// takes them, in the order of store/members.go), the request, the owner's
+// memories, then a memory's row. A removal or a bind locks the person
+// before their membership, so the two meet first on the person and never
 // hold one each of the other's.
 func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
 	_, err := s.finish(ctx, id, o)
@@ -61,11 +62,13 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 	return finished && err == nil, err
 }
 
-// holdAskersMembership takes the membership of the person a request is for,
-// when it is for their own memory, before the request's row. A
-// request's team, scope and person never change, so the membership read
-// here is the one settle checks. One gone, or a request gone, is left to
-// the claim and settle that follow.
+// holdAskersMembership takes the team, the person a request is for and
+// their membership, when it is for their own memory, before the request's
+// row: the order memory.ownerIn takes them in, users before the rows that
+// name them. A request's team, scope and person never change, so the
+// membership read here is the one settle checks. A person gone, a
+// membership gone, or a request gone is left to the claim and settle that
+// follow.
 func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) error {
 	req, err := q.GetMemoryRequest(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -76,6 +79,16 @@ func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) erro
 	}
 	if memory.Scope(req.Scope) != memory.User || req.UserID == nil {
 		return nil
+	}
+	if err := q.KeyShareTeam(ctx, req.TeamID); err != nil {
+		return fmt.Errorf("holding the team: %w", err)
+	}
+	_, err = q.KeyShareUser(ctx, *req.UserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("holding the person: %w", err)
 	}
 	_, err = q.ShareTeamMember(ctx, db.ShareTeamMemberParams{TeamID: req.TeamID, UserID: *req.UserID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

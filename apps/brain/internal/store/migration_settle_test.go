@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	// indexMessageChoice is 20261226090100_index_message_choice.sql, the one
-	// before settling senderless channel users.
-	indexMessageChoice = 20261226090100
+	// indexMemoryRequestsSettled is
+	// 20261226090200_index_memory_requests_settled.sql, the one before
+	// settling senderless channel users.
+	indexMemoryRequestsSettled = 20261226090200
 	// settleSenderlessChannelUsers is 20261227090000_settle_senderless_channel_users.sql.
 	settleSenderlessChannelUsers = 20261227090000
 )
@@ -24,8 +25,8 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
-	if _, err := p.UpTo(t.Context(), indexMessageChoice); err != nil {
-		t.Fatalf("UpTo(%d): %v", indexMessageChoice, err)
+	if _, err := p.UpTo(t.Context(), indexMemoryRequestsSettled); err != nil {
+		t.Fatalf("UpTo(%d): %v", indexMemoryRequestsSettled, err)
 	}
 	// Roles are seeded from rbac.json at start, not by a migration.
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO roles (name) VALUES ('admin'), ('guest') ON CONFLICT DO NOTHING`); err != nil {
@@ -93,8 +94,8 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 	}
 
 	before := count(t, s, `SELECT count(*) FROM users`)
-	if _, err := p.DownTo(t.Context(), indexMessageChoice); err != nil {
-		t.Fatalf("DownTo(%d): %v", indexMessageChoice, err)
+	if _, err := p.DownTo(t.Context(), indexMemoryRequestsSettled); err != nil {
+		t.Fatalf("DownTo(%d): %v", indexMemoryRequestsSettled, err)
 	}
 	if _, err := p.UpTo(t.Context(), settleSenderlessChannelUsers); err != nil {
 		t.Fatalf("UpTo again: %v", err)

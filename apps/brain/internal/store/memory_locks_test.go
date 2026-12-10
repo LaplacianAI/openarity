@@ -13,8 +13,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// heldAsAFinish is a transaction holding a person's membership, as a memory
-// request being finished holds it before anything else, and its backend.
+// heldAsAFinish is a transaction holding a person's team, their user and
+// their membership, as a memory request being finished holds them before
+// anything else (requests.holdAskersMembership), and its backend.
 func heldAsAFinish(t *testing.T, s *Store, team, user uuid.UUID) (pgx.Tx, int) {
 	t.Helper()
 	tx, err := s.pool.Begin(t.Context())
@@ -22,8 +23,14 @@ func heldAsAFinish(t *testing.T, s *Store, team, user uuid.UUID) (pgx.Tx, int) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
-	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE`, team, user); err != nil {
-		t.Fatal(err)
+	for _, sql := range []string{
+		`SELECT 1 FROM teams WHERE id = $1 AND $2::uuid IS NOT NULL FOR KEY SHARE`,
+		`SELECT 1 FROM users WHERE id = $2 AND $1::uuid IS NOT NULL FOR KEY SHARE`,
+		`SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE`,
+	} {
+		if _, err := tx.Exec(t.Context(), sql, team, user); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var pid int
 	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
@@ -270,37 +277,6 @@ func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, ann) + count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, ann); n != 2 {
 		t.Errorf("%d memories and requests left, want both", n)
-	}
-}
-
-// The forgets are guarded in themselves: called for a user who logs in, or
-// a channel user a sender still speaks as, each deletes nothing.
-func TestTheForgetsLeaveAUserWhoIsNotLost(t *testing.T) {
-	s := queryStore(t)
-	f := newTeamWithChannel(t, s)
-	ann := mustCreateUser(t, s, "ann")
-	mustJoin(t, s, f.team.ID, ann, "member")
-	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
-	for _, user := range []uuid.UUID{ann, guest} {
-		whatTheyHave(t, s, f.team.ID, user)
-		if err := s.ForgetChannelUserMemberships(t.Context(), user); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.ForgetChannelUserMemoryRequests(t.Context(), user); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.ForgetChannelUserMemories(t.Context(), user); err != nil {
-			t.Fatal(err)
-		}
-		if n := count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, user); n != 1 {
-			t.Errorf("%s: %d memberships left, want 1", user, n)
-		}
-		if n := count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, user); n != 1 {
-			t.Errorf("%s: %d requests left, want 1", user, n)
-		}
-		if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, user); n != 1 {
-			t.Errorf("%s: %d memories left, want 1", user, n)
-		}
 	}
 }
 

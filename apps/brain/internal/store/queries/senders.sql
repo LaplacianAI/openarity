@@ -262,57 +262,20 @@ FOR UPDATE OF tm;
 -- name: FindPendingSenderName :one
 SELECT sender_name FROM pending_senders WHERE channel_id = $1 AND sender_ref = $2;
 
--- A channel user no sender speaks as any more, read under LockChannelUser.
--- name: IsLostChannelUser :one
-SELECT EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = sqlc.arg(user_id)::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-)::bool;
-
--- A lost channel user's memberships, then their memory requests, then their
--- memories: deleted before the user, one statement each, in the order a
--- memory request being finished holds them. Left to the user's cascade, the
--- user's row would be locked first, and a finish inserting a memory waits
--- on it while holding the membership the cascade waits on. Each deletes
--- nothing unless the user is lost, as DeleteLostChannelUser decides, so a
--- wrong call cannot strip a user who logs in; run under LockChannelUser.
--- name: ForgetChannelUserMemberships :exec
-DELETE FROM team_members WHERE user_id = sqlc.arg(user_id)::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = sqlc.arg(user_id)::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  );
-
--- name: ForgetChannelUserMemoryRequests :exec
-DELETE FROM memory_requests WHERE user_id = sqlc.arg(user_id)::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = sqlc.arg(user_id)::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  );
-
--- name: ForgetChannelUserMemories :exec
-DELETE FROM memories WHERE user_id = sqlc.arg(user_id)::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = sqlc.arg(user_id)::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  );
-
 -- DeleteLostChannelUser deletes a channel user no sender speaks as any more:
 -- one whose last binding was moved to somebody else or removed, or who was
 -- removed from their team, or whose channel was deleted. Nobody can log in
 -- as one, so with no binding it is a member that can do nothing. One with
 -- anything that names them is kept, as deleting them would delete or blank
 -- it: what they said, their conversations, runs, schedules and watchers,
--- ratings and what they asked remembered (DropLostChannelMember takes them
--- out of the team instead). approvals, questions, proposals, improvements
--- and connections name them only to say who decided, and are blanked. A
--- user who logs in is never touched. TestTheKeepRuleNamesEveryHistoryADeleteWouldTake
--- holds this list to the foreign keys to users. The settle migration,
--- 20261226090000_settle_senderless_channel_users, ran a copy of it once.
+-- and ratings (DropLostChannelMember takes them out of the team instead).
+-- What the team remembers about them, and what they asked it to remember,
+-- go with them, as a removed member's do. approvals, questions, proposals,
+-- improvements and connections name them only to say who decided, and are
+-- blanked. A user who logs in is never touched.
+-- TestTheKeepRuleNamesEveryHistoryADeleteWouldTake holds this list to the
+-- foreign keys to users. The settle migration,
+-- 20261227090000_settle_senderless_channel_users, ran a copy of it once.
 -- name: DeleteLostChannelUser :execrows
 DELETE FROM users u
 WHERE u.id = $1 AND u.issuer = 'openarity:channel'
@@ -322,5 +285,4 @@ WHERE u.id = $1 AND u.issuer = 'openarity:channel'
   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.user_id = u.id)
   AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.created_by = u.id)
   AND NOT EXISTS (SELECT 1 FROM watchers w WHERE w.created_by = u.id)
-  AND NOT EXISTS (SELECT 1 FROM run_feedback f WHERE f.user_id = u.id)
-  AND NOT EXISTS (SELECT 1 FROM memory_requests q WHERE q.user_id = u.id);
+  AND NOT EXISTS (SELECT 1 FROM run_feedback f WHERE f.user_id = u.id);
