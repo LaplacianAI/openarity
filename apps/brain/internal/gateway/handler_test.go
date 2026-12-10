@@ -809,6 +809,19 @@ func TestADeliveryToADeletedTeamIsRefusedNotRetried(t *testing.T) {
 	}
 }
 
+// A sender moved to another user while their message was delivered is
+// asked for again: the retry resolves who they are now.
+func TestADeliveryWhoseSenderMovedIsRetried(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.sink.err = fmt.Errorf("deliver: %w", ErrSenderGone)
+
+	if rec := h.send(t, `{}`, true); rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500, so the provider sends it again", rec.Code)
+	}
+}
+
 // Every route an adapter declares is mounted, and the adapter is chosen by the
 // path rather than by a lookup — so an unknown provider is a 404 from the mux
 // before any query runs.

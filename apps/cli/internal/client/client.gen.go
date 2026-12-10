@@ -7513,8 +7513,9 @@ type ClientInterface interface {
 	// that role, and cover whoever the ref is bound to now. Approving the
 	// same sender as someone new again finds the same user: one still in
 	// the team keeps their name and role, and the caller must hold every
-	// permission of that role too; one kept for what they said comes back
-	// into the team with `new.role` and the name given, and their history.
+	// permission of that role too; one kept because a history names them
+	// comes back into the team with `new.role` and the name given, and
+	// their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
 	// to someone else or was removed, is deleted, unless a history nobody
@@ -7569,8 +7570,9 @@ type ClientInterface interface {
 	// that role, and cover whoever the ref is bound to now. Approving the
 	// same sender as someone new again finds the same user: one still in
 	// the team keeps their name and role, and the caller must hold every
-	// permission of that role too; one kept for what they said comes back
-	// into the team with `new.role` and the name given, and their history.
+	// permission of that role too; one kept because a history names them
+	// comes back into the team with `new.role` and the name given, and
+	// their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
 	// to someone else or was removed, is deleted, unless a history nobody
@@ -10534,8 +10536,9 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 // that role, and cover whoever the ref is bound to now. Approving the
 // same sender as someone new again finds the same user: one still in
 // the team keeps their name and role, and the caller must hold every
-// permission of that role too; one kept for what they said comes back
-// into the team with `new.role` and the name given, and their history.
+// permission of that role too; one kept because a history names them
+// comes back into the team with `new.role` and the name given, and
+// their history.
 //
 // A channel user left speaking as no sender, because their sender moved
 // to someone else or was removed, is deleted, unless a history nobody
@@ -10600,8 +10603,9 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 // that role, and cover whoever the ref is bound to now. Approving the
 // same sender as someone new again finds the same user: one still in
 // the team keeps their name and role, and the caller must hold every
-// permission of that role too; one kept for what they said comes back
-// into the team with `new.role` and the name given, and their history.
+// permission of that role too; one kept because a history names them
+// comes back into the team with `new.role` and the name given, and
+// their history.
 //
 // A channel user left speaking as no sender, because their sender moved
 // to someone else or was removed, is deleted, unless a history nobody
@@ -21559,8 +21563,9 @@ type ClientWithResponsesInterface interface {
 	// that role, and cover whoever the ref is bound to now. Approving the
 	// same sender as someone new again finds the same user: one still in
 	// the team keeps their name and role, and the caller must hold every
-	// permission of that role too; one kept for what they said comes back
-	// into the team with `new.role` and the name given, and their history.
+	// permission of that role too; one kept because a history names them
+	// comes back into the team with `new.role` and the name given, and
+	// their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
 	// to someone else or was removed, is deleted, unless a history nobody
@@ -21615,8 +21620,9 @@ type ClientWithResponsesInterface interface {
 	// that role, and cover whoever the ref is bound to now. Approving the
 	// same sender as someone new again finds the same user: one still in
 	// the team keeps their name and role, and the caller must hold every
-	// permission of that role too; one kept for what they said comes back
-	// into the team with `new.role` and the name given, and their history.
+	// permission of that role too; one kept because a history names them
+	// comes back into the team with `new.role` and the name given, and
+	// their history.
 	//
 	// A channel user left speaking as no sender, because their sender moved
 	// to someone else or was removed, is deleted, unless a history nobody
@@ -30835,8 +30841,9 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 // that role, and cover whoever the ref is bound to now. Approving the
 // same sender as someone new again finds the same user: one still in
 // the team keeps their name and role, and the caller must hold every
-// permission of that role too; one kept for what they said comes back
-// into the team with `new.role` and the name given, and their history.
+// permission of that role too; one kept because a history names them
+// comes back into the team with `new.role` and the name given, and
+// their history.
 //
 // A channel user left speaking as no sender, because their sender moved
 // to someone else or was removed, is deleted, unless a history nobody
@@ -30897,8 +30904,9 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 // that role, and cover whoever the ref is bound to now. Approving the
 // same sender as someone new again finds the same user: one still in
 // the team keeps their name and role, and the caller must hold every
-// permission of that role too; one kept for what they said comes back
-// into the team with `new.role` and the name given, and their history.
+// permission of that role too; one kept because a history names them
+// comes back into the team with `new.role` and the name given, and
+// their history.
 //
 // A channel user left speaking as no sender, because their sender moved
 // to someone else or was removed, is deleted, unless a history nobody

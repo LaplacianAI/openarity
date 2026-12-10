@@ -2031,14 +2031,23 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   holds its own row from the claim, which a bind rewrites, so it only tries
   for its maker's user (`TryKeyShareUser`, `SKIP LOCKED`): held, a fire is
   put off a minute, uncounted, and a watcher holds what it had, as for a
-  busy run. So the paths wait on each other in turn, never on each other at
-  once. The pairs tested: bind and bind; a removal with a bind, an unbind
-  and a channel's delete; a channel's delete with a bind and an unbind; a
-  memory write with a removal; a role change with a memory write; a name
-  and role change with a removal; a delivery, a fire, a page watcher and a
-  webhook watcher each with a bind. A role change with a bind, and a memory
-  write with a bind, an unbind or a channel's delete, follow the order and
-  are not tested. The holder is locked only when there is one, and a new
+  busy run. A run's finish holds its user before its conversation, since a
+  follow-up run names them; one that a bind moved meanwhile is read again
+  and its new user held. An answer to a request holds its person before the
+  conversation (`ErrAnswererGone`, a 401, when they went). A take-over,
+  holding the schedule's or watcher's row, only tries for the person taking
+  it, and is a 409 "try again" when a bind holds them. So the paths wait on
+  each other in turn, never on each other at once. The order is written
+  once, in `store/members.go`. The pairs tested: bind and bind; a removal
+  with a bind, an unbind and a channel's delete; a channel's delete with a
+  bind and an unbind; a memory write with a removal; a role change with a
+  memory write; a name and role change with a removal; a delivery, a fire,
+  a page watcher, a webhook watcher, a run's finish, an answer and a
+  take-over each with a bind. In those last seven the bind is simulated, as
+  its lock on the user and then a write to the row the other path holds; a
+  finish's uses the real `CarryUser`. A role change with a bind, and a
+  memory write with a bind, an unbind or a channel's delete, follow the
+  order and are not tested. The holder is locked only when there is one, and a new
   user deleted while the move waits is `ErrGone`, the 409 of a binding
   that changed.
 

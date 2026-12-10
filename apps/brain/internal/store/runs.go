@@ -50,6 +50,18 @@ func (s *Store) FinishRunWithEvent(
 		// event is numbered from the session's counter, and the session is
 		// taken before any run (session_stream.go).
 		top := run.ParentRunID == nil
+		// A follow-up names the run's user; users come before the rows that
+		// name them (members.go), so a bind holding that user is waited for
+		// here, holding nothing, rather than after the session is taken.
+		if top && finish.Status != "cancelled" {
+			run, err = holdRunUser(ctx, q, run)
+			if errors.Is(err, errRunGone) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if _, err := q.LockSession(ctx, run.SessionID); err != nil {
 			return fmt.Errorf("lock session %s: %w", run.SessionID, err)
 		}
@@ -90,6 +102,39 @@ func (s *Store) FinishRunWithEvent(
 		return 0, uuid.Nil, err
 	}
 	return n, followUp, nil
+}
+
+// errRunGone is a run deleted while its finish waited for its user.
+var errRunGone = errors.New("run gone")
+
+// holdRunUser takes a key share on the user a run names and returns the run as
+// it is once that is held. A bind that moved the run to another user before
+// the hold leaves it naming someone else, or its old user deleted: the run is
+// read again and its new user held. While the share is held, no bind can move
+// the run away from its user, since a bind locks a user before it carries.
+func holdRunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error) {
+	for range 3 {
+		if run.UserID == nil {
+			return run, nil
+		}
+		held := *run.UserID
+		_, err := q.KeyShareUser(ctx, held)
+		gone := errors.Is(err, pgx.ErrNoRows)
+		if err != nil && !gone {
+			return run, fmt.Errorf("hold user %s of run %s: %w", held, run.ID, err)
+		}
+		run, err = q.GetRun(ctx, run.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return run, errRunGone
+		}
+		if err != nil {
+			return run, fmt.Errorf("read run %s: %w", run.ID, err)
+		}
+		if !gone && run.UserID != nil && *run.UserID == held {
+			return run, nil
+		}
+	}
+	return run, fmt.Errorf("run %s kept moving to another user while it finished", run.ID)
 }
 
 // carryOn starts a run for the steers a finished run never read: the same

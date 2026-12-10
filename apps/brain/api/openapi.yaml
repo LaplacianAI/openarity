@@ -1006,8 +1006,9 @@ paths:
         that role, and cover whoever the ref is bound to now. Approving the
         same sender as someone new again finds the same user: one still in
         the team keeps their name and role, and the caller must hold every
-        permission of that role too; one kept for what they said comes back
-        into the team with `new.role` and the name given, and their history.
+        permission of that role too; one kept because a history names them
+        comes back into the team with `new.role` and the name given, and
+        their history.
 
         A channel user left speaking as no sender, because their sender moved
         to someone else or was removed, is deleted, unless a history nobody
@@ -4078,12 +4079,16 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: A check refused it
+          description: |
+            A check refused it, or its maker is being moved to another user
+            just now: try again in a moment.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["the schedule's last run is still working; try again when it has finished"]
+                examples:
+                  - "the schedule's last run is still working; try again when it has finished"
+                  - "the person who made this schedule is being moved to another user; try again in a moment"
 
   /teams/{id}/schedules/{scheduleID}/take-over:
     parameters:
@@ -4120,12 +4125,16 @@ paths:
         "409":
           description: |
             It is not paused for its maker, or it answers in its maker's
-            direct messages or their own thread, which are not handed on.
+            direct messages or their own thread, which are not handed on; or
+            the caller's account is being changed just now: try again in a
+            moment.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["this schedule answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"]
+                examples:
+                  - "this schedule answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"
+                  - "your account is being changed right now; try again in a moment"
 
   /teams/{id}/schedules/{scheduleID}/fires:
     parameters:
@@ -4457,12 +4466,17 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: It is not paused for its maker, or it answers in its maker's own conversation
+          description: |
+            It is not paused for its maker, or it answers in its maker's own
+            conversation; or the caller's account is being changed just now:
+            try again in a moment.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["this watcher answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"]
+                examples:
+                  - "this watcher answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"
+                  - "your account is being changed right now; try again in a moment"
         "503":
           description: The secret store did not answer; the watcher was not taken over, and its old secret still works
           headers:

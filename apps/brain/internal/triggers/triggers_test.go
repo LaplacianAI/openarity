@@ -492,8 +492,16 @@ func TestAMakerWhoMayNoLongerRunPausesTheSchedule(t *testing.T) {
 		t.Errorf("fires = %v", f)
 	}
 
-	// An admin takes it over and resumes it as themselves.
+	// An admin takes it over and resumes it as themselves; not while a bind
+	// holds them, which is refused rather than waited for, as the schedule's
+	// row is already held.
 	admin := Who{Team: w.team, User: w.other, Manage: true}
+	bind := w.holdUser(t, w.other)
+	_, err = w.service.TakeOver(t.Context(), admin, Ref{ID: v.ID})
+	kindIs(t, err, Conflict, "try again in a moment")
+	if err := bind.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.service.TakeOver(t.Context(), admin, Ref{ID: v.ID}); err != nil {
 		t.Fatalf("TakeOver: %v", err)
 	}

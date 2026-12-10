@@ -116,6 +116,13 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		// A sender moved to another user meanwhile: the retry finds who
+		// they are now. Expected, so not an error.
+		if errors.Is(err, ErrSenderGone) {
+			h.logger.Info("gateway: delivery retried, the sender's user moved", "channel_id", channel.ID)
+			http.Error(w, "try again", http.StatusInternalServerError)
+			return
+		}
 		if err != nil {
 			h.logger.Error("gateway: deliver", "channel_id", channel.ID, "error", err)
 			http.Error(w, "try again", http.StatusInternalServerError)

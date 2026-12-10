@@ -28,8 +28,9 @@ func NewReceiver(logger *slog.Logger, s Senders, reg Registry, sink Sink, kick K
 }
 
 // Receive returns ErrTeamDeleted when the channel's team has gone, and any
-// other error when a retry could help: nothing it wrote is lost by asking
-// again, since every write here is idempotent.
+// other error when a retry could help, ErrSenderGone among them (a sender
+// moved to another user since they were resolved): nothing it wrote is lost
+// by asking again, since every write here is idempotent.
 func (r *Receiver) Receive(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound, files Files) error {
 	deliveries, err := r.resolve(ctx, p, ch, msgs)
 	if err != nil {

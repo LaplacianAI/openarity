@@ -135,7 +135,7 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 	var d Delivered
 	refused := false
 	if err := i.store.InTx(ctx, func(q Queries) error {
-		live, err := hold(ctx, q, ch, m.UserID)
+		live, err := holdForDelivery(ctx, q, ch, m.UserID)
 		if err != nil {
 			return err
 		}
@@ -167,7 +167,7 @@ func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error 
 		refused := false
 		var out outcome
 		if err := i.store.InTx(ctx, func(q Queries) error {
-			live, err := hold(ctx, q, ch, m.UserID)
+			live, err := holdForDelivery(ctx, q, ch, m.UserID)
 			if err != nil {
 				return err
 			}
@@ -216,10 +216,11 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 	}
 }
 
-// hold takes what a delivery holds before it writes, in order: the channel,
-// its team (false when the team is deleted), and the sender's user
-// (ErrSenderGone when they were deleted since they were resolved).
-func hold(ctx context.Context, q Queries, ch Channel, userID uuid.UUID) (bool, error) {
+// holdForDelivery takes what a delivery holds before it writes, in the order
+// of store/members.go: the channel, its team (false when the team is
+// deleted), and the sender's user (ErrSenderGone when they were deleted since
+// they were resolved).
+func holdForDelivery(ctx context.Context, q Queries, ch Channel, userID uuid.UUID) (bool, error) {
 	if _, err := q.ShareChannel(ctx, ch.ID); err != nil {
 		return false, fmt.Errorf("hold channel %s: %w", ch.ID, err)
 	}

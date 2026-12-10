@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -179,27 +178,16 @@ func TestAMemberChangeWaitsForTheTeamsLock(t *testing.T) {
 	}()
 
 	// Waiting is seen in Postgres, not guessed from a sleep: the change's
-	// backend is blocked on a lock while the holder's transaction is open.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			t.Fatalf("the change finished while the team was locked: %v", err)
-		default:
-		}
-		var waiting int
-		if err := watcher.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			AND query LIKE '%FROM teams WHERE id = $1 FOR UPDATE%'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the change neither waited for the lock nor finished")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// backend is blocked on a lock the holder's transaction holds.
+	var pid int32
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	waitBlockedBy(t, watcher, pid)
+	select {
+	case err := <-done:
+		t.Fatalf("the change finished while the team was locked: %v", err)
+	default:
 	}
 
 	if err := tx.Commit(t.Context()); err != nil {

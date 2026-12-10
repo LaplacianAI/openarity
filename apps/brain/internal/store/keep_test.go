@@ -20,55 +20,39 @@ var keeps = []struct {
 	seed func(t *testing.T, s *Store, team, channel, user uuid.UUID)
 }{
 	{"messages.user_id", func(t *testing.T, s *Store, team, channel, user uuid.UUID) {
-		group := keepScalar(t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'k@g.us', 'group') RETURNING id`, team, channel)
-		keepExec(t, s, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text) VALUES ($1, $2, $3, 'K1', 'hi')`, channel, group, user)
+		group := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'k@g.us', 'group') RETURNING id`, team, channel)
+		exec(t, s, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text) VALUES ($1, $2, $3, 'K1', 'hi')`, channel, group, user)
 	}},
 	{"sessions.user_id", func(t *testing.T, s *Store, team, channel, user uuid.UUID) {
-		keepExec(t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id) VALUES ($1, $2, 'k@s.whatsapp.net', 'direct', $3)`, team, channel, user)
+		exec(t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id) VALUES ($1, $2, 'k@s.whatsapp.net', 'direct', $3)`, team, channel, user)
 	}},
 	{"runs.user_id", func(t *testing.T, s *Store, team, channel, user uuid.UUID) {
 		keepRun(t, s, team, channel, &user)
 	}},
 	{"schedules.created_by", func(t *testing.T, s *Store, team, _, user uuid.UUID) {
-		keepExec(t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		exec(t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
 			VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day')`, team, user)
 	}},
 	{"watchers.created_by", func(t *testing.T, s *Store, team, _, user uuid.UUID) {
-		keepExec(t, s, `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
+		exec(t, s, `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
 			VALUES (gen_random_uuid(), $1, $2, true, 'Gate', 'o', 'webhook', $3, 'waiting_secret')`, team, user, "hook-"+uuid.NewString()[:16])
 	}},
 	{"run_feedback.user_id", func(t *testing.T, s *Store, team, channel, user uuid.UUID) {
 		run := keepRun(t, s, team, channel, nil)
-		keepExec(t, s, `INSERT INTO run_feedback (run_id, team_id, user_id, value, via) VALUES ($1, $2, $3, 'up', 'dashboard')`, run, team, user)
+		exec(t, s, `INSERT INTO run_feedback (run_id, team_id, user_id, value, via) VALUES ($1, $2, $3, 'up', 'dashboard')`, run, team, user)
 	}},
 	{"memory_requests.user_id", func(t *testing.T, s *Store, team, _, user uuid.UUID) {
-		keepExec(t, s, `INSERT INTO memory_requests (team_id, user_id, scope, text) VALUES ($1, $2, 'user', 'walks at six')`, team, user)
+		exec(t, s, `INSERT INTO memory_requests (team_id, user_id, scope, text) VALUES ($1, $2, 'user', 'walks at six')`, team, user)
 	}},
 }
 
 func keepRun(t *testing.T, s *Store, team, channel uuid.UUID, user *uuid.UUID) uuid.UUID {
 	t.Helper()
-	group := keepScalar(t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, $3, 'group') RETURNING id`,
+	group := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, $3, 'group') RETURNING id`,
 		team, channel, uuid.NewString()+"@g.us")
 	id := uuid.New()
-	keepExec(t, s, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, reply_to_channel, user_id)
+	exec(t, s, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, reply_to_channel, user_id)
 		VALUES ($1, $2, $3, $1, 'hub', 'hi', true, true, $4)`, id, team, group, user)
-	return id
-}
-
-func keepExec(t *testing.T, s *Store, sql string, args ...any) {
-	t.Helper()
-	if _, err := s.pool.Exec(t.Context(), sql, args...); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-}
-
-func keepScalar(t *testing.T, s *Store, sql string, args ...any) uuid.UUID {
-	t.Helper()
-	var id uuid.UUID
-	if err := s.pool.QueryRow(t.Context(), sql, args...).Scan(&id); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
 	return id
 }
 
@@ -106,9 +90,10 @@ func TestEachRowThatKeepsAChannelUserKeepsThem(t *testing.T) {
 	})
 }
 
-// Every foreign key to users whose delete takes the row with the user, and
-// every one this file seeds, is in DeleteLostChannelUser's list, and the list
-// names nothing else: a table added later that would lose a channel user's
+// Every foreign key to users that does more on a user's delete than clear
+// the column (cascading takes the row with the user; NO ACTION and RESTRICT
+// refuse the delete), and every one this file seeds, is in
+// DeleteLostChannelUser's list, and the list names nothing else: a table added later that would lose a channel user's
 // history with them fails this until the list keeps them, or settled says
 // why not.
 func TestTheKeepRuleNamesEveryHistoryADeleteWouldTake(t *testing.T) {

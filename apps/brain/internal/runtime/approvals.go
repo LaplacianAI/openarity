@@ -19,6 +19,8 @@ var (
 	// ErrExpired is a request answered after its time: it is marked expired
 	// rather than decided, and its run is resumed with that.
 	ErrExpired = errors.New("the request expired before it was answered")
+	// ErrAnswererGone is a person deleted before their answer was written.
+	ErrAnswererGone = errors.New("the person answering is no longer a user")
 )
 
 // Resumed is a run queued again because nothing of its tree waits any more:
@@ -45,9 +47,9 @@ type decision struct {
 	Allowed func(db.Approval) error
 }
 
-// decideApproval answers a request, in one transaction: the session taken
-// first, as every writer of a run's events takes it, then the request, held
-// until the answer is written; the answer, its event on the asking run, and
+// decideApproval answers a request, in one transaction: the person answering
+// held first, then the session, as every writer of a run's events takes it,
+// then the request, held until the answer is written; the answer, its event on the asking run, and
 // the root run queued again when nothing of its tree waits any more. A
 // request past its time is marked expired instead, and the run resumes with
 // that: ErrExpired, committed. Anything else no longer pending is
@@ -62,6 +64,18 @@ func decideApproval(ctx context.Context, s TxStore, d decision) (db.Approval, *R
 		found, err := q.GetApproval(ctx, db.GetApprovalParams{ID: d.ID, TeamID: d.TeamID})
 		if err != nil {
 			return err
+		}
+		// The answer names its person, and users come before the rows that
+		// name them (store/members.go): a sender's bind holding them is
+		// waited for here, before the session is taken.
+		if d.By != uuid.Nil {
+			_, err := q.KeyShareUser(ctx, d.By)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrAnswererGone
+			}
+			if err != nil {
+				return fmt.Errorf("hold user %s: %w", d.By, err)
+			}
 		}
 		if _, err := q.LockRunSession(ctx, found.RunID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", found.RunID, err)

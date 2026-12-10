@@ -80,7 +80,9 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 	}
 }
 
-// waitBlockedBy waits until a backend waits on a lock pid holds.
+// waitBlockedBy waits until a backend waits on a lock pid holds. raw is a
+// connection outside pid's transaction: pg_stat_activity is read once per
+// transaction.
 func waitBlockedBy(t *testing.T, raw *pgx.Conn, pid int32) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -93,5 +95,5 @@ func waitBlockedBy(t *testing.T, raw *pgx.Conn, pid int32) {
 			return
 		}
 	}
-	t.Fatal("nothing waited for the bind")
+	t.Fatal("nothing waited on the held locks")
 }

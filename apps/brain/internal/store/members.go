@@ -20,14 +20,24 @@ type MayReadAll func(ctx context.Context) (bool, error)
 // asks it in the transaction, of the role a sender's own user keeps.
 type MayGrant func(ctx context.Context, role string) (bool, error)
 
-// Every path that takes more than one of these locks takes them in one
-// order: the channel, its team, the users, then the rows that name them
-// (memberships, senders, conversations). Elsewhere: a memory write takes
-// the team, the user, then the membership (memory.ownerIn); a role change
-// the team first (UpdateMember); a delivered message the channel, team and
-// sender before its conversation (gateway.hold); a fire, holding its
-// schedule's row, only tries for its maker (triggers.gateOf). None waits on
-// a path that waits on it. DECISIONS.md says which pairs are tested.
+// The lock order, stated here only; elsewhere a comment points here. Every
+// path that takes more than one of these locks takes them in one order: the
+// channel, its team, the users, then the rows that name them (memberships,
+// senders, conversations, runs, requests, schedules, watchers):
+//
+//   - a memory write: the team, the user, then the membership (memory.ownerIn);
+//   - a role change: the team first, the rename before the role (UpdateMember);
+//   - a delivered message: the channel, the team and the sender's user, then
+//     its conversation (gateway.holdForDelivery);
+//   - a run's finish: its user, then its conversation (holdRunUser);
+//   - an answer to a request: its person, then the conversation
+//     (runtime.decideApproval);
+//   - a fire, or a take-over, already holding its schedule's or watcher's
+//     row: only tries for the user, and lets go when a bind holds them
+//     (triggers.gateOf, triggers.holdTaker).
+//
+// None waits on a path that waits on it. DECISIONS.md says which pairs are
+// tested, and how.
 
 // BindSender is ApproveSender. When it moved the last binding of a channel
 // user, their history goes to the new user, and they are deleted, or kept

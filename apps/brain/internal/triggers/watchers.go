@@ -631,6 +631,9 @@ func (s *Service) TakeOverWatcher(ctx context.Context, who Who, ref Ref) (Watche
 			return refuse(Conflict, "this watcher answers in its maker's direct messages or their own thread, "+
 				"so it cannot be handed on; delete it and make another")
 		}
+		if err := holdTaker(ctx, q, who.User); err != nil {
+			return err
+		}
 		if err := mayRun(ctx, q, row.TeamID, who.User, Forbidden,
 			"you may not start runs in this team, so a watcher taken over by you could not run"); err != nil {
 			return err

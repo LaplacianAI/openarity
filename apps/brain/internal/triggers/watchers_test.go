@@ -598,6 +598,14 @@ func TestAWatcherIsTakenOverAsAScheduleIs(t *testing.T) {
 	_, err := w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "only a paused watcher")
 	w.exec(t, `UPDATE watchers SET status = 'paused', paused_reason = 'maker_gone', next_check_at = NULL WHERE id = $1`, v.ID)
+	// A bind holding the admin's user: refused rather than waited for, as
+	// the watcher's row is already held; nothing changes.
+	bind := w.holdUser(t, w.other)
+	_, err = w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
+	kindIs(t, err, Conflict, "try again in a moment")
+	if err := bind.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	got, err := w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
 	if err != nil || got.CreatedBy == nil || *got.CreatedBy != w.other {
 		t.Fatalf("taken over = %v, %v", got.CreatedBy, err)

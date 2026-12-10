@@ -15,8 +15,8 @@ const (
 	settleSenderlessChannelUsers = 20261226090000
 )
 
-// Channel users a deleted channel left as members are settled: one who said
-// nothing is deleted, one who said something leaves the team with what it
+// Channel users a deleted channel left as members are settled: one nothing
+// names is deleted, one something names leaves the team with what it
 // remembers about them, and one still speaking is left alone.
 func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 	s := migrationStore(t)

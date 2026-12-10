@@ -135,12 +135,14 @@ func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Ti
 		return gate{outcome: skippedMaker, pause: MakerGone}, nil
 	}
 	// The maker's user is held before any row naming them is written, as
-	// every path takes users before their rows. A bind moving the maker's
-	// sender holds them and waits for this trigger's row, which this
-	// transaction holds, so this one does not wait for it.
-	if _, err := q.TryKeyShareUser(ctx, *t.maker); errors.Is(err, pgx.ErrNoRows) {
+	// every path takes users before their rows (store/members.go). A bind
+	// moving the maker's sender holds them and waits for this trigger's row,
+	// which this transaction holds, so this one does not wait for it.
+	_, err := q.TryKeyShareUser(ctx, *t.maker)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return gate{held: true}, nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return gate{}, fmt.Errorf("hold the %s's maker: %w", t.noun, err)
 	}
 	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: t.team, UserID: *t.maker, Action: runWrite})
@@ -191,4 +193,19 @@ func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Ti
 		return gate{}, fmt.Errorf("check the %s's last run: %w", t.noun, err)
 	}
 	return gate{session: session}, nil
+}
+
+// holdTaker holds the person taking a schedule or watcher over, before its
+// rows are rewritten to name them (the order in store/members.go). The
+// trigger's row is already held, so a bind holding them is not waited for:
+// the take-over is refused, to be tried again.
+func holdTaker(ctx context.Context, q *db.Queries, user uuid.UUID) error {
+	_, err := q.TryKeyShareUser(ctx, user)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return refuse(Conflict, "your account is being changed right now; try again in a moment")
+	}
+	if err != nil {
+		return fmt.Errorf("hold the person taking over: %w", err)
+	}
+	return nil
 }

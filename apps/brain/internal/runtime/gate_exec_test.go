@@ -239,7 +239,11 @@ func TestARequestIsAnsweredOnceAndOnlyByWhoMay(t *testing.T) {
 	f.mustExecute(t)
 	req := f.request(t)
 
-	ana := uuid.New()
+	var ana uuid.UUID
+	if err := f.raw.QueryRow(t.Context(),
+		`INSERT INTO users (issuer, subject) VALUES ('dev', 'ana') RETURNING id`).Scan(&ana); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
 	if _, err := Decide(t.Context(), f.store, &resumes{}, Answer{
 		ApprovalID: req.ID, TeamID: f.team, By: ana, Approve: true, Via: "dashboard", MaySelf: true,
 	}); !errors.Is(err, ErrNotAllowed) {
