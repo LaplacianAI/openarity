@@ -7,16 +7,20 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   CircleX,
+  Download,
   FileArchive,
   FileAudio,
   File as FileIcon,
   FileImage,
   FileText,
+  FileVideo,
+  LoaderCircle,
+  Play,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { isPicture, splitName } from "@/lib/attach";
+import { isPicture, playable, splitName } from "@/lib/attach";
 import { fileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -26,11 +30,13 @@ function KindIcon({ mediaType, className }: { mediaType: string; className?: str
     ? FileImage
     : t.startsWith("audio/")
       ? FileAudio
-      : t.includes("zip")
-        ? FileArchive
-        : t === "application/pdf" || t.startsWith("text/") || t === ""
-          ? FileText
-          : FileIcon;
+      : t.startsWith("video/")
+        ? FileVideo
+        : t.includes("zip")
+          ? FileArchive
+          : t === "application/pdf" || t.startsWith("text/") || t === ""
+            ? FileText
+            : FileIcon;
   return <Icon aria-hidden className={cn("size-3.5 shrink-0", className)} />;
 }
 
@@ -46,12 +52,13 @@ function Name({ name }: { name: string }) {
 
 /**
  * An object URL for bytes this page holds, revoked when the component that
- * drew them goes. Typed as a raster picture, so the browser draws it as one.
+ * drew them goes. Typed as a raster picture, a sound or a video, so the
+ * browser draws or plays it as one and never as a page.
  */
 function useObjectURL(bytes: Blob | null | undefined, mediaType: string): string | null {
   const [url, setURL] = useState<string | null>(null);
   useEffect(() => {
-    if (!bytes || !isPicture(mediaType)) return;
+    if (!bytes || !(isPicture(mediaType) || playable(mediaType))) return;
     const made = URL.createObjectURL(bytes.slice(0, bytes.size, mediaType.toLowerCase()));
     setURL(made);
     return () => {
@@ -223,6 +230,166 @@ export function SentPicture({
         </span>
       )}
     </button>
+  );
+}
+
+const pressable =
+  "transition-[background-color,scale] duration-(--dur-press) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.97] motion-reduce:active:scale-100";
+
+/**
+ * A sound or a video sent with a message. Nothing is fetched until play is
+ * pressed, so a conversation of large clips costs nothing to open; then its
+ * bytes are fetched with the token, as a link could not be, and the
+ * browser's own player plays them from memory, where seeking needs nothing
+ * of the brain. Download stays beside it. If the bytes never come, it is a
+ * chip that downloads.
+ */
+export function SentMedia({
+  id,
+  name,
+  size,
+  mediaType,
+  load,
+  onOpen,
+}: {
+  id: string;
+  name: string;
+  size: number;
+  mediaType: string;
+  load: () => Promise<Blob>;
+  onOpen: () => void;
+}) {
+  const kind = playable(mediaType) ?? "audio";
+  const [asked, setAsked] = useState(false);
+  const bytes = useQuery({
+    queryKey: ["attachment-bytes", id],
+    queryFn: load,
+    enabled: asked,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  const url = useObjectURL(bytes.data, mediaType);
+  const player = useRef<HTMLMediaElement | null>(null);
+  // Pressed once, it plays as soon as it can; a browser that holds autoplay
+  // back leaves the player's own button to press.
+  useEffect(() => {
+    if (url)
+      Promise.resolve()
+        .then(() => player.current?.play())
+        .catch(() => {});
+  }, [url]);
+
+  if (bytes.isError)
+    return <SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />;
+
+  const download = (
+    <button
+      type="button"
+      aria-label={`Download ${name}`}
+      onClick={onOpen}
+      className={cn(
+        "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground",
+        pressable,
+      )}
+    >
+      <Download aria-hidden className="size-3.5" />
+    </button>
+  );
+  const caption = (
+    <span className="flex min-w-0 items-center gap-1.5 text-xs">
+      <Name name={name} />
+      <span className="shrink-0 text-muted-foreground tabular-nums">{fileSize(size)}</span>
+    </span>
+  );
+  const loading = asked && !url;
+
+  if (kind === "video") {
+    return (
+      <figure className="w-80 max-w-full space-y-1">
+        {url ? (
+          // biome-ignore lint/a11y/useMediaCaption: a tool's clip comes with no captions to give.
+          <video
+            ref={(el) => {
+              player.current = el;
+            }}
+            src={url}
+            controls
+            playsInline
+            aria-label={name}
+            className="aspect-video w-full rounded-lg bg-muted ring-1 ring-sheet-edge transition-opacity duration-(--dur-press) ease-(--ease-out) starting:opacity-0"
+          />
+        ) : (
+          <button
+            type="button"
+            aria-label={loading ? `Loading ${name}` : `Play ${name}`}
+            aria-busy={loading || undefined}
+            disabled={loading}
+            onClick={() => setAsked(true)}
+            className={cn(
+              "group grid aspect-video w-full place-items-center rounded-lg bg-muted ring-1 ring-sheet-edge ring-inset hover:bg-foreground/8 disabled:cursor-progress",
+              pressable,
+            )}
+          >
+            <span className="grid size-10 place-items-center rounded-full bg-background ring-1 ring-sheet-edge">
+              {loading ? (
+                <LoaderCircle
+                  aria-hidden
+                  className="size-4 animate-spin motion-reduce:animate-none"
+                />
+              ) : (
+                <Play aria-hidden className="size-4 translate-x-px fill-current" />
+              )}
+            </span>
+          </button>
+        )}
+        <figcaption className="flex items-center justify-between gap-2">
+          {caption}
+          {download}
+        </figcaption>
+      </figure>
+    );
+  }
+
+  return (
+    <div className="flex w-80 max-w-full flex-col gap-1">
+      <div className={cn(chip, "h-9 w-full gap-1 pr-0.5 pl-0.5")}>
+        {url ? null : (
+          <button
+            type="button"
+            aria-label={loading ? `Loading ${name}` : `Play ${name}`}
+            aria-busy={loading || undefined}
+            disabled={loading}
+            onClick={() => setAsked(true)}
+            className={cn(
+              "grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted disabled:cursor-progress",
+              pressable,
+            )}
+          >
+            {loading ? (
+              <LoaderCircle
+                aria-hidden
+                className="size-3.5 animate-spin motion-reduce:animate-none"
+              />
+            ) : (
+              <Play aria-hidden className="size-3.5 fill-current" />
+            )}
+          </button>
+        )}
+        <span className="min-w-0 flex-1 pl-1">{caption}</span>
+        {download}
+      </div>
+      {url ? (
+        // biome-ignore lint/a11y/useMediaCaption: a tool's sound comes with no captions to give.
+        <audio
+          ref={(el) => {
+            player.current = el;
+          }}
+          src={url}
+          controls
+          aria-label={name}
+          className="h-9 w-full transition-opacity duration-(--dur-press) ease-(--ease-out) starting:opacity-0"
+        />
+      ) : null}
+    </div>
   );
 }
 

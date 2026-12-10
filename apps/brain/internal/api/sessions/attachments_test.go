@@ -194,12 +194,19 @@ func TestWhatRendersInPlaceAndWhatDownloads(t *testing.T) {
 		"image/gif":                 "inline",
 		"image/webp":                "inline",
 		"text/plain; charset=utf-8": "inline",
+		// Sound and video a tool made play in place; nothing in them runs.
+		"audio/mpeg": "inline",
+		"audio/wave": "inline",
+		"video/mp4":  "inline",
+		"video/webm": "inline",
 
-		// A same-origin PDF runs JavaScript in every major viewer, and a zip
-		// gains nothing from opening in place.
-		"application/pdf": "attachment",
-		"application/zip": "attachment",
-		"audio/mpeg":      "attachment",
+		// A same-origin PDF runs JavaScript in every major viewer, HTML and
+		// SVG run it themselves, and a zip gains nothing from opening in place.
+		"application/pdf":          "attachment",
+		"application/zip":          "attachment",
+		"text/html; charset=utf-8": "attachment",
+		"image/svg+xml":            "attachment",
+		"video/quicktime":          "attachment",
 
 		// Nothing we wrote, so it downloads.
 		"application/octet-stream": "attachment",

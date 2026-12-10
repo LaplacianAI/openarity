@@ -3293,6 +3293,102 @@ describe("writing in a conversation", () => {
     expect(seen.filter((x) => x.path.endsWith("/attachments/p1")).length).toBeGreaterThanOrEqual(1);
   });
 
+  // A clip may be 100 MB: nothing is fetched until play is pressed, then the
+  // browser's own player plays it from memory, and download stays beside it.
+  it("plays a sound or a video only once pressed, and downloads it beside", async () => {
+    const mp4 = { id: "v1", filename: "demo.mp4", media_type: "video/mp4", size: 12 << 20 };
+    const mp3 = { id: "a1", filename: "narration.mp3", media_type: "audio/mpeg", size: 3 << 20 };
+    const mov = { id: "q1", filename: "take.mov", media_type: "video/quicktime", size: 40 };
+    const seen = writer({
+      [SESSION]: { body: MINE },
+      [CONVO]: () =>
+        conversation(
+          sf("message", {
+            id: "m1",
+            user_id: ME,
+            parts: [
+              { type: "file", file: mp4 },
+              { type: "file", file: mp3 },
+              { type: "file", file: mov },
+            ],
+          }),
+        ),
+      "GET /teams/{id}/sessions/{sid}/attachments/{aid}": { text: "CLIP" },
+    });
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => "blob:clip"),
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const fetched = (id: string) => seen.filter((x) => x.path.endsWith(`/attachments/${id}`));
+    await open("?tab=messages");
+
+    const media = await screen.findByRole("list", { name: "Sound and video sent" });
+    const play = within(media).getByRole("button", { name: "Play demo.mp4" });
+    expect(within(media).getByRole("button", { name: "Play narration.mp3" })).toBeInTheDocument();
+    // A format the page does not play stays a file to download; one it plays is not also a chip.
+    const chips = screen.getByRole("list", { name: "Files sent" });
+    expect(
+      within(chips)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Download take.mov"]);
+    expect(fetched("v1")).toHaveLength(0);
+    expect(fetched("a1")).toHaveLength(0);
+
+    await userEvent.click(play);
+    const video = await within(media).findByLabelText("demo.mp4", { selector: "video" });
+    expect(video).toHaveAttribute("src", "blob:clip");
+    expect(video).toHaveAttribute("controls");
+    expect(fetched("v1").length).toBeGreaterThanOrEqual(1);
+    expect(fetched("a1")).toHaveLength(0);
+
+    await userEvent.click(within(media).getByRole("button", { name: "Play narration.mp3" }));
+    const audio = await within(media).findByLabelText("narration.mp3", { selector: "audio" });
+    expect(audio).toHaveAttribute("src", "blob:clip");
+
+    await userEvent.click(within(media).getByRole("button", { name: "Download narration.mp3" }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+  });
+
+  it("names a clip as a file to download when its bytes can't be read", async () => {
+    writer({
+      [SESSION]: { body: MINE },
+      [CONVO]: () =>
+        conversation(
+          sf("message", {
+            id: "m1",
+            user_id: ME,
+            parts: [
+              {
+                type: "file",
+                file: { id: "v1", filename: "demo.webm", media_type: "video/webm", size: 2048 },
+              },
+            ],
+          }),
+        ),
+      "GET /teams/{id}/sessions/{sid}/attachments/{aid}": { status: 404, text: "gone" },
+    });
+    await open("?tab=messages");
+    const media = await screen.findByRole("list", { name: "Sound and video sent" });
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.webm" }));
+    expect(
+      await within(media).findByRole("button", { name: "Download demo.webm" }),
+    ).toBeInTheDocument();
+    // It falls back to one chip that downloads: no player, nothing left loading.
+    await waitFor(() =>
+      expect(
+        within(media)
+          .getAllByRole("button")
+          .map((b) => b.getAttribute("aria-label")),
+      ).toEqual(["Download demo.webm"]),
+    );
+    expect(media.querySelector("video")).toBeNull();
+  });
+
   it("names a picture as a file when its bytes can't be read", async () => {
     writer({
       [SESSION]: { body: MINE },

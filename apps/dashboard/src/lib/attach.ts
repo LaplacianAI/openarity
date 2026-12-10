@@ -68,6 +68,21 @@ export function isPicture(mediaType: string): boolean {
   return IMAGES.has(mediaType.toLowerCase());
 }
 
+/** The sound and video the page plays, as the brain stores a tool's files. */
+const PLAYABLE: Record<string, "audio" | "video"> = {
+  "audio/mpeg": "audio",
+  "audio/wave": "audio",
+  "audio/wav": "audio",
+  "video/mp4": "video",
+  "video/webm": "video",
+};
+
+/** Whether the page plays this file in place, and as what; null downloads it. */
+export function playable(mediaType: string): "audio" | "video" | null {
+  const bare = mediaType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return PLAYABLE[bare] ?? null;
+}
+
 /**
  * How far each file has gone, 0 to 1, from how much of the whole body has.
  * The files go in order, so the share sent fills them one after another; the

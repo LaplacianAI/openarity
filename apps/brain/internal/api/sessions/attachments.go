@@ -38,12 +38,20 @@ func downloadBudget(size int64) time.Duration {
 	return downloadBase + time.Duration(max(size, 0)/downloadMinRate)*time.Second
 }
 
+// renderable are the types a browser shows in place without running
+// anything of the file's: pictures, plain text, and the sound and video a
+// tool makes, which play in the page. HTML, SVG and PDF can run script on
+// this origin, so they download.
 var renderable = map[string]bool{
 	"image/png":  true,
 	"image/jpeg": true,
 	"image/gif":  true,
 	"image/webp": true,
 	"text/plain": true,
+	"audio/mpeg": true,
+	"audio/wave": true,
+	"video/mp4":  true,
+	"video/webm": true,
 }
 
 func (h *handler) listAttachments(w http.ResponseWriter, r *http.Request) {

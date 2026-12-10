@@ -21,14 +21,14 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
-import { SentChip, SentPicture } from "@/components/file-chip";
+import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
 import { LiveBadge, StatusPill } from "@/components/status";
 import { Mono } from "@/components/ui-bits";
 import { fromStream } from "@/lib/approvals";
-import { isPicture } from "@/lib/attach";
+import { isPicture, playable } from "@/lib/attach";
 import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
@@ -120,8 +120,8 @@ export type SentFiles = {
 export type SentFileItem = SessionEventFile & { key?: string };
 
 /**
- * Files sent: pictures as tiles, then the rest as chips, each kind in the
- * order sent. `who` names whose they are, for the lists' labels.
+ * Files sent: pictures as tiles, sound and video as players, then the rest
+ * as chips, each kind in the order sent. `who` names whose they are, for the lists' labels.
  */
 export function SentFilesView({
   sent,
@@ -134,7 +134,8 @@ export function SentFilesView({
 }) {
   if (sent.length === 0) return null;
   const pictures = files ? sent.filter((f) => isPicture(f.media_type)) : [];
-  const others = sent.filter((f) => !pictures.includes(f));
+  const media = files ? sent.filter((f) => playable(f.media_type)) : [];
+  const others = sent.filter((f) => !pictures.includes(f) && !media.includes(f));
   return (
     <div className="mt-2 space-y-1.5">
       {pictures.length > 0 && files ? (
@@ -142,6 +143,22 @@ export function SentFilesView({
           {pictures.map((f) => (
             <li key={f.key ?? f.id}>
               <SentPicture
+                id={f.id}
+                name={f.filename}
+                size={f.size}
+                mediaType={f.media_type}
+                load={() => files.load(f)}
+                onOpen={() => files.open(f)}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {media.length > 0 && files ? (
+        <ul aria-label={`Sound and video${who} sent`} className="flex flex-wrap gap-1.5">
+          {media.map((f) => (
+            <li key={f.key ?? f.id} className="min-w-0">
+              <SentMedia
                 id={f.id}
                 name={f.filename}
                 size={f.size}
