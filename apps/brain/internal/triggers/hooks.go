@@ -381,7 +381,7 @@ func deliver(ctx context.Context, q *db.Queries, row *db.Watcher, fresh *pending
 	switch {
 	case err != nil:
 		return delivered{}, err
-	case g.busy, g.held:
+	case g.busy, g.makerBusy:
 		return hold(checkHeld)
 	case g.outcome == skippedCap:
 		return hold(skippedCap)

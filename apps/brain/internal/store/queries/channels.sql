@@ -37,8 +37,7 @@ DELETE FROM channels WHERE id = $1;
 SELECT id FROM channels WHERE id = $1 FOR UPDATE;
 
 -- ShareChannel is the first lock a sender's bind takes, the channel's, and
--- its team, whose lock the bind takes next. Locks go channel, team, users,
--- memberships, senders, in every path that takes more than one.
+-- its team, whose lock the bind takes next (the order in store/members.go).
 -- name: ShareChannel :one
 SELECT team_id FROM channels WHERE id = $1 FOR KEY SHARE;
 

@@ -552,9 +552,9 @@ func ownerIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error 
 		}
 		return nil
 	case User:
-		// The team, the user, then their membership, as every path that
-		// takes more than one of them does (store's members.go): a removal
-		// or a role change waits on this, or this on it, never both.
+		// The team, the user, then their membership, in the order of
+		// store/members.go: a removal or a role change waits on this, or
+		// this on it, never both.
 		if err := q.KeyShareTeam(ctx, team); err != nil {
 			return fmt.Errorf("locking the team: %w", err)
 		}

@@ -49,11 +49,11 @@ type decision struct {
 
 // decideApproval answers a request, in one transaction: the person answering
 // held first, then the session, as every writer of a run's events takes it,
-// then the request, held until the answer is written; the answer, its event on the asking run, and
-// the root run queued again when nothing of its tree waits any more. A
-// request past its time is marked expired instead, and the run resumes with
-// that: ErrExpired, committed. Anything else no longer pending is
-// ErrNotPending, with the request as it stands.
+// then the request, held until the answer is written; the answer, its event
+// on the asking run, and the root run queued again when nothing of its tree
+// waits any more. A request past its time is marked expired instead, and the
+// run resumes with that: ErrExpired, committed. Anything else no longer
+// pending is ErrNotPending, with the request as it stands.
 func decideApproval(ctx context.Context, s TxStore, d decision) (db.Approval, *Resumed, error) {
 	var (
 		out     db.Approval

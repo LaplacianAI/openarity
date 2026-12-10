@@ -12,8 +12,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// The locks a sender's bind takes, in the order every path takes them
-// (members.go): the channel, its team, then the users it settles.
+// The locks a sender's bind takes, in the order of members.go.
 
 // shareChannel takes a bind's first locks, the channel's and its team's
 // (ShareChannel, KeyShareTeam). A channel deleted meanwhile is ErrGone.

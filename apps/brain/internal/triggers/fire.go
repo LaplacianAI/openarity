@@ -137,7 +137,7 @@ func (f *Firer) putOff(ctx context.Context, bad *fireFailed) error {
 	return nil
 }
 
-// errMakerHeld is a fire whose maker a bind holds (gate.held): it rolls
+// errMakerHeld is a fire whose maker a bind holds (gate.makerBusy): it rolls
 // back, letting the bind go on, and fires on the next try.
 var errMakerHeld = errors.New("the schedule's maker is being moved to another user")
 
@@ -275,7 +275,7 @@ func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot w
 	switch {
 	case err != nil:
 		return started{}, err
-	case g.held:
+	case g.makerBusy:
 		return started{}, errMakerHeld
 	case g.busy:
 		return started{outcome: skippedBusy}, record(skippedBusy)

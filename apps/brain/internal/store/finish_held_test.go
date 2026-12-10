@@ -2,6 +2,7 @@ package store
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -9,10 +10,15 @@ import (
 )
 
 // A run that finishes with a message left over starts a follow-up naming its
-// user. A bind holding that user, which then carries the user's conversation,
-// is waited for before the session is taken: the finish holds nothing the bind
-// wants, so neither is broken off as a deadlock, and the follow-up names the
-// user the run was carried to.
+// user, and a cancelled one a schedule started still counts on the schedule
+// its user made. A bind holding that user, which then carries the user's
+// rows, is waited for before the session is taken: the finish holds nothing
+// the bind wants, so neither is broken off as a deadlock, and a follow-up
+// names the user the run was carried to.
+//
+// CarryUser rewrites the user's schedules and conversations in one
+// statement, in no promised order; the cancelled row has the bind take the
+// schedule first, the order that would deadlock a finish holding the session.
 func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 	t.Parallel()
 
@@ -20,10 +26,12 @@ func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 		name      string
 		dashboard bool // carryOn rather than answerChannel
 		deleteOld bool // the bind deletes the user it carried from
+		cancelled bool // a schedule's run, cancelled: counted, no follow-up
 	}{
 		{name: "channel"},
 		{name: "channel-deleted", deleteOld: true},
 		{name: "dashboard", dashboard: true},
+		{name: "cancelled-scheduled", cancelled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -48,6 +56,14 @@ func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 			if err := s.AddSteer(t.Context(), db.AddSteerParams{RunID: r.ID, Text: "one more thing"}); err != nil {
 				t.Fatalf("AddSteer: %v", err)
 			}
+			var schedule uuid.UUID
+			if tc.cancelled {
+				schedule = scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+					VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+					c.team, c.user)
+				exec(t, s, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) VALUES ($1, $2, now(), 'started', $3)`,
+					schedule, c.team, r.ID)
+			}
 
 			bind, err := s.pool.Begin(t.Context())
 			if err != nil {
@@ -58,6 +74,11 @@ func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 			if _, err := bq.LockUsers(t.Context(), []uuid.UUID{c.user, to}); err != nil {
 				t.Fatalf("LockUsers: %v", err)
 			}
+			if tc.cancelled {
+				if _, err := bind.Exec(t.Context(), `UPDATE schedules SET created_by = $1 WHERE id = $2`, to, schedule); err != nil {
+					t.Fatalf("the bind carrying the schedule: %v", err)
+				}
+			}
 
 			type result struct {
 				followUp uuid.UUID
@@ -65,10 +86,14 @@ func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 			}
 			finished := make(chan result, 1)
 			go func() {
-				out := "Done."
-				_, followUp, err := s.FinishRunWithEvent(t.Context(),
-					db.FinishRunParams{ID: r.ID, Worker: "w-1", Status: "succeeded", Output: &out},
-					db.AppendRunEventParams{RunID: r.ID, Kind: "finished", Payload: []byte(`{"status":"succeeded"}`), Worker: "w-1"})
+				out, status := "Done.", "succeeded"
+				p := db.FinishRunParams{ID: r.ID, Worker: "w-1", Status: status, Output: &out}
+				if tc.cancelled {
+					status = "cancelled"
+					p = db.FinishRunParams{ID: r.ID, Worker: "w-1", Status: status}
+				}
+				_, followUp, err := s.FinishRunWithEvent(t.Context(), p,
+					db.AppendRunEventParams{RunID: r.ID, Kind: "finished", Payload: []byte(`{"status":"` + status + `"}`), Worker: "w-1"})
 				finished <- result{followUp, err}
 			}()
 			waitBlockedBy(t, s, bind)
@@ -85,9 +110,23 @@ func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 				t.Fatalf("the bind: %v", err)
 			}
 
-			got := <-finished
+			var got result
+			select {
+			case got = <-finished:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the finish never ended")
+			}
 			if got.err != nil {
 				t.Fatalf("FinishRunWithEvent: %v", got.err)
+			}
+			if tc.cancelled {
+				if got.followUp != uuid.Nil {
+					t.Errorf("a cancelled run started %s", got.followUp)
+				}
+				if o := scalar[string](t, s, `SELECT outcome FROM schedule_fires WHERE run_id = $1`, r.ID); o != "cancelled" {
+					t.Errorf("the fire's outcome is %s, want cancelled", o)
+				}
+				return
 			}
 			if got.followUp == uuid.Nil {
 				t.Fatal("the leftover message started no follow-up")
@@ -100,5 +139,62 @@ func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 				t.Errorf("the follow-up names user %v, want %s, whom the bind carried the run to", next.UserID, to)
 			}
 		})
+	}
+}
+
+// Cancelling a schedule's queued run counts it on the schedule its user
+// made, as a finish does, so a bind holding that user is waited for first.
+func TestACancelWaitsForABindHoldingItsUser(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "cancel-held")
+	to := insertUser(t, s, "dev", "cancel-held-to")
+	r, err := c.startRun(t, s.Queries, nil, "hello")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+		c.team, c.user)
+	exec(t, s, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) VALUES ($1, $2, now(), 'started', $3)`,
+		schedule, c.team, r.ID)
+
+	bind, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	defer func() { _ = bind.Rollback(t.Context()) }()
+	bq := db.New(bind)
+	if _, err := bq.LockUsers(t.Context(), []uuid.UUID{c.user, to}); err != nil {
+		t.Fatalf("LockUsers: %v", err)
+	}
+	if _, err := bind.Exec(t.Context(), `UPDATE schedules SET created_by = $1 WHERE id = $2`, to, schedule); err != nil {
+		t.Fatalf("the bind carrying the schedule: %v", err)
+	}
+
+	cancelled := make(chan error, 1)
+	go func() {
+		_, err := s.RequestRunCancel(t.Context(), r.ID)
+		cancelled <- err
+	}()
+	waitBlockedBy(t, s, bind)
+
+	if err := bq.CarryUser(t.Context(), db.CarryUserParams{FromUser: c.user, ToUser: to}); err != nil {
+		t.Fatalf("the bind carrying the conversation: %v", err)
+	}
+	if err := bind.Commit(t.Context()); err != nil {
+		t.Fatalf("the bind: %v", err)
+	}
+	select {
+	case err := <-cancelled:
+		if err != nil {
+			t.Fatalf("RequestRunCancel: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the cancel never ended")
+	}
+	if o := scalar[string](t, s, `SELECT outcome FROM schedule_fires WHERE run_id = $1`, r.ID); o != "cancelled" {
+		t.Errorf("the fire's outcome is %s, want cancelled", o)
 	}
 }

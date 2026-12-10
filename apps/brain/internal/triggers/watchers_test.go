@@ -601,8 +601,13 @@ func TestAWatcherIsTakenOverAsAScheduleIs(t *testing.T) {
 	// A bind holding the admin's user: refused rather than waited for, as
 	// the watcher's row is already held; nothing changes.
 	bind := w.holdUser(t, w.other)
-	_, err = w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
+	err = within(t, func() error { _, err := w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID}); return err })
 	kindIs(t, err, Conflict, "try again in a moment")
+	var maker uuid.UUID
+	w.scan(t, &maker, `SELECT created_by FROM watchers WHERE id = $1`, v.ID)
+	if maker != w.maker {
+		t.Fatalf("a refused take-over made %s its maker", maker)
+	}
 	if err := bind.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -2014,42 +2014,34 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   someone's quietly; a run both rated keeps the new user's rating.
 
   Locks go in one order in every path that takes more than one: the
-  channel, its team, the users (`LockUsers`, in id order), then memberships
-  and senders. A bind shares the channel and the team first, then locks the
-  holder and the new user before the binding is written: writing it shares
-  the new user's row through its foreign key, and a lock taken after would
-  let two moves into one user each share it, then each wait on the other to
-  upgrade. A channel's delete locks the channel first, so no sender is
-  bound to it between reading its users and its delete. A member's removal
-  locks a channel user before their membership; a memory write about a
-  user takes the team, the user, then the membership; a role change takes
-  the team, renames the user, then changes the membership. A message
-  delivered takes the channel, its team, then its sender's user, before
-  the conversation it lands in (a bind rewrites that conversation holding
-  the user); a sender whose user went meanwhile is `ErrSenderGone`, which
-  a channel's retry resolves again. A schedule's fire or a watcher's run
-  holds its own row from the claim, which a bind rewrites, so it only tries
-  for its maker's user (`TryKeyShareUser`, `SKIP LOCKED`): held, a fire is
-  put off a minute, uncounted, and a watcher holds what it had, as for a
-  busy run. A run's finish holds its user before its conversation, since a
-  follow-up run names them; one that a bind moved meanwhile is read again
-  and its new user held. An answer to a request holds its person before the
-  conversation (`ErrAnswererGone`, a 401, when they went). A take-over,
-  holding the schedule's or watcher's row, only tries for the person taking
-  it, and is a 409 "try again" when a bind holds them. So the paths wait on
-  each other in turn, never on each other at once. The order is written
-  once, in `store/members.go`. The pairs tested: bind and bind; a removal
-  with a bind, an unbind and a channel's delete; a channel's delete with a
-  bind and an unbind; a memory write with a removal; a role change with a
-  memory write; a name and role change with a removal; a delivery, a fire,
-  a page watcher, a webhook watcher, a run's finish, an answer and a
-  take-over each with a bind. In those last seven the bind is simulated, as
-  its lock on the user and then a write to the row the other path holds; a
-  finish's uses the real `CarryUser`. A role change with a bind, and a
-  memory write with a bind, an unbind or a channel's delete, follow the
-  order and are not tested. The holder is locked only when there is one, and a new
-  user deleted while the move waits is `ErrGone`, the 409 of a binding
-  that changed.
+  channel, its team, the users, then the rows that name them. The order,
+  and each path's place in it, is written once, in `store/members.go`.
+  Why a bind locks the holder and the new user before the binding is
+  written: writing it shares the new user's row through its foreign key,
+  and a lock taken after would let two moves into one user each share it,
+  then each wait on the other to upgrade. A path that already holds a row a
+  bind waits on (a schedule's or watcher's, from a fire's claim or a
+  take-over) only tries for the user (`SKIP LOCKED`) and lets go: a fire is
+  put off a minute, uncounted; a watcher holds what it had, as for a busy
+  run; a take-over and run-now are a 409 "try again". A message whose
+  sender's user went meanwhile is `ErrSenderGone`, which a channel's retry
+  resolves again and the dashboard answers 401; an answer whose person went
+  is a 401 too. The holder is locked only when there is one, and a new user
+  deleted while the move waits is `ErrGone`, the 409 of a binding that
+  changed.
+
+  The pairs tested: bind and bind; a removal with a bind, an unbind and a
+  channel's delete; a channel's delete with a bind and an unbind; a memory
+  write with a removal; a role change with a memory write; a name and role
+  change with a removal; a delivery, a fire, a page watcher, a webhook
+  watcher, a run's finish (with a follow-up, and cancelled), a cancel, an
+  answer and a take-over each with a bind. In the delivery, trigger,
+  answer and take-over tests the bind is simulated, as its lock on the user
+  and then a write to the row the other path holds; the finish and cancel
+  tests use the real `CarryUser`, with the schedule carried first, since
+  its statement promises no order among the tables it rewrites. A role
+  change with a bind, and a memory write with a bind, an unbind or a
+  channel's delete, follow the order and are not tested.
 
   A schedule or watcher the new user makes meanwhile, or a message the old
   one sends, waits too, as its foreign key shares the row: a name checked

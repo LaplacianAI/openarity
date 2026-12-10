@@ -91,11 +91,11 @@ func TestEachRowThatKeepsAChannelUserKeepsThem(t *testing.T) {
 }
 
 // Every foreign key to users that does more on a user's delete than clear
-// the column (cascading takes the row with the user; NO ACTION and RESTRICT
-// refuse the delete), and every one this file seeds, is in
-// DeleteLostChannelUser's list, and the list names nothing else: a table added later that would lose a channel user's
-// history with them fails this until the list keeps them, or settled says
-// why not.
+// the column (CASCADE takes the row with the user, SET DEFAULT points it at
+// someone else, NO ACTION and RESTRICT refuse the delete), and every one this
+// file seeds, is in DeleteLostChannelUser's list, and the list names nothing
+// else: a table added later that would lose a channel user's history with
+// them fails this until the list keeps them, or settled says why not.
 func TestTheKeepRuleNamesEveryHistoryADeleteWouldTake(t *testing.T) {
 	s := queryStore(t)
 	// Cascades that are not history: the user's senders (none are left when

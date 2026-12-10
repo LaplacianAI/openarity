@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -39,6 +41,21 @@ func (s *Store) AppendRunEvent(ctx context.Context, arg db.AppendRunEventParams)
 func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error) {
 	var run db.Run
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		// A fired run's cancel counts on the schedule or watcher its user
+		// made: the user first, as a finish holds them (holdRunUser).
+		found, err := q.GetRun(ctx, id)
+		if err != nil {
+			return err
+		}
+		if found.ParentRunID == nil {
+			_, err := holdRunUser(ctx, q, found)
+			if errors.Is(err, errRunGone) {
+				return pgx.ErrNoRows
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if _, err := q.LockRunSession(ctx, id); err != nil {
 			return err
 		}

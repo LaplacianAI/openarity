@@ -50,10 +50,11 @@ func (s *Store) FinishRunWithEvent(
 		// event is numbered from the session's counter, and the session is
 		// taken before any run (session_stream.go).
 		top := run.ParentRunID == nil
-		// A follow-up names the run's user; users come before the rows that
-		// name them (members.go), so a bind holding that user is waited for
-		// here, holding nothing, rather than after the session is taken.
-		if top && finish.Status != "cancelled" {
+		// A follow-up names the run's user, and a fired run, cancelled too,
+		// counts on the schedule or watcher its user made. Users come before
+		// the rows that name them (members.go), so a bind holding that user is
+		// waited for here, holding nothing, rather than after the session.
+		if top {
 			run, err = holdRunUser(ctx, q, run)
 			if errors.Is(err, errRunGone) {
 				return nil
@@ -104,6 +105,11 @@ func (s *Store) FinishRunWithEvent(
 	return n, followUp, nil
 }
 
+// maxMoves is how many times a finish follows its run to another user
+// before it gives up: each is a bind committed while it waited, so more than
+// a couple is someone moving one sender back and forth.
+const maxMoves = 3
+
 // errRunGone is a run deleted while its finish waited for its user.
 var errRunGone = errors.New("run gone")
 
@@ -113,7 +119,7 @@ var errRunGone = errors.New("run gone")
 // read again and its new user held. While the share is held, no bind can move
 // the run away from its user, since a bind locks a user before it carries.
 func holdRunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error) {
-	for range 3 {
+	for range maxMoves {
 		if run.UserID == nil {
 			return run, nil
 		}

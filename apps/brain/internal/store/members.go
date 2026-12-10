@@ -23,21 +23,34 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 // The lock order, stated here only; elsewhere a comment points here. Every
 // path that takes more than one of these locks takes them in one order: the
 // channel, its team, the users, then the rows that name them (memberships,
-// senders, conversations, runs, requests, schedules, watchers):
+// senders, conversations, runs, requests, schedules, watchers). Each path,
+// with what it takes:
 //
-//   - a memory write: the team, the user, then the membership (memory.ownerIn);
-//   - a role change: the team first, the rename before the role (UpdateMember);
+//   - a bind, an unbind (BindSender, UnbindSender): the channel and its team
+//     shared (shareChannel), the users locked in id order (lockUsers), then
+//     the binding and the rows carried;
+//   - a channel's delete (DeleteChannel): the channel, then its users;
+//   - a member's removal (RemoveMember): a channel user, then the
+//     membership;
+//   - a memory write: the team, the user, then the membership
+//     (memory.ownerIn);
+//   - a role change: the team, the rename (the user), then the role
+//     (UpdateMember);
 //   - a delivered message: the channel, the team and the sender's user, then
 //     its conversation (gateway.holdForDelivery);
-//   - a run's finish: its user, then its conversation (holdRunUser);
+//   - a run's finish, or its cancel: its user, then its conversation
+//     (holdRunUser, RequestRunCancel);
 //   - an answer to a request: its person, then the conversation
 //     (runtime.decideApproval);
 //   - a fire, or a take-over, already holding its schedule's or watcher's
 //     row: only tries for the user, and lets go when a bind holds them
 //     (triggers.gateOf, triggers.holdTaker).
 //
-// None waits on a path that waits on it. DECISIONS.md says which pairs are
-// tested, and how.
+// A run started from the dashboard (StartRun) takes its conversation, then
+// names its caller, without holding them first: the caller signs in, so no
+// bind deletes them or carries rows from them, and the conversation is a
+// dashboard one, which no bind rewrites. None waits on a path that waits on
+// it. DECISIONS.md says which pairs are tested, and how.
 
 // BindSender is ApproveSender. When it moved the last binding of a channel
 // user, their history goes to the new user, and they are deleted, or kept

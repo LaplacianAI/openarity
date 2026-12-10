@@ -330,6 +330,21 @@ func (w *world) holdUser(t *testing.T, id uuid.UUID) pgx.Tx {
 	return tx
 }
 
+// within runs f, failing the test rather than hanging it when f waits on a
+// lock it should have let go of.
+func within(t *testing.T, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waited for the held user instead of letting go")
+		return nil
+	}
+}
+
 // A bind moving the maker's sender holds their user and then waits for the
 // schedule's row, which a fire holds from its claim. So the fire does not
 // wait for the user: it lets go, uncounted, and fires on its next try. Run
@@ -497,11 +512,19 @@ func TestAMakerWhoMayNoLongerRunPausesTheSchedule(t *testing.T) {
 	// row is already held.
 	admin := Who{Team: w.team, User: w.other, Manage: true}
 	bind := w.holdUser(t, w.other)
-	_, err = w.service.TakeOver(t.Context(), admin, Ref{ID: v.ID})
+	err = within(t, func() error { _, err := w.service.TakeOver(t.Context(), admin, Ref{ID: v.ID}); return err })
 	kindIs(t, err, Conflict, "try again in a moment")
+	var maker uuid.UUID
+	w.scan(t, &maker, `SELECT created_by FROM schedules WHERE id = $1`, v.ID)
+	if maker != w.maker {
+		t.Fatalf("a refused take-over made %s its maker", maker)
+	}
 	if err := bind.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// Someone no longer a user is told so, not to try again.
+	_, err = w.service.TakeOver(t.Context(), Who{Team: w.team, User: uuid.New(), Manage: true}, Ref{ID: v.ID})
+	kindIs(t, err, Forbidden, "no longer exists")
 	if _, err := w.service.TakeOver(t.Context(), admin, Ref{ID: v.ID}); err != nil {
 		t.Fatalf("TakeOver: %v", err)
 	}

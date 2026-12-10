@@ -183,7 +183,7 @@ type teamStore struct{ *store.Store }
 // UpdateMember changes a member's role or a channel user's name. The team's
 // row is locked first, so two demotions cannot each count the other as the
 // admin who remains; then the user's, by the rename, then the membership's,
-// as every path that takes more than one of them does.
+// in the order of store/members.go.
 func (s teamStore) UpdateMember(ctx context.Context, teamID, userID uuid.UUID, c teams.MemberChange) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
 		if err := q.LockTeamMembership(ctx, teamID); err != nil {
