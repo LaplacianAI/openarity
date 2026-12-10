@@ -28,8 +28,9 @@ brain image, to one repository:
 
 A brain starts rooms from the sandbox image of its own commit. One repository,
 with the image as a tag suffix, is what lets sandboxd's default
-`SANDBOXD_IMAGES` allow both. A brain does not start standard rooms yet; the
-team setting that chooses one comes later.
+`SANDBOXD_IMAGES` allow both. Each team chooses lite or standard in its
+settings, or an image of its own built FROM one of these:
+[examples/own-image](examples/own-image/README.md) shows how, and checks one.
 
 ## The standard image
 
