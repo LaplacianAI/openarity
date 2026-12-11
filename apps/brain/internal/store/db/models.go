@@ -985,4 +985,5 @@ type WhatsappSent struct {
 	PartID    string
 	MessageID string
 	SentAt    time.Time
+	Poll      bool
 }

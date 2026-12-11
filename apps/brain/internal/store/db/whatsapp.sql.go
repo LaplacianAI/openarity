@@ -224,16 +224,18 @@ func (q *Queries) LockWhatsAppNumber(ctx context.Context, channelID uuid.UUID) e
 }
 
 const pruneWhatsAppSent = `-- name: PruneWhatsAppSent :exec
-DELETE FROM whatsapp_sent WHERE sent_at < now() - interval '1 day'
+DELETE FROM whatsapp_sent
+WHERE sent_at < now() - CASE WHEN poll THEN interval '30 days' ELSE interval '1 day' END
 `
 
+// A part is kept a day, a poll 30: votes come long after a reply is sent.
 func (q *Queries) PruneWhatsAppSent(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, pruneWhatsAppSent)
 	return err
 }
 
 const recordWhatsAppPart = `-- name: RecordWhatsAppPart :exec
-INSERT INTO whatsapp_sent (channel_id, part_id, message_id) VALUES ($1, $2, $3)
+INSERT INTO whatsapp_sent (channel_id, part_id, message_id, poll) VALUES ($1, $2, $3, $4)
 ON CONFLICT (channel_id, part_id) DO NOTHING
 `
 
@@ -241,10 +243,16 @@ type RecordWhatsAppPartParams struct {
 	ChannelID uuid.UUID
 	PartID    string
 	MessageID string
+	Poll      bool
 }
 
 func (q *Queries) RecordWhatsAppPart(ctx context.Context, arg RecordWhatsAppPartParams) error {
-	_, err := q.db.Exec(ctx, recordWhatsAppPart, arg.ChannelID, arg.PartID, arg.MessageID)
+	_, err := q.db.Exec(ctx, recordWhatsAppPart,
+		arg.ChannelID,
+		arg.PartID,
+		arg.MessageID,
+		arg.Poll,
+	)
 	return err
 }
 
@@ -379,6 +387,23 @@ func (q *Queries) WhatsAppPartSent(ctx context.Context, arg WhatsAppPartSentPara
 	var message_id string
 	err := row.Scan(&message_id)
 	return message_id, err
+}
+
+const whatsAppPollPart = `-- name: WhatsAppPollPart :one
+SELECT part_id FROM whatsapp_sent WHERE channel_id = $1 AND message_id = $2 AND poll
+`
+
+type WhatsAppPollPartParams struct {
+	ChannelID uuid.UUID
+	MessageID string
+}
+
+// The part a poll was sent as, from the message a vote names.
+func (q *Queries) WhatsAppPollPart(ctx context.Context, arg WhatsAppPollPartParams) (string, error) {
+	row := q.db.QueryRow(ctx, whatsAppPollPart, arg.ChannelID, arg.MessageID)
+	var part_id string
+	err := row.Scan(&part_id)
+	return part_id, err
 }
 
 const whatsAppSharedWords = `-- name: WhatsAppSharedWords :many

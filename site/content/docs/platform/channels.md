@@ -568,8 +568,11 @@ would load. Slack draws it: words as text, a table in lined-up columns, a
 divider, and a choice as buttons (up to five), a menu, or checkboxes (a menu
 past ten) with a Send button. Telegram draws it as a rich message (several, if it is long), a table
 in lined-up columns and a choice of one as a button per option; a choice of
-several stays numbered, as Telegram has no checkboxes. Tapping is the same as
-typing the answer. A `custom` channel is sent the A2UI message to draw itself.
+several stays numbered, as Telegram has no checkboxes. WhatsApp sends its
+words as text and a choice of one as a poll; a choice of several stays
+numbered, since WhatsApp counts every tick as a vote. Tapping or voting is the
+same as typing the answer. A `custom` channel is sent the A2UI message to draw
+itself.
 Every other channel, and a surface too big for one Slack message, gets it as
 text: one message of 4,000 characters at most, a delegate's under its agent's
 name, with a choice numbered so you reply with a number:
@@ -593,8 +596,9 @@ whoever tapped, reading the question and what they chose ("Pause Digest? →
 Yes"), and needs no mention. Anyone who may ask the team for something there
 may tap. The first tap answers: Slack replaces the controls with who chose
 what, under the message's words (as many whole paragraphs as fit in 3,000
-characters), Telegram takes the buttons away and says who chose what, and a
-later tap is told privately what was chosen. A tap when the
+characters), Telegram takes the buttons away and says who chose what, a WhatsApp
+poll stays and shows the vote, and a later tap is told privately what was
+chosen (on WhatsApp, in the chat). A tap when the
 team cannot answer at all, as with no model set, or in a chat the channel no
 longer answers in, is not taken, so the choice stays open. Typing an answer
 does not close the choice: a tap after it is read too. A surface asks one

@@ -55,22 +55,23 @@ type File struct {
 }
 
 // Poll is a single-choice poll: the question, and the options a vote is
-// matched against by their SHA-256, so they are sent exactly as given.
+// matched against by their SHA-256, so they are sent exactly as given. An
+// approval's and a surface's choice of one are both asked this way.
 type Poll struct {
 	Question string   `json:"question"`
 	Options  []string `json:"options"`
 }
 
-// pollQuestionRunes bounds a poll's question, so a long tool name cannot
-// make WhatsApp refuse the poll.
-const pollQuestionRunes = 200
+// toolNameRunes bounds the tool's name in an approval's poll question, so the
+// question stays within the pollQuestionMax WhatsApp takes.
+const toolNameRunes = 200
 
 // PollQuestion is what an approval's poll asks: the tool as a person reads
 // it, and the code.
 func PollQuestion(tool, code string) string {
 	name := []rune(approval.ToolName(tool))
-	if len(name) > pollQuestionRunes {
-		name = append(name[:pollQuestionRunes-1], '…')
+	if len(name) > toolNameRunes {
+		name = append(name[:toolNameRunes-1], '…')
 	}
 	return "Allow " + string(name) + "? (" + code + ")"
 }
@@ -87,17 +88,34 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 	if out.Kind == "file" {
 		return document(to, out)
 	}
-	if strings.TrimSpace(out.Text) == "" {
+	// What a run showed is drawn in place of Text, the same surface in
+	// words: its choice of one as a poll after the words.
+	var poll *Poll
+	if out.Surface != nil {
+		out.Text, poll = surfaceText(out.Surface)
+	}
+	hasWords := strings.TrimSpace(out.Text) != ""
+	if !hasWords && poll == nil {
 		return nil, errors.New("whatsapp: an empty reply")
 	}
-	texts := split(Format(out.Text), partRunes)
-	reqs := make([]gateway.OutboundRequest, 0, len(texts))
+	var texts []string
+	if hasWords {
+		texts = split(Format(out.Text), partRunes)
+	}
+	reqs := make([]gateway.OutboundRequest, 0, len(texts)+1)
 	for i, text := range texts {
 		p := Part{ID: out.ID + ":" + strconv.Itoa(i), To: to, Text: text}
 		if i == 0 {
 			p.Quote = out.InReplyTo
 		}
 		req, err := request(p)
+		if err != nil {
+			return nil, err
+		}
+		reqs = append(reqs, req)
+	}
+	if poll != nil {
+		req, err := request(Part{ID: out.ID + PollPart, To: to, Poll: poll})
 		if err != nil {
 			return nil, err
 		}

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,7 +59,11 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 	if !ok {
 		return picked{}, false, nil
 	}
-	chosen, ok := choice.Pick(c.Options)
+	at := c.Options
+	if len(c.Hashes) > 0 {
+		at = pollPositions(choice, c.Hashes)
+	}
+	chosen, ok := choice.Pick(at)
 	if !ok {
 		return picked{}, false, nil
 	}
@@ -85,6 +90,60 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 		return picked{}, false, fmt.Errorf("the surface %s's answer: %w", c.Surface, err)
 	}
 	return p, true, nil
+}
+
+// pollOptionRunes is the most a WhatsApp poll's option holds.
+const pollOptionRunes = 100
+
+// ChoicePollOptions is a choice as a poll's options: each label cut to what
+// an option holds, and one that repeats an earlier one numbered, "Yes (2)",
+// so every option's hash is its own. One that reads as an approval's option,
+// "Approve 7K2F", is numbered too: a vote on a poll whose record is gone is
+// matched by hash against the requests waiting, and must not answer one. A
+// vote comes back as those hashes, so the poll is drawn and its vote read by
+// this one function.
+func ChoicePollOptions(c surface.Choice) []string {
+	out := make([]string, len(c.Options))
+	used := make(map[string]bool, len(c.Options))
+	for i, o := range c.Options {
+		name := clipRunes(o.Label, pollOptionRunes)
+		for n := 2; used[name] || readsAsApproval(name); n++ {
+			suffix := " (" + strconv.Itoa(n) + ")"
+			name = clipRunes(o.Label, pollOptionRunes-len(suffix)) + suffix
+		}
+		used[name], out[i] = true, name
+	}
+	return out
+}
+
+// pollPositions is where each hash a vote carries falls among the choice's
+// options; nil when one names no option, so Pick refuses it.
+func pollPositions(c surface.Choice, hashes [][]byte) []int {
+	sums := make(map[[sha256.Size]byte]int, len(c.Options))
+	for i, o := range ChoicePollOptions(c) {
+		sums[sha256.Sum256([]byte(o))] = i
+	}
+	at := make([]int, 0, len(hashes))
+	for _, h := range hashes {
+		if len(h) != sha256.Size {
+			return nil
+		}
+		i, ok := sums[[sha256.Size]byte(h)]
+		if !ok {
+			return nil
+		}
+		at = append(at, i)
+	}
+	return at
+}
+
+// clipRunes cuts s to at most n characters, the last an ellipsis when cut.
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 // storedChoice is the choice of the surface a reply's detail holds, as the

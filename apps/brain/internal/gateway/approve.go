@@ -35,6 +35,18 @@ func PollOptions(code string) []string {
 	return []string{"Approve " + code, "Decline " + code}
 }
 
+// readsAsApproval is whether a poll option reads as one PollOptions draws,
+// its word and a code: a vote matched by hash alone would be taken for an
+// answer to the request with that code.
+func readsAsApproval(option string) bool {
+	for _, word := range PollOptions("") {
+		if code, ok := strings.CutPrefix(option, word); ok && code != "" && !strings.ContainsRune(code, ' ') {
+			return true
+		}
+	}
+	return false
+}
+
 // typed reads a typed answer: the whole message, once the channel's word and
 // any mention are taken out, is yes, no, y or n, and at most a code. Anything
 // else, a "yes 7K2F" inside a sentence too, is not an answer.

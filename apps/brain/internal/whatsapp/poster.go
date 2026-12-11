@@ -79,10 +79,12 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 		return fmt.Errorf("sending: %w", err)
 	}
 	if err := a.store.RecordWhatsAppPart(ctx, db.RecordWhatsAppPartParams{
-		ChannelID: channel, PartID: p.ID, MessageID: resp.ID,
+		ChannelID: channel, PartID: p.ID, MessageID: resp.ID, Poll: p.Poll != nil,
 	}); err != nil {
-		// It went: an error here would send it again.
-		a.logger.Error("whatsapp: recording a part sent; a retry may repeat it", "channel_id", channel, "error", err)
+		// It went: an error here would send it again. A poll unrecorded is
+		// one whose votes cannot be read back to its surface.
+		a.logger.Error("whatsapp: recording a part sent; a retry may repeat it, and a vote on a poll is not matched",
+			"channel_id", channel, "part_id", p.ID, "sent_message_id", resp.ID, "error", err)
 	}
 	return nil
 }

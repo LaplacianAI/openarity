@@ -1,0 +1,58 @@
+package whatsapp
+
+import (
+	"strings"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/markdown"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
+)
+
+// PollPart ends the id of the part that asks a surface's choice: the reply's
+// id, then ":poll". A vote names the message it was cast on, which the socket
+// maps back to this part, so to the surface it answers.
+const PollPart = ":poll"
+
+// choiceQuestion is a poll's question when its choice has no label.
+const choiceQuestion = "Choose one"
+
+// pollQuestionMax is the most a poll's question holds. A choice's label,
+// its question, is surface.MaxLabel characters at most, so it is never cut;
+// a test pins that the longest label fits.
+const pollQuestionMax = 255
+
+// surfaceText is what a run showed as Markdown, and the poll its choice is
+// voted on: words as they are, a table in a code block so its columns line
+// up, and a choice of one as a poll after the words. A choice of several is
+// its numbered text, answered by typing: WhatsApp sends a vote on every
+// tick, and the first vote answers, so a poll would settle on the first
+// (DECISIONS.md, "A channel draws a surface"). A surface asks one thing at
+// most, so there is one poll at most; nil where nothing is voted on.
+func surfaceText(sh *gateway.Shown) (string, *Poll) {
+	var parts []string
+	if sh.By != "" {
+		parts = append(parts, sh.By+":")
+	}
+	var poll *Poll
+	for _, b := range sh.Blocks {
+		switch {
+		case b.Kind == surface.BlockTable:
+			parts = append(parts, markdown.Table(b.Columns, b.Rows))
+		case b.Kind == surface.BlockChoice && !b.Choice.Multi:
+			poll = choicePoll(b.Choice)
+		default:
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n\n"), poll
+}
+
+// choicePoll is a choice of one as a single-choice poll, its options as
+// gateway.ChoicePollOptions draws them, which is how a vote is read back.
+func choicePoll(c *surface.Choice) *Poll {
+	q := c.Label
+	if q == "" {
+		q = choiceQuestion
+	}
+	return &Poll{Question: q, Options: gateway.ChoicePollOptions(*c)}
+}
