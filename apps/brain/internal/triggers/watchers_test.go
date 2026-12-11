@@ -611,6 +611,9 @@ func TestAWatcherIsTakenOverAsAScheduleIs(t *testing.T) {
 	if err := bind.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// Someone no longer a user is told so, not to try again.
+	_, err = w.service.TakeOverWatcher(t.Context(), Who{Team: w.team, User: uuid.New(), Manage: true}, Ref{ID: v.ID})
+	kindIs(t, err, Forbidden, "no longer exists")
 	got, err := w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
 	if err != nil || got.CreatedBy == nil || *got.CreatedBy != w.other {
 		t.Fatalf("taken over = %v, %v", got.CreatedBy, err)

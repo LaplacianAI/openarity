@@ -59,6 +59,14 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 		VALUES ($1, 'user', $2, 'walks at six', 'person', $2, $2)`, team, spoke); err != nil {
 		t.Fatal(err)
 	}
+	// What they asked the team to remember: about themselves, forgotten as
+	// they leave; for the team, kept, as a removed member's is.
+	for _, scope := range []string{"user", "team"} {
+		if _, err := s.pool.Exec(t.Context(), `INSERT INTO memory_requests (team_id, user_id, scope, text) VALUES ($1, $2, $3, 'walks at six')`,
+			team, spoke, scope); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '919800000003', $2)`, channel, speaking); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +84,9 @@ func TestSenderlessChannelMembersAreSettled(t *testing.T) {
 		count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, spoke) != 0 ||
 		count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, spoke) != 0 {
 		t.Error("a channel user who spoke was not kept out of the team, forgotten")
+	}
+	if got := scalar[string](t, s, `SELECT coalesce(string_agg(scope, ',' ORDER BY scope), '') FROM memory_requests WHERE user_id = $1`, spoke); got != "team" {
+		t.Errorf("their requests left: %q, want the team's alone", got)
 	}
 	if count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, speaking) != 1 {
 		t.Error("a channel user still speaking left the team")

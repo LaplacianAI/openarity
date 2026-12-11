@@ -2057,12 +2057,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   channel's delete; a channel's delete with a bind and an unbind; a memory
   write with a removal; a role change with a memory write; a name and role
   change with a removal; a delivery, a fire, a page watcher, a webhook
-  watcher, a run's finish (with a follow-up, and cancelled), a cancel, an
-  answer and a take-over each with a bind. In the delivery, trigger,
-  answer and take-over tests the bind is simulated, as its lock on the user
-  and then a write to the row the other path holds; the finish and cancel
-  tests use the real `CarryUser`, with the schedule carried first, since
-  its statement promises no order among the tables it rewrites. A role
+  watcher, a run's finish (with a follow-up, and cancelled), a cancel, a
+  steer taken, an answer, a take-over and a memory request's finish (the
+  real `Sorter.Finish`, carried and deleted) each with a bind. In the
+  delivery, trigger, answer and take-over tests the bind is simulated, as
+  its lock on the user and then a write to the row the other path holds;
+  the finish, cancel, steer and request tests use the real `CarryUser`,
+  with the schedule or the messages carried first where that order is the
+  one that would deadlock, since its statement promises no order among the
+  tables it rewrites. A memory request's finish follows a request a bind
+  moved between its read and its claim; that retry is not tested, as it
+  needs a bind to land between two statements of one transaction. A role
   change with a bind, and a memory write with a bind, an unbind or a
   channel's delete, follow the order and are not tested.
 

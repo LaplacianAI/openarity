@@ -43,18 +43,8 @@ func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, err
 	err := s.InTx(ctx, func(q *db.Queries) error {
 		// A fired run's cancel counts on the schedule or watcher its user
 		// made: the user first, as a finish holds them (holdRunUser).
-		found, err := q.GetRun(ctx, id)
-		if err != nil {
+		if err := holdUserOf(ctx, q, id); err != nil {
 			return err
-		}
-		if found.ParentRunID == nil {
-			_, err := holdRunUser(ctx, q, found)
-			if errors.Is(err, errRunGone) {
-				return pgx.ErrNoRows
-			}
-			if err != nil {
-				return err
-			}
 		}
 		if _, err := q.LockRunSession(ctx, id); err != nil {
 			return err
@@ -112,9 +102,13 @@ func (s *Store) ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]
 // when it reads a steer: steers are applied in the order they were sent, and
 // only a message steers a channel's session, so the oldest pending one is the
 // steer it read. A session with none, a direct one steered through the API,
-// records nothing.
+// records nothing. The run's user is held first (holdRunUser): a bind
+// carrying them rewrites the message this takes, then the conversation.
 func (s *Store) ConsumeSteer(ctx context.Context, runID uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
+		if err := holdUserOf(ctx, q, runID); err != nil {
+			return err
+		}
 		if _, err := q.LockRunSession(ctx, runID); err != nil {
 			return err
 		}
@@ -136,4 +130,22 @@ func (s *Store) BackfillSession(ctx context.Context, sessionID uuid.UUID) (db.Ba
 		return err
 	})
 	return done, err
+}
+
+// holdUserOf holds the user a top-level run names before its conversation
+// is taken (holdRunUser). A run gone is pgx.ErrNoRows, as the session's
+// lock would have said; a child's is held by its root's finish.
+func holdUserOf(ctx context.Context, q *db.Queries, runID uuid.UUID) error {
+	run, err := q.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.ParentRunID != nil {
+		return nil
+	}
+	_, err = holdRunUser(ctx, q, run)
+	if errors.Is(err, errRunGone) {
+		return pgx.ErrNoRows
+	}
+	return err
 }

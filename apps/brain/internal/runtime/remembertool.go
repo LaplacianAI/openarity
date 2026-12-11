@@ -3,10 +3,12 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -165,10 +167,21 @@ func (t *rememberTool) queue(ctx context.Context, scope memory.Scope, a remember
 		TeamID: t.run.TeamID, RunID: &t.run.ID, SessionID: &t.run.SessionID, AgentID: t.agent, UserID: t.run.UserID,
 		Scope: string(scope), Text: a.Text, Always: a.Always, Correction: a.Correction, Outsider: outsider,
 	})
+	if personGone(err) {
+		return uuid.Nil, notKept("the person this run is for is no longer a user here")
+	}
 	if err != nil {
 		return uuid.Nil, notStored(err)
 	}
 	return id, nil
+}
+
+// personGone is a request naming a user deleted since the run began, as a
+// sender's move deletes the channel user it leaves with nothing: asking
+// again names them again, so it is not a failure worth retrying.
+func personGone(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23503" && pg.ConstraintName == "memory_requests_user_id_fkey"
 }
 
 // notStored is the store failing, told to the agent plainly: what the

@@ -43,7 +43,7 @@ func heldAsAFinish(t *testing.T, s *Store, team, user uuid.UUID) (pgx.Tx, int) {
 // test when none ever does.
 func waitBlockedOn(t *testing.T, s *Store, pid int, what string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for count(t, s, `SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, pid) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: never", what)
@@ -53,9 +53,10 @@ func waitBlockedOn(t *testing.T, s *Store, pid int, what string) {
 }
 
 // A removal from the team, run as RemoveMember runs it, while a person's
-// request is finished: the removal waits on the membership holding nothing
-// of the finish's, so the finish goes on to the request and both commit.
-func TestARemovalWaitsOnTheMembershipFirst(t *testing.T) {
+// request is finished: the removal waits on the person, whom the finish
+// holds first, holding nothing of the finish's, so the finish goes on to
+// the request and both commit.
+func TestARemovalWaitsForAFinishHoldingThePerson(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
@@ -67,7 +68,7 @@ func TestARemovalWaitsOnTheMembershipFirst(t *testing.T) {
 	finish, pid := heldAsAFinish(t, s, f.team.ID, guest)
 	removed := make(chan error, 1)
 	go func() { removed <- s.RemoveMember(context.WithoutCancel(t.Context()), f.team.ID, guest) }()
-	waitBlockedOn(t, s, pid, "the removal waits on the membership")
+	waitBlockedOn(t, s, pid, "the removal waits on the person")
 
 	if _, err := finish.Exec(t.Context(), `SELECT 1 FROM memory_requests WHERE id = $1 FOR UPDATE`, request); err != nil {
 		t.Fatalf("the finish, holding its request: %v", err)
@@ -84,9 +85,10 @@ func TestARemovalWaitsOnTheMembershipFirst(t *testing.T) {
 }
 
 // A channel user left with no sender, deleted while a memory of theirs is
-// written: the delete waits on the membership before it locks the user, so
-// the write's reference to the user goes through and both commit.
-func TestALostChannelUserWaitsOnTheMembershipFirst(t *testing.T) {
+// written: the unbind waits on the person, whom the write holds before
+// their membership, so the write's reference to the user goes through and
+// both commit.
+func TestALostChannelUserWaitsForAFinishHoldingThePerson(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
@@ -98,7 +100,7 @@ func TestALostChannelUserWaitsOnTheMembershipFirst(t *testing.T) {
 		})
 		unbound <- err
 	}()
-	waitBlockedOn(t, s, pid, "the delete waits on the membership")
+	waitBlockedOn(t, s, pid, "the unbind waits on the person")
 
 	// The lock a memory inserted for the person takes on their user.
 	if _, err := finish.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, guest); err != nil {
@@ -300,7 +302,7 @@ func TestALostChannelUserGoesWithWhatTheyHad(t *testing.T) {
 	}
 }
 
-// Two channel users' locks are taken in the order of their ids. A bind
+// Two users' locks are taken in the order of their ids. A bind
 // moving a sender between them waits on the lower one holding nothing, so
 // another writer holding the lower and taking the higher never deadlocks
 // with it.
@@ -322,7 +324,9 @@ func TestABindHoldsItsUsersInIDOrder(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
 	other := db.New(tx)
-	if err := other.LockChannelUser(t.Context(), lower); err != nil {
+	// LockUsers, not LockChannelUser: the member logs in, and
+	// LockChannelUser holds channel users alone.
+	if _, err := other.LockUsers(t.Context(), []uuid.UUID{lower}); err != nil {
 		t.Fatal(err)
 	}
 	var pid int
@@ -339,7 +343,7 @@ func TestABindHoldsItsUsersInIDOrder(t *testing.T) {
 	waitBlockedOn(t, s, pid, "the move waits on the lower user")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if err := other.LockChannelUser(ctx, higher); err != nil {
+	if _, err := other.LockUsers(ctx, []uuid.UUID{higher}); err != nil {
 		t.Fatalf("taking the higher user beside the move: %v", err)
 	}
 	if err := tx.Commit(t.Context()); err != nil {

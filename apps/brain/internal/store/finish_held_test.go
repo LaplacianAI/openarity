@@ -1,10 +1,12 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -58,22 +60,10 @@ func TestAFinishWaitsForABindHoldingItsUser(t *testing.T) {
 			}
 			var schedule uuid.UUID
 			if tc.cancelled {
-				schedule = scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-					VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
-					c.team, c.user)
-				exec(t, s, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) VALUES ($1, $2, now(), 'started', $3)`,
-					schedule, c.team, r.ID)
+				schedule = firedSchedule(t, s, c, r.ID)
 			}
 
-			bind, err := s.pool.Begin(t.Context())
-			if err != nil {
-				t.Fatalf("Begin: %v", err)
-			}
-			defer func() { _ = bind.Rollback(t.Context()) }()
-			bq := db.New(bind)
-			if _, err := bq.LockUsers(t.Context(), []uuid.UUID{c.user, to}); err != nil {
-				t.Fatalf("LockUsers: %v", err)
-			}
+			bind, bq := openBind(t, s, c.user, to)
 			if tc.cancelled {
 				if _, err := bind.Exec(t.Context(), `UPDATE schedules SET created_by = $1 WHERE id = $2`, to, schedule); err != nil {
 					t.Fatalf("the bind carrying the schedule: %v", err)
@@ -154,21 +144,9 @@ func TestACancelWaitsForABindHoldingItsUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
-	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
-		c.team, c.user)
-	exec(t, s, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) VALUES ($1, $2, now(), 'started', $3)`,
-		schedule, c.team, r.ID)
+	schedule := firedSchedule(t, s, c, r.ID)
 
-	bind, err := s.pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("Begin: %v", err)
-	}
-	defer func() { _ = bind.Rollback(t.Context()) }()
-	bq := db.New(bind)
-	if _, err := bq.LockUsers(t.Context(), []uuid.UUID{c.user, to}); err != nil {
-		t.Fatalf("LockUsers: %v", err)
-	}
+	bind, bq := openBind(t, s, c.user, to)
 	if _, err := bind.Exec(t.Context(), `UPDATE schedules SET created_by = $1 WHERE id = $2`, to, schedule); err != nil {
 		t.Fatalf("the bind carrying the schedule: %v", err)
 	}
@@ -197,4 +175,80 @@ func TestACancelWaitsForABindHoldingItsUser(t *testing.T) {
 	if o := scalar[string](t, s, `SELECT outcome FROM schedule_fires WHERE run_id = $1`, r.ID); o != "cancelled" {
 		t.Errorf("the fire's outcome is %s, want cancelled", o)
 	}
+}
+
+// A run reading a steer takes the oldest message waiting in its conversation.
+// A bind carrying the run's user rewrites that message, then the
+// conversation, so the run waits for the user before it takes either.
+func TestASteerTakenWaitsForABindHoldingItsUser(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "steer-held")
+	to := insertUser(t, s, "dev", "steer-held-to")
+	r, err := c.startRun(t, s.Queries, nil, "hello")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	running(t, s, r.ID)
+	m := c.says(t, s, "m-1", "one more thing")
+	exec(t, s, `UPDATE messages SET asks = true WHERE id = $1`, m)
+	// A direct conversation is with its person, whom a bind carries.
+	exec(t, s, `UPDATE sessions SET user_id = $1 WHERE id = $2`, c.user, c.session.ID)
+
+	bind, bq := openBind(t, s, c.user, to)
+	// The order CarryUser may take: the messages, then the conversation.
+	if _, err := bind.Exec(t.Context(), `UPDATE messages SET user_id = $1 WHERE user_id = $2`, to, c.user); err != nil {
+		t.Fatalf("the bind carrying the messages: %v", err)
+	}
+
+	taken := make(chan error, 1)
+	go func() { taken <- s.ConsumeSteer(t.Context(), r.ID) }()
+	waitBlockedBy(t, s, bind)
+
+	if err := bq.CarryUser(t.Context(), db.CarryUserParams{FromUser: c.user, ToUser: to}); err != nil {
+		t.Fatalf("the bind carrying the conversation: %v", err)
+	}
+	if err := bind.Commit(t.Context()); err != nil {
+		t.Fatalf("the bind: %v", err)
+	}
+	select {
+	case err := <-taken:
+		if err != nil {
+			t.Fatalf("ConsumeSteer: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the steer was never taken")
+	}
+	if n := count(t, s, `SELECT count(*) FROM messages WHERE id = $1 AND consumed_by = $2`, m, r.ID); n != 1 {
+		t.Error("the run did not take the message")
+	}
+}
+
+// firedSchedule is a schedule the conversation's user made, and its fire
+// that started run.
+func firedSchedule(t *testing.T, s *Store, c conversation, run uuid.UUID) uuid.UUID {
+	t.Helper()
+	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+		c.team, c.user)
+	exec(t, s, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) VALUES ($1, $2, now(), 'started', $3)`,
+		schedule, c.team, run)
+	return schedule
+}
+
+// openBind is a bind's transaction holding its users, as lockUsers holds
+// them, rolled back at the test's end unless committed.
+func openBind(t *testing.T, s *Store, users ...uuid.UUID) (pgx.Tx, *db.Queries) {
+	t.Helper()
+	bind, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	t.Cleanup(func() { _ = bind.Rollback(context.WithoutCancel(t.Context())) })
+	bq := db.New(bind)
+	if _, err := bq.LockUsers(t.Context(), users); err != nil {
+		t.Fatalf("LockUsers: %v", err)
+	}
+	return bind, bq
 }

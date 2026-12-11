@@ -87,6 +87,28 @@ func TestEachRowThatKeepsAChannelUserKeepsThem(t *testing.T) {
 	})
 }
 
+// A channel user kept for what names them leaves their team as a removed
+// member does: what they asked it to remember about themselves goes, and
+// what they asked it to remember for the team stays.
+func TestAKeptChannelUserLeavesWithoutTheirOwnRequests(t *testing.T) {
+	s := queryStore(t)
+	f := newTeamWithChannel(t, s)
+	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
+	keepRun(t, s, f.team.ID, f.channel.ID, &guest)
+	for _, scope := range []string{"user", "team"} {
+		exec(t, s, `INSERT INTO memory_requests (team_id, user_id, scope, text) VALUES ($1, $2, $3, 'walks at six')`, f.team.ID, guest, scope)
+	}
+	if _, err := s.UnbindSender(t.Context(), db.RemoveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", ExpectedHolder: &guest}); err != nil {
+		t.Fatal(err)
+	}
+	if !userExists(t, s, guest) {
+		t.Fatal("a channel user a run names was deleted")
+	}
+	if got := scalar[string](t, s, `SELECT coalesce(string_agg(scope, ',' ORDER BY scope), '') FROM memory_requests WHERE user_id = $1`, guest); got != "team" {
+		t.Errorf("their requests left: %q, want the team's alone", got)
+	}
+}
+
 // Every foreign key to users that does more on a user's delete than clear
 // the column (CASCADE takes the row with the user, SET DEFAULT points it at
 // someone else, NO ACTION and RESTRICT refuse the delete), and every one this

@@ -105,10 +105,11 @@ func (s *Store) FinishRunWithEvent(
 	return n, followUp, nil
 }
 
-// maxMoves is how many times a finish follows its run to another user
-// before it gives up: each is a bind committed while it waited, so more than
-// a couple is someone moving one sender back and forth.
-const maxMoves = 3
+// holdTries is how many times a finish or a cancel holds its run's user:
+// the first try, then once more for each bind that moved the run while it
+// waited, so it follows two moves. More is someone moving one sender back
+// and forth.
+const holdTries = 3
 
 // errRunGone is a run deleted while its finish waited for its user.
 var errRunGone = errors.New("run gone")
@@ -119,7 +120,7 @@ var errRunGone = errors.New("run gone")
 // read again and its new user held. While the share is held, no bind can move
 // the run away from its user, since a bind locks a user before it carries.
 func holdRunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error) {
-	for range maxMoves {
+	for range holdTries {
 		if run.UserID == nil {
 			return run, nil
 		}
@@ -140,7 +141,7 @@ func holdRunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error)
 			return run, nil
 		}
 	}
-	return run, fmt.Errorf("run %s kept moving to another user while it finished", run.ID)
+	return run, fmt.Errorf("run %s kept moving to another user while it was held", run.ID)
 }
 
 // carryOn starts a run for the steers a finished run never read: the same

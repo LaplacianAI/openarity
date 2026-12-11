@@ -710,16 +710,11 @@ func TestEveryForeignKeyToUsersIsCarried(t *testing.T) {
 // test goes on once what it races is in place rather than after a guess.
 func waitBlockedBy(t *testing.T, s *Store, tx pgx.Tx) {
 	t.Helper()
-	var pid int32
+	var pid int
 	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if count(t, s, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid) > 0 {
-			return
-		}
-	}
-	t.Fatal("nothing waited on the transaction's locks")
+	waitBlockedOn(t, s, pid, "something waits on the transaction's locks")
 }
 
 // deadlocked is an error Postgres broke a deadlock with.

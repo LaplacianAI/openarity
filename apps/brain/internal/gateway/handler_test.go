@@ -206,6 +206,8 @@ func (f *fakeSecrets) Get(_ context.Context, path, key string) (string, error) {
 
 type fakeSink struct {
 	err error
+	// first is what the first Deliver answers, before err.
+	first error
 
 	batches [][]Delivery
 	channel Channel
@@ -214,6 +216,9 @@ type fakeSink struct {
 func (f *fakeSink) Deliver(_ context.Context, ch Channel, msgs []Delivery) error {
 	f.channel = ch
 	f.batches = append(f.batches, msgs)
+	if len(f.batches) == 1 && f.first != nil {
+		return f.first
+	}
 	return f.err
 }
 
@@ -820,19 +825,19 @@ func TestADeliveryWhoseSenderMovedIsRetried(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		err   error
-		level string
+		err          error
+		level, never string
 	}{
-		{fmt.Errorf("deliver: %w", ErrSenderGone), "level=INFO"},
-		{errors.New("connection reset"), "level=ERROR"},
+		{fmt.Errorf("deliver: %w", ErrSenderGone), "level=INFO", "level=ERROR"},
+		{errors.New("connection reset"), "level=ERROR", "level=INFO"},
 	} {
 		h := newHarness(t)
 		h.sink.err = tc.err
 		if rec := h.send(t, `{}`, true); rec.Code != http.StatusInternalServerError {
 			t.Errorf("%v: status = %d, want 500, so the provider sends it again", tc.err, rec.Code)
 		}
-		if logs := h.logs.String(); !strings.Contains(logs, tc.level) {
-			t.Errorf("%v: logged %q, want it at %s", tc.err, logs, tc.level)
+		if logs := h.logs.String(); !strings.Contains(logs, tc.level) || strings.Contains(logs, tc.never) {
+			t.Errorf("%v: logged %q, want it at %s alone", tc.err, logs, tc.level)
 		}
 	}
 }

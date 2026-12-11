@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -28,22 +29,40 @@ func NewReceiver(logger *slog.Logger, s Senders, reg Registry, sink Sink, kick K
 }
 
 // Receive returns ErrTeamDeleted when the channel's team has gone, and any
-// other error when a retry could help, ErrSenderGone among them (a sender
-// moved to another user since they were resolved): nothing it wrote is lost
-// by asking again, since every write here is idempotent.
+// other error when a retry could help: nothing it wrote is lost by asking
+// again, since every write here is idempotent. A sender moved to another
+// user between being resolved and delivered (ErrSenderGone) is resolved and
+// delivered again once here, since some platforms never retry (a Slack tap
+// is not sent twice); each message's files are fetched once.
 func (r *Receiver) Receive(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound, files Files) error {
-	deliveries, err := r.resolve(ctx, p, ch, msgs)
-	if err != nil {
-		return err
+	type fetched struct {
+		files  []Stored
+		missed []string
 	}
-	if len(deliveries) == 0 {
-		return nil
-	}
-	for i := range deliveries {
-		deliveries[i].Files, deliveries[i].Missed = files(ctx, deliveries[i].Attachments)
-	}
+	got := map[string]fetched{}
 	a := AnsweringOf(ch)
-	return r.sink.Deliver(ctx, Channel{ID: ch.ID, TeamID: ch.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}, deliveries)
+	for try := 0; ; try++ {
+		deliveries, err := r.resolve(ctx, p, ch, msgs)
+		if err != nil {
+			return err
+		}
+		if len(deliveries) == 0 {
+			return nil
+		}
+		for i := range deliveries {
+			id := deliveries[i].ExternalID
+			f, ok := got[id]
+			if !ok {
+				f.files, f.missed = files(ctx, deliveries[i].Attachments)
+				got[id] = f
+			}
+			deliveries[i].Files, deliveries[i].Missed = f.files, f.missed
+		}
+		err = r.sink.Deliver(ctx, Channel{ID: ch.ID, TeamID: ch.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}, deliveries)
+		if !errors.Is(err, ErrSenderGone) || try > 0 {
+			return err
+		}
+	}
 }
 
 func (r *Receiver) resolve(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound) ([]Delivery, error) {
