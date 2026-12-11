@@ -6,8 +6,8 @@ require (
 	codeberg.org/readeck/go-readability/v2 v2.1.3
 	github.com/FalkorDB/falkordb-go/v2 v2.1.0
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
-	github.com/LaplacianAI/openarity/sdk/agent v0.10.1
-	github.com/LaplacianAI/openarity/sdk/stream v0.4.2
+	github.com/LaplacianAI/openarity/sdk/agent v0.10.2
+	github.com/LaplacianAI/openarity/sdk/stream v0.4.3
 	github.com/andybalholm/cascadia v1.3.4
 	github.com/aws/aws-sdk-go-v2 v1.44.0
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.39
