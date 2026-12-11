@@ -82,8 +82,9 @@ tag keeps working. Rebuilding on every upgrade is the simple rule.
   Openarity's repository alone. Its operator adds the team's repository
   (`ghcr.io/acme/room`, with no tag) before own images run there. It pulls
   the image when a room first needs it, and removes it once no room names it
-  and it has gone a day unused, so push it to a registry: an image that
-  exists only on sandboxd's daemon cannot be pulled back.
+  and it has gone a day unused (sooner after sandboxd restarts), so push it
+  to a registry: an image that exists only on sandboxd's daemon cannot be
+  pulled back.
 - **Daytona** pulls the reference into the team's account, from any registry
   it can reach.
 - **E2B** builds the reference into the team's account as a template,

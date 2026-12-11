@@ -251,9 +251,7 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
    `ghcr.io/laplacianai/openarity-sandbox`). The brain asks for the image
    built from its own commit, `:sha-<commit>` and the standard
    `:sha-<commit>-standard` (about 4 GB unpacked), which the default allows.
-   Leave `SANDBOXD_PULL` unset here: it suits only references that never
-   move, and a `:latest` there would stay at the build first pulled and be
-   kept for good.
+   Leave `SANDBOXD_PULL` unset here (see below).
 
 3. As `openarity`, let the brain dial that one address, beside SearXNG's if
    it is there, in its `deployment/.env`:
@@ -273,12 +271,12 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
    ```
 
 To update it, pull its checkout and `up -d --build` again; a newer room image
-is pulled by the first room that needs it. Pruning runs after a pull and once
-after the start-up pulls: what a room names, and what sandboxd pulled or found
-in the last day, is kept. That day is in memory only, so after a restart the
-next room may pull its image once. Every image under `SANDBOXD_IMAGES` is
-pruned: name room-image repositories only, and keep teams' own images in a
-registry. The rule is in
+is pulled by the first room that needs it. Pruning keeps what a room names and
+what sandboxd used in the last day (a restart forgets the day; the next room
+then pulls once). `SANDBOXD_PULL` is only for references that never move, such
+as a digest: a `:latest` there goes stale and is kept for good. Every image
+under `SANDBOXD_IMAGES` is pruned, so name room-image repositories only, and
+keep teams' own images in a registry. The rule is in
 [apps/sandbox/AGENTS.md](../../apps/sandbox/AGENTS.md). A pull request
 deployed to staging can read the brain's environment, the sandboxd token among
 the team's secrets with it, and so can make rooms: keep the budget small and

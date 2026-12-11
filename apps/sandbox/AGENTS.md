@@ -88,29 +88,32 @@ sandboxd and `Reconcile` opens each room's egress guard again.
   last 24 hours (`keepUsed`; the brain asks for a commit's standard and lite
   images alike, and one must not evict the other). That last is memory only:
   after a restart the first prune keeps only what a room or `SANDBOXD_PULL`
-  names, and the next start pulls the rest again once. The brain asks for
-  `sha-<commit>` images and a team's own image is whatever it last set, so
-  neither belongs in `SANDBOXD_PULL`: the prune keeps them as rooms use
-  them. `SANDBOXD_PULL` suits only a reference that never moves (one an
-  operator pins with `OPENARITY_SANDBOX_IMAGE`): it is pulled only when
-  missing, so a `:latest` there stays at the build first pulled, and is kept
-  for good. An own image must be in a registry: one that exists only on
-  sandboxd's daemon is removed like any other and cannot be pulled back.
-  While it runs, the
-  room images it holds are about those used in a day, plus any a container
-  holds (409) and any dangling; there is no count. Of the rest it removes the tags
-  under `SANDBOXD_IMAGES`, then the digests there when nothing of the image
-  is outside them (`prunable`): the daemon deletes a whole image by a
-  digest, another repository's tag with it. An image with neither tag nor
-  digest is never removed. It never forces: Docker's 409 for an image a
-  container was made from, even a stopped one, is skipped. If anything needed
-  cannot be read it removes nothing; an unreadable room spec is logged at
-  Error, since it stops every prune until that room is gone, and a prune that
-  runs out of time says so. A room made after the reading can lose its image
-  between its start's check and the container's creation: `Start` reads that
-  404 as the image gone, pulls again and creates once more. Everything under
+  names, and the next room start that needs one of the rest pulls it again.
+  While sandboxd runs, the room images it holds are about those used in a
+  day, plus any a container holds (409) and any dangling; there is no count.
+  Of the rest it removes the tags under `SANDBOXD_IMAGES`, then the digests
+  there when nothing of the image is outside them (`prunable`): the daemon
+  deletes a whole image by a digest, another repository's tag with it. An
+  image with neither tag nor digest is never removed. It never forces:
+  Docker's 409 for an image a container was made from, even a stopped one,
+  is skipped. If anything needed cannot be read it removes nothing; an
+  unreadable room spec is logged at Error, since it stops every prune until
+  that room is gone, and a prune that runs out of time says so. A room made
+  after the reading can lose its image between its start's check and the
+  container's creation: `Start` reads that 404 as the image gone, pulls
+  again and creates once more.
+- **What an operator lists, for the prune.** Everything under
   `SANDBOXD_IMAGES` is treated as a room image, so it must name room-image
-  repositories only.
+  repositories only. `SANDBOXD_PULL` is pulled only when missing and always
+  kept, so it suits only a reference that never moves: a digest, or a tag
+  never pushed again, such as one pinned with `OPENARITY_SANDBOX_IMAGE` or
+  `OPENARITY_SANDBOX_IMAGE_STANDARD`. A `:latest` there stays at the build
+  first pulled and is kept for good. The brain's own images need nothing
+  there: it asks for `:sha-<commit>` and `:sha-<commit>-standard` (`:latest`
+  only when built without a commit), and the prune keeps them as rooms use
+  them; so for a team's own image, whatever it last set. An own image must
+  be in a registry: one that exists only on sandboxd's daemon is removed
+  like any other and cannot be pulled back.
 - **The egress guard** listens on sandboxd's address in the room's network,
   for each egress port. The room's `/etc/hosts` points each listed host at
   that address. One host on a port: that host. Several: the TLS SNI, and a

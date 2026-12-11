@@ -75,9 +75,9 @@ spec:
             # The repository prefixes a room's image may come from; sandboxd
             # pulls an allowed image it lacks, and prunes every image under
             # them that nothing needs, so name room-image repositories only.
-            # SANDBOXD_PULL names full references to pull in the background
-            # at start, if missing, and always keep: only references that
-            # never move. A :latest there stays at the build first pulled.
+            # SANDBOXD_PULL names references to pull at start, if missing,
+            # and always keep: only ones that never move, such as a digest.
+            # The rule is in apps/sandbox/AGENTS.md.
             - name: SANDBOXD_IMAGES
               value: ghcr.io/laplacianai/openarity-sandbox
             - name: SANDBOXD_PULL
