@@ -764,7 +764,7 @@ Grafana is at `http://<BIND_ADDR>:13000`, signed in as `admin`, with the
 sweep, files not kept, webhooks refused, warnings and errors by service, and
 every line, searchable by a run's id. Loki keeps seven days. A small
 `disk-usage` container logs how full the disk Loki writes to is every five
-minutes, as Loki stops taking lines once it is 90% full.
+minutes, as Loki takes no lines once that disk is full.
 
 Alerts are rules in Grafana, made by `make grafana-alerts` from
 `logs/grafana/alerts.py`: runs stuck or left queued, replies given up, the

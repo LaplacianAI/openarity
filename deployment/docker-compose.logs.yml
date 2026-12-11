@@ -74,18 +74,19 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
-  # The disk Loki writes to, said as a log line every five minutes, so an
-  # alert sees it filling while Loki still takes lines: once it is 90% full
-  # Loki refuses them, and the logs stop. Its volume, read-only, is the host
-  # disk Docker keeps volumes and images on.
+  # How full the disk Loki writes to is, as a log line every five minutes,
+  # so an alert sees it filling while Loki still takes lines: on a full disk
+  # Loki writes nothing, and the logs stop. Its volume, read-only, is on the
+  # host disk Docker keeps volumes and images on.
   disk-usage:
-    image: busybox:1.37
+    image: busybox:1.37.0
     command:
       - sh
       - -c
       - |
         while :; do
-          df -P /loki | awk 'NR == 2 { sub("%", "", $$5); printf "{\"msg\":\"disk usage\",\"path\":\"/loki\",\"used_pct\":%d,\"avail_kb\":%d}\n", $$5, $$4 }'
+          used=$$(df -P /loki | awk 'NR == 2 { print $$5 + 0 }')
+          echo "{\"msg\":\"disk usage\",\"path\":\"/loki\",\"used_pct\":$$used}"
           sleep 300
         done
     volumes:

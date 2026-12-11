@@ -284,9 +284,9 @@ grafana-alerts:
 	  GRAFANA_URL="$${GRAFANA_URL:-http://127.0.0.1:$$(sed -n 's/^GRAFANA_PORT=//p' .env | tail -1 | grep . || echo 13000)}" \
 	  python3 logs/grafana/alerts.py
 
-## grafana-down: stop Loki, Alloy and Grafana, keeping the logs
+## grafana-down: stop Loki, Alloy, Grafana and disk-usage, keeping the logs
 grafana-down:
-	$(COMPOSE) $(GRAFANA) stop grafana alloy loki socket-proxy
+	$(COMPOSE) $(GRAFANA) stop grafana alloy loki socket-proxy disk-usage
 
 # ---------------------------------------------------------------------------
 
