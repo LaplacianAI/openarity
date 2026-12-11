@@ -78,6 +78,31 @@ sandboxd and `Reconcile` opens each room's egress guard again.
   image failed` with the reason. A failed pull is `ErrUnavailable`, 503 with the image
   named. `SANDBOXD_PULL` is warmed in a goroutine at start (`Service.Warm`)
   and only logged.
+- **Room images are pruned**, by `Service.Prunes`, a goroutine like `Watch`:
+  a successful pull and the end of `Warm` each ask for a prune (`wantPrune`),
+  and asks that wait together are one prune, each bounded by `pruneTimeout`.
+  It lists the images first, then reads what is needed and matches it by
+  image ID, so a name the daemon normalised still counts: every room
+  network's spec (running, stopped or not yet started), `SANDBOXD_PULL`, the
+  pulls under way, and what this process pulled or found for a start in the
+  last 24 hours (`keepUsed`; the brain asks for a commit's standard and lite
+  images alike, and one must not evict the other). That last is memory only:
+  after a restart the first prune keeps only what a room or `SANDBOXD_PULL`
+  names, so list both variants there to keep both warm. While it runs, the
+  room images it holds are about those used in a day, plus any a container
+  holds (409) and any dangling; there is no count. Of the rest it removes the tags
+  under `SANDBOXD_IMAGES`, then the digests there when nothing of the image
+  is outside them (`prunable`): the daemon deletes a whole image by a
+  digest, another repository's tag with it. An image with neither tag nor
+  digest is never removed. It never forces: Docker's 409 for an image a
+  container was made from, even a stopped one, is skipped. If anything needed
+  cannot be read it removes nothing; an unreadable room spec is logged at
+  Error, since it stops every prune until that room is gone, and a prune that
+  runs out of time says so. A room made after the reading can lose its image
+  between its start's check and the container's creation: `Start` reads that
+  404 as the image gone, pulls again and creates once more. Everything under
+  `SANDBOXD_IMAGES` is treated as a room image, so it must name room-image
+  repositories only.
 - **The egress guard** listens on sandboxd's address in the room's network,
   for each egress port. The room's `/etc/hosts` points each listed host at
   that address. One host on a port: that host. Several: the TLS SNI, and a
