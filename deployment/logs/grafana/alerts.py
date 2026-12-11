@@ -1,6 +1,6 @@
 """Create the stack's alert rules in Grafana: `make grafana-alerts`.
 
-Sixteen rules in three evaluation groups, from what the brain keeps in
+Seventeen rules in three evaluation groups, from what the brain keeps in
 Postgres (runs, the reply and notice outboxes, the cleanup queues) and what it
 logs to Loki. Each group is PUT whole under a fixed uid, so running it again
 updates the same rules rather than adding copies; a rule changed in the UI is
@@ -121,6 +121,15 @@ GROUPS = {
         # is what fires.
         rule("oa-worker-silent", C, "Worker silent", loki('sum(count_over_time({service="worker"}[30m]))'),
              "lt", 1, "5m", "critical", "The worker has logged nothing for 30 minutes", no_data="Alerting"),
+        # Every container's lines reach Loki through Alloy, and socket-proxy
+        # alone logs Alloy's polling, a few thousand lines in ten minutes. So
+        # under 100 from everything together is the pipeline, not a service:
+        # Loki refusing writes, as it does once its disk is 90% full, or Alloy
+        # not shipping. Under 100 rather than none, because a refusing Loki
+        # still lets the odd batch through. It fires before Worker silent.
+        rule("oa-logs-silent", C, "Logs not arriving", loki('sum(count_over_time({service=~".+"}[10m]))'),
+             "lt", 100, "5m", "critical", "Almost nothing has reached Loki for 10 minutes: check the disk Loki writes to, then Alloy",
+             no_data="Alerting"),
         rule("oa-whatsapp-lease", C, "WhatsApp lost its lease", sql(
             "SELECT count(*) AS value FROM whatsapp_accounts WHERE state = 'connected' "
             "AND (held_by IS NULL OR heartbeat_at < now() - interval '2 minutes')"),

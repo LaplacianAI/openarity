@@ -227,7 +227,12 @@ switch() {
 	wait_healthy
 
 	printf '%s %s %s\n' "$slot" "$tag" "$digest" >"$STATE_DIR/current"
-	docker image prune -f >/dev/null
+	# Each deploy pulls a brain image under its own sha- tag, and a tagged
+	# image is never dangling, so a plain prune removed none of them. -a
+	# removes every image no container uses; until= keeps the last three
+	# days' builds, so going back to one needs no pull. sandboxd's room
+	# images are in its own rootless Docker, which this does not reach.
+	docker image prune -af --filter until=72h >/dev/null
 	tell "deployed $slot $digest"
 }
 
