@@ -538,6 +538,69 @@ func TestAnEdgeKeepsItsProperties(t *testing.T) {
 
 // Replacing an agent's skills must not touch its granted servers, and
 // replacing its edges to one label must not touch the same type to another.
+// UnlinkOthers deletes the given types into one node, except from keep, and
+// nothing else: another type into it, or the same type into another node.
+func TestUnlinkOthersKeepsOneOwnerOfOneNode(t *testing.T) {
+	t.Parallel()
+
+	g, team := liveGraph(t, 3)
+	owner, kept, gone := bare(LabelTeam), bare(LabelAgent), bare(LabelAgent)
+	m, other := bare(LabelMemory), bare(LabelMemory)
+	mustPut(t, g, team, owner, kept, gone, m, other)
+	for _, l := range []struct {
+		from Ref
+		typ  EdgeType
+		to   Ref
+	}{
+		{owner.Ref, EdgeOwns, m.Ref},
+		{kept.Ref, EdgeRemembers, m.Ref},
+		{gone.Ref, EdgeRemembers, m.Ref},
+		{gone.Ref, EdgeContains, m.Ref},
+		{gone.Ref, EdgeRemembers, other.Ref},
+	} {
+		if err := g.Link(t.Context(), team, l.from, l.typ, l.to); err != nil {
+			t.Fatalf("Link %s: %v", l.typ, err)
+		}
+	}
+
+	if err := g.UnlinkOthers(t.Context(), team, m.Ref, kept.ID, EdgeRemembers, EdgeOwns); err != nil {
+		t.Fatalf("UnlinkOthers: %v", err)
+	}
+
+	name := map[uuid.UUID]string{owner.ID: "owner", kept.ID: "kept", gone.ID: "gone", m.ID: "m", other.ID: "other"}
+	var got []string
+	for _, e := range mustSnapshot(t, g, team).Edges {
+		got = append(got, name[e.From.ID]+" "+string(e.Type)+" "+name[e.To.ID])
+	}
+	slices.Sort(got)
+	want := []string{"gone CONTAINS m", "gone REMEMBERS other", "kept REMEMBERS m"}
+	if !slices.Equal(got, want) {
+		t.Errorf("edges = %v, want %v", got, want)
+	}
+}
+
+func TestUnlinkOthersRefusesWhatCannotBeNamed(t *testing.T) {
+	t.Parallel()
+
+	g, team := liveGraph(t, 3)
+	m := bare(LabelMemory)
+	for _, c := range []struct {
+		name  string
+		to    Ref
+		types []EdgeType
+		want  string
+	}{
+		{"no type", m.Ref, nil, "at least one edge type"},
+		{"a bad label", Ref{Label: "Memory) DETACH DELETE (n", ID: m.ID}, []EdgeType{EdgeOwns}, "not a label"},
+		{"a bad type", m.Ref, []EdgeType{EdgeOwns, "OWNS|HAS_SKILL"}, "not a label"},
+	} {
+		err := g.UnlinkOthers(t.Context(), team, c.to, uuid.New(), c.types...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestSetOutEdgesReplacesOnlyItsOwnTypeAndTarget(t *testing.T) {
 	t.Parallel()
 

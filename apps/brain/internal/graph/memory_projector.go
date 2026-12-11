@@ -18,7 +18,9 @@ import (
 // never the graph: a run's search reads the graph, and those two are read
 // only by a run for that person or in that conversation. Each side clears
 // the other's copy, so a memory whose scope moved leaves where it was; one
-// no longer active (replaced, dropped, deleted) leaves both.
+// no longer active (replaced, dropped, deleted) leaves both. Each branch
+// writes in its own order; every write is idempotent, so a failure part way
+// is put right when the outbox retries the memory.
 func (p *Projector) memory(ctx context.Context, team, id uuid.UUID) error {
 	ref := Ref{Label: LabelMemory, ID: id}
 	unembed := func() error {
@@ -89,10 +91,11 @@ func (p *Projector) ownMemory(ctx context.Context, row db.Memory) error {
 	}
 	// A vector of another width was made for another EMBEDDING_DIMENSIONS,
 	// even by a model of the same name, so it is made again.
-	if int(was.Dimensions) != p.embed.Dimensions() {
-		was.Model = ""
+	model := was.Model
+	if stale := int(was.Dimensions) != p.embed.Dimensions(); stale {
+		model = ""
 	}
-	vector, sum, err := p.vector(ctx, row.Text, was.Model, was.ContentSha256)
+	vector, sum, err := p.vector(ctx, row.Text, model, was.ContentSha256)
 	if err != nil || vector == nil {
 		return err
 	}

@@ -2,7 +2,6 @@ package graph
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -223,10 +222,10 @@ func TestChangingWhatIsProjectedNamesTheMemory(t *testing.T) {
 	reviewer := w.agent(o.team, "reviewer", "Reviews pull requests")
 
 	for _, c := range []struct {
-		name string
-		was  func(name string) db.Memory
-		set  string
-		arg  any
+		name      string
+		newMemory func(name string) db.Memory
+		set       string
+		arg       any
 	}{
 		{"text", o.agentMemoryOf(w), "text = $2", "The deploy repo is infra-prod."},
 		{"always", o.agentMemoryOf(w), "always = $2", true},
@@ -237,8 +236,9 @@ func TestChangingWhatIsProjectedNamesTheMemory(t *testing.T) {
 		{"scope", o.teamMemoryOf(w), "scope = 'user', user_id = $2", o.person},
 		{"agent_id", o.agentMemoryOf(w), "agent_id = $2", reviewer.ID},
 	} {
+		// Not parallel: the cases share one world and its outbox.
 		t.Run(c.name, func(t *testing.T) {
-			m := c.was(c.name)
+			m := c.newMemory(c.name)
 			w.exec("DELETE FROM graph_outbox")
 			w.exec("UPDATE memories SET "+c.set+" WHERE id = $1", m.ID, c.arg)
 			if n := w.outstanding(); n != 1 {
@@ -260,26 +260,61 @@ func TestAMovedMemoryLeavesWhereItWas(t *testing.T) {
 	toAgent := o.personMemory(w, "to-agent", "The deploy repo is infra-live.")
 	toTeam := o.agentMemory(w, "to-team", "Prod is on GCP.")
 	toReviewer := o.agentMemory(w, "to-reviewer", "Review within a day.")
+	teamToAgent := o.teamMemory(w, "team-to-agent", "Tag every release.")
+	teamToPerson := o.teamMemory(w, "team-to-person", "Prefers short answers.")
 	w.drained()
 
 	w.exec("UPDATE memories SET scope = 'user', agent_id = NULL, user_id = $2 WHERE id = $1", toPerson.ID, o.person)
 	w.exec("UPDATE memories SET scope = 'agent', user_id = NULL, agent_id = $2 WHERE id = $1", toAgent.ID, o.agent.ID)
 	w.exec("UPDATE memories SET scope = 'team', agent_id = NULL WHERE id = $1", toTeam.ID)
 	w.exec("UPDATE memories SET agent_id = $2 WHERE id = $1", toReviewer.ID, reviewer.ID)
+	w.exec("UPDATE memories SET scope = 'agent', agent_id = $2 WHERE id = $1", teamToAgent.ID, o.agent.ID)
+	w.exec("UPDATE memories SET scope = 'user', user_id = $2 WHERE id = $1", teamToPerson.ID, o.person)
 	w.drained()
 
 	w.wantGraph(o.team.ID,
-		[]string{"Team:acme", "Agent:deployer", "Agent:reviewer", "Memory:to-agent", "Memory:to-team", "Memory:to-reviewer"},
+		[]string{
+			"Team:acme", "Agent:deployer", "Agent:reviewer",
+			"Memory:to-agent", "Memory:to-team", "Memory:to-reviewer", "Memory:team-to-agent",
+		},
 		[]string{
 			"Team:acme OWNS Agent:deployer", "Team:acme OWNS Agent:reviewer",
 			"Agent:deployer REMEMBERS Memory:to-agent", "Team:acme OWNS Memory:to-team",
-			"Agent:reviewer REMEMBERS Memory:to-reviewer",
+			"Agent:reviewer REMEMBERS Memory:to-reviewer", "Agent:deployer REMEMBERS Memory:team-to-agent",
 		})
-	if _, _, found := w.embedding(toPerson.ID); !found {
-		t.Error("the memory moved to a person is not embedded")
+	for _, m := range []db.Memory{toPerson, teamToPerson} {
+		if _, _, found := w.embedding(m.ID); !found {
+			t.Errorf("%s, moved to a person, is not embedded", w.names[m.ID])
+		}
 	}
 	if _, _, found := w.embedding(toAgent.ID); found {
 		t.Error("the memory moved to an agent keeps its row in memory_embeddings")
+	}
+}
+
+// A memory moved and then dropped before one drain is drained once, as it
+// ends: dropped, so it leaves both stores, wherever it was last projected.
+func TestAMemoryMovedThenDroppedLeavesBoth(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	o := w.owners()
+	repo := o.agentMemory(w, "repo", "The deploy repo is infra-live.")
+	ist := o.personMemory(w, "ist", "Works in IST.")
+	w.drained()
+
+	w.exec("UPDATE memories SET scope = 'user', agent_id = NULL, user_id = $2 WHERE id = $1", repo.ID, o.person)
+	w.exec("UPDATE memories SET scope = 'team', user_id = NULL WHERE id = $1", ist.ID)
+	w.exec("UPDATE memories SET status = 'dropped' WHERE id = ANY($1)", []uuid.UUID{repo.ID, ist.ID})
+	w.drained()
+
+	w.wantGraph(o.team.ID,
+		[]string{"Team:acme", "Agent:deployer"},
+		[]string{"Team:acme OWNS Agent:deployer"})
+	for _, m := range []db.Memory{repo, ist} {
+		if _, _, found := w.embedding(m.ID); found {
+			t.Errorf("%s, moved then dropped, keeps its row in memory_embeddings", w.names[m.ID])
+		}
 	}
 }
 
@@ -316,17 +351,6 @@ func TestAnEmbeddingOfAnotherWidthIsMadeAgain(t *testing.T) {
 	w.drained()
 	if _, vector, _ := w.embedding(ist.ID); !slices.Equal(vector, vectorOf(testModel, "Works in IST.")) {
 		t.Errorf("the embedding is %v, want the full vector made again", vector)
-	}
-}
-
-func TestUnlinkingNeedsAnEdgeType(t *testing.T) {
-	t.Parallel()
-
-	w := newWorld(t)
-	o := w.owners()
-	err := w.graph.UnlinkOthers(t.Context(), o.team.ID, Ref{Label: LabelMemory, ID: uuid.New()}, o.team.ID)
-	if err == nil || !strings.Contains(err.Error(), "at least one edge type") {
-		t.Errorf("an unlink with no edge type: err = %v, want it refused before Cypher is written", err)
 	}
 }
 
