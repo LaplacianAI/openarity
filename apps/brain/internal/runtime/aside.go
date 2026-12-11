@@ -23,9 +23,10 @@ const (
 	// shorter one returns soon enough for the loop to read the message.
 	asideEvery = 5 * time.Second
 	asideAfter = 10 * time.Second
-	// asidesPerRun is the most side requests a run makes, answered or not:
-	// a resumed run starts from the side answers it gave before, as a resume
-	// is no fresh allowance.
+	// asidesPerRun is the most side requests a run makes, answered or not.
+	// A resumed run starts from the side answers it gave before (its said
+	// events, the only trace that survives), as a resume is no fresh
+	// allowance; requests that answered nothing are not counted again.
 	asidesPerRun = 5
 	// asideLines is how many of the tree's events a side request reads;
 	// those its own events already tell, such as a delegate call, are left

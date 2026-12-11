@@ -32,9 +32,10 @@ const whileYouWaited = "While you waited:\n\n"
 // call's result, so the run's model reads what it asked for rather than
 // asking again; those reports are saved at once, as a child carried on to
 // its end is never listed again. A child whose call was answered already,
-// as one woken from a wait for room is, reports in reports, for the
-// catch-up message. A child that beat since, or that could not be carried
-// on, is left to the reap.
+// as one woken from a wait for room is, reports in reports, in the order the
+// children were started, for the catch-up message, which the caller saves
+// at once for the same reason. A child that beat since, or that could not be
+// carried on, is left to the reap.
 func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message, l Lineage) ([]agent.Message, []string, error) {
 	orphans, err := e.store.ListOrphanedChildren(ctx, db.ListOrphanedChildrenParams{
 		ParentID: row.ID, StaleSeconds: e.lostAfter.Seconds(),
@@ -47,9 +48,9 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 		g       errgroup.Group
 		mu      sync.Mutex
 		written []int
-		reports []string
 	)
-	for _, c := range orphans {
+	reports := make([]string, len(orphans)) // by orphan, not by which ends first
+	for i, c := range orphans {
 		at, inCall := open[startingCall(c)]
 		delete(open, startingCall(c)) // one child per call
 		g.Go(func() error {
@@ -60,7 +61,7 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 			mu.Lock()
 			defer mu.Unlock()
 			if !inCall {
-				reports = append(reports, said)
+				reports[i] = said
 				return nil
 			}
 			// Each goroutine writes only its own call's message.
@@ -77,7 +78,7 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 			return nil, nil, fmt.Errorf("keeping what run %s's delegates reported: %w", row.ID, err)
 		}
 	}
-	return msgs, reports, nil
+	return msgs, slices.DeleteFunc(reports, func(r string) bool { return r == "" }), nil
 }
 
 // carry takes up one child its worker left and runs it to its report: false
@@ -108,21 +109,6 @@ func (e *Executor) carry(ctx context.Context, row, c db.Run, l Lineage) (string,
 		return "", false, nil
 	}
 	return reportOf(ctx, e.store, got), true, nil
-}
-
-// withReports adds what children carried on outside a call reported to the
-// catch-up message, making one when there was none.
-func withReports(said []agent.Content, reports []string) []agent.Content {
-	if len(reports) == 0 {
-		return said
-	}
-	text := strings.Join(reports, "\n\n")
-	if len(said) > 0 && said[0].Type == agent.ContentText && strings.HasPrefix(said[0].Text, whileYouWaited) {
-		out := slices.Clone(said)
-		out[0].Text += "\n\n" + text
-		return out
-	}
-	return append([]agent.Content{{Type: agent.ContentText, Text: whileYouWaited + text}}, said...)
 }
 
 // openCalls are the calls of the transcript's last turn that closeCalls
@@ -167,8 +153,9 @@ func startingCall(child db.Run) string {
 // on, an approved call made then, with exactly the arguments that were
 // approved; each of its waits for sandbox room that ended is told; and each
 // question it asked is told with its answer, or that none came.
-// Empty when nothing happened, as on a resume after a crash.
-func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) ([]agent.Content, error) {
+// Empty when nothing happened, as on a resume after a crash. caughtUp makes
+// the message of it.
+func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) ([]string, []agent.Content, error) {
 	var (
 		parts []string
 		files []agent.Content
@@ -176,25 +163,25 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 
 	children, err := e.store.ListWaitingChildren(ctx, row.ID)
 	if err != nil {
-		return nil, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
+		return nil, nil, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
 	}
 	for _, c := range children {
 		got, err := e.adopt(ctx, c, l)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		parts = append(parts, reportOf(ctx, e.store, got))
 	}
 
 	untold, err := e.store.ListUntoldApprovals(ctx, row.ID)
 	if err != nil {
-		return nil, fmt.Errorf("reading what run %s's requests came to: %w", row.ID, err)
+		return nil, nil, fmt.Errorf("reading what run %s's requests came to: %w", row.ID, err)
 	}
 	ids := make([]uuid.UUID, 0, len(untold))
 	for _, a := range untold {
 		said, attached, err := e.answered(ctx, row, built, l.Worker, a)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		parts = append(parts, fmt.Sprintf("Your request to call %s (%s): %s", a.Tool, oneLine(a.Summary), said))
 		// As a turn's own calls attach theirs: named by the call, after what
@@ -209,38 +196,45 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 	// the telling, never repeats the call, which is spent.
 	if len(ids) > 0 {
 		if err := e.store.MarkApprovalsTold(context.WithoutCancel(ctx), ids); err != nil {
-			return nil, fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
+			return nil, nil, fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
 		}
 	}
 
 	ended, waits, err := e.roomWaitsEnded(ctx, row.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	parts = append(parts, ended...)
 	if len(waits) > 0 {
 		if err := e.store.MarkRoomWaitsTold(context.WithoutCancel(ctx), waits); err != nil {
-			return nil, fmt.Errorf("recording that run %s was told how its waits for room ended: %w", row.ID, err)
+			return nil, nil, fmt.Errorf("recording that run %s was told how its waits for room ended: %w", row.ID, err)
 		}
 	}
 
 	answers, asked, err := e.questionsEnded(ctx, row.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	parts = append(parts, answers...)
 	// Told once, as an approval's answer is.
 	if len(asked) > 0 {
 		if err := e.store.MarkQuestionsTold(context.WithoutCancel(ctx), asked); err != nil {
-			return nil, fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
+			return nil, nil, fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
 		}
 	}
 
+	return parts, files, nil
+}
+
+// caughtUp is the message a resumed run's model reads first: each part of
+// what happened while it waited, then the files they attach. None when
+// nothing happened.
+func caughtUp(parts []string, files []agent.Content) []agent.Content {
 	if len(parts) == 0 {
-		return nil, nil
+		return nil
 	}
 	said := agent.Content{Type: agent.ContentText, Text: whileYouWaited + strings.Join(parts, "\n\n")}
-	return append([]agent.Content{said}, files...), nil
+	return append([]agent.Content{said}, files...)
 }
 
 // answered acts on one answer and says what came of it. An approved call is

@@ -451,22 +451,28 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		// While it waited: each child carries on, and each answer is acted
 		// on, then told to the model as its next message. First, so a child
 		// carried on below that waits is not taken up twice.
-		said, err := e.catchUp(ctx, row, built, l)
+		parts, files, err := e.catchUp(ctx, row, built, l)
 		if err != nil {
 			return "", "", err
 		}
 		// What ran beneath the run when its worker stopped carries on, its
-		// report its call's result; what is left running is cut off.
+		// report its call's result, or a part of the catch-up when its call
+		// was answered already; what is left running is cut off.
 		var reports []string
 		if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
 			return "", "", err
 		}
-		said = withReports(said, reports)
+		if said := caughtUp(append(parts, reports...), files); len(said) > 0 {
+			msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
+			// Kept before the reap: a child carried on to its end is never
+			// listed again, so its report held only in memory would be lost
+			// with the worker.
+			if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
+				return "", "", fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
+			}
+		}
 		if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
 			return "", "", fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
-		}
-		if len(said) > 0 {
-			msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
 		}
 	} else {
 		err = appendEvent(ctx, e.store, row.ID, l.Worker, "started", startedOf(built.Agent, built.Spec))

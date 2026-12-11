@@ -22,7 +22,7 @@ func (c *savingClient) Complete(ctx context.Context, req Request) (Response, err
 	}
 	resp, err := c.inner.Complete(ctx, req)
 	if err != nil {
-		return resp, err
+		return Response{}, err
 	}
 	if err := c.calling(ctx, req, resp); err != nil {
 		return Response{}, err
@@ -59,6 +59,10 @@ func (c *savingClient) calling(ctx context.Context, req Request, resp Response) 
 // savingStream is a stream whose final response is saved, when it asks for
 // tools, before it is handed on. A save that fails ends the stream with its
 // error.
+//
+// A save that fails after the model answered drops the response, its usage
+// with it: its calls are not run without a record to resume them from, and
+// a store that cannot save fails the next request's save anyway.
 type savingStream struct {
 	Stream
 	save func(Response) error
@@ -84,4 +88,7 @@ func (s *savingStream) Err() error {
 	return s.Stream.Err()
 }
 
-var _ ModelClient = (*savingClient)(nil)
+var (
+	_ ModelClient = (*savingClient)(nil)
+	_ Stream      = (*savingStream)(nil)
+)

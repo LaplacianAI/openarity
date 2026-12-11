@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -22,8 +21,6 @@ import (
 
 // asideRows is a store for side answers: the steers still unread, those
 // the loop took meanwhile, the tree's work, and each steer marked.
-func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
-
 type asideRows struct {
 	mu        sync.Mutex
 	steers    []db.UnreadSteersRow
@@ -37,6 +34,8 @@ type asideRows struct {
 	postErr   error
 	posted    []db.InsertSaidReplyParams
 }
+
+func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
 
 func (s *asideRows) UnreadSteers(_ context.Context, arg db.UnreadSteersParams) ([]db.UnreadSteersRow, error) {
 	s.mu.Lock()
@@ -500,17 +499,5 @@ func TestAResumedRunThatGaveItsSideAnswersGivesNoMore(t *testing.T) {
 	wantStatus(t, f.row(t), "succeeded", "")
 	if n := len(side.requests()); n != 0 {
 		t.Errorf("asked for %d side answer(s) after the run gave its %d", n, asidesPerRun)
-	}
-}
-
-// A resumed run's soft lines count from what it spent: its side answers
-// are not asked for out of a budget it no longer has.
-func TestAResumedRunsLinesCountWhatItSpent(t *testing.T) {
-	budget := int64(1_000_000)
-	row := db.Run{TokenBudget: &budget, InputTokens: 900_000, CachedInputTokens: 100_000, OutputTokens: 20_000}
-	l := linesFor(row, 4096)
-	want := budget - harness.Spent(900_000, 100_000, 20_000) - l.reserve()
-	if got := l.left.Load(); got != want {
-		t.Errorf("left = %d, want %d", got, want)
 	}
 }

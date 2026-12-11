@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -155,11 +156,7 @@ func TestAChildThatStillBeatsIsReaped(t *testing.T) {
 // in the message the parent's model reads first, not lost to the reap.
 func TestAChildWokenFromAWaitIsCarriedOnAfterARestart(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("the scripts are revised", 1, 1), answer("carried on", 1, 1)))
-	f.resumes(t, []agent.Message{
-		userSaid(runInput), delegated("call_1"),
-		{Role: agent.RoleTool, ToolCallID: "call_1", Content: []agent.Content{{Type: agent.ContentText, Text: "billing is waiting for room in the team's sandbox"}}},
-		{Role: agent.RoleAssistant, Content: []agent.Content{{Type: agent.ContentText, Text: "It waits for the sandbox."}}},
-	})
+	f.resumes(t, wokenFromAWait())
 	child := f.orphan(t, f.run, f.agent, "call_1", 120, userSaid("revise the scripts"))
 
 	f.mustExecute(t)
@@ -177,6 +174,74 @@ func TestAChildWokenFromAWaitIsCarriedOnAfterARestart(t *testing.T) {
 	}
 	if said := resultOf(reqs[1].Messages, "call_1"); said != "billing is waiting for room in the team's sandbox" {
 		t.Errorf("call_1 reads %q; its answer is kept as it was", said)
+	}
+}
+
+// The catch-up holding a carried-on child's report is stored before the
+// parent's first request: the child is never listed again, so a worker that
+// stops before that request must not take the report with it.
+func TestACatchUpIsKeptBeforeTheParentsFirstRequest(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("the scripts are revised", 1, 1)))
+	var started atomic.Int32
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+		if started.Add(1) > 1 { // the parent's: its worker stops before it asks
+			return nil, errors.New("the worker stopped")
+		}
+		return f.model, nil
+	}, agent.Endpoint{BaseURL: "http://model.test"})
+	f.resumes(t, wokenFromAWait())
+	child := f.orphan(t, f.run, f.agent, "call_1", 120, userSaid("revise the scripts"))
+
+	_ = f.exec.Execute(t.Context(), f.run, worker)
+
+	wantStatus(t, f.get(t, child.ID), "succeeded", "")
+	msgs, err := f.sessions.Messages(t.Context(), transcriptOf(f.row(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := msgs[len(msgs)-1].Text()
+	if !strings.HasPrefix(last, whileYouWaited) || !strings.Contains(last, `run="`+child.ID.String()+`"`) {
+		t.Errorf("the stored transcript ends %q; want the catch-up with the child's report", last)
+	}
+}
+
+// Children carried on outside a call report in the order they were
+// started, whichever ends first; two on one call: the first started reports
+// in the call, the other in the catch-up.
+func TestReportsOutsideACallComeInTheOrderTheChildrenStarted(t *testing.T) {
+	slow := answer("a report", 1, 1)
+	slow.delay = 300 * time.Millisecond
+	f := newExecFixture(t, newScripted(slow, answer("a report", 1, 1), answer("a report", 1, 1), answer("carried on", 1, 1)))
+	f.resumes(t, append(wokenFromAWait(), delegated("call_2")))
+	one := f.orphan(t, f.run, f.agent, "call_1", 120, userSaid("one"))
+	two := f.orphan(t, f.run, f.agent, "call_9", 120, userSaid("two"))
+	inCall := f.orphan(t, f.run, f.agent, "call_2", 120, userSaid("three"))
+	sameCall := f.orphan(t, f.run, f.agent, "call_2", 120, userSaid("four"))
+
+	f.mustExecute(t)
+
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	catchUp := last[len(last)-1].Text()
+	first, second := strings.Index(catchUp, one.ID.String()), strings.Index(catchUp, two.ID.String())
+	if first < 0 || second < 0 || first > second {
+		t.Errorf("the catch-up reads %q; want %s's report before %s's", catchUp, one.ID, two.ID)
+	}
+	if said := resultOf(last, "call_2"); !strings.Contains(said, inCall.ID.String()) {
+		t.Errorf("call_2 reads %q; want the first child started on it", said)
+	}
+	if !strings.Contains(catchUp, sameCall.ID.String()) {
+		t.Errorf("the catch-up lacks the second child on call_2")
+	}
+}
+
+// wokenFromAWait is a parent's transcript whose delegate call_1 was answered
+// that the child waits for room, as it is when the child parks.
+func wokenFromAWait() []agent.Message {
+	return []agent.Message{
+		userSaid(runInput), delegated("call_1"),
+		{Role: agent.RoleTool, ToolCallID: "call_1", Content: []agent.Content{{Type: agent.ContentText, Text: "billing is waiting for room in the team's sandbox"}}},
+		{Role: agent.RoleAssistant, Content: []agent.Content{{Type: agent.ContentText, Text: "It waits for the sandbox."}}},
 	}
 }
 
