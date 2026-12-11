@@ -428,7 +428,8 @@ func TestASideAnswerIsHeardOnceItIsPosted(t *testing.T) {
 }
 
 // Which runs a tree's book is kept for: a root that holds reply and answers
-// someone who does not already see each step, and its delegates.
+// someone who does not already see each step, and its delegates. Only the
+// root opens, so only it is told to in its system prompt.
 func TestWhichRunsAreNudged(t *testing.T) {
 	root := db.Run{ID: uuid.New()}
 	root.RootRunID = root.ID
@@ -458,6 +459,9 @@ func TestWhichRunsAreNudged(t *testing.T) {
 			n, leave := e.nudgerFor(tc.row, tc.built, tc.stepsShown, tc.modeKnown)
 			if got := n != nil; got != tc.want {
 				t.Fatalf("nudged = %v, want %v", got, tc.want)
+			}
+			if n != nil && n.isRoot != (tc.row.ParentRunID == nil) {
+				t.Errorf("opens = %v for a run whose parent is %v", n.isRoot, tc.row.ParentRunID)
 			}
 			leave()
 			if _, ok := e.quiet.of(root.ID); ok != tc.listening {

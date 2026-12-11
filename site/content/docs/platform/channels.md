@@ -505,14 +505,22 @@ already said, so that is not said again. A run and its delegates say ten
 things at most before the answer. A schedule's or a watcher's run has no
 `reply`: nobody is waiting, and its answer is its one message.
 
-Before work that will take more than a moment, it is asked to say first, in
-a line, what it is about to do, as "Tagging v0.4.0 now, then the docs." does
-above. And when a run and its delegates have said nothing to you for three
-minutes, the next step of whichever is working is reminded to tell you, in a
-few words, what it is doing now. It is reminded once each quiet stretch, and
-not while two or fewer of its ten are left, so it can still answer what you
-write. A channel whose `reply_mode` is `events` already shows you every step,
-so its runs are not reminded.
+A run your message starts opens with a line saying what it is about to do,
+as "Tagging v0.4.0 now, then the docs." does above. Its system prompt asks
+for that as its first call. A model that starts on the work without it is
+reminded once, as its first step starts, so the line comes before the work
+rather than only the answer after it. A run resumed
+after an approval, a question or a restart has already been heard from, and
+is not reminded; neither is a delegate, as the run that handed it the work
+opened.
+
+When a run and its delegates have said nothing to you for three minutes,
+counted from the opening, the next step of whichever is working is reminded
+to tell you, in a few words, what it is doing now. It is reminded once each
+quiet stretch, and not while two or fewer of its ten are left, so it can
+still answer what you write. The opening counts among the ten. A channel
+whose `reply_mode` is `events` already shows you every step, so its runs are
+not asked for the opening line or reminded of it.
 
 A run busy in one long step, such as waiting on a delegate, reaches no next
 step until it returns. When you write to it then, and the step has run for
