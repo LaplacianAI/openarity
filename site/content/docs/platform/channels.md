@@ -701,7 +701,10 @@ is reported to the agent with the channel's reason, so the agent tells the
 person it did not arrive, and why. A Slack app without `files:write`, for
 example, is reported as `slack said missing_scope (the app needs
 files:write)`. A file still being tried when the wait ends is reported as on
-its way, and the agent is told not to say it arrived.
+its way, and the agent is told not to say it arrived. The channel's reason
+reaches the agent on one line, cut at 200 characters and quoted. On the
+dashboard nothing is waited for: the file is in the conversation once it is
+sent.
 
 Each channel takes files up to its own limit, and a larger one is refused when
 `send_file` is called, with the limit named:

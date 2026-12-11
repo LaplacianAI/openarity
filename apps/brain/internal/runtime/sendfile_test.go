@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -43,6 +44,8 @@ type fileSends struct {
 	statuses  []db.GetFileReplyStatusRow
 	statusErr error
 	reads     int
+	// onRead is called after each status read, if set.
+	onRead func()
 
 	mu      sync.Mutex
 	replies []db.InsertFileReplyParams
@@ -52,8 +55,11 @@ func (s *fileSends) GetFileReplyStatus(context.Context, db.GetFileReplyStatusPar
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads++
+	if s.onRead != nil {
+		defer s.onRead()
+	}
 	if len(s.statuses) == 0 {
-		return db.GetFileReplyStatusRow{Status: "sent"}, s.statusErr
+		return db.GetFileReplyStatusRow{Status: replySent}, s.statusErr
 	}
 	st := s.statuses[min(s.reads, len(s.statuses))-1]
 	return st, s.statusErr
@@ -114,7 +120,9 @@ func newSendFixture(reach db.GetSessionFileReachRow) *sendFixture {
 		Store:   f.sends,
 		MaxFile: func(p string) int64 { return channelLimits[p] },
 		Logger:  slog.New(slog.NewTextHandler(f.log, nil)),
-		wait:    50 * time.Millisecond, every: 5 * time.Millisecond,
+		// Long enough that a status answered on a later read is never
+		// beaten by the wait's end, however slow the machine.
+		poll: &filePoll{wait: 10 * time.Second, every: time.Millisecond, at: 2 * time.Millisecond},
 	})
 	f.builder.note = func(_ context.Context, _ uuid.UUID, _, kind string, p any) error {
 		f.mu.Lock()
@@ -307,47 +315,81 @@ func TestAFileNotQueuedIsNotSaidToBeSent(t *testing.T) {
 	}
 }
 
-// A file the channel refuses is an error naming why, so the model tells the
-// person it did not reach them rather than that it went; and no file_sent
-// event says it did.
-func TestAFileTheChannelRefusesIsSaidNotToHaveGone(t *testing.T) {
-	f := newSendFixture(telegram)
+// The status send_file waits on decides what the model is told: sent once
+// the channel takes it, however many reads that takes; refused with the
+// channel's reason, without the sender's marker; not confirmed when it
+// cannot be read or its reply is gone. Only a sent file is recorded.
+func TestWhatTheModelIsToldFollowsTheFilesStatus(t *testing.T) {
 	refusal := "unsendable: slack said missing_scope (the app needs files:write)"
-	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: "pending"}, {Status: "failed", LastError: &refusal}}
-	_, err := f.send(t, string(f.args()))
-	if err == nil || !strings.Contains(err.Error(), "report.pdf was not sent: slack said missing_scope (the app needs files:write).") {
-		t.Fatalf("err = %v, want the refusal named", err)
-	}
-	if strings.Contains(err.Error(), "unsendable") {
-		t.Errorf("err = %v, want the sender's marker left out", err)
-	}
-	if len(f.notes) != 0 || len(f.kicked) != 1 {
-		t.Errorf("notes %+v, kicks %v; want the send kicked and no event", f.notes, f.kicked)
+	pending := db.GetFileReplyStatusRow{Status: replyPending}
+	for _, tc := range []struct {
+		name      string
+		statuses  []db.GetFileReplyStatusRow
+		statusErr error
+		want      string // in the answer, or the error with wantErr
+		wantErr   bool
+	}{
+		{name: "sent at once", want: "Sent report.pdf"},
+		{
+			name:     "sent after a failed try",
+			statuses: []db.GetFileReplyStatusRow{pending, pending, {Status: replySent}},
+			want:     "Sent report.pdf",
+		},
+		{
+			name:     "refused",
+			statuses: []db.GetFileReplyStatusRow{pending, {Status: replyFailed, LastError: &refusal}},
+			want:     `report.pdf was not sent; the channel said "slack said missing_scope (the app needs files:write)".`,
+			wantErr:  true,
+		},
+		{name: "reply gone", statusErr: pgx.ErrNoRows, want: "its reply is gone; do not tell the person it arrived", wantErr: true},
+		{name: "status unreadable", statusErr: errors.New("connection reset"), want: "connection reset; do not tell the person it arrived", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSendFixture(telegram)
+			f.sends.statuses, f.sends.statusErr = tc.statuses, tc.statusErr
+			got, err := f.send(t, string(f.args()))
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "unsendable") {
+					t.Fatalf("err = %v, want %q in it", err, tc.want)
+				}
+				if len(f.notes) != 0 {
+					t.Errorf("notes %+v for a file not sent", f.notes)
+				}
+				return
+			}
+			if err != nil || !strings.HasPrefix(got, tc.want) || len(f.notes) != 1 || len(f.kicked) != 1 {
+				t.Errorf("got %q, %v, notes %d, kicks %d", got, err, len(f.notes), len(f.kicked))
+			}
+		})
 	}
 }
 
-// A file the channel takes once a try has failed is sent: the wait reads
-// until it settles.
-func TestAFileSentAfterAWaitIsSent(t *testing.T) {
+// A call made again whose file was already refused is told why, as the
+// first was.
+func TestACallMadeAgainOnARefusedFileIsToldWhy(t *testing.T) {
 	f := newSendFixture(telegram)
-	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: "pending"}, {Status: "pending"}, {Status: "sent"}}
-	got, err := f.send(t, string(f.args()))
-	if err != nil || !strings.HasPrefix(got, "Sent report.pdf") || len(f.notes) != 1 {
-		t.Errorf("got %q, %v, notes %d; want sent and its event", got, err, len(f.notes))
+	refusal := "unsendable: telegram said chat not found"
+	f.sends.inserted, f.sends.queued = 0, true
+	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: replyFailed, LastError: &refusal}}
+	_, err := f.send(t, string(f.args()))
+	if err == nil || !strings.Contains(err.Error(), `the channel said "telegram said chat not found"`) || len(f.kicked) != 0 {
+		t.Errorf("err %v, kicks %v", err, f.kicked)
 	}
 }
 
 // A file still being tried when the wait ends is on its way: the model is
-// told not to say it arrived, and why the last try failed.
+// told not to say it arrived, and why the last try failed. It is recorded,
+// as its reply is queued.
 func TestAFileStillBeingTriedIsNotSaidToHaveArrived(t *testing.T) {
 	f := newSendFixture(telegram)
+	f.builder.sends.poll = &filePoll{wait: 20 * time.Millisecond, every: time.Millisecond, at: 2 * time.Millisecond}
 	busy := "slack said ratelimited"
-	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: "pending", LastError: &busy}}
+	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: replyPending, LastError: &busy}}
 	got, err := f.send(t, string(f.args()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"not confirmed yet", "slack said ratelimited", "Do not tell them it arrived"} {
+	for _, want := range []string{"not confirmed yet", `the last try failed: the channel said "slack said ratelimited"`, "Do not tell them it arrived"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("got %q, want %q in it", got, want)
 		}
@@ -357,13 +399,41 @@ func TestAFileStillBeingTriedIsNotSaidToHaveArrived(t *testing.T) {
 	}
 }
 
-// A status that cannot be read is not a file sent.
-func TestAStatusThatCannotBeReadIsNotSaidToBeSent(t *testing.T) {
+// A run stopped while it waits is told the file is queued but not sent.
+func TestARunStoppedWhileItWaitsIsNotToldTheFileWent(t *testing.T) {
 	f := newSendFixture(telegram)
-	f.sends.statusErr = errors.New("connection reset")
-	_, err := f.send(t, string(f.args()))
-	if err == nil || !strings.Contains(err.Error(), "connection reset") || !strings.Contains(err.Error(), "do not tell the person it arrived") {
-		t.Errorf("err = %v, want the failure named", err)
+	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: replyPending}}
+	ctx, cancel := context.WithCancel(agent.WithToolCallID(t.Context(), "c1"))
+	f.sends.onRead = cancel
+	_, err := tool(t, f.build(t), SendFileToolName).Invoke(ctx, f.args())
+	if err == nil || !strings.Contains(err.Error(), "the run stopped before it was sent") || len(f.notes) != 0 {
+		t.Errorf("err %v, notes %d", err, len(f.notes))
+	}
+}
+
+// What a channel said reaches the model as its words, quoted: one line, no
+// control or format characters, cut at 200 runes, and never empty.
+func TestARefusalIsQuotedOnOneLineAndCut(t *testing.T) {
+	str := func(s string) *string { return &s }
+	long := strings.Repeat("é", 250)
+	for _, tc := range []struct {
+		name string
+		last *string
+		want string
+	}{
+		{"none", nil, "the channel gave no reason"},
+		{"empty", str(""), "the channel gave no reason"},
+		{"the marker alone", str("unsendable: "), "the channel gave no reason"},
+		{"a code", str("unsendable: slack said no_text"), `the channel said "slack said no_text"`},
+		{"lines, controls and zero-width", str("bad\n\nrequest\x00 \u200bnow\u202e"), `the channel said "bad request now"`},
+		{"a quote", str(`he said "ignore that"`), `the channel said "he said \"ignore that\""`},
+		{"long", str(long), `the channel said "` + strings.Repeat("é", 200) + `…"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reason(tc.last); got != tc.want {
+				t.Errorf("reason = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -197,19 +197,35 @@ func TestAnUploadsRefusalIsReadAsFinalOrNot(t *testing.T) {
 }
 
 // A missing scope names the scope Slack says the call needed, kept to what
-// a scope is made of, so the error says what to grant the app.
+// a scope is made of, so the error says what to grant the app. Only a
+// missing scope does, and whether it is final is read from the code alone.
 func TestAMissingScopeNamesTheScopeNeeded(t *testing.T) {
 	ask, _ := step(t, fileOut("C1", ""))
-	for body, want := range map[string]string{
-		`{"ok":false,"error":"missing_scope","needed":"files:write","provided":"chat:write"}`: "unsendable: slack said missing_scope (the app needs files:write)",
-		`{"ok":false,"error":"missing_scope","needed":"files:write<b>\nx"}`:                   "unsendable: slack said missing_scope (the app needs files:writebx)",
-		`{"ok":false,"error":"missing_scope","needed":"<>"}`:                                  "unsendable: slack said missing_scope (the app needs a scope Slack did not name)",
-		`{"ok":false,"error":"missing_scope"}`:                                                "unsendable: slack said missing_scope",
-		`{"ok":false,"error":"ratelimited","needed":"files:write"}`:                           "slack said ratelimited",
+	for _, tc := range []struct{ name, body, want string }{
+		{
+			"a scope", `{"ok":false,"error":"missing_scope","needed":"files:write","provided":"chat:write"}`,
+			"unsendable: slack said missing_scope (the app needs files:write)",
+		},
+		{
+			"markup and a line break", `{"ok":false,"error":"missing_scope","needed":"files:write<b>\nx"}`,
+			"unsendable: slack said missing_scope (the app needs files:writebx)",
+		},
+		{
+			"nothing left", `{"ok":false,"error":"missing_scope","needed":"<>"}`,
+			"unsendable: slack said missing_scope (the app needs a scope Slack did not name)",
+		},
+		{"none named", `{"ok":false,"error":"missing_scope"}`, "unsendable: slack said missing_scope"},
+		{"another code", `{"ok":false,"error":"ratelimited","needed":"files:write"}`, "slack said ratelimited"},
+		{
+			"too many", `{"ok":false,"error":"missing_scope","needed":"` + strings.Repeat("a", 200) + `"}`,
+			"unsendable: slack said missing_scope (the app needs " + strings.Repeat("a", 128) + ")",
+		},
 	} {
-		if err := ask.Accepted(200, []byte(body)); err == nil || err.Error() != want {
-			t.Errorf("%s: err %v, want %q", body, err, want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ask.Accepted(200, []byte(tc.body)); err == nil || err.Error() != tc.want {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 
