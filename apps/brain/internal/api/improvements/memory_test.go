@@ -194,6 +194,31 @@ func TestAMemoryEditReplacesAndRevertRestores(t *testing.T) {
 	}
 }
 
+// An edit that changes only how a memory is used sends no text change, so
+// the memory's text is what says which fact it is.
+func TestAnEditThatKeepsTheWordingStillSaysTheFact(t *testing.T) {
+	w := memoryWorld(t)
+	old := w.remember(t, memory.Owner{Scope: memory.Team}, "Prod runs on GKE.")
+	after := edited(old, "Prod runs on GKE.")
+	after.Always = !old.Always
+	p := w.mustProposeMemory(t, proposals.KindMemoryEdit, before(old), after)
+
+	rec := w.serve(t, "GET", "/improvements/"+p.ID.String(), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body)
+	}
+	var v view
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Changes) != 1 || v.Changes[0].Field != "always" {
+		t.Errorf("changes = %+v, want always alone", v.Changes)
+	}
+	if v.Memory == nil || v.Memory.Text != "Prod runs on GKE." {
+		t.Errorf("memory = %+v, want its text though the wording is unchanged", v.Memory)
+	}
+}
+
 // Approving a drop keeps the memory to restore; reverting restores it.
 func TestAMemoryDropDropsAndRevertRestores(t *testing.T) {
 	w := memoryWorld(t)
@@ -378,7 +403,7 @@ func TestAMemoryProposalSaysWhoAskedAndWhere(t *testing.T) {
 	if v.Agent != nil || v.Scope != nil {
 		t.Errorf("agent = %+v, scope = %v; want both null for the team's memory", v.Agent, v.Scope)
 	}
-	if v.Memory == nil || v.Memory.Scope != "team" || v.Memory.Owner != nil || !v.Memory.Always ||
+	if v.Memory == nil || v.Memory.Text != "Prod runs on GKE." || v.Memory.Scope != "team" || v.Memory.Owner != nil || !v.Memory.Always ||
 		v.Memory.ValidUntil == nil || *v.Memory.ValidUntil != until {
 		t.Errorf("memory = %+v, want the team's, always, until %s", v.Memory, until)
 	}

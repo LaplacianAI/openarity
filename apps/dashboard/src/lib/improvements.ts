@@ -58,8 +58,11 @@ export function scopeWords(scope: Improvement["scope"]): string {
   return scope === "invariant" ? "general" : "domain";
 }
 
-export function isMemoryKind(kind: string): boolean {
-  return kind === "memory_new" || kind === "memory_edit" || kind === "memory_drop";
+const MEMORY_KINDS = ["memory_new", "memory_edit", "memory_drop"] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+export function isMemoryKind(kind: string): kind is MemoryKind {
+  return (MEMORY_KINDS as readonly string[]).includes(kind);
 }
 
 const OWNER_WORDS: Record<ImprovementMemory["scope"], string> = {
@@ -74,14 +77,48 @@ export function ownerWords(item: Pick<Improvement, "agent" | "memory">): string 
   return item.memory ? OWNER_WORDS[item.memory.scope] : "";
 }
 
-/** A memory's fact as it is now and as it would be: null on the side it is not on. */
-export type MemoryFact = { before: string | null; after: string | null };
+/** A change of one text or one value, as a memory proposal's changes are. */
+type Single = ImprovementChange & {
+  type: "text" | "value";
+  before: string | null;
+  after: string | null;
+};
 
-/** The fact a memory proposal makes, replaces or drops, from its text change. */
-export function memoryFact(item: Pick<Improvement, "changes">): MemoryFact {
-  const text = item.changes.find((c) => c.field === "text" && c.type === "text");
-  if (!text || text.type === "list") return { before: null, after: null };
-  return { before: text.before, after: text.after };
+function single(
+  changes: ImprovementChange[],
+  field: string,
+  type: Single["type"],
+): Single | undefined {
+  return changes.find((c): c is Single => c.field === field && c.type === type);
+}
+
+/** What a memory proposal's expectation always is; another one is the proposer's own, and shown. */
+export const MEMORY_EXPECTS = "Runs that reach this memory know it without being told again.";
+
+/** One fact a memory proposal shows, under its label. */
+export type FactRow = { label: string; text: string; muted: boolean };
+
+/**
+ * The facts a memory proposal shows, in reading order: what a new one
+ * remembers, the fact an edit replaces above the one it becomes, or what a
+ * drop forgets. The brain sends a text change only when the wording differs,
+ * so an edit of how a memory is used alone shows its unchanged wording.
+ */
+export function memoryFacts(item: Pick<Improvement, "kind" | "memory" | "changes">): FactRow[] {
+  const text = single(item.changes, "text", "text");
+  const wording = item.memory?.text ?? null;
+  const row = (label: string, t: string | null | undefined, muted = false): FactRow[] =>
+    t === null || t === undefined ? [] : [{ label, text: t, muted }];
+  switch (item.kind) {
+    case "memory_edit":
+      return text?.before != null && text.after != null
+        ? [...row("Now", text.before, true), ...row("Becomes", text.after)]
+        : row("Keeps the wording", wording);
+    case "memory_drop":
+      return row("Forgets", text?.before ?? wording, true);
+    default:
+      return row("Remembers", text?.after ?? wording);
+  }
 }
 
 /** How a memory reaches its owner's runs. */
@@ -89,21 +126,31 @@ export function usedWords(always: boolean): string {
   return always ? "In every prompt" : "Found by search";
 }
 
-const DAY = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** A memory's last day, "2026-12-12", as "12 Dec 2026"; read in UTC, as the brain keeps it. */
+/**
+ * A memory's last day, "2026-12-12", as "12 Dec 2026". The brain keeps a
+ * day with no zone, so it is read as written, never through a Date; one it
+ * cannot read is shown as it came.
+ */
 export function dayWords(day: string): string {
-  const at = Date.parse(`${day}T00:00:00Z`);
-  return Number.isNaN(at) ? day : DAY.format(at);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
+  return m && month ? `${Number(m[3])} ${month} ${m[1]}` : day;
 }
 
 /** One fact about how a memory is used: its value, and what it was when an edit changes it. */
 export type MemoryUse = { label: string; value: string; was?: string };
+
+/** How a memory's always reads in a change, as the brain writes it. */
+const ALWAYS_ON = "on";
+/** A last day of none, as the brain writes it in a change. */
+const NO_DAY = "none";
+const NO_LAST_DAY = "no last day";
+
+function lastDay(day: string | null | undefined): string {
+  return day && day !== NO_DAY ? dayWords(day) : NO_LAST_DAY;
+}
 
 /**
  * How the memory a proposal makes is used: in every prompt or found by
@@ -111,48 +158,43 @@ export type MemoryUse = { label: string; value: string; was?: string };
  * what it was. A dropped memory is going, so nothing is said of its use.
  */
 export function memoryUse(item: Pick<Improvement, "kind" | "memory" | "changes">): MemoryUse[] {
-  if (item.kind === "memory_drop" || !item.memory) return [];
-  const changed = (field: string) => {
-    const c = item.changes.find((x) => x.field === field && x.type === "value");
-    return c && c.type === "value" ? c : null;
-  };
-  const out: MemoryUse[] = [];
-  const always = changed("always");
-  out.push({
-    label: "Used",
-    value: usedWords(item.memory.always),
-    ...(always && item.kind === "memory_edit" ? { was: usedWords(always.before === "on") } : {}),
-  });
-  const until = changed("valid_until");
-  const was =
-    until && item.kind === "memory_edit"
-      ? until.before && until.before !== "none"
-        ? dayWords(until.before)
-        : "no last day"
-      : undefined;
-  if (item.memory.valid_until) {
+  const m = item.memory;
+  if (item.kind === "memory_drop" || !m) return [];
+  const edit = item.kind === "memory_edit";
+  const always = edit ? single(item.changes, "always", "value") : undefined;
+  const until = edit ? single(item.changes, "valid_until", "value") : undefined;
+  const out: MemoryUse[] = [
+    {
+      label: "Used",
+      value: usedWords(m.always),
+      ...(always ? { was: usedWords(always.before === ALWAYS_ON) } : {}),
+    },
+  ];
+  if (m.valid_until || until) {
     out.push({
       label: "Holds until",
-      value: dayWords(item.memory.valid_until),
-      ...(was ? { was } : {}),
+      value: lastDay(m.valid_until),
+      ...(until ? { was: lastDay(until.before) } : {}),
     });
-  } else if (was) {
-    out.push({ label: "Holds until", value: "no last day", was });
   }
   return out;
 }
 
-/** Where a memory was asked for: "a group conversation on ops-slack". */
+const CONVERSATION_WORDS: Record<string, string> = {
+  direct: "a direct conversation",
+  group: "a group conversation",
+  thread: "a thread",
+};
+
+/** A conversation, by its kind and its channel: "a group conversation on ops-slack". */
 export function conversationWords(c: ImprovementConversation): string {
-  const kind =
-    c.kind === "direct"
-      ? "a direct conversation"
-      : c.kind === "group"
-        ? "a group conversation"
-        : c.kind === "thread"
-          ? "a thread"
-          : "a conversation";
+  const kind = CONVERSATION_WORDS[c.kind] ?? "a conversation";
   return c.channel ? `${kind} on ${c.channel}` : kind;
+}
+
+/** The speaker, while they have a name to show; a blank one says nothing. */
+export function speakerOf(item: Pick<Improvement, "speaker">): Improvement["speaker"] {
+  return item.speaker?.name?.trim() ? item.speaker : null;
 }
 
 /**

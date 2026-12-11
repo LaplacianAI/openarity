@@ -1322,6 +1322,8 @@ export type Improvement = {
 };
 
 export type ImprovementMemory = {
+  /** The fact, whole: the one it makes, or the one it drops; sent even when an edit keeps the wording. */
+  text: string;
   scope: "team" | "agent" | "conversation";
   /** The agent of an agent's memory; null for the team's and a conversation's. */
   owner?: NamedRef | null;

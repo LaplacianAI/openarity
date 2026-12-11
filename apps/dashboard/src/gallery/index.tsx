@@ -12,7 +12,7 @@ import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { AttachedChip } from "@/components/file-chip";
-import { MemoryChange, SaidBy } from "@/components/improvement-card";
+import { MemoryProposal } from "@/components/improvement-card";
 import { Markdown } from "@/components/markdown";
 import { Field, ReadOnlyNote, Tag, TextArea } from "@/components/registry-bits";
 import { RunView } from "@/components/run-detail";
@@ -64,7 +64,10 @@ const MINUTES_AGO = new Date(Date.now() - 4 * 60_000).toISOString();
 const JSON_SAMPLE = JSON.stringify({
   agent: "ops-lead",
   input: "Nightly export job has failed three nights running.",
-  grants: { tools: ["web_search", "web_fetch", "graph"], skills: ["incident-postmortem"] },
+  grants: {
+    tools: ["web_search", "web_fetch", "graph"],
+    skills: ["incident-postmortem"],
+  },
   budget: { tokens: 1_000_000, steps: 5 },
   delegates: ["log-reader", "runbook-writer"],
 });
@@ -111,7 +114,11 @@ function runningRun(): { run: Run; events: RunEvent[] } {
     hub: true,
   };
   let seq = 0;
-  const e = (kind: string, data: unknown): RunEvent => ({ seq: ++seq, kind, data });
+  const e = (kind: string, data: unknown): RunEvent => ({
+    seq: ++seq,
+    kind,
+    data,
+  });
   const events = [
     e("started", {
       agent: "ops-lead",
@@ -131,7 +138,9 @@ function runningRun(): { run: Run; events: RunEvent[] } {
     e("tool_call", {
       id: "c1",
       name: "web_search",
-      arguments: JSON.stringify({ query: "s3 PutObject RequestTimeout cross-region" }),
+      arguments: JSON.stringify({
+        query: "s3 PutObject RequestTimeout cross-region",
+      }),
     }),
     e("tool_result", {
       id: "c1",
@@ -143,7 +152,9 @@ function runningRun(): { run: Run; events: RunEvent[] } {
     e("tool_call", {
       id: "c2",
       name: "web_fetch",
-      arguments: JSON.stringify({ url: "https://status.example.invalid/exports" }),
+      arguments: JSON.stringify({
+        url: "https://status.example.invalid/exports",
+      }),
     }),
     e("tool_result", {
       id: "c2",
@@ -201,10 +212,19 @@ return stale.map((t) => t.id);`;
 function scriptRun(worst: boolean): { run: Run; events: RunEvent[] } {
   const { run } = runningRun();
   let seq = 0;
-  const e = (kind: string, data: unknown): RunEvent => ({ seq: ++seq, kind, data });
+  const e = (kind: string, data: unknown): RunEvent => ({
+    seq: ++seq,
+    kind,
+    data,
+  });
   const args = (source: string) => JSON.stringify({ source });
   const cell = (id: string, out: Record<string, unknown>, ms: number) =>
-    e("tool_result", { id, name: "run_code", output: JSON.stringify(out), duration_ms: ms });
+    e("tool_result", {
+      id,
+      name: "run_code",
+      output: JSON.stringify(out),
+      duration_ms: ms,
+    });
   const nested = (cellId: string, n: number, tool: string, a: unknown, output: string) => [
     e("tool_call", {
       id: `${cellId}#${n}`,
@@ -235,7 +255,12 @@ function scriptRun(worst: boolean): { run: Run; events: RunEvent[] } {
         ).flat(),
         cell(
           "w1",
-          { status: "ok", value: { note: word }, calls: 50, logs: "z".repeat(20_000) },
+          {
+            status: "ok",
+            value: { note: word },
+            calls: 50,
+            logs: "z".repeat(20_000),
+          },
           61_400,
         ),
       ],
@@ -249,7 +274,12 @@ function scriptRun(worst: boolean): { run: Run; events: RunEvent[] } {
       ...nested("s1", 1, "crm__search", { status: "open", owner: "me" }, "[12 tickets]"),
       cell(
         "s1",
-        { status: "ok", value: ["T-102", "T-118"], calls: 1, logs: "2 of 12 are a week old\n" },
+        {
+          status: "ok",
+          value: ["T-102", "T-118"],
+          calls: 1,
+          logs: "2 of 12 are a week old\n",
+        },
         1_840,
       ),
       e("step", { step: 2 }),
@@ -269,7 +299,11 @@ function scriptRun(worst: boolean): { run: Run; events: RunEvent[] } {
         310,
       ),
       e("step", { step: 3 }),
-      e("tool_call", { id: "s3", name: "run_code", arguments: args("while (true) {}") }),
+      e("tool_call", {
+        id: "s3",
+        name: "run_code",
+        arguments: args("while (true) {}"),
+      }),
       cell("s3", { status: "timeout", calls: 0 }, 30_000),
       e("step", { step: 4 }),
       e("tool_call", { id: "s4", name: "run_code", arguments: args(SCRIPT) }),
@@ -370,7 +404,10 @@ const finishedTalk = conversationOf(
     },
   },
   { kind: "run_started", data: { at: AT(1), run_id: "r1", agent: "ops-lead" } },
-  { kind: "message_consumed", data: { at: AT(1), run_id: "r1", message_ids: ["m1"] } },
+  {
+    kind: "message_consumed",
+    data: { at: AT(1), run_id: "r1", message_ids: ["m1"] },
+  },
   { kind: "step_started", data: { at: AT(2), run_id: "r1", step: 1 } },
   {
     kind: "reasoning_message_chunk",
@@ -404,7 +441,12 @@ const finishedTalk = conversationOf(
   },
   {
     kind: "run_started",
-    data: { at: AT(5), run_id: "r2", agent: "db-reviewer", parent_run_id: "r1" },
+    data: {
+      at: AT(5),
+      run_id: "r2",
+      agent: "db-reviewer",
+      parent_run_id: "r1",
+    },
   },
   {
     kind: "run_finished",
@@ -435,7 +477,10 @@ const finishedTalk = conversationOf(
       parts: [{ type: "text", text: "Can we move the export to 03:00?" }],
     },
   },
-  { kind: "run_started", data: { at: AT(31), run_id: "r3", agent: "ops-lead" } },
+  {
+    kind: "run_started",
+    data: { at: AT(31), run_id: "r3", agent: "ops-lead" },
+  },
   {
     kind: "run_finished",
     data: {
@@ -459,7 +504,10 @@ const liveTalk = conversationOf(
     },
   },
   { kind: "run_started", data: { at: AT(1), run_id: "r1", agent: "ops-lead" } },
-  { kind: "message_consumed", data: { at: AT(1), run_id: "r1", message_ids: ["m1"] } },
+  {
+    kind: "message_consumed",
+    data: { at: AT(1), run_id: "r1", message_ids: ["m1"] },
+  },
   { kind: "step_started", data: { at: AT(2), run_id: "r1", step: 1 } },
   {
     kind: "reasoning_message_chunk",
@@ -589,12 +637,27 @@ const MEMORY_STATES: { label: string; item: MemoryDemo }[] = [
     item: {
       kind: "memory_new",
       changes: [
-        { field: "text", type: "text", before: null, after: "Prod runs on GKE in europe-west1." },
+        {
+          field: "text",
+          type: "text",
+          before: null,
+          after: "Prod runs on GKE in europe-west1.",
+        },
         { field: "always", type: "value", before: "off", after: "on" },
       ],
-      memory: { scope: "team", always: true, valid_until: null },
+      memory: {
+        text: "Prod runs on GKE in europe-west1.",
+        scope: "team",
+        always: true,
+        valid_until: null,
+      },
       speaker: { id: "u1", name: "Priya Raman" },
-      conversation: { id: "s1", kind: "group", channel: "#release", readable: true },
+      conversation: {
+        id: "s1",
+        kind: "group",
+        channel: "#release",
+        readable: true,
+      },
     },
   },
   {
@@ -608,11 +671,46 @@ const MEMORY_STATES: { label: string; item: MemoryDemo }[] = [
           before: "Deploys freeze on Fridays.",
           after: "Deploys freeze on Fridays until the audit ends.",
         },
-        { field: "valid_until", type: "value", before: "none", after: "2026-12-31" },
+        {
+          field: "valid_until",
+          type: "value",
+          before: "none",
+          after: "2026-12-31",
+        },
       ],
-      memory: { scope: "team", always: false, valid_until: "2026-12-31" },
+      memory: {
+        text: "Deploys freeze on Fridays until the audit ends.",
+        scope: "team",
+        always: false,
+        valid_until: "2026-12-31",
+      },
       speaker: { id: "u2", name: "Arun" },
-      conversation: { id: "s2", kind: "thread", channel: "#ops", readable: true },
+      conversation: {
+        id: "s2",
+        kind: "thread",
+        channel: "#ops",
+        readable: true,
+      },
+    },
+  },
+  {
+    label: "an edit that keeps the wording, and only puts it in every prompt",
+    item: {
+      kind: "memory_edit",
+      changes: [{ field: "always", type: "value", before: "off", after: "on" }],
+      memory: {
+        text: "Releases ship on Tuesdays.",
+        scope: "team",
+        always: true,
+        valid_until: null,
+      },
+      speaker: { id: "u3", name: "Meera" },
+      conversation: {
+        id: "s3",
+        kind: "direct",
+        channel: "dashboard",
+        readable: true,
+      },
     },
   },
   {
@@ -627,13 +725,18 @@ const MEMORY_STATES: { label: string; item: MemoryDemo }[] = [
           after: null,
         },
       ],
-      memory: { scope: "agent", always: false, valid_until: null },
+      memory: {
+        text: "The staging database is on port 5433.",
+        scope: "agent",
+        always: false,
+        valid_until: null,
+      },
       speaker: null,
       conversation: null,
     },
   },
   {
-    label: "no speaker, in a conversation the reader cannot open",
+    label: "a group conversation's own memory, with no speaker",
     item: {
       kind: "memory_new",
       changes: [
@@ -644,9 +747,14 @@ const MEMORY_STATES: { label: string; item: MemoryDemo }[] = [
           after: "Invoices go out on the 1st of each month.",
         },
       ],
-      memory: { scope: "conversation", always: false, valid_until: null },
+      memory: {
+        text: "Invoices go out on the 1st of each month.",
+        scope: "conversation",
+        always: false,
+        valid_until: null,
+      },
       speaker: null,
-      conversation: { kind: "direct", readable: false },
+      conversation: { id: "s4", kind: "group", channel: "#finance", readable: true },
     },
   },
 ];
@@ -1099,9 +1207,8 @@ export default function Gallery() {
         <Grid>
           {MEMORY_STATES.map((s) => (
             <State key={s.label} label={s.label}>
-              <div className="space-y-3 rounded-lg bg-card px-4 py-3">
-                <MemoryChange item={s.item} />
-                <SaidBy item={s.item} />
+              <div className="rounded-lg bg-card px-4 py-3">
+                <MemoryProposal item={s.item} />
               </div>
             </State>
           ))}
