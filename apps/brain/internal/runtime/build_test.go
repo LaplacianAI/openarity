@@ -1379,7 +1379,7 @@ func TestLoopsNamesEveryRegisteredPatternOnce(t *testing.T) {
 // --- the graph tool ---
 
 func (f *graphFixture) deps() *GraphDeps {
-	return &GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}
+	return &GraphDeps{Search: f.search, Memories: f.memories, Embed: f.embed, Store: f.reach, Own: f.own}
 }
 
 func graphTools(built Built) []agent.Tool {

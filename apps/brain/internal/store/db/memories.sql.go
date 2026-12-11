@@ -365,6 +365,66 @@ func (q *Queries) ListMemories(ctx context.Context, arg ListMemoriesParams) ([]M
 	return items, nil
 }
 
+const listOwnSearchMemories = `-- name: ListOwnSearchMemories :many
+SELECT m.id, m.scope, m.text, e.embedding::real[] AS embedding
+FROM memories m JOIN memory_embeddings e ON e.memory_id = m.id
+WHERE m.team_id = $1 AND m.status = 'active' AND NOT m.always
+  AND (m.valid_until IS NULL OR m.valid_until >= $2::date)
+  AND e.model = $3
+  AND ((m.scope = 'conversation' AND m.session_id = $4)
+    OR (m.scope = 'user'         AND m.user_id    = $5))
+`
+
+type ListOwnSearchMemoriesParams struct {
+	TeamID    uuid.UUID
+	Today     pgtype.Date
+	Model     string
+	SessionID *uuid.UUID
+	UserID    *uuid.UUID
+}
+
+type ListOwnSearchMemoriesRow struct {
+	ID        uuid.UUID
+	Scope     string
+	Text      string
+	Embedding []float32
+}
+
+// What a run may search of one person's or one conversation's memory, with
+// the vector the model in use made: not an always memory, which its prompt
+// already carries, and not one past its end date. Ranked in Go: an owner
+// keeps at most the team's per-owner limit.
+func (q *Queries) ListOwnSearchMemories(ctx context.Context, arg ListOwnSearchMemoriesParams) ([]ListOwnSearchMemoriesRow, error) {
+	rows, err := q.db.Query(ctx, listOwnSearchMemories,
+		arg.TeamID,
+		arg.Today,
+		arg.Model,
+		arg.SessionID,
+		arg.UserID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOwnSearchMemoriesRow
+	for rows.Next() {
+		var i ListOwnSearchMemoriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.Text,
+			&i.Embedding,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPromptMemories = `-- name: ListPromptMemories :many
 SELECT id, scope, text FROM memories
 WHERE team_id = $1 AND status = 'active' AND always

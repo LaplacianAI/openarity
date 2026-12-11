@@ -260,7 +260,7 @@ func TestTheBuilderRemembersNothing(t *testing.T) {
 	if err != nil || sess != nil {
 		t.Fatalf("the builder's conversation = %+v, %v; want none read", sess, err)
 	}
-	if err := f.builder.remember(t.Context(), f.run, f.agent, sess, defaultTeamSettings(), &b); err != nil {
+	if err := f.builder.remember(t.Context(), f.run, memoryOwnersOf(f.run, f.agent, sess, defaultTeamSettings()), &b); err != nil {
 		t.Fatalf("remember: %v", err)
 	}
 
