@@ -220,6 +220,12 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
 
    Only running rooms count against the memory budget: a conversation's
    workspace stops when its last run ends, keeping its files in a volume.
+   A room made and not yet started counts too, while its start is under way
+   or for ten minutes after it was made. A room more than an hour old that
+   has no container, because its container was removed outside sandboxd
+   (by a `docker container prune`, say), can never run again: sandboxd
+   deletes it, network, workspace and all, and the brain makes a new one
+   the next time it is needed.
    Every volume together is held to `SANDBOXD_DISK_BUDGET` (default 8 GiB);
    set it to what the disk can spare. When a new workspace needs disk the
    budget does not have, sandboxd deletes the stopped workspace room stopped
@@ -281,7 +287,7 @@ GRAFANA_ADMIN_PASSWORD=<openssl rand -hex 32>
 ```
 
 and run `make grafana`. From then on `make staging` and every deploy include
-`docker-compose.logs.yml`; a deploy starts the four if they are not running
+`docker-compose.logs.yml`; a deploy starts the five if they are not running
 and otherwise leaves them alone. Grafana is on the private network at
 `GRAFANA_PORT` (13000), like the dashboard.
 

@@ -67,10 +67,12 @@ type Builder struct {
 	browsers   *BrowserDeps
 	workspaces *WorkspaceDeps
 	roomFiles  *RoomFiles
-	delegates  *DelegateDeps
-	workshop   Workshop
-	registry   Registry
-	approvals  ApprovalStore
+	// wsFiles is put_file's: nil offers none.
+	wsFiles   *WorkspaceFiles
+	delegates *DelegateDeps
+	workshop  Workshop
+	registry  Registry
+	approvals ApprovalStore
 	// rules tells a replay who the past run acted for and the team's
 	// approval rules; a run reads both from its policy.
 	rules          ReplayRules
@@ -342,7 +344,9 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	// MCP tools' files are kept, or that holds keep_file, can be handed its
 	// first file mid-run, and the tool list is fixed for the run. The builder
 	// too: the tools read and write nothing.
-	readable := (b.files != nil && len(held.tools) > 0) || b.keepsRoomFiles(work, held.commands)
+	// A run that can put a file in its workspace finds it the same way.
+	readable := (b.files != nil && len(held.tools) > 0) || b.keepsRoomFiles(work, held.commands) ||
+		b.putsFiles(work)
 	if !readable {
 		files, err := b.store.ListAttachmentsBySession(ctx, db.ListAttachmentsBySessionParams{SessionID: run.SessionID, PageSize: 1})
 		if err != nil {
@@ -510,6 +514,18 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			class = approval.ClassFor(approval.Shares, actor)
 		}
 		gated, refused := gates.gate(keep, target{name: keep.Name, class: class})
+		if refused != nil {
+			built.Unavailable = append(built.Unavailable, *refused)
+		} else {
+			built.Spec.Tools = append(built.Spec.Tools, gated)
+		}
+	}
+
+	// A file of the conversation, put into the workspace for its programs:
+	// it writes only the session's own room, as Write does.
+	if put, ok := b.putFileFor(run, ws, work); ok {
+		built.answerable[put.Name] = put
+		gated, refused := gates.gate(put, target{name: put.Name, class: approval.ClassFor(approval.Room, actor)})
 		if refused != nil {
 			built.Unavailable = append(built.Unavailable, *refused)
 		} else {
@@ -732,7 +748,7 @@ func reserved(name string, r reservedFor) bool {
 	switch name {
 	// Every run compacts, and the SDK refuses a second read_output.
 	case GraphToolName, DelegateToolName, agent.ReadOutputToolName, AttachmentsToolName, ReadAttachmentToolName,
-		SendFileToolName, KeepFileToolName:
+		SendFileToolName, KeepFileToolName, PutFileToolName:
 		return true
 	// The names the SDK gives the tools that find, describe and run the rest,
 	// and open skills: a server's tool under one would stop the run.

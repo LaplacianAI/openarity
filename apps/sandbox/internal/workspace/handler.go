@@ -61,6 +61,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		// The workspace alone takes a file: a command server's room stays
+		// the server's, read but never written by the brain.
+		if r.Method == http.MethodPut {
+			roomfile.Receive(w, r, h.root, h.logger)
+			return
+		}
 		roomfile.Serve(w, r, h.root, h.logger)
 		return
 	}
