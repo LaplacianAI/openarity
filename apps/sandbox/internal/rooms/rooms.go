@@ -234,8 +234,14 @@ type Service struct {
 	mu     sync.Mutex // serialises the budget check with the create
 	selfID string
 
-	smu      sync.Mutex     // guards starting, and is held across a reap
-	starting map[string]int // rooms with a Start under way, by id
+	// smu guards starting, and is held across a reap. Lock order: mu, then
+	// smu. Create and Resume reach isStarting through fits while holding mu;
+	// nothing takes mu while it holds smu.
+	smu sync.Mutex
+	// starting counts the Starts under way for each room. A count, not a
+	// set: two Starts of one room can overlap, and the first to return must
+	// not unmark the other.
+	starting map[string]int
 }
 
 // New returns a service. self names sandboxd's own container, which joins
@@ -489,7 +495,8 @@ func (s *Service) fits(ctx context.Context, self string, sp Spec) error {
 // Start is under way or it was made less than createGrace ago. A room with no
 // container past that holds nothing: its container was never made, or was
 // removed by something other than sandboxd, and counting it would hold its
-// share forever.
+// share forever. A network the daemon reported no creation time for counts,
+// since its age is unknown and counting is the safe side.
 func (s *Service) holdsMemory(ctx context.Context, n docker.Network, id string) (bool, error) {
 	for _, c := range n.Containers {
 		if c.Name == containerName(id) {
@@ -498,7 +505,7 @@ func (s *Service) holdsMemory(ctx context.Context, n docker.Network, id string) 
 	}
 	running, err := s.engine.ContainerRunning(ctx, containerName(id))
 	if docker.IsNotFound(err) {
-		return s.isStarting(id) || time.Since(n.Created) < createGrace, nil
+		return s.isStarting(id) || n.Created.IsZero() || time.Since(n.Created) < createGrace, nil
 	}
 	return running, err
 }
@@ -513,7 +520,8 @@ func (s *Service) markStarting(id string) func() {
 	s.smu.Unlock()
 	return func() {
 		s.smu.Lock()
-		if s.starting[id]--; s.starting[id] <= 0 {
+		s.starting[id]--
+		if s.starting[id] <= 0 {
 			delete(s.starting, id)
 		}
 		s.smu.Unlock()
@@ -538,15 +546,25 @@ func (s *Service) reap(ctx context.Context) {
 		return
 	}
 	for _, n := range nets {
+		if ctx.Err() != nil {
+			return
+		}
+		// No creation time is an unknown age, which is never old enough.
 		id := n.Labels[roomLabel]
-		if !ValidID(id) || time.Since(n.Created) < reapAfter {
+		if !ValidID(id) || n.Created.IsZero() || time.Since(n.Created) < reapAfter {
 			continue
 		}
-		s.reapOne(ctx, n, id)
+		s.reapOne(ctx, id, n.Created)
 	}
 }
 
-func (s *Service) reapOne(ctx context.Context, n docker.Network, id string) {
+// reapOne deletes the room unless it has a container or a Start under way.
+// It holds smu across the teardown's Docker calls, so a Start, or a budget
+// check asking whether a room is starting, waits for one room's delete: a few
+// seconds, and only when a room is reaped. Releasing smu first would need a
+// "being reaped" state for Start to check, one more state to keep right, to
+// save that wait.
+func (s *Service) reapOne(ctx context.Context, id string, made time.Time) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	if s.starting[id] > 0 {
@@ -560,7 +578,7 @@ func (s *Service) reapOne(ctx context.Context, n docker.Network, id string) {
 		return
 	}
 	s.logger.Warn("deleting a room that has no container",
-		"room", id, "made_at", n.Created.UTC().Format(time.RFC3339))
+		"room", id, "made_at", made.UTC().Format(time.RFC3339))
 	s.teardown(ctx, id)
 }
 

@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -195,5 +196,84 @@ func TestAStartAfterTheReapFindsNoRoom(t *testing.T) {
 	s.reap(t.Context())
 	if err := s.Start(t.Context(), id, []string{"sandbox", "workspace"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// A daemon that reports no creation time gives no age: the room counts, and
+// the reap leaves it, rather than reading it as made in year one.
+func TestARoomWithNoCreationTimeCountsAndIsNotReaped(t *testing.T) {
+	t.Parallel()
+	s, e := oneWorkspace()
+	id, err := s.Create(t.Context(), Spec{Image: "x", Workspace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.networks[networkName(id)].Created = time.Time{}
+	e.mu.Unlock()
+	if _, err := s.Create(t.Context(), Spec{Image: "x", Workspace: true}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("err = %v, want ErrBusy", err)
+	}
+	s.reap(t.Context())
+	if !e.hasNetwork(id) {
+		t.Fatal("a room of unknown age was reaped")
+	}
+}
+
+// A daemon that fails to list or to inspect deletes nothing.
+func TestReapDeletesNothingWhenTheDaemonFails(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(*fakeEngine){
+		"list":    func(e *fakeEngine) { e.listErr = errors.New("daemon down") },
+		"inspect": func(e *fakeEngine) { e.runningErr = errors.New("daemon down") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, e := oneWorkspace()
+			id, err := s.Create(t.Context(), Spec{Image: "x", Workspace: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.age(id, reapAfter+time.Minute)
+			e.mu.Lock()
+			set(e)
+			e.mu.Unlock()
+			s.reap(t.Context())
+			if !e.hasNetwork(id) {
+				t.Fatalf("a failing %s still reaped the room", name)
+			}
+		})
+	}
+}
+
+// A reap whose context has ended stops before deleting anything more.
+func TestReapStopsWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+	s, e := oneWorkspace()
+	id, err := s.Create(t.Context(), Spec{Image: "x", Workspace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.age(id, reapAfter+time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.reap(ctx)
+	if !e.hasNetwork(id) {
+		t.Fatal("a reap with an ended context deleted a room")
+	}
+}
+
+// Two Starts of one room overlap: the first to return leaves it marked.
+func TestOverlappingStartsKeepTheRoomMarkedUntilBothEnd(t *testing.T) {
+	t.Parallel()
+	s, _ := oneWorkspace()
+	first, second := s.markStarting("r"), s.markStarting("r")
+	first()
+	if !s.isStarting("r") {
+		t.Fatal("one Start's return unmarked the other")
+	}
+	second()
+	if s.isStarting("r") {
+		t.Fatal("still marked after both returned")
 	}
 }

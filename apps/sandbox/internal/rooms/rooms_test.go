@@ -51,6 +51,9 @@ type fakeEngine struct {
 	honourCtx     bool        // when set, a removal with an ended context fails with its error
 	removeCtxEnds []time.Time // the deadline each removal's context had; zero for none
 
+	listErr    error // when set, ListNetworks fails with it
+	runningErr error // when set, ContainerRunning fails with it
+
 	exits   map[string]docker.Exit // how each container's process ended; absent: as stopped says
 	logs    map[string][]byte      // each container's output
 	logsErr error                  // when set, ContainerLogs fails with it
@@ -167,6 +170,9 @@ func (f *fakeEngine) ListNetworks(_ context.Context, label string) ([]docker.Net
 	f.mu.Lock()
 	f.calls++
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	var out []docker.Network
 	for _, n := range f.networks {
 		if _, ok := n.Labels[label]; ok {
@@ -257,6 +263,9 @@ func (f *fakeEngine) ContainerRunning(_ context.Context, name string) (bool, err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	if f.runningErr != nil {
+		return false, f.runningErr
+	}
 	if _, ok := f.containers[name]; !ok {
 		return false, &docker.Error{Status: 404}
 	}
