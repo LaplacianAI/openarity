@@ -126,13 +126,17 @@ type nudging struct {
 	isRoot bool
 }
 
+// opens is whether n is the root of its tree, the one run that opens; a run
+// with no nudge does not.
+func (n *nudging) opens() bool { return n != nil && n.isRoot }
+
 // withOpeningLine is spec told to open, when n is the root that is noted to:
 // not a delegate, and not a run whose channel shows its person every step.
 // Static, so a cached prefix before it still matches; not a breakpoint of
 // its own, as instructions, skills, discovery and memory take all four.
 // spec's own System is never written to.
 func withOpeningLine(spec agent.Spec, n *nudging) agent.Spec {
-	if n == nil || !n.isRoot {
+	if !n.opens() {
 		return spec
 	}
 	spec.System = append(slices.Clip(spec.System), agent.Content{Type: agent.ContentText, Text: openingLine})
@@ -145,7 +149,7 @@ func withOpeningLine(spec agent.Spec, n *nudging) agent.Spec {
 // minutes after the opening. No reply count is needed: a tree marked to open
 // was just started by a message, so it has said nothing yet.
 func (n *nudging) claimOpening() bool {
-	if !n.isRoot {
+	if !n.opens() {
 		return false
 	}
 	q, ok := n.book.of(n.root)

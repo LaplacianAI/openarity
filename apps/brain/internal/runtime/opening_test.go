@@ -202,6 +202,9 @@ func TestAChannelRunOpensUnlessItWasResumedOrShowsEachStep(t *testing.T) {
 
 			wantStatus(t, f.row(t), "succeeded", "")
 			reqs := f.model.requests()
+			if len(reqs) < 3 {
+				t.Fatalf("%d requests, want 3: the note's two possible requests and one after", len(reqs))
+			}
 			lines := 0
 			for _, c := range reqs[0].System {
 				if c.Text == openingLine {
@@ -220,6 +223,11 @@ func TestAChannelRunOpensUnlessItWasResumedOrShowsEachStep(t *testing.T) {
 			last := textOf(reqs[len(reqs)-1].Messages)
 			if got := strings.Count(last, openingNote); got != tc.wantNote {
 				t.Errorf("the run's requests hold the opening %d times, want %d", got, tc.wantNote)
+			}
+			for i, r := range reqs {
+				if got := strings.Count(textOf(r.Messages), openingNote); got > 1 {
+					t.Errorf("request %d holds the opening %d times", i+1, got)
+				}
 			}
 			if strings.Contains(last, "The user sent this while you were working:\n"+openingNote) {
 				t.Error("the opening reached the model as the person's words")

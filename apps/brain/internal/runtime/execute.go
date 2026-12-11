@@ -441,7 +441,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	}
 	// A run a person's message started opens with a line; one resumed by an
 	// answer, an approval or a restart has been heard from already.
-	if nudger != nil && nudger.isRoot && !resuming {
+	if nudger.opens() && !resuming {
 		e.quiet.opening(row.RootRunID)
 	}
 	if resuming {
