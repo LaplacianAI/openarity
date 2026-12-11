@@ -229,11 +229,31 @@ kept is read or sent in the same run. A file kept stays with the conversation ho
 does. A room replaced since the file was written no longer has it, and the
 agent is told so.
 
+## A file the person sent
+
+The other way, `put_file(id, path?)` puts a file of the conversation, one the
+person sent or one a tool returned, into the room, so a program can work on
+its bytes. `read_attachment` only shows a file to the model, which can look
+at an image but cannot hand it to `ffmpeg` or a script:
+
+```text
+attachments  {}                          → logo.png (image/png, 4 KB), id 080f…
+put_file     {"id": "080f…"}             → Put logo.png (image/png, 4 KB) at /workspace/logo.png.
+Bash         python3 resize.py logo.png  → wrote social-preview.png
+```
+
+The path is from `/workspace` unless it is absolute; left out, it is the
+file's name. A file already there is replaced. Up to 100 MiB a file, and
+twenty a run, a try that fails among them. A run that holds the workspace
+holds `put_file` and the attachment tools with it. A room started from an
+image built before `put_file` takes no files, and the agent is told to have
+the image rebuilt on the current base.
+
 ## Approvals
 
 Every call passes the team's approval policy.
 `Bash` is a write: a command can send anything to any public host. `Read`,
-`Write`, `Edit`, `Glob`, `Grep` and `keep_file` read or change only the
+`Write`, `Edit`, `Glob`, `Grep`, `keep_file` and `put_file` read or change only the
 conversation's own room, which nothing outside it sees, so they are reads. A
 run that also holds a command MCP server is judged on `keep_file` as on
 `send_file`, since that server's room is shared by the team's conversations:

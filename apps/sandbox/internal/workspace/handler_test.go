@@ -618,3 +618,34 @@ func TestAWorkspaceFileIsDownloadedWithTheToken(t *testing.T) {
 		})
 	}
 }
+
+// A file is put into the workspace at /file, by its path from the workspace,
+// and only by whoever holds the room's token.
+func TestAWorkspaceFileIsUploadedWithTheToken(t *testing.T) {
+	r := newRoom(t)
+	for name, c := range map[string]struct {
+		auth   string
+		status int
+	}{
+		"with the token":   {"Bearer " + token, http.StatusOK},
+		"without one":      {"", http.StatusUnauthorized},
+		"with another one": {"Bearer nope", http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_ = os.Remove(filepath.Join(r.root, "logo.png"))
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPut, r.url+"/file?path=logo.png", strings.NewReader("\x89PNG"))
+			if c.auth != "" {
+				req.Header.Set("Authorization", c.auth)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			_, statErr := os.Stat(filepath.Join(r.root, "logo.png"))
+			if resp.StatusCode != c.status || (statErr == nil) != (c.status == http.StatusOK) {
+				t.Errorf("%d, file there: %v", resp.StatusCode, statErr == nil)
+			}
+		})
+	}
+}

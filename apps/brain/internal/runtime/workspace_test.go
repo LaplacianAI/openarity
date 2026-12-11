@@ -30,11 +30,20 @@ type fakeRoom struct {
 	srv     *httptest.Server
 	replies map[string]reply
 	got     map[string][]map[string]any
+	// raw is each body sent, as sent, with its method and query.
+	raw []sentRaw
+}
+
+type sentRaw struct {
+	method, path, query string
+	body                []byte
 }
 
 type reply struct {
 	status int
 	body   string
+	// problem marks the answer as the room's own refusal.
+	problem bool
 }
 
 func newFakeRoom(t *testing.T) *fakeRoom {
@@ -46,10 +55,14 @@ func newFakeRoom(t *testing.T) *fakeRoom {
 		_ = json.Unmarshal(b, &body)
 		r.mu.Lock()
 		r.got[req.URL.Path] = append(r.got[req.URL.Path], body)
+		r.raw = append(r.raw, sentRaw{req.Method, req.URL.Path, req.URL.RawQuery, b})
 		rp, ok := r.replies[req.URL.Path]
 		r.mu.Unlock()
 		if !ok {
-			rp = reply{200, `{}`}
+			rp = reply{status: 200, body: `{}`}
+		}
+		if rp.problem {
+			w.Header().Set("X-Room-Problem", "1")
 		}
 		w.WriteHeader(rp.status)
 		_, _ = w.Write([]byte(rp.body))
@@ -60,7 +73,7 @@ func newFakeRoom(t *testing.T) *fakeRoom {
 
 func (r *fakeRoom) answer(route string, status int, body string) {
 	r.mu.Lock()
-	r.replies[route] = reply{status, body}
+	r.replies[route] = reply{status: status, body: body}
 	r.mu.Unlock()
 }
 

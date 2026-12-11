@@ -214,3 +214,76 @@ func TestAFailedReadKeepsItsKindAndNotItsURL(t *testing.T) {
 		}
 	}
 }
+
+// A file is put with PUT at the route, its path in the query, its bytes and
+// length as given, and the room's token; the room's answer says where.
+func TestAFileIsPutWhole(t *testing.T) {
+	t.Parallel()
+	var method, path, auth, body string
+	var length int64
+	ep := room(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		method, path, auth, body, length = r.Method, r.URL.Query().Get("path"), r.Header.Get("Authorization"), string(b), r.ContentLength
+		_, _ = w.Write([]byte(`{"path":"/workspace/in/a.png","size":4}`))
+	})
+	got, err := Put(t.Context(), testhttp.IsolatedClient(t), ep, "in/a.png", strings.NewReader("\x89PNG"), 4)
+	if err != nil || got != (Placed{Path: "/workspace/in/a.png", Size: 4}) {
+		t.Fatalf("Put = %+v, %v", got, err)
+	}
+	if method != http.MethodPut || path != "in/a.png" || auth != "Bearer tok" || body != "\x89PNG" || length != 4 {
+		t.Errorf("room got %s %q %q %q %d", method, path, auth, body, length)
+	}
+}
+
+// The room's answer is read for what it is: its own refusal, an image too
+// old to take a file, no room there, anything else; and a file over Max is
+// refused before it is sent.
+func TestAPutTheRoomRefusesSaysWhy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		status  int
+		problem bool
+		size    int64
+		check   func(error) bool
+	}{
+		{"the room's refusal", http.StatusUnprocessableEntity, true, 1, func(err error) bool {
+			var p *Problem
+			return errors.As(err, &p) && p.Msg == "dir is a directory"
+		}},
+		{"an old image", http.StatusMethodNotAllowed, false, 1, func(err error) bool { return errors.Is(err, ErrOld) }},
+		{"no room", http.StatusNotFound, false, 1, func(err error) bool { return errors.Is(err, ErrGone) }},
+		{"something else", http.StatusBadGateway, false, 1, func(err error) bool { return err != nil && strings.Contains(err.Error(), "502") }},
+		{"too large", http.StatusOK, false, Max + 1, func(err error) bool {
+			var p *Problem
+			return errors.As(err, &p) && strings.Contains(p.Msg, "put up to")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			asked := false
+			ep := room(t, func(w http.ResponseWriter, _ *http.Request) {
+				asked = true
+				if tc.problem {
+					w.Header().Set(problemHeader, "1")
+				}
+				http.Error(w, "dir is a directory", tc.status)
+			})
+			_, err := Put(t.Context(), testhttp.IsolatedClient(t), ep, "dir", strings.NewReader("x"), tc.size)
+			if !tc.check(err) {
+				t.Errorf("err %v", err)
+			}
+			if tc.size > Max && asked {
+				t.Error("a file over Max was sent")
+			}
+		})
+	}
+}
+
+// A put is held to the sandbox's limit: 100 MiB, its MaxUpload, which lives
+// in another module and is kept equal by hand.
+func TestAPutIsHeldToTheSandboxsLimit(t *testing.T) {
+	if Max != 100<<20 {
+		t.Errorf("Max = %d; change the sandbox's MaxDownload and MaxUpload with it", Max)
+	}
+}
