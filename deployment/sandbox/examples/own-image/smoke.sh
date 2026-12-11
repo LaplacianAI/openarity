@@ -26,10 +26,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
+ran=""
 fail() {
 	echo "smoke: $*" >&2
-	# Both streams: the room's programs log to stderr.
-	docker logs "$name" >&2 2>&1 || true
+	# The room's log, once there is a room; both streams, as its programs log to stderr.
+	[ -z "$ran" ] || docker logs "$name" >&2 2>&1 || true
 	exit 1
 }
 
@@ -55,6 +56,7 @@ docker run -d --name "$name" --read-only --user 65534:65534 \
 	-v /workspace -e HOME=/home/sandbox \
 	-e WORKSPACE_TOKEN=smoke -p 127.0.0.1::8080 \
 	"$image" sandbox workspace --listen :8080 >/dev/null
+ran=1
 port=$(docker port "$name" 8080/tcp | head -n1 | sed 's/.*://')
 [ -n "$port" ] || fail "the room published no port; it did not start"
 

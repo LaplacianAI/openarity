@@ -180,8 +180,8 @@ describe("ownImageProblem", () => {
     }
     // The limit is the brain's, in bytes: 255 is kept, 256 is not.
     expect(ownImageProblem(`r/${"a".repeat(253)}`)).toBeNull();
-    expect(ownImageProblem(`r/${"a".repeat(254)}`)).toMatch(/at most 255 bytes/);
-    // A letter outside English takes two bytes, so 130 of them are over.
-    expect(ownImageProblem("é".repeat(130))).toMatch(/at most 255 bytes/);
+    expect(ownImageProblem(`r/${"a".repeat(254)}`)).toMatch(/at most 255 characters/);
+    // A letter outside ASCII is never a reference, whatever its length.
+    expect(ownImageProblem("é".repeat(130))).toMatch(/not an image reference/);
   });
 });

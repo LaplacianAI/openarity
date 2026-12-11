@@ -292,6 +292,12 @@ function focusIsLost(): boolean {
   return a === null || a === document.body;
 }
 
+/** Hands the focus play lost to `to`, once, unless the person moved it on meanwhile. */
+function handOn(handover: { current: boolean }, to: HTMLElement | null | undefined): void {
+  if (handover.current && focusIsLost()) to?.focus();
+  handover.current = false;
+}
+
 /**
  * A sound or a video sent with a message. Nothing is fetched until play is
  * pressed, so a conversation of large clips costs nothing to open; then its
@@ -321,45 +327,69 @@ export function SentMedia({
   const [asked, setAsked] = useState(false);
   const [unplayable, setUnplayable] = useState(false);
   const bytes = useAttachmentBytes(id, load, { asked });
-  // The same file shown twice shares its bytes; each plays only where pressed.
-  const loaded = useObjectURL(bytes.data, mediaType);
-  const url = asked ? loaded : null;
+  // The same file shown twice shares its bytes; each plays, and makes a URL
+  // for them, only where pressed.
+  const url = useObjectURL(asked ? bytes.data : null, mediaType);
   const failed = bytes.isError || unplayable;
+  const loading = asked && !url && !failed;
+  const root = useRef<HTMLSpanElement | null>(null);
   const player = useRef<HTMLMediaElement | null>(null);
-  const fallback = useRef<HTMLSpanElement | null>(null);
-  // Pressed, it plays as soon as it can, and takes the focus the button lost
-  // unless the person has moved it on; a browser that holds autoplay back
+  // Whether the focus play had is still to be handed on: it is, from the
+  // press, until the person clicks anywhere meanwhile, even where a click
+  // takes no focus (a button in Safari); a touch that scrolls counts too,
+  // which only leaves the focus where it is. Focus they moved elsewhere is
+  // kept by focusIsLost.
+  const handover = useRef(false);
+  useEffect(() => {
+    if (!loading) return;
+    const moved = () => {
+      handover.current = false;
+    };
+    document.addEventListener("pointerdown", moved, true);
+    return () => {
+      document.removeEventListener("pointerdown", moved, true);
+    };
+  }, [loading]);
+  // Pressed, it plays as soon as it can; a browser that holds autoplay back
   // leaves the player's own button.
   useEffect(() => {
     if (!url) return;
-    if (focusIsLost()) player.current?.focus();
+    handOn(handover, player.current);
     Promise.resolve()
       .then(() => player.current?.play())
       .catch(() => {});
   }, [url]);
-  // A failure after play was pressed hands the lost focus to the chip that
+  // A failure after play was pressed hands the focus to the chip that
   // downloads instead.
   useEffect(() => {
-    if (failed && asked && focusIsLost()) fallback.current?.querySelector("button")?.focus();
-  }, [failed, asked]);
+    if (failed) handOn(handover, root.current?.querySelector("button"));
+  }, [failed]);
 
+  // One status, there from the start, so a change of its text is announced.
+  const status = (
+    <span role="status" className="sr-only">
+      {loading
+        ? `Loading ${name}`
+        : failed && asked
+          ? `${name} could not be played. Download it instead.`
+          : ""}
+    </span>
+  );
+  const own = (body: ReactNode) => (
+    <span ref={root} className="contents">
+      {status}
+      {body}
+    </span>
+  );
   if (failed)
-    return (
-      <span ref={fallback} className="contents">
-        <span role="status" className="sr-only">
-          {asked ? `${name} could not be played. Download it instead.` : ""}
-        </span>
-        <SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />
-      </span>
-    );
-
-  const loading = asked && !url;
+    return own(<SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />);
   const download = (
     <button
       type="button"
       aria-label={`Download ${name}`}
-      // While the bytes come, a second fetch of them would only race the first.
-      disabled={loading}
+      // While the bytes come, here or for the same file shown again, a second
+      // fetch of them would only race the first.
+      disabled={loading || bytes.isFetching}
       onClick={() => (bytes.data ? saveDownload(bytes.data, name) : onOpen())}
       className={cn(
         "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
@@ -375,11 +405,6 @@ export function SentMedia({
       <span className="shrink-0 text-muted-foreground tabular-nums">{fileSize(size)}</span>
     </span>
   );
-  const status = (
-    <span role="status" className="sr-only">
-      {loading ? `Loading ${name}` : ""}
-    </span>
-  );
   const media = {
     ref: (el: HTMLMediaElement | null) => {
       player.current = el;
@@ -389,14 +414,21 @@ export function SentMedia({
     // Focusable from code in every browser, so play hands its focus over.
     tabIndex: -1,
     "aria-label": name,
-    onError: () => setUnplayable(true),
+    onError: () => {
+      // The player took the focus play had, which used up the handover; as
+      // it goes, that focus is still owed to the chip that downloads.
+      handover.current ||= document.activeElement === player.current;
+      setUnplayable(true);
+    },
   };
-  const play = () => setAsked(true);
+  const play = () => {
+    handover.current = true;
+    setAsked(true);
+  };
 
   if (kind === "video") {
-    return (
+    return own(
       <figure className="w-80 max-w-full space-y-1">
-        {status}
         {url ? (
           // No captions track: a tool's clip comes with none to give.
           <video
@@ -416,13 +448,12 @@ export function SentMedia({
           {caption}
           {download}
         </figcaption>
-      </figure>
+      </figure>,
     );
   }
 
-  return (
+  return own(
     <div className="flex w-80 max-w-full flex-col gap-1">
-      {status}
       <div className={cn(chip, "h-9 w-full gap-1 pr-0.5 pl-0.5")}>
         {url ? null : (
           <PlayButton
@@ -441,7 +472,7 @@ export function SentMedia({
           className="h-9 w-full transition-opacity duration-(--dur-press) ease-(--ease-out) starting:opacity-0"
         />
       ) : null}
-    </div>
+    </div>,
   );
 }
 
