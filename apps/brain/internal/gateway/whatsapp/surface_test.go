@@ -119,12 +119,11 @@ func TestAPollsOptionsAreEachTheirOwn(t *testing.T) {
 	}
 }
 
-// The longest question a choice may ask is the poll's whole, never cut: a
-// label is 200 characters at most.
+// The longest question a choice may ask is the poll's whole, never cut.
 func TestTheLongestQuestionFitsAPoll(t *testing.T) {
 	t.Parallel()
 
-	q := strings.Repeat("é", 200)
+	q := strings.Repeat("é", surface.MaxLabel)
 	p := parts(t, shownOut(t, `{"components":[`+strings.Replace(choiceOf(q, false, "A", "B"), `"pick"`, `"root"`, 1)+`]}`, ""))[0].Poll
 	if p.Question != q || utf8.RuneCountInString(p.Question) > pollQuestionMax {
 		t.Errorf("question is %d characters, want the label whole and at most %d", utf8.RuneCountInString(p.Question), pollQuestionMax)

@@ -17,8 +17,8 @@ const PollPart = ":poll"
 const choiceQuestion = "Choose one"
 
 // pollQuestionMax is the most a poll's question holds. A choice's label,
-// its question, is 200 characters at most, so it is never cut; a test pins
-// that the longest label fits.
+// its question, is surface.MaxLabel characters at most, so it is never cut;
+// a test pins that the longest label fits.
 const pollQuestionMax = 255
 
 // surfaceText is what a run showed as Markdown, and the poll its choice is

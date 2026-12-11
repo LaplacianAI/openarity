@@ -38,11 +38,12 @@ const (
 	maxComponents = 60
 	maxChildren   = 30
 	maxDepth      = 6
-	maxLabel      = 200
-	maxText       = 2000
-	maxCell       = 200
-	maxColumns    = 8
-	maxRows       = 50
+	// MaxLabel is the most a label holds: a question, an option, a field's.
+	MaxLabel   = 200
+	maxText    = 2000
+	maxCell    = 200
+	maxColumns = 8
+	maxRows    = 50
 	// MaxOptions is the most a ChoicePicker has, and so the most a tap
 	// names.
 	MaxOptions = 12
@@ -481,7 +482,7 @@ func (s Surface) checkOne(c component) error {
 		return fmt.Errorf("a %s variant is one of %s", c.Component, strings.Join(variants[c.Component], ", "))
 	}
 	if c.Value != nil && c.Value.bound != nil {
-		if err := s.fit(c.Value.bound, maxLabel); err != nil {
+		if err := s.fit(c.Value.bound, MaxLabel); err != nil {
 			return err
 		}
 	}
@@ -507,8 +508,8 @@ func (s Surface) checkOne(c component) error {
 		}
 		values := make(map[string]bool, len(c.Options))
 		for _, o := range c.Options {
-			if o.Label == "" || o.Value == "" || runes(o.Label) > maxLabel || runes(o.Value) > maxLabel {
-				return fmt.Errorf("an option has a label and a value, each 1 to %d characters", maxLabel)
+			if o.Label == "" || o.Value == "" || runes(o.Label) > MaxLabel || runes(o.Value) > MaxLabel {
+				return fmt.Errorf("an option has a label and a value, each 1 to %d characters", MaxLabel)
 			}
 			// A tap's answer is stored, and read by the run, as the values
 			// chosen, so two alike would read as one.
@@ -517,12 +518,12 @@ func (s Surface) checkOne(c component) error {
 			}
 			values[o.Value] = true
 		}
-		return s.fit(c.Label, maxLabel)
+		return s.fit(c.Label, MaxLabel)
 	case textFieldC:
 		if c.Label == nil {
 			return errors.New("a TextField takes a label, what it asks for")
 		}
-		if err := s.fit(c.Label, maxLabel); err != nil {
+		if err := s.fit(c.Label, MaxLabel); err != nil {
 			return err
 		}
 		if strings.TrimSpace(s.str(c.Label)) == "" {

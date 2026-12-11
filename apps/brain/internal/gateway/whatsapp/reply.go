@@ -62,16 +62,16 @@ type Poll struct {
 	Options  []string `json:"options"`
 }
 
-// pollQuestionRunes bounds a poll's question, so a long tool name cannot
-// make WhatsApp refuse the poll.
-const pollQuestionRunes = 200
+// toolNameRunes bounds the tool's name in an approval's poll question, so the
+// question stays within the pollQuestionMax WhatsApp takes.
+const toolNameRunes = 200
 
 // PollQuestion is what an approval's poll asks: the tool as a person reads
 // it, and the code.
 func PollQuestion(tool, code string) string {
 	name := []rune(approval.ToolName(tool))
-	if len(name) > pollQuestionRunes {
-		name = append(name[:pollQuestionRunes-1], '…')
+	if len(name) > toolNameRunes {
+		name = append(name[:toolNameRunes-1], '…')
 	}
 	return "Allow " + string(name) + "? (" + code + ")"
 }

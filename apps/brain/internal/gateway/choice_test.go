@@ -153,6 +153,8 @@ func TestChoicePollOptionsAreEachTheirOwn(t *testing.T) {
 		"exactly 100 kept":            {[]string{strings.Repeat("a", 100), "b"}, []string{strings.Repeat("a", 100), "b"}},
 		"a long label cut":            {[]string{long}, []string{strings.Repeat("é", 99) + "…"}},
 		"two cut alike, numbered":     {[]string{long, long + "x"}, []string{strings.Repeat("é", 99) + "…", strings.Repeat("é", 95) + "… (2)"}},
+		"an approval's option":        {[]string{"Approve 7K2F", "Decline 7K2F"}, []string{"Approve 7K2F (2)", "Decline 7K2F (2)"}},
+		"approving more words":        {[]string{"Approve the plan", "Approve"}, []string{"Approve the plan", "Approve"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var c surface.Choice
@@ -163,6 +165,20 @@ func TestChoicePollOptionsAreEachTheirOwn(t *testing.T) {
 				t.Errorf("options = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A vote on a choice labelled as an approval's option, its poll's record
+// gone, is matched by hash against the requests waiting: it must answer none.
+func TestAChoiceLabelledAsAnApprovalAnswersNoRequest(t *testing.T) {
+	t.Parallel()
+
+	c := surface.Choice{Options: []surface.Option{{Label: "Approve 7K2F"}, {Label: "Decline 7K2F"}}}
+	for _, o := range ChoicePollOptions(c) {
+		sum := sha256.Sum256([]byte(o))
+		if d, ok := pollChoice("7K2F", [][]byte{sum[:]}); ok {
+			t.Errorf("a vote for %q decides request 7K2F: %s", o, d)
+		}
 	}
 }
 

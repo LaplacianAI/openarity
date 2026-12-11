@@ -97,14 +97,17 @@ const pollOptionRunes = 100
 
 // ChoicePollOptions is a choice as a poll's options: each label cut to what
 // an option holds, and one that repeats an earlier one numbered, "Yes (2)",
-// so every option's hash is its own. A vote comes back as those hashes, so
-// the poll is drawn and its vote read by this one function.
+// so every option's hash is its own. One that reads as an approval's option,
+// "Approve 7K2F", is numbered too: a vote on a poll whose record is gone is
+// matched by hash against the requests waiting, and must not answer one. A
+// vote comes back as those hashes, so the poll is drawn and its vote read by
+// this one function.
 func ChoicePollOptions(c surface.Choice) []string {
 	out := make([]string, len(c.Options))
 	used := make(map[string]bool, len(c.Options))
 	for i, o := range c.Options {
 		name := clipRunes(o.Label, pollOptionRunes)
-		for n := 2; used[name]; n++ {
+		for n := 2; used[name] || readsAsApproval(name); n++ {
 			suffix := " (" + strconv.Itoa(n) + ")"
 			name = clipRunes(o.Label, pollOptionRunes-len(suffix)) + suffix
 		}
