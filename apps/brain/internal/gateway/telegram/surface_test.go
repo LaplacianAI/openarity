@@ -5,9 +5,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/telegram"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
@@ -25,9 +25,14 @@ func shownOut(t *testing.T, components, by string) gateway.Outbound {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return surfaceOut(&gateway.Shown{Blocks: s.Blocks(), Message: msg, By: by})
+}
+
+// surfaceOut is a step that shows sh, as the gateway hands it to Reply.
+func surfaceOut(sh *gateway.Shown) gateway.Outbound {
 	out := outbound("4242", "the surface as text")
 	out.ID, out.Kind, out.InReplyTo = surfaceRef, "event", ""
-	out.Surface = &gateway.Shown{Blocks: s.Blocks(), Message: msg, By: by}
+	out.Surface = sh
 	return out
 }
 
@@ -294,7 +299,9 @@ func TestAnOptionsDataIsReadExactly(t *testing.T) {
 }
 
 // A table too long for one message is cut between its rows, each piece its
-// own code block, so no message opens a fence another closes.
+// own code block, so no message opens a fence another closes, and every row
+// arrives once. 50 rows of 8 cells of 100 is about 42,000 characters, over
+// the 32,768 one rich message holds, and under the 48 KiB a surface may be.
 func TestASplitTableKeepsEachPieceInACodeBlock(t *testing.T) {
 	t.Parallel()
 
@@ -312,11 +319,19 @@ func TestASplitTableKeepsEachPieceInACodeBlock(t *testing.T) {
 	if len(bodies) < 2 {
 		t.Fatalf("%d messages, want the table cut", len(bodies))
 	}
+	seen := 0
 	for i, b := range bodies {
 		md := b.RichMessage.Markdown
 		if !strings.HasPrefix(md, "```") || !strings.HasSuffix(md, "```") || strings.Count(md, "```")%2 != 0 {
 			t.Errorf("message %d of %d is not one whole code block: starts %q, ends %q", i+1, len(bodies), md[:min(20, len(md))], md[max(0, len(md)-20):])
 		}
+		if n := utf8.RuneCountInString(md); n > 32768 {
+			t.Errorf("message %d of %d is %d characters", i+1, len(bodies), n)
+		}
+		seen += strings.Count(md, cell)
+	}
+	if seen != 50*8 {
+		t.Errorf("%d cells arrived, want %d", seen, 50*8)
 	}
 }
 
@@ -325,11 +340,7 @@ func TestASplitTableKeepsEachPieceInACodeBlock(t *testing.T) {
 func TestASurfaceThatDrawsNothingIsNotSent(t *testing.T) {
 	t.Parallel()
 
-	out := outbound("4242", "the surface as text")
-	out.ID, out.Kind, out.InReplyTo = surfaceRef, "event", ""
-	out.Surface = &gateway.Shown{}
-	rp, _ := telegram.New().(gateway.Replier)
-	if reqs, err := rp.Reply(gateway.Channel{}, out, creds(), receivedAt); err == nil || len(reqs) != 0 {
+	if reqs, err := replier().Reply(gateway.Channel{}, surfaceOut(&gateway.Shown{}), creds(), receivedAt); err == nil || len(reqs) != 0 {
 		t.Errorf("Reply = %d requests, %v; want an error and nothing sent", len(reqs), err)
 	}
 }
