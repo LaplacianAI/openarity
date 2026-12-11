@@ -26,6 +26,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -57,8 +58,8 @@ type Store interface {
 	FindChannelSender(ctx context.Context, arg db.FindChannelSenderParams) (uuid.UUID, error)
 	ListRolePermissions(ctx context.Context, role string) ([]string, error)
 	FindPendingSenderName(ctx context.Context, arg db.FindPendingSenderNameParams) (string, error)
-	BindSender(ctx context.Context, arg db.ApproveSenderParams) (db.ApproveSenderRow, error)
-	BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams) (db.ApproveSenderAsNewRow, error)
+	BindSender(ctx context.Context, arg db.ApproveSenderParams, mayReadAll store.MayReadAll) (db.ApproveSenderRow, error)
+	BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams, mayGrant store.MayGrant) (db.ApproveSenderAsNewRow, error)
 	UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bool, error)
 }
 

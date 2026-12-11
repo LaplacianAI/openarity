@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // A session's stream is numbered from the session's counter, under the
@@ -39,6 +40,11 @@ func (s *Store) AppendRunEvent(ctx context.Context, arg db.AppendRunEventParams)
 func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error) {
 	var run db.Run
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		// A fired run's cancel counts on the schedule or watcher its user
+		// made: the user first, as a finish holds them (holds.RunUser).
+		if err := holds.UserOf(ctx, q, id); err != nil {
+			return err
+		}
 		if _, err := q.LockRunSession(ctx, id); err != nil {
 			return err
 		}
@@ -72,10 +78,14 @@ func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, err
 }
 
 // ReapChildren fails a finished run's children still running, and records
-// each one's end.
+// each one's end. The children name the parent's user, so it is held first
+// (holds.UserOf), as for any write of a run after its conversation.
 func (s *Store) ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error) {
 	var reaped []uuid.UUID
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := holds.UserOf(ctx, q, arg.ParentID); err != nil {
+			return err
+		}
 		if _, err := q.LockRunSession(ctx, arg.ParentID); err != nil {
 			return err
 		}
@@ -95,9 +105,13 @@ func (s *Store) ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]
 // when it reads a steer: steers are applied in the order they were sent, and
 // only a message steers a channel's session, so the oldest pending one is the
 // steer it read. A session with none, a direct one steered through the API,
-// records nothing.
+// records nothing. The run's user is held first (holds.RunUser): a bind
+// carrying them rewrites the message this takes, then the conversation.
 func (s *Store) ConsumeSteer(ctx context.Context, runID uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
+		if err := holds.UserOf(ctx, q, runID); err != nil {
+			return err
+		}
 		if _, err := q.LockRunSession(ctx, runID); err != nil {
 			return err
 		}

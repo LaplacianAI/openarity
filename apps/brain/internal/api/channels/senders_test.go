@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -48,6 +50,12 @@ type senderState struct {
 	removeErr  error
 	// admitted is the "you're in" notice an approval wrote, 0 for none.
 	admitted int64
+	// keptRole is the role the sender's own channel user still has in the
+	// team, "" for none; keptRoleErr fails its read. private is a move that
+	// would carry someone's own conversations, so the store asks the caller.
+	keptRole    string
+	keptRoleErr error
+	private     bool
 }
 
 type newApproval struct {
@@ -62,6 +70,7 @@ type approval struct {
 	senderRef string
 	userID    uuid.UUID
 	expected  *uuid.UUID
+	readAll   bool
 }
 
 func (f *fakeStore) ListPendingSenders(_ context.Context, arg db.ListPendingSendersParams) ([]db.PendingSender, error) {
@@ -165,24 +174,49 @@ func (f *fakeStore) ListRolePermissions(_ context.Context, role string) ([]strin
 	return shippedRoles[role], nil
 }
 
-func (f *fakeStore) BindSender(_ context.Context, arg db.ApproveSenderParams) (db.ApproveSenderRow, error) {
+// BindSender asks mayReadAll only for a private move, as the store does,
+// and refuses one the caller may not read, writing nothing.
+func (f *fakeStore) BindSender(ctx context.Context, arg db.ApproveSenderParams, mayReadAll store.MayReadAll) (db.ApproveSenderRow, error) {
 	if f.senders.approveErr != nil {
 		return db.ApproveSenderRow{}, f.senders.approveErr
+	}
+	readAll := false
+	if f.senders.private {
+		ok, err := mayReadAll(ctx)
+		if err != nil {
+			return db.ApproveSenderRow{}, err
+		}
+		if !ok {
+			return db.ApproveSenderRow{}, store.ErrPrivateHistory
+		}
+		readAll = true
 	}
 	if f.senders.moved {
 		return db.ApproveSenderRow{}, nil
 	}
 	f.senders.approvals = append(f.senders.approvals, approval{
-		channelID: arg.ChannelID, senderRef: arg.SenderRef, userID: arg.UserID, expected: arg.ExpectedHolder,
+		channelID: arg.ChannelID, senderRef: arg.SenderRef, userID: arg.UserID, expected: arg.ExpectedHolder, readAll: readAll,
 	})
 	return db.ApproveSenderRow{Linked: 1, Admitted: f.senders.admitted}, nil
 }
 
 // BindSenderAsNew refuses a role the shipped ones do not name the way the
 // foreign key does, so the handler's mapping of it is tested.
-func (f *fakeStore) BindSenderAsNew(_ context.Context, arg db.ApproveSenderAsNewParams) (db.ApproveSenderAsNewRow, error) {
+func (f *fakeStore) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams, mayGrant store.MayGrant) (db.ApproveSenderAsNewRow, error) {
 	if f.senders.approveErr != nil {
 		return db.ApproveSenderAsNewRow{}, f.senders.approveErr
+	}
+	if f.senders.keptRoleErr != nil {
+		return db.ApproveSenderAsNewRow{}, f.senders.keptRoleErr
+	}
+	if kept := f.senders.keptRole; kept != "" && kept != arg.Role {
+		ok, err := mayGrant(ctx, kept)
+		if err != nil {
+			return db.ApproveSenderAsNewRow{}, err
+		}
+		if !ok {
+			return db.ApproveSenderAsNewRow{}, store.ErrRoleNotCovered
+		}
 	}
 	if _, ok := shippedRoles[arg.Role]; !ok {
 		return db.ApproveSenderAsNewRow{}, &pgconn.PgError{Code: "23503", ConstraintName: "team_members_role_fkey"}
@@ -1305,5 +1339,153 @@ func TestAFailedKickDoesNotUndoAnApproval(t *testing.T) {
 	}
 	if len(f.store.senders.approvals) != 1 {
 		t.Errorf("made %d approvals, want 1", len(f.store.senders.approvals))
+	}
+}
+
+// Whether a move carries someone's own conversations is the store's to
+// decide, in the transaction; it asks whether the caller may read every
+// conversation in the team only then, by their role and not by who they
+// move the sender to, and a refusal is a 403 that says who may.
+func TestAMoveCarriesOwnConversationsOnlyForWhoMayReadThem(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		role string
+		self bool
+		want int
+	}{
+		"an approver":                      {"approver", false, http.StatusForbidden},
+		"an approver moving to themselves": {"approver", true, http.StatusForbidden},
+		"an admin":                         {"admin", false, http.StatusNoContent},
+		"an admin moving to themselves":    {"admin", true, http.StatusNoContent},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newSenderFixture(t)
+			f.caller = memberOf(f.teamID, tc.role)
+			f.authz = &fakeAuthz{holds: append(shippedRoles[tc.role], "sender:approve")}
+			f.store.senders.private = true
+			to := f.userID
+			if tc.self {
+				to = f.caller.ID
+			}
+			f.store.senders.members[to] = "member"
+			rec := f.approveUser(t, "U01ABC", to)
+			if rec.Code != tc.want {
+				t.Fatalf("approve = %d %s, want %d", rec.Code, rec.Body, tc.want)
+			}
+			if written := len(f.store.senders.approvals); (tc.want == http.StatusNoContent) != (written == 1) {
+				t.Errorf("%d approvals written; want one only when allowed", written)
+			}
+			if tc.want == http.StatusForbidden && (!strings.Contains(rec.Body.String(), "own conversations") ||
+				!strings.Contains(rec.Body.String(), "session:read_all")) {
+				t.Errorf("the refusal says %q; want why, and who may", rec.Body)
+			}
+		})
+	}
+
+	t.Run("nothing private asks nothing", func(t *testing.T) {
+		t.Parallel()
+
+		f := newSenderFixture(t)
+		f.store.senders.members[f.userID] = "member"
+		if rec := f.approveUser(t, "U01ABC", f.userID); rec.Code != http.StatusNoContent {
+			t.Fatalf("approve = %d %s", rec.Code, rec.Body)
+		}
+		if slices.Contains(f.authz.asked, "session:read_all") {
+			t.Error("asked session:read_all of a move that carries nothing private")
+		}
+	})
+	t.Run("the caller's reach cannot be read", func(t *testing.T) {
+		t.Parallel()
+
+		f := newSenderFixture(t)
+		f.caller = memberOf(f.teamID, "admin")
+		f.authz = &fakeAuthz{holds: append(shippedRoles["admin"], "sender:approve"), err: errors.New("connection reset")}
+		f.authz.failFrom = len(shippedRoles["member"]) + 2
+		f.store.senders.private = true
+		f.store.senders.members[f.userID] = "member"
+		rec := f.approveUser(t, "U01ABC", f.userID)
+		if rec.Code != http.StatusInternalServerError || len(f.store.senders.approvals) != 0 {
+			t.Errorf("approve = %d with %d approvals; want 500 and nothing written", rec.Code, len(f.store.senders.approvals))
+		}
+		if last := f.authz.asked[len(f.authz.asked)-1]; last != "session:read_all" {
+			t.Errorf("failed at %q; want the session:read_all question", last)
+		}
+	})
+}
+
+// A move or removal whose channel or new user was deleted while it was
+// decided is the 409 of a binding that changed: look again.
+func TestAChangeWhoseUserWentIsAConflict(t *testing.T) {
+	t.Parallel()
+
+	f := newSenderFixture(t)
+	f.store.senders.approveErr = store.ErrGone
+	if rec := f.approveUser(t, "U01ABC", f.userID); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "look again") {
+		t.Errorf("approve = %d %q; want 409, look again", rec.Code, rec.Body)
+	}
+	f.store.senders.removeErr = store.ErrGone
+	if rec := f.do(t, http.MethodDelete, f.base()+"?ref=U01ABC", ""); rec.Code != http.StatusConflict {
+		t.Errorf("remove = %d %q; want 409", rec.Code, rec.Body)
+	}
+}
+
+// A move the store refuses for a name the new user already has is a 409
+// that names it, not a 500; so is one as someone new.
+func TestAMoveThatWouldClashSaysWhichName(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]func(f *senderFixture) string{
+		"to a member":    func(f *senderFixture) string { return `{"sender_ref":"U01ABC","user_id":"` + f.userID.String() + `"}` },
+		"as someone new": func(*senderFixture) string { return `{"sender_ref":"U01ABC","new":{"role":"guest"}}` },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newSenderFixture(t)
+			f.store.senders.approveErr = &store.NameClash{Names: []string{`schedule "Daily tower walk check-in"`}}
+			rec := f.approve(t, body(f))
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `schedule "Daily tower walk check-in"`) {
+				t.Errorf("approve = %d %q; want 409 naming the schedule", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// Approving a sender as someone new finds their own channel user again
+// when they are still in the team, with the role they have; the caller must
+// cover that role too, or an approver could hand an admin's sender back as
+// a "guest" that is still an admin.
+func TestApprovingAsNewAKeptRoleIsCovered(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		caller, kept string
+		keptErr      error
+		want         int
+	}{
+		"an approver, a kept admin":  {"approver", "admin", nil, http.StatusForbidden},
+		"an admin, a kept admin":     {"admin", "admin", nil, http.StatusNoContent},
+		"an approver, nobody kept":   {"approver", "", nil, http.StatusNoContent},
+		"an approver, the same role": {"approver", "guest", nil, http.StatusNoContent},
+		"the role cannot be read":    {"approver", "", errors.New("connection reset"), http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newSenderFixture(t)
+			f.caller = memberOf(f.teamID, tc.caller)
+			f.authz = &fakeAuthz{holds: append(shippedRoles[tc.caller], "sender:approve")}
+			f.store.senders.keptRole, f.store.senders.keptRoleErr = tc.kept, tc.keptErr
+			rec := f.approve(t, `{"sender_ref":"U01ABC","new":{"role":"guest"}}`)
+			if rec.Code != tc.want {
+				t.Fatalf("approve = %d %s, want %d", rec.Code, rec.Body, tc.want)
+			}
+			if written := len(f.store.senders.newApprovals); (tc.want == http.StatusNoContent) != (written == 1) {
+				t.Errorf("%d approvals written; want one only when allowed", written)
+			}
+		})
 	}
 }

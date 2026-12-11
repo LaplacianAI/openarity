@@ -2,127 +2,204 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// BindSender is ApproveSender, and then the channel user the sender spoke as
-// deleted when it was their last binding: nobody can log in as one, so with
-// no sender it is a member that can do nothing.
-func (s *Store) BindSender(ctx context.Context, arg db.ApproveSenderParams) (db.ApproveSenderRow, error) {
+// MayReadAll is whether the caller may read every conversation in the
+// team. The store asks it in the transaction, only when the answer decides
+// something: a move that would carry someone's own conversations.
+type MayReadAll func(ctx context.Context) (bool, error)
+
+// MayGrant is whether the caller may let someone speak with role. The store
+// asks it in the transaction, of the role a sender's own user keeps.
+type MayGrant func(ctx context.Context, role string) (bool, error)
+
+// The lock order, stated here only; elsewhere a comment points here. Every
+// path that takes more than one of these locks takes the channel, its team,
+// then the users before any row that names them (memberships, senders,
+// conversations, messages, runs, requests, schedules, watchers). Each path
+// that waits on a bind, or a bind on it, with what it takes:
+//
+//   - a bind, an unbind (BindSender, UnbindSender): the channel and its team
+//     shared (shareChannel), the users locked in id order (lockUsers), then
+//     the binding and the rows carried;
+//   - a channel's delete (DeleteChannel): the channel, then its users;
+//   - a member's removal (RemoveMember): a channel user, then their
+//     membership, memory requests, memories and senders, then the user when
+//     nothing names them. Those rows go in that order, not the list's, which
+//     is safe as each is reached only through the user, locked first;
+//   - a memory write, by a person or an agent: the team, the user, then the
+//     membership (memory.ownerIn, memory.HoldOwner);
+//   - a memory request's finish: the team, its person, their membership,
+//     then the request (requests.holdAskersMembership), held again for
+//     whoever a bind moved it to;
+//   - a role change: the team, the rename (the user), then the role
+//     (UpdateMember);
+//   - a delivered message: the channel, the team and the sender's user, then
+//     its conversation (gateway.holdForDelivery);
+//   - anything that takes a run's conversation and then writes the run: its
+//     finish, a delegate's too, cancel, park, a steer taken, a question
+//     expired, a wait for a room ended, a parent's delegates reaped (they
+//     name the parent's user): the run's user first (holds.RunUser,
+//     holds.UserOf);
+//   - an answer to a request: the answerer and the run's user, in id order,
+//     as a bind locks two users, then the conversation (holds.RunUserAnd);
+//   - a fire, or a take-over, already holding its schedule's or watcher's
+//     row: only tries for the user, and lets go when a bind holds them
+//     (triggers.gateOf, triggers.holdTaker).
+//
+// A run started from the dashboard (StartRun) takes its conversation, then
+// names its caller, without holding them first: the caller signs in, so no
+// bind deletes them or carries rows from them, and the conversation is a
+// dashboard one, which no bind rewrites. CarryUser rewrites a user's
+// conversations and runs in one statement whose order among tables is not
+// promised, so each path above is tested with the bind taking the run, or
+// the messages, first. DECISIONS.md says which pairs are tested, and how.
+
+// BindSender is ApproveSender. When it moved the last binding of a channel
+// user, their history goes to the new user, and they are deleted, or kept
+// out of the team when anything still names them (carryAndDrop). Their own
+// conversations and memories move only when mayReadAll says yes, else
+// ErrPrivateHistory. A new user deleted while this was decided is ErrGone.
+func (s *Store) BindSender(ctx context.Context, arg db.ApproveSenderParams, mayReadAll MayReadAll) (db.ApproveSenderRow, error) {
 	var row db.ApproveSenderRow
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		if err := lockChannelUsers(ctx, q, &arg.UserID, arg.ExpectedHolder); err != nil {
+		if err := shareChannel(ctx, q, arg.ChannelID); err != nil {
+			return err
+		}
+		if err := lockUsers(ctx, q, arg.ExpectedHolder, &arg.UserID); err != nil {
 			return err
 		}
 		var err error
 		if row, err = q.ApproveSender(ctx, arg); err != nil {
 			return err
 		}
-		return tidy(ctx, q, row.Linked > 0, arg.ExpectedHolder, arg.UserID)
+		if from, ok := lost(row.Linked > 0, arg.ExpectedHolder, arg.UserID); ok {
+			return carryAndDrop(ctx, q, from, arg.UserID, mayReadAll)
+		}
+		return nil
 	})
 	return row, err
 }
 
-// BindSenderAsNew is ApproveSenderAsNew, tidied as BindSender is.
-func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams) (db.ApproveSenderAsNewRow, error) {
+// BindSenderAsNew is ApproveSenderAsNew, settled as BindSender is. The
+// sender's own channel user, found again while still in the team, keeps
+// their role, so mayGrant must say yes to it, else ErrRoleNotCovered; it is
+// read and locked in the transaction, so it is the role kept. The holder
+// spoke through this sender last, so their history goes to whoever speaks
+// through it now, and no caller's reach is asked.
+func (s *Store) BindSenderAsNew(ctx context.Context, arg db.ApproveSenderAsNewParams, mayGrant MayGrant) (db.ApproveSenderAsNewRow, error) {
 	var row db.ApproveSenderAsNewRow
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		// The new user is the statement's own; only the one it may leave
-		// with no sender is locked.
-		if err := lockChannelUsers(ctx, q, arg.ExpectedHolder); err != nil {
+		if err := shareChannel(ctx, q, arg.ChannelID); err != nil {
 			return err
 		}
-		var err error
+		ids := []uuid.UUID{}
+		if arg.ExpectedHolder != nil {
+			ids = append(ids, *arg.ExpectedHolder)
+		}
+		if err := q.LockUsersAndChannelUser(ctx, db.LockUsersAndChannelUserParams{
+			Ids: ids, Subject: arg.ChannelID.String() + ":" + arg.SenderRef,
+		}); err != nil {
+			return fmt.Errorf("locking the users the approval settles: %w", err)
+		}
+		kept, err := q.FindChannelUserRole(ctx, db.FindChannelUserRoleParams{ChannelID: arg.ChannelID, SenderRef: arg.SenderRef})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// No user of the sender's own yet: the approval makes one, with
+			// the role given, so there is no kept role to cover.
+		case err != nil:
+			return fmt.Errorf("reading the sender's own user's role: %w", err)
+		case kept != arg.Role:
+			ok, err := mayGrant(ctx, kept)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return ErrRoleNotCovered
+			}
+		}
 		if row, err = q.ApproveSenderAsNew(ctx, arg); err != nil {
 			return err
 		}
-		return tidy(ctx, q, row.Linked > 0, arg.ExpectedHolder, row.UserID)
+		if from, ok := lost(row.Linked > 0, arg.ExpectedHolder, row.UserID); ok {
+			return carryAndDrop(ctx, q, from, row.UserID, alwaysMayRead)
+		}
+		return nil
 	})
 	return row, err
 }
 
-// UnbindSender is RemoveSender, tidied as BindSender is.
+// UnbindSender is RemoveSender, with the user who lost their last binding
+// deleted, or kept out of the team when anything still names them
+// (dropLost).
 func (s *Store) UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bool, error) {
 	var removed bool
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		if err := lockChannelUsers(ctx, q, arg.ExpectedHolder); err != nil {
+		if err := shareChannel(ctx, q, arg.ChannelID); err != nil {
+			return err
+		}
+		if err := lockUsers(ctx, q, arg.ExpectedHolder, nil); err != nil {
 			return err
 		}
 		var err error
 		if removed, err = q.RemoveSender(ctx, arg); err != nil {
 			return err
 		}
-		return tidy(ctx, q, removed, arg.ExpectedHolder, uuid.Nil)
+		if removed && arg.ExpectedHolder != nil {
+			return dropLost(ctx, q, *arg.ExpectedHolder)
+		}
+		return nil
 	})
 	return removed, err
 }
 
-// lockChannelUsers takes LockChannelUser for each user given, in the order
-// of their ids, so two binds moving senders each way between two users
-// cannot hold one each.
-func lockChannelUsers(ctx context.Context, q *db.Queries, users ...*uuid.UUID) error {
-	var ids []uuid.UUID
-	for _, u := range users {
-		if u != nil && !slices.Contains(ids, *u) {
-			ids = append(ids, *u)
+// DeleteChannel deletes a channel, and its senders with it, then settles
+// each channel user it leaves speaking as nobody as a removed sender's is.
+// The channel is locked first, so no sender is bound to it between reading
+// its users and its delete: a bind shares the channel before anything else.
+func (s *Store) DeleteChannel(ctx context.Context, id uuid.UUID) error {
+	return s.InTx(ctx, func(q *db.Queries) error {
+		if err := q.LockChannel(ctx, id); err != nil {
+			return fmt.Errorf("locking the channel: %w", err)
 		}
-	}
-	slices.SortFunc(ids, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
-	for _, id := range ids {
-		if err := q.LockChannelUser(ctx, id); err != nil {
-			return fmt.Errorf("holding the channel user %s: %w", id, err)
+		users, err := q.ListChannelUsersOf(ctx, id)
+		if err != nil {
+			return fmt.Errorf("reading the channel's users: %w", err)
 		}
-	}
-	return nil
-}
-
-// tidy deletes the channel user a binding was taken from, if it was their
-// last. Only a binding that moved, from a holder that is not its new one.
-// The caller holds the user's LockChannelUser, so no sender is bound to them
-// between the check and the delete.
-func tidy(ctx context.Context, q *db.Queries, moved bool, from *uuid.UUID, to uuid.UUID) error {
-	if !moved || from == nil || *from == to {
+		if len(users) > 0 {
+			if _, err := q.LockUsers(ctx, users); err != nil {
+				return fmt.Errorf("locking the channel's users: %w", err)
+			}
+		}
+		if err := q.DeleteChannel(ctx, id); err != nil {
+			return err
+		}
+		for _, u := range users {
+			if err := dropLost(ctx, q, u); err != nil {
+				return err
+			}
+		}
 		return nil
-	}
-	lost, err := q.IsLostChannelUser(ctx, *from)
-	if err != nil {
-		return fmt.Errorf("reading whether the channel user %s has a sender left: %w", *from, err)
-	}
-	if !lost {
-		return nil
-	}
-	// What the user's delete would cascade to, first, in memory's order:
-	// the memberships, the requests, the memories, then the user.
-	if err := q.ForgetChannelUserMemberships(ctx, *from); err != nil {
-		return fmt.Errorf("removing the channel user %s from their teams: %w", *from, err)
-	}
-	if err := q.ForgetChannelUserMemoryRequests(ctx, *from); err != nil {
-		return fmt.Errorf("forgetting what the channel user %s asked to remember: %w", *from, err)
-	}
-	if err := q.ForgetChannelUserMemories(ctx, *from); err != nil {
-		return fmt.Errorf("forgetting the channel user %s's memories: %w", *from, err)
-	}
-	if _, err := q.DeleteLostChannelUser(ctx, *from); err != nil {
-		return fmt.Errorf("deleting the channel user %s left with no sender: %w", *from, err)
-	}
-	return nil
+	})
 }
 
 // RemoveMember takes a user out of a team with what the team's agents
-// remember about them, and deletes them when they are a channel user, who
-// exists for that team alone.
+// remember about them. A channel user, who exists for that team alone,
+// loses their senders there and is deleted, unless anything names them.
 func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
-		// Before the membership, as a bind takes it before tidying: a bind
-		// moving this user's last sender would otherwise hold the sender's row
-		// the user's delete cascades to, while waiting on the membership.
-		if err := lockChannelUsers(ctx, q, &userID); err != nil {
-			return err
+		// A channel user is locked first, as every path locks users before
+		// memberships, so the delete reads a message sent meanwhile. A user
+		// who logs in is never deleted, and is not held up.
+		if err := q.LockChannelUser(ctx, userID); err != nil {
+			return fmt.Errorf("locking the user: %w", err)
 		}
 		if err := q.RemoveTeamMember(ctx, db.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
@@ -135,6 +212,12 @@ func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) erro
 		if _, err := q.ForgetUserMemories(ctx, db.ForgetUserMemoriesParams{TeamID: teamID, UserID: &userID}); err != nil {
 			return fmt.Errorf("forgetting what the team remembers about them: %w", err)
 		}
-		return q.DeleteChannelUser(ctx, userID)
+		if err := q.UnbindTeamSenders(ctx, db.UnbindTeamSendersParams{TeamID: teamID, UserID: userID}); err != nil {
+			return fmt.Errorf("taking their senders: %w", err)
+		}
+		if _, err := q.DeleteLostChannelUser(ctx, userID); err != nil {
+			return fmt.Errorf("deleting the channel user: %w", err)
+		}
+		return nil
 	})
 }

@@ -36,6 +36,11 @@ SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2;
 -- lands before their removal or not at all.
 SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE;
 
+-- KeyShareTeam holds a team against a lock of its own: a write that may meet
+-- a role change takes it first, as a role change takes the team first.
+-- name: KeyShareTeam :exec
+SELECT id FROM teams WHERE id = $1 FOR KEY SHARE;
+
 -- LockTeamMembership serialises changes to one team's roles: demoting the
 -- last admin is refused by counting the admins, and two demotions counted at
 -- once would each see the other still there.
@@ -59,7 +64,21 @@ UPDATE team_members SET role = $3, updated_at = now() WHERE team_id = $1 AND use
 -- name: SetChannelUserName :execrows
 UPDATE users SET name = $2, updated_at = now() WHERE id = $1 AND issuer = 'openarity:channel';
 
--- DeleteChannelUser deletes a channel user removed from its team: it exists
--- for that team alone.
--- name: DeleteChannelUser :exec
-DELETE FROM users WHERE id = $1 AND issuer = 'openarity:channel';
+-- DropLostChannelMember takes a channel user no sender speaks as any more
+-- out of their teams, as one kept because something names them: nobody speaks as
+-- them, so they hold no role, count as no admin, and their schedules and
+-- watchers stop at the next fire (the maker may not start runs). The teams
+-- it left are returned, for what is remembered about them there.
+-- name: DropLostChannelMember :many
+DELETE FROM team_members tm USING users u
+WHERE tm.user_id = u.id AND u.id = $1 AND u.issuer = 'openarity:channel'
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+RETURNING tm.team_id;
+
+-- UnbindTeamSenders takes a removed channel user's senders on the team's
+-- channels: out of the team, they speak for nobody there. A user who logs
+-- in keeps theirs, as before.
+-- name: UnbindTeamSenders :exec
+DELETE FROM channel_senders cs USING channels c, users u
+WHERE cs.channel_id = c.id AND c.team_id = $1 AND cs.user_id = $2
+  AND u.id = cs.user_id AND u.issuer = 'openarity:channel';

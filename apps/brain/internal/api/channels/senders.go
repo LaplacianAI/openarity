@@ -1,7 +1,9 @@
 package channels
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -262,16 +265,26 @@ func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 	}
 	// Approving a ref already bound to somebody else takes it from them, so
 	// the caller must cover whoever holds it now as well.
-	holder, ok := h.coversHolder(w, r, u, channel, ref, req.UserID)
+	holder, ok := h.coversHolder(w, r, u, channel, ref, &req.UserID)
 	if !ok {
 		return
+	}
+	// A move may carry the holder's own conversations to the new user: the
+	// store asks, in the transaction and only then, whether the caller may
+	// read every conversation in the team.
+	mayReadAll := func(ctx context.Context) (bool, error) {
+		return h.authz.Can(ctx, u, authz.Action("session:read_all"), authz.Resource{TeamID: channel.TeamID})
 	}
 
 	// The write names the holder that was checked, so a binding moved since
 	// is refused rather than taken from somebody nobody checked.
 	approved, err := h.store.BindSender(r.Context(), db.ApproveSenderParams{
 		ChannelID: channel.ID, SenderRef: ref, UserID: req.UserID, ExpectedHolder: holder,
-	})
+	}, mayReadAll)
+	if status, msg, ok := refusal(err); ok {
+		http.Error(w, msg, status)
+		return
+	}
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to approve sender", err)
 		return
@@ -306,7 +319,7 @@ func (h *handler) approveNew(w http.ResponseWriter, r *http.Request, u *auth.Use
 	if !h.covers(w, r, u, channel.TeamID, role) {
 		return
 	}
-	holder, ok := h.coversHolder(w, r, u, channel, ref, uuid.Nil)
+	holder, ok := h.coversHolder(w, r, u, channel, ref, nil)
 	if !ok {
 		return
 	}
@@ -315,9 +328,21 @@ func (h *handler) approveNew(w http.ResponseWriter, r *http.Request, u *auth.Use
 		return
 	}
 
+	// The sender's own channel user, still in the team, is found again with
+	// the role they have, which may be more than the one asked for: the
+	// store reads it in the transaction and asks whether the caller may
+	// grant it. No session:read_all is asked: the holder's history goes to
+	// the user the same sender speaks as now (BindSenderAsNew).
+	mayGrant := func(ctx context.Context, kept string) (bool, error) {
+		return h.grants(ctx, u, channel.TeamID, kept)
+	}
 	approved, err := h.store.BindSenderAsNew(r.Context(), db.ApproveSenderAsNewParams{
 		ChannelID: channel.ID, SenderRef: ref, Name: name, Role: role, ExpectedHolder: holder,
-	})
+	}, mayGrant)
+	if status, msg, ok := refusal(err); ok {
+		http.Error(w, msg, status)
+		return
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "team_members_role_fkey" {
 		http.Error(w, "unknown role", http.StatusBadRequest)
@@ -381,24 +406,54 @@ func first(values ...*string) string {
 // A failed read is a 500, never a refusal: answering "you may not" for a
 // database blip sends somebody to audit roles that were never wrong.
 func (h *handler) covers(w http.ResponseWriter, r *http.Request, u *auth.User, team uuid.UUID, role string) bool {
-	perms, err := h.store.ListRolePermissions(r.Context(), role)
+	ok, err := h.grants(r.Context(), u, team, role)
 	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read the user's role", err)
+		api.Fail(w, h.logger, u, "failed to check the caller's permissions", err)
 		return false
 	}
+	if !ok {
+		http.Error(w, errMoreAccess, http.StatusForbidden)
+	}
+	return ok
+}
+
+// grants is whether the caller holds every permission role grants in the
+// team: covers, without the answer written.
+func (h *handler) grants(ctx context.Context, u *auth.User, team uuid.UUID, role string) (bool, error) {
+	perms, err := h.store.ListRolePermissions(ctx, role)
+	if err != nil {
+		return false, fmt.Errorf("reading the role's permissions: %w", err)
+	}
 	for _, p := range perms {
-		ok, err := h.authz.Can(r.Context(), u, authz.Action(p), authz.Resource{TeamID: team})
-		if err != nil {
-			api.Fail(w, h.logger, u, "failed to check the caller's permissions", err)
-			return false
-		}
-		if !ok {
-			http.Error(w, "you may not let someone speak as a user with more access than yours",
-				http.StatusForbidden)
-			return false
+		ok, err := h.authz.Can(ctx, u, authz.Action(p), authz.Resource{TeamID: team})
+		if err != nil || !ok {
+			return false, err
 		}
 	}
-	return true
+	return true, nil
+}
+
+const errMoreAccess = "you may not let someone speak as a user with more access than yours"
+
+// refusal is how to answer a move the store refused: one that would carry
+// someone's own conversations to a user the caller could not read them for,
+// or keep a role the caller may not grant (403), or bring a name the new
+// user already has (409, naming it; renaming one is the fix, so it differs
+// from errMoved, where looking again is). ok is false for any other error.
+func refusal(err error) (status int, msg string, ok bool) {
+	var clash *store.NameClash
+	switch {
+	case errors.Is(err, store.ErrPrivateHistory):
+		return http.StatusForbidden, err.Error() + "; only someone who may read every conversation in the team " +
+			"(session:read_all), such as an admin, may move it", true
+	case errors.Is(err, store.ErrRoleNotCovered):
+		return http.StatusForbidden, errMoreAccess, true
+	case errors.Is(err, store.ErrGone):
+		return http.StatusConflict, errMoved, true
+	case errors.As(err, &clash):
+		return http.StatusConflict, clash.Error(), true
+	}
+	return 0, "", false
 }
 
 // errMoved is the 409 for a binding that changed between the check and the
@@ -406,15 +461,15 @@ func (h *handler) covers(w http.ResponseWriter, r *http.Request, u *auth.User, t
 const errMoved = "the sender's binding changed while this was being decided; look again and retry"
 
 // coversHolder applies covers to whoever the ref is bound to now, unless that
-// is keep: removing a binding, or moving it to somebody else, takes it from
-// them. A ref bound to nobody, or to somebody no longer in the team, holds
+// is keep (nil for nobody): removing a binding, or moving it to somebody
+// else, takes it from them. A ref bound to nobody, or to somebody no longer in the team, holds
 // nothing to protect.
 //
 // It returns the holder it read, nil for none, for the write to name: the
 // check and the write are separate statements, and the write must refuse a
 // binding that moved between them.
 func (h *handler) coversHolder(
-	w http.ResponseWriter, r *http.Request, u *auth.User, channel db.Channel, ref string, keep uuid.UUID,
+	w http.ResponseWriter, r *http.Request, u *auth.User, channel db.Channel, ref string, keep *uuid.UUID,
 ) (*uuid.UUID, bool) {
 	holder, err := h.store.FindChannelSender(r.Context(), db.FindChannelSenderParams{
 		ChannelID: channel.ID, SenderRef: ref,
@@ -426,7 +481,7 @@ func (h *handler) coversHolder(
 		api.Fail(w, h.logger, u, "failed to read the sender's binding", err)
 		return nil, false
 	}
-	if holder == keep {
+	if keep != nil && holder == *keep {
 		return &holder, true
 	}
 
@@ -456,7 +511,7 @@ func (h *handler) removeSender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	holder, ok := h.coversHolder(w, r, u, channel, ref, uuid.Nil)
+	holder, ok := h.coversHolder(w, r, u, channel, ref, nil)
 	if !ok {
 		return
 	}
@@ -464,6 +519,10 @@ func (h *handler) removeSender(w http.ResponseWriter, r *http.Request) {
 	removed, err := h.store.UnbindSender(r.Context(), db.RemoveSenderParams{
 		ChannelID: channel.ID, SenderRef: ref, ExpectedHolder: holder,
 	})
+	if status, msg, ok := refusal(err); ok {
+		http.Error(w, msg, status)
+		return
+	}
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to remove sender", err)
 		return

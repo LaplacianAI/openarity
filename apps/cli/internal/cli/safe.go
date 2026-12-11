@@ -19,8 +19,9 @@ import (
 // Names, URLs, commands and references are written by any member with the
 // right permission, and printed to whoever lists them, an admin included.
 // Quoting everything would make every ordinary name look odd; quoting
-// nothing lets one member clear another's screen. Only inside a Table
-// callback: -o json carries what the brain sent.
+// nothing lets one member clear another's screen. Inside a Table callback,
+// and in an error that prints what the brain wrote; -o json carries what the
+// brain sent.
 func Safe(s string) string {
 	if !utf8.ValidString(s) {
 		return strconv.QuoteToGraphic(s)

@@ -52,15 +52,12 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
 	}
-	// A tap's words are what was chosen, never a typed yes.
+	// A tap's words are what was chosen, never a typed yes; and
+	// acceptChoice asked a tap whether it may start before it was stored.
 	if m.Choice == nil {
 		if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
 			return out, err
 		}
-	}
-
-	// acceptChoice asked this of a tap before it was stored.
-	if m.Choice == nil {
 		if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 			return outcome{unanswered: why}, err
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // A workspace call the sandbox refused before anything ran, for want of
@@ -228,6 +229,11 @@ func (j *Job) makeRoom(ctx context.Context, w db.ListDueRoomWaitsRow) (bool, err
 func endRoomWait(ctx context.Context, s TxStore, w db.ListDueRoomWaitsRow, ended string) (*Resumed, error) {
 	var again *Resumed
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		// Queuing the root again writes its run, which a bind carrying the
+		// run's user rewrites: the user first (store/members.go).
+		if err := holds.UserOf(ctx, q, w.RootRunID); err != nil {
+			return fmt.Errorf("hold the user of run %s: %w", w.RootRunID, err)
+		}
 		if _, err := q.LockRunSession(ctx, w.RootRunID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", w.RootRunID, err)
 		}

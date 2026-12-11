@@ -12,6 +12,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // Finish writes what sorting decided, in one transaction holding the
@@ -20,9 +21,10 @@ import (
 // another worker finishing it, is left.
 //
 // Its locks come in memory's order with the request's row after the
-// membership: a person's membership, the request, the owner's memories,
-// then a memory's row. A removal deletes the membership before the
-// person's requests, so the two meet first on the membership and never
+// membership: the team, the person, their membership (as a memory write
+// takes them, in the order of store/members.go), the request, the owner's
+// memories, then a memory's row. A removal or a bind locks the person
+// before their membership, so the two meet first on the person and never
 // hold one each of the other's.
 func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
 	_, err := s.finish(ctx, id, o)
@@ -30,13 +32,36 @@ func (s *Sorter) Finish(ctx context.Context, id uuid.UUID, o Outcome) error {
 }
 
 // finish is Finish, and whether it was this call that finished the request.
+// A request a sender's bind moved to another person between reading it and
+// holding it is held again, for whoever it names now.
 func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, error) {
 	if o.Done {
 		return false, nil
 	}
+	// The first try, then once more for each bind that moved the request
+	// between its read and its claim, as for a run's user.
+	for range holds.Tries {
+		finished, err := s.finishOnce(ctx, id, o)
+		if !errors.Is(err, errAskerMoved) {
+			return finished, err
+		}
+	}
+	return false, fmt.Errorf("memory request %s kept moving to another person while it was held: %w", id, errAskerMoved)
+}
+
+// errAskerMoved is a request claimed naming someone other than the person
+// held for it: the transaction is rolled back and tried again.
+var errAskerMoved = errors.New("the memory request moved to another person")
+
+// afterAskerRead, when set, runs between a finish reading its request and
+// holding the request's person: a test lands a bind there.
+var afterAskerRead func()
+
+func (s *Sorter) finishOnce(ctx context.Context, id uuid.UUID, o Outcome) (bool, error) {
 	var finished bool
 	err := s.store.InTx(ctx, func(q *db.Queries) error {
-		if err := holdAskersMembership(ctx, q, id); err != nil {
+		held, err := holdAskersMembership(ctx, q, id)
+		if err != nil {
 			return err
 		}
 		req, err := q.ClaimMemoryRequest(ctx, id)
@@ -45,6 +70,9 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 		}
 		if err != nil {
 			return fmt.Errorf("holding the memory request: %w", err)
+		}
+		if memory.Scope(req.Scope) == memory.User && req.UserID != nil && (held == nil || *held != *req.UserID) {
+			return errAskerMoved
 		}
 		r, err := s.settle(ctx, q, req, o)
 		if err != nil {
@@ -61,27 +89,44 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 	return finished && err == nil, err
 }
 
-// holdAskersMembership takes the membership of the person a request is for,
-// when it is for their own memory, before the request's row. A
-// request's team, scope and person never change, so the membership read
-// here is the one settle checks. One gone, or a request gone, is left to
-// the claim and settle that follow.
-func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) error {
+// holdAskersMembership takes the team, the person a request is for and
+// their membership, when it is for their own memory, before the request's
+// row: the order memory.ownerIn takes them in, users before the rows that
+// name them. It returns the person held, if any. A request's team and scope
+// never change, but its person does when a sender's bind carries them to
+// another user (store.CarryUser): read before the request is held, it may
+// name someone else by the claim, which the caller checks. A person gone, a
+// membership gone, or a request gone is left to the claim and settle that
+// follow.
+func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) (*uuid.UUID, error) {
 	req, err := q.GetMemoryRequest(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("reading the memory request: %w", err)
+		return nil, fmt.Errorf("reading the memory request: %w", err)
+	}
+	if afterAskerRead != nil {
+		afterAskerRead()
 	}
 	if memory.Scope(req.Scope) != memory.User || req.UserID == nil {
-		return nil
+		return nil, nil
+	}
+	if err := q.KeyShareTeam(ctx, req.TeamID); err != nil {
+		return nil, fmt.Errorf("holding the team: %w", err)
+	}
+	_, err = q.KeyShareUser(ctx, *req.UserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("holding the person: %w", err)
 	}
 	_, err = q.ShareTeamMember(ctx, db.ShareTeamMemberParams{TeamID: req.TeamID, UserID: *req.UserID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("holding the person's membership: %w", err)
+		return nil, fmt.Errorf("holding the person's membership: %w", err)
 	}
-	return nil
+	return req.UserID, nil
 }
 
 // settled is how a request finished.

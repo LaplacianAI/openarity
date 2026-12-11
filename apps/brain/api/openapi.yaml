@@ -521,7 +521,11 @@ paths:
       description: |
         Requires `membership:write` in this team. Removing someone who is not a
         member succeeds: the caller asked for a state, and that state holds.
-        A channel user, who exists for this team alone, is deleted.
+        A channel user, who exists for this team alone, loses their senders
+        in it and is deleted, unless they have a history (what they said, their
+        conversations, runs, schedules or watchers): then they are kept,
+        with no team and no sender, so the conversations they were in still
+        read as they were.
       responses:
         "204":
           description: No longer a member
@@ -750,6 +754,11 @@ paths:
       description: |
         Requires `channel:write` in this team. Its signing secret is deleted
         with it — Postgres cascades do not reach the secret store.
+
+        Its senders go with it. A channel user left speaking as no sender is
+        deleted, unless they have a history elsewhere (what they said, their
+        conversations, runs, schedules or watchers): then they are kept,
+        out of the team, with what the team remembers about them forgotten.
 
         A `telegram` channel's bot is told to stop posting (deleteWebhook)
         first. That is best effort: Telegram refusing or out of reach never
@@ -989,15 +998,32 @@ paths:
 
         Approving somebody already approved moves them to the new user, so
         correcting a mistake is one call rather than a remove and an add.
+        When that was the last sender of a channel user, everything that
+        user had goes to the new one: what they said, their conversations,
+        runs, schedules, watchers, memories and ratings; their schedules and
+        watchers then run as the new user. Since the new user can then read
+        the old one's direct conversations, memories and memory requests, a
+        move of a user who has any takes `session:read_all` (admins hold it),
+        whoever it moves to; otherwise 403. A schedule or watcher named as
+        one the new user already has refuses the move with 409, naming the
+        user and each name: rename one, then move it.
 
         In place of `user_id`, `new` lets the sender in as someone new: a user
         of their own that nobody logs in as, added to this team with
         `new.role`, and named `new.name`, else the name they gave while
         waiting, else their ref. The caller must hold every permission of
         that role, and cover whoever the ref is bound to now. Approving the
-        same sender as someone new again finds the same user. A channel user
-        left speaking as no sender, because their sender moved to someone
-        else or was removed, is deleted.
+        same sender as someone new again finds the same user: one still in
+        the team keeps their name and role, and the caller must hold every
+        permission of that role too; one kept because a history names them
+        comes back into the team with `new.role` and the name given, and
+        their history.
+
+        A channel user left speaking as no sender, because their sender moved
+        to someone else or was removed, is deleted, unless a history nobody
+        took names them (what they said, their conversations, runs, schedules
+        or watchers): then they are kept, out of the team, with what the team
+        remembers about them forgotten.
       requestBody:
         required: true
         content:
@@ -1016,7 +1042,11 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The sender's binding changed between the check and the write
+          description: |
+            The sender's binding changed between the check and the write
+            (look again and retry), or the new user already has a schedule or
+            watcher by a name the move would bring (rename one, then retry):
+            the body says which, and the names.
           content:
             text/plain:
               schema:
@@ -1037,6 +1067,12 @@ paths:
         Not a block. Their next message queues them again, which is what makes
         a mistaken removal recoverable — and what makes removal alone
         ineffective against somebody persistent.
+
+        A channel user left speaking as no sender is deleted, unless they have
+        a history (what they said, their conversations, runs, schedules or
+        watchers): then they are kept, out of the team, so the conversations
+        they were in still read as they were. Approving their sender as
+        someone new later finds them again.
 
         Removing a ref that was never linked is 204, not 404: the caller asked
         for a state and that state holds, and a 404 would let an admin probe
@@ -4052,12 +4088,16 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: A check refused it
+          description: |
+            A check refused it, or its maker is being moved to another user
+            just now: try again in a moment.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["the schedule's last run is still working; try again when it has finished"]
+                examples:
+                  - "the schedule's last run is still working; try again when it has finished"
+                  - "the person who made this schedule is being moved to another user; try again in a moment"
 
   /teams/{id}/schedules/{scheduleID}/take-over:
     parameters:
@@ -4094,12 +4134,16 @@ paths:
         "409":
           description: |
             It is not paused for its maker, or it answers in its maker's
-            direct messages or their own thread, which are not handed on.
+            direct messages or their own thread, which are not handed on; or
+            the caller's account is being changed just now: try again in a
+            moment.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["this schedule answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"]
+                examples:
+                  - "this schedule answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"
+                  - "your account is being changed right now; try again in a moment"
 
   /teams/{id}/schedules/{scheduleID}/fires:
     parameters:
@@ -4431,12 +4475,17 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: It is not paused for its maker, or it answers in its maker's own conversation
+          description: |
+            It is not paused for its maker, or it answers in its maker's own
+            conversation; or the caller's account is being changed just now:
+            try again in a moment.
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["this watcher answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"]
+                examples:
+                  - "this watcher answers in its maker's direct messages or their own thread, so it cannot be handed on; delete it and make another"
+                  - "your account is being changed right now; try again in a moment"
         "503":
           description: The secret store did not answer; the watcher was not taken over, and its old secret still works
           headers:

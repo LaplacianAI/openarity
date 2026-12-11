@@ -60,12 +60,12 @@ func backdate(t *testing.T, s *Store, id uuid.UUID, at time.Time) {
 	}
 }
 
-// exec runs DDL against this test's own schema. Only the tests that
-// deliberately break the schema need it.
-func exec(t *testing.T, s *Store, sql string) {
+// exec runs a statement against this test's own schema: DDL for the tests
+// that deliberately break the schema, or a row a test seeds.
+func exec(t *testing.T, s *Store, sql string, args ...any) {
 	t.Helper()
 
-	if _, err := s.pool.Exec(t.Context(), sql); err != nil {
+	if _, err := s.pool.Exec(t.Context(), sql, args...); err != nil {
 		t.Fatalf("exec %.40s…: %v", sql, err)
 	}
 }
