@@ -336,7 +336,8 @@ export function SentMedia({
   const player = useRef<HTMLMediaElement | null>(null);
   // Whether the focus play had is still to be handed on: it is, from the
   // press, until the person clicks anywhere meanwhile, even where a click
-  // takes no focus (a button in Safari). Focus they moved elsewhere is
+  // takes no focus (a button in Safari); a touch that scrolls counts too,
+  // which only leaves the focus where it is. Focus they moved elsewhere is
   // kept by focusIsLost.
   const handover = useRef(false);
   useEffect(() => {
@@ -413,7 +414,12 @@ export function SentMedia({
     // Focusable from code in every browser, so play hands its focus over.
     tabIndex: -1,
     "aria-label": name,
-    onError: () => setUnplayable(true),
+    onError: () => {
+      // The player took the focus play had, which used up the handover; as
+      // it goes, that focus is still owed to the chip that downloads.
+      handover.current ||= document.activeElement === player.current;
+      setUnplayable(true);
+    },
   };
   const play = () => {
     handover.current = true;

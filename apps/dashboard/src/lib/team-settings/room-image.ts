@@ -27,7 +27,7 @@ export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
 
 /** The longest image reference the brain keeps, in bytes; a reference is ASCII, so in characters too. */
 export const OWN_IMAGE_MAX_BYTES = 255;
-/** Past this many bytes the field shows how many are used, before the limit is near. */
+/** Past this many characters the field shows how many are used, before the limit is near. */
 export const OWN_IMAGE_COUNT_FROM = 200;
 
 /**

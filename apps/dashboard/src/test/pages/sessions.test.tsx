@@ -3387,7 +3387,7 @@ describe("writing in a conversation", () => {
     const { media } = await clips([webm], { status: 404, text: "gone" });
     // The status is there, empty, before anything happens, so what it says next is announced.
     const status = within(media).getByRole("status");
-    expect(status).toHaveTextContent("");
+    expect(status).toBeEmptyDOMElement();
     await userEvent.click(within(media).getByRole("button", { name: "Play demo.webm" }));
     // One chip that downloads: no player, nothing left loading.
     await waitFor(() => expect(labels(media)).toEqual(["Download demo.webm"]));
@@ -3471,6 +3471,8 @@ describe("writing in a conversation", () => {
     fireEvent.error(await within(media).findByLabelText("demo.mp4", { selector: "video" }));
     await waitFor(() => expect(labels(media)).toEqual(["Download demo.mp4"]));
     expect(media.querySelector("video")).toBeNull();
+    // The player had the focus; it goes to the chip that downloads, not to the body.
+    expect(within(media).getByRole("button", { name: "Download demo.mp4" })).toHaveFocus();
   });
 
   it("names a picture as a file when its bytes can't be read", async () => {
