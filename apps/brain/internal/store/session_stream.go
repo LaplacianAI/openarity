@@ -78,10 +78,14 @@ func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, err
 }
 
 // ReapChildren fails a finished run's children still running, and records
-// each one's end.
+// each one's end. The children name the parent's user, so it is held first
+// (holds.UserOf), as for any write of a run after its conversation.
 func (s *Store) ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error) {
 	var reaped []uuid.UUID
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := holds.UserOf(ctx, q, arg.ParentID); err != nil {
+			return err
+		}
 		if _, err := q.LockRunSession(ctx, arg.ParentID); err != nil {
 			return err
 		}

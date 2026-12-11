@@ -51,18 +51,16 @@ func (s *Store) FinishRunWithEvent(
 		// event is numbered from the session's counter, and the session is
 		// taken before any run (session_stream.go).
 		top := run.ParentRunID == nil
-		// A follow-up names the run's user, and a fired run, cancelled too,
-		// counts on the schedule or watcher its user made. Users come before
-		// the rows that name them (members.go), so a bind holding that user is
-		// waited for here, holding nothing, rather than after the session.
-		if top {
-			run, err = holds.RunUser(ctx, q, run)
-			if errors.Is(err, holds.ErrRunGone) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
+		// The run names its user, a child its parent's, and a follow-up or a
+		// fired run's count names them too. Users come before the rows that
+		// name them (members.go), so a bind holding that user is waited for
+		// here, holding nothing, rather than after the session.
+		run, err = holds.RunUser(ctx, q, run)
+		if errors.Is(err, holds.ErrRunGone) {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 		if _, err := q.LockSession(ctx, run.SessionID); err != nil {
 			return fmt.Errorf("lock session %s: %w", run.SessionID, err)

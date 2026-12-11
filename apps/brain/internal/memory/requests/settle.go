@@ -12,6 +12,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // Finish writes what sorting decided, in one transaction holding the
@@ -37,7 +38,9 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 	if o.Done {
 		return false, nil
 	}
-	for range askerTries {
+	// The first try, then once more for each bind that moved the request
+	// between its read and its claim, as for a run's user.
+	for range holds.Tries {
 		finished, err := s.finishOnce(ctx, id, o)
 		if !errors.Is(err, errAskerMoved) {
 			return finished, err
@@ -45,11 +48,6 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 	}
 	return false, fmt.Errorf("memory request %s kept moving to another person while it was held: %w", id, errAskerMoved)
 }
-
-// askerTries is how many times a finish holds a request's person: the
-// first try, then once more for each bind that moved the request between
-// its read and its claim, as holds.Tries is for a run's user.
-const askerTries = 3
 
 // errAskerMoved is a request claimed naming someone other than the person
 // held for it: the transaction is rolled back and tried again.

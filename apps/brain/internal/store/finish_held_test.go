@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // A run that finishes with a message left over starts a follow-up naming its
@@ -303,5 +306,124 @@ func TestAnExpiryWaitsForABindHoldingItsRunsUser(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the expiry never ended")
+	}
+}
+
+// A child names its parent's user (StartChildRun copies it), so ending one,
+// or reaping a parent's, writes rows a bind of that user rewrites: the user
+// is waited for before the conversation.
+func TestAChildsEndWaitsForABindHoldingItsUser(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		end  func(s *Store, parent, child db.Run) error
+	}{
+		{name: "finish", end: func(s *Store, _, child db.Run) error {
+			out := "Reconciled."
+			_, _, err := s.FinishRunWithEvent(t.Context(),
+				db.FinishRunParams{ID: child.ID, Worker: "w1", Status: "succeeded", Output: &out},
+				db.AppendRunEventParams{RunID: child.ID, Kind: "finished", Payload: []byte(`{"status":"succeeded"}`), Worker: "w1"})
+			return err
+		}},
+		{name: "reap", end: func(s *Store, parent, child db.Run) error {
+			reaped, err := s.ReapChildren(t.Context(), db.ReapChildrenParams{ParentID: parent.ID, Reason: "its parent was resumed"})
+			if err == nil && !slices.Equal(reaped, []uuid.UUID{child.ID}) {
+				return fmt.Errorf("reaped %v, want the child %s", reaped, child.ID)
+			}
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := queryStore(t)
+			c := newConversation(t, s, "child-held-"+tc.name)
+			to := insertUser(t, s, "dev", "child-held-to-"+tc.name)
+			parent, err := c.startRun(t, s.Queries, nil, "hello")
+			if err != nil {
+				t.Fatalf("starting the run: %v", err)
+			}
+			running(t, s, parent.ID)
+			exec(t, s, `UPDATE sessions SET user_id = $1 WHERE id = $2`, c.user, c.session.ID)
+			child := mustStartChild(t, s, parent, insertAgent(t, s, c.team, "reconciler"), "call_1")
+			if child.UserID == nil || *child.UserID != c.user {
+				t.Fatalf("the child names user %v, want its parent's %s", child.UserID, c.user)
+			}
+
+			bind, bq := openBind(t, s, c.user, to)
+			if _, err := bind.Exec(t.Context(), `UPDATE runs SET user_id = $1 WHERE user_id = $2`, to, c.user); err != nil {
+				t.Fatalf("the bind carrying the runs: %v", err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- tc.end(s, parent, child) }()
+			waitBlockedBy(t, s, bind)
+
+			if err := bq.CarryUser(t.Context(), db.CarryUserParams{FromUser: c.user, ToUser: to}); err != nil {
+				t.Fatalf("the bind carrying the conversation: %v", err)
+			}
+			if err := bind.Commit(t.Context()); err != nil {
+				t.Fatalf("the bind: %v", err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("the child's end: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the child's end never came")
+			}
+			if st := scalar[string](t, s, `SELECT status FROM runs WHERE id = $1`, child.ID); st == "running" {
+				t.Errorf("the child is still running")
+			}
+		})
+	}
+}
+
+// A hold that finds the run moved while it waited lets go of the user it
+// held for nothing before it holds the run's new one, so it never keeps one
+// user while it waits for another out of their id order (holds' savepoint).
+func TestAHoldLetsGoOfAUserItHeldForNothing(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "hold-let-go")
+	to := insertUser(t, s, "dev", "hold-let-go-to")
+	r, err := c.startRun(t, s.Queries, nil, "hello")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	// The run as read before a bind moved it: still naming the old user.
+	stale := r
+	stale.UserID = &c.user
+	exec(t, s, `UPDATE runs SET user_id = $1 WHERE id = $2`, to, r.ID)
+
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	got, err := holds.RunUser(t.Context(), db.New(tx), stale)
+	if err != nil {
+		t.Fatalf("RunUser: %v", err)
+	}
+	if got.UserID == nil || *got.UserID != to {
+		t.Fatalf("RunUser returned the run naming %v, want %s", got.UserID, to)
+	}
+
+	locked := func(user uuid.UUID) bool {
+		probe, err := s.pool.Begin(t.Context())
+		if err != nil {
+			t.Fatalf("begin the probe: %v", err)
+		}
+		defer func() { _ = probe.Rollback(t.Context()) }()
+		_, err = probe.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE NOWAIT`, user)
+		return err != nil
+	}
+	if locked(c.user) {
+		t.Error("the user the run was moved away from is still held")
+	}
+	if !locked(to) {
+		t.Error("the run's user is not held")
 	}
 }

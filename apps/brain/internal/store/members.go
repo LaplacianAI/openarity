@@ -44,8 +44,10 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 //   - a delivered message: the channel, the team and the sender's user, then
 //     its conversation (gateway.holdForDelivery);
 //   - anything that takes a run's conversation and then writes the run: its
-//     finish, cancel, park, a steer taken, a question expired, a wait for a
-//     room ended: the run's user first (holds.RunUser, holds.UserOf);
+//     finish, a delegate's too, cancel, park, a steer taken, a question
+//     expired, a wait for a room ended, a parent's delegates reaped (they
+//     name the parent's user): the run's user first (holds.RunUser,
+//     holds.UserOf);
 //   - an answer to a request: the answerer and the run's user, in id order,
 //     as a bind locks two users, then the conversation (holds.RunUserAnd);
 //   - a fire, or a take-over, already holding its schedule's or watcher's

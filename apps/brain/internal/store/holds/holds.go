@@ -1,8 +1,16 @@
 // Package holds takes the user a run names before the rows that name them,
-// in the order of store/members.go, for the store and the runtime alike: a
-// sender's bind locks a user, then rewrites the conversations and runs that
-// name them, so a path that takes a conversation and then writes its run
-// waits for the user first, holding nothing the bind wants.
+// in the order of store/members.go. It is the one lock primitive the store,
+// the runtime and memory requests share, so it sits in a leaf package of its
+// own that imports only db: a sender's bind locks a user, then rewrites the
+// conversations and runs that name them, so a path that takes a conversation
+// and then writes its run waits for the user first, holding nothing the bind
+// wants.
+//
+// A hold reads the run again once the user is held and trusts what it sees:
+// that is READ COMMITTED, the brain's isolation, where each statement sees
+// what committed before it began. Each try is made under a savepoint, so a
+// try that held the wrong user lets go of it before the next: no user is
+// kept out of id order while another is waited for.
 package holds
 
 import (
@@ -17,6 +25,9 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
+
+// savepoint is the mark each try is made under.
+const savepoint = "holds_try"
 
 // Tries is how many times a run's user is held: the first try, then once
 // more for each bind that moved the run while it waited, so it follows two
@@ -36,6 +47,9 @@ func RunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error) {
 		if run.UserID == nil {
 			return run, nil
 		}
+		if err := q.Savepoint(ctx, savepoint); err != nil {
+			return run, fmt.Errorf("mark before holding the user of run %s: %w", run.ID, err)
+		}
 		held := *run.UserID
 		_, err := q.KeyShareUser(ctx, held)
 		gone := errors.Is(err, pgx.ErrNoRows)
@@ -50,18 +64,36 @@ func RunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error) {
 			return run, fmt.Errorf("read run %s: %w", run.ID, err)
 		}
 		if !gone && run.UserID != nil && *run.UserID == held {
-			return run, nil
+			return run, release(ctx, q)
+		}
+		if err := undo(ctx, q); err != nil {
+			return run, err
 		}
 	}
 	return run, fmt.Errorf("run %s kept moving to another user while it was held", run.ID)
 }
 
+// release keeps what a try held; undo lets go of it.
+func release(ctx context.Context, q *db.Queries) error {
+	if err := q.ReleaseSavepoint(ctx, savepoint); err != nil {
+		return fmt.Errorf("keep the held user: %w", err)
+	}
+	return nil
+}
+
+func undo(ctx context.Context, q *db.Queries) error {
+	if err := q.RollbackToSavepoint(ctx, savepoint); err != nil {
+		return fmt.Errorf("let go of a user held for nothing: %w", err)
+	}
+	return nil
+}
+
 // UserOf is RunUser by the run's id, for a caller about to take the run's
 // conversation and write the run: a park, a cancel, a steer taken, a
-// question expired, a wait ended. A run gone is pgx.ErrNoRows, as the
-// conversation's lock would have said. A child is held too: a bind rewrites
-// every run naming its user. A finish keeps its own call to RunUser, as it
-// goes on with the run as it is once held.
+// question expired, a wait ended, a parent's delegates reaped. A run gone
+// is pgx.ErrNoRows, as the conversation's lock would have said. A child is
+// held too: a bind rewrites every run naming its user. A finish keeps its
+// own call to RunUser, as it goes on with the run as it is once held.
 func UserOf(ctx context.Context, q *db.Queries, runID uuid.UUID) error {
 	run, err := q.GetRun(ctx, runID)
 	if err != nil {
@@ -96,6 +128,9 @@ func RunUserAnd(ctx context.Context, q *db.Queries, runID, other uuid.UUID) erro
 			ids = append(ids, *run.UserID)
 		}
 		slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		if err := q.Savepoint(ctx, savepoint); err != nil {
+			return fmt.Errorf("mark before holding the people of run %s: %w", runID, err)
+		}
 		moved := false
 		for _, id := range ids {
 			_, err := q.KeyShareUser(ctx, id)
@@ -113,7 +148,10 @@ func RunUserAnd(ctx context.Context, q *db.Queries, runID, other uuid.UUID) erro
 			return err
 		}
 		if !moved && userIs(again.UserID, run.UserID) {
-			return nil
+			return release(ctx, q)
+		}
+		if err := undo(ctx, q); err != nil {
+			return err
 		}
 	}
 	return fmt.Errorf("run %s kept moving to another user while it was held", runID)

@@ -527,7 +527,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   session the first lock, always**: every write of a run's events, and every
   ending of a run, takes the session before any run row (`store/session_stream.go`
   shadows `AppendRunEvent`, `RequestRunCancel` and `ReapChildren` to do it, and
-  `FinishRunWithEvent` does it for a delegate too). Two writers then wait on
+  `FinishRunWithEvent` does it for a delegate too), after only the user
+  the run names (`store/members.go`). Two writers then wait on
   each other and never deadlock; `TestARunsEndTakesTheSessionBeforeTheRun`
   holds the order. Every way a run ends writes its `finished` event, the ones
   no worker writes included (a queued run cancelled, a delegate cancelled or
@@ -2053,16 +2054,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   platform's retry; the dashboard answers 401. An answer whose person went
   is a 401 too. A path that holds a run's user follows the run through two
   moves (`holds.Tries`) and then fails, rather than chase someone moving
-  one sender back and forth. The holder is locked only when there is one, and a new user
-  deleted while the move waits is `ErrGone`, the 409 of a binding that
+  one sender back and forth. Each try is made under a savepoint, so a try
+  that held the wrong user lets go of it before the next, and no user is
+  kept out of id order while another is waited for. The holder is locked
+  only when there is one, and a new user deleted while the move waits is `ErrGone`, the 409 of a binding that
   changed.
 
   The pairs tested: bind and bind; a removal with a bind, an unbind and a
   channel's delete; a channel's delete with a bind and an unbind; a memory
   write with a removal; a role change with a memory write; a name and role
   change with a removal; a delivery, a fire, a page watcher, a webhook
-  watcher, a run's finish (with a follow-up, and cancelled), a cancel, a
-  park, a steer taken, a question expired, a wait for a room ended, an
+  watcher, a run's finish (with a follow-up, and cancelled), a delegate's
+  finish, a parent's delegates reaped, a cancel, a park, a steer taken, a question expired, a wait for a room ended, an
   answer (by the run's person, and by another), a take-over and a memory
   request's finish (the real `Sorter.Finish`, carried and deleted, and a
   request moved between its read and its claim) each with a bind. In the
