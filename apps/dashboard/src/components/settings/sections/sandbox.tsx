@@ -217,7 +217,9 @@ function RoomImageChoice({
         <Field
           label="Image reference"
           htmlFor="settings-own-image"
-          limit={bytes > OWN_IMAGE_COUNT_FROM ? `${bytes} of ${OWN_IMAGE_MAX_BYTES} bytes` : null}
+          limit={
+            bytes > OWN_IMAGE_COUNT_FROM ? `${bytes} of ${OWN_IMAGE_MAX_BYTES} characters` : null
+          }
           hint="Build it from one of ours, at this version of Openarity, and push it where your sandbox can pull it. A room from an older build is refused until you build it again."
           error={ownImageProblem(ownImage)}
         >
