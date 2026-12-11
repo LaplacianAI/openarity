@@ -284,7 +284,7 @@ func (c *Client) RemoveImage(ctx context.Context, ref string) error {
 
 // HasImage reports whether the daemon holds the image.
 func (c *Client) HasImage(ctx context.Context, ref string) (bool, error) {
-	err := c.do(ctx, http.MethodGet, imagePath(ref)+"/json", nil, nil, nil)
+	_, err := c.ImageID(ctx, ref)
 	if IsNotFound(err) {
 		return false, nil
 	}

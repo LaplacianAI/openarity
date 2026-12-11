@@ -63,8 +63,9 @@ arrangement sandboxd runs in.
   list it in `SANDBOXD_PULL` to have it pulled at start. The standard room
   image, `:latest-standard` and `:sha-<commit>-standard` of the same
   repository, is about 4 GB unpacked, and the default allows it. After each
-  pull sandboxd removes the allowed images no room names and `SANDBOXD_PULL`
-  does not list, so one per brain commit does not pile up. `npx -y
+  pull, and once at start, sandboxd removes the room images nothing needs
+  (see [apps/sandbox/AGENTS.md](../../../apps/sandbox/AGENTS.md)), so one per
+  brain commit does not pile up. `npx -y
   pkg@version` inside a room needs the room's egress list to reach npm.
 
 ## How it is put together

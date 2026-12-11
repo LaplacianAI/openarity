@@ -39,6 +39,8 @@ type fakeEngine struct {
 	imageIDErr    error           // when set, ImageID fails with it
 	removedImages []string        // every reference RemoveImage removed, in order
 	listed        chan struct{}   // when set, each ListImages sends on it, never blocking
+	createErrs    []error         // errors the next CreateContainers return, first first; a 404 also makes its image absent
+	creates       int             // every CreateContainer call
 
 	stopped map[string]bool  // containers stopped, which have left their network
 	volumes map[string]int64 // bytes each volume holds
@@ -293,6 +295,18 @@ func (f *fakeEngine) CreateContainer(_ context.Context, name string, c docker.Co
 	f.mu.Lock()
 	f.calls++
 	defer f.mu.Unlock()
+	f.creates++
+	if len(f.createErrs) > 0 {
+		err := f.createErrs[0]
+		f.createErrs = f.createErrs[1:]
+		if docker.IsNotFound(err) {
+			if f.absent == nil {
+				f.absent = map[string]bool{}
+			}
+			f.absent[c.Image] = true
+		}
+		return "", err
+	}
 	f.containers[name] = c
 	if n := f.networks[c.HostConfig.NetworkMode]; n != nil {
 		n.Containers[name+"-id"] = docker.Member{Name: name, IPv4: "10.9.0.3"}
@@ -465,7 +479,7 @@ func (e *fakeEgress) Close(id string) {
 
 func service(l Limits) (*Service, *fakeEngine, *fakeEgress) {
 	e, g := newEngine(), &fakeEgress{}
-	return New(e, g, slog.New(slog.NewTextHandler(io.Discard, nil)), l, "sandboxd", []byte("key"), []string{"room", "x"}, nil), e, g
+	return New(e, g, slog.New(slog.NewTextHandler(io.Discard, nil)), l, "sandboxd", []byte("key"), Images{Allowed: []string{"room", "x"}}), e, g
 }
 
 func TestCreateMakesAnInternalNetworkJoinsSandboxdAndOpensTheGuard(t *testing.T) {
@@ -694,7 +708,7 @@ func TestReconcileOpensTheGuardForEveryRoomTheDaemonHolds(t *testing.T) {
 	id, _ := s.Create(t.Context(), Spec{Image: "x", Egress: []guard.Host{{Name: "a.example.com", Port: 443}}})
 
 	g2 := &fakeEgress{}
-	again := New(e, g2, slog.New(slog.NewTextHandler(io.Discard, nil)), DefaultLimits(), "sandboxd", []byte("key"), []string{"room"}, nil)
+	again := New(e, g2, slog.New(slog.NewTextHandler(io.Discard, nil)), DefaultLimits(), "sandboxd", []byte("key"), Images{Allowed: []string{"room"}})
 	delete(e.networks[networkName(id)].Containers, selfID) // sandboxd was recreated
 	if err := again.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
@@ -710,7 +724,7 @@ func TestReconcileOpensTheGuardForEveryRoomTheDaemonHolds(t *testing.T) {
 func TestTheProxyTokenIsPerRoomAndDerivedFromTheKey(t *testing.T) {
 	t.Parallel()
 	a, _, _ := service(DefaultLimits())
-	b := New(newEngine(), &fakeEgress{}, slog.New(slog.NewTextHandler(io.Discard, nil)), DefaultLimits(), "x", []byte("other"), nil, nil)
+	b := New(newEngine(), &fakeEgress{}, slog.New(slog.NewTextHandler(io.Discard, nil)), DefaultLimits(), "x", []byte("other"), Images{})
 	if a.Token("r1") == a.Token("r2") || a.Token("r1") == b.Token("r1") || a.Token("r1") == "key" {
 		t.Fatal("tokens collide or leak the key")
 	}

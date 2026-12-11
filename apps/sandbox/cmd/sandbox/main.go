@@ -190,7 +190,7 @@ func runServe(ctx context.Context, cmd command, logger *slog.Logger) error {
 		return fmt.Errorf("the Docker daemon at %s: %w", s.socket, err)
 	}
 	g := guard.New(logger)
-	svc := rooms.New(engine, g, logger, s.limits, s.self, []byte(s.token), s.images, s.pull)
+	svc := rooms.New(engine, g, logger, s.limits, s.self, []byte(s.token), rooms.Images{Allowed: s.images, Warm: s.pull})
 	if err := svc.Reconcile(ctx); err != nil {
 		return fmt.Errorf("finding the rooms again: %w", err)
 	}
@@ -205,7 +205,10 @@ func runServe(ctx context.Context, cmd command, logger *slog.Logger) error {
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(l) }()
 	logger.Info("sandboxd serving", "addr", l.Addr().String())
-	// Warming never delays serving, and a failure of it is only logged.
+	// Warming never delays serving, and a failure of it is only logged. Each
+	// successful pull, and Warm once done, asks Prunes to remove the room
+	// images nothing needs.
+	go svc.Prunes(ctx)
 	go svc.Warm(ctx)
 	go svc.Watch(ctx)
 

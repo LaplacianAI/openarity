@@ -232,11 +232,13 @@ type Service struct {
 	images []string // the repository prefixes a room's image may be under
 	warm   []string // the images kept ready, pulled at start
 
-	pmu   sync.Mutex
-	pulls map[string]*pull // by image, while one is under way
+	pmu    sync.Mutex
+	pulls  map[string]*pull     // by image, while one is under way
+	pulled map[string]time.Time // by image, when this process last pulled it
 
-	// prmu makes the prunes of room images one at a time.
-	prmu sync.Mutex
+	// pruneWanted holds one request for a prune of room images: Prunes takes
+	// it, and asking while one waits asks nothing more.
+	pruneWanted chan struct{}
 
 	mu     sync.Mutex // serialises the budget check with the create
 	selfID string
@@ -251,19 +253,27 @@ type Service struct {
 	starting map[string]int
 }
 
+// Images are the images a service may run, and those it keeps ready.
+type Images struct {
+	// Allowed are the repository prefixes a room's image may be under:
+	// sandboxd pulls and runs nothing else, so a leaked token cannot run any
+	// image.
+	Allowed []string
+	// Warm are the images Warm pulls at start, which a prune always keeps.
+	Warm []string
+}
+
 // New returns a service. self names sandboxd's own container, which joins
 // every room's network.
-//
-// images are the repository prefixes a room's image may be under: sandboxd
-// pulls and runs nothing else, so a leaked token cannot run any image. warm
-// are the images Warm pulls, which a prune of room images always keeps.
-func New(e Engine, g Egress, logger *slog.Logger, l Limits, self string, key []byte, images, warm []string) *Service {
+func New(e Engine, g Egress, logger *slog.Logger, l Limits, self string, key []byte, images Images) *Service {
 	if logger == nil {
 		panic("rooms: a nil logger")
 	}
 	return &Service{
 		engine: e, egress: g, logger: logger, limits: l, self: self, key: key,
-		images: images, warm: warm, pulls: map[string]*pull{}, starting: map[string]int{},
+		images: images.Allowed, warm: images.Warm,
+		pulls: map[string]*pull{}, pulled: map[string]time.Time{}, starting: map[string]int{},
+		pruneWanted: make(chan struct{}, 1),
 	}
 }
 
@@ -360,22 +370,22 @@ func (s *Service) fetch(ctx context.Context, image string) error {
 		return fmt.Errorf("%w: pulling the image %q failed: %w", ErrUnavailable, image, err)
 	}
 	s.logger.Info("image pulled", "image", image, "took", time.Since(start).Round(time.Millisecond).String())
+	s.pmu.Lock()
+	s.pulled[image] = time.Now()
+	s.pmu.Unlock()
 	// The image pulled is usually a newer build of one already held, so this
 	// is when one may have stopped being needed.
-	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pruneTimeout)
-		defer cancel()
-		s.pruneImages(ctx)
-	}()
+	s.wantPrune()
 	return nil
 }
 
-// Warm pulls each warm image that is missing, one after another, then
-// prunes the room images nothing needs. It returns when that is done or ctx
-// ends; a failed pull, which the pull logs, goes no further, so a registry
-// that is down at start does not stop sandboxd serving.
+// Warm pulls each warm image that is missing, one after another, then asks
+// for a prune of the room images nothing needs. It returns when the last
+// pull is done or ctx ends; a failed pull, which the pull logs, goes no
+// further, so a registry that is down at start does not stop sandboxd
+// serving.
 func (s *Service) Warm(ctx context.Context) {
-	defer s.pruneImages(ctx)
+	defer s.wantPrune()
 	for _, image := range s.warm {
 		if err := s.allow(image); err != nil {
 			s.logger.Error("not pulling an image", "image", image, "err", err.Error())
@@ -392,52 +402,92 @@ func (s *Service) Warm(ctx context.Context) {
 // for each image something needs, and a removal for each that nothing does.
 const pruneTimeout = 10 * time.Minute
 
+// keepPulled is how long an image this process pulled is kept with nothing
+// naming it. The brain asks for a commit's standard and lite images alike,
+// so a prune after pulling one must not take the other the next room needs,
+// to be pulled again; nor take an image a room made during the prune is
+// about to start from.
+const keepPulled = 24 * time.Hour
+
+// errUnreadableSpec is a room whose spec cannot be read, so what it needs
+// cannot be told.
+var errUnreadableSpec = errors.New("a room's spec is unreadable")
+
+// wantPrune asks Prunes for a prune. It never waits: a request already
+// waiting is enough, since the prune it starts reads the state as it is then.
+func (s *Service) wantPrune() {
+	select {
+	case s.pruneWanted <- struct{}{}:
+	default:
+	}
+}
+
+// Prunes prunes the room images each time one is asked for, one prune at a
+// time, until ctx ends. A pull asks once it succeeds, and Warm once it is
+// done.
+func (s *Service) Prunes(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.pruneWanted:
+			pctx, cancel := context.WithTimeout(ctx, pruneTimeout)
+			s.pruneImages(pctx)
+			cancel()
+		}
+	}
+}
+
 // pruneImages removes the room images nothing will use: every image under
 // the allowed repositories but those a room's spec names (running, stopped
-// or not yet started), the warm images and any being pulled. Nothing outside
-// the allowed repositories is looked at, sandboxd's own image among them. It
-// never forces: the daemon refuses to remove an image a container was made
-// from, running or stopped, and that refusal is no error. If what is needed
-// cannot be told, it removes nothing.
+// or not yet started), the warm images, any being pulled and any this
+// process pulled within keepPulled. Nothing outside the allowed repositories
+// is looked at, sandboxd's own image among them. It never forces: the daemon
+// refuses to remove an image a container was made from, running or stopped,
+// and that refusal is no error. If what is needed cannot be told, it removes
+// nothing.
 //
 // The images are listed before what is needed is read, so one pulled in
-// between is not in the list. A room made while a prune runs may still name
-// an image the list held and the reading missed; its start pulls it again.
+// between is not in the list. A room made after the reading names an image
+// the list may hold; it is kept only if pulled within keepPulled. Should the
+// removal land between its start's check for the image and the container's
+// creation, Start pulls it again and creates once more.
 func (s *Service) pruneImages(ctx context.Context) {
-	s.prmu.Lock()
-	defer s.prmu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	images, err := s.engine.ListImages(ctx)
 	if err != nil {
 		s.logger.Warn("room images not pruned: listing them failed", "err", err.Error())
 		return
 	}
 	needed, err := s.neededImages(ctx)
+	if errors.Is(err, errUnreadableSpec) {
+		s.logger.Error("room images not pruned", "err", err.Error())
+		return
+	}
 	if err != nil {
 		s.logger.Warn("room images not pruned: what the rooms need could not be read", "err", err.Error())
 		return
 	}
-	for _, img := range images {
-		if needed[img.ID] {
-			continue
+	for _, r := range prunable(images, needed, s.images) {
+		if ctx.Err() != nil {
+			return
 		}
-		for _, ref := range s.roomRefs(img) {
-			if ctx.Err() != nil {
-				return
-			}
-			switch err := s.engine.RemoveImage(ctx, ref); {
-			case err == nil:
-				s.logger.Info("removed a room image nothing needs", "image", ref, "mb", img.Size>>20)
-			case docker.IsConflict(err), docker.IsNotFound(err):
-				// a container was made from it, or it went meanwhile
-			default:
-				s.logger.Warn("removing a room image failed", "image", ref, "err", err.Error())
-			}
+		switch err := s.engine.RemoveImage(ctx, r.ref); {
+		case err == nil:
+			s.logger.Info("removed a room image nothing needs", "image", r.ref, "size_mib", r.size>>20)
+		case docker.IsConflict(err), docker.IsNotFound(err):
+			// a container was made from it, or it went meanwhile
+		default:
+			s.logger.Warn("removing a room image failed", "image", r.ref, "err", err.Error())
 		}
 	}
 }
 
-// neededImages are the IDs of the images a room's spec, the warm list or a
-// pull under way names. A name the daemon has no image for is skipped.
+// neededImages are the IDs of the images a room's spec, the warm list, a
+// pull under way or a pull within keepPulled names. A name the daemon has no
+// image for is skipped.
 func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
 	refs := map[string]bool{}
 	for _, img := range s.warm {
@@ -447,6 +497,13 @@ func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
 	for img := range s.pulls {
 		refs[img] = true
 	}
+	for img, at := range s.pulled {
+		if time.Since(at) < keepPulled {
+			refs[img] = true
+		} else {
+			delete(s.pulled, img)
+		}
+	}
 	s.pmu.Unlock()
 	ns, err := s.engine.ListNetworks(ctx, roomLabel)
 	if err != nil {
@@ -455,7 +512,7 @@ func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
 	for _, n := range ns {
 		sp, err := specOf(n)
 		if err != nil {
-			return nil, fmt.Errorf("the spec of %s: %w", n.Name, err)
+			return nil, fmt.Errorf("%w: %s: %w", errUnreadableSpec, n.Name, err)
 		}
 		refs[sp.Image] = true
 	}
@@ -466,25 +523,38 @@ func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("the image %q: %w", ref, err)
 		}
 		ids[id] = true
 	}
 	return ids, nil
 }
 
-// roomRefs are the references to remove for an image: its tags under the
-// allowed repositories, or, for one with no tag left, its digests there.
-// Removing a tag of an image another tag still names only untags it.
-func (s *Service) roomRefs(img docker.Image) []string {
-	refs := img.Tags
-	if len(refs) == 0 {
-		refs = img.Digests
-	}
-	var out []string
-	for _, r := range refs {
-		if Allowed(r, s.images) {
-			out = append(out, r)
+// removal is one reference a prune removes, and the size of its image.
+type removal struct {
+	ref  string
+	size int64
+}
+
+// prunable are the references to remove: of each image whose ID is not
+// needed, its tags under the allowed repositories, or, for an image with no
+// tag at all, its digests there. Removing a tag that another still backs
+// only untags the image. A digest is never removed beside a tag: the daemon
+// deletes the whole image by a digest, another repository's tag with it.
+func prunable(images []docker.Image, needed map[string]bool, allowed []string) []removal {
+	var out []removal
+	for _, img := range images {
+		if needed[img.ID] {
+			continue
+		}
+		refs := img.Tags
+		if len(refs) == 0 {
+			refs = img.Digests
+		}
+		for _, r := range refs {
+			if Allowed(r, allowed) {
+				out = append(out, removal{ref: r, size: img.Size})
+			}
 		}
 	}
 	return out
@@ -843,7 +913,15 @@ func (s *Service) Start(ctx context.Context, id string, argv []string) error {
 		}
 	}
 	ct := Harden(id, sp, argv, m.IPv4, s.limits)
-	if _, err := s.engine.CreateContainer(ctx, containerName(id), ct); err != nil {
+	_, err = s.engine.CreateContainer(ctx, containerName(id), ct)
+	if docker.IsNotFound(err) {
+		// A prune removed the image after ensureImage found it: pull it
+		// again and create once more.
+		if err = s.ensureImage(ctx, sp.Image); err == nil {
+			_, err = s.engine.CreateContainer(ctx, containerName(id), ct)
+		}
+	}
+	if err != nil {
 		s.dropVolume(ctx, id, sp)
 		return err
 	}

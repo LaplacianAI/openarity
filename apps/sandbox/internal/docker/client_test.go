@@ -317,3 +317,37 @@ func TestRemoveImageNeverForcesAndAnImageInUseIsAConflict(t *testing.T) {
 		t.Fatal("IsConflict matched another error")
 	}
 }
+
+// A registry's port and a digest are part of the path, not a query or a
+// second segment of their own.
+func TestImageCallsCarryAPortAndADigestInThePath(t *testing.T) {
+	t.Parallel()
+	c, calls := daemon(t, func(call) (int, string) { return 200, `{"Id":"sha256:a"}` })
+	const ref = "registry.example:5000/o/room@sha256:0123abcd"
+	if _, err := c.ImageID(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveImage(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	got := calls()
+	if got[0].Path != "/v1.44/images/"+ref+"/json" || got[1].Path != "/v1.44/images/"+ref || got[1].Query != "" {
+		t.Fatalf("calls = %+v", got)
+	}
+}
+
+func TestImageIDOfAnImageTheDaemonLacksIsNotFound(t *testing.T) {
+	t.Parallel()
+	c, _ := daemon(t, func(call) (int, string) { return 404, `{"message":"No such image: room:1"}` })
+	if _, err := c.ImageID(t.Context(), "room:1"); !docker.IsNotFound(err) {
+		t.Fatalf("err = %v, want not found", err)
+	}
+}
+
+func TestListImagesReportsTheDaemonsRefusal(t *testing.T) {
+	t.Parallel()
+	c, _ := daemon(t, func(call) (int, string) { return 500, `{"message":"boom"}` })
+	if imgs, err := c.ListImages(t.Context()); err == nil || imgs != nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("ListImages = %v, %v", imgs, err)
+	}
+}
