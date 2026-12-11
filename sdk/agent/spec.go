@@ -30,6 +30,12 @@ type Spec struct {
 	Parser             bool
 	ParserModel        ModelRef
 	Session            Session
+	// SaveCalls saves the transcript again once a response asks for tools,
+	// before they run, so a run that dies during a call resumes knowing it
+	// made it. The transcript then ends in calls without results: the caller
+	// that resumes it closes them first, as a provider refuses a call left
+	// unanswered. Off, a run that dies mid-step resumes from the step before.
+	SaveCalls bool
 	// Compaction keeps a long run's context small; nil leaves it off.
 	Compaction *Compaction
 	// Discovery holds tools found by search rather than sent up front; nil

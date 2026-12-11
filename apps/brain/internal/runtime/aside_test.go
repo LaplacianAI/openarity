@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -20,6 +22,8 @@ import (
 
 // asideRows is a store for side answers: the steers still unread, those
 // the loop took meanwhile, the tree's work, and each steer marked.
+func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
+
 type asideRows struct {
 	mu        sync.Mutex
 	steers    []db.UnreadSteersRow
@@ -29,6 +33,7 @@ type asideRows struct {
 	annotated map[int64]string
 	unmarked  []int64
 	said      int64
+	given     int64 // side answers the run gave in earlier executions
 	postErr   error
 	posted    []db.InsertSaidReplyParams
 }
@@ -233,7 +238,7 @@ func TestNoSideAnswerWhenTheRunIsNotLongBusy(t *testing.T) {
 	for name, set := range map[string]func(*asideFixture){
 		"no call open":      func(f *asideFixture) { f.calls.track(agent.ToolResultEvent{ID: "c1"}) },
 		"a short call":      func(f *asideFixture) { f.now = f.now.Add(-time.Nanosecond) },
-		"no requests left":  func(f *asideFixture) { f.a.tried = asidesPerRun },
+		"no requests left":  func(f *asideFixture) { f.rows.given = asidesPerRun },
 		"wrapping up":       func(f *asideFixture) { f.a.lines.wrapped.Store(true) },
 		"no budget for one": func(f *asideFixture) { f.a.lines.left.Store(asideCost - 1) },
 		"the tree said all": func(f *asideFixture) { f.rows.said = repliesPerTree },
@@ -450,5 +455,62 @@ func TestARootBusyInADelegateAnswersWhatThePersonWrote(t *testing.T) {
 	f.mustScan(t, `SELECT input_tokens FROM runs WHERE id = $1`, []any{f.run}, &input)
 	if input != 10+10+30 {
 		t.Errorf("the hub's input tokens = %d, want its two requests and the side one", input)
+	}
+}
+
+// A resumed run keeps the side answers it gave: one that gave them all
+// answers no more, as a resume is no fresh allowance.
+func TestAResumedRunThatGaveItsSideAnswersGivesNoMore(t *testing.T) {
+	f := newExecFixture(t, nil)
+	f.teamLead(t)
+	var session, channel uuid.UUID
+	f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
+	f.mustScan(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'bot') RETURNING id`,
+		[]any{f.team}, &channel)
+	f.mustExec(t, `UPDATE sessions SET channel_id = $1, provider_ref = '42' WHERE id = $2`, channel, session)
+	for i := range asidesPerRun {
+		f.mustExec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, 'said', jsonb_build_object('tool_call_id', $3::text, 'text', 'before'))`,
+			f.run, i+1, fmt.Sprintf(asideCall, i+1))
+	}
+	slow := answer("re_118", 1, 1)
+	slow.delay = 2 * time.Second
+	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), slow, answer("Refunded: re_118.", 10, 5))
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+	f.exec.builder.WithReplies(f.store)
+	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	f.exec.WithAsides(func(agent.Endpoint) (agent.ModelClient, error) { return side, nil })
+	f.exec.asideEvery, f.exec.asideAfter = 50*time.Millisecond, 300*time.Millisecond
+	f.exec.kickEvent = (&stepKicks{}).kick
+	f.answersAChannel(t)
+	go func() {
+		for range 200 {
+			var n int
+			_ = f.raw.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE parent_run_id = $1`, f.run).Scan(&n)
+			if n > 0 {
+				_ = f.store.AddSteer(t.Context(), db.AddSteerParams{RunID: f.run, Text: "Asha: what is the status?"})
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	if n := len(side.requests()); n != 0 {
+		t.Errorf("asked for %d side answer(s) after the run gave its %d", n, asidesPerRun)
+	}
+}
+
+// A resumed run's soft lines count from what it spent: its side answers
+// are not asked for out of a budget it no longer has.
+func TestAResumedRunsLinesCountWhatItSpent(t *testing.T) {
+	budget := int64(1_000_000)
+	row := db.Run{TokenBudget: &budget, InputTokens: 900_000, CachedInputTokens: 100_000, OutputTokens: 20_000}
+	l := linesFor(row, 4096)
+	want := budget - harness.Spent(900_000, 100_000, 20_000) - l.reserve()
+	if got := l.left.Load(); got != want {
+		t.Errorf("left = %d, want %d", got, want)
 	}
 }

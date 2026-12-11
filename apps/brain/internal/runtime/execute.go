@@ -457,9 +457,11 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		}
 		// What ran beneath the run when its worker stopped carries on, its
 		// report its call's result; what is left running is cut off.
-		if msgs, err = e.carryOn(ctx, row, msgs, l); err != nil {
+		var reports []string
+		if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
 			return "", "", err
 		}
+		said = withReports(said, reports)
 		if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
 			return "", "", fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
 		}
@@ -490,7 +492,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if e.streamer != nil && streamsText(row) {
 		runner, streams = e.streamer, true
 	}
-	lines := newSoftLines(harness.BudgetOf(row.TokenBudget), int64(built.Spec.Model.MaxTokens))
+	lines := linesFor(row, int64(built.Spec.Model.MaxTokens))
 	lines.steps = built.Spec.MaxSteps
 	lines.nudger = nudger
 	calls := newBusyCalls(time.Now)
@@ -624,6 +626,15 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, call
 		stop()
 		<-done
 	}
+}
+
+// linesFor is the run's soft lines. A resumed run has spent what it spent
+// before: what is left counts from that, not from the whole budget, until its
+// first call counts it anew.
+func linesFor(row db.Run, maxOut int64) *softLines {
+	l := newSoftLines(harness.BudgetOf(row.TokenBudget), maxOut)
+	l.left.Store(l.budget - harness.Spent(row.InputTokens, row.CachedInputTokens, row.OutputTokens) - l.reserve())
+	return l
 }
 
 func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string, stop context.CancelCauseFunc) {

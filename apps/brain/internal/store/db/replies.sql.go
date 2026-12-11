@@ -130,6 +130,23 @@ func (q *Queries) ClaimDueReplies(ctx context.Context, arg ClaimDueRepliesParams
 	return items, nil
 }
 
+const countRunAsides = `-- name: CountRunAsides :one
+SELECT count(*) FROM run_events
+WHERE run_id = $1::uuid AND kind = 'said' AND payload->>'tool_call_id' LIKE 'aside:%'
+`
+
+// How often a run's tree has told its person something, for reply's limit:
+// every delegate's counts, so a tree of five cannot send fifty. What it
+// showed (show) is told too, so words and surfaces share the one limit.
+// The side answers a run has given, in any of its executions: its said
+// events named by aside's call (aside.go's asideCall).
+func (q *Queries) CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunAsides, runID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRunFilesSent = `-- name: CountRunFilesSent :one
 SELECT count(*) FROM (
     SELECT call_id FROM replies WHERE run_id = $1::uuid AND kind = 'file'
@@ -154,9 +171,6 @@ JOIN runs r ON r.id = e.run_id
 WHERE r.root_run_id = $1::uuid AND e.kind IN ('said', 'ui')
 `
 
-// How often a run's tree has told its person something, for reply's limit:
-// every delegate's counts, so a tree of five cannot send fifty. What it
-// showed (show) is told too, so words and surfaces share the one limit.
 func (q *Queries) CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSaidInTree, rootID)
 	var count int64

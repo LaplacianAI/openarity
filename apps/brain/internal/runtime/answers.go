@@ -22,57 +22,62 @@ import (
 // message, as a report is capped.
 const maxAnswered = 32 << 10
 
+// whileYouWaited opens the catch-up message a resumed run's model reads first.
+const whileYouWaited = "While you waited:\n\n"
+
 // carryOn takes up each child that was running when the run's worker
-// stopped, as the run resumes: its worker is gone, so it has not beaten for
-// lostAfter, and its call in the run's last turn was closed as ended. Each
-// carries on from its own transcript, together as a pattern that runs a
-// turn's calls together ran them, and its report is that call's result, so
-// the run's model reads what it asked for rather than asking again. The
-// reports are saved at once: a child carried on to its end is never listed
-// again, so a report kept only in memory would be lost with the worker. A
-// child that beat since, whose call is not open, or that could not be carried
-// on is left to the reap, its call still ended.
-func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message, l Lineage) ([]agent.Message, error) {
+// stopped, as the run resumes. Each carries on from its own transcript,
+// together as a pattern that runs a turn's calls together ran them. A child
+// whose call in the run's last turn was closed as ended reports as that
+// call's result, so the run's model reads what it asked for rather than
+// asking again; those reports are saved at once, as a child carried on to
+// its end is never listed again. A child whose call was answered already,
+// as one woken from a wait for room is, reports in reports, for the
+// catch-up message. A child that beat since, or that could not be carried
+// on, is left to the reap.
+func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message, l Lineage) ([]agent.Message, []string, error) {
 	orphans, err := e.store.ListOrphanedChildren(ctx, db.ListOrphanedChildrenParams{
 		ParentID: row.ID, StaleSeconds: e.lostAfter.Seconds(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading which of run %s's delegates its worker left: %w", row.ID, err)
+		return nil, nil, fmt.Errorf("reading which of run %s's delegates its worker left: %w", row.ID, err)
 	}
 	open := openCalls(msgs)
 	var (
 		g       errgroup.Group
 		mu      sync.Mutex
 		written []int
+		reports []string
 	)
 	for _, c := range orphans {
-		at, ok := open[startingCall(c)]
-		if !ok {
-			continue
-		}
+		at, inCall := open[startingCall(c)]
 		delete(open, startingCall(c)) // one child per call
 		g.Go(func() error {
 			said, ok, err := e.carry(ctx, row, c, l)
 			if err != nil || !ok {
 				return err
 			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !inCall {
+				reports = append(reports, said)
+				return nil
+			}
 			// Each goroutine writes only its own call's message.
 			msgs[at].Content = []agent.Content{{Type: agent.ContentText, Text: said}}
-			mu.Lock()
 			written = append(written, at)
-			mu.Unlock()
 			return nil
 		})
 	}
 	if err := g.Wait(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(written) > 0 {
 		if err := e.saveFrom(ctx, transcriptOf(row), slices.Min(written), msgs); err != nil {
-			return nil, fmt.Errorf("keeping what run %s's delegates reported: %w", row.ID, err)
+			return nil, nil, fmt.Errorf("keeping what run %s's delegates reported: %w", row.ID, err)
 		}
 	}
-	return msgs, nil
+	return msgs, reports, nil
 }
 
 // carry takes up one child its worker left and runs it to its report: false
@@ -103,6 +108,21 @@ func (e *Executor) carry(ctx context.Context, row, c db.Run, l Lineage) (string,
 		return "", false, nil
 	}
 	return reportOf(ctx, e.store, got), true, nil
+}
+
+// withReports adds what children carried on outside a call reported to the
+// catch-up message, making one when there was none.
+func withReports(said []agent.Content, reports []string) []agent.Content {
+	if len(reports) == 0 {
+		return said
+	}
+	text := strings.Join(reports, "\n\n")
+	if len(said) > 0 && said[0].Type == agent.ContentText && strings.HasPrefix(said[0].Text, whileYouWaited) {
+		out := slices.Clone(said)
+		out[0].Text += "\n\n" + text
+		return out
+	}
+	return append([]agent.Content{{Type: agent.ContentText, Text: whileYouWaited + text}}, said...)
 }
 
 // openCalls are the calls of the transcript's last turn that closeCalls
@@ -219,7 +239,7 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 	if len(parts) == 0 {
 		return nil, nil
 	}
-	said := agent.Content{Type: agent.ContentText, Text: "While you waited:\n\n" + strings.Join(parts, "\n\n")}
+	said := agent.Content{Type: agent.ContentText, Text: whileYouWaited + strings.Join(parts, "\n\n")}
 	return append([]agent.Content{said}, files...), nil
 }
 

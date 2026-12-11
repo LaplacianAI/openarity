@@ -609,7 +609,10 @@ func TestAnAgentRowBecomesTheSpecItDescribes(t *testing.T) {
 				t.Errorf("compaction = %+v, want %+v: the default team setting and a tenth of the default budget, "+
 					"capped", got.Compaction, want)
 			}
-			got.Tools, got.Skills, got.Session, got.Compaction = nil, nil, nil, nil
+			if !got.SaveCalls {
+				t.Error("the spec does not keep a turn's calls while they run")
+			}
+			got.Tools, got.Skills, got.Session, got.Compaction, got.SaveCalls = nil, nil, nil, nil, false
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("spec\n got %+v\nwant %+v", got, tc.want)
 			}

@@ -728,9 +728,24 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   only its report: its call stays ended, unless the worker is stopping or the
   store fails to hand it over, which fail the run, as asking again could
   repeat what the child did. Then `ReapChildren` fails what is still
-  running, with `reapReason`: a child that beats, which is another worker's,
-  or one whose call is not open. The catch-up comes first so a child carried
-  on that parks is not taken up again in the same resume.
+  running, with `reapReason`: a child that beats, which is another worker's.
+  The catch-up comes first so a child carried on that parks is not taken up
+  again in the same resume.
+- **A run's turn is saved before its calls run, and a child woken from a
+  wait is carried on too.** On staging on 11 Dec every restart failed the
+  delegates at work: the SDK saved a transcript only before each request,
+  so a turn whose delegate call was running was not stored, the resumed
+  parent found no open call, and the reap took the child (37 minutes of one
+  child's work at 16:07). The brain now sets `Spec.SaveCalls`, which saves
+  the turn as soon as it asks for tools; `closeCalls` already closes what a
+  resume finds open, which the SDK leaves to its caller. And a child woken
+  from a wait for room runs with its call answered already ("it waits for
+  room"), so it never had an open call: `carryOn` carries on every orphan,
+  and one whose call is answered reports in the catch-up message instead.
+  What a run spent stays spent across a resume: its token count was already
+  kept on its row, and its soft lines now start from it rather than from the
+  whole budget; its side answers count those it gave before (`asidesPerRun`
+  is per run).
 - **Whatever ends a run ends what it left running.** `finish` reaps the
   run's running subtree once it has recorded the run, so a resume that fails
   before its own reap (its agent deleted, its clock spent) leaves no child
