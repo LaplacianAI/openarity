@@ -695,6 +695,14 @@ holds the answer behind it for long. Telegram sends the file as a document and
 WhatsApp as a document message. Slack uploads the file into the thread with
 the caption as its comment, which needs the `files:write` scope.
 
+`send_file` waits up to 20 seconds for the channel's answer before it tells
+the agent what happened. A file the channel took is sent. A file it refused
+is reported to the agent with the channel's reason, so the agent tells the
+person it did not arrive, and why. A Slack app without `files:write`, for
+example, is reported as `slack said missing_scope (the app needs
+files:write)`. A file still being tried when the wait ends is reported as on
+its way, and the agent is told not to say it arrived.
+
 Each channel takes files up to its own limit, and a larger one is refused when
 `send_file` is called, with the limit named:
 

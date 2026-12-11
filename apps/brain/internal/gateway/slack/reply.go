@@ -169,11 +169,14 @@ var final = []string{
 }
 
 // accepted reads chat.postMessage's answer: Slack says no with a 200 and
-// "ok": false. Its error is a code, never the token, so it is passed on.
+// "ok": false. Its error is a code, never the token, so it is passed on. A
+// missing scope also names the scope the call needed, so whoever reads the
+// error knows what to grant the app.
 func accepted(_ int, body []byte) error {
 	var a struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
+		OK     bool   `json:"ok"`
+		Error  string `json:"error"`
+		Needed string `json:"needed"`
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
 		return errors.New("slack's answer could not be read")
@@ -182,10 +185,14 @@ func accepted(_ int, body []byte) error {
 		return nil
 	}
 	code := clip(a.Error)
-	if slices.Contains(final, code) {
-		return fmt.Errorf("%w: slack said %s", gateway.ErrUnsendable, code)
+	said := code
+	if code == "missing_scope" && a.Needed != "" {
+		said += " (the app needs " + clipScopes(a.Needed) + ")"
 	}
-	return fmt.Errorf("slack said %s", code)
+	if slices.Contains(final, code) {
+		return fmt.Errorf("%w: slack said %s", gateway.ErrUnsendable, said)
+	}
+	return fmt.Errorf("slack said %s", said)
 }
 
 // clip keeps an error code to what a code is made of, so an answer cannot
@@ -202,6 +209,24 @@ func clip(code string) string {
 	}
 	if b.Len() == 0 {
 		return "no reason"
+	}
+	return b.String()
+}
+
+// clipScopes keeps Slack's needed scopes to what scopes are made of, as clip
+// does a code: "files:write" or "chat:write,files:write".
+func clipScopes(scopes string) string {
+	var b strings.Builder
+	for _, r := range scopes {
+		if b.Len() >= 128 {
+			break
+		}
+		if r == '_' || r == ':' || r == ',' || r == '.' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "a scope Slack did not name"
 	}
 	return b.String()
 }

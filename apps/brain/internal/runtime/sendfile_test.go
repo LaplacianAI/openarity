@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -37,8 +38,25 @@ type fileSends struct {
 	before   int64
 	countErr error
 
+	// statuses are what GetFileReplyStatus answers, one a read, the last
+	// for every read after; none answers sent.
+	statuses  []db.GetFileReplyStatusRow
+	statusErr error
+	reads     int
+
 	mu      sync.Mutex
 	replies []db.InsertFileReplyParams
+}
+
+func (s *fileSends) GetFileReplyStatus(context.Context, db.GetFileReplyStatusParams) (db.GetFileReplyStatusRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reads++
+	if len(s.statuses) == 0 {
+		return db.GetFileReplyStatusRow{Status: "sent"}, s.statusErr
+	}
+	st := s.statuses[min(s.reads, len(s.statuses))-1]
+	return st, s.statusErr
 }
 
 func (s *fileSends) GetSessionFileReach(context.Context, uuid.UUID) (db.GetSessionFileReachRow, error) {
@@ -96,6 +114,7 @@ func newSendFixture(reach db.GetSessionFileReachRow) *sendFixture {
 		Store:   f.sends,
 		MaxFile: func(p string) int64 { return channelLimits[p] },
 		Logger:  slog.New(slog.NewTextHandler(f.log, nil)),
+		wait:    50 * time.Millisecond, every: 5 * time.Millisecond,
 	})
 	f.builder.note = func(_ context.Context, _ uuid.UUID, _, kind string, p any) error {
 		f.mu.Lock()
@@ -285,6 +304,77 @@ func TestAFileNotQueuedIsNotSaidToBeSent(t *testing.T) {
 	f.sends.inserted, f.sends.existsErr = 0, errors.New("connection reset")
 	if _, err := f.send(t, string(f.args())); err == nil || !strings.Contains(err.Error(), "connection reset") || len(f.notes) != 0 {
 		t.Errorf("a check that failed: err %v, notes %v; want the failure named", err, f.notes)
+	}
+}
+
+// A file the channel refuses is an error naming why, so the model tells the
+// person it did not reach them rather than that it went; and no file_sent
+// event says it did.
+func TestAFileTheChannelRefusesIsSaidNotToHaveGone(t *testing.T) {
+	f := newSendFixture(telegram)
+	refusal := "unsendable: slack said missing_scope (the app needs files:write)"
+	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: "pending"}, {Status: "failed", LastError: &refusal}}
+	_, err := f.send(t, string(f.args()))
+	if err == nil || !strings.Contains(err.Error(), "report.pdf was not sent: slack said missing_scope (the app needs files:write).") {
+		t.Fatalf("err = %v, want the refusal named", err)
+	}
+	if strings.Contains(err.Error(), "unsendable") {
+		t.Errorf("err = %v, want the sender's marker left out", err)
+	}
+	if len(f.notes) != 0 || len(f.kicked) != 1 {
+		t.Errorf("notes %+v, kicks %v; want the send kicked and no event", f.notes, f.kicked)
+	}
+}
+
+// A file the channel takes once a try has failed is sent: the wait reads
+// until it settles.
+func TestAFileSentAfterAWaitIsSent(t *testing.T) {
+	f := newSendFixture(telegram)
+	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: "pending"}, {Status: "pending"}, {Status: "sent"}}
+	got, err := f.send(t, string(f.args()))
+	if err != nil || !strings.HasPrefix(got, "Sent report.pdf") || len(f.notes) != 1 {
+		t.Errorf("got %q, %v, notes %d; want sent and its event", got, err, len(f.notes))
+	}
+}
+
+// A file still being tried when the wait ends is on its way: the model is
+// told not to say it arrived, and why the last try failed.
+func TestAFileStillBeingTriedIsNotSaidToHaveArrived(t *testing.T) {
+	f := newSendFixture(telegram)
+	busy := "slack said ratelimited"
+	f.sends.statuses = []db.GetFileReplyStatusRow{{Status: "pending", LastError: &busy}}
+	got, err := f.send(t, string(f.args()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"not confirmed yet", "slack said ratelimited", "Do not tell them it arrived"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("got %q, want %q in it", got, want)
+		}
+	}
+	if strings.HasPrefix(got, "Sent") || len(f.notes) != 1 {
+		t.Errorf("got %q, notes %d", got, len(f.notes))
+	}
+}
+
+// A status that cannot be read is not a file sent.
+func TestAStatusThatCannotBeReadIsNotSaidToBeSent(t *testing.T) {
+	f := newSendFixture(telegram)
+	f.sends.statusErr = errors.New("connection reset")
+	_, err := f.send(t, string(f.args()))
+	if err == nil || !strings.Contains(err.Error(), "connection reset") || !strings.Contains(err.Error(), "do not tell the person it arrived") {
+		t.Errorf("err = %v, want the failure named", err)
+	}
+}
+
+// On the dashboard the event is the delivery: nothing is waited for.
+func TestOnTheDashboardNothingIsWaitedFor(t *testing.T) {
+	f := newSendFixture(dashboard)
+	if _, err := f.send(t, string(f.args())); err != nil {
+		t.Fatal(err)
+	}
+	if f.sends.reads != 0 {
+		t.Errorf("read %d statuses on the dashboard", f.sends.reads)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -28,6 +29,13 @@ const (
 	filesPerRun = 10
 	// maxCaption is Telegram's caption, the shortest a platform takes.
 	maxCaption = 1024
+
+	// fileWait is how long send_file waits for the channel to take or refuse
+	// a file before it answers that the file is on its way: long enough for
+	// an upload of a few megabytes, short enough to keep the run moving.
+	fileWait = 20 * time.Second
+	// fileWaitEvery is how often it looks.
+	fileWaitEvery = 250 * time.Millisecond
 )
 
 // FileSendStore is what handing a person a file takes: the file, looked up
@@ -36,6 +44,7 @@ type FileSendStore interface {
 	GetAttachmentInSession(ctx context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error)
 	InsertFileReply(ctx context.Context, arg db.InsertFileReplyParams) (int64, error)
 	FileReplyExists(ctx context.Context, arg db.FileReplyExistsParams) (bool, error)
+	GetFileReplyStatus(ctx context.Context, arg db.GetFileReplyStatusParams) (db.GetFileReplyStatusRow, error)
 	CountRunFilesSent(ctx context.Context, runID uuid.UUID) (int64, error)
 	GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) (db.GetSessionFileReachRow, error)
 }
@@ -51,6 +60,8 @@ type FileSends struct {
 	// that sends no files.
 	MaxFile func(provider string) int64
 	Logger  *slog.Logger
+	// wait and every stand in for fileWait and fileWaitEvery in a test.
+	wait, every time.Duration
 }
 
 // sendFile is the tool. toChannel is a run answering a channel, whose file
@@ -66,6 +77,8 @@ type sendFile struct {
 	maxFile   int64  // the most the channel takes, when toChannel
 	note      func(ctx context.Context, kind string, payload any) error
 	kick      func(callID string)
+	// wait and every are fileWait and fileWaitEvery, shorter in a test.
+	wait, every time.Duration
 	// sent counts this attempt's tries at a file that was found, on top of
 	// the files sent before a resume.
 	sent atomic.Int64
@@ -127,8 +140,14 @@ func (s *sendFile) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		return "", fmt.Errorf("this run has tried to send %d files, the most one run sends; say where the rest are instead", filesPerRun)
 	}
 
+	said := fmt.Sprintf("Sent %s (%s, %s) to the person.", row.Filename, row.MediaType, sizeOf(row.SizeBytes))
 	if s.toChannel {
 		if err := s.post(ctx, call, id, caption); err != nil {
+			return "", err
+		}
+		// Queued is not sent: the channel may still refuse the file, and
+		// a model told it went says so to a person who never gets it.
+		if said, err = s.outcome(ctx, call, row.Filename, said); err != nil {
 			return "", err
 		}
 	}
@@ -146,7 +165,56 @@ func (s *sendFile) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		s.logger.WarnContext(ctx, "file sent; its file_sent event was not recorded",
 			"run", s.run.ID, "call", call, "err", err.Error())
 	}
-	return fmt.Sprintf("Sent %s (%s, %s) to the person.", row.Filename, row.MediaType, sizeOf(row.SizeBytes)), nil
+	return said, nil
+}
+
+// outcome waits for the channel's answer to the call's file reply. Sent is
+// sent; one given up is an error naming the channel's reason, so the model
+// tells the person instead of telling them it went; one still being tried
+// when the wait ends is on its way, and the model is told not to say it
+// arrived.
+func (s *sendFile) outcome(ctx context.Context, call, name, sent string) (string, error) {
+	wait, every := s.wait, s.every
+	if wait <= 0 {
+		wait, every = fileWait, fileWaitEvery
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	end := time.After(wait)
+	for {
+		st, err := s.store.GetFileReplyStatus(ctx, db.GetFileReplyStatusParams{RunID: s.run.ID, CallID: call})
+		if err != nil {
+			return "", fmt.Errorf("%s was queued, but whether it was sent could not be read: %w; "+
+				"do not tell the person it arrived", name, err)
+		}
+		switch st.Status {
+		case "sent":
+			return sent, nil
+		case "failed":
+			return "", fmt.Errorf("%s was not sent: %s. It is in this conversation on the dashboard; "+
+				"tell the person it did not reach them, and why", name, reason(st.LastError))
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("%s was queued, but the run stopped before it was sent: %w", name, ctx.Err())
+		case <-end:
+			msg := fmt.Sprintf("%s is on its way to the person but not confirmed yet", name)
+			if st.LastError != nil {
+				msg += "; the last try failed: " + reason(st.LastError)
+			}
+			return msg + ". Do not tell them it arrived; say it is being sent.", nil
+		case <-tick.C:
+		}
+	}
+}
+
+// reason is a reply's last error as the model reads it: the sender's
+// "unsendable" marks a give-up, which failed already says.
+func reason(last *string) string {
+	if last == nil || *last == "" {
+		return "the channel gave no reason"
+	}
+	return strings.TrimPrefix(*last, "unsendable: ")
 }
 
 // post queues the file for the run's channel and has it sent now. None
@@ -228,6 +296,7 @@ func (b *Builder) sendFileFor(ctx context.Context, run db.Run, l Lineage) (agent
 	}
 	s := &sendFile{
 		store: b.sends.Store, logger: b.sends.Logger, run: run, toChannel: toChannel, provider: reach.Provider, maxFile: maxFile,
+		wait: b.sends.wait, every: b.sends.every,
 		note: func(ctx context.Context, kind string, p any) error { return b.note(ctx, run.ID, l.Worker, kind, p) },
 	}
 	s.sent.Store(sent)
