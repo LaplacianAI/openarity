@@ -237,9 +237,10 @@ func (l *softLines) nudge(ctx context.Context) {
 		return
 	}
 	// The first step of a run just asked something: the note rides the
-	// request after its first tool calls. A run whose first step is its
-	// answer ends with the note unread, having answered. A note refused has
-	// a finished run behind it, which leaves the book: nothing to restore.
+	// step's request when it has not left yet, else the one after its first
+	// tool calls. A run whose first step is its answer may end with the note
+	// unread, having answered. A note refused has a finished run behind it,
+	// which leaves the book: nothing to restore.
 	if l.step == 1 && l.nudger.claimOpening() {
 		_ = run.Note(openingNote)
 		return

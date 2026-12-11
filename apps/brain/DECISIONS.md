@@ -2235,14 +2235,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   reply asks for it as the first call (`openingLine`), a static block that
   is no cache breakpoint of its own, as instructions, skills, discovery and
   memory take all four. And the quiet nudge's machinery notes a root as its
-  first step starts (`openingNote`), which rides the request after its
-  first tool calls, the earliest the brain can speak to the model. It is
-  worded "if this takes more than one step and you have not yet", as at
-  that moment the brain cannot know whether step 1 already replied or was
-  the whole task; waiting for step 2 to know would land it after a step
-  that may be a long one. The executor adds both, from the one decision
-  of whether a root's tree listens, so a run told to open is the run
-  reminded to. Only a run a message started opens,
+  first step starts (`openingNote`). The step event reaches the recorder
+  as the step's request is being built, so the note rides that request or,
+  when it has left, the one after its first tool calls: the earliest the
+  brain can speak to the model either way. It is worded "if this takes
+  more than one step and you have not yet", as the brain cannot know
+  whether step 1 already replied or was the whole task; waiting for step 2
+  to know would land it after a step that may be a long one. The executor
+  adds both, from the one decision of whether a root's tree listens, so a
+  run told to open is the run reminded to. A resumed root keeps the line,
+  so its system prompt and cached prefix match the run it resumes; its
+  transcript already holds its opening, and it is not reminded. Only a run a message started opens,
   not one resumed (its person heard the question or approval), and the
   opening starts the quiet stretch, so the 3-minute nudge counts from it.
   Same scope as the nudge: the dashboard too, not a channel in events mode.

@@ -3,10 +3,13 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
 const (
@@ -20,9 +23,10 @@ const (
 
 // openingLine is the system prompt's line for a root that holds reply, so a
 // model opens on its own. openingNote catches one that does not: it is
-// handed to the root as its first step starts and rides the request after
-// that step's tool calls, by which time the model may have opened already,
-// or may be on a task of one step. It is worded for both, which carry on.
+// handed to the root as its first step starts, and rides the first request
+// still to be sent, the step's own or, when that has left already, the one
+// after its tool calls. By then the model may have opened, or be on a task
+// of one step: it is worded for both, which carry on.
 const openingLine = "When a task takes more than one step, your first call is reply: one line telling your " +
 	"person what you are about to do. Then do the work."
 
@@ -122,12 +126,24 @@ type nudging struct {
 	isRoot bool
 }
 
+// withOpeningLine is spec told to open, when n is the root that is noted to:
+// not a delegate, and not a run whose channel shows its person every step.
+// Static, so a cached prefix before it still matches; not a breakpoint of
+// its own, as instructions, skills, discovery and memory take all four.
+// spec's own System is never written to.
+func withOpeningLine(spec agent.Spec, n *nudging) agent.Spec {
+	if n == nil || !n.isRoot {
+		return spec
+	}
+	spec.System = append(slices.Clip(spec.System), agent.Content{Type: agent.ContentText, Text: openingLine})
+	return spec
+}
+
 // claimOpening reports and consumes the tree's pending opening: true once,
 // for the root of a tree marked to open whose person has heard nothing
 // since. The quiet stretch starts from it, so the 3-minute nudge comes 3
-// minutes after the opening. A tree marked to open was just started by a
-// message, so it has said nothing and has its replies left; spent is checked
-// all the same.
+// minutes after the opening. No reply count is needed: a tree marked to open
+// was just started by a message, so it has said nothing yet.
 func (n *nudging) claimOpening() bool {
 	if !n.isRoot {
 		return false
@@ -138,7 +154,7 @@ func (n *nudging) claimOpening() bool {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if !q.open || q.spent {
+	if !q.open {
 		return false
 	}
 	q.open, q.at = false, n.book.now()

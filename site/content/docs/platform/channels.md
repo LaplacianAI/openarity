@@ -508,8 +508,8 @@ things at most before the answer. A schedule's or a watcher's run has no
 A run your message starts opens with a line saying what it is about to do,
 as "Tagging v0.4.0 now, then the docs." does above. Its system prompt asks
 for that as its first call. A model that starts on the work without it is
-reminded once, with the request after its first tool calls, so the line
-comes before the work rather than only the answer after it. A run resumed
+reminded once, as its first step starts, so the line comes before the work
+rather than only the answer after it. A run resumed
 after an approval, a question or a restart has already been heard from, and
 is not reminded; neither is a delegate, as the run that handed it the work
 opened.
