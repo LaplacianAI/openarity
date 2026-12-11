@@ -281,7 +281,7 @@ GRAFANA_ADMIN_PASSWORD=<openssl rand -hex 32>
 ```
 
 and run `make grafana`. From then on `make staging` and every deploy include
-`docker-compose.logs.yml`; a deploy starts the four if they are not running
+`docker-compose.logs.yml`; a deploy starts the five if they are not running
 and otherwise leaves them alone. Grafana is on the private network at
 `GRAFANA_PORT` (13000), like the dashboard.
 

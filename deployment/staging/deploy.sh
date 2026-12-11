@@ -220,14 +220,26 @@ switch() {
 	if [ -n "$browser" ]; then
 		compose up -d --no-deps "$browser"
 	fi
+	# The logs stack is beside the brain, not part of it: an image it cannot
+	# pull (busybox's, after a prune with disk-usage stopped) is said, and
+	# the brain is still deployed.
 	if [ "$grafana" = 1 ]; then
-		compose up -d --no-deps socket-proxy loki alloy grafana
+		if ! compose up -d --no-deps socket-proxy loki alloy grafana disk-usage; then
+			echo "deploy: the logs stack did not start; the brain goes on" >&2
+		fi
 	fi
 	compose up -d --no-deps --force-recreate "${brains[@]}"
 	wait_healthy
 
 	printf '%s %s %s\n' "$slot" "$tag" "$digest" >"$STATE_DIR/current"
-	docker image prune -f >/dev/null
+	# A sha- tagged image is never dangling, so -a: every image no container
+	# uses, built over three days ago. until= reads the build time, not the
+	# pull, so an older unused image (migrate's, a browser's, an old brain's)
+	# is pulled again when next used. sandboxd's rootless Docker is not
+	# reached. The deploy has succeeded, so a failed prune is only said.
+	if ! docker image prune -af --filter until=72h >/dev/null; then
+		echo "deploy: pruning old images failed; the deploy stands" >&2
+	fi
 	tell "deployed $slot $digest"
 }
 
