@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/markdown"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
@@ -57,7 +58,7 @@ func surfaceBlocks(sh *gateway.Shown, ref string) ([]block, bool) {
 		case surface.BlockDivider:
 			out = append(out, block{Type: "divider"})
 		case surface.BlockTable:
-			md(fenced(b.Columns, b.Rows))
+			md(markdown.Table(b.Columns, b.Rows))
 		case surface.BlockChoice:
 			if b.Choice.Label != "" {
 				md(b.Choice.Label)
@@ -104,47 +105,6 @@ func choiceBlock(c *surface.Choice, ref string) block {
 }
 
 func ptr[T any](v T) *T { return &v }
-
-// fenced is a table in a code block, each column padded to its widest cell,
-// which a monospaced block lines up. A backtick in a cell is a modifier
-// letter apostrophe, so no cell can close the block.
-func fenced(columns []string, rows [][]string) string {
-	all := make([][]string, 0, len(rows)+1)
-	width := make([]int, len(columns))
-	for _, r := range append([][]string{columns}, rows...) {
-		cells := make([]string, len(r))
-		for i, x := range r {
-			cells[i] = strings.ReplaceAll(x, "`", "ʼ")
-			width[i] = max(width[i], utf8.RuneCountInString(cells[i]))
-		}
-		all = append(all, cells)
-	}
-	var b strings.Builder
-	b.WriteString("```\n")
-	for n, r := range all {
-		for i, x := range r {
-			if i > 0 {
-				b.WriteString("  ")
-			}
-			b.WriteString(x)
-			if i < len(r)-1 {
-				b.WriteString(strings.Repeat(" ", width[i]-utf8.RuneCountInString(x)))
-			}
-		}
-		b.WriteString("\n")
-		if n == 0 {
-			for i, w := range width {
-				if i > 0 {
-					b.WriteString("  ")
-				}
-				b.WriteString(strings.Repeat("-", w))
-			}
-			b.WriteString("\n")
-		}
-	}
-	b.WriteString("```")
-	return b.String()
-}
 
 // choiceOf reads a tap on a surface's choice: a button names its option, a
 // menu its selected one, and Send what the checkboxes or menu above it hold.

@@ -240,18 +240,30 @@ func TestHostileCallbackDataIsNothing(t *testing.T) {
 func TestATapMissingWhatItNeedsIsNothing(t *testing.T) {
 	t.Parallel()
 
-	good := "a:" + reqA
-	for name, body := range map[string]string{
-		"no id":   strings.Replace(tapBody(good), `"id": "4417709230112"`, `"id": ""`, 1),
-		"no from": strings.Replace(tapBody(good), `"from": {"id": 4242, "is_bot": false, "first_name": "Asha", "last_name": "Rao"},`, "", 1),
-		"no message (an inline one)": `{"update_id": 9, "callback_query": {"id": "1", "inline_message_id": "x",
+	// An answer's data and an option's alike: the press is nothing without
+	// what every press needs. The body as it is is a press, so each case is
+	// nothing because of what it lacks, not because the body broke.
+	for _, good := range []string{"a:" + reqA, "c:" + surfaceRef + ":1"} {
+		if res, err := telegramParse(tapBody(good)); err != nil || len(res.Messages) != 1 {
+			t.Fatalf("%s: the whole press gave %+v, %v; want a message", good[:2], res, err)
+		}
+		for name, body := range map[string]string{
+			"no id":   strings.Replace(tapBody(good), `"id": "4417709230112"`, `"id": ""`, 1),
+			"no from": strings.Replace(tapBody(good), `"from": {"id": 4242, "is_bot": false, "first_name": "Asha", "last_name": "Rao"},`, "", 1),
+			"no message (an inline one)": `{"update_id": 9, "callback_query": {"id": "1", "inline_message_id": "x",
 		  "from": {"id": 4242, "is_bot": false, "first_name": "Asha"}, "data": "` + good + `"}}`,
-		"a message no longer shown": strings.Replace(tapBody(good), `"date": 1762594200`, `"date": 0`, 1),
-		"a channel":                 strings.Replace(tapBody(good), `"type": "private"`, `"type": "channel"`, 1),
-		"a number as data":          strings.Replace(tapBody(good), `"data": "`+good+`"`, `"data": 7`, 1),
-	} {
-		if res, err := telegramParse(body); err == nil && len(res.Messages) != 0 {
-			t.Errorf("%s gave %+v, want nothing", name, res.Messages)
+			"a message no longer shown": strings.Replace(tapBody(good), `"date": 1762594200`, `"date": 0`, 1),
+			"a channel":                 strings.Replace(tapBody(good), `"type": "private"`, `"type": "channel"`, 1),
+			"a number as data":          strings.Replace(tapBody(good), `"data": "`+good+`"`, `"data": 7`, 1),
+		} {
+			t.Run(good[:2]+" "+name, func(t *testing.T) {
+				if body == tapBody(good) {
+					t.Fatal("the case changed nothing in the body")
+				}
+				if res, err := telegramParse(body); err == nil && len(res.Messages) != 0 {
+					t.Errorf("gave %+v, want nothing", res.Messages)
+				}
+			})
 		}
 	}
 }
