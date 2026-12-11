@@ -263,6 +263,9 @@ func (p *interaction) message() string {
 	return messageRef(p.Container.ChannelID, p.Container.MessageTS)
 }
 
+// messageRef names a message as both sides of a tap read it: postedRef from
+// a post's answer, as the sender keeps it, and a tap from its container.
+// Empty for a channel or ts Slack would not send.
 func messageRef(channel, ts string) string {
 	if !channelPattern.MatchString(channel) || !tsPattern.MatchString(ts) {
 		return ""
@@ -270,12 +273,16 @@ func messageRef(channel, ts string) string {
 	return channel + ":" + ts
 }
 
-// message is the message the form was opened from, checked again, as the
-// submission carries it back.
-func (m modalState) message() string {
-	channel, ts, _ := strings.Cut(m.Message, ":")
+// checkedRef is a ref messageRef wrote, read back from where it was kept,
+// checked again: empty for one that does not read as one.
+func checkedRef(ref string) string {
+	channel, ts, _ := strings.Cut(ref, ":")
 	return messageRef(channel, ts)
 }
+
+// message is the message the form was opened from, as the submission
+// carries it back.
+func (m modalState) message() string { return checkedRef(m.Message) }
 
 // original is the tapped message's words, as kept in a handle: its markdown
 // blocks, which are what Reply drew (an approval's one, a surface's each), or

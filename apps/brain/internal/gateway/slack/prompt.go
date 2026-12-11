@@ -63,8 +63,13 @@ type postBlocks struct {
 	UnfurlMedia bool    `json:"unfurl_media"`
 }
 
+// postJSON posts a message of blocks, and reads where it landed, as post
+// does: a tap on its buttons names that message, and the prompt it showed is
+// found by it.
 func postJSON(token string, body postBlocks) (gateway.OutboundRequest, error) {
-	return postAs(token, "chat.postMessage", body)
+	req, err := postAs(token, "chat.postMessage", body)
+	req.Posted = postedRef
+	return req, err
 }
 
 func postAs(token, method string, body any) (gateway.OutboundRequest, error) {

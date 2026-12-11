@@ -90,7 +90,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   since a request still waiting is listed again by every later prompt. Slack
   redraws it with the outcome in place of the controls and without the code
   and time left. Telegram and WhatsApp settle as before. A notice written
-  before falls back to the words Slack handed back.
+  before falls back to the words Slack handed back, and so does an approval
+  sent in parts, past what one message holds: the sender keeps where its
+  first part landed, and its buttons are under the last.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

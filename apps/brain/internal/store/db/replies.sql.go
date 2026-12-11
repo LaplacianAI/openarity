@@ -213,6 +213,8 @@ SELECT text, detail FROM replies
 WHERE channel_id = $1::uuid AND posted_ref = $2::text
   AND run_id = $3::uuid AND kind = 'approval'
   AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', $4::text))
+ORDER BY id DESC
+LIMIT 1
 `
 
 type GetApprovalPromptParams struct {

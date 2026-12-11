@@ -266,3 +266,63 @@ func TestAPromptOfManyRequestsStaysWithinAMessage(t *testing.T) {
 		})
 	}
 }
+
+// slackAnswer is chat.postMessage's answer for the message tapPayload taps.
+const slackAnswer = `{"ok":true,"channel":"C2147483705","ts":"1763544800.000700"}`
+
+// However an approval is posted, laid out, past what a message holds, or as
+// words, the message with its buttons is kept by where it landed, named as a
+// tap on those buttons names it: the prompt it showed is found by that.
+func TestAnApprovalPostNamesTheMessageATapIsMadeOn(t *testing.T) {
+	many := make([]approval.PromptRequest, 20)
+	manyBlocks := []surface.Block{{Kind: surface.BlockHeader, Text: "20 calls wait for approval"}, {Kind: surface.BlockText, Text: "May I?"}}
+	for i := range many {
+		many[i] = pr(fmt.Sprintf("ap-%d", i), true)
+		manyBlocks = append(manyBlocks, surface.Block{Kind: surface.BlockContext, Text: "create_issue"},
+			surface.Block{Kind: surface.BlockFields, Fields: []surface.Field{{Label: "title", Value: "Disk full"}}})
+	}
+	for name, out := range map[string]gateway.Outbound{
+		"laid out": {
+			Kind: "approval", Text: "May I?\n\nfooter", Blocks: approvalBlocks,
+			Prompt: &approval.Prompt{Said: "May I?", Requests: []approval.PromptRequest{pr("ap-1", true)}},
+		},
+		"past what a message holds": {
+			Kind: "approval", Text: "May I?\n\nfooter", Blocks: manyBlocks,
+			Prompt: &approval.Prompt{Said: "May I?", Requests: many},
+		},
+		"stored before its blocks": {
+			Kind: "approval", Text: "May I?\n\nfooter",
+			Prompt: &approval.Prompt{Requests: []approval.PromptRequest{pr("ap-1", true)}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out.ID, out.Session = "ap-out", gateway.Session{Ref: thread}
+			reqs, err := replier(t).Reply(gateway.Channel{}, out, creds(), receivedAt)
+			if err != nil || len(reqs) != 1 {
+				t.Fatalf("Reply = %d, %v; want one message", len(reqs), err)
+			}
+			if _, bs, _ := sentBlocks(t, reqs[0].Body); !strings.Contains(types(bs), "actions") {
+				t.Fatalf("blocks %s, want the buttons", types(bs))
+			}
+			if reqs[0].Posted == nil {
+				t.Fatal("where the message landed is not read")
+			}
+			tapped := tap(t, tapPayload("openarity_approve", "ap-1")).Answer.Message
+			if got := reqs[0].Posted([]byte(slackAnswer)); got != tappedMessage || got != tapped {
+				t.Errorf("kept as %q, a tap names %q; want both %q", got, tapped, tappedMessage)
+			}
+		})
+	}
+}
+
+// A form opened for a reason lands nowhere a tap is made on: nothing is kept.
+func TestADeclineFormKeepsNoLandingPlace(t *testing.T) {
+	form := pr("ap-1", true)
+	reqs, err := noticeReply(t, gateway.ReplyNotice{Handle: handleFor(t), Form: &form}, "")
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("%v %d", err, len(reqs))
+	}
+	if reqs[0].Posted != nil {
+		t.Error("views.open reads a landing place")
+	}
+}

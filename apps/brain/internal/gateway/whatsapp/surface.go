@@ -74,7 +74,11 @@ const marks = "*_~`"
 // which neither Format nor WhatsApp reads inside: words never take on a
 // mark they did not ask for, nor break the one around them.
 func marked(mark, words string) string {
-	if !strings.ContainsAny(words, marks) {
+	switch {
+	case words == "":
+		// Nothing to mark: two marks alone would be drawn as they are.
+		return ""
+	case !strings.ContainsAny(words, marks):
 		return mark + words + mark
 	}
 	return literal(words)

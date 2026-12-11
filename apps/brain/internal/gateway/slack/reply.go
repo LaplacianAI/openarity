@@ -97,6 +97,10 @@ func (provider) Reply(
 	}
 	var buttons []block
 	if out.Kind == "approval" {
+		// The buttons go under the last part, but the sender keeps where the
+		// first landed, so a tap on them names a message no prompt was
+		// posted as, and its answer is redrawn from the words Slack hands
+		// back. Only an approval past what one message holds is sent so.
 		buttons = approvalBlocks(out.Prompt)
 	}
 	reqs := make([]gateway.OutboundRequest, 0, len(parts))
@@ -161,10 +165,10 @@ func postedRef(body []byte) string {
 		Channel string `json:"channel"`
 		TS      string `json:"ts"`
 	}
-	if json.Unmarshal(body, &a) != nil || !a.OK || !channelPattern.MatchString(a.Channel) || !tsPattern.MatchString(a.TS) {
+	if json.Unmarshal(body, &a) != nil || !a.OK {
 		return ""
 	}
-	return a.Channel + ":" + a.TS
+	return messageRef(a.Channel, a.TS)
 }
 
 // target reads back the channel and thread sessionOf named.

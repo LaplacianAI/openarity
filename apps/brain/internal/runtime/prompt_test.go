@@ -47,11 +47,25 @@ func TestAWaitingRunAsksItsPersonInTheirConversation(t *testing.T) {
 	}
 	// A tap that answers the request finds the prompt the tapped message
 	// showed, by where it was posted, to redraw it.
+	// Posted as the sender posts it: claimed, then its first part marked sent
+	// with where it landed, as the provider's Posted read it.
+	claimed, err := a.store.ClaimDueReplies(t.Context(), db.ClaimDueRepliesParams{LeaseSeconds: 60, BatchSize: 10})
+	if err != nil {
+		t.Fatalf("claim the prompt: %v", err)
+	}
 	var channel uuid.UUID
-	if err := a.raw.QueryRow(t.Context(),
-		`UPDATE replies SET posted_ref = 'C1:1.000001' WHERE run_id = $1 AND kind = 'approval' RETURNING channel_id`,
-		a.run.RootRunID).Scan(&channel); err != nil {
-		t.Fatalf("post the prompt: %v", err)
+	for _, r := range claimed {
+		if r.Kind != "approval" {
+			continue
+		}
+		posted := "C1:1.000001"
+		if n, err := a.store.ReplyPartSent(t.Context(), db.ReplyPartSentParams{ID: r.ID, Attempts: r.Attempts, PartsSent: 1, PostedRef: &posted}); err != nil || n != 1 {
+			t.Fatalf("mark the prompt sent: %d, %v", n, err)
+		}
+		channel = r.ChannelID
+	}
+	if channel == uuid.Nil {
+		t.Fatalf("claimed %d replies, none the prompt", len(claimed))
 	}
 	// A later prompt lists the request again, posted as another message.
 	if _, err := a.raw.Exec(t.Context(), `
@@ -69,6 +83,17 @@ func TestAWaitingRunAsksItsPersonInTheirConversation(t *testing.T) {
 		if row, err := lookup(channel, posted, a.req.ID.String()); err != nil || row.Text != want {
 			t.Errorf("the prompt posted as %s = %q, %v; want %q", posted, row.Text, err, want)
 		}
+	}
+	// Two prompts kept as one message, which Slack never does, give the
+	// newest, not either.
+	if _, err := a.raw.Exec(t.Context(), `
+		INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, detail, posted_ref, event_seq)
+		SELECT team_id, run_id, session_id, channel_id, kind, 'newest', detail, posted_ref, event_seq + 1
+		FROM replies WHERE run_id = $1 AND kind = 'approval' AND posted_ref = 'C1:2.000002'`, a.run.RootRunID); err != nil {
+		t.Fatalf("keep a third: %v", err)
+	}
+	if row, err := lookup(channel, "C1:2.000002", a.req.ID.String()); err != nil || row.Text != "newest" {
+		t.Errorf("two prompts as one message = %q, %v; want the newest", row.Text, err)
 	}
 	for name, miss := range map[string]func() error{
 		"another request": func() error { _, err := lookup(channel, "C1:1.000001", uuid.NewString()); return err },

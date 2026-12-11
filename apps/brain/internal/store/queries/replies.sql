@@ -357,4 +357,6 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND event_seq = sqlc.arg('event_seq')::i
 SELECT text, detail FROM replies
 WHERE channel_id = sqlc.arg('channel_id')::uuid AND posted_ref = sqlc.arg('posted_ref')::text
   AND run_id = sqlc.arg('run_id')::uuid AND kind = 'approval'
-  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg('approval_id')::text));
+  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg('approval_id')::text))
+ORDER BY id DESC
+LIMIT 1;
