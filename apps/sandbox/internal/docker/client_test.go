@@ -136,6 +136,18 @@ func TestInspectNetworkStripsTheAddressPrefixLength(t *testing.T) {
 	}
 }
 
+func TestInspectNetworkReadsWhenItWasMade(t *testing.T) {
+	t.Parallel()
+	c, _ := daemon(t, func(call) (int, string) {
+		return 200, `{"Id":"n","Name":"x","Created":"2026-12-11T05:12:25.611700372Z"}`
+	})
+	n, err := c.InspectNetwork(t.Context(), "x")
+	want := time.Date(2026, 12, 11, 5, 12, 25, 611700372, time.UTC)
+	if err != nil || !n.Created.Equal(want) {
+		t.Fatalf("Created = %v, %v; want %v", n.Created, err, want)
+	}
+}
+
 func TestListNetworksFiltersByLabel(t *testing.T) {
 	t.Parallel()
 	c, calls := daemon(t, func(call) (int, string) { return 200, `[{"Id":"n","Name":"x"}]` })

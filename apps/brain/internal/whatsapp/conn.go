@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -263,7 +265,14 @@ func (c *conn) vote(ctx context.Context, e *events.Message) {
 		log.Debug("whatsapp: a poll vote was not decrypted; dropped", "error", err)
 		return
 	}
-	in, ok := gwa.MapVote(e, c.self(), v.GetSelectedOptions())
+	// WhatsApp does not send a vote again, so one dropped here is lost: the
+	// person can still type their answer.
+	replyID, err := c.pollReply(ctx, e)
+	if err != nil {
+		log.Error("whatsapp: a poll vote's poll could not be read; dropped", "error", err)
+		return
+	}
+	in, ok := gwa.MapVote(e, c.self(), v.GetSelectedOptions(), replyID)
 	if !ok {
 		log.Info("whatsapp: a poll vote chose nothing, or is not kept; dropped")
 		return
@@ -274,6 +283,29 @@ func (c *conn) vote(ctx context.Context, e *events.Message) {
 }
 
 var errVoteFiles = errors.New("a poll vote has no file")
+
+// pollReply is the reply whose surface a vote's poll asks, by the part the
+// poll was sent as; "" for any other poll: an approval's, or one whose
+// record is gone (pruned after 30 days, or never written), whose vote is
+// matched by its hashes alone, as an approval's is.
+func (c *conn) pollReply(ctx context.Context, e *events.Message) (string, error) {
+	msg := e.Message.GetPollUpdateMessage().GetPollCreationMessageKey().GetID()
+	if msg == "" {
+		return "", nil
+	}
+	part, err := c.a.store.WhatsAppPollPart(ctx, db.WhatsAppPollPartParams{ChannelID: c.channel.ID, MessageID: msg})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("the part sent as poll %s: %w", msg, err)
+	}
+	replyID, ok := strings.CutSuffix(part, gwa.PollPart)
+	if !ok {
+		return "", nil
+	}
+	return replyID, nil
+}
 
 func (c *conn) self() gwa.Self {
 	dev := c.device()

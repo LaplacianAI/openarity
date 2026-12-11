@@ -59,6 +59,18 @@ const (
 	WorkspaceDir = "/workspace"
 	// stopGrace is how long a stopped room's process has before it is killed.
 	stopGrace = 5 * time.Second
+
+	// createGrace is how long a room made and not yet started holds its
+	// memory share on the strength of its age alone. The brain starts a room
+	// as soon as Create answers; a start that is pulling holds the share by
+	// its mark instead, however long the pull takes.
+	createGrace = 10 * time.Minute
+
+	// reapAfter is the age past which a room with no container is deleted.
+	// Nothing can start it any more: a resume finds no container, and the
+	// brain replaces the room.
+	reapAfter = time.Hour
+
 	// NetworkPublic is a room that reaches the internet, and nothing
 	// private, through the guard's proxy, rather than a list of hosts.
 	NetworkPublic = "public"
@@ -221,6 +233,15 @@ type Service struct {
 
 	mu     sync.Mutex // serialises the budget check with the create
 	selfID string
+
+	// smu guards starting, and is held across a reap. Lock order: mu, then
+	// smu. Create and Resume reach isStarting through fits while holding mu;
+	// nothing takes mu while it holds smu.
+	smu sync.Mutex
+	// starting counts the Starts under way for each room. A count, not a
+	// set: two Starts of one room can overlap, and the first to return must
+	// not unmark the other.
+	starting map[string]int
 }
 
 // New returns a service. self names sandboxd's own container, which joins
@@ -234,7 +255,7 @@ func New(e Engine, g Egress, logger *slog.Logger, l Limits, self string, key []b
 	}
 	return &Service{
 		engine: e, egress: g, logger: logger, limits: l, self: self, key: key,
-		images: images, pulls: map[string]*pull{},
+		images: images, pulls: map[string]*pull{}, starting: map[string]int{},
 	}
 }
 
@@ -470,7 +491,11 @@ func (s *Service) fits(ctx context.Context, self string, sp Spec) error {
 }
 
 // holdsMemory is whether a room takes its share of the budget: its container
-// runs, or there is none yet and the room is about to start one.
+// runs, or there is none yet and the room is about to start one, because its
+// Start is under way or it was made less than createGrace ago. A room with no
+// container past that holds nothing: its container was never made, or was
+// removed by something other than sandboxd, and counting it would hold its
+// share forever. A room of unknown age counts: that is the safe side.
 func (s *Service) holdsMemory(ctx context.Context, n docker.Network, id string) (bool, error) {
 	for _, c := range n.Containers {
 		if c.Name == containerName(id) {
@@ -479,9 +504,92 @@ func (s *Service) holdsMemory(ctx context.Context, n docker.Network, id string) 
 	}
 	running, err := s.engine.ContainerRunning(ctx, containerName(id))
 	if docker.IsNotFound(err) {
-		return true, nil
+		return s.isStarting(id) || ageOf(n) < createGrace, nil
 	}
 	return running, err
+}
+
+// ageOf is how long ago the room's network was made. A network the daemon
+// reported no creation time for is taken as just made: its age is unknown,
+// so it counts against the budget and is never old enough to reap.
+func ageOf(n docker.Network) time.Duration {
+	if n.Created.IsZero() {
+		return 0
+	}
+	return time.Since(n.Created)
+}
+
+// markStarting records a Start under way for id until the returned func is
+// called. A reap holds smu from its check to its teardown, so a Start either
+// is marked before the reap looks, and the room is kept, or finds the room
+// gone.
+func (s *Service) markStarting(id string) func() {
+	s.smu.Lock()
+	s.starting[id]++
+	s.smu.Unlock()
+	return func() {
+		s.smu.Lock()
+		s.starting[id]--
+		if s.starting[id] <= 0 {
+			delete(s.starting, id)
+		}
+		s.smu.Unlock()
+	}
+}
+
+func (s *Service) isStarting(id string) bool {
+	s.smu.Lock()
+	defer s.smu.Unlock()
+	return s.starting[id] > 0
+}
+
+// reap deletes every room older than reapAfter that has no container and no
+// Start under way: its network, its guard listeners and its workspace. Such a
+// room can never run again, since a resume finds no container and the brain
+// replaces it; left, it keeps a network, which the daemon has few of, and a
+// volume the disk budget still counts.
+func (s *Service) reap(ctx context.Context) {
+	nets, err := s.engine.ListNetworks(ctx, roomLabel)
+	if err != nil {
+		s.logger.Error("listing the rooms to reap", "err", err.Error())
+		return
+	}
+	for _, n := range nets {
+		id := n.Labels[roomLabel]
+		if !ValidID(id) || ageOf(n) < reapAfter {
+			continue
+		}
+		if s.reapOne(ctx, id) {
+			s.logger.Warn("deleted a room that had no container",
+				"room", id, "made_at", n.Created.UTC().Format(time.RFC3339))
+		}
+	}
+}
+
+// reapOne deletes the room unless it has a container or a Start under way,
+// or ctx has ended, and says whether it did. The context is checked once smu
+// is held, so a reap cancelled while it waited for a Start deletes nothing
+// more.
+// It holds smu across the teardown's Docker calls, so a Start, or a budget
+// check asking whether a room is starting, waits for one room's delete: a few
+// seconds, and only when a room is reaped. Releasing smu first would need a
+// "being reaped" state for Start to check, one more state to keep right, to
+// save that wait.
+func (s *Service) reapOne(ctx context.Context, id string) bool {
+	s.smu.Lock()
+	defer s.smu.Unlock()
+	if ctx.Err() != nil || s.starting[id] > 0 {
+		return false
+	}
+	switch _, err := s.engine.ContainerRunning(ctx, containerName(id)); {
+	case err == nil:
+		return false
+	case !docker.IsNotFound(err):
+		s.logger.Error("inspecting a room to reap", "room", id, "err", err.Error())
+		return false
+	}
+	s.teardown(ctx, id)
+	return true
 }
 
 // open joins sandboxd to the room's network and listens on its address there.
@@ -581,6 +689,9 @@ func (s *Service) Start(ctx context.Context, id string, argv []string) error {
 	if len(argv) == 0 || argv[0] == "" {
 		return fmt.Errorf("%w: argv is empty", ErrRefused)
 	}
+	// Marked before the room is looked at, so a reap either keeps the room
+	// or has already deleted it and the lookup finds nothing.
+	defer s.markStarting(id)()
 	n, sp, err := s.room(ctx, id)
 	if err != nil {
 		return err
@@ -831,7 +942,8 @@ func (s *Service) Resume(ctx context.Context, id string) error {
 // Watch measures the workspaces every WatchEvery until ctx ends, and stops
 // each room whose workspace holds more than WorkspaceBytes. It is the soft
 // half of the disk cap: a room can pass it for up to one interval, and
-// Resume refuses it after.
+// Resume refuses it after. Each tick also reaps the rooms left with no
+// container.
 func (s *Service) Watch(ctx context.Context) {
 	t := time.NewTicker(WatchEvery)
 	defer t.Stop()
@@ -840,9 +952,15 @@ func (s *Service) Watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.measure(ctx)
+			s.tick(ctx)
 		}
 	}
+}
+
+// tick is one round of Watch's upkeep.
+func (s *Service) tick(ctx context.Context) {
+	s.measure(ctx)
+	s.reap(ctx)
 }
 
 func (s *Service) measure(ctx context.Context) {

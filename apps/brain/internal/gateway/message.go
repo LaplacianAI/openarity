@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,10 +109,14 @@ type Inbound struct {
 
 // Choice names a surface by its reply's id, as Outbound.ID gave it, and the
 // options chosen by position, counted from 0: every platform's control can
-// carry a number, where an option's value may be too long for one.
+// carry a number, where an option's value may be too long for one. A poll's
+// vote carries no position, only the SHA-256 of each option chosen, which
+// the gateway matches against the options ChoicePollOptions draws: Hashes
+// in place of Options.
 type Choice struct {
 	Surface string
 	Options []int
+	Hashes  [][]byte
 	// Handle is what the platform needs to answer the tap where it was made,
 	// as for an Answer.
 	Handle json.RawMessage
@@ -182,8 +187,17 @@ func (in Inbound) Validate() error {
 			return errors.New("both an Answer and a Choice; a tap is one or the other")
 		case c.Surface == "" || len(c.Surface) > maxSurfaceRef:
 			return fmt.Errorf("a Choice names its surface in 1 to %d bytes", maxSurfaceRef)
-		case len(c.Options) == 0 || len(c.Options) > surface.MaxOptions:
-			return fmt.Errorf("a Choice names 1 to %d options", surface.MaxOptions)
+		case len(c.Options) > 0 && len(c.Hashes) > 0:
+			return errors.New("a Choice names its options by position or by hash, not both")
+		case len(c.Options) == 0 && len(c.Hashes) == 0:
+			return errors.New("a Choice names no option")
+		case len(c.Options) > surface.MaxOptions || len(c.Hashes) > surface.MaxOptions:
+			return fmt.Errorf("a Choice names %d options at most", surface.MaxOptions)
+		}
+		for _, h := range c.Hashes {
+			if len(h) != sha256.Size {
+				return fmt.Errorf("a Choice's hash is %d bytes, not a SHA-256's %d", len(h), sha256.Size)
+			}
 		}
 	}
 

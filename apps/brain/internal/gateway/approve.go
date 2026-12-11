@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,19 @@ type Approvals interface {
 // the option, so the code in each is what names the request.
 func PollOptions(code string) []string {
 	return []string{"Approve " + code, "Decline " + code}
+}
+
+// readsAsApproval is whether a poll option is one PollOptions draws, for a
+// code as one is drawn: a vote matched by hash alone would be taken for an
+// answer to the request with that code. It asks PollOptions itself, so it
+// holds whatever words an approval's poll uses. "Approve all" is not one.
+func readsAsApproval(option string) bool {
+	i := strings.LastIndexByte(option, ' ')
+	if i < 0 {
+		return false
+	}
+	code := option[i+1:]
+	return approval.IsCode(code) && slices.Contains(PollOptions(code), option)
 }
 
 // typed reads a typed answer: the whole message, once the channel's word and
@@ -65,7 +79,7 @@ func typed(text, trigger string) (Decision, string, bool) {
 		return d, "", true
 	}
 	code := strings.ToUpper(words[1])
-	if len(code) != 4 {
+	if !approval.IsCode(code) {
 		return "", "", false
 	}
 	return d, code, true
