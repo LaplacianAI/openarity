@@ -2,6 +2,7 @@ package graph
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,20 +13,20 @@ import (
 )
 
 // Memories reach the graph as agents and skills do, through the outbox, but
-// only an agent's and the team's: every run's search reads the graph, and a
+// only an agent's and the team's: a run's search reads the graph, and a
 // person's or a conversation's memory is read only by a run for them. Those
 // two are embedded into memory_embeddings instead.
 
-type owners struct {
+type memoryOwners struct {
 	team         db.Team
 	agent        db.Agent
 	person, conv uuid.UUID
 }
 
-func (w *world) owners() owners {
+func (w *world) owners() memoryOwners {
 	w.t.Helper()
 
-	o := owners{team: w.team("acme")}
+	o := memoryOwners{team: w.team("acme")}
 	o.agent = w.agent(o.team, "deployer", "Ships releases")
 	w.must(w.sql.QueryRow(w.t.Context(),
 		`INSERT INTO users (issuer, subject) VALUES ('dev', $1) RETURNING id`, uuid.NewString()).Scan(&o.person))
@@ -53,19 +54,28 @@ func (w *world) remember(name string, p db.InsertMemoryParams) db.Memory {
 	return m
 }
 
-func (o owners) agentMemory(w *world, name, text string) db.Memory {
+func (o memoryOwners) agentMemory(w *world, name, text string) db.Memory {
 	return w.remember(name, db.InsertMemoryParams{TeamID: o.team.ID, Scope: "agent", AgentID: &o.agent.ID, Text: text})
 }
 
-func (o owners) teamMemory(w *world, name, text string) db.Memory {
+// agentMemoryOf and teamMemoryOf make a memory named for a test case.
+func (o memoryOwners) agentMemoryOf(w *world) func(string) db.Memory {
+	return func(name string) db.Memory { return o.agentMemory(w, name, "The deploy repo is infra-live.") }
+}
+
+func (o memoryOwners) teamMemoryOf(w *world) func(string) db.Memory {
+	return func(name string) db.Memory { return o.teamMemory(w, name, "Prod is on GCP.") }
+}
+
+func (o memoryOwners) teamMemory(w *world, name, text string) db.Memory {
 	return w.remember(name, db.InsertMemoryParams{TeamID: o.team.ID, Scope: "team", Text: text})
 }
 
-func (o owners) personMemory(w *world, name, text string) db.Memory {
+func (o memoryOwners) personMemory(w *world, name, text string) db.Memory {
 	return w.remember(name, db.InsertMemoryParams{TeamID: o.team.ID, Scope: "user", UserID: &o.person, Text: text})
 }
 
-func (o owners) convMemory(w *world, name, text string) db.Memory {
+func (o memoryOwners) convMemory(w *world, name, text string) db.Memory {
 	return w.remember(name, db.InsertMemoryParams{TeamID: o.team.ID, Scope: "conversation", SessionID: &o.conv, Text: text})
 }
 
@@ -151,7 +161,7 @@ func TestAMemoryNoLongerActiveLeavesBoth(t *testing.T) {
 
 	// An edit: the old row is replaced, a new one replaces it.
 	w.exec("UPDATE memories SET status = 'replaced' WHERE id = $1", old.ID)
-	fresh := w.remember("fresh", db.InsertMemoryParams{
+	w.remember("fresh", db.InsertMemoryParams{
 		TeamID: o.team.ID, Scope: "agent", AgentID: &o.agent.ID, Text: "The deploy repo is infra-live.", Replaces: &old.ID,
 	})
 	w.exec("UPDATE memories SET status = 'dropped' WHERE id = ANY($1)", []uuid.UUID{dropped.ID, ist.ID})
@@ -163,7 +173,6 @@ func TestAMemoryNoLongerActiveLeavesBoth(t *testing.T) {
 	if _, _, found := w.embedding(ist.ID); found {
 		t.Error("a dropped person's memory keeps its embedding")
 	}
-	_ = fresh
 }
 
 func TestADeletedAgentsMemoriesLeaveTheGraph(t *testing.T) {
@@ -202,15 +211,122 @@ func TestTouchingOrCarryingAMemoryNamesNothing(t *testing.T) {
 	if n := w.outstanding(); n != 0 {
 		t.Errorf("touching and carrying named %d memories in the outbox, want none", n)
 	}
+}
 
-	for column, value := range map[string]any{
-		"text": "The deploy repo is infra-prod.", "always": true, "valid_until": "2027-01-31", "status": "dropped",
+// Every column the projector reads names the memory when it alone changes. A
+// fresh memory each case, so one case's change is never another's start.
+func TestChangingWhatIsProjectedNamesTheMemory(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	o := w.owners()
+	reviewer := w.agent(o.team, "reviewer", "Reviews pull requests")
+
+	for _, c := range []struct {
+		name string
+		was  func(name string) db.Memory
+		set  string
+		arg  any
+	}{
+		{"text", o.agentMemoryOf(w), "text = $2", "The deploy repo is infra-prod."},
+		{"always", o.agentMemoryOf(w), "always = $2", true},
+		{"valid_until", o.agentMemoryOf(w), "valid_until = $2", "2027-01-31"},
+		{"status", o.agentMemoryOf(w), "status = $2", "dropped"},
+		// From the team's to a person's: user_id is not watched, so scope
+		// alone names it.
+		{"scope", o.teamMemoryOf(w), "scope = 'user', user_id = $2", o.person},
+		{"agent_id", o.agentMemoryOf(w), "agent_id = $2", reviewer.ID},
 	} {
-		w.exec("UPDATE memories SET "+column+" = $1 WHERE id = $2", value, repo.ID)
-		if n := w.outstanding(); n != 1 {
-			t.Errorf("changing %s named %d rows, want the memory once", column, n)
-		}
-		w.exec("DELETE FROM graph_outbox")
+		t.Run(c.name, func(t *testing.T) {
+			m := c.was(c.name)
+			w.exec("DELETE FROM graph_outbox")
+			w.exec("UPDATE memories SET "+c.set+" WHERE id = $1", m.ID, c.arg)
+			if n := w.outstanding(); n != 1 {
+				t.Errorf("changing %s named %d rows, want the memory once", c.name, n)
+			}
+		})
+	}
+}
+
+// A memory whose scope or agent changed leaves where it was: a person's text
+// never stays in the team's graph, and a node keeps one owner.
+func TestAMovedMemoryLeavesWhereItWas(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	o := w.owners()
+	reviewer := w.agent(o.team, "reviewer", "Reviews pull requests")
+	toPerson := o.agentMemory(w, "to-person", "Works in IST.")
+	toAgent := o.personMemory(w, "to-agent", "The deploy repo is infra-live.")
+	toTeam := o.agentMemory(w, "to-team", "Prod is on GCP.")
+	toReviewer := o.agentMemory(w, "to-reviewer", "Review within a day.")
+	w.drained()
+
+	w.exec("UPDATE memories SET scope = 'user', agent_id = NULL, user_id = $2 WHERE id = $1", toPerson.ID, o.person)
+	w.exec("UPDATE memories SET scope = 'agent', user_id = NULL, agent_id = $2 WHERE id = $1", toAgent.ID, o.agent.ID)
+	w.exec("UPDATE memories SET scope = 'team', agent_id = NULL WHERE id = $1", toTeam.ID)
+	w.exec("UPDATE memories SET agent_id = $2 WHERE id = $1", toReviewer.ID, reviewer.ID)
+	w.drained()
+
+	w.wantGraph(o.team.ID,
+		[]string{"Team:acme", "Agent:deployer", "Agent:reviewer", "Memory:to-agent", "Memory:to-team", "Memory:to-reviewer"},
+		[]string{
+			"Team:acme OWNS Agent:deployer", "Team:acme OWNS Agent:reviewer",
+			"Agent:deployer REMEMBERS Memory:to-agent", "Team:acme OWNS Memory:to-team",
+			"Agent:reviewer REMEMBERS Memory:to-reviewer",
+		})
+	if _, _, found := w.embedding(toPerson.ID); !found {
+		t.Error("the memory moved to a person is not embedded")
+	}
+	if _, _, found := w.embedding(toAgent.ID); found {
+		t.Error("the memory moved to an agent keeps its row in memory_embeddings")
+	}
+}
+
+// The outbox is trusted, but a row naming another team's memory still
+// touches only its own team.
+func TestAnotherTeamsMemoryIsLeftAlone(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	o := w.owners()
+	other := w.team("globex")
+	theirs := w.remember("theirs", db.InsertMemoryParams{TeamID: other.ID, Scope: "user", UserID: &o.person, Text: "Works in CET."})
+	w.drained()
+
+	w.enqueue(o.team.ID, "memory", theirs.ID)
+	w.drained()
+	if _, _, found := w.embedding(theirs.ID); !found {
+		t.Error("a row under one team deleted another team's embedding")
+	}
+}
+
+// A vector made for another EMBEDDING_DIMENSIONS is made again, even when the
+// model's name and the text are the same.
+func TestAnEmbeddingOfAnotherWidthIsMadeAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	o := w.owners()
+	ist := o.personMemory(w, "ist", "Works in IST.")
+	w.drained()
+
+	w.exec("UPDATE memory_embeddings SET embedding = embedding[1:1] WHERE memory_id = $1", ist.ID)
+	w.enqueue(o.team.ID, "memory", ist.ID)
+	w.drained()
+	if _, vector, _ := w.embedding(ist.ID); !slices.Equal(vector, vectorOf(testModel, "Works in IST.")) {
+		t.Errorf("the embedding is %v, want the full vector made again", vector)
+	}
+}
+
+func TestUnlinkingNeedsAnEdgeType(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	o := w.owners()
+	err := w.graph.UnlinkOthers(t.Context(), o.team.ID, Ref{Label: LabelMemory, ID: uuid.New()}, o.team.ID)
+	if err == nil || !strings.Contains(err.Error(), "at least one edge type") {
+		t.Errorf("an unlink with no edge type: err = %v, want it refused before Cypher is written", err)
 	}
 }
 

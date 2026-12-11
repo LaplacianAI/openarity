@@ -61,11 +61,19 @@ func (q *Queries) ActiveInChain(ctx context.Context, arg ActiveInChainParams) ([
 }
 
 const deleteMemoryEmbedding = `-- name: DeleteMemoryEmbedding :exec
-DELETE FROM memory_embeddings WHERE memory_id = $1
+DELETE FROM memory_embeddings e USING memories m
+WHERE e.memory_id = m.id AND m.team_id = $1 AND m.id = $2
 `
 
-func (q *Queries) DeleteMemoryEmbedding(ctx context.Context, memoryID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteMemoryEmbedding, memoryID)
+type DeleteMemoryEmbeddingParams struct {
+	TeamID   uuid.UUID
+	MemoryID uuid.UUID
+}
+
+// Only the team's own: memory_embeddings has no team, so it is read through
+// memories. A memory deleted took its row with it, by cascade.
+func (q *Queries) DeleteMemoryEmbedding(ctx context.Context, arg DeleteMemoryEmbeddingParams) error {
+	_, err := q.db.Exec(ctx, deleteMemoryEmbedding, arg.TeamID, arg.MemoryID)
 	return err
 }
 
@@ -159,20 +167,23 @@ func (q *Queries) GetMemory(ctx context.Context, arg GetMemoryParams) (Memory, e
 }
 
 const getMemoryEmbeddingFingerprint = `-- name: GetMemoryEmbeddingFingerprint :one
-SELECT model, content_sha256 FROM memory_embeddings WHERE memory_id = $1
+SELECT model, content_sha256, cardinality(embedding)::int AS dimensions
+FROM memory_embeddings WHERE memory_id = $1
 `
 
 type GetMemoryEmbeddingFingerprintRow struct {
 	Model         string
 	ContentSha256 []byte
+	Dimensions    int32
 }
 
 // What a person's or a conversation's memory was last embedded from, so the
-// projector embeds it again only when the text or the model changed.
+// projector embeds it again only when the text, the model or its width
+// changed.
 func (q *Queries) GetMemoryEmbeddingFingerprint(ctx context.Context, memoryID uuid.UUID) (GetMemoryEmbeddingFingerprintRow, error) {
 	row := q.db.QueryRow(ctx, getMemoryEmbeddingFingerprint, memoryID)
 	var i GetMemoryEmbeddingFingerprintRow
-	err := row.Scan(&i.Model, &i.ContentSha256)
+	err := row.Scan(&i.Model, &i.ContentSha256, &i.Dimensions)
 	return i, err
 }
 

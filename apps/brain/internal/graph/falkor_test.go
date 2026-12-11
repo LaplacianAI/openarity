@@ -404,7 +404,8 @@ func TestAVectorOnALabelWithNoIndexIsRefused(t *testing.T) {
 			t.Errorf("%s: err = %v", label, err)
 		}
 	}
-	for _, label := range embeddedLabels {
+	for _, e := range embeddedLabels {
+		label := e.label
 		n := bare(label)
 		n.Embedding = []float32{1, 0, 0}
 		if err := g.PutNode(t.Context(), team, n); err != nil {

@@ -1112,7 +1112,7 @@ func TestAnEntityTheProjectorDoesNotKnowIsKeptAndReported(t *testing.T) {
 	}
 }
 
-// The six names in the switch are the six the constraint allows. Each is
+// The names in the switch are every name the constraint allows. Each is
 // written here by the trigger that owns it, never by this test, so a renamed
 // entity in a migration fails here.
 func TestTheProjectorKnowsEveryEntityTheTriggersWrite(t *testing.T) {
