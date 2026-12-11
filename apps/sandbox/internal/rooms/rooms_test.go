@@ -143,7 +143,7 @@ func (f *fakeEngine) CreateNetwork(_ context.Context, name string, labels map[st
 	f.mu.Lock()
 	f.calls++
 	defer f.mu.Unlock()
-	f.networks[name] = &docker.Network{Name: name, Labels: labels, Internal: true, Containers: map[string]docker.Member{}}
+	f.networks[name] = &docker.Network{Name: name, Labels: labels, Internal: true, Containers: map[string]docker.Member{}, Created: time.Now()}
 	return nil
 }
 
