@@ -248,12 +248,10 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
 
    sandboxd pulls the room image itself, the first time a room starts from
    it, and only from `SANDBOXD_IMAGES` (default
-   `ghcr.io/laplacianai/openarity-sandbox`). To have it ready before that,
-   set `SANDBOXD_PULL=ghcr.io/laplacianai/openarity-sandbox:latest` in the
-   same `.env`: it is pulled in the background at start. The standard room
-   image is the same repository's `:latest-standard` (about 4 GB unpacked),
-   which the default `SANDBOXD_IMAGES` allows too; list both, comma
-   separated, to keep both across restarts.
+   `ghcr.io/laplacianai/openarity-sandbox`). The brain asks for the image
+   built from its own commit, `:sha-<commit>` and the standard
+   `:sha-<commit>-standard` (about 4 GB unpacked), which the default allows.
+   Leave `SANDBOXD_PULL` unset here (see below).
 
 3. As `openarity`, let the brain dial that one address, beside SearXNG's if
    it is there, in its `deployment/.env`:
@@ -273,12 +271,13 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
    ```
 
 To update it, pull its checkout and `up -d --build` again; a newer room image
-is pulled by the first room that needs it. Pruning runs after a pull and once
-after the start-up pulls. What sandboxd pulled or found in the last day is
-kept, in memory only: after a restart only images a room or `SANDBOXD_PULL`
-names are kept, so list both the standard and lite variants there. Every image
-under `SANDBOXD_IMAGES` is pruned: name room-image repositories only. The rule
-is in [apps/sandbox/AGENTS.md](../../apps/sandbox/AGENTS.md). A pull request
+is pulled by the first room that needs it. Pruning keeps what a room names and
+what sandboxd used in the last day (a restart forgets the day; the next room
+then pulls once). `SANDBOXD_PULL` is only for references that never move, such
+as a digest: a `:latest` there goes stale and is kept for good. Every image
+under `SANDBOXD_IMAGES` is pruned, so name room-image repositories only, and
+keep teams' own images in a registry. The rule is in
+[apps/sandbox/AGENTS.md](../../apps/sandbox/AGENTS.md). A pull request
 deployed to staging can read the brain's environment, the sandboxd token among
 the team's secrets with it, and so can make rooms: keep the budget small and
 the token staging's own.

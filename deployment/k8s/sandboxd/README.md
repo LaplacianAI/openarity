@@ -60,15 +60,15 @@ arrangement sandboxd runs in.
 - **sandboxd pulls its rooms' images from a registry**, only from
   `SANDBOXD_IMAGES` (default `ghcr.io/laplacianai/openarity-sandbox`). The
   daemon has to reach the registry, and the first start of an image is slow:
-  list it in `SANDBOXD_PULL` to have it pulled at start. The standard room
-  image, `:latest-standard` and `:sha-<commit>-standard` of the same
-  repository, is about 4 GB unpacked, and the default allows it. Pruning
-  runs after a pull and once after the start-up pulls. What sandboxd pulled
-  or found in the last day is kept, in memory only: after a pod restart only
-  images a room or `SANDBOXD_PULL` names are kept, so list both the standard
-  and lite variants there. Every image under `SANDBOXD_IMAGES` is pruned:
-  name room-image repositories only (the rule is in
-  [apps/sandbox/AGENTS.md](../../../apps/sandbox/AGENTS.md)). `npx -y
+  expect one slow pull per new brain commit. The standard room image,
+  `:sha-<commit>-standard` of the same repository, is about 4 GB unpacked, and
+  the default allows it. Pruning keeps what a room names and what sandboxd
+  used in the last day (a restart forgets the day; the next room then pulls
+  once). `SANDBOXD_PULL` is only for references that never move, such as a
+  digest: a `:latest` there goes stale and is kept for good. Every image under
+  `SANDBOXD_IMAGES` is pruned, so name room-image repositories only, and keep
+  teams' own images in a registry. The rule is in
+  [apps/sandbox/AGENTS.md](../../../apps/sandbox/AGENTS.md). `npx -y
   pkg@version` inside a room needs the room's egress list to reach npm.
 
 ## How it is put together

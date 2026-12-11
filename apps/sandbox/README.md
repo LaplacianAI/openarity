@@ -48,7 +48,8 @@ and keeps the last 4 KiB. A room's image must be under a repository prefix in
 create is refused with `422` before anything is made; sandboxd pulls an
 allowed image it does not have when the room starts, and answers `503`
 naming the image if it cannot. `SANDBOXD_PULL` lists images to pull in the
-background at start. After each pull, and once those are done, sandboxd
+background at start, if missing, and always keep, so only references that
+never move. After each pull, and once those are done, sandboxd
 removes the images under `SANDBOXD_IMAGES` that nothing needs (the rule is in
 [AGENTS.md](AGENTS.md)), so `SANDBOXD_IMAGES` must name room-image
 repositories only. Deploy it with `deployment/docker-compose.sandboxd.yml`, or
