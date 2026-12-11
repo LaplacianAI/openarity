@@ -119,6 +119,7 @@ export function memoryFacts(item: Pick<Improvement, "kind" | "memory" | "changes
     case "memory_new":
       return row("Remembers", text?.after ?? wording);
     default:
+      // Not a memory kind: there is no fact to show.
       return [];
   }
 }

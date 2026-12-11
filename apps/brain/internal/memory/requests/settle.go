@@ -337,10 +337,10 @@ func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *
 	return settled{status: statusKept, memory: &m.ID}, nil
 }
 
-// expects is every memory proposal's expectation. The dashboard leaves this
+// memoryExpects is every memory proposal's expectation. The dashboard leaves this
 // sentence out of the card, matching it word for word (MEMORY_EXPECTS in its
 // lib/improvements.ts), so a change here changes it there too.
-const expects = "Runs that reach this memory know it without being told again."
+const memoryExpects = "Runs that reach this memory know it without being told again."
 
 // propose puts any other memory in the Improvements queue: a new one, an
 // edit of the memory it replaces or corrects, or a drop of one that was
@@ -356,7 +356,7 @@ func (s *Sorter) propose(ctx context.Context, st settling, why string, d memory.
 
 	n := proposals.Proposed{
 		TeamID: req.TeamID, Why: orSaid(why, "A run asked to remember this."),
-		Hypothesis: expects,
+		Hypothesis: memoryExpects,
 		Outsider:   req.Outsider, MemoryRequestID: &req.ID,
 	}
 	if req.RunID != nil {

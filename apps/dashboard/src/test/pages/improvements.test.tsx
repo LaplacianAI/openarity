@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import type { Improvement } from "@/api/types";
+import { MEMORY_EXPECTS } from "@/lib/improvements";
 import { brain, choose, pageOf, type Seen, showAt, TEAM, team } from "@/test/brain";
 
 const { Route } = await import("@/routes/ui.improvements");
@@ -820,7 +821,7 @@ describe("a memory proposal", () => {
       agent: null,
       scope: null,
       why: "Said in the release thread.",
-      hypothesis: "Runs that reach this memory know it without being told again.",
+      hypothesis: MEMORY_EXPECTS,
       changes: [
         { field: "text", type: "text", before: null, after: "Prod runs on GKE." },
         { field: "always", type: "value", before: "off", after: "on" },
