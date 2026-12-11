@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -28,7 +30,29 @@ const (
 	filesPerRun = 10
 	// maxCaption is Telegram's caption, the shortest a platform takes.
 	maxCaption = 1024
+
+	// maxRefusal is the most of a channel's refusal the model is told, in
+	// runes: enough for any platform's error, short enough that a provider's
+	// free text cannot fill the prompt.
+	maxRefusal = 200
+
+	// What became of a file reply, as replies_status_known has it.
+	replyPending = "pending"
+	replySent    = "sent"
+	replyFailed  = "failed"
 )
+
+// filePoll is how send_file waits for a channel's answer to a file: up to
+// wait, looking first after every, then less often, up to at most. It polls
+// rather than being told: the sender runs in any worker, and a file takes a
+// few reads.
+type filePoll struct {
+	wait, every, at time.Duration
+}
+
+// defaultFilePoll waits long enough for an upload of a few megabytes and
+// short enough to keep the run moving.
+var defaultFilePoll = filePoll{wait: 20 * time.Second, every: 250 * time.Millisecond, at: time.Second}
 
 // FileSendStore is what handing a person a file takes: the file, looked up
 // within the conversation, and the reply that posts it to a channel.
@@ -36,6 +60,7 @@ type FileSendStore interface {
 	GetAttachmentInSession(ctx context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error)
 	InsertFileReply(ctx context.Context, arg db.InsertFileReplyParams) (int64, error)
 	FileReplyExists(ctx context.Context, arg db.FileReplyExistsParams) (bool, error)
+	GetFileReplyStatus(ctx context.Context, arg db.GetFileReplyStatusParams) (db.GetFileReplyStatusRow, error)
 	CountRunFilesSent(ctx context.Context, runID uuid.UUID) (int64, error)
 	GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) (db.GetSessionFileReachRow, error)
 }
@@ -51,6 +76,8 @@ type FileSends struct {
 	// that sends no files.
 	MaxFile func(provider string) int64
 	Logger  *slog.Logger
+	// poll stands in for defaultFilePoll in a test.
+	poll *filePoll
 }
 
 // sendFile is the tool. toChannel is a run answering a channel, whose file
@@ -66,6 +93,7 @@ type sendFile struct {
 	maxFile   int64  // the most the channel takes, when toChannel
 	note      func(ctx context.Context, kind string, payload any) error
 	kick      func(callID string)
+	poll      filePoll
 	// sent counts this attempt's tries at a file that was found, on top of
 	// the files sent before a resume.
 	sent atomic.Int64
@@ -127,11 +155,20 @@ func (s *sendFile) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		return "", fmt.Errorf("this run has tried to send %d files, the most one run sends; say where the rest are instead", filesPerRun)
 	}
 
+	said := fmt.Sprintf("Sent %s (%s, %s) to the person.", row.Filename, row.MediaType, sizeOf(row.SizeBytes))
 	if s.toChannel {
 		if err := s.post(ctx, call, id, caption); err != nil {
 			return "", err
 		}
+		// Queued is not sent: the channel may still refuse the file, and
+		// a model told it went says so to a person who never gets it.
+		if said, err = s.outcome(ctx, call, row.Filename, said); err != nil {
+			return "", err
+		}
 	}
+	// A file not confirmed yet is still recorded: its reply is queued and
+	// the sender keeps trying, so the conversation holds it as sent, while
+	// the model is told not to say it arrived.
 	event := stream.FileSent{
 		ToolCallID: call, Caption: caption,
 		File: stream.File{ID: row.ID.String(), Filename: row.Filename, MediaType: row.MediaType, Size: row.SizeBytes},
@@ -146,7 +183,83 @@ func (s *sendFile) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		s.logger.WarnContext(ctx, "file sent; its file_sent event was not recorded",
 			"run", s.run.ID, "call", call, "err", err.Error())
 	}
-	return fmt.Sprintf("Sent %s (%s, %s) to the person.", row.Filename, row.MediaType, sizeOf(row.SizeBytes)), nil
+	return said, nil
+}
+
+// outcome waits for the channel's answer to the call's file reply. Sent is
+// sent; one given up is an error naming the channel's reason, so the model
+// tells the person instead of telling them it went; one still being tried
+// when the wait ends is on its way, and the model is told not to say it
+// arrived.
+func (s *sendFile) outcome(ctx context.Context, call, name, sent string) (string, error) {
+	end := time.NewTimer(s.poll.wait)
+	defer end.Stop()
+	every := s.poll.every
+	for {
+		st, err := s.store.GetFileReplyStatus(ctx, db.GetFileReplyStatusParams{RunID: s.run.ID, CallID: call})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("%s could not be confirmed: its reply is gone; do not tell the person it arrived", name)
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s could not be confirmed: %w; do not tell the person it arrived", name, err)
+		}
+		switch st.Status {
+		case replySent:
+			return sent, nil
+		case replyFailed:
+			return "", fmt.Errorf("%s was not sent; %s. It is in this conversation on the dashboard: "+
+				"tell the person it did not reach them, and why", name, reason(st.LastError))
+		}
+		// Pending, or a status this does not know: no answer yet.
+		wait := time.NewTimer(every)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return "", fmt.Errorf("%s was queued, but the run stopped before it was sent: %w", name, ctx.Err())
+		case <-end.C:
+			wait.Stop()
+			msg := fmt.Sprintf("%s is on its way to the person but not confirmed yet", name)
+			if st.LastError != nil {
+				msg += "; the last try failed: " + reason(st.LastError)
+			}
+			return msg + ". Do not tell them it arrived; say it is being sent.", nil
+		case <-wait.C:
+		}
+		every = min(every*2, s.poll.at)
+	}
+}
+
+// reason is a reply's last error as the model is told it: the channel's own
+// words, from a provider's free text as much as a code, so on one line,
+// with no control or format characters, cut short, and quoted as what the
+// channel said rather than words to the model. The sender's ErrUnsendable
+// prefix marks a give-up, which failed already says.
+func reason(last *string) string {
+	if last == nil {
+		return "the channel gave no reason"
+	}
+	text := strings.TrimSpace(strings.TrimPrefix(oneLine(unformatted(*last)), gateway.ErrUnsendable.Error()+":"))
+	if r := []rune(text); len(r) > maxRefusal {
+		text = strings.TrimSpace(string(r[:maxRefusal])) + "…"
+	}
+	if text == "" {
+		return "the channel gave no reason"
+	}
+	return fmt.Sprintf("the channel said %q", text)
+}
+
+// unformatted is s without control or format characters (zero-width, bidi),
+// a line break and a tab kept as the white space oneLine joins.
+func unformatted(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // post queues the file for the run's channel and has it sent now. None
@@ -228,9 +341,13 @@ func (b *Builder) sendFileFor(ctx context.Context, run db.Run, l Lineage) (agent
 	}
 	s := &sendFile{
 		store: b.sends.Store, logger: b.sends.Logger, run: run, toChannel: toChannel, provider: reach.Provider, maxFile: maxFile,
+		poll: defaultFilePoll,
 		note: func(ctx context.Context, kind string, p any) error { return b.note(ctx, run.ID, l.Worker, kind, p) },
 	}
 	s.sent.Store(sent)
+	if b.sends.poll != nil {
+		s.poll = *b.sends.poll
+	}
 	if b.kickFile != nil {
 		s.kick = func(call string) { b.kickFile(run.ID, call) }
 	}
