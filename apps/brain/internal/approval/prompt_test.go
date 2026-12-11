@@ -77,3 +77,18 @@ func TestTimeLeft(t *testing.T) {
 		}
 	}
 }
+
+// A prompt's words are the agent's, trimmed, or a line saying a call waits:
+// never empty, so a prompt stored with them is always laid out.
+func TestAPromptAlwaysSaysSomething(t *testing.T) {
+	t.Parallel()
+
+	if got := Said("  May I?\n"); got != "May I?" {
+		t.Errorf("Said = %q, want the agent's words trimmed", got)
+	}
+	for _, said := range []string{"", " \n\t"} {
+		if got := Said(said); got == "" || !strings.HasPrefix(PromptText(said, nil, time.Now()), got+"\n\n") {
+			t.Errorf("Said(%q) = %q, want the line the text opens with", said, got)
+		}
+	}
+}

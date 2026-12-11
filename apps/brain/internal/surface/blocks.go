@@ -25,7 +25,23 @@ const (
 	// BlockChoice is a ChoicePicker, which a channel with controls draws as
 	// buttons, a menu or a poll.
 	BlockChoice Kind = "choice"
+
+	// The kinds below are the brain's own messages, an approval's or a
+	// delegate's, built in Go: show's catalogue never makes them.
+
+	// BlockHeader is a short title, in Text: "Approve Bash?".
+	BlockHeader Kind = "header"
+	// BlockContext is a small line beside the words, in Text: who speaks,
+	// how long is left, how to answer by typing.
+	BlockContext Kind = "context"
+	// BlockFields is label and value pairs, in Fields: a call's arguments.
+	BlockFields Kind = "fields"
 )
+
+// Field is one label and its value; a value with no label stands alone.
+type Field struct {
+	Label, Value string
+}
 
 // Block is one piece of a surface as a chat shows it: a channel draws the
 // kinds it knows and writes Text for the rest, so it never needs the tree.
@@ -37,6 +53,7 @@ type Block struct {
 	Columns []string
 	Rows    [][]string
 	Choice  *Choice
+	Fields  []Field
 }
 
 // Choice is a ChoicePicker: its question, its options in order, and whether
@@ -152,12 +169,33 @@ func (s Surface) choiceOf(c component) *Choice {
 	return ch
 }
 
-// Detail is the detail of a reply that shows a surface: the createSurface
-// message, and the delegate whose it is, which the reply's text names; empty
-// for the run answering. The runtime writes it and the gateway reads it.
+// Detail is the detail of a step a run told its person: the createSurface
+// message of one that shows a surface, and the delegate whose it is, which
+// the reply's text names before its words; empty for the run answering. A
+// delegate's words carry By alone. The runtime writes it and the gateway
+// reads it.
 type Detail struct {
-	Surface json.RawMessage `json:"surface"`
+	Surface json.RawMessage `json:"surface,omitempty"`
 	By      string          `json:"by,omitempty"`
+}
+
+// SaidBy is a delegate's words as its reply's text carries them, its name
+// first, for a platform that draws nothing apart; the words alone for the
+// run answering. SplitSaid reads it back.
+func SaidBy(by, words string) string {
+	if by == "" {
+		return words
+	}
+	return by + ": " + words
+}
+
+// SplitSaid is a reply's text SaidBy wrote, as the name to draw on a line of
+// its own and the words under it: the name once taken off, and on one line.
+func SplitSaid(by, text string) (name, words string) {
+	if by == "" {
+		return "", text
+	}
+	return oneLine(by), strings.TrimPrefix(text, SaidBy(by, ""))
 }
 
 // FromDetail reads a reply's detail back into its surface, checked again as

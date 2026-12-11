@@ -68,6 +68,31 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   first tick. The poll stays once answered, as WhatsApp cannot take one
   back, and shows the vote, so the first is told nothing more; a later vote
   is told in the chat, which has nowhere private.
+- **The brain's own messages are laid out as blocks.** An approval prompt is
+  a header, the agent's words (`approval.Prompt.Said`, a line saying a call
+  waits when it said nothing, so only a prompt stored before has none), each
+  request's line and its arguments as fields; a delegate's words are its
+  name on a line of its own (`surface.Detail.By`; its text still prefixed,
+  by `surface.SaidBy`, for a platform that draws nothing). The gateway builds
+  them (`Outbound.Blocks`) and each provider draws them its own way: Slack as
+  Block Kit (every line but the words plain text, so no argument is a
+  mention; past 50 blocks, buttons included, as words), Telegram with its
+  marks escaped, WhatsApp with its marks, and words holding a mark of their
+  own (`create_issue`) as code, since WhatsApp has no escape.
+- **A settled message is redrawn from what was stored, never from what Slack
+  hands back.** Slack's markdown block runs single line breaks together, and
+  Slack hands a tapped message's markdown back with every line break turned
+  into spaces (both seen on staging, 2026-12-11), so each part is its own
+  block, and a settling tap's notice carries the reply it answers as stored
+  (`ReplyNotice.Original`): the surface a choice was on, or the prompt the
+  tapped message showed, found by where it was posted (`Answer.Message`,
+  Slack's `<channel>:<ts>`, matched to `posted_ref` in the tapped channel),
+  since a request still waiting is listed again by every later prompt. Slack
+  redraws it with the outcome in place of the controls and without the code
+  and time left. Telegram and WhatsApp settle as before. A notice written
+  before falls back to the words Slack handed back, and so does an approval
+  sent in parts, past what one message holds: the sender keeps where its
+  first part landed, and its buttons are under the last.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

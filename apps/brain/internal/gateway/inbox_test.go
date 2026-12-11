@@ -27,6 +27,10 @@ type inboxStore struct {
 	// run that is not waiting.
 	asking   []db.Approval
 	requeued *db.RequeueAnsweredRow
+	// prompts is each prompt as stored, by promptKey: where it was posted,
+	// its run and a request it asked. promptAsks counts the lookups.
+	prompts    map[db.GetApprovalPromptParams]db.GetApprovalPromptRow
+	promptAsks int
 	// roomWaits is how many waits for sandbox room the active run's tree
 	// has open; roomEnded, each EndTreeRoomWaits asked.
 	roomWaits  int64
@@ -1187,6 +1191,14 @@ func (f *inboxStore) GetApproval(context.Context, db.GetApprovalParams) (db.Appr
 
 func (f *inboxStore) GetOwnApprovalByCode(context.Context, db.GetOwnApprovalByCodeParams) (db.Approval, error) {
 	return db.Approval{}, pgx.ErrNoRows
+}
+
+func (f *inboxStore) GetApprovalPrompt(_ context.Context, arg db.GetApprovalPromptParams) (db.GetApprovalPromptRow, error) {
+	f.promptAsks++
+	if row, ok := f.prompts[arg]; ok {
+		return row, nil
+	}
+	return db.GetApprovalPromptRow{}, pgx.ErrNoRows
 }
 
 func (f *inboxStore) DecideApproval(context.Context, db.DecideApprovalParams) (db.Approval, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
@@ -169,12 +170,10 @@ func (r *replying) delegate() string {
 }
 
 // prefix is what a delegate's words carry on a channel: its agent's name, as
-// they are its own. A root's carry nothing.
+// they are its own, in the form surface.SplitSaid reads back. A root's carry
+// nothing.
 func (r *replying) prefix() string {
-	if d := r.delegate(); d != "" {
-		return d + ": "
-	}
-	return ""
+	return surface.SaidBy(r.delegate(), "")
 }
 
 // post queues what was said for the tree's channel and has it sent now. The
@@ -182,6 +181,14 @@ func (r *replying) prefix() string {
 // trace and counted, and the model is told it did not reach the person, not
 // to try again: the event stands as the record of what it meant to say.
 func (r *replying) post(ctx context.Context, seq int32, text string, detail []byte) error {
+	if by := r.delegate(); detail == nil && by != "" {
+		// Whose words they are, so a platform draws the name apart from
+		// them; Text still starts with it, for one that draws nothing.
+		var err error
+		if detail, err = json.Marshal(surface.Detail{By: by}); err != nil {
+			return fmt.Errorf("it did not reach the person: %w", err)
+		}
+	}
 	n, err := r.store.InsertSaidReply(ctx, db.InsertSaidReplyParams{
 		RunID: r.run.ID, EventSeq: seq, Text: r.prefix() + text, Detail: detail,
 	})

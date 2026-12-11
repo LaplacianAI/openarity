@@ -1,9 +1,13 @@
 package runtime
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -36,6 +40,81 @@ func TestAWaitingRunAsksItsPersonInTheirConversation(t *testing.T) {
 	want := approval.PromptRequest{ID: a.req.ID.String(), Code: "7K2F", Tool: "github__create_issue", Summary: "title: Disk full", Ask: true}
 	if r := p.detail.Requests; len(r) != 1 || r[0].ID != want.ID || r[0].Code != want.Code || !r[0].Ask || r[0].Summary != want.Summary {
 		t.Errorf("the prompt's requests are %+v, want %+v", r, want)
+	}
+	// The agent's words apart from the footer, for a platform to draw them.
+	if p.detail.Said != "I'd like to open an issue about the full disk. OK?" {
+		t.Errorf("the prompt's words are %q, want the agent's alone", p.detail.Said)
+	}
+	// A tap that answers the request finds the prompt the tapped message
+	// showed, by where it was posted, to redraw it.
+	// Posted as the sender posts it: claimed, then its first part marked sent
+	// with where it landed, as the provider's Posted read it.
+	claimed, err := a.store.ClaimDueReplies(t.Context(), db.ClaimDueRepliesParams{LeaseSeconds: 60, BatchSize: 10})
+	if err != nil {
+		t.Fatalf("claim the prompt: %v", err)
+	}
+	var channel uuid.UUID
+	for _, r := range claimed {
+		if r.Kind != "approval" {
+			continue
+		}
+		posted := "C1:1.000001"
+		if n, err := a.store.ReplyPartSent(t.Context(), db.ReplyPartSentParams{ID: r.ID, Attempts: r.Attempts, PartsSent: 1, PostedRef: &posted}); err != nil || n != 1 {
+			t.Fatalf("mark the prompt sent: %d, %v", n, err)
+		}
+		channel = r.ChannelID
+	}
+	if channel == uuid.Nil {
+		t.Fatalf("claimed %d replies, none the prompt", len(claimed))
+	}
+	// A later prompt lists the request again, posted as another message.
+	if _, err := a.raw.Exec(t.Context(), `
+		INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, detail, posted_ref, event_seq)
+		SELECT team_id, run_id, session_id, channel_id, kind, 'asked again', detail, 'C1:2.000002', event_seq + 1
+		FROM replies WHERE run_id = $1 AND kind = 'approval'`, a.run.RootRunID); err != nil {
+		t.Fatalf("ask again: %v", err)
+	}
+	lookup := func(channel uuid.UUID, posted, approvalID string) (db.GetApprovalPromptRow, error) {
+		return a.store.GetApprovalPrompt(t.Context(), db.GetApprovalPromptParams{
+			ChannelID: channel, PostedRef: posted, RunID: a.run.RootRunID, ApprovalID: approvalID,
+		})
+	}
+	for posted, want := range map[string]string{"C1:1.000001": p.text, "C1:2.000002": "asked again"} {
+		if row, err := lookup(channel, posted, a.req.ID.String()); err != nil || row.Text != want {
+			t.Errorf("the prompt posted as %s = %q, %v; want %q", posted, row.Text, err, want)
+		}
+	}
+	// Two prompts kept as one message, which Slack never does, give the
+	// newest, not either.
+	if _, err := a.raw.Exec(t.Context(), `
+		INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, detail, posted_ref, event_seq)
+		SELECT team_id, run_id, session_id, channel_id, kind, 'newest', detail, posted_ref, event_seq + 1
+		FROM replies WHERE run_id = $1 AND kind = 'approval' AND posted_ref = 'C1:2.000002'`, a.run.RootRunID); err != nil {
+		t.Fatalf("keep a third: %v", err)
+	}
+	if row, err := lookup(channel, "C1:2.000002", a.req.ID.String()); err != nil || row.Text != "newest" {
+		t.Errorf("two prompts as one message = %q, %v; want the newest", row.Text, err)
+	}
+	for name, miss := range map[string]func() error{
+		"another request": func() error { _, err := lookup(channel, "C1:1.000001", uuid.NewString()); return err },
+		"another message": func() error { _, err := lookup(channel, "C1:3.000003", a.req.ID.String()); return err },
+		"another channel": func() error { _, err := lookup(uuid.New(), "C1:1.000001", a.req.ID.String()); return err },
+	} {
+		if err := miss(); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: %v, want no prompt", name, err)
+		}
+	}
+}
+
+// An agent that says nothing before a call that asks still has its prompt
+// laid out: the line the text opens with is kept as its words.
+func TestAPromptWithNoWordsIsStillLaidOut(t *testing.T) {
+	a := waitingIn(t, "member", false)
+	a.park(t, "  ")
+
+	p := a.prompts(t)[0]
+	if p.detail.Said != approval.Said("") || !strings.HasPrefix(p.text, approval.Said("")+"\n\n") {
+		t.Errorf("said %q, text %q; want the text's opening line as its words", p.detail.Said, p.text)
 	}
 }
 

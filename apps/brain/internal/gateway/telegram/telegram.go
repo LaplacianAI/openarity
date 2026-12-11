@@ -328,6 +328,11 @@ func (provider) Reply(
 	if err != nil {
 		return nil, err
 	}
+	if out.Blocks != nil {
+		// The brain's own message laid out, in place of Text, which says
+		// the same in words.
+		out.Text = blocksText(out.Blocks)
+	}
 	switch {
 	case out.Kind == "notice" && out.Notice != nil && len(out.Notice.Handle) > 0:
 		return tapNotice(token, chatID, thread, out)

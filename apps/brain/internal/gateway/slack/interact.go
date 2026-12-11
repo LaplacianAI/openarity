@@ -73,15 +73,18 @@ type interaction struct {
 	} `json:"channel"`
 	Container struct {
 		ChannelID   string `json:"channel_id"`
+		MessageTS   string `json:"message_ts"`
 		ThreadTS    string `json:"thread_ts"`
 		IsEphemeral bool   `json:"is_ephemeral"`
 	} `json:"container"`
 	Message struct {
 		ThreadTS string `json:"thread_ts"`
 		Text     string `json:"text"`
-		Blocks   []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+		// Blocks is the tapped message as Slack echoes it. Text stays raw: a
+		// markdown block's is a string, a header's or a section's an object.
+		Blocks []struct {
+			Type string          `json:"type"`
+			Text json.RawMessage `json:"text"`
 		} `json:"blocks"`
 	} `json:"message"`
 	Actions []struct {
@@ -124,6 +127,9 @@ type handle struct {
 	// Original is the words of the message that was tapped, clipped, so the
 	// outcome can be written under them. A modal submission has none.
 	Original string `json:"original,omitempty"`
+	// Message is the tapped message, "<channel>:<ts>", carried into the
+	// decline form so its submission names it too.
+	Message string `json:"message,omitempty"`
 }
 
 // modalState is the decline modal's private_metadata. A view_submission does
@@ -133,6 +139,7 @@ type modalState struct {
 	Kind     gateway.SessionKind `json:"kind"`
 	Approval string              `json:"approval"`
 	URL      string              `json:"url"`
+	Message  string              `json:"message,omitempty"`
 }
 
 // parseInteraction reads what Slack posts to the Interactivity Request URL:
@@ -191,9 +198,10 @@ func tapOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
 	if !ok {
 		return gateway.Result{}, nil
 	}
+	message := p.message()
 	raw, err := json.Marshal(handle{
 		ResponseURL: p.ResponseURL, TriggerID: p.TriggerID, Ref: session.Ref, Kind: session.Kind,
-		Original: p.original(),
+		Original: p.original(), Message: message,
 	})
 	if err != nil {
 		return gateway.Result{}, fmt.Errorf("slack: %w", err)
@@ -206,7 +214,7 @@ func tapOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, error) {
 		SentAt:     req.ReceivedAt,
 	}
 	if decision != "" {
-		in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw}
+		in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Message: message, Handle: raw}
 	} else {
 		in.Choice = &gateway.Choice{Surface: ref, Options: at, Handle: raw}
 	}
@@ -245,9 +253,36 @@ func submissionOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, e
 		Session:    gateway.Session{Ref: m.Ref, Kind: m.Kind},
 		Text:       "Decline",
 		SentAt:     req.ReceivedAt,
-		Answer:     &gateway.Answer{ApprovalID: m.Approval, Decision: gateway.Decline, Reason: reason, Handle: raw},
+		Answer:     &gateway.Answer{ApprovalID: m.Approval, Decision: gateway.Decline, Reason: reason, Message: m.message(), Handle: raw},
 	}}}, nil
 }
+
+// message is the tapped message as postedRef names it, "<channel>:<ts>";
+// empty for one that names no usable channel or ts.
+func (p *interaction) message() string {
+	return messageRef(p.Container.ChannelID, p.Container.MessageTS)
+}
+
+// messageRef names a message as both sides of a tap read it: postedRef from
+// a post's answer, as the sender keeps it, and a tap from its container.
+// Empty for a channel or ts Slack would not send.
+func messageRef(channel, ts string) string {
+	if !channelPattern.MatchString(channel) || !tsPattern.MatchString(ts) {
+		return ""
+	}
+	return channel + ":" + ts
+}
+
+// checkedRef is a ref messageRef wrote, read back from where it was kept,
+// checked again: empty for one that does not read as one.
+func checkedRef(ref string) string {
+	channel, ts, _ := strings.Cut(ref, ":")
+	return messageRef(channel, ts)
+}
+
+// message is the message the form was opened from, as the submission
+// carries it back.
+func (m modalState) message() string { return checkedRef(m.Message) }
 
 // original is the tapped message's words, as kept in a handle: its markdown
 // blocks, which are what Reply drew (an approval's one, a surface's each), or
@@ -255,8 +290,12 @@ func submissionOf(p *interaction, req gateway.WebhookRequest) (gateway.Result, e
 func (p *interaction) original() string {
 	var words []string
 	for _, b := range p.Message.Blocks {
-		if b.Type == "markdown" && strings.TrimSpace(b.Text) != "" {
-			words = append(words, strings.TrimSpace(b.Text))
+		var s string
+		if b.Type != "markdown" || json.Unmarshal(b.Text, &s) != nil {
+			continue
+		}
+		if s = strings.TrimSpace(s); s != "" {
+			words = append(words, s)
 		}
 	}
 	if len(words) == 0 {

@@ -316,6 +316,11 @@ type Outbound struct {
 	// Surface is what a run showed, for a platform that draws it; Text
 	// already says it in words, so a platform that draws nothing sends Text.
 	Surface *Shown
+	// Blocks is the brain's own message laid out, for a platform that
+	// draws it: an approval (a header, the agent's words, each request's
+	// line and arguments) or a delegate's words (its name, then them). Nil
+	// for a message that is its Text alone. Text says the same in words.
+	Blocks []surface.Block
 }
 
 // Shown is a surface as a provider draws it: its blocks, in order, and the
@@ -356,6 +361,21 @@ type ReplyNotice struct {
 	// Form asks for the reason before declining: the request a form the
 	// platform opens is for. Only for DeclineAsk.
 	Form *approval.PromptRequest `json:"form,omitempty"`
+	// Original is the reply a settling tap answered, as it was stored: a
+	// platform that replaces the tapped message redraws it from this, never
+	// from the words it hands back, which may have lost their line breaks.
+	// Nil for a notice written before it was kept.
+	Original *Settled `json:"original,omitempty"`
+	// Drawn is Original read as the sender reads a reply: its blocks and
+	// what it showed. Set as the notice is sent, never stored.
+	Drawn *Outbound `json:"-"`
+}
+
+// Settled is a reply as it was stored: its kind, its words and its detail.
+type Settled struct {
+	Kind   string          `json:"kind"`
+	Text   string          `json:"text"`
+	Detail json.RawMessage `json:"detail,omitempty"`
 }
 
 type Registry struct {
