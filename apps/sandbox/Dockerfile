@@ -9,7 +9,7 @@
 # --platform=$BUILDPLATFORM pins the build stage to the machine doing the
 # building, so buildx does not run a Go compile under QEMU. Go cross-compiles
 # natively.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 
 WORKDIR /src
 
