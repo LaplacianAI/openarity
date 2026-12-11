@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -301,6 +302,7 @@ type fakeStore struct {
 	released []string
 	jids     []string
 	sent     map[string]string
+	polls    map[string]string
 	// shared is what WhatsAppSharedWords answers for a channel just linked.
 	shared []string
 }
@@ -366,10 +368,22 @@ func (s *fakeStore) RecordWhatsAppPart(_ context.Context, arg db.RecordWhatsAppP
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sent == nil {
-		s.sent = map[string]string{}
+		s.sent, s.polls = map[string]string{}, map[string]string{}
 	}
 	s.sent[arg.ChannelID.String()+"/"+arg.PartID] = arg.MessageID
+	if arg.Poll {
+		s.polls[arg.ChannelID.String()+"/"+arg.MessageID] = arg.PartID
+	}
 	return nil
+}
+
+func (s *fakeStore) WhatsAppPollPart(_ context.Context, arg db.WhatsAppPollPartParams) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if part, ok := s.polls[arg.ChannelID.String()+"/"+arg.MessageID]; ok {
+		return part, nil
+	}
+	return "", pgx.ErrNoRows
 }
 
 func (s *fakeStore) PruneWhatsAppSent(context.Context) error { return nil }
@@ -380,6 +394,7 @@ func (s *fakeStore) snapshot() fakeStore {
 	return fakeStore{
 		pairing: append([]db.SetWhatsAppPairingParams(nil), s.pairing...), linked: append([]db.SetWhatsAppLinkedParams(nil), s.linked...),
 		unpaired: append([]db.SetWhatsAppUnpairedParams(nil), s.unpaired...), released: append([]string(nil), s.released...),
+		sent: maps.Clone(s.sent), polls: maps.Clone(s.polls),
 	}
 }
 

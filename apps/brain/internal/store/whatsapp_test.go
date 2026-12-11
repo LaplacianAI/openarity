@@ -229,6 +229,52 @@ func TestAPartSentIsRememberedOnce(t *testing.T) {
 	}
 }
 
+// A poll's part is found by the message it was sent as, and kept 30 days,
+// since a vote comes long after; a text part is not found that way.
+func TestAPollsPartIsFoundByItsMessageForThirtyDays(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	ch := waChannel(t, s)
+	for _, p := range []db.RecordWhatsAppPartParams{
+		{ChannelID: ch.ID, PartID: "run:7:poll", MessageID: "P1", Poll: true},
+		{ChannelID: ch.ID, PartID: "run:7:0", MessageID: "T1"},
+	} {
+		if err := s.RecordWhatsAppPart(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(msg string) (string, error) {
+		return s.WhatsAppPollPart(t.Context(), db.WhatsAppPollPartParams{ChannelID: ch.ID, MessageID: msg})
+	}
+	if part, err := find("P1"); err != nil || part != "run:7:poll" {
+		t.Fatalf("WhatsAppPollPart(P1) = %q, %v; want the poll's part", part, err)
+	}
+	if _, err := find("T1"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a text part was found as a poll: %v", err)
+	}
+	age := func(d string) {
+		t.Helper()
+		if _, err := s.pool.Exec(t.Context(), `UPDATE whatsapp_sent SET sent_at = now() - $2::interval WHERE channel_id = $1`, ch.ID, d); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PruneWhatsAppSent(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	age("29 days")
+	if _, err := find("P1"); err != nil {
+		t.Errorf("a poll 29 days old was pruned: %v", err)
+	}
+	if _, err := s.WhatsAppPartSent(t.Context(), db.WhatsAppPartSentParams{ChannelID: ch.ID, PartID: "run:7:0"}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a text part 29 days old is still kept: %v", err)
+	}
+	age("31 days")
+	if _, err := find("P1"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a poll 31 days old is still kept: %v", err)
+	}
+}
+
 func containsString(xs []string, want string) bool {
 	for _, x := range xs {
 		if x == want {

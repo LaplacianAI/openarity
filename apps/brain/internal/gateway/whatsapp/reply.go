@@ -55,7 +55,8 @@ type File struct {
 }
 
 // Poll is a single-choice poll: the question, and the options a vote is
-// matched against by their SHA-256, so they are sent exactly as given.
+// matched against by their SHA-256, so they are sent exactly as given. An
+// approval's and a surface's choice of one are both asked this way.
 type Poll struct {
 	Question string   `json:"question"`
 	Options  []string `json:"options"`
@@ -87,17 +88,33 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 	if out.Kind == "file" {
 		return document(to, out)
 	}
-	if strings.TrimSpace(out.Text) == "" {
+	// What a run showed is drawn in place of Text, the same surface in
+	// words: its choice of one as a poll after the words.
+	var poll *Poll
+	if out.Surface != nil {
+		out.Text, poll = surfaceText(out.Surface)
+	}
+	if strings.TrimSpace(out.Text) == "" && poll == nil {
 		return nil, errors.New("whatsapp: an empty reply")
 	}
-	texts := split(Format(out.Text), partRunes)
-	reqs := make([]gateway.OutboundRequest, 0, len(texts))
+	var texts []string
+	if strings.TrimSpace(out.Text) != "" {
+		texts = split(Format(out.Text), partRunes)
+	}
+	reqs := make([]gateway.OutboundRequest, 0, len(texts)+1)
 	for i, text := range texts {
 		p := Part{ID: out.ID + ":" + strconv.Itoa(i), To: to, Text: text}
 		if i == 0 {
 			p.Quote = out.InReplyTo
 		}
 		req, err := request(p)
+		if err != nil {
+			return nil, err
+		}
+		reqs = append(reqs, req)
+	}
+	if poll != nil {
+		req, err := request(Part{ID: out.ID + PollPart, To: to, Poll: poll})
 		if err != nil {
 			return nil, err
 		}

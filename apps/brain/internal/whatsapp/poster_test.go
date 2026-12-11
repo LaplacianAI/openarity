@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,8 +14,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -194,6 +197,47 @@ func TestAPollPartIsSentAsASingleChoicePoll(t *testing.T) {
 	}
 	if _, ok := f.store.sent[ch.String()+"/run-1:1"]; !ok {
 		t.Error("the poll was not recorded as sent")
+	}
+}
+
+// A vote on a surface's poll is a choice on that surface, found by the
+// poll's message; a vote on an approval's poll is still an answer by hash.
+// Only a poll's part is kept to be found that way.
+func TestAVoteOnASurfacesPollIsAChoiceOnIt(t *testing.T) {
+	f, ch, cli := connected(t)
+	post := func(id string) string {
+		t.Helper()
+		body := `{"id":"` + id + `","to":"` + priya.String() + `","poll":{"question":"Pause Digest?","options":["Yes","No"]}}`
+		if err := f.a.Post(t.Context(), ch, gateway.OutboundRequest{URL: gwa.SendURL, Body: []byte(body)}); err != nil {
+			t.Fatalf("Post: %v", err)
+		}
+		return f.store.snapshot().sent[ch.String()+"/"+id]
+	}
+	surfacePoll, approvalPoll := post("run-1:7"+gwa.PollPart), post("run-1:1")
+	text := `{"id":"run-1:8:0","to":"` + priya.String() + `","text":"hi"}`
+	if err := f.a.Post(t.Context(), ch, gateway.OutboundRequest{URL: gwa.SendURL, Body: []byte(text)}); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	if polls := f.store.snapshot().polls; len(polls) != 2 {
+		t.Errorf("kept as polls: %v; want the two polls alone", polls)
+	}
+
+	no := sha256.Sum256([]byte("No"))
+	cli.votes = map[types.MessageID][][]byte{"V1": {no[:]}, "V2": {no[:]}}
+	on := func(id types.MessageID, poll string) *events.Message {
+		return incoming(id, &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{
+			PollCreationMessageKey: &waCommon.MessageKey{ID: proto.String(poll)},
+		}})
+	}
+	cli.emit(on("V1", surfacePoll))
+	cli.emit(on("V2", approvalPoll))
+	eventually(t, "both votes delivered", func() bool { return len(f.receiver.delivered()) == 2 })
+	first, second := f.receiver.delivered()[0][0], f.receiver.delivered()[1][0]
+	if first.Choice == nil || first.Choice.Surface != "run-1:7" || len(first.Choice.Hashes) != 1 || first.Answer != nil {
+		t.Errorf("the surface's vote = %+v %+v; want a choice on run-1:7", first.Choice, first.Answer)
+	}
+	if second.Answer == nil || second.Choice != nil {
+		t.Errorf("the approval's vote = %+v %+v; want an answer", second.Choice, second.Answer)
 	}
 }
 

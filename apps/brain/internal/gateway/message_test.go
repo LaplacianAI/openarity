@@ -207,6 +207,9 @@ func TestValidateBoundsAChoice(t *testing.T) {
 		"no options":         {Choice{Surface: "r:7"}, false, "1 to 12 options"},
 		"thirteen options":   {Choice{Surface: "r:7", Options: append(twelve, 12)}, false, "1 to 12 options"},
 		"also an answer":     {Choice{Surface: "r:7", Options: []int{0}}, true, "one or the other"},
+		"by hash":            {Choice{Surface: "r:7", Hashes: [][]byte{{1}}}, false, ""},
+		"by both":            {Choice{Surface: "r:7", Options: []int{0}, Hashes: [][]byte{{1}}}, false, "1 to 12 options"},
+		"thirteen hashes":    {Choice{Surface: "r:7", Hashes: make([][]byte, 13)}, false, "1 to 12 options"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := base

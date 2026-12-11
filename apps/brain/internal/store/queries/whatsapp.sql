@@ -63,11 +63,17 @@ SELECT jid::text FROM whatsapp_accounts WHERE jid IS NOT NULL;
 SELECT message_id FROM whatsapp_sent WHERE channel_id = $1 AND part_id = $2;
 
 -- name: RecordWhatsAppPart :exec
-INSERT INTO whatsapp_sent (channel_id, part_id, message_id) VALUES ($1, $2, $3)
+INSERT INTO whatsapp_sent (channel_id, part_id, message_id, poll) VALUES ($1, $2, $3, $4)
 ON CONFLICT (channel_id, part_id) DO NOTHING;
 
+-- The part a poll was sent as, from the message a vote names.
+-- name: WhatsAppPollPart :one
+SELECT part_id FROM whatsapp_sent WHERE channel_id = $1 AND message_id = $2 AND poll;
+
+-- A part is kept a day, a poll 30: votes come long after a reply is sent.
 -- name: PruneWhatsAppSent :exec
-DELETE FROM whatsapp_sent WHERE sent_at < now() - interval '1 day';
+DELETE FROM whatsapp_sent
+WHERE sent_at < now() - CASE WHEN poll THEN interval '30 days' ELSE interval '1 day' END;
 
 -- Asking for a pairing: a new request (pair_seq moves on), and what showed
 -- before cleared. The role holding the channel takes it at its next renewal.

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,6 +99,60 @@ func tapOn(d Delivery, ref, handle string, at ...int) Delivery {
 		d.Choice.Handle = json.RawMessage(handle)
 	}
 	return d
+}
+
+// voteOn is a poll's vote on the surface ref names: the hash of each option
+// named, as WhatsApp sends it, and no handle.
+func voteOn(d Delivery, ref string, options ...string) Delivery {
+	d.Text = ""
+	d.Choice = &Choice{Surface: ref}
+	for _, o := range options {
+		sum := sha256.Sum256([]byte(o))
+		d.Choice.Hashes = append(d.Choice.Hashes, sum[:])
+	}
+	return d
+}
+
+// A poll's vote is a tap by hash: matched against the options as the poll
+// drew them, stored as the words chosen, the first answering. The poll shows
+// the vote, so the first is told nothing; a later one is told in the chat.
+func TestAVoteIsATapByItsOptionsHash(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("vote-1", "")
+	_, ref := a.show(t, d, false)
+	if err := a.deliver(t, voteOn(d, ref, "No")); err != nil {
+		t.Fatal(err)
+	}
+	if m := a.store.stored[a.ch.ID.String()+"/vote-1"]; m.Text != "Pause Digest? → No" || !strings.Contains(string(m.Choice), `"values":["n"]`) {
+		t.Errorf("stored %q %s, want the question and the label, with the value", m.Text, m.Choice)
+	}
+	if len(a.store.created) != 1 || len(a.store.notices) != 0 {
+		t.Fatalf("started %d, noticed %+v; want a run and no notice", len(a.store.created), a.store.notices)
+	}
+	if err := a.deliver(t, voteOn(delivery("vote-2", ""), ref, "Yes")); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.store.notices) != 1 || a.store.notices[0].Text != "Already answered: Pause Digest? → No" {
+		t.Errorf("the later vote was told %+v", a.store.notices)
+	}
+}
+
+// A poll's options are each their own: a repeated label is numbered, one
+// longer than an option holds cut, so every hash names one option.
+func TestChoicePollOptionsAreEachTheirOwn(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("é", 120)
+	c := surface.Choice{Options: []surface.Option{
+		{Label: "Yes"}, {Label: "Yes"}, {Label: "Yes (2)"}, {Label: long}, {Label: long + "x"}, {Label: "No"},
+	}}
+	got := ChoicePollOptions(c)
+	want := []string{"Yes", "Yes (2)", "Yes (2) (2)", strings.Repeat("é", 99) + "…", strings.Repeat("é", 95) + "… (2)", "No"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("options = %q\nwant %q", got, want)
+	}
 }
 
 // A tap is the person's answer in words: stored as the question and what was
@@ -222,6 +277,17 @@ func TestATapNamingNothingShownHereIsRefused(t *testing.T) {
 		},
 		"a ref with a padded sequence": func(_ *answering, ref string) Delivery {
 			return tapOn(delivery("tap-1", ""), strings.Replace(ref, ":7", ":07", 1), "", 0)
+		},
+		"a vote for an option the poll does not have": func(_ *answering, ref string) Delivery {
+			return voteOn(delivery("tap-1", ""), ref, "Maybe")
+		},
+		"two votes where one may be chosen": func(_ *answering, ref string) Delivery {
+			return voteOn(delivery("tap-1", ""), ref, "Yes", "No")
+		},
+		"a hash cut short": func(_ *answering, ref string) Delivery {
+			d := voteOn(delivery("tap-1", ""), ref, "Yes")
+			d.Choice.Hashes[0] = d.Choice.Hashes[0][:31]
+			return d
 		},
 		"a sender who may not start runs": func(a *answering, ref string) Delivery {
 			a.store.mayNot = true

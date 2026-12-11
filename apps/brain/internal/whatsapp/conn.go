@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -263,7 +265,12 @@ func (c *conn) vote(ctx context.Context, e *events.Message) {
 		log.Debug("whatsapp: a poll vote was not decrypted; dropped", "error", err)
 		return
 	}
-	in, ok := gwa.MapVote(e, c.self(), v.GetSelectedOptions())
+	surface, err := c.pollSurface(ctx, e)
+	if err != nil {
+		log.Warn("whatsapp: reading which poll a vote is on; dropped", "error", err)
+		return
+	}
+	in, ok := gwa.MapVote(e, c.self(), v.GetSelectedOptions(), surface)
 	if !ok {
 		log.Info("whatsapp: a poll vote chose nothing, or is not kept; dropped")
 		return
@@ -274,6 +281,28 @@ func (c *conn) vote(ctx context.Context, e *events.Message) {
 }
 
 var errVoteFiles = errors.New("a poll vote has no file")
+
+// pollSurface is the surface a vote's poll asks, by the reply id its part
+// was sent under; "" for any other poll, an approval's, or one sent before
+// polls were kept, whose vote is matched by its hashes alone.
+func (c *conn) pollSurface(ctx context.Context, e *events.Message) (string, error) {
+	msg := e.Message.GetPollUpdateMessage().GetPollCreationMessageKey().GetID()
+	if msg == "" {
+		return "", nil
+	}
+	part, err := c.a.store.WhatsAppPollPart(ctx, db.WhatsAppPollPartParams{ChannelID: c.channel.ID, MessageID: msg})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	surface, ok := strings.CutSuffix(part, gwa.PollPart)
+	if !ok {
+		return "", nil
+	}
+	return surface, nil
+}
 
 func (c *conn) self() gwa.Self {
 	dev := c.device()

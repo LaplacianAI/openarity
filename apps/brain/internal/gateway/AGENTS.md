@@ -34,7 +34,7 @@ internal/gateway/
   markdown/         an answer cut into messages a platform takes, and rewritten outside code; a table drawn as a code block
   slack/            a Slack app: v0 signatures in, markdown_text out in threads, auth.test at setup
   telegram/         a Telegram bot: secret_token in, rich messages out (a surface's choice of one on a keyboard), getMe at setup, files by getFile
-  whatsapp/         a number linked as a device: pure Map and Reply; the connection is internal/whatsapp's
+  whatsapp/         a number linked as a device: pure Map and Reply (a surface's choice of one as a poll); the connection is internal/whatsapp's
   <provider>/       one package per platform
 ```
 

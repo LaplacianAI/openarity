@@ -48,7 +48,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   wherever code is set monospaced, and no cell is read as Markdown. On Telegram
   a choice's question and options and a delegate's name are words: every
   Markdown punctuation character is backslash-escaped, and `<` is written as
-  `&lt;` (`escapeWords`), so no raw tag reaches Telegram.
+  `&lt;` (`escapeWords`), so no raw tag reaches Telegram. WhatsApp (PR 2c)
+  sends a surface's words as text, then its choice of one as a single-choice
+  poll, the part `<run id>:<seq>:poll`. A vote is only the SHA-256 of each
+  option chosen, so it is matched by the poll's message rather than by
+  hashes across the chat, where two open Yes/No polls hash alike: the holder
+  reads the poll's part back from `whatsapp_sent` (a poll's row kept 30
+  days, any other part's one) and hands over an `Inbound.Choice` naming the
+  surface, its options by hash. The gateway hashes the options as
+  `ChoicePollOptions` drew them, a repeated label numbered so no two hash the
+  same. A choice of several stays numbered text: WhatsApp sends a vote on
+  every tick, so with the first vote winning a poll would settle on the
+  first. The poll stays once answered, as WhatsApp cannot take one back, and
+  shows the vote, so the first is told nothing more; a later vote is told in
+  the chat, which has nowhere private.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the
