@@ -99,8 +99,8 @@ func TestOnlyAChoiceOfOneIsTapped(t *testing.T) {
 }
 
 // A delegate's name, a choice's question and its options are words, never
-// Markdown or HTML: each character reads as itself, a < too, which Sanitize
-// writes as &lt; and is escaped nowhere else, so it never shows as "&lt;".
+// Markdown or HTML: each character reads as itself. A < is written as &lt; by
+// escapeWords alone, so no raw tag reaches Telegram and none shows as "&lt;".
 func TestLabelsAndNamesAreWords(t *testing.T) {
 	t.Parallel()
 
