@@ -303,6 +303,8 @@ type fakeStore struct {
 	jids     []string
 	sent     map[string]string
 	polls    map[string]string
+	// pollErr fails every WhatsAppPollPart.
+	pollErr error
 	// shared is what WhatsAppSharedWords answers for a channel just linked.
 	shared []string
 }
@@ -380,6 +382,9 @@ func (s *fakeStore) RecordWhatsAppPart(_ context.Context, arg db.RecordWhatsAppP
 func (s *fakeStore) WhatsAppPollPart(_ context.Context, arg db.WhatsAppPollPartParams) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pollErr != nil {
+		return "", s.pollErr
+	}
 	if part, ok := s.polls[arg.ChannelID.String()+"/"+arg.MessageID]; ok {
 		return part, nil
 	}

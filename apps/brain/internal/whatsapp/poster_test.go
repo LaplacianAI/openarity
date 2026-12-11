@@ -229,15 +229,45 @@ func TestAVoteOnASurfacesPollIsAChoiceOnIt(t *testing.T) {
 			PollCreationMessageKey: &waCommon.MessageKey{ID: proto.String(poll)},
 		}})
 	}
+	cli.votes["V3"], cli.votes["V4"] = [][]byte{no[:]}, [][]byte{no[:]}
 	cli.emit(on("V1", surfacePoll))
 	cli.emit(on("V2", approvalPoll))
-	eventually(t, "both votes delivered", func() bool { return len(f.receiver.delivered()) == 2 })
-	first, second := f.receiver.delivered()[0][0], f.receiver.delivered()[1][0]
-	if first.Choice == nil || first.Choice.Surface != "run-1:7" || len(first.Choice.Hashes) != 1 || first.Answer != nil {
-		t.Errorf("the surface's vote = %+v %+v; want a choice on run-1:7", first.Choice, first.Answer)
+	// A poll whose record is gone, pruned or never written, and a vote that
+	// names no poll: matched by hash alone, as an approval's vote is.
+	cli.emit(on("V3", "GONE"))
+	cli.emit(vote("V4"))
+	eventually(t, "the votes delivered", func() bool { return len(f.receiver.delivered()) == 4 })
+	got := f.receiver.delivered()
+	if c := got[0][0]; c.Choice == nil || c.Choice.Surface != "run-1:7" || len(c.Choice.Hashes) != 1 || c.Answer != nil {
+		t.Errorf("the surface's vote = %+v %+v; want a choice on run-1:7", c.Choice, c.Answer)
 	}
-	if second.Answer == nil || second.Choice != nil {
-		t.Errorf("the approval's vote = %+v %+v; want an answer", second.Choice, second.Answer)
+	for i, name := range []string{"the approval's vote", "a vote on a poll gone", "a vote naming no poll"} {
+		if a := got[i+1][0]; a.Answer == nil || a.Choice != nil {
+			t.Errorf("%s = %+v %+v; want an answer by hash", name, a.Choice, a.Answer)
+		}
+	}
+}
+
+// A vote whose poll cannot be read is dropped and said, never taken for an
+// answer by hash; the message after it still arrives.
+func TestAVoteWhosePollCannotBeReadIsDropped(t *testing.T) {
+	f, _, cli := connected(t)
+	f.store.mu.Lock()
+	f.store.pollErr = errors.New("the database is down")
+	f.store.mu.Unlock()
+	no := sha256.Sum256([]byte("No"))
+	cli.votes = map[types.MessageID][][]byte{"V1": {no[:]}}
+	cli.emit(incoming("V1", &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{
+		PollCreationMessageKey: &waCommon.MessageKey{ID: proto.String("P1")},
+	}}))
+	cli.emit(incoming("M1", &waE2E.Message{Conversation: proto.String("hi")}))
+
+	eventually(t, "the message after it delivered", func() bool { return len(f.receiver.delivered()) == 1 })
+	if in := f.receiver.delivered()[0][0]; in.Text != "hi" {
+		t.Fatalf("delivered %+v; the vote went through", in)
+	}
+	if log := f.logText(); !strings.Contains(log, "poll could not be read") || !strings.Contains(log, "the database is down") {
+		t.Errorf("log %q; want the drop and its cause", log)
 	}
 }
 

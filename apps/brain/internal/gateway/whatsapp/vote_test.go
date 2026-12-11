@@ -1,6 +1,7 @@
 package whatsapp
 
 import (
+	"crypto/sha256"
 	"reflect"
 	"testing"
 
@@ -35,14 +36,16 @@ func TestAVoteIsAnAnswerInTheChatsSession(t *testing.T) {
 // A vote on a surface's poll is a Choice on it, its options by hash, and no
 // Answer: the gateway writes its words.
 func TestAVoteOnASurfaceIsAChoice(t *testing.T) {
-	in, ok := MapVote(direct(nil), us, oneHash, "run-1:7")
+	yes := sha256.Sum256([]byte("Yes"))
+	hashes := [][]byte{yes[:]}
+	in, ok := MapVote(direct(nil), us, hashes, "run-1:7")
 	if !ok {
 		t.Fatal("dropped")
 	}
 	if err := in.Validate(); err != nil {
 		t.Fatalf("not valid: %v", err)
 	}
-	if in.Answer != nil || in.Choice == nil || in.Choice.Surface != "run-1:7" || !reflect.DeepEqual(in.Choice.Hashes, oneHash) || len(in.Choice.Options) != 0 {
+	if in.Answer != nil || in.Choice == nil || in.Choice.Surface != "run-1:7" || !reflect.DeepEqual(in.Choice.Hashes, hashes) || len(in.Choice.Options) != 0 {
 		t.Errorf("mapped %+v %+v; want a choice by hash", in.Answer, in.Choice)
 	}
 }

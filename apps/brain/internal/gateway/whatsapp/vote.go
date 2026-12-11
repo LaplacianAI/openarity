@@ -16,15 +16,15 @@ const VoteText = "Voted in the poll"
 // channel, and the owner's own when the device does not know its number.
 //
 // hashes are the SHA-256 of each option chosen, as the holder decrypted
-// them: decrypting needs the client, so it is not done here. surface is the
-// reply whose poll it is, which the holder read from the poll's message, or
-// "" for any other poll. A vote on a surface is a Choice naming it, its
+// them: decrypting needs the client, so it is not done here. replyID is the
+// reply whose surface the poll asks, which the holder read from the poll's
+// message, or "" for any other poll. A vote on a surface is a Choice naming it, its
 // options by hash. Any other is an Answer naming no request: the gateway
 // finds it by hashing the options of those waiting in the conversation. The
 // gateway decides whether the voter may answer either; nothing here
 // authorises. The vote lands in the session the chat's messages do, by the
 // same rules as Map.
-func MapVote(m *events.Message, self Self, hashes [][]byte, surface string) (gateway.Inbound, bool) {
+func MapVote(m *events.Message, self Self, hashes [][]byte, replyID string) (gateway.Inbound, bool) {
 	if m == nil || len(hashes) == 0 {
 		return gateway.Inbound{}, false
 	}
@@ -49,9 +49,9 @@ func MapVote(m *events.Message, self Self, hashes [][]byte, surface string) (gat
 		ToSelf:     toSelf,
 		Session:    place(m, author, own, toSelf),
 	}
-	if surface != "" {
+	if replyID != "" {
 		// The gateway writes what was chosen; Text is ignored.
-		in.Choice = &gateway.Choice{Surface: surface, Hashes: hashes}
+		in.Choice = &gateway.Choice{Surface: replyID, Hashes: hashes}
 		return in, true
 	}
 	in.Text, in.Answer = VoteText, &gateway.Answer{Hashes: hashes}

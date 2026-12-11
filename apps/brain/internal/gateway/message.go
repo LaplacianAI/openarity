@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -186,9 +187,17 @@ func (in Inbound) Validate() error {
 			return errors.New("both an Answer and a Choice; a tap is one or the other")
 		case c.Surface == "" || len(c.Surface) > maxSurfaceRef:
 			return fmt.Errorf("a Choice names its surface in 1 to %d bytes", maxSurfaceRef)
-		case (len(c.Options) == 0) == (len(c.Hashes) == 0),
-			len(c.Options) > surface.MaxOptions, len(c.Hashes) > surface.MaxOptions:
-			return fmt.Errorf("a Choice names 1 to %d options, by position or by hash", surface.MaxOptions)
+		case len(c.Options) > 0 && len(c.Hashes) > 0:
+			return errors.New("a Choice names its options by position or by hash, not both")
+		case len(c.Options) == 0 && len(c.Hashes) == 0:
+			return errors.New("a Choice names no option")
+		case len(c.Options) > surface.MaxOptions || len(c.Hashes) > surface.MaxOptions:
+			return fmt.Errorf("a Choice names %d options at most", surface.MaxOptions)
+		}
+		for _, h := range c.Hashes {
+			if len(h) != sha256.Size {
+				return fmt.Errorf("a Choice's hash is %d bytes, not a SHA-256's %d", len(h), sha256.Size)
+			}
 		}
 	}
 

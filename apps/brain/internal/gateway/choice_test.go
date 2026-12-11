@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -145,13 +146,23 @@ func TestChoicePollOptionsAreEachTheirOwn(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("é", 120)
-	c := surface.Choice{Options: []surface.Option{
-		{Label: "Yes"}, {Label: "Yes"}, {Label: "Yes (2)"}, {Label: long}, {Label: long + "x"}, {Label: "No"},
-	}}
-	got := ChoicePollOptions(c)
-	want := []string{"Yes", "Yes (2)", "Yes (2) (2)", strings.Repeat("é", 99) + "…", strings.Repeat("é", 95) + "… (2)", "No"}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Errorf("options = %q\nwant %q", got, want)
+	for name, tc := range map[string]struct{ labels, want []string }{
+		"distinct labels as they are": {[]string{"Yes", "No"}, []string{"Yes", "No"}},
+		"a repeat numbered":           {[]string{"Yes", "Yes", "Yes"}, []string{"Yes", "Yes (2)", "Yes (3)"}},
+		"a number taken already":      {[]string{"Yes", "Yes", "Yes (2)"}, []string{"Yes", "Yes (2)", "Yes (2) (2)"}},
+		"exactly 100 kept":            {[]string{strings.Repeat("a", 100), "b"}, []string{strings.Repeat("a", 100), "b"}},
+		"a long label cut":            {[]string{long}, []string{strings.Repeat("é", 99) + "…"}},
+		"two cut alike, numbered":     {[]string{long, long + "x"}, []string{strings.Repeat("é", 99) + "…", strings.Repeat("é", 95) + "… (2)"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c surface.Choice
+			for _, l := range tc.labels {
+				c.Options = append(c.Options, surface.Option{Label: l})
+			}
+			if got := ChoicePollOptions(c); !slices.Equal(got, tc.want) {
+				t.Errorf("options = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -283,6 +294,15 @@ func TestATapNamingNothingShownHereIsRefused(t *testing.T) {
 		},
 		"two votes where one may be chosen": func(_ *answering, ref string) Delivery {
 			return voteOn(delivery("tap-1", ""), ref, "Yes", "No")
+		},
+		"a vote from another conversation": func(_ *answering, ref string) Delivery {
+			d := delivery("tap-1", "")
+			d.Session.Ref = "c-other"
+			return voteOn(d, ref, "Yes")
+		},
+		"a vote from a sender who may not start runs": func(a *answering, ref string) Delivery {
+			a.store.mayNot = true
+			return voteOn(delivery("tap-1", ""), ref, "Yes")
 		},
 		"a hash cut short": func(_ *answering, ref string) Delivery {
 			d := voteOn(delivery("tap-1", ""), ref, "Yes")

@@ -94,11 +94,12 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 	if out.Surface != nil {
 		out.Text, poll = surfaceText(out.Surface)
 	}
-	if strings.TrimSpace(out.Text) == "" && poll == nil {
+	hasWords := strings.TrimSpace(out.Text) != ""
+	if !hasWords && poll == nil {
 		return nil, errors.New("whatsapp: an empty reply")
 	}
 	var texts []string
-	if strings.TrimSpace(out.Text) != "" {
+	if hasWords {
 		texts = split(Format(out.Text), partRunes)
 	}
 	reqs := make([]gateway.OutboundRequest, 0, len(texts)+1)

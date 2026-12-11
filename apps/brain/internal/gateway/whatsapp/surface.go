@@ -16,6 +16,11 @@ const PollPart = ":poll"
 // choiceQuestion is a poll's question when its choice has no label.
 const choiceQuestion = "Choose one"
 
+// pollQuestionMax is the most a poll's question holds. A choice's label,
+// its question, is 200 characters at most, so it is never cut; a test pins
+// that the longest label fits.
+const pollQuestionMax = 255
+
 // surfaceText is what a run showed as Markdown, and the poll its choice is
 // voted on: words as they are, a table in a code block so its columns line
 // up, and a choice of one as a poll after the words. A choice of several is
@@ -43,8 +48,7 @@ func surfaceText(sh *gateway.Shown) (string, *Poll) {
 }
 
 // choicePoll is a choice of one as a single-choice poll, its options as
-// gateway.ChoicePollOptions draws them, which is how a vote is read back. A
-// label is 200 characters at most, within the 255 a poll's question holds.
+// gateway.ChoicePollOptions draws them, which is how a vote is read back.
 func choicePoll(c *surface.Choice) *Poll {
 	q := c.Label
 	if q == "" {

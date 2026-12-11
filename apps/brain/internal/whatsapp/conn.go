@@ -265,12 +265,14 @@ func (c *conn) vote(ctx context.Context, e *events.Message) {
 		log.Debug("whatsapp: a poll vote was not decrypted; dropped", "error", err)
 		return
 	}
-	surface, err := c.pollSurface(ctx, e)
+	// WhatsApp does not send a vote again, so one dropped here is lost: the
+	// person can still type their answer.
+	replyID, err := c.pollReply(ctx, e)
 	if err != nil {
-		log.Warn("whatsapp: reading which poll a vote is on; dropped", "error", err)
+		log.Error("whatsapp: a poll vote's poll could not be read; dropped", "error", err)
 		return
 	}
-	in, ok := gwa.MapVote(e, c.self(), v.GetSelectedOptions(), surface)
+	in, ok := gwa.MapVote(e, c.self(), v.GetSelectedOptions(), replyID)
 	if !ok {
 		log.Info("whatsapp: a poll vote chose nothing, or is not kept; dropped")
 		return
@@ -282,10 +284,11 @@ func (c *conn) vote(ctx context.Context, e *events.Message) {
 
 var errVoteFiles = errors.New("a poll vote has no file")
 
-// pollSurface is the surface a vote's poll asks, by the reply id its part
-// was sent under; "" for any other poll, an approval's, or one sent before
-// polls were kept, whose vote is matched by its hashes alone.
-func (c *conn) pollSurface(ctx context.Context, e *events.Message) (string, error) {
+// pollReply is the reply whose surface a vote's poll asks, by the part the
+// poll was sent as; "" for any other poll: an approval's, or one whose
+// record is gone (pruned after 30 days, or never written), whose vote is
+// matched by its hashes alone, as an approval's is.
+func (c *conn) pollReply(ctx context.Context, e *events.Message) (string, error) {
 	msg := e.Message.GetPollUpdateMessage().GetPollCreationMessageKey().GetID()
 	if msg == "" {
 		return "", nil
@@ -295,13 +298,13 @@ func (c *conn) pollSurface(ctx context.Context, e *events.Message) (string, erro
 	case errors.Is(err, pgx.ErrNoRows):
 		return "", nil
 	case err != nil:
-		return "", err
+		return "", fmt.Errorf("the part sent as poll %s: %w", msg, err)
 	}
-	surface, ok := strings.CutSuffix(part, gwa.PollPart)
+	replyID, ok := strings.CutSuffix(part, gwa.PollPart)
 	if !ok {
 		return "", nil
 	}
-	return surface, nil
+	return replyID, nil
 }
 
 func (c *conn) self() gwa.Self {

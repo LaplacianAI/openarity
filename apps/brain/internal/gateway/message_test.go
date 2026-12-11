@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -195,6 +196,7 @@ func TestValidateBoundsAChoice(t *testing.T) {
 
 	base := Inbound{ExternalID: "tap-1", Author: Author{Ref: "U01AA"}, Session: Session{Ref: "D04ABC", Kind: SessionDirect}}
 	twelve := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+	hash := make([]byte, 32)
 	for name, tc := range map[string]struct {
 		c      Choice
 		answer bool
@@ -204,12 +206,13 @@ func TestValidateBoundsAChoice(t *testing.T) {
 		"twelve options":     {Choice{Surface: "r:7", Options: twelve}, false, ""},
 		"no surface":         {Choice{Options: []int{0}}, false, "names its surface"},
 		"a surface too long": {Choice{Surface: strings.Repeat("r", 65), Options: []int{0}}, false, "names its surface"},
-		"no options":         {Choice{Surface: "r:7"}, false, "1 to 12 options"},
-		"thirteen options":   {Choice{Surface: "r:7", Options: append(twelve, 12)}, false, "1 to 12 options"},
+		"no options":         {Choice{Surface: "r:7"}, false, "names no option"},
+		"thirteen options":   {Choice{Surface: "r:7", Options: append(twelve, 12)}, false, "12 options at most"},
 		"also an answer":     {Choice{Surface: "r:7", Options: []int{0}}, true, "one or the other"},
-		"by hash":            {Choice{Surface: "r:7", Hashes: [][]byte{{1}}}, false, ""},
-		"by both":            {Choice{Surface: "r:7", Options: []int{0}, Hashes: [][]byte{{1}}}, false, "1 to 12 options"},
-		"thirteen hashes":    {Choice{Surface: "r:7", Hashes: make([][]byte, 13)}, false, "1 to 12 options"},
+		"by hash":            {Choice{Surface: "r:7", Hashes: [][]byte{hash}}, false, ""},
+		"by both":            {Choice{Surface: "r:7", Options: []int{0}, Hashes: [][]byte{hash}}, false, "not both"},
+		"thirteen hashes":    {Choice{Surface: "r:7", Hashes: slices.Repeat([][]byte{hash}, 13)}, false, "12 options at most"},
+		"a short hash":       {Choice{Surface: "r:7", Hashes: [][]byte{hash[:31]}}, false, "not a SHA-256's 32"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := base
