@@ -37,6 +37,13 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
 }
 
+// IsConflict reports whether err is the daemon refusing because of what
+// else uses the thing: an image a container was made from.
+func IsConflict(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusConflict
+}
+
 // PullStall is how long a pull may go without a word from the daemon before
 // it is given up. The daemon reports a layer's download and extraction as
 // they go, many times a minute, so a pull this quiet is stuck, not slow.
@@ -216,12 +223,68 @@ func imagePath(ref string) string {
 	for i, p := range parts {
 		parts[i] = url.PathEscape(p)
 	}
-	return "/images/" + strings.Join(parts, "/") + "/json"
+	return "/images/" + strings.Join(parts, "/")
+}
+
+// Image is an image the daemon holds: its ID, the references that name it,
+// and its size on disk.
+type Image struct {
+	ID      string
+	Tags    []string // repo:tag
+	Digests []string // repo@sha256:…, what it was pulled by
+	Size    int64
+}
+
+// ListImages lists the images the daemon holds, intermediate layers left out.
+func (c *Client) ListImages(ctx context.Context) ([]Image, error) {
+	var out []struct {
+		ID          string `json:"Id"`
+		RepoTags    []string
+		RepoDigests []string
+		Size        int64
+	}
+	if err := c.do(ctx, http.MethodGet, "/images/json", nil, nil, &out); err != nil {
+		return nil, err
+	}
+	images := make([]Image, 0, len(out))
+	for _, o := range out {
+		images = append(images, Image{ID: o.ID, Tags: named(o.RepoTags), Digests: named(o.RepoDigests), Size: o.Size})
+	}
+	return images, nil
+}
+
+// named drops the daemon's placeholders for an image with no tag or no
+// digest, "<none>:<none>" and "<none>@<none>".
+func named(refs []string) []string {
+	var out []string
+	for _, r := range refs {
+		if !strings.HasPrefix(r, "<none>") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ImageID is the ID of the image ref names; one the daemon lacks is an
+// IsNotFound error.
+func (c *Client) ImageID(ctx context.Context, ref string) (string, error) {
+	var out struct {
+		ID string `json:"Id"`
+	}
+	err := c.do(ctx, http.MethodGet, imagePath(ref)+"/json", nil, nil, &out)
+	return out.ID, err
+}
+
+// RemoveImage removes the reference ref, and the image once nothing else
+// names it. It never forces: an image a container was made from, running or
+// stopped, is an IsConflict error.
+func (c *Client) RemoveImage(ctx context.Context, ref string) error {
+	return c.do(ctx, http.MethodDelete, imagePath(ref), nil, nil, nil)
 }
 
 // HasImage reports whether the daemon holds the image.
 func (c *Client) HasImage(ctx context.Context, ref string) (bool, error) {
-	err := c.do(ctx, http.MethodGet, imagePath(ref), nil, nil, nil)
+	err := c.do(ctx, http.MethodGet, imagePath(ref)+"/json", nil, nil, nil)
 	if IsNotFound(err) {
 		return false, nil
 	}

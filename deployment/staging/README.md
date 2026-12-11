@@ -272,7 +272,11 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
    ```
 
 To update it, pull its checkout and `up -d --build` again; a newer room image
-is pulled by the first room that needs it. A pull request deployed to staging can read the brain's environment,
+is pulled by the first room that needs it. After each pull, and once at start,
+sandboxd removes the images under `SANDBOXD_IMAGES` that no room names, that
+`SANDBOXD_PULL` does not list and that no pull is fetching. It never forces,
+so an image a container was made from stays, and it touches nothing outside
+`SANDBOXD_IMAGES`. A pull request deployed to staging can read the brain's environment,
 the sandboxd token among the team's secrets with it, and so can make rooms:
 keep the budget small and the token staging's own.
 

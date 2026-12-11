@@ -62,7 +62,9 @@ arrangement sandboxd runs in.
   daemon has to reach the registry, and the first start of an image is slow:
   list it in `SANDBOXD_PULL` to have it pulled at start. The standard room
   image, `:latest-standard` and `:sha-<commit>-standard` of the same
-  repository, is about 4 GB unpacked, and the default allows it. `npx -y
+  repository, is about 4 GB unpacked, and the default allows it. After each
+  pull sandboxd removes the allowed images no room names and `SANDBOXD_PULL`
+  does not list, so one per brain commit does not pile up. `npx -y
   pkg@version` inside a room needs the room's egress list to reach npm.
 
 ## How it is put together

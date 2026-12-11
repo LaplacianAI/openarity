@@ -78,6 +78,13 @@ sandboxd and `Reconcile` opens each room's egress guard again.
   image failed` with the reason. A failed pull is `ErrUnavailable`, 503 with the image
   named. `SANDBOXD_PULL` is warmed in a goroutine at start (`Service.Warm`)
   and only logged.
+- **Room images are pruned** after each successful pull and once when `Warm`
+  is done (`pruneImages`, one at a time). It lists the images first, then
+  reads what is needed (every room network's spec, `SANDBOXD_PULL`, the pulls
+  under way) and matches by image ID, so a name the daemon normalised still
+  counts. It removes the allowed tags of the rest, or the digests of an
+  untagged one, never forced: Docker's 409 for an image a container was made
+  from is skipped. If anything needed cannot be read it removes nothing.
 - **The egress guard** listens on sandboxd's address in the room's network,
   for each egress port. The room's `/etc/hosts` points each listed host at
   that address. One host on a port: that host. Several: the TLS SNI, and a

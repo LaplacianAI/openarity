@@ -210,7 +210,8 @@ func TestWarmPullsWhatIsMissingLogsFailuresAndGoesOn(t *testing.T) {
 	s.logger = slog.New(slog.NewTextHandler(&log, nil))
 	e.absent = map[string]bool{"room:1": true, "room:2": true}
 	e.pullErr = errors.New("registry down")
-	s.Warm(t.Context(), []string{"room:1", "evil:1", "room:2"})
+	s.warm = []string{"room:1", "evil:1", "room:2"}
+	s.Warm(t.Context())
 	if len(e.pulled) != 2 {
 		t.Fatalf("pulled %v: the failure of the first stopped the rest, or the disallowed one was pulled", e.pulled)
 	}
@@ -224,7 +225,8 @@ func TestWarmPullsWhatIsMissingLogsFailuresAndGoesOn(t *testing.T) {
 	}
 	e.pullErr = nil
 	log.Reset()
-	s.Warm(t.Context(), []string{"room:1"})
+	s.warm = []string{"room:1"}
+	s.Warm(t.Context())
 	if !strings.Contains(log.String(), "image ready") {
 		t.Fatalf("log = %s", log.String())
 	}

@@ -210,6 +210,9 @@ type Engine interface {
 	ContainerID(ctx context.Context, nameOrID string) (string, error)
 	HasImage(ctx context.Context, ref string) (bool, error)
 	PullImage(ctx context.Context, ref string) error
+	ListImages(ctx context.Context) ([]docker.Image, error)
+	ImageID(ctx context.Context, ref string) (string, error)
+	RemoveImage(ctx context.Context, ref string) error
 }
 
 // Egress is the guard.
@@ -227,9 +230,13 @@ type Service struct {
 	self   string   // sandboxd's own container
 	key    []byte   // derives each room's proxy token
 	images []string // the repository prefixes a room's image may be under
+	warm   []string // the images kept ready, pulled at start
 
 	pmu   sync.Mutex
 	pulls map[string]*pull // by image, while one is under way
+
+	// prmu makes the prunes of room images one at a time.
+	prmu sync.Mutex
 
 	mu     sync.Mutex // serialises the budget check with the create
 	selfID string
@@ -248,14 +255,15 @@ type Service struct {
 // every room's network.
 //
 // images are the repository prefixes a room's image may be under: sandboxd
-// pulls and runs nothing else, so a leaked token cannot run any image.
-func New(e Engine, g Egress, logger *slog.Logger, l Limits, self string, key []byte, images []string) *Service {
+// pulls and runs nothing else, so a leaked token cannot run any image. warm
+// are the images Warm pulls, which a prune of room images always keeps.
+func New(e Engine, g Egress, logger *slog.Logger, l Limits, self string, key []byte, images, warm []string) *Service {
 	if logger == nil {
 		panic("rooms: a nil logger")
 	}
 	return &Service{
 		engine: e, egress: g, logger: logger, limits: l, self: self, key: key,
-		images: images, pulls: map[string]*pull{}, starting: map[string]int{},
+		images: images, warm: warm, pulls: map[string]*pull{}, starting: map[string]int{},
 	}
 }
 
@@ -352,15 +360,23 @@ func (s *Service) fetch(ctx context.Context, image string) error {
 		return fmt.Errorf("%w: pulling the image %q failed: %w", ErrUnavailable, image, err)
 	}
 	s.logger.Info("image pulled", "image", image, "took", time.Since(start).Round(time.Millisecond).String())
+	// The image pulled is usually a newer build of one already held, so this
+	// is when one may have stopped being needed.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pruneTimeout)
+		defer cancel()
+		s.pruneImages(ctx)
+	}()
 	return nil
 }
 
-// Warm pulls each image that is missing, one after another. It returns when
-// the last is done or ctx ends; a failure, which the pull logs, goes no
-// further, so a registry that is down at start does not stop sandboxd
-// serving.
-func (s *Service) Warm(ctx context.Context, images []string) {
-	for _, image := range images {
+// Warm pulls each warm image that is missing, one after another, then
+// prunes the room images nothing needs. It returns when that is done or ctx
+// ends; a failed pull, which the pull logs, goes no further, so a registry
+// that is down at start does not stop sandboxd serving.
+func (s *Service) Warm(ctx context.Context) {
+	defer s.pruneImages(ctx)
+	for _, image := range s.warm {
 		if err := s.allow(image); err != nil {
 			s.logger.Error("not pulling an image", "image", image, "err", err.Error())
 			continue
@@ -370,6 +386,108 @@ func (s *Service) Warm(ctx context.Context, images []string) {
 		}
 		s.logger.Info("image ready", "image", image)
 	}
+}
+
+// pruneTimeout bounds one prune of room images: a listing, an inspection
+// for each image something needs, and a removal for each that nothing does.
+const pruneTimeout = 10 * time.Minute
+
+// pruneImages removes the room images nothing will use: every image under
+// the allowed repositories but those a room's spec names (running, stopped
+// or not yet started), the warm images and any being pulled. Nothing outside
+// the allowed repositories is looked at, sandboxd's own image among them. It
+// never forces: the daemon refuses to remove an image a container was made
+// from, running or stopped, and that refusal is no error. If what is needed
+// cannot be told, it removes nothing.
+//
+// The images are listed before what is needed is read, so one pulled in
+// between is not in the list. A room made while a prune runs may still name
+// an image the list held and the reading missed; its start pulls it again.
+func (s *Service) pruneImages(ctx context.Context) {
+	s.prmu.Lock()
+	defer s.prmu.Unlock()
+	images, err := s.engine.ListImages(ctx)
+	if err != nil {
+		s.logger.Warn("room images not pruned: listing them failed", "err", err.Error())
+		return
+	}
+	needed, err := s.neededImages(ctx)
+	if err != nil {
+		s.logger.Warn("room images not pruned: what the rooms need could not be read", "err", err.Error())
+		return
+	}
+	for _, img := range images {
+		if needed[img.ID] {
+			continue
+		}
+		for _, ref := range s.roomRefs(img) {
+			if ctx.Err() != nil {
+				return
+			}
+			switch err := s.engine.RemoveImage(ctx, ref); {
+			case err == nil:
+				s.logger.Info("removed a room image nothing needs", "image", ref, "mb", img.Size>>20)
+			case docker.IsConflict(err), docker.IsNotFound(err):
+				// a container was made from it, or it went meanwhile
+			default:
+				s.logger.Warn("removing a room image failed", "image", ref, "err", err.Error())
+			}
+		}
+	}
+}
+
+// neededImages are the IDs of the images a room's spec, the warm list or a
+// pull under way names. A name the daemon has no image for is skipped.
+func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
+	refs := map[string]bool{}
+	for _, img := range s.warm {
+		refs[img] = true
+	}
+	s.pmu.Lock()
+	for img := range s.pulls {
+		refs[img] = true
+	}
+	s.pmu.Unlock()
+	ns, err := s.engine.ListNetworks(ctx, roomLabel)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range ns {
+		sp, err := specOf(n)
+		if err != nil {
+			return nil, fmt.Errorf("the spec of %s: %w", n.Name, err)
+		}
+		refs[sp.Image] = true
+	}
+	ids := map[string]bool{}
+	for ref := range refs {
+		id, err := s.engine.ImageID(ctx, ref)
+		if docker.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, nil
+}
+
+// roomRefs are the references to remove for an image: its tags under the
+// allowed repositories, or, for one with no tag left, its digests there.
+// Removing a tag of an image another tag still names only untags it.
+func (s *Service) roomRefs(img docker.Image) []string {
+	refs := img.Tags
+	if len(refs) == 0 {
+		refs = img.Digests
+	}
+	var out []string
+	for _, r := range refs {
+		if Allowed(r, s.images) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Token is what the proxy accepts for a room. It is derived from sandboxd's
