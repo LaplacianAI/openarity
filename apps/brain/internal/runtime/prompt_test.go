@@ -1,9 +1,13 @@
 package runtime
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -36,6 +40,18 @@ func TestAWaitingRunAsksItsPersonInTheirConversation(t *testing.T) {
 	want := approval.PromptRequest{ID: a.req.ID.String(), Code: "7K2F", Tool: "github__create_issue", Summary: "title: Disk full", Ask: true}
 	if r := p.detail.Requests; len(r) != 1 || r[0].ID != want.ID || r[0].Code != want.Code || !r[0].Ask || r[0].Summary != want.Summary {
 		t.Errorf("the prompt's requests are %+v, want %+v", r, want)
+	}
+	// The agent's words apart from the footer, for a platform to draw them.
+	if p.detail.Said != "I'd like to open an issue about the full disk. OK?" {
+		t.Errorf("the prompt's words are %q, want the agent's alone", p.detail.Said)
+	}
+	// A tap that answers the request finds this prompt, to redraw it.
+	row, err := a.store.GetApprovalPrompt(t.Context(), db.GetApprovalPromptParams{RunID: a.run.RootRunID, ApprovalID: a.req.ID.String()})
+	if err != nil || row.Text != p.text {
+		t.Errorf("GetApprovalPrompt = %q, %v; want the prompt", row.Text, err)
+	}
+	if _, err := a.store.GetApprovalPrompt(t.Context(), db.GetApprovalPromptParams{RunID: a.run.RootRunID, ApprovalID: uuid.NewString()}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("another request's prompt = %v, want none", err)
 	}
 }
 

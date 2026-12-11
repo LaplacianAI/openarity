@@ -60,6 +60,22 @@ func (provider) Reply(
 	if err != nil {
 		return nil, err
 	}
+	if out.Blocks != nil {
+		// The brain's own message laid out: an approval ends in its buttons.
+		// One past what a message holds is sent as Text below.
+		if blocks, ok := drawBlocks(out.Blocks, out.ID, false); ok {
+			if out.Kind == "approval" {
+				blocks = append(blocks, approvalBlocks(out.Prompt)...)
+			}
+			req, err := postJSON(token, postBlocks{
+				Channel: channel, ThreadTS: thread, Text: clipRunes(Sanitize(out.Text), maxNotification), Blocks: blocks,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return []gateway.OutboundRequest{req}, nil
+		}
+	}
 	if out.Surface != nil {
 		// What a run showed is drawn, with Text the notification's; one
 		// past what a message holds is sent as Text below.

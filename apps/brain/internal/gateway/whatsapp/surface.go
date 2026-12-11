@@ -37,11 +37,24 @@ const _ = uint(pollQuestionMax - surface.MaxLabel)
 func surfaceText(sh *gateway.Shown) (string, *Poll) {
 	var parts []string
 	if sh.By != "" {
-		parts = append(parts, sh.By+":")
+		parts = append(parts, "_"+sh.By+"_")
 	}
 	var poll *Poll
 	for _, b := range sh.Blocks {
 		switch {
+		case b.Kind == surface.BlockHeader:
+			parts = append(parts, "**"+b.Text+"**")
+		case b.Kind == surface.BlockContext:
+			parts = append(parts, "_"+b.Text+"_")
+		case b.Kind == surface.BlockFields:
+			lines := make([]string, len(b.Fields))
+			for i, f := range b.Fields {
+				lines[i] = f.Value
+				if f.Label != "" {
+					lines[i] = "**" + f.Label + ":** " + f.Value
+				}
+			}
+			parts = append(parts, strings.Join(lines, "\n"))
 		case b.Kind == surface.BlockTable:
 			parts = append(parts, markdown.Table(b.Columns, b.Rows))
 		case b.Kind == surface.BlockChoice && !b.Choice.Multi:

@@ -68,6 +68,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   first tick. The poll stays once answered, as WhatsApp cannot take one
   back, and shows the vote, so the first is told nothing more; a later vote
   is told in the chat, which has nowhere private.
+- **The brain's own messages are laid out as blocks, and a settled one is
+  redrawn from what was stored.** An approval prompt is a header, the
+  agent's words (`approval.Prompt.Said`), each request's line and its
+  arguments as fields; a delegate's words are its name on a line of its own
+  (`surface.Detail.By` on the reply, its text still prefixed for a platform
+  that draws nothing). The gateway builds them (`Outbound.Blocks`) and each
+  provider draws them its own way: Slack as Block Kit (header, context,
+  section fields, every line but the words plain text so no argument is a
+  mention), Telegram and WhatsApp with their marks. Slack's markdown block
+  runs single line breaks together, and Slack hands a tapped message's
+  markdown back with every line break turned into spaces (both seen on
+  staging, 2026-12-11), so each part is its own block, and a settling tap's
+  notice carries the reply it answers as stored (`ReplyNotice.Original`: an
+  approval's prompt found by its request, or the surface a choice was on),
+  which Slack redraws with the outcome in place of the controls. A notice
+  written before falls back to the words Slack handed back.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

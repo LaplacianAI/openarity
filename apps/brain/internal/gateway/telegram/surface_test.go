@@ -52,7 +52,7 @@ func TestASurfaceIsDrawnWithItsChoiceOnAKeyboard(t *testing.T) {
 		t.Fatalf("%d messages, want one", len(bodies))
 	}
 	b := bodies[0]
-	want := "researcher:\n\nSpend &lt;b>this&lt;/b> week\n\n```\nAgent   Spent\n------  -----\nTriage  12\nDigest  41k\n```\n\nPause Digest\\?"
+	want := "_researcher_\n\nSpend &lt;b>this&lt;/b> week\n\n```\nAgent   Spent\n------  -----\nTriage  12\nDigest  41k\n```\n\nPause Digest\\?"
 	if b.RichMessage.Markdown != want {
 		t.Errorf("markdown\n%s\nwant\n%s", b.RichMessage.Markdown, want)
 	}
@@ -115,7 +115,7 @@ func TestLabelsAndNamesAreWords(t *testing.T) {
 	}{
 		"a delegate's name": {
 			`{"components":[{"id":"root","component":"Text","text":"x"}]}`, "re_search*er<1>",
-			`re\_search\*er&lt;1\>:` + "\n\nx",
+			`_re\_search\*er&lt;1\>_` + "\n\nx",
 		},
 		"a question": {
 			`{"components":[{"id":"root","component":"ChoicePicker","label":"*Pause* <b>Digest</b>?",
@@ -129,11 +129,11 @@ func TestLabelsAndNamesAreWords(t *testing.T) {
 		},
 		"a backslash before <": {
 			`{"components":[{"id":"root","component":"Text","text":"x"}]}`, `a\<b`,
-			`a\\&lt;b:` + "\n\nx",
+			`_a\\&lt;b_` + "\n\nx",
 		},
 		"a < between backticks": {
 			`{"components":[{"id":"root","component":"Text","text":"x"}]}`, "a`<foo>`b",
-			"a\\`&lt;foo\\>\\`b:\n\nx",
+			"_a\\`&lt;foo\\>\\`b_\n\nx",
 		},
 		"a typed entity": {
 			`{"components":[{"id":"root","component":"ChoicePicker","label":"Tom &lt; Jerry",

@@ -274,6 +274,14 @@ tap on a choice is `Inbound.Choice`: the surface by its reply's id,
 `Outbound.ID`, and the options by position. The gateway does the rest
 (`choice.go`): the adapter only reads which control was pressed.
 
+`Outbound.Blocks` is the brain's own message laid out: an approval (a
+header, the agent's words, each request's line and its arguments as fields)
+or a delegate's words (its name, then them), built by the gateway from the
+reply's detail as it is sent. `Text` says the same in words. A settling
+tap's notice carries the reply it answers, as stored (`ReplyNotice.Original`,
+read into `Drawn`), so a provider that replaces the tapped message redraws
+it from that and not from the words the platform hands back.
+
 A provider that says no inside a 2xx, as Slack's `"ok": false` does, sets
 `Accepted` on the `OutboundRequest` it builds: the poster and the download
 hand it the answer, and its error is the request's, retried unless it wraps

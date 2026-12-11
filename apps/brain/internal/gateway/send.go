@@ -373,14 +373,31 @@ func withDetail(out *Outbound, detail []byte) error {
 			return fmt.Errorf("reading the prompt's requests: %w", err)
 		}
 		out.Prompt = &p
+		out.Blocks = promptBlocks(&p, time.Now())
 	case "notice":
 		var n ReplyNotice
 		if err := json.Unmarshal(detail, &n); err != nil {
 			return fmt.Errorf("reading the notice: %w", err)
 		}
+		if o := n.Original; o != nil && (o.Kind == "approval" || o.Kind == "event") {
+			drawn := Outbound{ID: out.ID, Session: out.Session, Kind: o.Kind, Text: o.Text}
+			// An original that no longer reads is redrawn from nothing: the
+			// platform falls back to the words it was handed.
+			if withDetail(&drawn, o.Detail) == nil {
+				n.Drawn = &drawn
+			}
+		}
 		out.Notice = &n
 	case "event":
 		out.Surface = shownOf(detail)
+		if out.Surface == nil {
+			// A delegate's words carry its name alone. Detail that does not
+			// read is a step's words, as before it was kept.
+			var d surface.Detail
+			if json.Unmarshal(detail, &d) == nil && len(d.Surface) == 0 {
+				out.Blocks = saidBlocks(d.By, out.Text)
+			}
+		}
 	}
 	return nil
 }

@@ -345,6 +345,16 @@ ORDER BY e.seq;
 -- (<run id>:<seq>), for a tap on it: only in the conversation it was shown
 -- in, so a tap cannot name another's.
 -- name: GetShownReply :one
-SELECT run_id, detail FROM replies
+SELECT run_id, text, detail FROM replies
 WHERE run_id = sqlc.arg('run_id')::uuid AND event_seq = sqlc.arg('event_seq')::integer
   AND session_id = sqlc.arg('session_id')::uuid AND detail ? 'surface';
+
+-- The prompt that asked a request, as it was stored: what a platform redraws
+-- once the request is answered, rather than the words it hands back. The
+-- newest, as a run that asks again asks in a new prompt.
+-- name: GetApprovalPrompt :one
+SELECT text, detail FROM replies
+WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'approval'
+  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg('approval_id')::text))
+ORDER BY id DESC
+LIMIT 1;

@@ -208,6 +208,34 @@ func (q *Queries) FileReplyExists(ctx context.Context, arg FileReplyExistsParams
 	return column_1, err
 }
 
+const getApprovalPrompt = `-- name: GetApprovalPrompt :one
+SELECT text, detail FROM replies
+WHERE run_id = $1::uuid AND kind = 'approval'
+  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', $2::text))
+ORDER BY id DESC
+LIMIT 1
+`
+
+type GetApprovalPromptParams struct {
+	RunID      uuid.UUID
+	ApprovalID string
+}
+
+type GetApprovalPromptRow struct {
+	Text   string
+	Detail []byte
+}
+
+// The prompt that asked a request, as it was stored: what a platform redraws
+// once the request is answered, rather than the words it hands back. The
+// newest, as a run that asks again asks in a new prompt.
+func (q *Queries) GetApprovalPrompt(ctx context.Context, arg GetApprovalPromptParams) (GetApprovalPromptRow, error) {
+	row := q.db.QueryRow(ctx, getApprovalPrompt, arg.RunID, arg.ApprovalID)
+	var i GetApprovalPromptRow
+	err := row.Scan(&i.Text, &i.Detail)
+	return i, err
+}
+
 const getFileReplyStatus = `-- name: GetFileReplyStatus :one
 SELECT status, last_error FROM replies
 WHERE run_id = $1::uuid AND call_id = $2::text AND kind = 'file'
@@ -328,7 +356,7 @@ func (q *Queries) GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) 
 }
 
 const getShownReply = `-- name: GetShownReply :one
-SELECT run_id, detail FROM replies
+SELECT run_id, text, detail FROM replies
 WHERE run_id = $1::uuid AND event_seq = $2::integer
   AND session_id = $3::uuid AND detail ? 'surface'
 `
@@ -341,6 +369,7 @@ type GetShownReplyParams struct {
 
 type GetShownReplyRow struct {
 	RunID  uuid.UUID
+	Text   string
 	Detail []byte
 }
 
@@ -350,7 +379,7 @@ type GetShownReplyRow struct {
 func (q *Queries) GetShownReply(ctx context.Context, arg GetShownReplyParams) (GetShownReplyRow, error) {
 	row := q.db.QueryRow(ctx, getShownReply, arg.RunID, arg.EventSeq, arg.SessionID)
 	var i GetShownReplyRow
-	err := row.Scan(&i.RunID, &i.Detail)
+	err := row.Scan(&i.RunID, &i.Text, &i.Detail)
 	return i, err
 }
 

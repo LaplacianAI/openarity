@@ -31,6 +31,11 @@ const (
 	maxBlocks = 50
 	// maxOptionText bounds a button's or an option's text, as Slack does.
 	maxOptionText = 75
+	// maxHeader is the most a header block's text holds.
+	maxHeader = 150
+	// maxFields is the most fields a section holds; maxField, one's text.
+	maxFields = 10
+	maxField  = 2000
 )
 
 type choiceOption struct {
@@ -38,22 +43,33 @@ type choiceOption struct {
 	Value string `json:"value"`
 }
 
-// surfaceBlocks draws what a run showed: words as markdown, a table set in
-// a code block so its columns line up, a divider, and a choice as buttons, a
-// menu, or checkboxes with a Send button. ok is false for a surface past
-// what a message holds, which is then sent as its text.
+// surfaceBlocks draws what a run showed, under the name of the delegate
+// whose it is. ok is false for a surface past what a message holds, which
+// is then sent as its text.
 func surfaceBlocks(sh *gateway.Shown, ref string) ([]block, bool) {
-	var out []block
+	var by []surface.Block
 	if sh.By != "" {
-		out = append(out, block{Type: "context", Elements: []element{{Type: "plain_text", Text: clipRunes(sh.By, maxLabel)}}})
+		by = []surface.Block{{Kind: surface.BlockContext, Text: sh.By}}
 	}
+	return drawBlocks(append(by, sh.Blocks...), ref, false)
+}
+
+// drawBlocks draws blocks as Slack's: words as markdown, a table set in a
+// code block so its columns line up, a divider, a header, a context line,
+// fields two to a row, and a choice as buttons, a menu, or checkboxes with a
+// Send button, its controls named by ref. settled draws a choice's question
+// alone, for a message whose choice is answered. Every line but markdown is
+// plain text, so nothing in it is read as a mention or a link. ok is false
+// for blocks past what a message holds, which are then sent as their text.
+func drawBlocks(bs []surface.Block, ref string, settled bool) ([]block, bool) {
+	var out []block
 	words := 0
 	md := func(text string) {
 		text = Sanitize(text)
 		words += utf8.RuneCountInString(text)
 		out = append(out, block{Type: "markdown", Text: text})
 	}
-	for _, b := range sh.Blocks {
+	for _, b := range bs {
 		switch b.Kind {
 		case surface.BlockDivider:
 			out = append(out, block{Type: "divider"})
@@ -63,7 +79,27 @@ func surfaceBlocks(sh *gateway.Shown, ref string) ([]block, bool) {
 			if b.Choice.Label != "" {
 				md(b.Choice.Label)
 			}
-			out = append(out, choiceBlock(b.Choice, ref))
+			if !settled {
+				out = append(out, choiceBlock(b.Choice, ref))
+			}
+		case surface.BlockHeader:
+			out = append(out, block{Type: "header", Text: plainText(clipRunes(b.Text, maxHeader))})
+		case surface.BlockContext:
+			out = append(out, block{Type: "context", Elements: []element{{Type: "plain_text", Text: clipRunes(b.Text, maxLabel)}}})
+		case surface.BlockFields:
+			for rest := b.Fields; len(rest) > 0; {
+				n := min(len(rest), maxFields)
+				s := block{Type: "section"}
+				for _, f := range rest[:n] {
+					text := f.Value
+					if f.Label != "" {
+						text = f.Label + ": " + f.Value
+					}
+					s.Fields = append(s.Fields, plainText(clipRunes(text, maxField)))
+				}
+				out = append(out, s)
+				rest = rest[n:]
+			}
 		case surface.BlockText, surface.BlockList:
 			// A list's words are already its markdown.
 			md(b.Text)

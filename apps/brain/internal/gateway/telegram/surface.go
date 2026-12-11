@@ -29,11 +29,13 @@ const maxButtonText = 64
 func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 	var parts []string
 	if sh.By != "" {
-		parts = append(parts, escapeWords(sh.By)+":")
+		parts = append(parts, contextLine(sh.By))
 	}
 	var keys *inlineKeyboard
 	for _, b := range sh.Blocks {
 		switch b.Kind {
+		case surface.BlockHeader, surface.BlockContext, surface.BlockFields:
+			parts = append(parts, ownLine(b))
 		case surface.BlockTable:
 			parts = append(parts, markdown.Table(b.Columns, b.Rows))
 		case surface.BlockChoice:
@@ -53,6 +55,40 @@ func surfaceText(sh *gateway.Shown, ref string) (string, *inlineKeyboard) {
 	}
 	return strings.Join(parts, "\n\n"), keys
 }
+
+// blocksText is the brain's own message as rich Markdown: an approval's or
+// a delegate's blocks, which hold no choice, so no keyboard.
+func blocksText(bs []surface.Block) string {
+	text, _ := surfaceText(&gateway.Shown{Blocks: bs}, "")
+	return text
+}
+
+// ownLine is one of the brain's own blocks: a header bold, a context line
+// in italics, fields each a bold label and its value. Every word is the
+// agent's or a call's, so each is escaped to stay words.
+func ownLine(b surface.Block) string {
+	switch b.Kind {
+	case surface.BlockHeader:
+		return "**" + escapeWords(b.Text) + "**"
+	case surface.BlockContext:
+		return contextLine(b.Text)
+	case surface.BlockFields:
+		lines := make([]string, len(b.Fields))
+		for i, f := range b.Fields {
+			lines[i] = escapeWords(f.Value)
+			if f.Label != "" {
+				lines[i] = "**" + escapeWords(f.Label) + ":** " + lines[i]
+			}
+		}
+		return strings.Join(lines, "\n")
+	case surface.BlockText, surface.BlockList, surface.BlockTable, surface.BlockDivider, surface.BlockChoice:
+	}
+	return escapeWords(b.Text)
+}
+
+// contextLine is a small line beside the words, who speaks or how long is
+// left: in italics.
+func contextLine(s string) string { return "_" + escapeWords(s) + "_" }
 
 // numbered is a choice of several as paragraphs: its question, its options
 // as a list, and how to answer, apart from the list so Markdown does not read

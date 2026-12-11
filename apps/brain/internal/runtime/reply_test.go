@@ -184,14 +184,16 @@ func TestOnTheDashboardWhatWasSaidIsAnEvent(t *testing.T) {
 }
 
 // On a channel it is also a reply named by its event, kicked now. A
-// delegate's words carry its agent's name; the event keeps them bare.
+// delegate's words carry its agent's name, in the text and apart in the
+// detail for a platform to draw; the event keeps them bare.
 func TestOnAChannelWhatWasSaidIsAReplyKickedNow(t *testing.T) {
 	for name, tc := range map[string]struct {
 		delegate bool
 		want     string
+		detail   []byte
 	}{
-		"the run answering": {false, "v0.4.0 is tagged"},
-		"a delegate":        {true, "researcher: v0.4.0 is tagged"},
+		"the run answering": {false, "v0.4.0 is tagged", nil},
+		"a delegate":        {true, "researcher: v0.4.0 is tagged", []byte(`{"by":"researcher"}`)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newReplyFixture(toChannel)
@@ -201,7 +203,7 @@ func TestOnAChannelWhatWasSaidIsAReplyKickedNow(t *testing.T) {
 			if _, err := f.reply(t, `{"text":"v0.4.0 is tagged"}`); err != nil {
 				t.Fatal(err)
 			}
-			want := db.InsertSaidReplyParams{RunID: f.run.ID, EventSeq: 7, Text: tc.want}
+			want := db.InsertSaidReplyParams{RunID: f.run.ID, EventSeq: 7, Text: tc.want, Detail: tc.detail}
 			if len(f.store.replies) != 1 || !reflect.DeepEqual(f.store.replies[0], want) {
 				t.Errorf("replies = %+v, want %+v", f.store.replies, want)
 			}

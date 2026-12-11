@@ -280,7 +280,7 @@ func queuePrompt(ctx context.Context, q *db.Queries, at waitEvent, said string) 
 	if err != nil {
 		return nil, err
 	}
-	detail, err := json.Marshal(approval.Prompt{Requests: reqs})
+	detail, err := json.Marshal(approval.Prompt{Requests: reqs, Said: strings.TrimSpace(said)})
 	if err != nil {
 		return nil, fmt.Errorf("encode the prompt: %w", err)
 	}

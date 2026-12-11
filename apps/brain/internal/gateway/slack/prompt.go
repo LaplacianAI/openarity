@@ -10,6 +10,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/markdown"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
 // maxAsks is how many requests of one prompt draw buttons: a message holds
@@ -22,10 +23,14 @@ const maxLabel = 200
 
 // block is one Block Kit block, of the few kinds a reply draws.
 type block struct {
-	Type     string    `json:"type"`
-	BlockID  string    `json:"block_id,omitempty"`
-	Text     string    `json:"text,omitempty"`
+	Type    string `json:"type"`
+	BlockID string `json:"block_id,omitempty"`
+	// Text is a markdown block's words, a string, or a header's, a plain
+	// text object.
+	Text     any       `json:"text,omitempty"`
 	Elements []element `json:"elements,omitempty"`
+	// Fields is a section's label and value pairs, two to a row.
+	Fields []plain `json:"fields,omitempty"`
 }
 
 // element is a button, a menu, checkboxes, or the line of a context block.
@@ -130,9 +135,17 @@ func tapNotice(token string, out gateway.Outbound) (gateway.OutboundRequest, err
 	if !slackURL(h.ResponseURL) {
 		return gateway.OutboundRequest{}, fmt.Errorf("%w: slack: the tap's response_url is not Slack's", gateway.ErrUnsendable)
 	}
+	if n.Settled && !n.Private && n.Drawn != nil {
+		if blocks, ok := settledBlocks(n.Drawn, out.Text); ok {
+			return hookPost(h.ResponseURL, hookBody{
+				ReplaceOriginal: true, Text: clipRunes(Sanitize(out.Text), maxNotification), Blocks: blocks,
+			})
+		}
+	}
 	words := out.Text
 	if n.Settled && !n.Private && h.Original != "" {
-		// The outcome goes under what the agent said, not in its place.
+		// A notice written before the original was kept: the outcome goes
+		// under the words Slack handed back, not in their place.
 		words = h.Original + "\n\n" + out.Text
 	}
 	parts := markdown.Split(Sanitize(words), messageLimits)
@@ -140,13 +153,7 @@ func tapNotice(token string, out gateway.Outbound) (gateway.OutboundRequest, err
 		return gateway.OutboundRequest{}, errors.New("slack: nothing to send")
 	}
 	text := parts[0]
-	body := struct {
-		ResponseType    string  `json:"response_type,omitempty"`
-		ReplaceOriginal bool    `json:"replace_original"`
-		ThreadTS        string  `json:"thread_ts,omitempty"`
-		Text            string  `json:"text"`
-		Blocks          []block `json:"blocks"`
-	}{Text: text, Blocks: []block{{Type: "markdown", Text: text}}}
+	body := hookBody{Text: text, Blocks: []block{{Type: "markdown", Text: text}}}
 	switch {
 	case n.Private:
 		// Private wins over Settled: a word for the tapper alone is never
@@ -159,6 +166,21 @@ func tapNotice(token string, out gateway.Outbound) (gateway.OutboundRequest, err
 		body.ResponseType = "in_channel"
 		_, body.ThreadTS, _ = target(h.Ref)
 	}
+	return hookPost(h.ResponseURL, body)
+}
+
+// hookBody is a message sent to a tap's response_url.
+type hookBody struct {
+	ResponseType    string  `json:"response_type,omitempty"`
+	ReplaceOriginal bool    `json:"replace_original"`
+	ThreadTS        string  `json:"thread_ts,omitempty"`
+	Text            string  `json:"text"`
+	Blocks          []block `json:"blocks"`
+}
+
+// hookPost is body posted to a response_url, which hookPost's caller has
+// checked is Slack's.
+func hookPost(url string, body hookBody) (gateway.OutboundRequest, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return gateway.OutboundRequest{}, fmt.Errorf("slack: encoding the message: %w", err)
@@ -167,7 +189,27 @@ func tapNotice(token string, out gateway.Outbound) (gateway.OutboundRequest, err
 	hdr.Set("Content-Type", "application/json; charset=utf-8")
 	// No Authorization: a response_url is its own credential, and the bot's
 	// token goes only to Slack's API.
-	return gateway.OutboundRequest{URL: h.ResponseURL, Header: hdr, Body: raw, Accepted: acceptedURL}, nil
+	return gateway.OutboundRequest{URL: url, Header: hdr, Body: raw, Accepted: acceptedURL}, nil
+}
+
+// settledBlocks is a tapped message redrawn from what was stored, its
+// controls gone and the outcome under it: an approval's blocks, or what a
+// run showed, or, for a prompt stored before its blocks, its words. ok is
+// false past what a message holds.
+func settledBlocks(drawn *gateway.Outbound, outcome string) ([]block, bool) {
+	bs := drawn.Blocks
+	switch {
+	case bs != nil:
+	case drawn.Surface != nil:
+		if drawn.Surface.By != "" {
+			bs = []surface.Block{{Kind: surface.BlockContext, Text: drawn.Surface.By}}
+		}
+		bs = append(bs, drawn.Surface.Blocks...)
+	default:
+		bs = []surface.Block{{Kind: surface.BlockText, Text: drawn.Text}}
+	}
+	blocks, ok := drawBlocks(append(bs, surface.Block{Kind: surface.BlockText, Text: outcome}), "", true)
+	return blocks, ok
 }
 
 // acceptedURL reads a response_url's answer: plain "ok" on success. One that

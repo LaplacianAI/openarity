@@ -54,7 +54,7 @@ func TestASurfaceAsksItsChoiceByPoll(t *testing.T) {
 	if len(ps) != 2 {
 		t.Fatalf("%d parts, want the words and the poll: %+v", len(ps), ps)
 	}
-	if ps[0].Text != "researcher:\n\nDigest spent *41k* this week." || ps[0].Quote != "M1" || ps[0].Poll != nil {
+	if ps[0].Text != "_researcher_\n\nDigest spent *41k* this week." || ps[0].Quote != "M1" || ps[0].Poll != nil {
 		t.Errorf("words = %+v, want who showed it and the text in WhatsApp's marks, quoting", ps[0])
 	}
 	p := ps[1]
