@@ -67,8 +67,8 @@ type Builder struct {
 	browsers   *BrowserDeps
 	workspaces *WorkspaceDeps
 	roomFiles  *RoomFiles
-	// opener reads a conversation's file for put_file; nil offers none.
-	opener    FileOpener
+	// wsFiles is put_file's: nil offers none.
+	wsFiles   *WorkspaceFiles
 	delegates *DelegateDeps
 	workshop  Workshop
 	registry  Registry
@@ -346,7 +346,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	// too: the tools read and write nothing.
 	// A run that can put a file in its workspace finds it the same way.
 	readable := (b.files != nil && len(held.tools) > 0) || b.keepsRoomFiles(work, held.commands) ||
-		(work && (b.opener != nil || b.replay))
+		b.putsFiles(work)
 	if !readable {
 		files, err := b.store.ListAttachmentsBySession(ctx, db.ListAttachmentsBySessionParams{SessionID: run.SessionID, PageSize: 1})
 		if err != nil {

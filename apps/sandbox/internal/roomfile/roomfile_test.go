@@ -187,8 +187,8 @@ func TestAFileThatCannotBeReceivedSaysWhyAndLeavesNothing(t *testing.T) {
 		{"a directory", "dir", strings.NewReader("x"), 1, http.StatusUnprocessableEntity, "is a directory"},
 		{"proc", "/proc/self/environ", strings.NewReader("x"), 1, http.StatusUnprocessableEntity, "under /proc"},
 		{"no path", "", strings.NewReader("x"), 1, http.StatusUnprocessableEntity, "path is empty"},
-		{"said too large", "big.bin", strings.NewReader("x"), MaxDownload + 1, http.StatusRequestEntityTooLarge, "handed over up to"},
-		{"found too large", "big.bin", io.LimitReader(zeros{}, MaxDownload+1), -1, http.StatusRequestEntityTooLarge, "handed over up to"},
+		{"said too large", "big.bin", strings.NewReader("x"), MaxUpload + 1, http.StatusRequestEntityTooLarge, "takes a file up to"},
+		{"found too large", "big.bin", io.LimitReader(zeros{}, MaxUpload+1), -1, http.StatusRequestEntityTooLarge, "takes a file up to"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := put(t, root, tc.path, tc.body, tc.length)
@@ -208,4 +208,12 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
+}
+
+// The workspace takes what the brain sends: 100 MiB, the brain's
+// roomfile.Max, which lives in another module and is kept equal by hand.
+func TestTheWorkspaceTakesWhatTheBrainSends(t *testing.T) {
+	if MaxUpload != 100<<20 {
+		t.Errorf("MaxUpload = %d; change the brain's roomfile.Max with it", MaxUpload)
+	}
 }

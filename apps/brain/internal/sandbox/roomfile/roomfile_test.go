@@ -279,3 +279,11 @@ func TestAPutTheRoomRefusesSaysWhy(t *testing.T) {
 		})
 	}
 }
+
+// A put is held to the sandbox's limit: 100 MiB, its MaxUpload, which lives
+// in another module and is kept equal by hand.
+func TestAPutIsHeldToTheSandboxsLimit(t *testing.T) {
+	if Max != 100<<20 {
+		t.Errorf("Max = %d; change the sandbox's MaxDownload and MaxUpload with it", Max)
+	}
+}

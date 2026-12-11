@@ -278,7 +278,7 @@ func (b *Builder) keepFileFor(
 		return agent.Tool{}, false, nil
 	}
 	if b.replay {
-		return (&keepFile{}).tool(), true, nil
+		return keepStandIn(), true, nil
 	}
 	k := &keepFile{
 		keep: b.files.keeperFor(run), ws: ws, team: run.TeamID,
@@ -291,4 +291,14 @@ func (b *Builder) keepFileFor(
 	}
 	k.kept.Store(n)
 	return k.tool(), true, nil
+}
+
+// keepStandIn is a replay's keep_file: its rooms have moved on since, so a
+// call is refused rather than made.
+func keepStandIn() agent.Tool {
+	t := (&keepFile{}).tool()
+	t.Invoke = func(context.Context, json.RawMessage) (string, error) {
+		return "", errors.New("this replay holds no room, so no file is kept")
+	}
+	return t
 }

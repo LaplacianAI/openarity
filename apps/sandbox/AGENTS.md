@@ -155,7 +155,10 @@ the path, beside it and renamed over it, with its directories made, up to
 100 MiB, for the brain's `put_file`. An existing file is replaced and keeps
 its mode. The answer is `{"path", "size"}`; a refusal is marked as `GET`'s
 is. The shim answers `PUT` 405: a command server's room is never written by
-the brain.
+the brain. While an upload runs, its bytes sit beside the path as
+`.oa-put-*`; a room killed mid-upload can leave that file and any directory
+made for it. The rename is not fsynced, and a replaced file's extended
+attributes are not carried over: the room is scratch space, not storage.
 
 ## How the shim works
 

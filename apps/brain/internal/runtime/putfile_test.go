@@ -1,9 +1,11 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -19,10 +21,12 @@ import (
 // opener is the attachment store as put_file reads it: each file's bytes by
 // its key, and what was opened.
 type opener struct {
-	mu     sync.Mutex
-	data   map[string]string
-	err    error
-	opened []string
+	mu   sync.Mutex
+	data map[string]string
+	err  error
+	// readErr fails the file's read after its first bytes.
+	readErr error
+	opened  []string
 }
 
 func (o *opener) Open(_ context.Context, team uuid.UUID, key string) (io.ReadCloser, error) {
@@ -32,8 +36,15 @@ func (o *opener) Open(_ context.Context, team uuid.UUID, key string) (io.ReadClo
 	if o.err != nil {
 		return nil, o.err
 	}
+	if o.readErr != nil {
+		return io.NopCloser(io.MultiReader(strings.NewReader(o.data[key][:2]), errReader{o.readErr})), nil
+	}
 	return io.NopCloser(strings.NewReader(o.data[key])), nil
 }
+
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 // putFixture is a run with a workspace, in a conversation holding a logo
 // the person sent, whose bytes the store holds.
@@ -42,6 +53,7 @@ type putFixture struct {
 	ws   *fakeWorkspaces
 	file db.Attachment
 	open *opener
+	log  bytes.Buffer
 }
 
 const logoBytes = "\x89PNG\r\n\x1a\n\x00\xff"
@@ -53,7 +65,7 @@ func newPutFixture(t *testing.T, work bool) *putFixture {
 	file := attachedFile(f.run.SessionID, "logo-wordmark.png", "image/png", int64(len(logoBytes)))
 	f.store.attached = []db.Attachment{file}
 	p := &putFixture{fixture: f, ws: ws, file: file, open: &opener{data: map[string]string{file.ObjectKey: logoBytes}}}
-	f.builder.WithWorkspaceFiles(p.open)
+	f.builder.WithWorkspaceFiles(WorkspaceFiles{Opener: p.open, Logger: slog.New(slog.NewTextHandler(&p.log, nil))})
 	ws.room.answer("/file", http.StatusOK, `{"path":"/workspace/logo-wordmark.png","size":10}`)
 	return p
 }
@@ -111,8 +123,15 @@ func TestPutFileIsGivenWithAWorkspace(t *testing.T) {
 	if b := p.build(t); !held(b, AttachmentsToolName) {
 		t.Error("put_file given without the tools that name its files")
 	}
+	// A part missing gives nothing: a nil logger would fail the first call.
 	p = newPutFixture(t, true)
-	p.builder.opener = nil
+	p.builder.wsFiles = nil
+	p.builder.WithWorkspaceFiles(WorkspaceFiles{Opener: p.open})
+	if held(p.build(t), PutFileToolName) {
+		t.Error("put_file given with no logger")
+	}
+	p = newPutFixture(t, true)
+	p.builder.wsFiles = nil
 	if held(p.build(t), PutFileToolName) {
 		t.Error("put_file given with no store to read from")
 	}
@@ -189,5 +208,82 @@ func TestARunPutsTwentyFilesAtMost(t *testing.T) {
 	}
 	if n := p.ws.room.calls("/file"); n != putPerRun {
 		t.Errorf("room called %d times, want %d", n, putPerRun)
+	}
+}
+
+// What fails on the brain's side reaches the model in plain words and the
+// log in full: a lookup that fails, a store that breaks partway, a stored
+// file that is not the size its row says. Nothing put is said to be.
+func TestABrainSideFailureIsToldPlainlyAndLogged(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(p *putFixture)
+		want  string
+		log   string
+	}{
+		{
+			"lookup fails", func(p *putFixture) { p.store.attachedErr = errors.New("pq: conn 10.0.0.5 reset") },
+			"could not be looked up; nothing was put", "conn 10.0.0.5 reset",
+		},
+		{
+			"store breaks partway", func(p *putFixture) { p.open.readErr = errors.New("s3: bucket oa-prod gone") },
+			"could not be read whole", "bucket oa-prod gone",
+		},
+		{
+			"shorter than recorded", func(p *putFixture) { p.store.attached[0].SizeBytes = int64(len(logoBytes)) + 5 },
+			"is not the size recorded for it", "not the size recorded",
+		},
+		{
+			"longer than recorded", func(p *putFixture) { p.store.attached[0].SizeBytes = 3 },
+			"is not the size recorded for it", "not the size recorded",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPutFixture(t, true)
+			tc.setup(p)
+			_, err := p.put(t, p.args())
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "10.0.0.5") || strings.Contains(err.Error(), "bucket") {
+				t.Fatalf("err %v, want %q and nothing of the cause", err, tc.want)
+			}
+			if !strings.Contains(p.log.String(), tc.log) {
+				t.Errorf("log %q, want %q", p.log.String(), tc.log)
+			}
+		})
+	}
+}
+
+// A file's own name cannot lead put_file out of where it puts it: the name
+// is its last element, cleaned, as keep_file names a file.
+func TestAFilesNameIsItsLastElement(t *testing.T) {
+	for name, want := range map[string]string{
+		"../../etc/passwd": "path=passwd",
+		"/etc/x":           "path=x",
+		"..":               "path=file",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPutFixture(t, true)
+			p.store.attached[0].Filename = name
+			if _, err := p.put(t, p.args()); err != nil {
+				t.Fatal(err)
+			}
+			if q := p.ws.room.raw[0].query; q != want {
+				t.Errorf("query %q, want %q", q, want)
+			}
+		})
+	}
+}
+
+// A replay holds put_file as a stand-in that refuses, as its workspace has
+// moved on; so does keep_file's.
+func TestAReplaysStandInsRefuse(t *testing.T) {
+	p := newPutFixture(t, true)
+	p.builder.replay = true
+	if _, err := invoke(t, p.build(t), PutFileToolName, p.args()); err == nil || !strings.Contains(err.Error(), "replay holds no workspace") {
+		t.Errorf("put_file stand-in: %v", err)
+	}
+	k := newKeepFixture(t, true).withRoomFiles()
+	k.builder.replay = true
+	if _, err := invoke(t, k.build(t), KeepFileToolName, `{"path":"a.png"}`); err == nil || !strings.Contains(err.Error(), "replay holds no room") {
+		t.Errorf("keep_file stand-in: %v", err)
 	}
 }

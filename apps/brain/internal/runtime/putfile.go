@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,11 +37,28 @@ type FileOpener interface {
 	Open(ctx context.Context, teamID uuid.UUID, key string) (io.ReadCloser, error)
 }
 
-// WithWorkspaceFiles lets a run with a workspace put a file of its
-// conversation in it, read through o. Without it, no run does.
-func (b *Builder) WithWorkspaceFiles(o FileOpener) *Builder {
-	b.opener = o
+// WorkspaceFiles lets a run with a workspace put a file of its conversation
+// in it. Opener reads the file; Logger hears what failed on the brain's
+// side, which the model is told only in plain words. Both are required.
+type WorkspaceFiles struct {
+	Opener FileOpener
+	Logger *slog.Logger
+}
+
+// WithWorkspaceFiles gives runs with a workspace put_file. Without it, or
+// with a part missing, no run has it.
+func (b *Builder) WithWorkspaceFiles(w WorkspaceFiles) *Builder {
+	if w.Opener == nil || w.Logger == nil {
+		return b
+	}
+	b.wsFiles = &w
 	return b
+}
+
+// putsFiles is whether a run holds put_file: one with a workspace, where
+// files can be read from the store, or a replay, which holds a stand-in.
+func (b *Builder) putsFiles(work bool) bool {
+	return work && (b.replay || b.wsFiles != nil)
 }
 
 // putFile is the tool: a file the conversation holds, read from the store
@@ -48,6 +67,7 @@ func (b *Builder) WithWorkspaceFiles(o FileOpener) *Builder {
 type putFile struct {
 	store   AttachmentStore
 	open    FileOpener
+	logger  *slog.Logger
 	ws      *runWorkspace
 	session uuid.UUID
 	team    uuid.UUID
@@ -71,6 +91,12 @@ func (p *putFile) tool() agent.Tool {
 	}
 }
 
+// standIn is a replay's put_file: the workspace has moved on since, so a
+// call is refused rather than made.
+func (p *putFile) standIn(context.Context, json.RawMessage) (string, error) {
+	return "", errors.New("this replay holds no workspace, so no file is put")
+}
+
 func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a struct {
 		ID   string `json:"id"`
@@ -91,7 +117,8 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 		return "", fmt.Errorf("there is no file %s in this conversation; %s lists them", id, AttachmentsToolName)
 	}
 	if err != nil {
-		return "", fmt.Errorf("reading file %s: %w", id, err)
+		p.logger.ErrorContext(ctx, "put_file: a file could not be looked up", "file", id, "err", err)
+		return "", fmt.Errorf("file %s could not be looked up; nothing was put", id)
 	}
 	if row.SizeBytes > roomfile.Max {
 		return "", fmt.Errorf("%s is %s; a file is put up to %s, so it was not put",
@@ -111,11 +138,16 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	timeout := cmp.Or(p.timeout, keepTimeout)
 	putting, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	body, err := p.open.Open(putting, p.team, row.ObjectKey)
+	opened, err := p.open.Open(putting, p.team, row.ObjectKey)
 	if err != nil {
 		// The store's error can name its bucket and key: not the model's.
+		p.logger.ErrorContext(ctx, "put_file: a file could not be opened", "file", id, "err", err)
 		return "", fmt.Errorf("%s could not be read from where the conversation's files are kept; nothing was put", row.Filename)
 	}
+	// Watched as it is sent: a store that fails partway, or a file that is
+	// not the size its row says, is told as that, not as the room's
+	// transport error, which would carry the store's words.
+	body := &watched{r: opened, size: row.SizeBytes}
 	defer body.Close()
 
 	var placed roomfile.Placed
@@ -127,6 +159,12 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	var prob *roomfile.Problem
 	switch {
 	case err == nil:
+	case errors.Is(body.failed, errNotRecordedSize):
+		p.logger.ErrorContext(ctx, "put_file: a file is not the size recorded", "file", id, "read", body.n, "recorded", row.SizeBytes)
+		return "", fmt.Errorf("%s is not the size recorded for it; nothing was put", row.Filename)
+	case body.failed != nil:
+		p.logger.ErrorContext(ctx, "put_file: a file could not be read whole", "file", id, "err", body.failed)
+		return "", fmt.Errorf("%s could not be read whole from where the conversation's files are kept; nothing was put", row.Filename)
 	case errors.As(err, &prob):
 		return "", errors.New(prob.Msg)
 	case errors.Is(err, roomfile.ErrOld):
@@ -135,24 +173,58 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	case errors.Is(err, sandbox.ErrReplaced):
 		return "", errors.New("the workspace was replaced by a fresh one; call again to put the file in it")
 	case ctx.Err() == nil && errors.Is(putting.Err(), context.DeadlineExceeded):
-		return "", fmt.Errorf("%s was still being put after %s, the most a file is given; it may be cut short, so put it again", row.Filename, timeout)
+		return "", fmt.Errorf("%s was still being put after %s, the most a file is given; nothing was put", row.Filename, timeout)
 	default:
 		return "", err
 	}
 	return fmt.Sprintf("Put %s (%s, %s) at %s.", row.Filename, row.MediaType, sizeOf(placed.Size), placed.Path), nil
 }
 
-// putFileFor is put_file, for a run with a workspace where files can be read
-// from the store. A replay holds a stand-in, as its workspace has moved on.
+// putFileFor is put_file, for a run putsFiles says holds it.
 func (b *Builder) putFileFor(run db.Run, ws *runWorkspace, work bool) (agent.Tool, bool) {
-	switch {
-	case !work:
-		return agent.Tool{}, false
-	case b.replay:
-		return (&putFile{}).tool(), true
-	case ws == nil || b.opener == nil:
+	if !b.putsFiles(work) {
 		return agent.Tool{}, false
 	}
-	p := &putFile{store: b.store, open: b.opener, ws: ws, session: run.SessionID, team: run.TeamID}
+	if b.replay {
+		p := &putFile{}
+		t := p.tool()
+		t.Invoke = p.standIn
+		return t, true
+	}
+	p := &putFile{store: b.store, open: b.wsFiles.Opener, logger: b.wsFiles.Logger, ws: ws, session: run.SessionID, team: run.TeamID}
 	return p.tool(), true
+}
+
+// errNotRecordedSize is a stored file longer or shorter than its row says.
+var errNotRecordedSize = errors.New("the file is not the size recorded")
+
+// watched is a stored file as it is sent: how many bytes went, and why it
+// stopped short, if it did: the store's own failure, or a file that is not
+// the size its row says. Closed once, whoever closes it first: the
+// request's transport, or put_file.
+type watched struct {
+	r      io.ReadCloser
+	size   int64
+	n      int64
+	failed error
+	once   sync.Once
+}
+
+func (w *watched) Read(b []byte) (int, error) {
+	n, err := w.r.Read(b)
+	w.n += int64(n)
+	switch {
+	case w.n > w.size, errors.Is(err, io.EOF) && w.n < w.size:
+		w.failed = errNotRecordedSize
+		return n, w.failed
+	case err != nil && !errors.Is(err, io.EOF):
+		w.failed = err
+	}
+	return n, err
+}
+
+func (w *watched) Close() error {
+	var err error
+	w.once.Do(func() { err = w.r.Close() })
+	return err
 }

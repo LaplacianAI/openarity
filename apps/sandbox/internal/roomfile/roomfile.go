@@ -22,6 +22,9 @@ const (
 	// MaxDownload is the largest file handed over whole: the most the brain
 	// keeps as an attachment. Keep it equal to the brain's roomfile.Max.
 	MaxDownload = 100 << 20
+	// MaxUpload is the largest file the workspace takes: the most the
+	// brain's put_file sends. Keep it equal to the brain's roomfile.Max.
+	MaxUpload = MaxDownload
 	// ProblemHeader marks an answer as the room's own refusal, whose text is
 	// for the model, whatever its status.
 	ProblemHeader = "X-Room-Problem"
@@ -197,7 +200,7 @@ func Serve(w http.ResponseWriter, r *http.Request, root string, logger *slog.Log
 // Upload makes the file at path, relative to root, hold body: written beside
 // it and renamed over it, so an upload cut short leaves nothing half-written,
 // with its directories made first. An existing file keeps its mode and is
-// replaced, as Write replaces one. body ends past MaxDownload with a Problem.
+// replaced, as Write replaces one. body ends past MaxUpload with a Problem.
 // It answers the path written and its size.
 func Upload(root, path string, body io.Reader) (string, int64, error) {
 	p, err := Resolve(root, path)
@@ -237,7 +240,7 @@ func Upload(root, path string, body io.Reader) (string, int64, error) {
 		var mb *http.MaxBytesError
 		if errors.As(err, &mb) {
 			return "", 0, &Problem{
-				msg:    fmt.Sprintf("the file is over %d bytes; a file is handed over up to %d", MaxDownload, MaxDownload),
+				msg:    fmt.Sprintf("the file is over %d bytes; the workspace takes a file up to %d", MaxUpload, MaxUpload),
 				status: http.StatusRequestEntityTooLarge,
 			}
 		}
@@ -248,17 +251,17 @@ func Upload(root, path string, body io.Reader) (string, int64, error) {
 
 // Receive answers PUT /file?path= for the workspace, once the caller is known
 // to be the brain: the body written at path, answered with where and how
-// large, or why not. A body said to be over MaxDownload is refused before a
+// large, or why not. A body said to be over MaxUpload is refused before a
 // byte is written.
 func Receive(w http.ResponseWriter, r *http.Request, root string, logger *slog.Logger) {
-	if r.ContentLength > MaxDownload {
+	if r.ContentLength > MaxUpload {
 		answerProblem(w, &Problem{
-			msg:    fmt.Sprintf("the file is %d bytes; a file is handed over up to %d", r.ContentLength, MaxDownload),
+			msg:    fmt.Sprintf("the file is %d bytes; the workspace takes a file up to %d", r.ContentLength, MaxUpload),
 			status: http.StatusRequestEntityTooLarge,
 		})
 		return
 	}
-	p, n, err := Upload(root, r.URL.Query().Get("path"), http.MaxBytesReader(w, r.Body, MaxDownload))
+	p, n, err := Upload(root, r.URL.Query().Get("path"), http.MaxBytesReader(w, r.Body, MaxUpload))
 	if err == nil {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(Placed{Path: p, Size: n})

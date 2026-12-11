@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	// Max is the largest file read from a room: the most keep_file keeps.
-	// Keep it equal to the sandbox's roomfile.MaxDownload.
+	// Max is the largest file read from a room, the most keep_file keeps,
+	// and the largest put into a workspace. Keep it equal to the sandbox's
+	// roomfile.MaxDownload and MaxUpload.
 	Max = 100 << 20
 	// Route is where a room serves its files.
 	Route = "/file"
@@ -28,6 +29,9 @@ const (
 	problemHeader = "X-Room-Problem"
 	// maxProblem is the most of a refusal read: a line for the model.
 	maxProblem = 4 << 10
+	// maxPlaced is the most of a put's answer read: a path, which may be
+	// up to the system's 4096 bytes, and a size.
+	maxPlaced = 8 << 10
 )
 
 // A Problem is the room's refusal, for the model: a file that is not there,
@@ -216,7 +220,7 @@ func Put(ctx context.Context, hc *http.Client, ep sandbox.Endpoint, path string,
 		return Placed{}, fmt.Errorf("the room answered %d", resp.StatusCode)
 	}
 	var p Placed
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxProblem)).Decode(&p); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxPlaced)).Decode(&p); err != nil {
 		return Placed{}, errors.New("the room's answer to the file could not be read")
 	}
 	return p, nil
