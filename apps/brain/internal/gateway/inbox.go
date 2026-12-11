@@ -53,7 +53,19 @@ type Runs interface {
 	Questions
 }
 
+// Holds is what a delivery takes before any row that names its sender, in
+// the order every path takes them (store/members.go): the channel, then
+// (after its team) the sender's user. A bind moving the sender holds the
+// user while it rewrites their conversation; a delivery that held that
+// conversation first and then wanted the user would wait for the bind as the
+// bind waits for it.
+type Holds interface {
+	ShareChannel(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	KeyShareUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+}
+
 type Queries interface {
+	Holds
 	Sessions
 	Messages
 	AttachmentRows
@@ -73,6 +85,12 @@ type Enqueuer interface {
 // deleted after the channel was read. The handler answers it as it answers a
 // deleted channel.
 var ErrTeamDeleted = errors.New("the channel's team is deleted")
+
+// ErrSenderGone is a delivery whose user was deleted after its sender was
+// resolved: a bind moved the sender's last binding to someone else. Nothing
+// is written; resolving the sender again finds who they speak as now, so a
+// channel's message is worth trying again.
+var ErrSenderGone = errors.New("the sender's user is gone; resolve the sender again")
 
 type InboxStore interface {
 	InTx(ctx context.Context, fn func(Queries) error) error
@@ -120,14 +138,14 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 	refused := false
 	if err := i.inTx(ctx, m, func(q Queries) error {
 		refused = false
-		if _, err := q.LockLiveTeam(ctx, ch.TeamID); err != nil {
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("lock team %s: %w", ch.TeamID, err)
-			}
+		live, err := holdForDelivery(ctx, q, ch, m.UserID)
+		if err != nil {
+			return err
+		}
+		if !live {
 			refused = true
 			return tombstone(ctx, q, ch.TeamID, []Delivery{m})
 		}
-		var err error
 		d, out, err = deliverOne(ctx, q, ch, m, "dashboard")
 		return err
 	}); err != nil {
@@ -141,24 +159,26 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 }
 
 // Deliver writes each message in a transaction of its own, which starts by
-// locking the channel's team. A team deleted since the channel was read
-// refuses the message and every one after it, and the objects already
-// fetched for them are tombstoned in that same transaction: their bytes are
-// in the bucket, and no row will ever name them.
+// holding the channel, locking its team and holding the sender's user. A
+// team deleted since the channel was read refuses the message and every one
+// after it, and the objects already fetched for them are tombstoned in that
+// same transaction: their bytes are in the bucket, and no row will ever name
+// them. A sender whose user is gone is ErrSenderGone, and the rest wait for
+// the retry that resolves them again.
 func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error {
 	for n, m := range msgs {
 		refused := false
 		var out outcome
 		if err := i.inTx(ctx, m, func(q Queries) error {
 			refused = false
-			if _, err := q.LockLiveTeam(ctx, ch.TeamID); err != nil {
-				if !errors.Is(err, pgx.ErrNoRows) {
-					return fmt.Errorf("lock team %s: %w", ch.TeamID, err)
-				}
+			live, err := holdForDelivery(ctx, q, ch, m.UserID)
+			if err != nil {
+				return err
+			}
+			if !live {
 				refused = true
 				return tombstone(ctx, q, ch.TeamID, msgs[n:])
 			}
-			var err error
 			_, out, err = deliverOne(ctx, q, ch, m, "channel")
 			return err
 		}); err != nil {
@@ -217,6 +237,29 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		i.logger.InfoContext(ctx, "message not answered",
 			"channel", ch.ID, "message", m.ExternalID, "why", out.unanswered)
 	}
+}
+
+// holdForDelivery takes what a delivery holds before it writes, in the order
+// of store/members.go: the channel, its team (false when the team is
+// deleted), and the sender's user (ErrSenderGone when they were deleted since
+// they were resolved).
+func holdForDelivery(ctx context.Context, q Queries, ch Channel, userID uuid.UUID) (bool, error) {
+	if _, err := q.ShareChannel(ctx, ch.ID); err != nil {
+		return false, fmt.Errorf("hold channel %s: %w", ch.ID, err)
+	}
+	if _, err := q.LockLiveTeam(ctx, ch.TeamID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("lock team %s: %w", ch.TeamID, err)
+	}
+	if _, err := q.KeyShareUser(ctx, userID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, ErrSenderGone
+		}
+		return false, fmt.Errorf("hold user %s: %w", userID, err)
+	}
+	return true, nil
 }
 
 func tombstone(ctx context.Context, q Queries, teamID uuid.UUID, msgs []Delivery) error {

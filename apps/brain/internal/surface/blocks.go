@@ -161,7 +161,8 @@ type Detail struct {
 }
 
 // FromDetail reads a reply's detail back into its surface, checked again as
-// FromMessage does; an error for one that holds none or no longer reads.
+// FromMessage does, and By on one line; an error for one that holds none or
+// no longer reads.
 func FromDetail(detail []byte) (Surface, Detail, error) {
 	var d Detail
 	if err := json.Unmarshal(detail, &d); err != nil {
@@ -171,6 +172,9 @@ func FromDetail(detail []byte) (Surface, Detail, error) {
 	if err != nil {
 		return Surface{}, Detail{}, err
 	}
+	// An agent's name may hold a newline, and a channel draws By on one line
+	// before the surface, as it does a label.
+	d.By = oneLine(d.By)
 	return s, d, nil
 }
 

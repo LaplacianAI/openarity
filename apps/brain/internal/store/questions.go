@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // AskQuestion keeps a run's question for its person, its session held first
@@ -53,6 +54,11 @@ func (s *Store) ExpireQuestionOf(ctx context.Context, id, root uuid.UUID) (bool,
 		again   *db.RequeueAnsweredRow
 	)
 	err := s.InTx(ctx, func(q *db.Queries) error {
+		// Queuing the root again writes its run, which a bind carrying the
+		// run's user rewrites: the user first (store/members.go).
+		if err := holds.UserOf(ctx, q, root); err != nil {
+			return fmt.Errorf("hold the user of run %s: %w", root, err)
+		}
 		if _, err := q.LockRunSession(ctx, root); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", root, err)
 		}

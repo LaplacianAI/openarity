@@ -604,7 +604,7 @@ func startWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, l Limits,
 	switch {
 	case err != nil:
 		return started{}, err
-	case g.busy:
+	case g.busy, g.makerBusy:
 		return started{outcome: watch.Held}, nil
 	case g.outcome != "":
 		return started{outcome: g.outcome, pause: g.pause}, nil

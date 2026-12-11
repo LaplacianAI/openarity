@@ -40,7 +40,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   asked: a group's surface is the group's, as its next typed message is
   (design question 3). A typed answer does not close a surface: the run cannot
   tell a typed reply to it from any other message, so a later tap is still
-  read, as a later typed answer would be.
+  read, as a later typed answer would be. Telegram (PR 2b) puts a choice of
+  one on an inline keyboard, `c:<run id>:<seq>:<position>` in 52 of the 64
+  bytes `callback_data` takes; a choice of several stays numbered text, as
+  Telegram has no checkboxes (design question 2). A table on Slack and
+  Telegram is one code block padded per column (`markdown.Table`): it lines up
+  wherever code is set monospaced, and no cell is read as Markdown. On Telegram
+  a choice's question and options and a delegate's name are words: every
+  Markdown punctuation character is backslash-escaped, and `<` is written as
+  `&lt;` (`escapeWords`), so no raw tag reaches Telegram.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the
@@ -527,7 +535,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   session the first lock, always**: every write of a run's events, and every
   ending of a run, takes the session before any run row (`store/session_stream.go`
   shadows `AppendRunEvent`, `RequestRunCancel` and `ReapChildren` to do it, and
-  `FinishRunWithEvent` does it for a delegate too). Two writers then wait on
+  `FinishRunWithEvent` does it for a delegate too), after only the user
+  the run names (`store/members.go`). Two writers then wait on
   each other and never deadlock; `TestARunsEndTakesTheSessionBeforeTheRun`
   holds the order. Every way a run ends writes its `finished` event, the ones
   no worker writes included (a queued run cancelled, a delegate cancelled or
@@ -2039,11 +2048,129 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   sender speaks as is a member that can do nothing. It is a second statement,
   not a CTE: deleting the user cascades into the very binding the statement
   rewrites.
+- **A channel user's last sender moved to someone carries them whole.**
+  Deleting a user cascades into every message they sent, so a move used to
+  erase what they said from every conversation; on 2026-12-07 a move was
+  refused only because the hub's notices answered those messages. Now the
+  move hands everything that names them to the new user first, in the same
+  transaction (`CarryUser`: messages, conversations, runs, schedules and
+  watchers, memories, ratings, and who decided what), then deletes the
+  emptied user. `TestEveryForeignKeyToUsersIsCarried` holds the list to the
+  schema. A schedule or watcher named as one the new user has refuses the
+  move with 409, naming the user and each name, rather than rename
+  someone's quietly; a run both rated keeps the new user's rating.
+
+  Locks go in one order in every path that takes more than one: the
+  channel, its team, the users, then the rows that name them. The order,
+  and each path's place in it, is written once, in `store/members.go`.
+  Why a bind locks the holder and the new user before the binding is
+  written: writing it shares the new user's row through its foreign key,
+  and a lock taken after would let two moves into one user each share it,
+  then each wait on the other to upgrade. A path that already holds a row a
+  bind waits on (a schedule's or watcher's, from a fire's claim or a
+  take-over) only tries for the user (`SKIP LOCKED`) and lets go: a fire is
+  put off a minute, uncounted; a watcher holds what it had, as for a busy
+  run; a take-over and run-now are a 409 "try again". A message whose
+  sender's user went meanwhile is `ErrSenderGone`: `Receive` resolves the
+  sender and delivers again once itself, as some platforms never redeliver
+  (a Slack tap is sent once), and a second move in a row is left to the
+  platform's retry; the dashboard answers 401. An answer whose person went
+  is a 401 too. A path that holds a run's user follows the run through two
+  moves (`holds.Tries`) and then fails, rather than chase someone moving
+  one sender back and forth. Each try is made under a savepoint, so a try
+  that held the wrong user lets go of it before the next, and no user is
+  kept out of id order while another is waited for. The holder is locked
+  only when there is one, and a new user deleted while the move waits is `ErrGone`, the 409 of a binding that
+  changed.
+
+  The pairs tested: bind and bind; a removal with a bind, an unbind and a
+  channel's delete; a channel's delete with a bind and an unbind; a memory
+  write with a removal; a role change with a memory write; a name and role
+  change with a removal; a delivery, a fire, a page watcher, a webhook
+  watcher, a run's finish (with a follow-up, and cancelled), a delegate's
+  finish, a parent's delegates reaped, a cancel, a park, a steer taken, a question expired, a wait for a room ended, an
+  answer (by the run's person, and by another), a take-over and a memory
+  request's finish (the real `Sorter.Finish`, carried and deleted, and a
+  request moved between its read and its claim) each with a bind. In the
+  delivery, trigger, own-answer and take-over tests the bind is simulated,
+  as its lock on the user and then a write to the row the other path
+  holds; the rest use the real `CarryUser`, with the run, the schedule or
+  the messages carried first where that order is the one that would
+  deadlock, since its statement promises no order among the tables it
+  rewrites. Each of those was seen to deadlock without its hold. A role
+  change with a bind, and a memory write with a bind, an unbind or a
+  channel's delete, follow the order and are not tested.
+
+  A schedule or watcher the new user makes meanwhile, or a message the old
+  one sends, waits too, as its foreign key shares the row: a name checked
+  stays checked, and nothing said is deleted with the user. A rename or
+  restore of the new user's schedule takes no such lock, so a name's unique
+  key refusing the carry is answered as the same 409. Approving as someone
+  new locks the sender's own channel user when it exists; one made by
+  another approval between the lock and the insert is found by the
+  insert's conflict, and nothing of theirs is carried. The permission
+  questions the store asks the handler (`MayReadAll`, `MayGrant`) use a
+  second connection while the transaction holds its locks: they read roles,
+  which none of those locks hold. So a move asking holds two of the pool's
+  ten connections for a moment; ten moves asking at the same instant would
+  each hold one and wait for a second until their requests' deadlines.
+  Moves are an admin's clicks, so that is accepted rather than threading
+  the transaction through the authorizer.
+
+  Since the new user can then read the old one's direct conversations,
+  memories and memory requests, only a caller who reads every conversation
+  already (`session:read_all`, which admins have) may move a sender whose
+  user has any: anyone else gets 403, moving it to themselves included, as
+  nobody proves to be the person behind a WhatsApp number by approving it.
+  The store decides that in the transaction (`ErrPrivateHistory`), and asks
+  the handler whether the caller may read all only then. Approving a
+  sender as someone new asks nothing of it: the old user spoke through
+  that sender last, so their history stays with whoever speaks through it.
+  It does ask, in the transaction, whether the caller may grant the role
+  the sender's own user still has in the team, as that role is kept
+  (`ErrRoleNotCovered`).
+
+  Carried with the history is what the old user could do: their schedules
+  and watchers run as the new user, with the new user's role, and approvals
+  their runs asked for are the new user's to decide. That is the point, one
+  person with one history, and the approver who moved the sender covered
+  the new user's role already: everything the sender says from then on is
+  said with it.
+
+  Removing a sender, or the member, keeps a channel user anything names
+  (what they said, their conversations, runs, schedules and watchers, or
+  ratings), and deletes the rest; what carries only who decided something
+  is blanked with them. What they asked the team to remember about
+  themselves is not history that keeps them: it goes with them, as their
+  memories do and as a removed member's requests do (#379); what they
+  asked it to remember for the team stays. Ratings a carry
+  leaves, of runs the new user rated too, are dropped, so they keep nobody.
+  `messages` has no index on its user; the check reads it per user settled,
+  which is rare, and an index waits until it shows. So the conversations
+  they were in still read as they were; deleting them would cascade into
+  every message. Kept with no sender, they leave their teams with what the
+  teams remember about them and what they asked them to remember
+  (`DropLostChannelMember`):
+  nobody speaks as them, so they hold no role, count as no admin, and their
+  schedules and watchers pause at the next fire, as their maker may not
+  start runs. Such users accumulate, one row and their messages each, as
+  long as the conversations they were in are kept. Deleting a channel
+  takes its senders, so its channel users are settled the same way in the
+  same transaction; those left speaking as nobody by channels deleted before
+  are settled by `20261227090000_settle_senderless_channel_users`, by a copy
+  of the rule as it stood then. `TestTheKeepRuleNamesEveryHistoryADeleteWouldTake`
+  holds the rule to the schema: a foreign key to users whose delete would
+  take the row must be in it, or say why not. Their sender coming back
+  and approved as someone new finds them again, with their history, the
+  role and name given; approved onto a member instead, it does not merge
+  them, as nothing then says the two are one: approve it as someone new,
+  then move it.
 - **A role changes in place, and the last admin keeps theirs.** `PATCH
   /teams/{id}/members/{userID}` locks the team's row before it counts the
-  admins, so two admins demoting each other at once leave one, not none. The
-  transaction lives in `cmd/brain`, as `StartRun` does, with its errors in
-  `internal/api/teams`.
+  admins, so two admins demoting each other at once leave one, not none. A
+  rename comes before the role, so the user is locked before the
+  membership, as every path takes them. The transaction lives in
+  `cmd/brain`, as `StartRun` does, with its errors in `internal/api/teams`.
 - **Every run is told the date and time, in its message.** A model otherwise
   takes its training cutoff for today, and reads a date already past as one
   still to come. A run's first message starts `Now: <weekday, date, hh:mm>

@@ -571,6 +571,17 @@ func ownerIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error 
 		}
 		return nil
 	case User:
+		// The team, the user, then their membership, in the order of
+		// store/members.go: a removal or a role change waits on this, or
+		// this on it, never both.
+		if err := q.KeyShareTeam(ctx, team); err != nil {
+			return fmt.Errorf("locking the team: %w", err)
+		}
+		if _, err := q.KeyShareUser(ctx, o.UserID); errors.Is(err, pgx.ErrNoRows) {
+			return refuse(NotFound, "member not found")
+		} else if err != nil {
+			return fmt.Errorf("locking the member: %w", err)
+		}
 		// Held until the write commits, so a removal that forgets the
 		// member's memories cannot land between this check and the insert.
 		_, err := q.ShareTeamMember(ctx, db.ShareTeamMemberParams{TeamID: team, UserID: o.UserID})

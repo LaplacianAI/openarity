@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -116,35 +117,55 @@ func callbackData(data string) (gateway.Decision, string, bool) {
 	return "", "", false
 }
 
-// tap reads a press of one of our buttons as the sender answering a request in
-// the conversation the button was drawn in, so it lands in the session the
-// chat's messages do. A press that names nothing we drew, on a message
-// Telegram no longer shows us (its date is 0, and it says nothing of a topic)
-// or from nobody, is nothing to do.
+// tap reads a press of one of our buttons: an answer to a request, or a
+// choice on a surface, in the conversation the button was drawn in, so it
+// lands in the session the chat's messages do. A press that names nothing we
+// drew, on a message Telegram no longer shows us (its date is 0, and it says
+// nothing of a topic) or from nobody, is nothing to do.
 func tap(q *callbackQuery, at time.Time) gateway.Result {
 	if q.ID == "" || q.From == nil || q.Message == nil || q.Message.Date == 0 {
 		return gateway.Result{}
 	}
-	decision, id, ok := callbackData(q.Data)
+	in, h, ok := pressed(q, at)
 	if !ok {
 		return gateway.Result{}
 	}
+	switch {
+	case strings.HasPrefix(q.Data, choicePrefix):
+		ref, pos, ok := choiceData(q.Data)
+		if !ok {
+			return gateway.Result{}
+		}
+		// The gateway writes what was chosen; Text is ignored.
+		in.Choice = &gateway.Choice{Surface: ref, Options: []int{pos}, Handle: h}
+	default:
+		decision, id, ok := callbackData(q.Data)
+		if !ok {
+			return gateway.Result{}
+		}
+		for _, b := range buttons {
+			if b.decision == decision {
+				in.Text = b.said
+			}
+		}
+		in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Handle: h}
+	}
+	return gateway.Result{Messages: []gateway.Inbound{in}}
+}
+
+// pressed is what every press is, whatever it names: who pressed, in which
+// conversation, and the handle a notice answers it by.
+func pressed(q *callbackQuery, at time.Time) (gateway.Inbound, json.RawMessage, bool) {
 	session, ok := sessionOf(q.Message)
 	if !ok {
-		return gateway.Result{}
+		return gateway.Inbound{}, nil, false
 	}
-	raw, err := json.Marshal(handle{Query: q.ID, Chat: q.Message.Chat.ID, Message: q.Message.MessageID})
+	h, err := json.Marshal(handle{Query: q.ID, Chat: q.Message.Chat.ID, Message: q.Message.MessageID})
 	if err != nil {
-		return gateway.Result{}
+		return gateway.Inbound{}, nil, false
 	}
-	var said string
-	for _, b := range buttons {
-		if b.decision == decision {
-			said = b.said
-		}
-	}
-	return gateway.Result{Messages: []gateway.Inbound{{
-		// A query id is unique to the tap; the prefix keeps it from ever
+	return gateway.Inbound{
+		// A query id is unique to the press; the prefix keeps it from ever
 		// equalling a message's "chat:message".
 		ExternalID: "callback:" + q.ID,
 		Author: gateway.Author{
@@ -153,10 +174,8 @@ func tap(q *callbackQuery, at time.Time) gateway.Result {
 			IsBot:       q.From.IsBot,
 		},
 		Session: session,
-		Text:    said,
 		SentAt:  at,
-		Answer:  &gateway.Answer{ApprovalID: id, Decision: decision, Handle: raw},
-	}}}
+	}, h, true
 }
 
 type answerCallbackQuery struct {

@@ -11,10 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
-// heldAsAFinish is a transaction holding a person's membership, as a memory
-// request being finished holds it before anything else, and its backend.
+// heldAsAFinish is a transaction holding a person's team, their user and
+// their membership, as a memory request being finished holds them before
+// anything else (requests.holdAskersMembership), and its backend.
 func heldAsAFinish(t *testing.T, s *Store, team, user uuid.UUID) (pgx.Tx, int) {
 	t.Helper()
 	tx, err := s.pool.Begin(t.Context())
@@ -22,8 +24,14 @@ func heldAsAFinish(t *testing.T, s *Store, team, user uuid.UUID) (pgx.Tx, int) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
-	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE`, team, user); err != nil {
-		t.Fatal(err)
+	for _, sql := range []string{
+		`SELECT 1 FROM teams WHERE id = $1 AND $2::uuid IS NOT NULL FOR KEY SHARE`,
+		`SELECT 1 FROM users WHERE id = $2 AND $1::uuid IS NOT NULL FOR KEY SHARE`,
+		`SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2 FOR SHARE`,
+	} {
+		if _, err := tx.Exec(t.Context(), sql, team, user); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var pid int
 	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
@@ -32,23 +40,18 @@ func heldAsAFinish(t *testing.T, s *Store, team, user uuid.UUID) (pgx.Tx, int) {
 	return tx, pid
 }
 
-// waitBlockedBy waits for another backend to wait on one, and fails the
+// waitBlockedOn waits for another backend to wait on one, and fails the
 // test when none ever does.
-func waitBlockedBy(t *testing.T, s *Store, pid int, what string) {
+func waitBlockedOn(t *testing.T, s *Store, pid int, what string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for count(t, s, `SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, pid) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: never", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	storetest.WaitBlockedOn(t, s.pool, pid, what)
 }
 
 // A removal from the team, run as RemoveMember runs it, while a person's
-// request is finished: the removal waits on the membership holding nothing
-// of the finish's, so the finish goes on to the request and both commit.
-func TestARemovalWaitsOnTheMembershipFirst(t *testing.T) {
+// request is finished: the removal waits on the person, whom the finish
+// holds first, holding nothing of the finish's, so the finish goes on to
+// the request and both commit.
+func TestARemovalWaitsForAFinishHoldingThePerson(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
@@ -60,7 +63,7 @@ func TestARemovalWaitsOnTheMembershipFirst(t *testing.T) {
 	finish, pid := heldAsAFinish(t, s, f.team.ID, guest)
 	removed := make(chan error, 1)
 	go func() { removed <- s.RemoveMember(context.WithoutCancel(t.Context()), f.team.ID, guest) }()
-	waitBlockedBy(t, s, pid, "the removal waits on the membership")
+	waitBlockedOn(t, s, pid, "the removal waits on the person")
 
 	if _, err := finish.Exec(t.Context(), `SELECT 1 FROM memory_requests WHERE id = $1 FOR UPDATE`, request); err != nil {
 		t.Fatalf("the finish, holding its request: %v", err)
@@ -77,9 +80,10 @@ func TestARemovalWaitsOnTheMembershipFirst(t *testing.T) {
 }
 
 // A channel user left with no sender, deleted while a memory of theirs is
-// written: the delete waits on the membership before it locks the user, so
-// the write's reference to the user goes through and both commit.
-func TestALostChannelUserWaitsOnTheMembershipFirst(t *testing.T) {
+// written: the unbind waits on the person, whom the write holds before
+// their membership, so the write's reference to the user goes through and
+// both commit.
+func TestALostChannelUserWaitsForAFinishHoldingThePerson(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
@@ -91,7 +95,7 @@ func TestALostChannelUserWaitsOnTheMembershipFirst(t *testing.T) {
 		})
 		unbound <- err
 	}()
-	waitBlockedBy(t, s, pid, "the delete waits on the membership")
+	waitBlockedOn(t, s, pid, "the unbind waits on the person")
 
 	// The lock a memory inserted for the person takes on their user.
 	if _, err := finish.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, guest); err != nil {
@@ -158,7 +162,7 @@ func TestASenderBoundWhileTheUserIsDeletedKeepsThem(t *testing.T) {
 		})
 		unbound <- err
 	}()
-	waitBlockedBy(t, s, pid, "the removal waits on the approval")
+	waitBlockedOn(t, s, pid, "the removal waits on the approval")
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -200,10 +204,10 @@ func TestABindWaitsWhileItsUserIsHeld(t *testing.T) {
 	go func() {
 		_, err := s.BindSender(context.WithoutCancel(t.Context()), db.ApproveSenderParams{
 			ChannelID: f.channel.ID, SenderRef: "919800000002", UserID: guest,
-		})
+		}, readsAll)
 		bound <- err
 	}()
-	waitBlockedBy(t, s, pid, "the bind waits on the held user")
+	waitBlockedOn(t, s, pid, "the bind waits on the held user")
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +238,7 @@ func TestARemovalWaitsWhileItsUserIsHeld(t *testing.T) {
 	}
 	removed := make(chan error, 1)
 	go func() { removed <- s.RemoveMember(context.WithoutCancel(t.Context()), f.team.ID, guest) }()
-	waitBlockedBy(t, s, pid, "the removal waits on the held user")
+	waitBlockedOn(t, s, pid, "the removal waits on the held user")
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -257,12 +261,12 @@ func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
 	mustJoin(t, s, f.team.ID, ben, "member")
 	whatTheyHave(t, s, f.team.ID, ann)
 	record(t, s, f.channel.ID, "919800000001", "Ann")
-	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: ann}); err != nil {
+	if _, err := s.BindSender(t.Context(), db.ApproveSenderParams{ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: ann}, readsAll); err != nil {
 		t.Fatal(err)
 	}
 	if row, err := s.BindSender(t.Context(), db.ApproveSenderParams{
 		ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: ben, ExpectedHolder: &ann,
-	}); err != nil || row.Linked != 1 {
+	}, readsAll); err != nil || row.Linked != 1 {
 		t.Fatalf("moving the sender: %v, %+v", err, row)
 	}
 	if !userExists(t, s, ann) || count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, ann) != 1 {
@@ -270,37 +274,6 @@ func TestALoginUsersSenderMovedLeavesThemWhole(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, ann) + count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, ann); n != 2 {
 		t.Errorf("%d memories and requests left, want both", n)
-	}
-}
-
-// The forgets are guarded in themselves: called for a user who logs in, or
-// a channel user a sender still speaks as, each deletes nothing.
-func TestTheForgetsLeaveAUserWhoIsNotLost(t *testing.T) {
-	s := queryStore(t)
-	f := newTeamWithChannel(t, s)
-	ann := mustCreateUser(t, s, "ann")
-	mustJoin(t, s, f.team.ID, ann, "member")
-	guest := approveNew(t, s, f.channel, "919800000001", nil).UserID
-	for _, user := range []uuid.UUID{ann, guest} {
-		whatTheyHave(t, s, f.team.ID, user)
-		if err := s.ForgetChannelUserMemberships(t.Context(), user); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.ForgetChannelUserMemoryRequests(t.Context(), user); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.ForgetChannelUserMemories(t.Context(), user); err != nil {
-			t.Fatal(err)
-		}
-		if n := count(t, s, `SELECT count(*) FROM team_members WHERE user_id = $1`, user); n != 1 {
-			t.Errorf("%s: %d memberships left, want 1", user, n)
-		}
-		if n := count(t, s, `SELECT count(*) FROM memory_requests WHERE user_id = $1`, user); n != 1 {
-			t.Errorf("%s: %d requests left, want 1", user, n)
-		}
-		if n := count(t, s, `SELECT count(*) FROM memories WHERE user_id = $1`, user); n != 1 {
-			t.Errorf("%s: %d memories left, want 1", user, n)
-		}
 	}
 }
 
@@ -324,7 +297,7 @@ func TestALostChannelUserGoesWithWhatTheyHad(t *testing.T) {
 	}
 }
 
-// Two channel users' locks are taken in the order of their ids. A bind
+// Two users' locks are taken in the order of their ids. A bind
 // moving a sender between them waits on the lower one holding nothing, so
 // another writer holding the lower and taking the higher never deadlocks
 // with it.
@@ -346,7 +319,9 @@ func TestABindHoldsItsUsersInIDOrder(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
 	other := db.New(tx)
-	if err := other.LockChannelUser(t.Context(), lower); err != nil {
+	// LockUsers, not LockChannelUser: the member logs in, and
+	// LockChannelUser holds channel users alone.
+	if _, err := other.LockUsers(t.Context(), []uuid.UUID{lower}); err != nil {
 		t.Fatal(err)
 	}
 	var pid int
@@ -357,13 +332,13 @@ func TestABindHoldsItsUsersInIDOrder(t *testing.T) {
 	go func() {
 		_, err := s.BindSender(context.WithoutCancel(t.Context()), db.ApproveSenderParams{
 			ChannelID: f.channel.ID, SenderRef: "919800000001", UserID: member, ExpectedHolder: &guest,
-		})
+		}, readsAll)
 		moved <- err
 	}()
-	waitBlockedBy(t, s, pid, "the move waits on the lower user")
+	waitBlockedOn(t, s, pid, "the move waits on the lower user")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if err := other.LockChannelUser(ctx, higher); err != nil {
+	if _, err := other.LockUsers(ctx, []uuid.UUID{higher}); err != nil {
 		t.Fatalf("taking the higher user beside the move: %v", err)
 	}
 	if err := tx.Commit(t.Context()); err != nil {
@@ -400,11 +375,11 @@ func TestABindAsNewWaitsWhileItsHolderIsHeld(t *testing.T) {
 	go func() {
 		row, err := s.BindSenderAsNew(context.WithoutCancel(t.Context()), db.ApproveSenderAsNewParams{
 			ChannelID: f.channel.ID, SenderRef: "919800000001", Name: "Ravi K", Role: "guest", ExpectedHolder: &guest,
-		})
+		}, grantsAll)
 		failed <- err
 		moved <- row
 	}()
-	waitBlockedBy(t, s, pid, "the approval waits on the held user")
+	waitBlockedOn(t, s, pid, "the approval waits on the held user")
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}

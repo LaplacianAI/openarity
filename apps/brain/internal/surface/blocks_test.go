@@ -144,6 +144,10 @@ func TestFromDetailReadsWhatShowWrote(t *testing.T) {
 	if err != nil || d.By != "researcher" || s.Plain() != mustParse(t, sample).Plain() {
 		t.Fatalf("FromDetail = %q, %+v, %v", s.Plain(), d, err)
 	}
+	raw, _ = json.Marshal(Detail{Surface: msg, By: "research\n  bot"})
+	if _, d, err := FromDetail(raw); err != nil || d.By != "research bot" {
+		t.Errorf("a name over two lines reads %q, %v; want it on one", d.By, err)
+	}
 	for name, in := range map[string]string{
 		"no surface": `{"by":"x"}`, "a caption": `{"caption":"x"}`, "not JSON": `{`, "null": `null`,
 	} {

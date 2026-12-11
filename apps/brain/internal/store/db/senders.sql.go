@@ -93,7 +93,10 @@ WITH made AS (
     INSERT INTO users (issuer, subject, name)
     VALUES ('openarity:channel', $1::uuid::text || ':' || $2::text,
             $3::text)
-    ON CONFLICT (issuer, subject) DO UPDATE SET updated_at = users.updated_at
+    ON CONFLICT (issuer, subject) DO UPDATE SET name = CASE
+        WHEN EXISTS (SELECT 1 FROM team_members tm JOIN channels c ON c.team_id = tm.team_id
+                     WHERE c.id = $1::uuid AND tm.user_id = users.id)
+        THEN users.name ELSE EXCLUDED.name END
     RETURNING id
 ), joined AS (
     INSERT INTO team_members (team_id, user_id, role)
@@ -149,8 +152,10 @@ type ApproveSenderAsNewRow struct {
 // own, a member of the channel's team with the role given, bound to the
 // sender, and the sender out of the queue, all in one statement as
 // ApproveSender is. The user is keyed on the channel and the ref, so
-// approving the same sender again finds the same user, and neither its name
-// nor a role since changed is overwritten.
+// approving the same sender again finds the same user: one still in the
+// team keeps its name and a role since changed (the handler covers that
+// role too); one kept out of the team because something names them comes back with
+// the name and role given, and their history.
 //
 // The binding is written while the ref is unbound, already bound to this
 // user, or still held by expected_holder, the holder the handler checked
@@ -187,12 +192,28 @@ const deleteLostChannelUser = `-- name: DeleteLostChannelUser :execrows
 DELETE FROM users u
 WHERE u.id = $1 AND u.issuer = 'openarity:channel'
   AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM schedules sc WHERE sc.created_by = u.id)
+  AND NOT EXISTS (SELECT 1 FROM watchers w WHERE w.created_by = u.id)
+  AND NOT EXISTS (SELECT 1 FROM run_feedback f WHERE f.user_id = u.id)
 `
 
 // DeleteLostChannelUser deletes a channel user no sender speaks as any more:
-// one whose last binding was moved to somebody else or removed. Nobody can
-// log in as one, so with no binding it is a member of the team that can do
-// nothing. A user who logs in is never touched.
+// one whose last binding was moved to somebody else or removed, or who was
+// removed from their team, or whose channel was deleted. Nobody can log in
+// as one, so with no binding it is a member that can do nothing. One with
+// anything that names them is kept, as deleting them would delete or blank
+// it: what they said, their conversations, runs, schedules and watchers,
+// and ratings (DropLostChannelMember takes them out of the team instead).
+// What the team remembers about them, and what they asked it to remember,
+// go with them, as a removed member's do. approvals, questions, proposals,
+// improvements and connections name them only to say who decided, and are
+// blanked. A user who logs in is never touched.
+// TestTheKeepRuleNamesEveryHistoryADeleteWouldTake holds this list to the
+// foreign keys to users. The settle migration,
+// 20261227090000_settle_senderless_channel_users, ran a copy of it once.
 func (q *Queries) DeleteLostChannelUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteLostChannelUser, id)
 	if err != nil {
@@ -232,6 +253,31 @@ func (q *Queries) FindChannelSender(ctx context.Context, arg FindChannelSenderPa
 	return user_id, err
 }
 
+const findChannelUserRole = `-- name: FindChannelUserRole :one
+SELECT tm.role FROM users u
+JOIN channels c ON c.id = $1::uuid
+JOIN team_members tm ON tm.team_id = c.team_id AND tm.user_id = u.id
+WHERE u.issuer = 'openarity:channel'
+  AND u.subject = $1::uuid::text || ':' || $2::text
+FOR UPDATE OF tm
+`
+
+type FindChannelUserRoleParams struct {
+	ChannelID uuid.UUID
+	SenderRef string
+}
+
+// FindChannelUserRole is the role in the channel's team of the channel user
+// a sender approved as someone new would find again, if they are still in
+// it: approving them anew keeps that role. The membership is locked, so the
+// role read is the one the approval keeps.
+func (q *Queries) FindChannelUserRole(ctx context.Context, arg FindChannelUserRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, findChannelUserRole, arg.ChannelID, arg.SenderRef)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const findPendingSenderName = `-- name: FindPendingSenderName :one
 SELECT sender_name FROM pending_senders WHERE channel_id = $1 AND sender_ref = $2
 `
@@ -248,71 +294,6 @@ func (q *Queries) FindPendingSenderName(ctx context.Context, arg FindPendingSend
 	var sender_name string
 	err := row.Scan(&sender_name)
 	return sender_name, err
-}
-
-const forgetChannelUserMemberships = `-- name: ForgetChannelUserMemberships :exec
-DELETE FROM team_members WHERE user_id = $1::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  )
-`
-
-// A lost channel user's memberships, then their memory requests, then their
-// memories: deleted before the user, one statement each, in the order a
-// memory request being finished holds them. Left to the user's cascade, the
-// user's row would be locked first, and a finish inserting a memory waits
-// on it while holding the membership the cascade waits on. Each deletes
-// nothing unless the user is lost, as DeleteLostChannelUser decides, so a
-// wrong call cannot strip a user who logs in; run under LockChannelUser.
-func (q *Queries) ForgetChannelUserMemberships(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, forgetChannelUserMemberships, userID)
-	return err
-}
-
-const forgetChannelUserMemories = `-- name: ForgetChannelUserMemories :exec
-DELETE FROM memories WHERE user_id = $1::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  )
-`
-
-func (q *Queries) ForgetChannelUserMemories(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, forgetChannelUserMemories, userID)
-	return err
-}
-
-const forgetChannelUserMemoryRequests = `-- name: ForgetChannelUserMemoryRequests :exec
-DELETE FROM memory_requests WHERE user_id = $1::uuid
-  AND EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-  )
-`
-
-func (q *Queries) ForgetChannelUserMemoryRequests(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, forgetChannelUserMemoryRequests, userID)
-	return err
-}
-
-const isLostChannelUser = `-- name: IsLostChannelUser :one
-SELECT EXISTS (
-    SELECT 1 FROM users u
-    WHERE u.id = $1::uuid AND u.issuer = 'openarity:channel'
-      AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
-)::bool
-`
-
-// A channel user no sender speaks as any more, read under LockChannelUser.
-func (q *Queries) IsLostChannelUser(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, isLostChannelUser, userID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const linkChannelSender = `-- name: LinkChannelSender :exec
@@ -524,20 +505,6 @@ func (q *Queries) ListTeamPendingSenders(ctx context.Context, arg ListTeamPendin
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockChannelUser = `-- name: LockChannelUser :exec
-SELECT pg_advisory_xact_lock(hashtext('channel-user'), hashtext($1::uuid::text))
-`
-
-// A channel user's bindings change one writer at a time: every bind, unbind
-// and removal takes this before it touches them. A sender approved for a
-// user while they are deleted waits, and finds them gone, rather than being
-// bound to a user with no membership or cascaded away with them. Taken in
-// the order of the ids.
-func (q *Queries) LockChannelUser(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, lockChannelUser, userID)
-	return err
 }
 
 const noteWaitingSender = `-- name: NoteWaitingSender :one

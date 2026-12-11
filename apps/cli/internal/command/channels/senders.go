@@ -2,6 +2,8 @@ package channels
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -12,6 +14,24 @@ import (
 	"github.com/LaplacianAI/openarity/apps/cli/internal/client"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/output/printer"
 )
+
+// approved is the error of an approval, nil for none. A handler's own
+// refusal, a 403 past the route's check or a 409, is shown whole: it says
+// what to do, as a move that needs session:read_all or a clash to rename.
+// The route's own 403 ("forbidden") names sender:approve.
+func approved(res *client.ApproveChannelSenderResponse, err error) error {
+	if err == nil && res != nil {
+		// The text names schedules and watchers other members wrote.
+		why := cli.Safe(strings.TrimSpace(string(res.Body)))
+		switch {
+		case res.StatusCode() == http.StatusForbidden && why != "" && why != "forbidden":
+			return fmt.Errorf("%w: %s", cli.ErrForbidden, why)
+		case res.StatusCode() == http.StatusConflict && why != "":
+			return errors.New(why)
+		}
+	}
+	return cli.Needs(cli.NoContent(res, err), "sender:approve")
+}
 
 const seenLayout = "2006-01-02 15:04"
 
@@ -203,8 +223,8 @@ func newApproveCmd(opts *cli.Options) *cobra.Command {
 				shown = user.String()
 			}
 
-			if err := cli.NoContent(api.ApproveChannelSenderWithResponse(cmd.Context(), team, channel, body)); err != nil {
-				return cli.Needs(err, "sender:approve")
+			if err := approved(api.ApproveChannelSenderWithResponse(cmd.Context(), team, channel, body)); err != nil {
+				return err
 			}
 
 			view := client.ChannelSender{SenderRef: ref}
@@ -260,9 +280,9 @@ func newUpdateSenderCmd(opts *cli.Options) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := cli.NoContent(api.ApproveChannelSenderWithResponse(cmd.Context(), team, channel,
+				if err := approved(api.ApproveChannelSenderWithResponse(cmd.Context(), team, channel,
 					client.ApproveChannelSenderJSONRequestBody{SenderRef: ref, UserID: &id})); err != nil {
-					return cli.Needs(err, "sender:approve")
+					return err
 				}
 				return printUpdated(opts, ref, "now speaks as "+id.String())
 			}

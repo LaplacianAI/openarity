@@ -264,3 +264,48 @@ func run(s string, i int, c byte) int {
 	}
 	return n
 }
+
+// Table renders columns and rows as a code block, each column padded to its
+// widest cell in characters, so the columns line up wherever code is set
+// monospaced. A backtick becomes a modifier letter apostrophe (U+02BC), so no
+// cell can close the block. A row wider than the columns keeps its cells.
+func Table(columns []string, rows [][]string) string {
+	lines := make([][]string, 0, len(rows)+1)
+	var widths []int
+	for _, row := range append([][]string{columns}, rows...) {
+		cells := make([]string, len(row))
+		for i, cell := range row {
+			cells[i] = strings.ReplaceAll(cell, "`", "ʼ")
+			if i == len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[i] = max(widths[i], utf8.RuneCountInString(cells[i]))
+		}
+		lines = append(lines, cells)
+	}
+	var b strings.Builder
+	b.WriteString("```\n")
+	for n, cells := range lines {
+		for i, cell := range cells {
+			if i > 0 {
+				b.WriteString("  ")
+			}
+			b.WriteString(cell)
+			if i < len(cells)-1 {
+				b.WriteString(strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell)))
+			}
+		}
+		b.WriteString("\n")
+		if n == 0 {
+			for i := range columns {
+				if i > 0 {
+					b.WriteString("  ")
+				}
+				b.WriteString(strings.Repeat("-", widths[i]))
+			}
+			b.WriteString("\n")
+		}
+	}
+	b.WriteString("```")
+	return b.String()
+}

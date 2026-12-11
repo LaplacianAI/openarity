@@ -70,15 +70,29 @@ func TestANoticeInATopicGoesToTheTopic(t *testing.T) {
 	}
 }
 
-// A name is the sender's own text: written as a link or as emphasis, it must
-// stay words, never become a link the bot posts.
+// A name is the sender's own text: written as a link, as emphasis or as a
+// tag, it must stay words, never become a link the bot posts or a tag. A
+// notice is not sanitized, so \< is what reads as <.
 func TestASendersNameIsEscaped(t *testing.T) {
 	t.Parallel()
 
-	_, b := notice(t, waiting(gateway.Session{Ref: "-100", Kind: gateway.SessionGroup}, "[click](https://evil.example) *now*"))
-	want := `[\[click\]\(https\:\/\/evil\.example\) \*now\*](tg://user?id=4242), ` + gateway.NoticeText(gateway.NoticeWaiting)
-	if b.RichMessage.Markdown != want {
-		t.Errorf("markdown = %q, want %q", b.RichMessage.Markdown, want)
+	for name, tc := range map[string]struct {
+		session    gateway.Session
+		name, want string
+	}{
+		"a link": {
+			gateway.Session{Ref: "-100", Kind: gateway.SessionGroup},
+			"[click](https://evil.example) *now*",
+			`[\[click\]\(https\:\/\/evil\.example\) \*now\*](tg://user?id=4242)`,
+		},
+		"a tag": {gateway.Session{Ref: "4242", Kind: gateway.SessionDirect}, "a<b>c", `a\<b\>c`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, b := notice(t, waiting(tc.session, tc.name))
+			if want := tc.want + ", " + gateway.NoticeText(gateway.NoticeWaiting); b.RichMessage.Markdown != want {
+				t.Errorf("markdown = %q, want %q", b.RichMessage.Markdown, want)
+			}
+		})
 	}
 }
 

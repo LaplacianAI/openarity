@@ -47,15 +47,36 @@ func (q *Queries) CountTeamAdmins(ctx context.Context, teamID uuid.UUID) (int64,
 	return count, err
 }
 
-const deleteChannelUser = `-- name: DeleteChannelUser :exec
-DELETE FROM users WHERE id = $1 AND issuer = 'openarity:channel'
+const dropLostChannelMember = `-- name: DropLostChannelMember :many
+DELETE FROM team_members tm USING users u
+WHERE tm.user_id = u.id AND u.id = $1 AND u.issuer = 'openarity:channel'
+  AND NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.user_id = u.id)
+RETURNING tm.team_id
 `
 
-// DeleteChannelUser deletes a channel user removed from its team: it exists
-// for that team alone.
-func (q *Queries) DeleteChannelUser(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteChannelUser, id)
-	return err
+// DropLostChannelMember takes a channel user no sender speaks as any more
+// out of their teams, as one kept because something names them: nobody speaks as
+// them, so they hold no role, count as no admin, and their schedules and
+// watchers stop at the next fire (the maker may not start runs). The teams
+// it left are returned, for what is remembered about them there.
+func (q *Queries) DropLostChannelMember(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, dropLostChannelMember, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var team_id uuid.UUID
+		if err := rows.Scan(&team_id); err != nil {
+			return nil, err
+		}
+		items = append(items, team_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const findTeamMember = `-- name: FindTeamMember :one
@@ -100,6 +121,17 @@ func (q *Queries) FindTeamMemberUser(ctx context.Context, arg FindTeamMemberUser
 	var i FindTeamMemberUserRow
 	err := row.Scan(&i.Role, &i.ChannelUser)
 	return i, err
+}
+
+const keyShareTeam = `-- name: KeyShareTeam :exec
+SELECT id FROM teams WHERE id = $1 FOR KEY SHARE
+`
+
+// KeyShareTeam holds a team against a lock of its own: a write that may meet
+// a role change takes it first, as a role change takes the team first.
+func (q *Queries) KeyShareTeam(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, keyShareTeam, id)
+	return err
 }
 
 const listTeamMembers = `-- name: ListTeamMembers :many
@@ -274,4 +306,23 @@ func (q *Queries) ShareTeamMember(ctx context.Context, arg ShareTeamMemberParams
 	var role string
 	err := row.Scan(&role)
 	return role, err
+}
+
+const unbindTeamSenders = `-- name: UnbindTeamSenders :exec
+DELETE FROM channel_senders cs USING channels c, users u
+WHERE cs.channel_id = c.id AND c.team_id = $1 AND cs.user_id = $2
+  AND u.id = cs.user_id AND u.issuer = 'openarity:channel'
+`
+
+type UnbindTeamSendersParams struct {
+	TeamID uuid.UUID
+	UserID uuid.UUID
+}
+
+// UnbindTeamSenders takes a removed channel user's senders on the team's
+// channels: out of the team, they speak for nobody there. A user who logs
+// in keeps theirs, as before.
+func (q *Queries) UnbindTeamSenders(ctx context.Context, arg UnbindTeamSendersParams) error {
+	_, err := q.db.Exec(ctx, unbindTeamSenders, arg.TeamID, arg.UserID)
+	return err
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // waitingPayload is the waiting event: why the run waits, and what it said
@@ -201,7 +202,16 @@ func notHeldIfNone(n int64, err error) error {
 // stream and the channel to show beside the request. errNotHeld when this
 // worker no longer holds the run, or it is gone.
 func recordWaiting(ctx context.Context, q *db.Queries, p parking) (int32, error) {
-	_, err := q.LockRunSession(ctx, p.runID)
+	// The park writes the run, which a bind carrying the run's user
+	// rewrites: the user first (store/members.go).
+	err := holds.UserOf(ctx, q, p.runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errNotHeld
+	}
+	if err != nil {
+		return 0, fmt.Errorf("hold its user: %w", err)
+	}
+	_, err = q.LockRunSession(ctx, p.runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errNotHeld
 	}

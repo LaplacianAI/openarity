@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 var (
@@ -19,6 +20,8 @@ var (
 	// ErrExpired is a request answered after its time: it is marked expired
 	// rather than decided, and its run is resumed with that.
 	ErrExpired = errors.New("the request expired before it was answered")
+	// ErrAnswererGone is a person deleted before their answer was written.
+	ErrAnswererGone = errors.New("the person answering is no longer a user")
 )
 
 // Resumed is a run queued again because nothing of its tree waits any more:
@@ -45,13 +48,13 @@ type decision struct {
 	Allowed func(db.Approval) error
 }
 
-// decideApproval answers a request, in one transaction: the session taken
-// first, as every writer of a run's events takes it, then the request, held
-// until the answer is written; the answer, its event on the asking run, and
-// the root run queued again when nothing of its tree waits any more. A
-// request past its time is marked expired instead, and the run resumes with
-// that: ErrExpired, committed. Anything else no longer pending is
-// ErrNotPending, with the request as it stands.
+// decideApproval answers a request, in one transaction: the person answering
+// held first, then the session, as every writer of a run's events takes it,
+// then the request, held until the answer is written; the answer, its event
+// on the asking run, and the root run queued again when nothing of its tree
+// waits any more. A request past its time is marked expired instead, and the
+// run resumes with that: ErrExpired, committed. Anything else no longer
+// pending is ErrNotPending, with the request as it stands.
 func decideApproval(ctx context.Context, s TxStore, d decision) (db.Approval, *Resumed, error) {
 	var (
 		out     db.Approval
@@ -62,6 +65,17 @@ func decideApproval(ctx context.Context, s TxStore, d decision) (db.Approval, *R
 		found, err := q.GetApproval(ctx, db.GetApprovalParams{ID: d.ID, TeamID: d.TeamID})
 		if err != nil {
 			return err
+		}
+		// The answer names its person, and queuing the root again writes the
+		// root's run, which names its own: users come before the rows that
+		// name them (store/members.go), so a sender's bind holding either is
+		// waited for here, before the session is taken, both in id order.
+		err = holds.RunUserAnd(ctx, q, found.RootRunID, d.By)
+		if errors.Is(err, holds.ErrUserGone) {
+			return ErrAnswererGone
+		}
+		if err != nil {
+			return fmt.Errorf("hold the people of request %s: %w", found.ID, err)
 		}
 		if _, err := q.LockRunSession(ctx, found.RunID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", found.RunID, err)

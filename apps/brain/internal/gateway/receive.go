@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -29,17 +30,43 @@ func NewReceiver(logger *slog.Logger, s Senders, reg Registry, sink Sink, kick K
 
 // Receive returns ErrTeamDeleted when the channel's team has gone, and any
 // other error when a retry could help: nothing it wrote is lost by asking
-// again, since every write here is idempotent.
+// again, since every write here is idempotent. A sender moved to another
+// user between being resolved and delivered (ErrSenderGone) is resolved and
+// delivered again once here, since some platforms never retry (a Slack tap
+// is not sent twice); each message's files are fetched once.
 func (r *Receiver) Receive(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound, files Files) error {
+	fetched := map[string]fetchedFiles{}
+	var err error
+	for range 2 {
+		if err = r.deliver(ctx, p, ch, msgs, files, fetched); !errors.Is(err, ErrSenderGone) {
+			return err
+		}
+	}
+	return err
+}
+
+// fetchedFiles is what a message's files came to, kept so a second try fetches
+// nothing again.
+type fetchedFiles struct {
+	files  []Stored
+	missed []string
+}
+
+// deliver is one try of Receive: the senders resolved, each message's files
+// fetched unless an earlier try did, and the messages handed to the inbox.
+func (r *Receiver) deliver(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound, files Files, fetched map[string]fetchedFiles) error {
 	deliveries, err := r.resolve(ctx, p, ch, msgs)
-	if err != nil {
+	if err != nil || len(deliveries) == 0 {
 		return err
 	}
-	if len(deliveries) == 0 {
-		return nil
-	}
 	for i := range deliveries {
-		deliveries[i].Files, deliveries[i].Missed = files(ctx, deliveries[i].Attachments)
+		id := deliveries[i].ExternalID
+		f, ok := fetched[id]
+		if !ok {
+			f.files, f.missed = files(ctx, deliveries[i].Attachments)
+			fetched[id] = f
+		}
+		deliveries[i].Files, deliveries[i].Missed = f.files, f.missed
 	}
 	a := AnsweringOf(ch)
 	return r.sink.Deliver(ctx, Channel{ID: ch.ID, TeamID: ch.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}, deliveries)

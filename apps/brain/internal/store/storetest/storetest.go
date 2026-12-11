@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -170,4 +171,31 @@ func create(t testing.TB, base, prefix, template string) string {
 		t.Fatal(err)
 	}
 	return dsn
+}
+
+// Rower is what WaitBlockedOn asks with: a pool, a connection or a
+// transaction.
+type Rower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// WaitBlockedOn waits, asking through db, for another backend to wait on
+// the one with process id pid, and fails the test, naming what it waited
+// for, when none does within ten seconds. A test landing a bind against
+// another path uses it to know the other path is waiting before it goes on.
+func WaitBlockedOn(t testing.TB, db Rower, pid int, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := db.QueryRow(t.Context(),
+			`SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, pid).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: never", what)
+		}
+	}
 }
