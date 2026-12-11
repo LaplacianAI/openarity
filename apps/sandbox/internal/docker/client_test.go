@@ -3,12 +3,14 @@ package docker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -259,5 +261,93 @@ func TestContainerStateReportsRunningAndWhenItStopped(t *testing.T) {
 				t.Fatalf("running %v, finished %v; want %v, %v", running, finished, tt.wantRunning, tt.wantFinished)
 			}
 		})
+	}
+}
+
+func TestListImagesReadsTagsDigestsAndSizeAndDropsThePlaceholders(t *testing.T) {
+	t.Parallel()
+	c, calls := daemon(t, func(call) (int, string) {
+		return 200, `[{"Id":"sha256:a","RepoTags":["room:1","room:2"],"RepoDigests":["room@sha256:aa"],"Size":4294967296},
+			{"Id":"sha256:b","RepoTags":["<none>:<none>"],"RepoDigests":["<none>@<none>"],"Size":1},
+			{"Id":"sha256:c","RepoTags":null,"RepoDigests":["room@sha256:cc"],"Size":2}]`
+	})
+	got, err := c.ListImages(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []docker.Image{
+		{ID: "sha256:a", Tags: []string{"room:1", "room:2"}, Digests: []string{"room@sha256:aa"}, Size: 4 << 30},
+		{ID: "sha256:b", Size: 1},
+		{ID: "sha256:c", Digests: []string{"room@sha256:cc"}, Size: 2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ListImages = %+v\nwant %+v", got, want)
+	}
+	if got := calls()[0]; got.Method != http.MethodGet || got.Path != "/v1.44/images/json" {
+		t.Fatalf("call = %+v", got)
+	}
+}
+
+func TestImageIDInspectsTheReference(t *testing.T) {
+	t.Parallel()
+	c, calls := daemon(t, func(call) (int, string) { return 200, `{"Id":"sha256:a"}` })
+	id, err := c.ImageID(t.Context(), "ghcr.io/o/room:sha-1-standard")
+	if err != nil || id != "sha256:a" {
+		t.Fatalf("ImageID = %q, %v", id, err)
+	}
+	if p := calls()[0].Path; p != "/v1.44/images/ghcr.io/o/room:sha-1-standard/json" {
+		t.Fatalf("path = %s", p)
+	}
+}
+
+func TestRemoveImageNeverForcesAndAnImageInUseIsAConflict(t *testing.T) {
+	t.Parallel()
+	c, calls := daemon(t, func(call) (int, string) {
+		return 409, `{"message":"conflict: unable to remove repository reference \"room:1\" (must force) - container abc is using its referenced image"}`
+	})
+	err := c.RemoveImage(t.Context(), "ghcr.io/o/room:1")
+	if !docker.IsConflict(err) || docker.IsNotFound(err) {
+		t.Fatalf("err = %v, want a conflict", err)
+	}
+	got := calls()[0]
+	if got.Method != http.MethodDelete || got.Path != "/v1.44/images/ghcr.io/o/room:1" || strings.Contains(got.Query, "force") {
+		t.Fatalf("call = %+v", got)
+	}
+	if docker.IsConflict(errors.New("x")) || docker.IsConflict(&docker.Error{Status: 404}) {
+		t.Fatal("IsConflict matched another error")
+	}
+}
+
+// A registry's port and a digest are part of the path, not a query or a
+// second segment of their own.
+func TestImageCallsCarryAPortAndADigestInThePath(t *testing.T) {
+	t.Parallel()
+	c, calls := daemon(t, func(call) (int, string) { return 200, `{"Id":"sha256:a"}` })
+	const ref = "registry.example:5000/o/room@sha256:0123abcd"
+	if _, err := c.ImageID(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveImage(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	got := calls()
+	if got[0].Path != "/v1.44/images/"+ref+"/json" || got[1].Path != "/v1.44/images/"+ref || got[1].Query != "" {
+		t.Fatalf("calls = %+v", got)
+	}
+}
+
+func TestImageIDOfAnImageTheDaemonLacksIsNotFound(t *testing.T) {
+	t.Parallel()
+	c, _ := daemon(t, func(call) (int, string) { return 404, `{"message":"No such image: room:1"}` })
+	if _, err := c.ImageID(t.Context(), "room:1"); !docker.IsNotFound(err) {
+		t.Fatalf("err = %v, want not found", err)
+	}
+}
+
+func TestListImagesReportsTheDaemonsRefusal(t *testing.T) {
+	t.Parallel()
+	c, _ := daemon(t, func(call) (int, string) { return 500, `{"message":"boom"}` })
+	if imgs, err := c.ListImages(t.Context()); err == nil || imgs != nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("ListImages = %v, %v", imgs, err)
 	}
 }

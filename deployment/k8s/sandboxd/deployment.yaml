@@ -73,8 +73,11 @@ spec:
             - name: SANDBOXD_MEMORY_BUDGET
               value: "3221225472"
             # The repository prefixes a room's image may come from; sandboxd
-            # pulls an allowed image it lacks. SANDBOXD_PULL names full
-            # references to pull in the background at start.
+            # pulls an allowed image it lacks, and prunes every image under
+            # them that nothing needs, so name room-image repositories only.
+            # SANDBOXD_PULL names full references to pull in the background
+            # at start and always keep: list both :…-standard and the lite
+            # tag to keep both across restarts.
             - name: SANDBOXD_IMAGES
               value: ghcr.io/laplacianai/openarity-sandbox
             - name: SANDBOXD_PULL
