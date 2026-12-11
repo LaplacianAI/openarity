@@ -74,7 +74,7 @@ make build      # ./bin/sandbox
 make check      # what CI runs
 ```
 
-Requires Go 1.27.4. The tests need nothing else: the test binary plays the
+Requires Go 1.27.5. The tests need nothing else: the test binary plays the
 MCP server. The integration tests, which run Docker, are skipped unless
 `SANDBOXD_TEST_DOCKER` names a Docker socket.
 
