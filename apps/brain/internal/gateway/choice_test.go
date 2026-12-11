@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -155,16 +156,38 @@ func TestChoicePollOptionsAreEachTheirOwn(t *testing.T) {
 		"two cut alike, numbered":     {[]string{long, long + "x"}, []string{strings.Repeat("é", 99) + "…", strings.Repeat("é", 95) + "… (2)"}},
 		"an approval's option":        {[]string{"Approve 7K2F", "Decline 7K2F"}, []string{"Approve 7K2F (2)", "Decline 7K2F (2)"}},
 		"approving more words":        {[]string{"Approve the plan", "Approve"}, []string{"Approve the plan", "Approve"}},
+		"one word that is no code":    {[]string{"Approve all", "Decline offer"}, []string{"Approve all", "Decline offer"}},
+		"a code's shape, not its letters": {
+			[]string{"Approve 7k2f", "Approve 7K2O", "Approve 7K2FX", "Approve  7K2F"},
+			[]string{"Approve 7k2f", "Approve 7K2O", "Approve 7K2FX", "Approve  7K2F"},
+		},
+		"another word before a code": {[]string{"Allow 7K2F"}, []string{"Allow 7K2F"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var c surface.Choice
 			for _, l := range tc.labels {
 				c.Options = append(c.Options, surface.Option{Label: l})
 			}
-			if got := ChoicePollOptions(c); !slices.Equal(got, tc.want) {
+			if got := drawnWithin(t, c); !slices.Equal(got, tc.want) {
 				t.Errorf("options = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// drawnWithin is ChoicePollOptions, failed rather than waited on when it
+// does not end in a second: its numbering loops until a name is free, and a
+// broken guard would loop forever under the package's 20 minute timeout.
+func drawnWithin(t *testing.T, c surface.Choice) []string {
+	t.Helper()
+	done := make(chan []string, 1)
+	go func() { done <- ChoicePollOptions(c) }()
+	select {
+	case got := <-done:
+		return got
+	case <-time.After(time.Second):
+		t.Fatal("ChoicePollOptions did not end")
+		return nil
 	}
 }
 

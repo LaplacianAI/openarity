@@ -61,7 +61,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   for the poll and its vote, beside `PollOptions` for an approval's; a
   repeated label is numbered so no two hash the same. A vote whose poll has
   no record (pruned, or never written) is read as an approval's is, by hash
-  alone. A choice of several stays numbered text: WhatsApp sends a vote on
+  alone, so an option that is exactly an approval's, "Approve 7K2F" with a
+  code as one is drawn (`approval.IsCode`), is numbered too and never hashes
+  like one; "Approve all" is left as written. A choice of several stays numbered text: WhatsApp sends a vote on
   every tick, so with the first vote winning a poll would settle on its
   first tick. The poll stays once answered, as WhatsApp cannot take one
   back, and shows the vote, so the first is told nothing more; a later vote

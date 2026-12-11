@@ -121,7 +121,7 @@ func TestACallThatAsksIsRequestedOnceAndTheModelSaysSo(t *testing.T) {
 		t.Fatalf("made %d, requests %d, noted %v; want 0, 1 and one approval_requested", made, len(d.byCall), d.noted)
 	}
 	row := d.byCall["c1"]
-	if len(row.Code) != codeLength || strings.ContainsAny(row.Code, "IO01") {
+	if len(row.Code) != approval.CodeLength || strings.ContainsAny(row.Code, "IO01") {
 		t.Errorf("code %q is not four characters of the alphabet", row.Code)
 	}
 	if row.Summary != "to: a@example.com" || row.Tool != "mail__send" || row.Class != "destructive" {
