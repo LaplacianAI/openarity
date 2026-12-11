@@ -150,6 +150,16 @@ is not there from a room that is not there, which a provider's proxy also
 answers 404. The shim's token is one its server can read: the route hands
 over only that room's files, which the server can already read.
 
+The workspace role alone also takes `PUT /file?path=`: the body written at
+the path, beside it and renamed over it, with its directories made, up to
+100 MiB, for the brain's `put_file`. An existing file is replaced and keeps
+its mode. The answer is `{"path", "size"}`; a refusal is marked as `GET`'s
+is. The shim answers `PUT` 405: a command server's room is never written by
+the brain. While an upload runs, its bytes sit beside the path as
+`.oa-put-*`; a room killed mid-upload can leave that file and any directory
+made for it. The rename is not fsynced, and a replaced file's extended
+attributes are not carried over: the room is scratch space, not storage.
+
 ## How the shim works
 
 A stdio MCP server takes one client, and discovery and every run that calls

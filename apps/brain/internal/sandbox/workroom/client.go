@@ -142,6 +142,16 @@ func (c *Client) File(ctx context.Context, path string) (io.ReadCloser, error) {
 	return body, err
 }
 
+// Put writes a file into the workspace at path, from Dir when relative.
+func (c *Client) Put(ctx context.Context, path string, body io.Reader, size int64) (roomfile.Placed, error) {
+	ep := sandbox.Endpoint{URL: strings.TrimRight(c.ep.URL, "/") + roomfile.Route, Header: c.ep.Header}
+	placed, err := roomfile.Put(ctx, c.http, ep, path, body, size)
+	if errors.Is(err, roomfile.ErrGone) {
+		return roomfile.Placed{}, fmt.Errorf("%w: %w", ErrGone, err)
+	}
+	return placed, err
+}
+
 func (c *Client) post(ctx context.Context, route string, body, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {

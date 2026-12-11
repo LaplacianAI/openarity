@@ -153,6 +153,8 @@ func newRunJob(
 	}
 	// A file a tool wrote in its room, kept as F2 keeps a returned one.
 	builder.WithRoomFiles(newRoomFiles(d.rooms, cfg, dbStore, secretStore))
+	// The other way: a file of the conversation, put into the workspace.
+	builder.WithWorkspaceFiles(runtime.WorkspaceFiles{Opener: d.attachments, Logger: logger})
 	streamer, err := agent.New(d.clients, runtime.StreamingPatterns()...)
 	if err != nil {
 		return nil, fmt.Errorf("building the streaming agent runner: %w", err)

@@ -1,9 +1,10 @@
 // Package roomfile is how a room's process names and opens one of the room's
-// files for the brain: the rules every role keeps, and the download of one
-// file whole.
+// files for the brain: the rules every role keeps, the download of one file
+// whole, and, for the workspace, the upload of one.
 package roomfile
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,9 @@ const (
 	// MaxDownload is the largest file handed over whole: the most the brain
 	// keeps as an attachment. Keep it equal to the brain's roomfile.Max.
 	MaxDownload = 100 << 20
+	// MaxUpload is the largest file the workspace takes: the most the
+	// brain's put_file sends. Keep it equal to the brain's roomfile.Max.
+	MaxUpload = MaxDownload
 	// ProblemHeader marks an answer as the room's own refusal, whose text is
 	// for the model, whatever its status.
 	ProblemHeader = "X-Room-Problem"
@@ -191,4 +195,97 @@ func Serve(w http.ResponseWriter, r *http.Request, root string, logger *slog.Log
 	}
 	logger.ErrorContext(r.Context(), "room: a file could not be read", "error", err)
 	http.Error(w, "the file could not be read: "+err.Error(), http.StatusInternalServerError)
+}
+
+// Upload makes the file at path, relative to root, hold body: written beside
+// it and renamed over it, so an upload cut short leaves nothing half-written,
+// with its directories made first. An existing file keeps its mode and is
+// replaced, as Write replaces one. body ends past MaxUpload with a Problem.
+// It answers the path written and its size.
+func Upload(root, path string, body io.Reader) (string, int64, error) {
+	p, err := Resolve(root, path)
+	if err != nil {
+		return "", 0, err
+	}
+	perm := fs.FileMode(0o644)
+	if info, err := os.Stat(p); err == nil { //nolint:gosec // G703: any path in the room is the brain's to write; Resolve refused /proc
+		if info.IsDir() {
+			return "", 0, Problemf("%s is a directory; name the file to write", p)
+		}
+		if !info.Mode().IsRegular() {
+			return "", 0, Problemf("%s is not a regular file (%s); name another path", p, info.Mode().Type())
+		}
+		perm = info.Mode().Perm()
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // the room is the boundary: its files are the agent's
+		return "", 0, AsProblem(err)
+	}
+	f, err := os.CreateTemp(filepath.Dir(p), ".oa-put-*")
+	if err != nil {
+		return "", 0, AsProblem(err)
+	}
+	tmp := f.Name()
+	n, err := io.Copy(f, body)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, perm) //nolint:gosec // G703: tmp is CreateTemp's, beside a path Resolve allowed
+	}
+	if err == nil {
+		err = os.Rename(tmp, p) //nolint:gosec // G703: any path in the room is the brain's to write; Resolve refused /proc
+	}
+	if err != nil {
+		_ = os.Remove(tmp) //nolint:gosec // G703: tmp is CreateTemp's own
+		var mb *http.MaxBytesError
+		if errors.As(err, &mb) {
+			return "", 0, &Problem{
+				msg:    fmt.Sprintf("the file is over %d bytes; the workspace takes a file up to %d", MaxUpload, MaxUpload),
+				status: http.StatusRequestEntityTooLarge,
+			}
+		}
+		return "", 0, AsProblem(err)
+	}
+	return p, n, nil
+}
+
+// Receive answers PUT /file?path= for the workspace, once the caller is known
+// to be the brain: the body written at path, answered with where and how
+// large, or why not. A body said to be over MaxUpload is refused before a
+// byte is written.
+func Receive(w http.ResponseWriter, r *http.Request, root string, logger *slog.Logger) {
+	if r.ContentLength > MaxUpload {
+		answerProblem(w, &Problem{
+			msg:    fmt.Sprintf("the file is %d bytes; the workspace takes a file up to %d", r.ContentLength, MaxUpload),
+			status: http.StatusRequestEntityTooLarge,
+		})
+		return
+	}
+	p, n, err := Upload(root, r.URL.Query().Get("path"), http.MaxBytesReader(w, r.Body, MaxUpload))
+	if err == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(Placed{Path: p, Size: n})
+		return
+	}
+	var prob *Problem
+	if errors.As(err, &prob) {
+		answerProblem(w, prob)
+		return
+	}
+	// Logged here; the answer says no more, as the brain tells the model only
+	// the status.
+	logger.ErrorContext(r.Context(), "room: a file could not be written", "error", err)
+	http.Error(w, "the file could not be written", http.StatusInternalServerError)
+}
+
+// Placed is where Receive wrote a file, and how many bytes.
+type Placed struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// answerProblem marks the answer as the room's own, as Serve does.
+func answerProblem(w http.ResponseWriter, p *Problem) {
+	w.Header().Set(ProblemHeader, "1")
+	http.Error(w, p.Error(), p.Status())
 }
