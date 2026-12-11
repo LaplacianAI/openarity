@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import type { ImprovementChange, ImprovementWatch } from "@/api/types";
+import type { ImprovementChange, ImprovementMemory, ImprovementWatch } from "@/api/types";
 import {
   anyPassRunning,
+  askedLead,
+  conversationWords,
   costWords,
+  dayWords,
   fieldWords,
   isScript,
   kindWords,
   listNames,
+  memoryFacts,
+  memoryUse,
   missingWrites,
   ownerWords,
   passOutcome,
@@ -76,12 +81,12 @@ describe("what deciding needs", () => {
 describe("whose a proposal is", () => {
   it("is the agent, or whose memory it becomes", () => {
     expect(ownerWords({ agent, memory: null })).toBe("support-bot");
-    expect(ownerWords({ agent: null, memory: { scope: "team", always: false } })).toBe(
+    expect(ownerWords({ agent: null, memory: { text: "x", scope: "team", always: false } })).toBe(
       "The team's memory",
     );
-    expect(ownerWords({ agent: null, memory: { scope: "conversation", always: true } })).toBe(
-      "A conversation's memory",
-    );
+    expect(
+      ownerWords({ agent: null, memory: { text: "x", scope: "conversation", always: true } }),
+    ).toBe("A conversation's memory");
   });
 });
 
@@ -265,5 +270,153 @@ describe("the watch, in words", () => {
     expect(
       patternWords(watch({ before: side(10, 2, { signature: null }), after: side(10, 1) })),
     ).toBeNull();
+  });
+});
+
+describe("a memory, in words", () => {
+  const text = (before: string | null, after: string | null): ImprovementChange => ({
+    field: "text",
+    type: "text",
+    before,
+    after,
+  });
+  const value = (field: string, before: string, after: string): ImprovementChange => ({
+    field,
+    type: "value",
+    before,
+    after,
+  });
+  const team = (extra: Partial<ImprovementMemory> = {}): ImprovementMemory => ({
+    text: "Prod runs on GKE.",
+    scope: "team",
+    always: false,
+    valid_until: null,
+    ...extra,
+  });
+
+  it("labels each fact a proposal shows, in reading order", () => {
+    expect(
+      memoryFacts({
+        kind: "memory_new",
+        changes: [text(null, "Prod runs on GKE.")],
+        memory: team(),
+      }),
+    ).toEqual([{ label: "Remembers", text: "Prod runs on GKE.", muted: false }]);
+    expect(
+      memoryFacts({
+        kind: "memory_edit",
+        changes: [text("Prod runs on EKS.", "Prod runs on GKE.")],
+        memory: team(),
+      }),
+    ).toEqual([
+      { label: "Now", text: "Prod runs on EKS.", muted: true },
+      { label: "Becomes", text: "Prod runs on GKE.", muted: false },
+    ]);
+    expect(
+      memoryFacts({
+        kind: "memory_drop",
+        changes: [text("Prod runs on GKE.", null)],
+        memory: team(),
+      }),
+    ).toEqual([{ label: "Forgets", text: "Prod runs on GKE.", muted: true }]);
+  });
+
+  it("shows the memory's wording when an edit changes only how it is used, and nothing without one", () => {
+    expect(
+      memoryFacts({ kind: "memory_edit", changes: [value("always", "off", "on")], memory: team() }),
+    ).toEqual([{ label: "Keeps the wording", text: "Prod runs on GKE.", muted: false }]);
+    expect(memoryFacts({ kind: "memory_new", changes: [], memory: null })).toEqual([]);
+  });
+
+  it("reads a last day as written, with no zone, and keeps what it cannot read", () => {
+    expect(dayWords("2026-12-31")).toBe("31 Dec 2026");
+    expect(dayWords("2026-09-05")).toBe("5 Sep 2026");
+    expect(dayWords("2026-13-01")).toBe("2026-13-01");
+    expect(dayWords("someday")).toBe("someday");
+  });
+
+  it("says how a new memory is used", () => {
+    expect(
+      memoryUse({ kind: "memory_new", changes: [], memory: team({ valid_until: "2026-12-31" }) }),
+    ).toEqual([
+      { label: "Used", value: "Found by search" },
+      { label: "Holds until", value: "31 Dec 2026" },
+    ]);
+    expect(memoryUse({ kind: "memory_new", changes: [], memory: null })).toEqual([]);
+  });
+
+  it("says what an edit changes of its use, and only that", () => {
+    expect(
+      memoryUse({ kind: "memory_edit", changes: [value("always", "on", "off")], memory: team() }),
+    ).toEqual([{ label: "Used", value: "Found by search", was: "In every prompt" }]);
+    expect(
+      memoryUse({
+        kind: "memory_edit",
+        changes: [value("valid_until", "2026-12-01", "2026-12-31")],
+        memory: team({ always: true, valid_until: "2026-12-31" }),
+      }),
+    ).toEqual([
+      { label: "Used", value: "In every prompt" },
+      { label: "Holds until", value: "31 Dec 2026", was: "1 Dec 2026" },
+    ]);
+    expect(
+      memoryUse({
+        kind: "memory_edit",
+        changes: [value("valid_until", "2026-12-01", "none")],
+        memory: team({ always: true }),
+      }),
+    ).toEqual([
+      { label: "Used", value: "In every prompt" },
+      { label: "Holds until", value: "no last day", was: "1 Dec 2026" },
+    ]);
+  });
+
+  it("leaves a last day an edit does not change without a was, and keeps one it cannot read", () => {
+    expect(
+      memoryUse({
+        kind: "memory_edit",
+        changes: [value("always", "on", "off")],
+        memory: team({ valid_until: "2026-12-31" }),
+      }),
+    ).toEqual([
+      { label: "Used", value: "Found by search", was: "In every prompt" },
+      { label: "Holds until", value: "31 Dec 2026" },
+    ]);
+    expect(
+      memoryUse({
+        kind: "memory_edit",
+        changes: [value("valid_until", "someday", "2026-12-31")],
+        memory: team({ valid_until: "2026-12-31" }),
+      }),
+    ).toEqual([
+      { label: "Used", value: "Found by search" },
+      { label: "Holds until", value: "31 Dec 2026", was: "someday" },
+    ]);
+  });
+
+  it("shows no fact for a kind that is not a memory's", () => {
+    expect(
+      memoryFacts({ kind: "instructions", changes: [text(null, "Be brief.")], memory: team() }),
+    ).toEqual([]);
+  });
+
+  it("says where a memory came from with no speaker to name", () => {
+    expect(askedLead(team({ scope: "conversation" }))).toBe("Belongs to");
+    expect(askedLead(team())).toBe("Asked in");
+    expect(askedLead(null)).toBe("Asked in");
+  });
+
+  it("says nothing of the use of a memory a drop takes away", () => {
+    expect(memoryUse({ kind: "memory_drop", changes: [], memory: team({ always: true }) })).toEqual(
+      [],
+    );
+  });
+
+  it("names a conversation by its kind and its channel", () => {
+    expect(conversationWords({ kind: "group", channel: "#release", readable: true })).toBe(
+      "a group conversation on #release",
+    );
+    expect(conversationWords({ kind: "direct", readable: false })).toBe("a direct conversation");
+    expect(conversationWords({ kind: "webhook", readable: true })).toBe("a conversation");
   });
 });

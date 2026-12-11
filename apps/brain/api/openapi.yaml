@@ -9598,8 +9598,14 @@ components:
 
     ImprovementMemory:
       type: object
-      required: [scope, always]
+      required: [text, scope, always]
       properties:
+        text:
+          type: string
+          description: |
+            The fact, whole: the one the proposal makes, or the one it drops.
+            Sent even when an edit keeps the wording and changes only how the
+            memory is used, which then has no text in its changes.
         scope:
           type: string
           enum: [team, agent, conversation]
