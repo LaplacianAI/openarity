@@ -4824,9 +4824,10 @@ type SandboxSettingsRequest struct {
 	KeepHours *int32 `json:"keep_hours,omitempty" yaml:"keep_hours,omitempty"`
 
 	// OwnImage With `room_image` `own`: the image's reference, as Docker reads
-	// one (registry/path:tag or @sha256 digest). Omit it to keep the
-	// stored one while the image stays `own`; refused with any other
-	// image, which forgets the stored one.
+	// one (registry/path:tag or @sha256 digest), at most 255
+	// characters (ASCII, so also 255 bytes). Omit it to keep the stored
+	// one while the image stays `own`; refused with any other image,
+	// which forgets the stored one.
 	//
 	//
 	// Examples: ghcr.io/acme/room:1
