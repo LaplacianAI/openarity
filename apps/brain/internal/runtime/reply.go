@@ -170,12 +170,10 @@ func (r *replying) delegate() string {
 }
 
 // prefix is what a delegate's words carry on a channel: its agent's name, as
-// they are its own. A root's carry nothing.
+// they are its own, in the form surface.SplitSaid reads back. A root's carry
+// nothing.
 func (r *replying) prefix() string {
-	if d := r.delegate(); d != "" {
-		return d + ": "
-	}
-	return ""
+	return surface.SaidBy(r.delegate(), "")
 }
 
 // post queues what was said for the tree's channel and has it sent now. The

@@ -131,10 +131,13 @@ func TestBlocksStayWithinSlacksLimits(t *testing.T) {
 }
 
 // A settled tap redraws what was stored, never the words Slack handed back:
-// an approval's blocks with its buttons gone, the outcome under them.
+// an approval's blocks as the gateway settles them, its buttons gone, the
+// outcome under them.
 func TestASettledApprovalIsRedrawnFromWhatWasStored(t *testing.T) {
+	settled := append([]surface.Block{}, approvalBlocks...)
+	settled[2] = surface.Block{Kind: surface.BlockContext, Text: "Bash"}
 	drawn := &gateway.Outbound{
-		Kind: "approval", Text: "I'd like to check the video.\n\nfooter", Blocks: approvalBlocks,
+		Kind: "approval", Text: "I'd like to check the video.\n\nfooter", Blocks: settled,
 		Prompt: &approval.Prompt{Requests: []approval.PromptRequest{pr("ap-1", true)}},
 	}
 	n := gateway.ReplyNotice{Handle: handleFor(t), Settled: true, Drawn: drawn}
@@ -170,5 +173,96 @@ func TestASettledChoiceIsRedrawnWithoutItsControls(t *testing.T) {
 	}
 	if table, _ := bs[1]["text"].(string); !strings.HasPrefix(table, "```") || bs[2]["text"] != "Pause Digest?" {
 		t.Errorf("table %v, question %v", bs[1]["text"], bs[2]["text"])
+	}
+}
+
+// tappedMessage is the message tapPayload's tap was made on, as postedRef
+// names it.
+const tappedMessage = "C2147483705:1763544800.000700"
+
+// A tap on a laid-out approval is read whatever Slack echoes of the message:
+// its header's and section's text are objects, not strings. The words kept
+// are its markdown, and the tap names the message it was made on.
+func TestATapOnALaidOutApprovalIsRead(t *testing.T) {
+	out := gateway.Outbound{
+		ID: "ap-out", Session: gateway.Session{Ref: thread}, Kind: "approval", Text: "I'd like to check the video.\n\nfooter",
+		Prompt: &approval.Prompt{Requests: []approval.PromptRequest{pr("ap-1", true)}}, Blocks: append(approvalBlocks,
+			surface.Block{Kind: surface.BlockDivider}),
+	}
+	reqs, err := replier(t).Reply(gateway.Channel{}, out, creds(), receivedAt)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("Reply = %d, %v", len(reqs), err)
+	}
+	var posted struct {
+		Blocks json.RawMessage `json:"blocks"`
+	}
+	if err := json.Unmarshal(reqs[0].Body, &posted); err != nil {
+		t.Fatal(err)
+	}
+	// A section with markdown text, as a surface's other blocks may be.
+	echoed := strings.Replace(string(posted.Blocks), "[", `[{"type":"section","text":{"type":"mrkdwn","text":"x"}},`, 1)
+	payload := strings.Replace(tapPayload("openarity_approve", "ap-1"),
+		`"message":{"type":"message",`, `"message":{"type":"message","blocks":`+echoed+`,`, 1)
+
+	in := tap(t, payload)
+	if in.Answer == nil || in.Answer.ApprovalID != "ap-1" || in.Answer.Message != tappedMessage {
+		t.Fatalf("answer %+v, want ap-1 on %s", in.Answer, tappedMessage)
+	}
+	var h map[string]string
+	if err := json.Unmarshal(in.Answer.Handle, &h); err != nil {
+		t.Fatal(err)
+	}
+	if h["original"] != "I'd like to check the video." || h["message"] != tappedMessage {
+		t.Errorf("handle %s, want the markdown words and the message", in.Answer.Handle)
+	}
+}
+
+// A tap whose message Slack names oddly names none: its prompt is then not
+// looked up, rather than looked up by something else.
+func TestATapOnAMessageItCannotNameNamesNone(t *testing.T) {
+	for name, swap := range map[string][2]string{
+		"no ts":    {`"message_ts":"1763544800.000700",`, ``},
+		"a bad ts": {`"message_ts":"1763544800.000700",`, `"message_ts":"17635:44800",`},
+	} {
+		in := tap(t, strings.Replace(tapPayload("openarity_approve", "ap-1"), swap[0], swap[1], 1))
+		if in.Answer == nil || in.Answer.Message != "" {
+			t.Errorf("%s: answer %+v, want no message", name, in.Answer)
+		}
+	}
+}
+
+// However many requests a prompt asks, its message never holds more than
+// Slack takes, and every request asked here still has its buttons: one too
+// many is sent as words with the buttons under them.
+func TestAPromptOfManyRequestsStaysWithinAMessage(t *testing.T) {
+	for _, n := range []int{1, 9, 12, 13, 20} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			reqs := make([]approval.PromptRequest, n)
+			bs := []surface.Block{{Kind: surface.BlockHeader, Text: fmt.Sprintf("%d calls wait for approval", n)}, {Kind: surface.BlockText, Text: "May I?"}}
+			for i := range reqs {
+				reqs[i] = pr(fmt.Sprintf("ap-%d", i), true)
+				bs = append(bs, surface.Block{Kind: surface.BlockContext, Text: "create_issue · reply yes K7Q2"},
+					surface.Block{Kind: surface.BlockFields, Fields: []surface.Field{{Label: "title", Value: "Disk full"}}})
+			}
+			out := gateway.Outbound{
+				ID: "ap-out", Session: gateway.Session{Ref: thread}, Kind: "approval", Text: "May I?\n\nfooter",
+				Prompt: &approval.Prompt{Said: "May I?", Requests: reqs}, Blocks: bs,
+			}
+			sent, err := replier(t).Reply(gateway.Channel{}, out, creds(), receivedAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := 0
+			for _, r := range sent {
+				_, blocks, _ := sentBlocks(t, r.Body)
+				if len(blocks) > 50 {
+					t.Errorf("a message of %d blocks", len(blocks))
+				}
+				rows += strings.Count(types(blocks), "actions")
+			}
+			if rows != n {
+				t.Errorf("%d rows of buttons, want %d", rows, n)
+			}
+		})
 	}
 }

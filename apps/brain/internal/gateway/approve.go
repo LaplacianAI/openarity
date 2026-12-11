@@ -236,7 +236,7 @@ func answerTap(ctx context.Context, c chat, t tap) (outcome, error) {
 	case t.over != nil:
 		n := ReplyNotice{Handle: c.m.Answer.Handle, Settled: true}
 		var err error
-		if n.Original, err = c.promptOf(ctx, n, *t.over); err != nil {
+		if n.Original, err = c.promptOf(ctx, *t.over); err != nil {
 			return outcome{}, err
 		}
 		return c.tell(ctx, t.over.RootRunID, over(*t.over), n)
@@ -244,14 +244,18 @@ func answerTap(ctx context.Context, c chat, t tap) (outcome, error) {
 	return outcome{}, nil
 }
 
-// promptOf is the prompt that asked a, as it was stored, for a tap's
-// notice to redraw; nil for an answer typed, which redraws nothing, or one
-// whose prompt is gone.
-func (c chat) promptOf(ctx context.Context, n ReplyNotice, a db.Approval) (*Settled, error) {
-	if len(n.Handle) == 0 {
+// promptOf is the prompt the tapped message showed, as it was stored, for
+// the notice settling a to redraw; nil for an answer typed or voted, or a tap
+// on a platform that does not say which message it was, which redraw nothing
+// stored, and for a prompt gone. It runs in the transaction that stores the
+// tap, so an error here fails it, and the platform delivers the tap again.
+func (c chat) promptOf(ctx context.Context, a db.Approval) (*Settled, error) {
+	if c.m.Answer == nil || c.m.Answer.Message == "" {
 		return nil, nil
 	}
-	row, err := c.q.GetApprovalPrompt(ctx, db.GetApprovalPromptParams{RunID: a.RootRunID, ApprovalID: a.ID.String()})
+	row, err := c.q.GetApprovalPrompt(ctx, db.GetApprovalPromptParams{
+		ChannelID: c.ch.ID, PostedRef: c.m.Answer.Message, RunID: a.RootRunID, ApprovalID: a.ID.String(),
+	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return nil, nil
@@ -312,7 +316,7 @@ func (c chat) decide(ctx context.Context, a db.Approval, d Decision, reason stri
 	// the sweep, a tree ending), so it is still pending: nothing to lock.
 	held := a
 	handle.Settled = true
-	original, err := c.promptOf(ctx, handle, a)
+	original, err := c.promptOf(ctx, a)
 	if err != nil {
 		return outcome{}, err
 	}

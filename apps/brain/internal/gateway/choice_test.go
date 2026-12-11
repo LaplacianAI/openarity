@@ -450,7 +450,7 @@ func TestAStepCarriesItsSurfaceOnlyWhenItReads(t *testing.T) {
 	tampered := strings.Replace(string(good), `ChoicePicker`, `Image`, 1)
 
 	out := Outbound{Kind: "event"}
-	if err := withDetail(&out, good); err != nil || out.Surface == nil {
+	if err := withDetail(&out, good, time.Now()); err != nil || out.Surface == nil {
 		t.Fatalf("withDetail = %v, %+v", err, out.Surface)
 	}
 	if out.Surface.By != "researcher" || string(out.Surface.Message) != string(msg) || len(out.Surface.Blocks) != 2 {
@@ -464,7 +464,7 @@ func TestAStepCarriesItsSurfaceOnlyWhenItReads(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := Outbound{Kind: "event"}
-			if err := withDetail(&out, detail); err != nil || out.Surface != nil {
+			if err := withDetail(&out, detail, time.Now()); err != nil || out.Surface != nil {
 				t.Errorf("withDetail = %v, %+v; want text", err, out.Surface)
 			}
 		})

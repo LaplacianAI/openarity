@@ -179,6 +179,25 @@ type Detail struct {
 	By      string          `json:"by,omitempty"`
 }
 
+// SaidBy is a delegate's words as its reply's text carries them, its name
+// first, for a platform that draws nothing apart; the words alone for the
+// run answering. SplitSaid reads it back.
+func SaidBy(by, words string) string {
+	if by == "" {
+		return words
+	}
+	return by + ": " + words
+}
+
+// SplitSaid is a reply's text SaidBy wrote, as the name to draw on a line of
+// its own and the words under it: the name once taken off, and on one line.
+func SplitSaid(by, text string) (name, words string) {
+	if by == "" {
+		return "", text
+	}
+	return oneLine(by), strings.TrimPrefix(text, SaidBy(by, ""))
+}
+
 // FromDetail reads a reply's detail back into its surface, checked again as
 // FromMessage does, and By on one line; an error for one that holds none or
 // no longer reads.

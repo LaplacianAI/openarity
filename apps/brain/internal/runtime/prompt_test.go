@@ -45,13 +45,51 @@ func TestAWaitingRunAsksItsPersonInTheirConversation(t *testing.T) {
 	if p.detail.Said != "I'd like to open an issue about the full disk. OK?" {
 		t.Errorf("the prompt's words are %q, want the agent's alone", p.detail.Said)
 	}
-	// A tap that answers the request finds this prompt, to redraw it.
-	row, err := a.store.GetApprovalPrompt(t.Context(), db.GetApprovalPromptParams{RunID: a.run.RootRunID, ApprovalID: a.req.ID.String()})
-	if err != nil || row.Text != p.text {
-		t.Errorf("GetApprovalPrompt = %q, %v; want the prompt", row.Text, err)
+	// A tap that answers the request finds the prompt the tapped message
+	// showed, by where it was posted, to redraw it.
+	var channel uuid.UUID
+	if err := a.raw.QueryRow(t.Context(),
+		`UPDATE replies SET posted_ref = 'C1:1.000001' WHERE run_id = $1 AND kind = 'approval' RETURNING channel_id`,
+		a.run.RootRunID).Scan(&channel); err != nil {
+		t.Fatalf("post the prompt: %v", err)
 	}
-	if _, err := a.store.GetApprovalPrompt(t.Context(), db.GetApprovalPromptParams{RunID: a.run.RootRunID, ApprovalID: uuid.NewString()}); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("another request's prompt = %v, want none", err)
+	// A later prompt lists the request again, posted as another message.
+	if _, err := a.raw.Exec(t.Context(), `
+		INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, detail, posted_ref, event_seq)
+		SELECT team_id, run_id, session_id, channel_id, kind, 'asked again', detail, 'C1:2.000002', event_seq + 1
+		FROM replies WHERE run_id = $1 AND kind = 'approval'`, a.run.RootRunID); err != nil {
+		t.Fatalf("ask again: %v", err)
+	}
+	lookup := func(channel uuid.UUID, posted, approvalID string) (db.GetApprovalPromptRow, error) {
+		return a.store.GetApprovalPrompt(t.Context(), db.GetApprovalPromptParams{
+			ChannelID: channel, PostedRef: posted, RunID: a.run.RootRunID, ApprovalID: approvalID,
+		})
+	}
+	for posted, want := range map[string]string{"C1:1.000001": p.text, "C1:2.000002": "asked again"} {
+		if row, err := lookup(channel, posted, a.req.ID.String()); err != nil || row.Text != want {
+			t.Errorf("the prompt posted as %s = %q, %v; want %q", posted, row.Text, err, want)
+		}
+	}
+	for name, miss := range map[string]func() error{
+		"another request": func() error { _, err := lookup(channel, "C1:1.000001", uuid.NewString()); return err },
+		"another message": func() error { _, err := lookup(channel, "C1:3.000003", a.req.ID.String()); return err },
+		"another channel": func() error { _, err := lookup(uuid.New(), "C1:1.000001", a.req.ID.String()); return err },
+	} {
+		if err := miss(); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: %v, want no prompt", name, err)
+		}
+	}
+}
+
+// An agent that says nothing before a call that asks still has its prompt
+// laid out: the line the text opens with is kept as its words.
+func TestAPromptWithNoWordsIsStillLaidOut(t *testing.T) {
+	a := waitingIn(t, "member", false)
+	a.park(t, "  ")
+
+	p := a.prompts(t)[0]
+	if p.detail.Said != approval.Said("") || !strings.HasPrefix(p.text, approval.Said("")+"\n\n") {
+		t.Errorf("said %q, text %q; want the text's opening line as its words", p.detail.Said, p.text)
 	}
 }
 

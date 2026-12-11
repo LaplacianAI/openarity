@@ -62,11 +62,13 @@ func (provider) Reply(
 	}
 	if out.Blocks != nil {
 		// The brain's own message laid out: an approval ends in its buttons.
-		// One past what a message holds is sent as Text below.
-		if blocks, ok := drawBlocks(out.Blocks, out.ID, false); ok {
-			if out.Kind == "approval" {
-				blocks = append(blocks, approvalBlocks(out.Prompt)...)
-			}
+		// One past what a message holds, buttons and all, is sent as Text
+		// below, which Slack would otherwise refuse for good.
+		blocks, ok := drawBlocks(out.Blocks, out.ID, false)
+		if out.Kind == "approval" {
+			blocks = append(blocks, approvalBlocks(out.Prompt)...)
+		}
+		if ok && len(blocks) <= maxBlocks {
 			req, err := postJSON(token, postBlocks{
 				Channel: channel, ThreadTS: thread, Text: clipRunes(Sanitize(out.Text), maxNotification), Blocks: blocks,
 			})

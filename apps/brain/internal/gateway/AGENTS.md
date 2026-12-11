@@ -279,8 +279,12 @@ header, the agent's words, each request's line and its arguments as fields)
 or a delegate's words (its name, then them), built by the gateway from the
 reply's detail as it is sent. `Text` says the same in words. A settling
 tap's notice carries the reply it answers, as stored (`ReplyNotice.Original`,
-read into `Drawn`), so a provider that replaces the tapped message redraws
-it from that and not from the words the platform hands back.
+read into `Drawn`, an approval without its code and time left), so a
+provider that replaces the tapped message redraws it from that and not from
+the words the platform hands back. An approval's is the prompt the tapped
+message showed, which a provider names by `Answer.Message`, in the form its
+`Posted` reads; one that names none redraws nothing stored, and a provider
+that ignores `Drawn` (Telegram, WhatsApp) loses nothing by it.
 
 A provider that says no inside a 2xx, as Slack's `"ok": false` does, sets
 `Accepted` on the `OutboundRequest` it builds: the poster and the download

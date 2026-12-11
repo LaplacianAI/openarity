@@ -236,7 +236,7 @@ func declineForm(token string, h handle, approvalID string) (gateway.OutboundReq
 	case !slackURL(h.ResponseURL):
 		return gateway.OutboundRequest{}, fmt.Errorf("%w: slack: the tap's response_url is not Slack's", gateway.ErrUnsendable)
 	}
-	meta, err := json.Marshal(modalState{Ref: h.Ref, Kind: h.Kind, Approval: approvalID, URL: h.ResponseURL})
+	meta, err := json.Marshal(modalState{Ref: h.Ref, Kind: h.Kind, Approval: approvalID, URL: h.ResponseURL, Message: h.Message})
 	if err != nil {
 		return gateway.OutboundRequest{}, fmt.Errorf("slack: %w", err)
 	}

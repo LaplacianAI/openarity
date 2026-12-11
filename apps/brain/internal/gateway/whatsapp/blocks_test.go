@@ -55,3 +55,33 @@ func TestADelegatesWordsAreUnderItsNameOnWhatsApp(t *testing.T) {
 		t.Errorf("parts %+v", ps)
 	}
 }
+
+// Words with marks of their own are drawn as typed, as code, never read as
+// formatting nor breaking the mark around them: a tool named create_issue in
+// the italic line, an argument that spells bold, a backtick in a value.
+func TestWordsWithMarksStayAsTyped(t *testing.T) {
+	t.Parallel()
+
+	out := gateway.Outbound{
+		ID: "run-1:6", Session: gateway.Session{Ref: "919876543210@s.whatsapp.net", Kind: gateway.SessionDirect},
+		Kind: "event", Text: "x",
+		Blocks: []surface.Block{
+			{Kind: surface.BlockHeader, Text: "Approve create_issue?"},
+			{Kind: surface.BlockContext, Text: "create_issue · reply yes XF9J"},
+			{Kind: surface.BlockFields, Fields: []surface.Field{
+				{Label: "title", Value: "**urgent** ~now~"},
+				{Label: "a_b_c", Value: "run `rm`"},
+				{Label: "plain", Value: "words"},
+			}},
+		},
+	}
+	ps := parts(t, out)
+	if len(ps) != 1 {
+		t.Fatalf("parts %+v", ps)
+	}
+	want := "`Approve create_issue?`\n\n`create_issue · reply yes XF9J`\n\n" +
+		"*title:* `**urgent** ~now~`\n`a_b_c:` `run ˋrmˋ`\n*plain:* words"
+	if ps[0].Text != want {
+		t.Errorf("words %q\nwant  %q", ps[0].Text, want)
+	}
+}

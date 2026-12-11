@@ -14,6 +14,17 @@ import (
 // for a prompt stored before its words were kept apart (Said), which is
 // sent as its text.
 func promptBlocks(p *approval.Prompt, now time.Time) []surface.Block {
+	return layPrompt(p, func(r approval.PromptRequest) string { return approval.RequestLine(r, now) })
+}
+
+// settledPrompt is an answered prompt as blocks, redrawn with the outcome
+// under it: each request named by its tool alone, as its code and the time
+// left no longer ask anything.
+func settledPrompt(p *approval.Prompt) []surface.Block {
+	return layPrompt(p, func(r approval.PromptRequest) string { return approval.ToolName(r.Tool) })
+}
+
+func layPrompt(p *approval.Prompt, line func(approval.PromptRequest) string) []surface.Block {
 	if p == nil || p.Said == "" || len(p.Requests) == 0 {
 		return nil
 	}
@@ -22,7 +33,7 @@ func promptBlocks(p *approval.Prompt, now time.Time) []surface.Block {
 		{Kind: surface.BlockText, Text: p.Said},
 	}
 	for _, r := range p.Requests {
-		out = append(out, surface.Block{Kind: surface.BlockContext, Text: approval.RequestLine(r, now)})
+		out = append(out, surface.Block{Kind: surface.BlockContext, Text: line(r)})
 		if fields := summaryFields(r.Summary); len(fields) > 0 {
 			out = append(out, surface.Block{Kind: surface.BlockFields, Fields: fields})
 		}
@@ -60,11 +71,12 @@ func summaryFields(summary string) []surface.Field {
 // then its words, the name Text starts them with taken off. Nil for the run
 // answering, whose words are Text alone.
 func saidBlocks(by, text string) []surface.Block {
-	if by == "" {
+	name, words := surface.SplitSaid(by, text)
+	if name == "" {
 		return nil
 	}
 	return []surface.Block{
-		{Kind: surface.BlockContext, Text: by},
-		{Kind: surface.BlockText, Text: strings.TrimPrefix(text, by+": ")},
+		{Kind: surface.BlockContext, Text: name},
+		{Kind: surface.BlockText, Text: words},
 	}
 }

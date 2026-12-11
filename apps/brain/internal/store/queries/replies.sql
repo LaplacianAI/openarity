@@ -349,12 +349,12 @@ SELECT run_id, text, detail FROM replies
 WHERE run_id = sqlc.arg('run_id')::uuid AND event_seq = sqlc.arg('event_seq')::integer
   AND session_id = sqlc.arg('session_id')::uuid AND detail ? 'surface';
 
--- The prompt that asked a request, as it was stored: what a platform redraws
--- once the request is answered, rather than the words it hands back. The
--- newest, as a run that asks again asks in a new prompt.
+-- The prompt a tapped message showed, as it was stored: what a platform
+-- redraws once the request is answered, rather than the words it hands back.
+-- Found by where it was posted, in the tapped channel, so a request a later
+-- prompt lists again is redrawn as the message tapped showed it.
 -- name: GetApprovalPrompt :one
 SELECT text, detail FROM replies
-WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'approval'
-  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg('approval_id')::text))
-ORDER BY id DESC
-LIMIT 1;
+WHERE channel_id = sqlc.arg('channel_id')::uuid AND posted_ref = sqlc.arg('posted_ref')::text
+  AND run_id = sqlc.arg('run_id')::uuid AND kind = 'approval'
+  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg('approval_id')::text));

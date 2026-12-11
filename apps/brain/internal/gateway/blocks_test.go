@@ -90,89 +90,161 @@ func TestASummaryIsFields(t *testing.T) {
 
 // A delegate's words are its name on a line of its own, then its words with
 // the name Text starts them with taken off once; the run answering's are
-// Text alone.
+// Text alone. A name holding a newline is drawn on one line, and the words
+// still lose the name as it was written.
 func TestADelegatesWordsCarryItsName(t *testing.T) {
 	t.Parallel()
 
-	got := saidBlocks("researcher", "researcher: researcher: found it")
-	want := []surface.Block{{Kind: surface.BlockContext, Text: "researcher"}, {Kind: surface.BlockText, Text: "researcher: found it"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("blocks = %+v, want %+v", got, want)
-	}
-	if got := saidBlocks("", "found it"); got != nil {
-		t.Errorf("the run answering's words = %+v, want none", got)
+	for name, tc := range map[string]struct {
+		by, text string
+		want     []surface.Block
+	}{
+		"once": {"researcher", "researcher: researcher: found it", []surface.Block{
+			{Kind: surface.BlockContext, Text: "researcher"}, {Kind: surface.BlockText, Text: "researcher: found it"},
+		}},
+		"no prefix": {"researcher", "found it", []surface.Block{
+			{Kind: surface.BlockContext, Text: "researcher"}, {Kind: surface.BlockText, Text: "found it"},
+		}},
+		"a newline in the name": {"re\nsearcher", surface.SaidBy("re\nsearcher", "found it"), []surface.Block{
+			{Kind: surface.BlockContext, Text: "re searcher"}, {Kind: surface.BlockText, Text: "found it"},
+		}},
+		"the run answering": {"", "found it", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := saidBlocks(tc.by, tc.text); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("blocks = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
 // What is stored on a reply becomes its blocks as it is sent: a prompt with
-// its words apart, a delegate's step by its name. A step that shows a
-// surface is the surface, and a step with no detail is words.
+// its words apart, its time left counted from the clock it is given, and a
+// delegate's step by its name. A step with no detail is words.
 func TestARepliesBlocksAreReadFromItsDetail(t *testing.T) {
 	t.Parallel()
 
-	prompt, _ := json.Marshal(approval.Prompt{Said: "May I?", Requests: []approval.PromptRequest{bashRequest(true)}})
+	prompt, err := json.Marshal(approval.Prompt{Said: "May I?", Requests: []approval.PromptRequest{bashRequest(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	out := Outbound{Kind: "approval", Text: "May I?\n\nfooter"}
-	if err := withDetail(&out, prompt); err != nil || out.Prompt == nil || len(out.Blocks) == 0 || out.Blocks[1].Text != "May I?" {
-		t.Fatalf("approval: %v, %+v", err, out)
+	if err := withDetail(&out, prompt, blocksNow.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if out.Prompt == nil {
+		t.Fatal("approval: no prompt read")
+	}
+	if want := promptBlocks(out.Prompt, blocksNow.Add(30*time.Minute)); !reflect.DeepEqual(out.Blocks, want) {
+		t.Errorf("approval blocks = %+v, want %+v", out.Blocks, want)
+	}
+	if got := out.Blocks[2].Text; got != "Bash · reply yes XF9J or no XF9J · 15 min left" {
+		t.Errorf("request line = %q, want the time left from the clock given", got)
 	}
 
 	out = Outbound{Kind: "event", Text: "researcher: found it"}
-	if err := withDetail(&out, []byte(`{"by":"researcher"}`)); err != nil || out.Surface != nil || len(out.Blocks) != 2 {
-		t.Fatalf("a delegate's words: %v, %+v", err, out)
+	if err := withDetail(&out, []byte(`{"by":"researcher"}`), blocksNow); err != nil {
+		t.Fatal(err)
+	}
+	if want := saidBlocks("researcher", "researcher: found it"); out.Surface != nil || !reflect.DeepEqual(out.Blocks, want) {
+		t.Errorf("a delegate's words: surface %+v, blocks %+v; want %+v", out.Surface, out.Blocks, want)
 	}
 
 	out = Outbound{Kind: "event", Text: "found it"}
-	if err := withDetail(&out, nil); err != nil || out.Blocks != nil {
+	if err := withDetail(&out, nil, blocksNow); err != nil || out.Blocks != nil {
 		t.Errorf("words alone: %v, %+v", err, out)
 	}
 }
 
 // A settling notice's original is read as the reply was: an approval's
-// blocks, or a surface. One that no longer reads is not drawn, so the
-// platform falls back to the words it was handed.
+// blocks, settled, so its code and time left no longer ask anything, or a
+// surface. One that no longer reads is not drawn, so the platform falls back
+// to the words it was handed.
 func TestASettledNoticeReadsItsOriginal(t *testing.T) {
 	t.Parallel()
 
-	prompt, _ := json.Marshal(approval.Prompt{Said: "May I?", Requests: []approval.PromptRequest{bashRequest(true)}})
-	n, _ := json.Marshal(ReplyNotice{Settled: true, Original: &Settled{Kind: "approval", Text: "May I?", Detail: prompt}})
+	p := approval.Prompt{Said: "May I?", Requests: []approval.PromptRequest{bashRequest(true)}}
+	prompt, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := json.Marshal(ReplyNotice{Settled: true, Original: &Settled{Kind: "approval", Text: "May I?", Detail: prompt}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	out := Outbound{Kind: "notice", Text: "Approved: Bash."}
-	if err := withDetail(&out, n); err != nil || out.Notice.Drawn == nil || out.Notice.Drawn.Blocks == nil {
-		t.Fatalf("notice: %v, %+v", err, out.Notice)
+	if err := withDetail(&out, n, blocksNow); err != nil {
+		t.Fatal(err)
+	}
+	if out.Notice.Drawn == nil {
+		t.Fatal("notice: nothing drawn")
+	}
+	want := []surface.Block{
+		{Kind: surface.BlockHeader, Text: "Approve Bash?"},
+		{Kind: surface.BlockText, Text: "May I?"},
+		{Kind: surface.BlockContext, Text: "Bash"},
+		{Kind: surface.BlockFields, Fields: []surface.Field{{Label: "command", Value: "253 characters"}, {Label: "timeout_seconds", Value: "60"}}},
+	}
+	if !reflect.DeepEqual(out.Notice.Drawn.Blocks, want) {
+		t.Errorf("settled blocks =\n%+v\nwant\n%+v", out.Notice.Drawn.Blocks, want)
 	}
 
 	for name, o := range map[string]*Settled{
 		"a prompt that does not read": {Kind: "approval", Text: "x", Detail: []byte(`{"requests":7}`)},
 		"another kind":                {Kind: "answer", Text: "x"},
 	} {
-		n, _ := json.Marshal(ReplyNotice{Settled: true, Original: o})
+		n, err := json.Marshal(ReplyNotice{Settled: true, Original: o})
+		if err != nil {
+			t.Fatal(err)
+		}
 		out := Outbound{Kind: "notice"}
-		if err := withDetail(&out, n); err != nil || out.Notice.Drawn != nil {
+		if err := withDetail(&out, n, blocksNow); err != nil || out.Notice.Drawn != nil {
 			t.Errorf("%s: %v, drawn %+v; want none", name, err, out.Notice.Drawn)
 		}
 	}
 }
 
-// A tap that settles a request redraws the prompt that asked it, found by
-// the request; an answer typed redraws nothing, and a prompt gone is none.
+// A tap that settles a request redraws the prompt the tapped message showed,
+// found by where it was posted in this channel. An answer typed, or a tap on
+// a platform that names no message, asks nothing of the store; a message that
+// showed no such prompt is none.
 func TestATapFindsThePromptItSettles(t *testing.T) {
 	t.Parallel()
 
 	a := db.Approval{ID: uuid.New(), RootRunID: uuid.New()}
-	f := &inboxStore{prompts: map[string]db.GetApprovalPromptRow{
-		a.RootRunID.String() + "/" + a.ID.String(): {Text: "May I?", Detail: []byte(`{"said":"May I?"}`)},
+	ch := Channel{ID: uuid.New()}
+	key := db.GetApprovalPromptParams{ChannelID: ch.ID, PostedRef: "C1:1.000001", RunID: a.RootRunID, ApprovalID: a.ID.String()}
+	f := &inboxStore{prompts: map[db.GetApprovalPromptParams]db.GetApprovalPromptRow{
+		key: {Text: "May I?", Detail: []byte(`{"said":"May I?"}`)},
 	}}
-	c := chat{q: f}
-	tapped := ReplyNotice{Handle: json.RawMessage(`{"h":1}`), Settled: true}
+	tapped := func(message string) chat {
+		return chat{q: f, ch: ch, m: Delivery{Inbound: Inbound{Answer: &Answer{Message: message, Handle: json.RawMessage(`{"h":1}`)}}}}
+	}
 
-	got, err := c.promptOf(t.Context(), tapped, a)
-	if err != nil || got == nil || got.Kind != "approval" || got.Text != "May I?" || string(got.Detail) != `{"said":"May I?"}` {
+	got, err := tapped("C1:1.000001").promptOf(t.Context(), a)
+	if err != nil || got == nil {
 		t.Fatalf("promptOf = %+v, %v; want the stored prompt", got, err)
 	}
-	if got, err := c.promptOf(t.Context(), ReplyNotice{Settled: true}, a); err != nil || got != nil {
-		t.Errorf("a typed answer: %+v, %v; want nothing to redraw", got, err)
+	if got.Kind != "approval" || got.Text != "May I?" || string(got.Detail) != `{"said":"May I?"}` {
+		t.Errorf("promptOf = %+v, want the stored prompt", got)
 	}
-	gone := db.Approval{ID: uuid.New(), RootRunID: a.RootRunID}
-	if got, err := c.promptOf(t.Context(), tapped, gone); err != nil || got != nil {
-		t.Errorf("a prompt gone: %+v, %v; want none", got, err)
+
+	for name, c := range map[string]chat{
+		"an answer typed":         {q: f, ch: ch},
+		"a tap naming no message": tapped(""),
+	} {
+		f.promptAsks = 0
+		if got, err := c.promptOf(t.Context(), a); err != nil || got != nil || f.promptAsks != 0 {
+			t.Errorf("%s: %+v, %v, %d lookups; want nothing, and no lookup", name, got, err, f.promptAsks)
+		}
+	}
+	for name, c := range map[string]chat{
+		"another message":            tapped("C1:2.000002"),
+		"the same message elsewhere": {q: f, ch: Channel{ID: uuid.New()}, m: tapped("C1:1.000001").m},
+	} {
+		if got, err := c.promptOf(t.Context(), a); err != nil || got != nil {
+			t.Errorf("%s: %+v, %v; want none", name, got, err)
+		}
 	}
 }

@@ -12,9 +12,9 @@ import (
 // reads it back, so it is stored as JSON.
 type Prompt struct {
 	Requests []PromptRequest `json:"requests"`
-	// Said is the agent's words above the footer, so a platform can draw
-	// them apart from the brain's lines; empty in a prompt stored before it
-	// was kept, drawn from its text alone.
+	// Said is the agent's words above the footer (approval.Said), so a
+	// platform can draw them apart from the brain's lines; empty only in a
+	// prompt stored before it was kept, drawn from its text alone.
 	Said string `json:"said,omitempty"`
 }
 
@@ -99,9 +99,15 @@ func Left(expires, now time.Time) string {
 // PromptText is the whole prompt: what the agent said, or a plain sentence
 // when it said nothing, then the footer.
 func PromptText(said string, reqs []PromptRequest, now time.Time) string {
-	said = strings.TrimSpace(said)
-	if said == "" {
-		said = "I'd like to make a call that needs approval first."
+	return Said(said) + "\n\n" + Footer(reqs, now)
+}
+
+// Said is what a prompt says above its footer: the agent's words, or, when
+// it said nothing, a line saying a call waits. A prompt keeps it as Said, so
+// one stored with it is always laid out, and only one stored before has none.
+func Said(said string) string {
+	if said = strings.TrimSpace(said); said != "" {
+		return said
 	}
-	return said + "\n\n" + Footer(reqs, now)
+	return "I'd like to make a call that needs approval first."
 }

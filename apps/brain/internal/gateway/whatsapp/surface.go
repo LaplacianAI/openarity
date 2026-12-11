@@ -37,21 +37,21 @@ const _ = uint(pollQuestionMax - surface.MaxLabel)
 func surfaceText(sh *gateway.Shown) (string, *Poll) {
 	var parts []string
 	if sh.By != "" {
-		parts = append(parts, "_"+sh.By+"_")
+		parts = append(parts, marked("_", sh.By))
 	}
 	var poll *Poll
 	for _, b := range sh.Blocks {
 		switch {
 		case b.Kind == surface.BlockHeader:
-			parts = append(parts, "**"+b.Text+"**")
+			parts = append(parts, marked("**", b.Text))
 		case b.Kind == surface.BlockContext:
-			parts = append(parts, "_"+b.Text+"_")
+			parts = append(parts, marked("_", b.Text))
 		case b.Kind == surface.BlockFields:
 			lines := make([]string, len(b.Fields))
 			for i, f := range b.Fields {
-				lines[i] = f.Value
+				lines[i] = literal(f.Value)
 				if f.Label != "" {
-					lines[i] = "**" + f.Label + ":** " + f.Value
+					lines[i] = marked("**", f.Label+":") + " " + lines[i]
 				}
 			}
 			parts = append(parts, strings.Join(lines, "\n"))
@@ -64,6 +64,30 @@ func surfaceText(sh *gateway.Shown) (string, *Poll) {
 		}
 	}
 	return strings.Join(parts, "\n\n"), poll
+}
+
+// marks are the characters Format and WhatsApp read as formatting.
+const marks = "*_~`"
+
+// marked is the brain's own words in a mark, bold or italic, or, when they
+// hold a mark of their own (a tool named create_issue), as code instead,
+// which neither Format nor WhatsApp reads inside: words never take on a
+// mark they did not ask for, nor break the one around them.
+func marked(mark, words string) string {
+	if !strings.ContainsAny(words, marks) {
+		return mark + words + mark
+	}
+	return literal(words)
+}
+
+// literal is words that may hold marks, a call's argument, shown as typed:
+// as code when they hold one. A backtick, which would end the code early, is
+// drawn as a lookalike, ˋ.
+func literal(words string) string {
+	if !strings.ContainsAny(words, marks) {
+		return words
+	}
+	return "`" + strings.ReplaceAll(words, "`", "ˋ") + "`"
 }
 
 // choicePoll is a choice of one as a single-choice poll, its options as

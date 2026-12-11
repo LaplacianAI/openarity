@@ -210,13 +210,14 @@ func (q *Queries) FileReplyExists(ctx context.Context, arg FileReplyExistsParams
 
 const getApprovalPrompt = `-- name: GetApprovalPrompt :one
 SELECT text, detail FROM replies
-WHERE run_id = $1::uuid AND kind = 'approval'
-  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', $2::text))
-ORDER BY id DESC
-LIMIT 1
+WHERE channel_id = $1::uuid AND posted_ref = $2::text
+  AND run_id = $3::uuid AND kind = 'approval'
+  AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', $4::text))
 `
 
 type GetApprovalPromptParams struct {
+	ChannelID  uuid.UUID
+	PostedRef  string
 	RunID      uuid.UUID
 	ApprovalID string
 }
@@ -226,11 +227,17 @@ type GetApprovalPromptRow struct {
 	Detail []byte
 }
 
-// The prompt that asked a request, as it was stored: what a platform redraws
-// once the request is answered, rather than the words it hands back. The
-// newest, as a run that asks again asks in a new prompt.
+// The prompt a tapped message showed, as it was stored: what a platform
+// redraws once the request is answered, rather than the words it hands back.
+// Found by where it was posted, in the tapped channel, so a request a later
+// prompt lists again is redrawn as the message tapped showed it.
 func (q *Queries) GetApprovalPrompt(ctx context.Context, arg GetApprovalPromptParams) (GetApprovalPromptRow, error) {
-	row := q.db.QueryRow(ctx, getApprovalPrompt, arg.RunID, arg.ApprovalID)
+	row := q.db.QueryRow(ctx, getApprovalPrompt,
+		arg.ChannelID,
+		arg.PostedRef,
+		arg.RunID,
+		arg.ApprovalID,
+	)
 	var i GetApprovalPromptRow
 	err := row.Scan(&i.Text, &i.Detail)
 	return i, err
