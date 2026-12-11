@@ -266,6 +266,26 @@ LIMIT 1;
 INSERT INTO agent_steers (session, text)
 SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
 
+-- The run of a tree doing the work now, which a message steers: its deepest
+-- running run, the newest of those at one depth. No row: none of the tree
+-- runs, and the root is the one to steer. The caller holds the session's
+-- lock, as a run's finish does, so the run it names cannot end unseen.
+-- name: WorkingRun :one
+SELECT id FROM runs
+WHERE root_run_id = sqlc.arg('root_id')::uuid AND status = 'running'
+ORDER BY depth DESC, created_at DESC, id DESC
+LIMIT 1;
+
+-- A delegate that ended with steers it never read hands them to its
+-- parent, whose loop reads them next: a message sent to the run doing the
+-- work is never lost to it ending first.
+-- name: HandSteersToParent :exec
+UPDATE agent_steers SET session = (
+    SELECT coalesce(p.transcript, p.id::text) FROM runs c JOIN runs p ON p.id = c.parent_run_id
+    WHERE c.id = sqlc.arg('run_id')::uuid)
+WHERE session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+                 WHERE r.id = sqlc.arg('run_id')::uuid AND r.parent_run_id IS NOT NULL);
+
 -- The steers a run's loop has not yet taken, after the one last answered
 -- beside it (aside.go): read, not taken, so the loop still reads each.
 -- name: UnreadSteers :many

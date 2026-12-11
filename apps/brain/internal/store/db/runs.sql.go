@@ -796,6 +796,22 @@ func (q *Queries) GetRunVisible(ctx context.Context, arg GetRunVisibleParams) (R
 	return i, err
 }
 
+const handSteersToParent = `-- name: HandSteersToParent :exec
+UPDATE agent_steers SET session = (
+    SELECT coalesce(p.transcript, p.id::text) FROM runs c JOIN runs p ON p.id = c.parent_run_id
+    WHERE c.id = $1::uuid)
+WHERE session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+                 WHERE r.id = $1::uuid AND r.parent_run_id IS NOT NULL)
+`
+
+// A delegate that ended with steers it never read hands them to its
+// parent, whose loop reads them next: a message sent to the run doing the
+// work is never lost to it ending first.
+func (q *Queries) HandSteersToParent(ctx context.Context, runID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, handSteersToParent, runID)
+	return err
+}
+
 const heartbeatRun = `-- name: HeartbeatRun :one
 UPDATE runs SET heartbeat_at = now()
 WHERE id = $1 AND worker = $2::text AND status = 'running'
@@ -1916,4 +1932,22 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 		return nil, err
 	}
 	return items, nil
+}
+
+const workingRun = `-- name: WorkingRun :one
+SELECT id FROM runs
+WHERE root_run_id = $1::uuid AND status = 'running'
+ORDER BY depth DESC, created_at DESC, id DESC
+LIMIT 1
+`
+
+// The run of a tree doing the work now, which a message steers: its deepest
+// running run, the newest of those at one depth. No row: none of the tree
+// runs, and the root is the one to steer. The caller holds the session's
+// lock, as a run's finish does, so the run it names cannot end unseen.
+func (q *Queries) WorkingRun(ctx context.Context, rootID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, workingRun, rootID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }

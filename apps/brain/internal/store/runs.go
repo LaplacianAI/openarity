@@ -72,6 +72,12 @@ func (s *Store) FinishRunWithEvent(
 		if _, err = q.AppendRunEvent(ctx, event); err != nil {
 			return err
 		}
+		if !top {
+			// A message steered to it that it never read is its parent's.
+			if err := q.HandSteersToParent(ctx, run.ID); err != nil {
+				return fmt.Errorf("hand run %s's unread steers to its parent: %w", run.ID, err)
+			}
+		}
 		if top {
 			if err := endApprovals(ctx, q, run.ID); err != nil {
 				return err

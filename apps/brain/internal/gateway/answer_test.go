@@ -304,6 +304,30 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 	}
 }
 
+// A message while the run has a delegate at work goes to the delegate, which
+// reads it at its next step, not to the root that waits for it to return.
+func TestAMessageMidRunGoesToTheDelegateAtWork(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	if err := a.deliver(t, delivery("m-1", "render the episodes")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	root := a.store.created[0].ID
+	delegate := uuid.New()
+	a.store.working = map[uuid.UUID]uuid.UUID{root: delegate}
+
+	if err := a.deliver(t, delivery("m-2", "use the darker theme")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.steers[delegate]; len(got) != 1 || got[0] != "Asha: use the darker theme" {
+		t.Errorf("the delegate's steers = %q, want the message", got)
+	}
+	if got := a.store.steers[root]; len(got) != 0 {
+		t.Errorf("the root was steered %q as well", got)
+	}
+}
+
 // Writing to a run that waits on you, instead of answering, gives up your
 // request: the run is queued again to read what you wrote, and handed back to
 // the workers once the message commits. Someone else's request stands, and

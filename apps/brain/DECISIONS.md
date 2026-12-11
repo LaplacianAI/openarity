@@ -2313,6 +2313,26 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   down: models often write none, and when they do it is as often a note to
   themselves.
 
+- **A message goes to the run doing the work.** On staging on 11 Dec a
+  person's messages waited behind a delegate for up to 14 minutes: a steer
+  went to the root's transcript, and the root makes no request while it is
+  inside a delegate call. `SteerTree` now steers the tree's deepest running
+  run (`WorkingRun`), which reads it at its next step; delegates holding
+  reply are told in their system prompt how such a message reaches them and
+  that one meant for their parent goes in their report. The inbox and a
+  run's finish both take the session's lock, so a delegate that ends unread
+  hands its steers to its parent in its finish's transaction
+  (`HandSteersToParent`). The SDK's steer continuation already has a
+  delegate that answered read a late steer before it ends, so the hand-back
+  covers only the gap before the finish is recorded. Rejected: the root
+  wording the delegate's answer, as the root is blocked in the call and
+  would need a second model's request; and a copy of the steer for the root,
+  as `ConsumeSteer` takes the oldest pending message per steer read, and a
+  second read would take the next one. The reply limit counts only what was
+  said unasked (`CountSaidInTree` less the messages the tree read beyond
+  the one that started it): on 11 Dec a delegate's progress lines spent four
+  of the ten and a later question was never answered.
+
 ## Skills, full descriptions
 
 - **`add-env-var`** — adding any new environment variable. Covers the struct

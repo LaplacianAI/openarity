@@ -313,13 +313,22 @@ ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 SELECT count(*) FROM run_events
 WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'said' AND payload->>'tool_call_id' LIKE 'aside:%';
 
--- How often a run's tree has told its person something, for reply's limit:
--- every delegate's counts, so a tree of five cannot send fifty. What it
--- showed (show) is told too, so words and surfaces share the one limit.
+-- How often a run's tree has told its person something unasked, for
+-- reply's limit: every delegate's counts, so a tree of five cannot send
+-- fifty. What it showed (show) is told too, so words and surfaces share the
+-- one limit. Each message the tree read while it worked, beyond the one that
+-- started it, makes room for its answer: a person who asks is answered,
+-- however much the tree said before.
 -- name: CountSaidInTree :one
-SELECT count(*) FROM run_events e
-JOIN runs r ON r.id = e.run_id
-WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND e.kind IN ('said', 'ui');
+SELECT greatest(0,
+    (SELECT count(*) FROM run_events e
+     JOIN runs r ON r.id = e.run_id
+     WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND e.kind IN ('said', 'ui'))
+  - (SELECT count(*) FROM runs root
+     JOIN messages m ON m.session_id = root.session_id AND m.received_at >= root.created_at
+     WHERE root.id = sqlc.arg('root_id')::uuid AND m.id IS DISTINCT FROM root.message_id
+       AND m.consumed_by IN (SELECT r.id FROM runs r WHERE r.root_run_id = root.id))
+)::bigint;
 
 -- What a delegate told its person, oldest first, for the report its parent
 -- reads: so the parent does not say it again. Only what reached them: on a

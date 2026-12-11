@@ -92,7 +92,9 @@ type inboxStore struct {
 	// every run started. mayNot and noModel make the sender or the team unable
 	// to start one; runErr fails starting it.
 	active map[uuid.UUID]uuid.UUID
-	steers map[uuid.UUID][]string
+	// working is the run of each root's tree at work, when not the root.
+	working map[uuid.UUID]uuid.UUID
+	steers  map[uuid.UUID][]string
 	// asked is every message marked as asking; consumed every run taking
 	// messages, as the store was asked.
 	asked    []uuid.UUID
@@ -151,6 +153,13 @@ func (f *inboxStore) MemberMay(context.Context, db.MemberMayParams) (bool, error
 
 func (f *inboxStore) ActiveSessionRun(_ context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
 	if id, ok := f.active[sessionID]; ok {
+		return id, nil
+	}
+	return uuid.Nil, pgx.ErrNoRows
+}
+
+func (f *inboxStore) WorkingRun(_ context.Context, root uuid.UUID) (uuid.UUID, error) {
+	if id, ok := f.working[root]; ok {
 		return id, nil
 	}
 	return uuid.Nil, pgx.ErrNoRows
