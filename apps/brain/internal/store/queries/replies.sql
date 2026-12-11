@@ -209,6 +209,14 @@ SELECT EXISTS (
     SELECT 1 FROM replies
     WHERE run_id = sqlc.arg('run_id')::uuid AND call_id = sqlc.arg('call_id')::text AND kind = 'file')::bool;
 
+-- What became of a call's file reply so far: pending while it is being sent
+-- or waits for a retry, then sent or failed. send_file reads it to tell the
+-- model what happened rather than that the file was queued. Rides
+-- replies_one_per_file_call.
+-- name: GetFileReplyStatus :one
+SELECT status, last_error FROM replies
+WHERE run_id = sqlc.arg('run_id')::uuid AND call_id = sqlc.arg('call_id')::text AND kind = 'file';
+
 -- How many files a run has sent, each call once whether its reply or its
 -- event was written: a run resumed holds to the ten it may send, counting
 -- those before.
