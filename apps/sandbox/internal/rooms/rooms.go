@@ -495,8 +495,7 @@ func (s *Service) fits(ctx context.Context, self string, sp Spec) error {
 // Start is under way or it was made less than createGrace ago. A room with no
 // container past that holds nothing: its container was never made, or was
 // removed by something other than sandboxd, and counting it would hold its
-// share forever. A network the daemon reported no creation time for counts,
-// since its age is unknown and counting is the safe side.
+// share forever. A room of unknown age counts: that is the safe side.
 func (s *Service) holdsMemory(ctx context.Context, n docker.Network, id string) (bool, error) {
 	for _, c := range n.Containers {
 		if c.Name == containerName(id) {
@@ -505,9 +504,19 @@ func (s *Service) holdsMemory(ctx context.Context, n docker.Network, id string) 
 	}
 	running, err := s.engine.ContainerRunning(ctx, containerName(id))
 	if docker.IsNotFound(err) {
-		return s.isStarting(id) || n.Created.IsZero() || time.Since(n.Created) < createGrace, nil
+		return s.isStarting(id) || ageOf(n) < createGrace, nil
 	}
 	return running, err
+}
+
+// ageOf is how long ago the room's network was made. A network the daemon
+// reported no creation time for is taken as just made: its age is unknown,
+// so it counts against the budget and is never old enough to reap.
+func ageOf(n docker.Network) time.Duration {
+	if n.Created.IsZero() {
+		return 0
+	}
+	return time.Since(n.Created)
 }
 
 // markStarting records a Start under way for id until the returned func is
@@ -546,40 +555,41 @@ func (s *Service) reap(ctx context.Context) {
 		return
 	}
 	for _, n := range nets {
-		if ctx.Err() != nil {
-			return
-		}
-		// No creation time is an unknown age, which is never old enough.
 		id := n.Labels[roomLabel]
-		if !ValidID(id) || n.Created.IsZero() || time.Since(n.Created) < reapAfter {
+		if !ValidID(id) || ageOf(n) < reapAfter {
 			continue
 		}
-		s.reapOne(ctx, id, n.Created)
+		if s.reapOne(ctx, id) {
+			s.logger.Warn("deleted a room that had no container",
+				"room", id, "made_at", n.Created.UTC().Format(time.RFC3339))
+		}
 	}
 }
 
-// reapOne deletes the room unless it has a container or a Start under way.
+// reapOne deletes the room unless it has a container or a Start under way,
+// or ctx has ended, and says whether it did. The context is checked once smu
+// is held, so a reap cancelled while it waited for a Start deletes nothing
+// more.
 // It holds smu across the teardown's Docker calls, so a Start, or a budget
 // check asking whether a room is starting, waits for one room's delete: a few
 // seconds, and only when a room is reaped. Releasing smu first would need a
 // "being reaped" state for Start to check, one more state to keep right, to
 // save that wait.
-func (s *Service) reapOne(ctx context.Context, id string, made time.Time) {
+func (s *Service) reapOne(ctx context.Context, id string) bool {
 	s.smu.Lock()
 	defer s.smu.Unlock()
-	if s.starting[id] > 0 {
-		return
+	if ctx.Err() != nil || s.starting[id] > 0 {
+		return false
 	}
 	switch _, err := s.engine.ContainerRunning(ctx, containerName(id)); {
 	case err == nil:
-		return
+		return false
 	case !docker.IsNotFound(err):
 		s.logger.Error("inspecting a room to reap", "room", id, "err", err.Error())
-		return
+		return false
 	}
-	s.logger.Warn("deleting a room that has no container",
-		"room", id, "made_at", made.UTC().Format(time.RFC3339))
 	s.teardown(ctx, id)
+	return true
 }
 
 // open joins sandboxd to the room's network and listens on its address there.

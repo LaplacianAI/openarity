@@ -9,9 +9,15 @@ import (
 
 // age makes the room's network look made d ago.
 func (f *fakeEngine) age(id string, d time.Duration) {
+	f.setCreated(id, time.Now().Add(-d))
+}
+
+// setCreated sets when the daemon says the room's network was made; the
+// zero time is a daemon that does not say.
+func (f *fakeEngine) setCreated(id string, at time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.networks[networkName(id)].Created = time.Now().Add(-d)
+	f.networks[networkName(id)].Created = at
 }
 
 // lose removes the room's container behind sandboxd's back, as a prune of
@@ -208,9 +214,7 @@ func TestARoomWithNoCreationTimeCountsAndIsNotReaped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.mu.Lock()
-	e.networks[networkName(id)].Created = time.Time{}
-	e.mu.Unlock()
+	e.setCreated(id, time.Time{})
 	if _, err := s.Create(t.Context(), Spec{Image: "x", Workspace: true}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("err = %v, want ErrBusy", err)
 	}
@@ -246,20 +250,36 @@ func TestReapDeletesNothingWhenTheDaemonFails(t *testing.T) {
 	}
 }
 
-// A reap whose context has ended stops before deleting anything more.
-func TestReapStopsWhenItsContextEnds(t *testing.T) {
+// A reap whose context ends while it deletes one room deletes no other: the
+// first teardown cancels the context, and the second room stays.
+func TestReapStopsBetweenRoomsWhenItsContextEnds(t *testing.T) {
 	t.Parallel()
-	s, e := oneWorkspace()
-	id, err := s.Create(t.Context(), Spec{Image: "x", Workspace: true})
-	if err != nil {
-		t.Fatal(err)
+	l := DefaultLimits()
+	l.MemoryBudget = 2 * l.WorkspaceMemory
+	s, e, _ := service(l)
+	var ids []string
+	for range 2 {
+		id, err := s.Create(t.Context(), Spec{Image: "x", Workspace: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.age(id, reapAfter+time.Minute)
+		ids = append(ids, id)
 	}
-	e.age(id, reapAfter+time.Minute)
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+	defer cancel()
+	e.mu.Lock()
+	e.hookOn, e.onFirstRemove = "container", cancel
+	e.mu.Unlock()
 	s.reap(ctx)
-	if !e.hasNetwork(id) {
-		t.Fatal("a reap with an ended context deleted a room")
+	left := 0
+	for _, id := range ids {
+		if e.hasNetwork(id) {
+			left++
+		}
+	}
+	if left != 1 {
+		t.Fatalf("%d of 2 rooms left, want 1: the reap went on after its context ended", left)
 	}
 }
 
