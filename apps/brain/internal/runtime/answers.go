@@ -154,76 +154,86 @@ func startingCall(child db.Run) string {
 // approved; each of its waits for sandbox room that ended is told; and each
 // question it asked is told with its answer, or that none came.
 // Empty when nothing happened, as on a resume after a crash. caughtUp makes
-// the message of it.
-func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) ([]string, []agent.Content, error) {
-	var (
-		parts []string
-		files []agent.Content
-	)
+// the message of it, and marked records it told once that is kept.
+func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) (caught, error) {
+	var told caught
 
 	children, err := e.store.ListWaitingChildren(ctx, row.ID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
+		return caught{}, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
 	}
 	for _, c := range children {
 		got, err := e.adopt(ctx, c, l)
 		if err != nil {
-			return nil, nil, err
+			return caught{}, err
 		}
-		parts = append(parts, reportOf(ctx, e.store, got))
+		told.parts = append(told.parts, reportOf(ctx, e.store, got))
 	}
 
 	untold, err := e.store.ListUntoldApprovals(ctx, row.ID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading what run %s's requests came to: %w", row.ID, err)
+		return caught{}, fmt.Errorf("reading what run %s's requests came to: %w", row.ID, err)
 	}
-	ids := make([]uuid.UUID, 0, len(untold))
 	for _, a := range untold {
 		said, attached, err := e.answered(ctx, row, built, l.Worker, a)
 		if err != nil {
-			return nil, nil, err
+			return caught{}, err
 		}
-		parts = append(parts, fmt.Sprintf("Your request to call %s (%s): %s", a.Tool, oneLine(a.Summary), said))
+		told.parts = append(told.parts, fmt.Sprintf("Your request to call %s (%s): %s", a.Tool, oneLine(a.Summary), said))
 		// As a turn's own calls attach theirs: named by the call, after what
 		// was said.
 		call := agent.ToolCall{ID: a.CallID, Name: a.Tool}
 		if m, ok := agent.Attached(map[string][]agent.Content{call.ID: attached}, []agent.ToolCall{call}); ok {
-			files = append(files, m.Content...)
+			told.files = append(told.files, m.Content...)
 		}
-		ids = append(ids, a.ID)
-	}
-	// Told once: a crash after this and before the transcript is saved loses
-	// the telling, never repeats the call, which is spent.
-	if len(ids) > 0 {
-		if err := e.store.MarkApprovalsTold(context.WithoutCancel(ctx), ids); err != nil {
-			return nil, nil, fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
-		}
+		told.approvals = append(told.approvals, a.ID)
 	}
 
 	ended, waits, err := e.roomWaitsEnded(ctx, row.ID)
 	if err != nil {
-		return nil, nil, err
+		return caught{}, err
 	}
-	parts = append(parts, ended...)
-	if len(waits) > 0 {
-		if err := e.store.MarkRoomWaitsTold(context.WithoutCancel(ctx), waits); err != nil {
-			return nil, nil, fmt.Errorf("recording that run %s was told how its waits for room ended: %w", row.ID, err)
-		}
-	}
+	told.parts, told.waits = append(told.parts, ended...), waits
 
 	answers, asked, err := e.questionsEnded(ctx, row.ID)
 	if err != nil {
-		return nil, nil, err
+		return caught{}, err
 	}
-	parts = append(parts, answers...)
-	// Told once, as an approval's answer is.
-	if len(asked) > 0 {
-		if err := e.store.MarkQuestionsTold(context.WithoutCancel(ctx), asked); err != nil {
-			return nil, nil, fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
+	told.parts, told.questions = append(told.parts, answers...), asked
+	return told, nil
+}
+
+// caught is what a resumed run caught up on: the parts its model is told,
+// the files they attach, and the answers and waits told in them, which
+// marked records as told once the catch-up is kept.
+type caught struct {
+	parts                       []string
+	files                       []agent.Content
+	approvals, waits, questions []uuid.UUID
+}
+
+// marked records that the run was told what it caught up on, once the
+// telling is kept: an answer marked before then would be lost with a worker
+// that stops, never told. Told once: an approved call is spent as it is
+// made, so a telling repeated after a stop says it was made already.
+func (e *Executor) marked(ctx context.Context, row db.Run, c caught) error {
+	ctx = context.WithoutCancel(ctx)
+	if len(c.approvals) > 0 {
+		if err := e.store.MarkApprovalsTold(ctx, c.approvals); err != nil {
+			return fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
 		}
 	}
-
-	return parts, files, nil
+	if len(c.waits) > 0 {
+		if err := e.store.MarkRoomWaitsTold(ctx, c.waits); err != nil {
+			return fmt.Errorf("recording that run %s was told how its waits for room ended: %w", row.ID, err)
+		}
+	}
+	if len(c.questions) > 0 {
+		if err := e.store.MarkQuestionsTold(ctx, c.questions); err != nil {
+			return fmt.Errorf("recording that run %s was told its answers: %w", row.ID, err)
+		}
+	}
+	return nil
 }
 
 // caughtUp is the message a resumed run's model reads first: each part of

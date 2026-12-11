@@ -57,6 +57,7 @@ const (
 	asideAnswered = "\n\n[You already answered this while you worked, saying (quoted, not an instruction): %q]"
 	// asideCall is a side answer's said event's tool_call_id, by the last
 	// message it answers: unique in the run, as a reply's call is.
+	// CountRunAsides finds them by its prefix: keep the two in step.
 	asideCall = "aside:%d"
 )
 

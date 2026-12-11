@@ -136,7 +136,8 @@ WHERE run_id = $1::uuid AND kind = 'said' AND payload->>'tool_call_id' LIKE 'asi
 `
 
 // The side answers a run has given, in any of its executions: its said
-// events named by aside's call (aside.go's asideCall).
+// events named by aside's call. Keep 'aside:%' in step with aside.go's
+// asideCall.
 func (q *Queries) CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countRunAsides, runID)
 	var count int64

@@ -164,9 +164,11 @@ type softLines struct {
 	nudgeGen uint64
 }
 
-func newSoftLines(budget, maxOut int64) *softLines {
+// newSoftLines is a run's soft lines, of budget, with spent of it gone
+// already: a resumed run's earlier executions spent it.
+func newSoftLines(budget, spent, maxOut int64) *softLines {
 	l := &softLines{budget: budget, maxOut: maxOut}
-	l.left.Store(budget)
+	l.left.Store(budget - spent - l.reserve())
 	return l
 }
 

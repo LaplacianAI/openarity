@@ -451,7 +451,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		// While it waited: each child carries on, and each answer is acted
 		// on, then told to the model as its next message. First, so a child
 		// carried on below that waits is not taken up twice.
-		parts, files, err := e.catchUp(ctx, row, built, l)
+		c, err := e.catchUp(ctx, row, built, l)
 		if err != nil {
 			return "", "", err
 		}
@@ -462,14 +462,18 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
 			return "", "", err
 		}
-		if said := caughtUp(append(parts, reports...), files); len(said) > 0 {
+		if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
 			msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
-			// Kept before the reap: a child carried on to its end is never
-			// listed again, so its report held only in memory would be lost
+			// Kept before the reap and the marks: a child carried on to its
+			// end is never listed again, and an answer marked told is never
+			// read again, so a telling held only in memory would be lost
 			// with the worker.
 			if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
 				return "", "", fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
 			}
+		}
+		if err := e.marked(ctx, row, c); err != nil {
+			return "", "", err
 		}
 		if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
 			return "", "", fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
@@ -638,9 +642,8 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, call
 // before: what is left counts from that, not from the whole budget, until its
 // first call counts it anew.
 func linesFor(row db.Run, maxOut int64) *softLines {
-	l := newSoftLines(harness.BudgetOf(row.TokenBudget), maxOut)
-	l.left.Store(l.budget - harness.Spent(row.InputTokens, row.CachedInputTokens, row.OutputTokens) - l.reserve())
-	return l
+	return newSoftLines(harness.BudgetOf(row.TokenBudget),
+		harness.Spent(row.InputTokens, row.CachedInputTokens, row.OutputTokens), maxOut)
 }
 
 func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string, stop context.CancelCauseFunc) {

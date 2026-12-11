@@ -137,7 +137,7 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 	}
 	f.a = &aside{
 		store: f.rows, client: model, model: agent.ModelRef{Name: "test/model", MaxTokens: 4096}, run: run,
-		saying: saying, calls: f.calls, lines: newSoftLines(maxTokens, 0),
+		saying: saying, calls: f.calls, lines: newSoftLines(maxTokens, 0, 0),
 		spend:  func(_ context.Context, u agent.UsageEvent) error { f.spent = append(f.spent, u); return nil },
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), now: func() time.Time { return f.now },
 		busyFor: asideAfter,
@@ -383,7 +383,7 @@ func TestOnlyARootThatAnswersAPersonAnswersBeside(t *testing.T) {
 				logger: slog.New(slog.NewTextHandler(io.Discard, nil)), asideEvery: time.Hour,
 				asides: func(agent.Endpoint) (agent.ModelClient, error) { asked = true; return newScripted(), nil },
 			}
-			stop := e.startAside(t.Context(), c.run, Built{saying: c.saying}, newBusyCalls(time.Now), newSoftLines(1, 0))
+			stop := e.startAside(t.Context(), c.run, Built{saying: c.saying}, newBusyCalls(time.Now), newSoftLines(1, 0, 0))
 			stop()
 			if asked != c.want {
 				t.Errorf("watched = %v, want %v", asked, c.want)
