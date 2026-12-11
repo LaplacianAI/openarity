@@ -69,6 +69,8 @@ jobs:
               - 'deployment/sandbox/skills/**'
               - 'deployment/sandbox/examples/own-image/Dockerfile'
               - 'deployment/sandbox/examples/own-image/smoke.sh'
+              # The smoke test reads the contract the brain asks from here.
+              - 'apps/brain/internal/sandbox/sandbox.go'
               - 'apps/sandbox/**'
               - '.github/workflows/ci.yml'
             cli:

@@ -219,9 +219,12 @@ export function isDirty(group: Group, d: SettingsDraft, stored: TeamSettings): b
       ? false
       : f === "effSpread"
         ? spreadOf(d.effSpread) !== spreadOf(base.effSpread)
-        : WHOLE_NUMBER_FIELDS.has(f)
-          ? (parseWhole(d[f] as string) ?? d[f]) !== (parseWhole(base[f] as string) ?? base[f])
-          : !sameValue(d[f], base[f]),
+        : // Sent trimmed, so compared trimmed: a space is no change to save.
+          f === "ownImage"
+          ? d.ownImage.trim() !== base.ownImage.trim()
+          : WHOLE_NUMBER_FIELDS.has(f)
+            ? (parseWhole(d[f] as string) ?? d[f]) !== (parseWhole(base[f] as string) ?? base[f])
+            : !sameValue(d[f], base[f]),
   );
   // A workspace's times and size are compared by what they mean: a size
   // typed and then put back to the provider's is no change.

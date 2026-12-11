@@ -3311,7 +3311,7 @@ describe("writing in a conversation", () => {
   /** A conversation whose one message carries these files, each fetched as CLIP. */
   async function clips(
     files: { id: string; filename: string; media_type: string; size: number }[],
-    reply: object = { text: "CLIP" },
+    reply: Parameters<typeof brain>[0][string] = { text: "CLIP" },
   ) {
     const seen = writer({
       [SESSION]: { body: MINE },
@@ -3389,6 +3389,50 @@ describe("writing in a conversation", () => {
     // One chip that downloads: no player, nothing left loading.
     await waitFor(() => expect(labels(media)).toEqual(["Download demo.webm"]));
     expect(media.querySelector("video")).toBeNull();
+    // The focus play lost goes to it, and why is said.
+    expect(within(media).getByRole("button", { name: "Download demo.webm" })).toHaveFocus();
+    expect(within(media).getByRole("status")).toHaveTextContent(
+      "demo.webm could not be played. Download it instead.",
+    );
+  });
+
+  // A clip of 100 MB takes a while: what is said and what may be pressed
+  // meanwhile, and the focus is not taken back from where the person put it.
+  it("says a clip is loading once, holds download back, and leaves a moved focus", async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { media, fetched } = await clips([MP4], async () => {
+      await gate;
+      return { text: "CLIP" };
+    });
+    const play = within(media).getByRole("button", { name: "Play demo.mp4" });
+    await userEvent.click(play);
+    // Named once, as play; the loading is said by the status alone.
+    expect(play).toHaveAttribute("aria-busy", "true");
+    expect(play).toBeDisabled();
+    expect(within(media).getByRole("status")).toHaveTextContent("Loading demo.mp4");
+    expect(within(media).queryByRole("button", { name: /^Loading/ })).toBeNull();
+    expect(within(media).getByRole("button", { name: "Download demo.mp4" })).toBeDisabled();
+
+    const reply = screen.getByRole("textbox", { name: "Reply" });
+    reply.focus();
+    open();
+    await within(media).findByLabelText("demo.mp4", { selector: "video" });
+    expect(reply).toHaveFocus();
+    expect(fetched("v1")).toHaveLength(1);
+  });
+
+  // The same file sent twice shares its bytes, and plays only where pressed.
+  it("plays a file sent twice only where its play was pressed", async () => {
+    const { media, fetched } = await clips([MP4, MP4]);
+    const [first, second] = within(media).getAllByRole("button", { name: "Play demo.mp4" });
+    await userEvent.click(first as HTMLElement);
+    await within(media).findByLabelText("demo.mp4", { selector: "video" });
+    expect(media.querySelectorAll("video")).toHaveLength(1);
+    expect(second).toBeInTheDocument();
+    expect(fetched("v1")).toHaveLength(1);
   });
 
   it("names a clip as a file to download when the browser can't play it", async () => {
