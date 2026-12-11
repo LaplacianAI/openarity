@@ -82,6 +82,17 @@ func TestASendersNameIsEscaped(t *testing.T) {
 	}
 }
 
+// A < in a sender's name is escaped as words: a notice is not sanitized, so
+// \< is what reads as <, and no tag reaches Telegram.
+func TestATagInASendersNameIsWords(t *testing.T) {
+	t.Parallel()
+
+	_, b := notice(t, waiting(gateway.Session{Ref: "4242", Kind: gateway.SessionDirect}, "a<b>c"))
+	if want := `a\<b\>c, ` + gateway.NoticeText(gateway.NoticeWaiting); b.RichMessage.Markdown != want {
+		t.Errorf("markdown = %q, want %q", b.RichMessage.Markdown, want)
+	}
+}
+
 func TestAnAdmittedNoticeWithNoQuoteQuotesNothing(t *testing.T) {
 	t.Parallel()
 

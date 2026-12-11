@@ -171,6 +171,9 @@ func FromDetail(detail []byte) (Surface, Detail, error) {
 	if err != nil {
 		return Surface{}, Detail{}, err
 	}
+	// An agent's name may hold a newline, and a channel draws By on one line
+	// before the surface, as a label is.
+	d.By = oneLine(d.By)
 	return s, d, nil
 }
 

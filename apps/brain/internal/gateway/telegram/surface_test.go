@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/telegram"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
@@ -281,6 +282,7 @@ func TestAnOptionsDataIsReadExactly(t *testing.T) {
 		"more after":             "c:" + surfaceRef + ":1:2",
 		"another letter":         "x:" + surfaceRef + ":1",
 		"a position past an int": "c:" + surfaceRef + ":99999999999999999999",
+		"a sequence past an int": "c:" + run + ":99999999999999999999:1",
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := telegramParse(tapBody(data))
@@ -288,5 +290,46 @@ func TestAnOptionsDataIsReadExactly(t *testing.T) {
 				t.Errorf("Parse = %+v, %v; want nothing", res, err)
 			}
 		})
+	}
+}
+
+// A table too long for one message is cut between its rows, each piece its
+// own code block, so no message opens a fence another closes.
+func TestASplitTableKeepsEachPieceInACodeBlock(t *testing.T) {
+	t.Parallel()
+
+	cell := strings.Repeat("x", 100)
+	cols, row := make([]string, 8), make([]string, 8)
+	for i := range cols {
+		cols[i], row[i] = fmt.Sprintf("%q", fmt.Sprint("c", i)), fmt.Sprintf("%q", cell)
+	}
+	rows := make([]string, 50)
+	for i := range rows {
+		rows[i] = "[" + strings.Join(row, ",") + "]"
+	}
+	in := `{"components":[{"id":"root","component":"Table","columns":[` + strings.Join(cols, ",") + `],"rows":[` + strings.Join(rows, ",") + `]}]}`
+	bodies := replyKeyboard(t, shownOut(t, in, ""))
+	if len(bodies) < 2 {
+		t.Fatalf("%d messages, want the table cut", len(bodies))
+	}
+	for i, b := range bodies {
+		md := b.RichMessage.Markdown
+		if !strings.HasPrefix(md, "```") || !strings.HasSuffix(md, "```") || strings.Count(md, "```")%2 != 0 {
+			t.Errorf("message %d of %d is not one whole code block: starts %q, ends %q", i+1, len(bodies), md[:min(20, len(md))], md[max(0, len(md)-20):])
+		}
+	}
+}
+
+// A surface that draws to nothing, which show never stores, is refused rather
+// than sent as an empty message.
+func TestASurfaceThatDrawsNothingIsNotSent(t *testing.T) {
+	t.Parallel()
+
+	out := outbound("4242", "the surface as text")
+	out.ID, out.Kind, out.InReplyTo = surfaceRef, "event", ""
+	out.Surface = &gateway.Shown{}
+	rp, _ := telegram.New().(gateway.Replier)
+	if reqs, err := rp.Reply(gateway.Channel{}, out, creds(), receivedAt); err == nil || len(reqs) != 0 {
+		t.Errorf("Reply = %d requests, %v; want an error and nothing sent", len(reqs), err)
 	}
 }
