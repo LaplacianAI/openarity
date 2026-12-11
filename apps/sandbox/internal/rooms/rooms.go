@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -232,9 +233,9 @@ type Service struct {
 	images []string // the repository prefixes a room's image may be under
 	warm   []string // the images kept ready, pulled at start
 
-	pmu    sync.Mutex
-	pulls  map[string]*pull     // by image, while one is under way
-	pulled map[string]time.Time // by image, when this process last pulled it
+	pmu   sync.Mutex
+	pulls map[string]*pull     // by image, while one is under way
+	used  map[string]time.Time // by image, when this process last pulled it or found it for a start
 
 	// pruneWanted holds one request for a prune of room images: Prunes takes
 	// it, and asking while one waits asks nothing more.
@@ -272,7 +273,7 @@ func New(e Engine, g Egress, logger *slog.Logger, l Limits, self string, key []b
 	return &Service{
 		engine: e, egress: g, logger: logger, limits: l, self: self, key: key,
 		images: images.Allowed, warm: images.Warm,
-		pulls: map[string]*pull{}, pulled: map[string]time.Time{}, starting: map[string]int{},
+		pulls: map[string]*pull{}, used: map[string]time.Time{}, starting: map[string]int{},
 		pruneWanted: make(chan struct{}, 1),
 	}
 }
@@ -351,7 +352,8 @@ func (s *Service) runPull(parent context.Context, image string, p *pull) {
 }
 
 // fetch checks again inside the shared pull: a caller that came just after
-// one finished finds the image and pulls nothing.
+// one finished finds the image and pulls nothing. Either way the image is
+// marked used now.
 func (s *Service) fetch(ctx context.Context, image string) error {
 	have, err := s.engine.HasImage(ctx, image)
 	if err != nil {
@@ -359,6 +361,7 @@ func (s *Service) fetch(ctx context.Context, image string) error {
 		return fmt.Errorf("%w: looking for the image %q: %w", ErrUnavailable, image, err)
 	}
 	if have {
+		s.markUsed(image)
 		return nil
 	}
 	s.logger.Info("pulling an image", "image", image)
@@ -370,9 +373,7 @@ func (s *Service) fetch(ctx context.Context, image string) error {
 		return fmt.Errorf("%w: pulling the image %q failed: %w", ErrUnavailable, image, err)
 	}
 	s.logger.Info("image pulled", "image", image, "took", time.Since(start).Round(time.Millisecond).String())
-	s.pmu.Lock()
-	s.pulled[image] = time.Now()
-	s.pmu.Unlock()
+	s.markUsed(image)
 	// The image pulled is usually a newer build of one already held, so this
 	// is when one may have stopped being needed.
 	s.wantPrune()
@@ -402,12 +403,31 @@ func (s *Service) Warm(ctx context.Context) {
 // for each image something needs, and a removal for each that nothing does.
 const pruneTimeout = 10 * time.Minute
 
-// keepPulled is how long an image this process pulled is kept with nothing
-// naming it. The brain asks for a commit's standard and lite images alike,
-// so a prune after pulling one must not take the other the next room needs,
-// to be pulled again; nor take an image a room made during the prune is
-// about to start from.
-const keepPulled = 24 * time.Hour
+// keepUsed is how long an image this process last pulled or found for a
+// start is kept with nothing naming it. The brain asks for a commit's
+// standard and lite images alike, so a prune after pulling one must not take
+// the other the next room needs, to be pulled again; nor take an image a
+// room made during the prune is about to start from. It is memory only: after
+// a restart, only what a room or SANDBOXD_PULL names is kept until a start
+// marks it again.
+const keepUsed = 24 * time.Hour
+
+func (s *Service) markUsed(image string) {
+	s.pmu.Lock()
+	s.used[image] = time.Now()
+	s.pmu.Unlock()
+}
+
+// forgetOldUses drops the marks past keepUsed.
+func (s *Service) forgetOldUses() {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	for img, at := range s.used {
+		if time.Since(at) >= keepUsed {
+			delete(s.used, img)
+		}
+	}
+}
 
 // errUnreadableSpec is a room whose spec cannot be read, so what it needs
 // cannot be told.
@@ -433,6 +453,9 @@ func (s *Service) Prunes(ctx context.Context) {
 		case <-s.pruneWanted:
 			pctx, cancel := context.WithTimeout(ctx, pruneTimeout)
 			s.pruneImages(pctx)
+			if errors.Is(pctx.Err(), context.DeadlineExceeded) {
+				s.logger.Warn("a prune of room images ran out of time", "timeout", pruneTimeout.String())
+			}
 			cancel()
 		}
 	}
@@ -441,7 +464,7 @@ func (s *Service) Prunes(ctx context.Context) {
 // pruneImages removes the room images nothing will use: every image under
 // the allowed repositories but those a room's spec names (running, stopped
 // or not yet started), the warm images, any being pulled and any this
-// process pulled within keepPulled. Nothing outside the allowed repositories
+// process used within keepUsed. Nothing outside the allowed repositories
 // is looked at, sandboxd's own image among them. It never forces: the daemon
 // refuses to remove an image a container was made from, running or stopped,
 // and that refusal is no error. If what is needed cannot be told, it removes
@@ -449,7 +472,7 @@ func (s *Service) Prunes(ctx context.Context) {
 //
 // The images are listed before what is needed is read, so one pulled in
 // between is not in the list. A room made after the reading names an image
-// the list may hold; it is kept only if pulled within keepPulled. Should the
+// the list may hold; it is kept only if used within keepUsed. Should the
 // removal land between its start's check for the image and the container's
 // creation, Start pulls it again and creates once more.
 func (s *Service) pruneImages(ctx context.Context) {
@@ -461,6 +484,7 @@ func (s *Service) pruneImages(ctx context.Context) {
 		s.logger.Warn("room images not pruned: listing them failed", "err", err.Error())
 		return
 	}
+	s.forgetOldUses()
 	needed, err := s.neededImages(ctx)
 	if errors.Is(err, errUnreadableSpec) {
 		s.logger.Error("room images not pruned", "err", err.Error())
@@ -486,7 +510,7 @@ func (s *Service) pruneImages(ctx context.Context) {
 }
 
 // neededImages are the IDs of the images a room's spec, the warm list, a
-// pull under way or a pull within keepPulled names. A name the daemon has no
+// pull under way or a use within keepUsed names. A name the daemon has no
 // image for is skipped.
 func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
 	refs := map[string]bool{}
@@ -497,12 +521,8 @@ func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
 	for img := range s.pulls {
 		refs[img] = true
 	}
-	for img, at := range s.pulled {
-		if time.Since(at) < keepPulled {
-			refs[img] = true
-		} else {
-			delete(s.pulled, img)
-		}
+	for img := range s.used {
+		refs[img] = true
 	}
 	s.pmu.Unlock()
 	ns, err := s.engine.ListNetworks(ctx, roomLabel)
@@ -537,10 +557,11 @@ type removal struct {
 }
 
 // prunable are the references to remove: of each image whose ID is not
-// needed, its tags under the allowed repositories, or, for an image with no
-// tag at all, its digests there. Removing a tag that another still backs
-// only untags the image. A digest is never removed beside a tag: the daemon
-// deletes the whole image by a digest, another repository's tag with it.
+// needed, its tags under the allowed repositories, then its digests there
+// when no tag or digest of it is outside them. Removing a tag that another
+// still backs only untags the image. A digest is never removed beside a
+// foreign reference: the daemon deletes the whole image by a digest, another
+// repository's tag with it. An image with neither tag nor digest is left.
 func prunable(images []docker.Image, needed map[string]bool, allowed []string) []removal {
 	var out []removal
 	for _, img := range images {
@@ -548,8 +569,9 @@ func prunable(images []docker.Image, needed map[string]bool, allowed []string) [
 			continue
 		}
 		refs := img.Tags
-		if len(refs) == 0 {
-			refs = img.Digests
+		all := append(slices.Clone(img.Tags), img.Digests...)
+		if !slices.ContainsFunc(all, func(r string) bool { return !Allowed(r, allowed) }) {
+			refs = all
 		}
 		for _, r := range refs {
 			if Allowed(r, allowed) {
@@ -915,8 +937,8 @@ func (s *Service) Start(ctx context.Context, id string, argv []string) error {
 	ct := Harden(id, sp, argv, m.IPv4, s.limits)
 	_, err = s.engine.CreateContainer(ctx, containerName(id), ct)
 	if docker.IsNotFound(err) {
-		// A prune removed the image after ensureImage found it: pull it
-		// again and create once more.
+		// Most likely a prune removed the image after ensureImage found it:
+		// pull it again and create once more. Any other 404 fails again.
 		if err = s.ensureImage(ctx, sp.Image); err == nil {
 			_, err = s.engine.CreateContainer(ctx, containerName(id), ct)
 		}

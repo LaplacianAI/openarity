@@ -67,7 +67,9 @@
 # repository is listed here too: see deployment/sandbox/examples/own-image.
 # SANDBOXD_PULL lists full references (each under SANDBOXD_IMAGES) that
 # sandboxd pulls in the background when it starts, so the first room does not
-# wait for the download; a failure is only logged.
+# wait for the download; a failure is only logged. After each pull sandboxd
+# removes every image under SANDBOXD_IMAGES that nothing needs, so list room
+# image repositories only (apps/sandbox/AGENTS.md has the rule).
 #
 # SANDBOXD_BIND is an address the brain's containers can reach and the
 # internet cannot: a private interface or a tailnet address, never 0.0.0.0.

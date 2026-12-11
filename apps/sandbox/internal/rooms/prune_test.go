@@ -33,7 +33,8 @@ func removed(e *fakeEngine) []string {
 	return out
 }
 
-func images(refs ...string) []docker.Image {
+// tagged are images of 4 GiB, each with one tag and the ID "id-<tag>".
+func tagged(refs ...string) []docker.Image {
 	out := make([]docker.Image, 0, len(refs))
 	for _, r := range refs {
 		out = append(out, docker.Image{ID: "id-" + r, Tags: []string{r}, Size: 4 << 30})
@@ -51,7 +52,7 @@ func pruneAsked(s *Service) bool {
 	}
 }
 
-func create(t *testing.T, s *Service, sp Spec) string {
+func mustCreate(t *testing.T, s *Service, sp Spec) string {
 	t.Helper()
 	id, err := s.Create(t.Context(), sp)
 	if err != nil {
@@ -63,9 +64,9 @@ func create(t *testing.T, s *Service, sp Spec) string {
 func TestAPullAsksForAPruneThatRemovesAnOlderRoomImage(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
-	e.images = images("room:old")
+	e.images = tagged("room:old")
 	e.absent = map[string]bool{"room:new": true}
-	id := create(t, s, Spec{Image: "room:new"})
+	id := mustCreate(t, s, Spec{Image: "room:new"})
 	if err := s.Start(t.Context(), id, []string{"shim"}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestAFailedPullAsksForNoPrune(t *testing.T) {
 	s, e, _ := service(DefaultLimits())
 	e.absent = map[string]bool{"room:new": true}
 	e.pullErr = errors.New("registry down")
-	id := create(t, s, Spec{Image: "room:new"})
+	id := mustCreate(t, s, Spec{Image: "room:new"})
 	if err := s.Start(t.Context(), id, []string{"shim"}); err == nil {
 		t.Fatal("a start whose pull failed succeeded")
 	}
@@ -95,7 +96,7 @@ func TestAFailedPullAsksForNoPrune(t *testing.T) {
 func TestAnImageAlreadyHeldAsksForNoPrune(t *testing.T) {
 	t.Parallel()
 	s, _, _ := service(DefaultLimits())
-	id := create(t, s, Spec{Image: "room:1"})
+	id := mustCreate(t, s, Spec{Image: "room:1"})
 	if err := s.Start(t.Context(), id, []string{"shim"}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func TestAnImageAlreadyHeldAsksForNoPrune(t *testing.T) {
 func TestWarmAsksForAPruneOnceItIsDone(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
-	e.images = images("room:old", "room:warm")
+	e.images = tagged("room:old", "room:warm")
 	s.warm = []string{"room:warm"}
 	s.Warm(t.Context())
 	if !pruneAsked(s) {
@@ -124,7 +125,7 @@ func TestWarmAsksForAPruneOnceItIsDone(t *testing.T) {
 func TestPrunesRunsOnePruneForAsksThatWaitAndEndsWithItsContext(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
-	e.images = images("room:old")
+	e.images = tagged("room:old")
 	e.listed = make(chan struct{}, 10)
 	for range 3 {
 		s.wantPrune()
@@ -136,6 +137,13 @@ func TestPrunesRunsOnePruneForAsksThatWaitAndEndsWithItsContext(t *testing.T) {
 	case <-e.listed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("no prune ran")
+	}
+	// The prune must end before the context does: one that sees it ended
+	// stops before it removes anything.
+	for deadline := time.Now().Add(5 * time.Second); len(removed(e)) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the prune removed nothing")
+		}
 	}
 	cancel()
 	select {
@@ -156,7 +164,7 @@ func TestAPruneOnAnEndedContextDoesNothing(t *testing.T) {
 	var log lockedLog
 	s, e, _ := service(DefaultLimits())
 	s.logger = slog.New(slog.NewTextHandler(&log, nil))
-	e.images = images("room:old")
+	e.images = tagged("room:old")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	s.pruneImages(ctx)
@@ -170,27 +178,27 @@ func TestAPruneOnAnEndedContextDoesNothing(t *testing.T) {
 func TestAPruneKeepsWhatAnyRoomWarmListOrPullNeeds(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
-	e.images = images("room:stopped", "room:made", "room:warm", "room:pulling", "room:recent", "room:stale", "room:old")
+	e.images = tagged("room:stopped", "room:made", "room:warm", "room:pulling", "room:recent", "room:stale", "room:old")
 	s.warm = []string{"room:warm"}
-	stopped := create(t, s, Spec{Image: "room:stopped"})
+	stopped := mustCreate(t, s, Spec{Image: "room:stopped"})
 	if err := s.Start(t.Context(), stopped, []string{"shim"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Stop(t.Context(), stopped); err != nil {
 		t.Fatal(err)
 	}
-	create(t, s, Spec{Image: "room:made"})
+	mustCreate(t, s, Spec{Image: "room:made"})
 	// A pull that has just finished, its waiters not yet told.
 	s.pulls["room:pulling"] = &pull{done: make(chan struct{})}
-	s.pulled["room:recent"] = time.Now().Add(-keepPulled + time.Minute)
-	s.pulled["room:stale"] = time.Now().Add(-keepPulled - time.Minute)
+	s.used["room:recent"] = time.Now().Add(-keepUsed + time.Minute)
+	s.used["room:stale"] = time.Now().Add(-keepUsed - time.Minute)
 
 	s.pruneImages(t.Context())
 	if got := removed(e); !slices.Equal(got, []string{"room:old", "room:stale"}) {
 		t.Fatalf("removed %v, want room:old and room:stale", got)
 	}
-	if _, ok := s.pulled["room:stale"]; ok {
-		t.Error("a pull past keepPulled is still remembered")
+	if _, ok := s.used["room:stale"]; ok {
+		t.Error("a use past keepUsed is still remembered")
 	}
 }
 
@@ -200,7 +208,7 @@ func TestAPruneKeepsAnImageARoomNamesByAnotherReference(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
 	e.images = []docker.Image{{ID: "id-1", Tags: []string{"room:1", "room:also"}, Digests: []string{"room@sha256:aa"}}}
-	create(t, s, Spec{Image: "room@sha256:aa"})
+	mustCreate(t, s, Spec{Image: "room@sha256:aa"})
 	s.pruneImages(t.Context())
 	if got := removed(e); len(got) != 0 {
 		t.Fatalf("removed %v, an image a room names", got)
@@ -210,7 +218,7 @@ func TestAPruneKeepsAnImageARoomNamesByAnotherReference(t *testing.T) {
 func TestAPruneNeverTouchesAnImageOutsideTheAllowedRepositories(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
-	e.images = images("openarity-sandboxd:latest", "room-evil:1", "roomx:1", "room:old")
+	e.images = tagged("openarity-sandboxd:latest", "room-evil:1", "roomx:1", "room:old")
 	s.pruneImages(t.Context())
 	if got := removed(e); !slices.Equal(got, []string{"room:old"}) {
 		t.Fatalf("removed %v", got)
@@ -221,7 +229,7 @@ func TestAPruneNeverTouchesAnImageOutsideTheAllowedRepositories(t *testing.T) {
 	}
 }
 
-func TestPrunableTakesAllowedTagsAndADigestOnlyWithNoTag(t *testing.T) {
+func TestPrunableTakesADigestOnlyWhenNothingOfTheImageIsForeign(t *testing.T) {
 	t.Parallel()
 	allowed := []string{"room"}
 	for _, tc := range []struct {
@@ -237,17 +245,24 @@ func TestPrunableTakesAllowedTagsAndADigestOnlyWithNoTag(t *testing.T) {
 		// the daemon deletes the whole image by a digest
 		{"an allowed and another tag, and a digest", docker.Image{ID: "a", Tags: []string{"room:1", "mine:1"}, Digests: []string{"room@sha256:aa"}}, false, []string{"room:1"}},
 		{"another tag and an allowed digest", docker.Image{ID: "a", Tags: []string{"mine:1"}, Digests: []string{"room@sha256:aa"}}, false, nil},
-		{"no tag, an allowed digest", docker.Image{ID: "a", Digests: []string{"room@sha256:aa", "other@sha256:aa"}}, false, []string{"room@sha256:aa"}},
+		{"an allowed tag and digest: both, the tag first", docker.Image{ID: "a", Tags: []string{"room:1"}, Digests: []string{"room@sha256:aa"}}, false, []string{"room:1", "room@sha256:aa"}},
+		{"an allowed tag and a foreign digest", docker.Image{ID: "a", Tags: []string{"room:1"}, Digests: []string{"other@sha256:aa"}}, false, []string{"room:1"}},
+		{"no tag, an allowed digest", docker.Image{ID: "a", Digests: []string{"room@sha256:aa"}}, false, []string{"room@sha256:aa"}},
+		{"no tag, an allowed and a foreign digest", docker.Image{ID: "a", Digests: []string{"room@sha256:aa", "other@sha256:aa"}}, false, nil},
+		{"needed, with an allowed digest", docker.Image{ID: "a", Tags: []string{"room:1"}, Digests: []string{"room@sha256:aa"}}, true, nil},
 		{"no tag, no digest", docker.Image{ID: "a"}, false, nil},
 		{"outside", docker.Image{ID: "a", Tags: []string{"roomx:1", "room-evil:1"}}, false, nil},
 	} {
-		var got []string
-		for _, r := range prunable([]docker.Image{tc.img}, map[string]bool{"a": tc.needed}, allowed) {
-			got = append(got, r.ref)
-		}
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("%s: prunable = %v, want %v", tc.name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, r := range prunable([]docker.Image{tc.img}, map[string]bool{"a": tc.needed}, allowed) {
+				got = append(got, r.ref)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("prunable = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -256,7 +271,7 @@ func TestAnImageAContainerWasMadeFromIsSkippedAndTheRestStillGo(t *testing.T) {
 	var log lockedLog
 	s, e, _ := service(DefaultLimits())
 	s.logger = slog.New(slog.NewTextHandler(&log, nil))
-	e.images = images("room:a", "room:b", "room:c")
+	e.images = tagged("room:a", "room:b", "room:c")
 	e.inUse = map[string]bool{"room:a": true}
 	s.pruneImages(t.Context())
 	if got := removed(e); !slices.Equal(got, []string{"room:b", "room:c"}) {
@@ -286,10 +301,10 @@ func TestAPruneRemovesNothingWhenWhatIsNeededCannotBeTold(t *testing.T) {
 			var log lockedLog
 			s, e, _ := service(DefaultLimits())
 			s.logger = slog.New(slog.NewTextHandler(&log, nil))
-			e.images = images("room:old")
+			e.images = tagged("room:old")
 			// a room, so its image is looked up
-			create(t, s, Spec{Image: "room:old"})
-			e.images = append(e.images, images("room:older")...)
+			mustCreate(t, s, Spec{Image: "room:old"})
+			e.images = append(e.images, tagged("room:older")...)
 			tc.spoil(e)
 			s.pruneImages(t.Context())
 			if got := removed(e); len(got) != 0 {
@@ -307,7 +322,7 @@ func TestAPruneRemovesNothingWhenWhatIsNeededCannotBeTold(t *testing.T) {
 func TestAStartWhoseImageAPruneRemovedPullsItAgainAndCreatesOnceMore(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
-	id := create(t, s, Spec{Image: "room:1"})
+	id := mustCreate(t, s, Spec{Image: "room:1"})
 	e.createErrs = []error{&docker.Error{Status: 404, Message: "No such image: room:1"}}
 	if err := s.Start(t.Context(), id, []string{"shim"}); err != nil {
 		t.Fatal(err)
@@ -332,7 +347,7 @@ func TestAStartRetriesItsCreateOnceAndOnlyForAMissingImage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s, e, _ := service(DefaultLimits())
-			id := create(t, s, Spec{Image: "x", Network: NetworkPublic, Workspace: true})
+			id := mustCreate(t, s, Spec{Image: "x", Network: NetworkPublic, Workspace: true})
 			e.createErrs = tc.errs
 			if err := s.Start(t.Context(), id, []string{"sandbox", "workspace"}); err == nil {
 				t.Fatal("the start succeeded")
@@ -354,16 +369,116 @@ func TestAnImageThisProcessPulledIsKeptAfterItsRoomIsGone(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
 	e.absent = map[string]bool{"room:lite": true}
-	id := create(t, s, Spec{Image: "room:lite"})
+	id := mustCreate(t, s, Spec{Image: "room:lite"})
 	if err := s.Start(t.Context(), id, []string{"shim"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Delete(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	e.images = append(e.images, images("room:old")...)
+	e.images = append(e.images, tagged("room:old")...)
 	s.pruneImages(t.Context())
 	if got := held(e); !slices.Equal(got, []string{"room:lite"}) {
 		t.Fatalf("held %v, want the image pulled minutes ago", got)
+	}
+}
+
+func TestAFailedRemovalIsLoggedAndOneGoneMeanwhileIsNot(t *testing.T) {
+	t.Parallel()
+	var log lockedLog
+	s, e, _ := service(DefaultLimits())
+	s.logger = slog.New(slog.NewTextHandler(&log, nil))
+	e.images = tagged("room:a", "room:b", "room:c")
+	e.removeErrs = map[string]error{
+		"room:a": &docker.Error{Status: 500, Message: "boom"},
+		"room:b": &docker.Error{Status: 404, Message: "No such image"},
+	}
+	s.pruneImages(t.Context())
+	if got := removed(e); !slices.Equal(got, []string{"room:c"}) {
+		t.Fatalf("removed %v: a failure stopped the rest", got)
+	}
+	out := log.String()
+	if strings.Count(out, "removing a room image failed") != 1 || !strings.Contains(out, "room:a") || strings.Contains(out, "image=room:b") {
+		t.Fatalf("want one failure, room:a's, and nothing of room:b:\n%s", out)
+	}
+}
+
+func TestAPruneWhoseContextEndsStopsBetweenRemovalsSaying(t *testing.T) {
+	t.Parallel()
+	var log lockedLog
+	s, e, _ := service(DefaultLimits())
+	s.logger = slog.New(slog.NewTextHandler(&log, nil))
+	e.images = tagged("room:a", "room:b", "room:c")
+	ctx, cancel := context.WithCancel(t.Context())
+	e.onRemoveImage = cancel
+	s.pruneImages(ctx)
+	if got := removed(e); len(got) != 1 {
+		t.Fatalf("removed %v, want the one under way when the context ended", got)
+	}
+	if strings.Contains(log.String(), "level=WARN") {
+		t.Fatalf("an ended prune warned:\n%s", log.String())
+	}
+}
+
+// An ask while a prune runs is one more prune after it, and no more.
+func TestAnAskWhileAPruneRunsIsOnePruneAfterIt(t *testing.T) {
+	t.Parallel()
+	s, e, _ := service(DefaultLimits())
+	gate := make(chan struct{})
+	e.listGate = gate
+	e.listed = make(chan struct{}, 10)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go s.Prunes(ctx)
+	s.wantPrune()
+	// the first prune is under way once it has taken the ask
+	for deadline := time.Now().Add(5 * time.Second); len(s.pruneWanted) != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no prune took the ask")
+		}
+	}
+	s.wantPrune()
+	s.wantPrune()
+	close(gate)
+	for i := range 2 {
+		select {
+		case <-e.listed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("prune %d did not run", i+1)
+		}
+	}
+	if len(s.pruneWanted) != 0 {
+		t.Fatal("a third prune is waiting")
+	}
+}
+
+// After a restart nothing remembers what was used, so a sibling image only
+// a use kept is removed by the first prune: the docs say to list both in
+// SANDBOXD_PULL.
+func TestAfterARestartOnlyWhatIsNamedIsKept(t *testing.T) {
+	t.Parallel()
+	s, e, _ := service(DefaultLimits())
+	e.images = tagged("room:sha-x", "room:sha-x-standard")
+	s.warm = []string{"room:sha-x"}
+	s.pruneImages(t.Context())
+	if got := held(e); !slices.Equal(got, []string{"room:sha-x"}) {
+		t.Fatalf("held %v", got)
+	}
+}
+
+func TestAStartThatFindsItsImageMarksItUsed(t *testing.T) {
+	t.Parallel()
+	s, e, _ := service(DefaultLimits())
+	e.images = tagged("room:1")
+	id := mustCreate(t, s, Spec{Image: "room:1"})
+	if err := s.Start(t.Context(), id, []string{"shim"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	s.pruneImages(t.Context())
+	if got := held(e); !slices.Equal(got, []string{"room:1"}) {
+		t.Fatalf("held %v, want the image a start used minutes ago", got)
 	}
 }

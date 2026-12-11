@@ -33,14 +33,17 @@ type fakeEngine struct {
 	pullErr  error
 	calls    int // every call of the engine, for the tests that expect none
 
-	images        []docker.Image  // what ListImages lists; a pull adds one
-	inUse         map[string]bool // references whose removal is a 409: a container was made from the image
-	imagesErr     error           // when set, ListImages fails with it
-	imageIDErr    error           // when set, ImageID fails with it
-	removedImages []string        // every reference RemoveImage removed, in order
-	listed        chan struct{}   // when set, each ListImages sends on it, never blocking
-	createErrs    []error         // errors the next CreateContainers return, first first; a 404 also makes its image absent
-	creates       int             // every CreateContainer call
+	images        []docker.Image   // what ListImages lists; a pull adds one
+	inUse         map[string]bool  // references whose removal is a 409: a container was made from the image
+	imagesErr     error            // when set, ListImages fails with it
+	imageIDErr    error            // when set, ImageID fails with it
+	removedImages []string         // every reference RemoveImage removed, in order
+	listed        chan struct{}    // when set, each ListImages sends on it, never blocking
+	listGate      chan struct{}    // when set, each ListImages waits for it to close, holding no lock
+	removeErrs    map[string]error // what RemoveImage answers for a reference, in place of removing it
+	onRemoveImage func()           // when set, the first RemoveImage calls it, holding no lock
+	createErrs    []error          // errors the next CreateContainers return, first first; a 404 also makes its image absent
+	creates       int              // every CreateContainer call
 
 	stopped map[string]bool  // containers stopped, which have left their network
 	volumes map[string]int64 // bytes each volume holds
@@ -164,6 +167,12 @@ func (f *fakeEngine) imageAt(ref string) int {
 
 func (f *fakeEngine) ListImages(context.Context) ([]docker.Image, error) {
 	f.mu.Lock()
+	gate := f.listGate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
 	select {
@@ -198,8 +207,18 @@ func (f *fakeEngine) ImageID(_ context.Context, ref string) (string, error) {
 // RemoveImage drops ref from its image, and the image once nothing names it.
 func (f *fakeEngine) RemoveImage(_ context.Context, ref string) error {
 	f.mu.Lock()
+	hook := f.onRemoveImage
+	f.onRemoveImage = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	if err, ok := f.removeErrs[ref]; ok {
+		return err
+	}
 	if f.inUse[ref] {
 		return &docker.Error{Status: 409, Message: "conflict: image is being used by a stopped container"}
 	}
