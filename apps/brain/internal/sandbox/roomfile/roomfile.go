@@ -1,10 +1,12 @@
 // Package roomfile reads one file out of a sandbox room: a file a command MCP
 // server saved in its room, or one a run wrote in its workspace. The room
-// serves it at /file behind the room's token; this is the brain's side.
+// serves it at /file behind the room's token; this is the brain's side. It
+// also puts one into a workspace, which takes a PUT at the same route.
 package roomfile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +19,9 @@ import (
 )
 
 const (
-	// Max is the largest file read from a room: the most keep_file keeps.
-	// Keep it equal to the sandbox's roomfile.MaxDownload.
+	// Max is the largest file read from a room, the most keep_file keeps,
+	// and the largest put into a workspace. Keep it equal to the sandbox's
+	// roomfile.MaxDownload and MaxUpload.
 	Max = 100 << 20
 	// Route is where a room serves its files.
 	Route = "/file"
@@ -26,6 +29,9 @@ const (
 	problemHeader = "X-Room-Problem"
 	// maxProblem is the most of a refusal read: a line for the model.
 	maxProblem = 4 << 10
+	// maxPlaced is the most of a put's answer read: a path, which may be
+	// up to the system's 4096 bytes, and a size.
+	maxPlaced = 8 << 10
 )
 
 // A Problem is the room's refusal, for the model: a file that is not there,
@@ -33,6 +39,10 @@ const (
 type Problem struct{ Msg string }
 
 func (p *Problem) Error() string { return p.Msg }
+
+// ErrOld is a room whose image is older than PUT /file: it serves files but
+// takes none.
+var ErrOld = errors.New("the room's image takes no files")
 
 // ErrGone is a room that did not take the call: nothing listens at its
 // address, or the provider says it has no such room.
@@ -150,4 +160,68 @@ func cause(err error) string {
 		return ue.Err.Error()
 	}
 	return err.Error()
+}
+
+// Placed is where a room wrote a file put into it, and how many bytes.
+type Placed struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// Put writes body, size bytes long, at path in the room whose /file route is
+// ep, replacing a file there. A path is the room's to resolve, as Open's is.
+// The room's refusal is a Problem; a room too old for the route is ErrOld;
+// one not there is ErrGone.
+func Put(ctx context.Context, hc *http.Client, ep sandbox.Endpoint, path string, body io.Reader, size int64) (Placed, error) {
+	if size > Max {
+		return Placed{}, &Problem{Msg: fmt.Sprintf("the file is %d bytes; a file is put up to %d", size, Max)}
+	}
+	u, err := url.Parse(ep.URL)
+	if err != nil {
+		return Placed{}, errors.New("the room's address is not a URL")
+	}
+	q := u.Query()
+	q.Set("path", path)
+	u.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), body)
+	if err != nil {
+		return Placed{}, errors.New("the room's address is not one a request can be made to")
+	}
+	req.ContentLength = size
+	req.Header.Set("Content-Type", "application/octet-stream")
+	for k, vs := range ep.Header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Placed{}, ctx.Err()
+		}
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return Placed{}, fmt.Errorf("%w: %s", ErrGone, cause(err))
+		}
+		return Placed{}, fmt.Errorf("putting the file in the room: %s", cause(err))
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get(problemHeader) == "1" {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxProblem))
+		return Placed{}, &Problem{Msg: strings.TrimSpace(string(msg))}
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusMethodNotAllowed:
+		return Placed{}, ErrOld
+	case http.StatusNotFound:
+		return Placed{}, fmt.Errorf("%w: it answered %d without the room's mark", ErrGone, resp.StatusCode)
+	default:
+		return Placed{}, fmt.Errorf("the room answered %d", resp.StatusCode)
+	}
+	var p Placed
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxPlaced)).Decode(&p); err != nil {
+		return Placed{}, errors.New("the room's answer to the file could not be read")
+	}
+	return p, nil
 }
