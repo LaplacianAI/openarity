@@ -803,9 +803,16 @@ describe("tried on past runs", () => {
 describe("a memory proposal", () => {
   /** What an element reads, its whitespace collapsed, as a person hears it. */
   const words = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, " ").trim();
-  /** The value beside a label in a list of terms. */
+  /** What a screen reader hears of an element: the arrows it skips left out. */
+  const spoken = (el: Element | null | undefined) => {
+    if (!el) return undefined;
+    const copy = el.cloneNode(true) as Element;
+    for (const hidden of copy.querySelectorAll("[aria-hidden]")) hidden.remove();
+    return words(copy);
+  };
+  /** The value beside a label in a list of terms, as it is heard. */
   const termValue = (label: string) =>
-    words(screen.getByText(label, { selector: "dt" }).nextElementSibling);
+    spoken(screen.getByText(label, { selector: "dt" }).nextElementSibling);
 
   const memoryProposal = (id: string, extra: Partial<Improvement>) =>
     proposal(id, {
@@ -906,8 +913,8 @@ describe("a memory proposal", () => {
     expect(now.compareDocumentPosition(becomes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(words(now.previousElementSibling)).toBe("Now");
     expect(words(becomes.previousElementSibling)).toBe("Becomes");
-    expect(termValue("Used")).toBe("was Found by search → , now In every prompt");
-    expect(termValue("Holds until")).toBe("was no last day → , now 31 Dec 2026");
+    expect(termValue("Used")).toBe("was Found by search, now In every prompt");
+    expect(termValue("Holds until")).toBe("was no last day, now 31 Dec 2026");
   });
 
   it("shows the fact an edit keeps the wording of, when it changes only how it is used", async () => {
@@ -932,7 +939,7 @@ describe("a memory proposal", () => {
     expect(words(fact.previousElementSibling)).toBe("Keeps the wording");
     expect(screen.queryByText("Now")).toBeNull();
     expect(screen.queryByText("Becomes")).toBeNull();
-    expect(termValue("Used")).toBe("was In every prompt → , now Found by search");
+    expect(termValue("Used")).toBe("was In every prompt, now Found by search");
   });
 
   it("names the fact a drop forgets, and says nothing of a use it is losing", async () => {
@@ -1043,6 +1050,44 @@ describe("a memory proposal", () => {
     const said = await screen.findByText(/Said by/);
     expect(words(said)).toBe("Said by Priya in a thread on #ops");
     expect(within(said).queryByRole("link")).toBeNull();
+  });
+
+  it("names the speaker of a conversation's own memory, and where they said it", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m12", {
+          memory: {
+            text: "Prod runs on GKE.",
+            scope: "conversation",
+            always: false,
+            valid_until: null,
+          },
+        }),
+      ]),
+    });
+    at();
+    expect(words(await screen.findByText(/Said by/))).toBe(
+      "Said by Priya in a group conversation on #release",
+    );
+    expect(screen.queryByText(/Belongs to/)).toBeNull();
+  });
+
+  it("keeps a fact's lines and shows its markup as text", async () => {
+    const raw = "<script>alert(1)</script>\nDeploys freeze on Fridays.";
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m13", {
+          changes: [{ field: "text", type: "text", before: null, after: raw }],
+          memory: { text: raw, scope: "team", always: false, valid_until: null },
+        }),
+      ]),
+    });
+    at();
+    const fact = await screen.findByText((_, el) => el?.tagName === "DD" && el.textContent === raw);
+    expect(fact.querySelector("script")).toBeNull();
+    expect(fact.className).toContain("whitespace-pre-wrap");
   });
 
   it("withholds Approve without memory:write, and an agent's without agent:write too", async () => {

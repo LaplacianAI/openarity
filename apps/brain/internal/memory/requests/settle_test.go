@@ -720,3 +720,21 @@ func TestAnEndedCardWaitingIsNotTheSame(t *testing.T) {
 		t.Errorf("the model was shown the ended card:\n%s", got)
 	}
 }
+
+// The expectation is the sentence the dashboard matches to leave it out:
+// changing it here without changing MEMORY_EXPECTS there shows it again.
+func TestAProposalExpectsWhatTheDashboardLeavesOut(t *testing.T) {
+	w := newWorld(t)
+	id := w.ask(t, "team", "Prod runs on GKE.", false)
+	w.answers(t, keep(relationNew, "Prod runs on GKE.", ""))
+	w.sort(t, id)
+	f := w.finished(t, id)
+	if f.Proposal == nil {
+		t.Fatalf("finished = %+v, want proposed", f)
+	}
+	var got string
+	w.scan(t, &got, `SELECT hypothesis FROM improvement_proposals WHERE id = $1`, *f.Proposal)
+	if got != "Runs that reach this memory know it without being told again." {
+		t.Errorf("hypothesis = %q, want the sentence the dashboard leaves out", got)
+	}
+}

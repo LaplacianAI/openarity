@@ -14,6 +14,7 @@ import { usePermissions } from "@/api/permissions";
 import type {
   Improvement,
   ImprovementChange,
+  ImprovementConversation,
   ImprovementDecision,
   ImprovementWatch,
 } from "@/api/types";
@@ -24,6 +25,7 @@ import { Mono } from "@/components/ui-bits";
 import { absoluteTime } from "@/lib/format";
 import {
   APPROVE,
+  askedLead,
   conversationWords,
   costWords,
   fieldWords,
@@ -198,31 +200,52 @@ function SaidBy({ item }: { item: Pick<Improvement, "speaker" | "conversation" |
   const speaker = speakerOf(item);
   const { conversation } = item;
   if (!speaker && !conversation) return null;
-  const lead = speaker ? null : item.memory?.scope === "conversation" ? "Belongs to" : "Asked in";
+  const where = conversation ? <ConversationName conversation={conversation} /> : null;
   return (
     <p className="text-xs text-muted-foreground break-words">
       {speaker ? (
         <>
           Said by <span className="text-foreground">{speaker.name}</span>
-          {conversation ? " in " : null}
+          {where ? <> in {where}</> : null}
         </>
       ) : (
-        `${lead} `
+        <>
+          {askedLead(item.memory)} {where}
+        </>
       )}
-      {conversation ? (
-        conversation.readable && conversation.id ? (
-          <Link
-            to="/ui/sessions/$sessionId"
-            params={{ sessionId: conversation.id }}
-            className="rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            {conversationWords(conversation)}
-          </Link>
-        ) : (
-          conversationWords(conversation)
-        )
-      ) : null}
     </p>
+  );
+}
+
+/** A conversation, linked when the reader may open it, and named otherwise. */
+function ConversationName({ conversation }: { conversation: ImprovementConversation }) {
+  const words = conversationWords(conversation);
+  if (!conversation.readable || !conversation.id) return <>{words}</>;
+  return (
+    <Link
+      to="/ui/sessions/$sessionId"
+      params={{ sessionId: conversation.id }}
+      className="rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {words}
+    </Link>
+  );
+}
+
+/** A value an edit changes: what it was, muted, then what it is; heard as "was …, now …". */
+function WasNow({ was, now }: { was?: string; now: string }) {
+  return (
+    <>
+      {was ? (
+        <>
+          <span className="sr-only">was </span>
+          <span className="text-muted-foreground">{was}</span>
+          <span aria-hidden> → </span>
+          <span className="sr-only">, now </span>
+        </>
+      ) : null}
+      <span>{now}</span>
+    </>
   );
 }
 
@@ -256,15 +279,7 @@ export function MemoryProposal({
             <div key={u.label} className="flex gap-1.5">
               <dt className="text-muted-foreground">{u.label}</dt>
               <dd>
-                {u.was ? (
-                  <>
-                    <span className="sr-only">was </span>
-                    <span className="text-muted-foreground">{u.was}</span>
-                    <span aria-hidden> → </span>
-                    <span className="sr-only">, now </span>
-                  </>
-                ) : null}
-                <span>{u.value}</span>
+                <WasNow was={u.was} now={u.value} />
               </dd>
             </div>
           ))}
@@ -415,7 +430,7 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
   // An efficiency change says what it aims to save, before what kind of change it is.
   const saves = item.goal === "efficiency" ? (item.saves ?? []) : [];
   const worse = replayWorse(item.replay);
-  const memory = isMemoryKind(item.kind);
+  const isMemory = isMemoryKind(item.kind);
 
   return (
     <div
@@ -497,14 +512,14 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
       <div className="space-y-1">
         <p className="text-sm break-words whitespace-pre-wrap">{item.why}</p>
         {/* A memory's usual expectation is the same sentence on every one: that runs know it. */}
-        {memory && item.hypothesis === MEMORY_EXPECTS ? null : (
+        {isMemory && item.hypothesis === MEMORY_EXPECTS ? null : (
           <p className="text-sm text-muted-foreground break-words whitespace-pre-wrap">
             Expects: {item.hypothesis}
           </p>
         )}
       </div>
 
-      {memory ? (
+      {isMemory ? (
         <MemoryProposal item={item} />
       ) : (
         <div className="space-y-3">

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ImprovementChange, ImprovementMemory, ImprovementWatch } from "@/api/types";
 import {
   anyPassRunning,
+  askedLead,
   conversationWords,
   costWords,
   dayWords,
@@ -368,6 +369,41 @@ describe("a memory, in words", () => {
       { label: "Used", value: "In every prompt" },
       { label: "Holds until", value: "no last day", was: "1 Dec 2026" },
     ]);
+  });
+
+  it("leaves a last day an edit does not change without a was, and keeps one it cannot read", () => {
+    expect(
+      memoryUse({
+        kind: "memory_edit",
+        changes: [value("always", "on", "off")],
+        memory: team({ valid_until: "2026-12-31" }),
+      }),
+    ).toEqual([
+      { label: "Used", value: "Found by search", was: "In every prompt" },
+      { label: "Holds until", value: "31 Dec 2026" },
+    ]);
+    expect(
+      memoryUse({
+        kind: "memory_edit",
+        changes: [value("valid_until", "someday", "2026-12-31")],
+        memory: team({ valid_until: "2026-12-31" }),
+      }),
+    ).toEqual([
+      { label: "Used", value: "Found by search" },
+      { label: "Holds until", value: "31 Dec 2026", was: "someday" },
+    ]);
+  });
+
+  it("shows no fact for a kind that is not a memory's", () => {
+    expect(
+      memoryFacts({ kind: "instructions", changes: [text(null, "Be brief.")], memory: team() }),
+    ).toEqual([]);
+  });
+
+  it("says where a memory came from with no speaker to name", () => {
+    expect(askedLead(team({ scope: "conversation" }))).toBe("Belongs to");
+    expect(askedLead(team())).toBe("Asked in");
+    expect(askedLead(null)).toBe("Asked in");
   });
 
   it("says nothing of the use of a memory a drop takes away", () => {

@@ -116,8 +116,10 @@ export function memoryFacts(item: Pick<Improvement, "kind" | "memory" | "changes
         : row("Keeps the wording", wording);
     case "memory_drop":
       return row("Forgets", text?.before ?? wording, true);
-    default:
+    case "memory_new":
       return row("Remembers", text?.after ?? wording);
+    default:
+      return [];
   }
 }
 
@@ -190,6 +192,14 @@ const CONVERSATION_WORDS: Record<string, string> = {
 export function conversationWords(c: ImprovementConversation): string {
   const kind = CONVERSATION_WORDS[c.kind] ?? "a conversation";
   return c.channel ? `${kind} on ${c.channel}` : kind;
+}
+
+/**
+ * How a memory with no speaker to name says where it came from: a
+ * conversation's own memory belongs to it; any other was asked in it.
+ */
+export function askedLead(memory: Improvement["memory"]): string {
+  return memory?.scope === "conversation" ? "Belongs to" : "Asked in";
 }
 
 /** The speaker, while they have a name to show; a blank one says nothing. */
