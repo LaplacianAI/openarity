@@ -16,7 +16,7 @@
 #   docker build -f deployment/sandbox/Dockerfile --target standard -t openarity/sandbox:standard .
 
 # The repository's Go: it builds the shim, and the standard image carries it.
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 # Pinned to the build machine, never the machine built for: see
 # deployment/Dockerfile, which says why in full. Go cross-compiles natively.
