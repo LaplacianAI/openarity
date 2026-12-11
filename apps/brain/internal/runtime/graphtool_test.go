@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,19 +89,23 @@ func (f *fakeReach) ListAgentSkills(_ context.Context, agentID uuid.UUID) ([]uui
 }
 
 type graphFixture struct {
-	search *fakeSearcher
-	embed  *fakeEmbedder
-	reach  *fakeReach
-	team   uuid.UUID
-	agent  uuid.UUID
-	// held is the run's own MCP tools.
-	held catalogue
+	search   *fakeSearcher
+	memories *fakeGraphMemories
+	own      *fakeOwnMemories
+	embed    *fakeEmbedder
+	reach    *fakeReach
+	team     uuid.UUID
+	agent    uuid.UUID
+	// held is the run's own MCP tools, owners whose memories it reads.
+	held   catalogue
+	owners memoryOwners
+	logs   bytes.Buffer
 }
 
 func newGraphFixture() *graphFixture {
 	return &graphFixture{
-		search: &fakeSearcher{},
-		embed:  &fakeEmbedder{},
+		search: &fakeSearcher{}, memories: &fakeGraphMemories{}, own: &fakeOwnMemories{},
+		embed: &fakeEmbedder{},
 		reach: &fakeReach{
 			agents: []uuid.UUID{uuid.New()}, tools: []uuid.UUID{uuid.New()}, skills: []uuid.UUID{uuid.New()},
 		},
@@ -110,13 +115,13 @@ func newGraphFixture() *graphFixture {
 
 func (f *graphFixture) invoke(t *testing.T, args string) (string, error) {
 	t.Helper()
-	tool := GraphTool(GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}, f.team, agentReach(f.reach, f.team, f.agent), f.held)
+	tool := GraphTool(*f.deps(), f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
 	return tool.Invoke(t.Context(), json.RawMessage(args))
 }
 
 func TestGraphToolIsNamedGraphAndDescribesItsArguments(t *testing.T) {
 	f := newGraphFixture()
-	tool := GraphTool(GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}, f.team, agentReach(f.reach, f.team, f.agent), catalogue{})
+	tool := GraphTool(*f.deps(), f.team, agentReach(f.reach, f.team, f.agent), memoryOwners{}, catalogue{})
 
 	if tool.Name != GraphToolName || GraphToolName != "graph" {
 		t.Errorf("name = %q, want graph", tool.Name)
@@ -263,7 +268,7 @@ func TestGraphToolSearchesWithTheEmbeddersModelAndVector(t *testing.T) {
 func TestGraphToolRefusesLearnings(t *testing.T) {
 	f := newGraphFixture()
 	if _, err := f.invoke(t, `{"query":"x","kinds":["learnings"]}`); err == nil ||
-		!strings.Contains(err.Error(), "not one of agents, tools, skills") {
+		!strings.Contains(err.Error(), "not one of agents, tools, skills, memories") {
 		t.Errorf("learnings = %v, want refused as an unknown kind", err)
 	}
 	if f.search.calls() != 0 || len(f.embed.texts) != 0 {
@@ -413,7 +418,7 @@ func TestAServerTheAgentDoesNotHoldIsRefusedNamingThoseItDoes(t *testing.T) {
 
 func (f *graphFixture) selectTools(t *testing.T, task string, limit int) ([]string, error) {
 	t.Helper()
-	sel := SelectTools(GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}, f.team, agentReach(f.reach, f.team, f.agent), f.held)
+	sel := SelectTools(*f.deps(), f.team, agentReach(f.reach, f.team, f.agent), f.held)
 	return sel(t.Context(), task, limit)
 }
 

@@ -536,8 +536,6 @@ func TestAnEdgeKeepsItsProperties(t *testing.T) {
 	}
 }
 
-// Replacing an agent's skills must not touch its granted servers, and
-// replacing its edges to one label must not touch the same type to another.
 // UnlinkOthers deletes the given types into one node, except from keep, and
 // nothing else: another type into it, or the same type into another node.
 func TestUnlinkOthersKeepsOneOwnerOfOneNode(t *testing.T) {
@@ -601,6 +599,8 @@ func TestUnlinkOthersRefusesWhatCannotBeNamed(t *testing.T) {
 	}
 }
 
+// Replacing an agent's skills must not touch its granted servers, and
+// replacing its edges to one label must not touch the same type to another.
 func TestSetOutEdgesReplacesOnlyItsOwnTypeAndTarget(t *testing.T) {
 	t.Parallel()
 

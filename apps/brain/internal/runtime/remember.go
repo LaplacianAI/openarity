@@ -22,18 +22,14 @@ import (
 // prompt is built for every turn and never kept in the transcript, so a
 // memory deleted is in no later turn. The builder has none; a delegate has
 // its agent's and the team's.
-func (b *Builder) remember(ctx context.Context, run db.Run, a db.Agent, sess *db.GetMemorySessionRow, settings db.TeamSetting, built *Built) error {
-	if run.Builder || !settings.Memory {
+func (b *Builder) remember(ctx context.Context, run db.Run, owners memoryOwners, built *Built) error {
+	if !owners.on {
 		return nil
 	}
-	p := db.ListPromptMemoriesParams{TeamID: run.TeamID, Today: memory.Today(time.Now())}
-	if a.ID != uuid.Nil {
-		p.AgentID = &a.ID
-	}
-	if sess != nil {
-		p.SessionID, p.UserID = reachOfMemory(run, *sess, settings.MemoryUser)
-	}
-	rows, err := b.store.ListPromptMemories(ctx, p)
+	rows, err := b.store.ListPromptMemories(ctx, db.ListPromptMemoriesParams{
+		TeamID: run.TeamID, Today: memory.Today(time.Now()),
+		AgentID: owners.agent, SessionID: owners.session, UserID: owners.person,
+	})
 	if err != nil {
 		return fmt.Errorf("reading the run's memories: %w", err)
 	}
@@ -72,6 +68,30 @@ func (b *Builder) memorySession(ctx context.Context, run db.Run, settings db.Tea
 		return nil, fmt.Errorf("reading the run's conversation for its memory: %w", err)
 	}
 	return &sess, nil
+}
+
+// memoryOwners is whose memories a run reads, in its prompt and by search:
+// the team's always, its agent's when it has one, and a person's or a
+// conversation's as reachOfMemory says. Off for the builder, which designs
+// the team and remembers nothing, and in a team with memory off.
+type memoryOwners struct {
+	on              bool
+	agent           *uuid.UUID
+	session, person *uuid.UUID
+}
+
+func memoryOwnersOf(run db.Run, a db.Agent, sess *db.GetMemorySessionRow, settings db.TeamSetting) memoryOwners {
+	if run.Builder || !settings.Memory {
+		return memoryOwners{}
+	}
+	o := memoryOwners{on: true}
+	if a.ID != uuid.Nil {
+		o.agent = &a.ID
+	}
+	if sess != nil {
+		o.session, o.person = reachOfMemory(run, *sess, settings.MemoryUser)
+	}
+	return o
 }
 
 // reachOfMemory is whose memory a top-level run reads besides its agent's and

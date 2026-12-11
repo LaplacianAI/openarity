@@ -288,6 +288,12 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			return Built{}, err
 		}
 	}
+	sess, err := b.memorySession(ctx, run, settings)
+	if err != nil {
+		built.Close()
+		return Built{}, err
+	}
+	owners := memoryOwnersOf(run, a, sess, settings)
 	// The MCP tools are found with graph rather than sent, when the SDK
 	// judges them too many to send. With no graph there is nothing to find
 	// them with, so they are sent.
@@ -299,7 +305,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	} else {
 		reach := b.reach(run, a)
 		built.reads[GraphToolName] = true
-		built.Spec.Tools = append(built.Spec.Tools, GraphTool(*b.graph, run.TeamID, reach, held))
+		built.Spec.Tools = append(built.Spec.Tools, GraphTool(*b.graph, run.TeamID, reach, owners, held))
 		if len(held.tools) > 0 {
 			built.Spec.Discovery = &agent.Discovery{
 				Search: GraphToolName, Tools: held.tools, Groups: held.groups,
@@ -328,12 +334,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			}))
 		}
 	}
-	sess, err := b.memorySession(ctx, run, settings)
-	if err != nil {
-		built.Close()
-		return Built{}, err
-	}
-	if err := b.remember(ctx, run, a, sess, settings, &built); err != nil {
+	if err := b.remember(ctx, run, owners, &built); err != nil {
 		built.Close()
 		return Built{}, err
 	}
