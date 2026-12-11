@@ -18,6 +18,18 @@ const (
 	countWithin = 2 * time.Second
 )
 
+// openingText is the note a run that holds reply gets as its first step
+// starts, riding the request after its first tool calls: the person who just
+// asked hears what is being done before the work, not only the answer after
+// it. Worded for a model that already said so, which carries on.
+const openingText = "If you have not yet told your person what you are about to do, say it now in one line with " +
+	"reply, then carry on. If you have, carry on."
+
+// openingPrompt is the system prompt's line for a run that holds reply, so
+// a model opens on its own; openingText catches one that does not.
+const openingPrompt = "When a task takes more than one step, your first call is reply: one line telling your " +
+	"person what you are about to do. Then do the work."
+
 var nudgeText = fmt.Sprintf("Your person has heard nothing from you for %d minutes. With reply, say in a few words "+
 	"what you are doing now, then carry on.", int(quietFor/time.Minute))
 
@@ -39,6 +51,9 @@ type quiet struct {
 	at     time.Time
 	gen    uint64
 	nudged bool
+	// open is a tree whose person has just asked it something and heard
+	// nothing yet: its root's first step is noted to open (openingText).
+	open bool
 	// spent is a tree with too few replies left to be nudged again: what it
 	// has said only grows.
 	spent bool
@@ -53,6 +68,20 @@ func (b *quietBook) listen(root uuid.UUID) (leave func()) {
 	q := &quiet{at: b.now()}
 	b.trees.Store(root, q)
 	return func() { b.trees.CompareAndDelete(root, q) }
+}
+
+// opening marks a root's tree as just asked, by a message that started it
+// rather than an answer that resumed it, so its first step opens.
+func (b *quietBook) opening(root uuid.UUID) {
+	q, ok := b.of(root)
+	if !ok {
+		return
+	}
+	q.mu.Lock()
+	if q.gen == 0 {
+		q.open = true
+	}
+	q.mu.Unlock()
 }
 
 // of is the tree's entry, when its root listens.
@@ -73,7 +102,7 @@ func (b *quietBook) markHeard(root uuid.UUID) {
 		return
 	}
 	q.mu.Lock()
-	q.at, q.nudged = b.now(), false
+	q.at, q.nudged, q.open = b.now(), false, false
 	q.gen++
 	q.mu.Unlock()
 }
@@ -90,6 +119,28 @@ type nudging struct {
 	book *quietBook
 	root uuid.UUID
 	said saidCounter
+	// opens is the tree's root, the one run that opens.
+	opens bool
+}
+
+// opens is true once, for the root of a tree marked to open whose person
+// has heard nothing since: the note is then given, and the quiet stretch
+// starts from it, so the 3-minute nudge comes 3 minutes after the opening.
+func (n *nudging) opened() bool {
+	if !n.opens {
+		return false
+	}
+	q, ok := n.book.of(n.root)
+	if !ok {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.open || q.spent {
+		return false
+	}
+	q.open, q.at = false, n.book.now()
+	return true
 }
 
 // due is true once per quiet stretch: the tree has said nothing for

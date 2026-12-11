@@ -438,6 +438,11 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if err != nil {
 		return "", "", err
 	}
+	// A run a person's message started opens with a line; one resumed by an
+	// answer, an approval or a restart has been heard from already.
+	if nudger != nil && nudger.opens && !resuming {
+		e.quiet.opening(row.RootRunID)
+	}
 	if resuming {
 		if err = appendEvent(ctx, e.store, row.ID, l.Worker, "resumed", resumedPayload{Messages: len(msgs)}); err != nil {
 			return "", "", err
@@ -533,7 +538,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
 		return nil, leave
 	}
-	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store}, leave
+	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, opens: row.ParentRunID == nil}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its

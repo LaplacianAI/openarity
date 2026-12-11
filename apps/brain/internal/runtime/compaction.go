@@ -236,6 +236,13 @@ func (l *softLines) nudge(ctx context.Context) {
 	if run == nil {
 		return
 	}
+	// The first step of a run just asked something: the note rides the
+	// request after its first tool calls. A run whose first step is its
+	// answer ends with the note unread, having answered.
+	if l.step == 1 && l.nudger.opened() {
+		_ = run.Note(openingText)
+		return
+	}
 	gen, ok := l.nudger.due(ctx)
 	if !ok {
 		return
