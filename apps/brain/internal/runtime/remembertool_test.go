@@ -370,7 +370,7 @@ func TestAStoreFailureIsToldPlainly(t *testing.T) {
 // channel user it leaves, is told so: trying again names them again.
 func TestARequestForAPersonGoneSaysSo(t *testing.T) {
 	f := newRememberFixture()
-	f.store.fail = &pgconn.PgError{Code: "23503", ConstraintName: "memory_requests_user_id_fkey"}
+	f.store.fail = &pgconn.PgError{Code: "23503", ConstraintName: RequestUserFK}
 	_, err := f.call(t, f.direct(), map[string]any{"text": "I work in IST.", "scope": "user"})
 	if err == nil || !strings.Contains(err.Error(), "no longer a user") || strings.Contains(err.Error(), "try again") {
 		t.Errorf("err = %v, want the person gone, not a retry", err)

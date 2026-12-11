@@ -252,3 +252,56 @@ func openBind(t *testing.T, s *Store, users ...uuid.UUID) (pgx.Tx, *db.Queries) 
 	}
 	return bind, bq
 }
+
+// A question nobody answered expires under its root's conversation and
+// queues the root again, rewriting the root's run row. A bind carrying the
+// run's user may rewrite that row before the conversation, so the expiry
+// waits for the user first.
+func TestAnExpiryWaitsForABindHoldingItsRunsUser(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "expiry-held")
+	to := insertUser(t, s, "dev", "expiry-held-to")
+	r, err := c.startRun(t, s.Queries, nil, "hello")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	running(t, s, r.ID)
+	exec(t, s, `UPDATE sessions SET user_id = $1 WHERE id = $2`, c.user, c.session.ID)
+	q := ask(t, s, r.ID, "c1", "Which tag?")
+	exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, r.ID)
+	exec(t, s, `UPDATE questions SET expires_at = now() - interval '1 second' WHERE id = $1`, q.ID)
+
+	bind, bq := openBind(t, s, c.user, to)
+	// The order CarryUser may take: the runs, then the conversation.
+	if _, err := bind.Exec(t.Context(), `UPDATE runs SET user_id = $1 WHERE user_id = $2`, to, c.user); err != nil {
+		t.Fatalf("the bind carrying the run: %v", err)
+	}
+
+	type result struct {
+		expired bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		ok, _, err := s.ExpireQuestionOf(t.Context(), q.ID, r.ID)
+		done <- result{ok, err}
+	}()
+	waitBlockedBy(t, s, bind)
+
+	if err := bq.CarryUser(t.Context(), db.CarryUserParams{FromUser: c.user, ToUser: to}); err != nil {
+		t.Fatalf("the bind carrying the conversation: %v", err)
+	}
+	if err := bind.Commit(t.Context()); err != nil {
+		t.Fatalf("the bind: %v", err)
+	}
+	select {
+	case got := <-done:
+		if got.err != nil || !got.expired {
+			t.Fatalf("ExpireQuestionOf = %v, %v; want expired", got.expired, got.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the expiry never ended")
+	}
+}

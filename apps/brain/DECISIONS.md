@@ -2047,9 +2047,13 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   take-over) only tries for the user (`SKIP LOCKED`) and lets go: a fire is
   put off a minute, uncounted; a watcher holds what it had, as for a busy
   run; a take-over and run-now are a 409 "try again". A message whose
-  sender's user went meanwhile is `ErrSenderGone`, which a channel's retry
-  resolves again and the dashboard answers 401; an answer whose person went
-  is a 401 too. The holder is locked only when there is one, and a new user
+  sender's user went meanwhile is `ErrSenderGone`: `Receive` resolves the
+  sender and delivers again once itself, as some platforms never redeliver
+  (a Slack tap is sent once), and a second move in a row is left to the
+  platform's retry; the dashboard answers 401. An answer whose person went
+  is a 401 too. A path that holds a run's user follows the run through two
+  moves (`holds.Tries`) and then fails, rather than chase someone moving
+  one sender back and forth. The holder is locked only when there is one, and a new user
   deleted while the move waits is `ErrGone`, the 409 of a binding that
   changed.
 
@@ -2058,16 +2062,16 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   write with a removal; a role change with a memory write; a name and role
   change with a removal; a delivery, a fire, a page watcher, a webhook
   watcher, a run's finish (with a follow-up, and cancelled), a cancel, a
-  steer taken, an answer, a take-over and a memory request's finish (the
-  real `Sorter.Finish`, carried and deleted) each with a bind. In the
-  delivery, trigger, answer and take-over tests the bind is simulated, as
-  its lock on the user and then a write to the row the other path holds;
-  the finish, cancel, steer and request tests use the real `CarryUser`,
-  with the schedule or the messages carried first where that order is the
-  one that would deadlock, since its statement promises no order among the
-  tables it rewrites. A memory request's finish follows a request a bind
-  moved between its read and its claim; that retry is not tested, as it
-  needs a bind to land between two statements of one transaction. A role
+  park, a steer taken, a question expired, a wait for a room ended, an
+  answer (by the run's person, and by another), a take-over and a memory
+  request's finish (the real `Sorter.Finish`, carried and deleted, and a
+  request moved between its read and its claim) each with a bind. In the
+  delivery, trigger, own-answer and take-over tests the bind is simulated,
+  as its lock on the user and then a write to the row the other path
+  holds; the rest use the real `CarryUser`, with the run, the schedule or
+  the messages carried first where that order is the one that would
+  deadlock, since its statement promises no order among the tables it
+  rewrites. Each of those was seen to deadlock without its hold. A role
   change with a bind, and a memory write with a bind, an unbind or a
   channel's delete, follow the order and are not tested.
 
@@ -2110,9 +2114,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Removing a sender, or the member, keeps a channel user anything names
   (what they said, their conversations, runs, schedules and watchers, or
   ratings), and deletes the rest; what carries only who decided something
-  is blanked with them. What they asked the team to remember is not
-  history that keeps them: it goes with them, as their memories do and as
-  a removed member's requests do (#379). Ratings a carry
+  is blanked with them. What they asked the team to remember about
+  themselves is not history that keeps them: it goes with them, as their
+  memories do and as a removed member's requests do (#379); what they
+  asked it to remember for the team stays. Ratings a carry
   leaves, of runs the new user rated too, are dropped, so they keep nobody.
   `messages` has no index on its user; the check reads it per user settled,
   which is rare, and an index waits until it shows. So the conversations

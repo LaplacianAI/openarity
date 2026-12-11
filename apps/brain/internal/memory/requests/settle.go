@@ -43,16 +43,21 @@ func (s *Sorter) finish(ctx context.Context, id uuid.UUID, o Outcome) (bool, err
 			return finished, err
 		}
 	}
-	return false, fmt.Errorf("memory request %s kept moving to another person while it was finished", id)
+	return false, fmt.Errorf("memory request %s kept moving to another person while it was held: %w", id, errAskerMoved)
 }
 
-// askerTries is how many times a finish holds a request's person: each
-// retry is a bind that moved the request between the read and the claim.
+// askerTries is how many times a finish holds a request's person: the
+// first try, then once more for each bind that moved the request between
+// its read and its claim, as holds.Tries is for a run's user.
 const askerTries = 3
 
 // errAskerMoved is a request claimed naming someone other than the person
 // held for it: the transaction is rolled back and tried again.
 var errAskerMoved = errors.New("the memory request moved to another person")
+
+// afterAskerRead, when set, runs between a finish reading its request and
+// holding the request's person: a test lands a bind there.
+var afterAskerRead func()
 
 func (s *Sorter) finishOnce(ctx context.Context, id uuid.UUID, o Outcome) (bool, error) {
 	var finished bool
@@ -102,6 +107,9 @@ func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) (*uu
 	}
 	if err != nil {
 		return nil, fmt.Errorf("reading the memory request: %w", err)
+	}
+	if afterAskerRead != nil {
+		afterAskerRead()
 	}
 	if memory.Scope(req.Scope) != memory.User || req.UserID == nil {
 		return nil, nil

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 // Apology is what goes back to a conversation when its run fails. Never the
@@ -55,8 +56,8 @@ func (s *Store) FinishRunWithEvent(
 		// the rows that name them (members.go), so a bind holding that user is
 		// waited for here, holding nothing, rather than after the session.
 		if top {
-			run, err = holdRunUser(ctx, q, run)
-			if errors.Is(err, errRunGone) {
+			run, err = holds.RunUser(ctx, q, run)
+			if errors.Is(err, holds.ErrRunGone) {
 				return nil
 			}
 			if err != nil {
@@ -103,45 +104,6 @@ func (s *Store) FinishRunWithEvent(
 		return 0, uuid.Nil, err
 	}
 	return n, followUp, nil
-}
-
-// holdTries is how many times a finish or a cancel holds its run's user:
-// the first try, then once more for each bind that moved the run while it
-// waited, so it follows two moves. More is someone moving one sender back
-// and forth.
-const holdTries = 3
-
-// errRunGone is a run deleted while its finish waited for its user.
-var errRunGone = errors.New("run gone")
-
-// holdRunUser takes a key share on the user a run names and returns the run as
-// it is once that is held. A bind that moved the run to another user before
-// the hold leaves it naming someone else, or its old user deleted: the run is
-// read again and its new user held. While the share is held, no bind can move
-// the run away from its user, since a bind locks a user before it carries.
-func holdRunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error) {
-	for range holdTries {
-		if run.UserID == nil {
-			return run, nil
-		}
-		held := *run.UserID
-		_, err := q.KeyShareUser(ctx, held)
-		gone := errors.Is(err, pgx.ErrNoRows)
-		if err != nil && !gone {
-			return run, fmt.Errorf("hold user %s of run %s: %w", held, run.ID, err)
-		}
-		run, err = q.GetRun(ctx, run.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return run, errRunGone
-		}
-		if err != nil {
-			return run, fmt.Errorf("read run %s: %w", run.ID, err)
-		}
-		if !gone && run.UserID != nil && *run.UserID == held {
-			return run, nil
-		}
-	}
-	return run, fmt.Errorf("run %s kept moving to another user while it was held", run.ID)
 }
 
 // carryOn starts a run for the steers a finished run never read: the same

@@ -1,0 +1,124 @@
+// Package holds takes the user a run names before the rows that name them,
+// in the order of store/members.go, for the store and the runtime alike: a
+// sender's bind locks a user, then rewrites the conversations and runs that
+// name them, so a path that takes a conversation and then writes its run
+// waits for the user first, holding nothing the bind wants.
+package holds
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// Tries is how many times a run's user is held: the first try, then once
+// more for each bind that moved the run while it waited, so it follows two
+// moves. More is someone moving one sender back and forth.
+const Tries = 3
+
+// ErrRunGone is a run deleted while its user was waited for.
+var ErrRunGone = errors.New("run gone")
+
+// RunUser takes a key share on the user a run names and returns the run as
+// it is once that is held. A bind that moved the run to another user before
+// the hold leaves it naming someone else, or its old user deleted: the run is
+// read again and its new user held. While the share is held, no bind can move
+// the run away from its user, since a bind locks a user before it carries.
+func RunUser(ctx context.Context, q *db.Queries, run db.Run) (db.Run, error) {
+	for range Tries {
+		if run.UserID == nil {
+			return run, nil
+		}
+		held := *run.UserID
+		_, err := q.KeyShareUser(ctx, held)
+		gone := errors.Is(err, pgx.ErrNoRows)
+		if err != nil && !gone {
+			return run, fmt.Errorf("hold user %s of run %s: %w", held, run.ID, err)
+		}
+		run, err = q.GetRun(ctx, run.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return run, ErrRunGone
+		}
+		if err != nil {
+			return run, fmt.Errorf("read run %s: %w", run.ID, err)
+		}
+		if !gone && run.UserID != nil && *run.UserID == held {
+			return run, nil
+		}
+	}
+	return run, fmt.Errorf("run %s kept moving to another user while it was held", run.ID)
+}
+
+// UserOf is RunUser by the run's id, for a caller about to take the run's
+// conversation and write the run: a park, a cancel, a steer taken, a
+// question expired, a wait ended. A run gone is pgx.ErrNoRows, as the
+// conversation's lock would have said. A child is held too: a bind rewrites
+// every run naming its user. A finish keeps its own call to RunUser, as it
+// goes on with the run as it is once held.
+func UserOf(ctx context.Context, q *db.Queries, runID uuid.UUID) error {
+	run, err := q.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	_, err = RunUser(ctx, q, run)
+	if errors.Is(err, ErrRunGone) {
+		return pgx.ErrNoRows
+	}
+	return err
+}
+
+// ErrUserGone is the other user given to RunUserAnd, deleted.
+var ErrUserGone = errors.New("user gone")
+
+// RunUserAnd is UserOf for a path that also names another user, as an answer
+// names whoever gave it: both are held, in the order of their ids, as a bind
+// locks the two users it moves between, so neither waits on the other's
+// bind. The other user deleted is ErrUserGone; a run its bind moved meanwhile
+// is held again for its new user. uuid.Nil is no other user.
+func RunUserAnd(ctx context.Context, q *db.Queries, runID, other uuid.UUID) error {
+	for range Tries {
+		run, err := q.GetRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		var ids []uuid.UUID
+		if other != uuid.Nil {
+			ids = append(ids, other)
+		}
+		if run.UserID != nil && *run.UserID != other {
+			ids = append(ids, *run.UserID)
+		}
+		slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		moved := false
+		for _, id := range ids {
+			_, err := q.KeyShareUser(ctx, id)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows) && id == other:
+				return ErrUserGone
+			case errors.Is(err, pgx.ErrNoRows):
+				moved = true
+			case err != nil:
+				return fmt.Errorf("hold user %s: %w", id, err)
+			}
+		}
+		again, err := q.GetRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if !moved && userIs(again.UserID, run.UserID) {
+			return nil
+		}
+	}
+	return fmt.Errorf("run %s kept moving to another user while it was held", runID)
+}
+
+func userIs(a, b *uuid.UUID) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -186,4 +187,14 @@ func keepRule(t *testing.T) []string {
 		t.Fatal("read no NOT EXISTS from DeleteLostChannelUser")
 	}
 	return cols
+}
+
+// The remember tool tells a request for a deleted person by the name of
+// memory_requests.user_id's foreign key; it is the name Postgres gave it.
+func TestTheRequestsUserForeignKeyIsNamedSo(t *testing.T) {
+	s := queryStore(t)
+	if n := count(t, s, `SELECT count(*) FROM pg_constraint
+		WHERE conrelid = 'memory_requests'::regclass AND contype = 'f' AND conname = $1`, runtime.RequestUserFK); n != 1 {
+		t.Errorf("no foreign key named %s on memory_requests", runtime.RequestUserFK)
+	}
 }

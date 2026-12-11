@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
 )
 
 var (
@@ -65,17 +66,16 @@ func decideApproval(ctx context.Context, s TxStore, d decision) (db.Approval, *R
 		if err != nil {
 			return err
 		}
-		// The answer names its person, and users come before the rows that
-		// name them (store/members.go): a sender's bind holding them is
-		// waited for here, before the session is taken.
-		if d.By != uuid.Nil {
-			_, err := q.KeyShareUser(ctx, d.By)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrAnswererGone
-			}
-			if err != nil {
-				return fmt.Errorf("hold user %s: %w", d.By, err)
-			}
+		// The answer names its person, and queuing the root again writes the
+		// root's run, which names its own: users come before the rows that
+		// name them (store/members.go), so a sender's bind holding either is
+		// waited for here, before the session is taken, both in id order.
+		err = holds.RunUserAnd(ctx, q, found.RootRunID, d.By)
+		if errors.Is(err, holds.ErrUserGone) {
+			return ErrAnswererGone
+		}
+		if err != nil {
+			return fmt.Errorf("hold the people of request %s: %w", found.ID, err)
 		}
 		if _, err := q.LockRunSession(ctx, found.RunID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", found.RunID, err)

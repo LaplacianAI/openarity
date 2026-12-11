@@ -21,17 +21,19 @@ type MayReadAll func(ctx context.Context) (bool, error)
 type MayGrant func(ctx context.Context, role string) (bool, error)
 
 // The lock order, stated here only; elsewhere a comment points here. Every
-// path that takes more than one of these locks takes them in one order: the
-// channel, its team, the users, then the rows that name them (memberships,
-// senders, conversations, messages, runs, requests, schedules, watchers).
-// Each path that waits on a bind, or a bind on it, with what it takes:
+// path that takes more than one of these locks takes the channel, its team,
+// then the users before any row that names them (memberships, senders,
+// conversations, messages, runs, requests, schedules, watchers). Each path
+// that waits on a bind, or a bind on it, with what it takes:
 //
 //   - a bind, an unbind (BindSender, UnbindSender): the channel and its team
 //     shared (shareChannel), the users locked in id order (lockUsers), then
 //     the binding and the rows carried;
 //   - a channel's delete (DeleteChannel): the channel, then its users;
-//   - a member's removal (RemoveMember): a channel user, then the
-//     membership, then their memory requests and memories;
+//   - a member's removal (RemoveMember): a channel user, then their
+//     membership, memory requests, memories and senders, then the user when
+//     nothing names them. Those rows go in that order, not the list's, which
+//     is safe as each is reached only through the user, locked first;
 //   - a memory write, by a person or an agent: the team, the user, then the
 //     membership (memory.ownerIn, memory.HoldOwner);
 //   - a memory request's finish: the team, its person, their membership,
@@ -41,10 +43,11 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 //     (UpdateMember);
 //   - a delivered message: the channel, the team and the sender's user, then
 //     its conversation (gateway.holdForDelivery);
-//   - a run's finish, its cancel, or its taking a steer: its user, then its
-//     conversation (holdRunUser, RequestRunCancel, ConsumeSteer);
-//   - an answer to a request: its person, then the conversation
-//     (runtime.decideApproval);
+//   - anything that takes a run's conversation and then writes the run: its
+//     finish, cancel, park, a steer taken, a question expired, a wait for a
+//     room ended: the run's user first (holds.RunUser, holds.UserOf);
+//   - an answer to a request: the answerer and the run's user, in id order,
+//     as a bind locks two users, then the conversation (holds.RunUserAnd);
 //   - a fire, or a take-over, already holding its schedule's or watcher's
 //     row: only tries for the user, and lets go when a bind holds them
 //     (triggers.gateOf, triggers.holdTaker).
@@ -52,11 +55,10 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 // A run started from the dashboard (StartRun) takes its conversation, then
 // names its caller, without holding them first: the caller signs in, so no
 // bind deletes them or carries rows from them, and the conversation is a
-// dashboard one, which no bind rewrites. Other paths take a conversation
-// and then touch rows a bind rewrites (a run parked or queued again, a
-// question expired, a wait for a room); none was found to make a cycle as
-// written, and they are not listed. None listed waits on a path that waits
-// on it. DECISIONS.md says which pairs are tested, and how.
+// dashboard one, which no bind rewrites. CarryUser rewrites a user's
+// conversations and runs in one statement whose order among tables is not
+// promised, so each path above is tested with the bind taking the run, or
+// the messages, first. DECISIONS.md says which pairs are tested, and how.
 
 // BindSender is ApproveSender. When it moved the last binding of a channel
 // user, their history goes to the new user, and they are deleted, or kept

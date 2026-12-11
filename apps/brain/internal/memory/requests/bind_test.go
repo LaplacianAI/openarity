@@ -94,11 +94,86 @@ func TestAFinishDuringABindOfItsPersonWaitsRatherThanDeadlocks(t *testing.T) {
 				return
 			}
 			if f := w.finished(t, id); f.Status == "queued" || f.Memory == nil {
-				t.Fatalf("the carried request finished as %+v (%s), want a memory kept", f, *f.Reason)
+				t.Fatalf("the carried request finished as %+v (reason %v), want a memory kept", f, deref(f.Reason))
 			}
 			if n := w.count(t, `SELECT count(*) FROM memories WHERE user_id = $1`, w.user); n != 1 {
 				t.Errorf("%d memories for the user the request was carried to, want 1", n)
 			}
 		})
 	}
+}
+
+// A bind that lands between a finish reading its request and holding the
+// request's person moves the request to another: the person read is gone,
+// and the claim finds the request naming someone else. The finish rolls
+// back and holds the new person, so their row is taken before the request,
+// as a bind takes it, and the memory is kept for them.
+func TestAFinishHoldsAgainARequestMovedBeforeItsClaim(t *testing.T) {
+	w := newWorld(t)
+	var from uuid.UUID
+	w.scan(t, &from, `INSERT INTO users (issuer, subject, name) VALUES ('openarity:channel', 'wa:2', 'Ravi') RETURNING id`)
+	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, w.team, from)
+	var id uuid.UUID
+	w.scan(t, &id, `INSERT INTO memory_requests (team_id, run_id, session_id, agent_id, user_id, scope, text)
+		VALUES ($1, $2, $3, $4, $5, 'user', 'I work in IST.') RETURNING id`, w.team, w.run, w.session, w.agent, from)
+	w.answers(t, keep(relationNew, "Works in IST.", ""))
+	o, err := w.sorter.Sort(t.Context(), id)
+	if err != nil {
+		t.Fatalf("sort: %v", err)
+	}
+
+	reads := 0
+	afterAskerRead = func() {
+		reads++
+		if reads > 1 {
+			return
+		}
+		// The bind, on a connection of its own, committed before the
+		// finish holds anyone.
+		conn, err := pgx.Connect(t.Context(), w.dsn)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+		bind, err := conn.Begin(t.Context())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		bq := db.New(bind)
+		if _, err := bq.LockUsers(t.Context(), []uuid.UUID{from, w.user}); err != nil {
+			t.Error(err)
+		}
+		if err := bq.CarryUser(t.Context(), db.CarryUserParams{FromUser: from, ToUser: w.user}); err != nil {
+			t.Error(err)
+		}
+		if _, err := bind.Exec(t.Context(), `DELETE FROM team_members WHERE user_id = $1`, from); err != nil {
+			t.Error(err)
+		}
+		if _, err := bind.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, from); err != nil {
+			t.Error(err)
+		}
+		if err := bind.Commit(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { afterAskerRead = nil })
+
+	if err := w.sorter.Finish(t.Context(), id, o); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	if reads != 2 {
+		t.Errorf("the request was read %d times; want twice, held again for whom it was moved to", reads)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE user_id = $1`, w.user); n != 1 {
+		t.Errorf("%d memories for the person the request was moved to, want 1", n)
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

@@ -176,12 +176,17 @@ func (t *rememberTool) queue(ctx context.Context, scope memory.Scope, a remember
 	return id, nil
 }
 
+// RequestUserFK is memory_requests.user_id's foreign key to users, as
+// Postgres names it; store's TestTheRequestsUserForeignKeyIsNamedSo holds it
+// to the schema.
+const RequestUserFK = "memory_requests_user_id_fkey"
+
 // personGone is a request naming a user deleted since the run began, as a
 // sender's move deletes the channel user it leaves with nothing: asking
 // again names them again, so it is not a failure worth retrying.
 func personGone(err error) bool {
 	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23503" && pg.ConstraintName == "memory_requests_user_id_fkey"
+	return errors.As(err, &pg) && pg.Code == "23503" && pg.ConstraintName == RequestUserFK
 }
 
 // notStored is the store failing, told to the agent plainly: what the
