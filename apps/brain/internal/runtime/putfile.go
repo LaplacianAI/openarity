@@ -159,11 +159,21 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	var prob *roomfile.Problem
 	switch {
 	case err == nil:
-	case errors.Is(body.failed, errNotRecordedSize):
-		p.logger.ErrorContext(ctx, "put_file: a file is not the size recorded", "file", id, "read", body.n, "recorded", row.SizeBytes)
+	case ctx.Err() == nil && errors.Is(putting.Err(), context.DeadlineExceeded):
+		return "", fmt.Errorf("%s was still being put after %s, the most a file is given; nothing was put", row.Filename, timeout)
+	case ctx.Err() != nil:
+		return "", fmt.Errorf("%s was not put: the run stopped: %w", row.Filename, ctx.Err())
+	}
+	// Read once the request is done, as the transport may still be reading
+	// the body when the room answered early.
+	read, failed := body.result()
+	switch {
+	case err == nil:
+	case errors.Is(failed, errNotRecordedSize):
+		p.logger.ErrorContext(ctx, "put_file: a file is not the size recorded", "file", id, "read", read, "recorded", row.SizeBytes)
 		return "", fmt.Errorf("%s is not the size recorded for it; nothing was put", row.Filename)
-	case body.failed != nil:
-		p.logger.ErrorContext(ctx, "put_file: a file could not be read whole", "file", id, "err", body.failed)
+	case failed != nil:
+		p.logger.ErrorContext(ctx, "put_file: a file could not be read whole", "file", id, "err", failed)
 		return "", fmt.Errorf("%s could not be read whole from where the conversation's files are kept; nothing was put", row.Filename)
 	case errors.As(err, &prob):
 		return "", errors.New(prob.Msg)
@@ -172,8 +182,6 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 			"A team's own room image has to be rebuilt on the current base image; until then, the file cannot be put")
 	case errors.Is(err, sandbox.ErrReplaced):
 		return "", errors.New("the workspace was replaced by a fresh one; call again to put the file in it")
-	case ctx.Err() == nil && errors.Is(putting.Err(), context.DeadlineExceeded):
-		return "", fmt.Errorf("%s was still being put after %s, the most a file is given; nothing was put", row.Filename, timeout)
 	default:
 		return "", err
 	}
@@ -203,24 +211,39 @@ var errNotRecordedSize = errors.New("the file is not the size recorded")
 // the size its row says. Closed once, whoever closes it first: the
 // request's transport, or put_file.
 type watched struct {
-	r      io.ReadCloser
-	size   int64
+	r    io.ReadCloser
+	size int64
+	once sync.Once
+
+	// mu holds n and failed: the transport reads the body on its own
+	// goroutine, which can still be running when the room has answered.
+	mu     sync.Mutex
 	n      int64
 	failed error
-	once   sync.Once
 }
 
 func (w *watched) Read(b []byte) (int, error) {
 	n, err := w.r.Read(b)
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.n += int64(n)
 	switch {
 	case w.n > w.size, errors.Is(err, io.EOF) && w.n < w.size:
 		w.failed = errNotRecordedSize
 		return n, w.failed
 	case err != nil && !errors.Is(err, io.EOF):
+		// A cancel or a deadline lands here too; put_file tells those as
+		// the call's before it reads this.
 		w.failed = err
 	}
 	return n, err
+}
+
+// result is how many bytes went and why the body stopped short, if it did.
+func (w *watched) result() (int64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.n, w.failed
 }
 
 func (w *watched) Close() error {

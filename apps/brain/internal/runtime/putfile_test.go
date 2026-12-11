@@ -26,7 +26,9 @@ type opener struct {
 	err  error
 	// readErr fails the file's read after its first bytes.
 	readErr error
-	opened  []string
+	// onOpen is called as the file is opened, if set.
+	onOpen func()
+	opened []string
 }
 
 func (o *opener) Open(_ context.Context, team uuid.UUID, key string) (io.ReadCloser, error) {
@@ -35,6 +37,9 @@ func (o *opener) Open(_ context.Context, team uuid.UUID, key string) (io.ReadClo
 	o.opened = append(o.opened, team.String()+"/"+key)
 	if o.err != nil {
 		return nil, o.err
+	}
+	if o.onOpen != nil {
+		o.onOpen()
 	}
 	if o.readErr != nil {
 		return io.NopCloser(io.MultiReader(strings.NewReader(o.data[key][:2]), errReader{o.readErr})), nil
@@ -285,5 +290,21 @@ func TestAReplaysStandInsRefuse(t *testing.T) {
 	k.builder.replay = true
 	if _, err := invoke(t, k.build(t), KeepFileToolName, `{"path":"a.png"}`); err == nil || !strings.Contains(err.Error(), "replay holds no room") {
 		t.Errorf("keep_file stand-in: %v", err)
+	}
+}
+
+// A run stopped, or a put that runs past its time, is told as that: not as
+// the store failing, and nothing is logged as the store's.
+func TestAStoppedPutIsNotTheStoresFailure(t *testing.T) {
+	p := newPutFixture(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	p.open.readErr = context.Canceled
+	p.open.onOpen = cancel
+	_, err := tool(t, p.build(t), PutFileToolName).Invoke(ctx, []byte(p.args()))
+	if err == nil || !strings.Contains(err.Error(), "the run stopped") || strings.Contains(err.Error(), "could not be read whole") {
+		t.Errorf("err %v", err)
+	}
+	if strings.Contains(p.log.String(), "could not be read whole") {
+		t.Errorf("logged as the store's: %s", p.log.String())
 	}
 }

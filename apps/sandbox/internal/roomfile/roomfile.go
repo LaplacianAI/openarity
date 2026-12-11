@@ -272,8 +272,10 @@ func Receive(w http.ResponseWriter, r *http.Request, root string, logger *slog.L
 		answerProblem(w, prob)
 		return
 	}
+	// Logged here; the answer says no more, as the brain tells the model only
+	// the status.
 	logger.ErrorContext(r.Context(), "room: a file could not be written", "error", err)
-	http.Error(w, "the file could not be written: "+err.Error(), http.StatusInternalServerError)
+	http.Error(w, "the file could not be written", http.StatusInternalServerError)
 }
 
 // Placed is where Receive wrote a file, and how many bytes.
