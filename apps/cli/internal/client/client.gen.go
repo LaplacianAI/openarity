@@ -3487,6 +3487,11 @@ type ImprovementMemory struct {
 	Owner *NamedRef              `json:"owner,omitempty" yaml:"owner,omitempty"`
 	Scope ImprovementMemoryScope `json:"scope" yaml:"scope"`
 
+	// Text The fact, whole: the one the proposal makes, or the one it drops.
+	// Sent even when an edit keeps the wording and changes only how the
+	// memory is used, which then has no text in its changes.
+	Text string `json:"text" yaml:"text"`
+
 	// ValidUntil The last day it holds
 	ValidUntil *openapi_types.Date `json:"valid_until,omitempty" yaml:"valid_until,omitempty"`
 }

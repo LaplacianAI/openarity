@@ -14,6 +14,7 @@ import { usePermissions } from "@/api/permissions";
 import type {
   Improvement,
   ImprovementChange,
+  ImprovementConversation,
   ImprovementDecision,
   ImprovementWatch,
 } from "@/api/types";
@@ -24,12 +25,18 @@ import { Mono } from "@/components/ui-bits";
 import { absoluteTime } from "@/lib/format";
 import {
   APPROVE,
+  askedLead,
+  conversationWords,
   costWords,
   fieldWords,
+  isMemoryKind,
   isScript,
   kindWords,
   listNames,
   MARK_WORDS,
+  MEMORY_EXPECTS,
+  memoryFacts,
+  memoryUse,
   missingWrites,
   ownerWords,
   patternWords,
@@ -37,6 +44,7 @@ import {
   replayWorse,
   SAVES_WORDS,
   scopeWords,
+  speakerOf,
   timeWords,
   usualWords,
   watchHeadline,
@@ -175,6 +183,109 @@ function Change({ change }: { change: ImprovementChange }) {
     <div className="space-y-1">
       <p className="text-xs text-muted-foreground break-words">{fieldWords(change.field)}</p>
       {body}
+    </div>
+  );
+}
+
+const FACT = "rounded-md bg-sheet px-3 py-2 text-sm break-words whitespace-pre-wrap";
+
+/**
+ * Who asked for a memory, and where: what an approver weighs a fact by. The
+ * conversation is linked when the reader may open it, and named otherwise.
+ * The brain sends no speaker for someone who has left, or for a run no person
+ * started, so then it says only where it was asked, or, for a conversation's
+ * own memory, which conversation it belongs to.
+ */
+function SaidBy({ item }: { item: Pick<Improvement, "speaker" | "conversation" | "memory"> }) {
+  const speaker = speakerOf(item);
+  const { conversation } = item;
+  if (!speaker && !conversation) return null;
+  const where = conversation ? <ConversationName conversation={conversation} /> : null;
+  return (
+    <p className="text-xs text-muted-foreground break-words">
+      {speaker ? (
+        <>
+          Said by <span className="text-foreground">{speaker.name}</span>
+          {where ? <> in {where}</> : null}
+        </>
+      ) : (
+        <>
+          {askedLead(item.memory)} {where}
+        </>
+      )}
+    </p>
+  );
+}
+
+/** A conversation, linked when the reader may open it, and named otherwise. */
+function ConversationName({ conversation }: { conversation: ImprovementConversation }) {
+  const words = conversationWords(conversation);
+  if (!conversation.readable || !conversation.id) return <>{words}</>;
+  return (
+    <Link
+      to="/ui/sessions/$sessionId"
+      params={{ sessionId: conversation.id }}
+      className="rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {words}
+    </Link>
+  );
+}
+
+/** A value an edit changes: what it was, muted, then what it is; heard as "was …, now …". */
+function WasNow({ was, now }: { was?: string; now: string }) {
+  return (
+    <>
+      {was ? (
+        <>
+          <span className="sr-only">was </span>
+          <span className="text-muted-foreground">{was}</span>
+          <span aria-hidden> → </span>
+          <span className="sr-only">, now </span>
+        </>
+      ) : null}
+      <span>{now}</span>
+    </>
+  );
+}
+
+/**
+ * A memory proposal read as a sentence rather than as exact characters: the
+ * facts it shows under their labels, how the memory reaches its owner's runs,
+ * then who asked for it and where.
+ */
+export function MemoryProposal({
+  item,
+}: {
+  item: Pick<Improvement, "kind" | "memory" | "changes" | "speaker" | "conversation">;
+}) {
+  const facts = memoryFacts(item);
+  const use = memoryUse(item);
+  return (
+    <div className="space-y-3">
+      {facts.length > 0 ? (
+        <dl className="space-y-3">
+          {facts.map((f) => (
+            <div key={f.label} className="space-y-1">
+              <dt className="text-xs text-muted-foreground">{f.label}</dt>
+              <dd className={cn(FACT, f.muted && "text-muted-foreground")}>{f.text}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {use.length > 0 ? (
+        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          {use.map((u) => (
+            <div key={u.label} className="flex gap-1.5">
+              <dt className="text-muted-foreground">{u.label}</dt>
+              <dd>
+                <WasNow was={u.was} now={u.value} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      <SaidBy item={item} />
     </div>
   );
 }
@@ -319,6 +430,7 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
   // An efficiency change says what it aims to save, before what kind of change it is.
   const saves = item.goal === "efficiency" ? (item.saves ?? []) : [];
   const worse = replayWorse(item.replay);
+  const isMemory = isMemoryKind(item.kind);
 
   return (
     <div
@@ -399,16 +511,23 @@ export function ImprovementCard({ teamId, item }: { teamId: string; item: Improv
 
       <div className="space-y-1">
         <p className="text-sm break-words whitespace-pre-wrap">{item.why}</p>
-        <p className="text-sm text-muted-foreground break-words whitespace-pre-wrap">
-          Expects: {item.hypothesis}
-        </p>
+        {/* A memory's usual expectation is the same sentence on every one: that runs know it. */}
+        {isMemory && item.hypothesis === MEMORY_EXPECTS ? null : (
+          <p className="text-sm text-muted-foreground break-words whitespace-pre-wrap">
+            Expects: {item.hypothesis}
+          </p>
+        )}
       </div>
 
-      <div className="space-y-3">
-        {item.changes.map((c) => (
-          <Change key={c.field} change={c} />
-        ))}
-      </div>
+      {isMemory ? (
+        <MemoryProposal item={item} />
+      ) : (
+        <div className="space-y-3">
+          {item.changes.map((c) => (
+            <Change key={c.field} change={c} />
+          ))}
+        </div>
+      )}
 
       {item.replay && item.replay.status !== "off" ? (
         <TriedOnPastRuns

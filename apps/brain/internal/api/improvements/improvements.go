@@ -93,6 +93,9 @@ type runRef struct {
 // is, and how it reaches a run. Owner names the agent of an agent's memory;
 // the team's and a conversation's have none.
 type memoryView struct {
+	// Text is the fact, whole, even when an edit leaves it as it was and
+	// changes only how it is used: the changes then carry no text.
+	Text       string  `json:"text"`
 	Scope      string  `json:"scope"`
 	Owner      *ref    `json:"owner"`
 	Always     bool    `json:"always"`
@@ -596,7 +599,7 @@ func (f memoryFacts) conversation(id uuid.UUID) *conversationView {
 // open the conversation it was said in, or said it themselves.
 func withMemory(v *view, row db.ImprovementProposal, p proposals.Proposal, f memoryFacts) {
 	if m := proposals.MemoryOf(p.Before, p.After); m != nil {
-		v.Memory = &memoryView{Scope: m.Scope, Owner: v.Agent, Always: m.Always, ValidUntil: m.ValidUntil}
+		v.Memory = &memoryView{Text: m.Text, Scope: m.Scope, Owner: v.Agent, Always: m.Always, ValidUntil: m.ValidUntil}
 	}
 	if row.MemoryRequestID != nil {
 		if a, ok := f.asked[*row.MemoryRequestID]; ok {
