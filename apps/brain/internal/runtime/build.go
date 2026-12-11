@@ -324,12 +324,6 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			}))
 		}
 	}
-	// A root that can tell its person things is told to open with a line.
-	// Static, so a cached prefix after it still matches; not a breakpoint of
-	// its own, as instructions, skills, discovery and memory take all four.
-	if says && run.ParentRunID == nil {
-		built.Spec.System = append(built.Spec.System, agent.Content{Type: agent.ContentText, Text: openingPrompt})
-	}
 	sess, err := b.memorySession(ctx, run, settings)
 	if err != nil {
 		built.Close()

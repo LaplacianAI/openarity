@@ -14,7 +14,7 @@ import (
 func openingTree(t *testing.T) (*nudging, *clock) {
 	t.Helper()
 	n, c, _ := quietTree(t, 0)
-	n.opens = true
+	n.isRoot = true
 	n.book.opening(n.root)
 	return n, c
 }
@@ -23,10 +23,10 @@ func openingTree(t *testing.T) (*nudging, *clock) {
 // one after it does not.
 func TestARootJustAskedOpensOnce(t *testing.T) {
 	n, _ := openingTree(t)
-	if !n.opened() {
+	if !n.claimOpening() {
 		t.Fatal("a root just asked does not open")
 	}
-	if n.opened() {
+	if n.claimOpening() {
 		t.Error("a root opened twice")
 	}
 }
@@ -39,7 +39,7 @@ func TestWhatDoesNotOpen(t *testing.T) {
 		name  string
 		setup func(n *nudging)
 	}{
-		{"a delegate", func(n *nudging) { n.opens = false }},
+		{"a delegate", func(n *nudging) { n.isRoot = false }},
 		{"a resumed run, never marked", func(n *nudging) {
 			q, _ := n.book.of(n.root)
 			q.open = false
@@ -53,7 +53,7 @@ func TestWhatDoesNotOpen(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n, _ := openingTree(t)
 			tc.setup(n)
-			if n.opened() {
+			if n.claimOpening() {
 				t.Error("it opened")
 			}
 		})
@@ -61,10 +61,10 @@ func TestWhatDoesNotOpen(t *testing.T) {
 
 	// Heard before it was marked: a tree that already spoke is not marked.
 	n, _, _ := quietTree(t, 0)
-	n.opens = true
+	n.isRoot = true
 	n.book.markHeard(n.root)
 	n.book.opening(n.root)
-	if n.opened() {
+	if n.claimOpening() {
 		t.Error("a tree heard from before it was marked opened")
 	}
 }
@@ -74,7 +74,7 @@ func TestWhatDoesNotOpen(t *testing.T) {
 func TestTheOpeningStartsTheQuietStretch(t *testing.T) {
 	n, c := openingTree(t)
 	c.pass(2 * time.Minute)
-	if !n.opened() {
+	if !n.claimOpening() {
 		t.Fatal("did not open")
 	}
 	c.pass(2 * time.Minute)
@@ -95,7 +95,7 @@ func TestASoftLineOpensAtTheFirstStep(t *testing.T) {
 		lines.stepped(step)
 		lines.nudge(t.Context())
 	}
-	if len(run.noted) != 1 || run.noted[0] != openingText {
+	if len(run.noted) != 1 || run.noted[0] != openingNote {
 		t.Fatalf("noted %q, want the opening once", run.noted)
 	}
 
@@ -109,65 +109,65 @@ func TestASoftLineOpensAtTheFirstStep(t *testing.T) {
 	}
 }
 
-// A root that holds reply is told to open in its system prompt, outside the
-// cached blocks' breakpoints; a delegate and a run without reply are not.
-func TestTheSystemPromptAsksARootToOpen(t *testing.T) {
-	root := newReplyFixture(toDashboard)
-	b := root.build(t)
-	if !strings.Contains(systemText(b), openingPrompt) {
-		t.Fatalf("system prompt %q lacks the opening line", systemText(b))
-	}
-	for _, c := range b.Spec.System {
-		if c.Text == openingPrompt && c.Cacheable {
-			t.Error("the opening line is a cache breakpoint of its own")
-		}
-	}
-
-	if strings.Contains(systemText(newFixture().build(t)), openingPrompt) {
-		t.Error("a run without reply is told to open")
-	}
-
-	child := newReplyFixture(toDashboard)
-	parent := uuid.New()
-	child.run.ParentRunID = &parent
-	if strings.Contains(systemText(child.build(t)), openingPrompt) {
-		t.Error("a delegate is told to open")
-	}
-}
-
-// End to end: a channel run a message started is handed the opening with
-// the request after its first tool call, once; a run resumed from its
-// transcript has been heard from, and is not.
-func TestAChannelRunOpensUnlessItWasResumed(t *testing.T) {
+// End to end: a channel run a message started is told to open in its
+// system prompt, outside the cached blocks' breakpoints, and handed the
+// opening with the request after its first tool call, once. A run resumed
+// from its transcript has been heard from, and is not handed it; a channel
+// that shows its person every step is neither told nor handed it.
+func TestAChannelRunOpensUnlessItWasResumedOrShowsEachStep(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		resumed bool
-		want    int
-	}{{"started by a message", false, 1}, {"resumed", true, 0}} {
+		name     string
+		mode     string
+		resumed  bool
+		wantLine bool
+		wantNote int
+	}{
+		{"started by a message", "final", false, true, 1},
+		{"resumed", "final", true, true, 0},
+		{"showing each step", "events", false, false, 0},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newExecFixture(t, nil)
 			if tc.resumed {
 				f.resumes(t, []agent.Message{userSaid(runInput)})
 			}
+			var session, channel uuid.UUID
+			f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
+			f.mustScan(t, `INSERT INTO channels (team_id, provider, name, reply_mode) VALUES ($1, 'telegram', 'bot', $2) RETURNING id`,
+				[]any{f.team, tc.mode}, &channel)
+			f.mustExec(t, `UPDATE sessions SET channel_id = $1, provider_ref = '42' WHERE id = $2`, channel, session)
 			look := func(id string) turn { return callTool(id, GraphToolName, `{"query":"bugs"}`) }
 			f.model = newScripted(look("c1"), look("c2"), answer("Done.", 1, 1))
 			f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
 				agent.Endpoint{BaseURL: "http://model.test"})
 			f.exec.builder.WithReplies(f.store)
+			f.exec.kickEvent = (&stepKicks{}).kick
 			f.answersAChannel(t)
 
 			f.mustExecute(t)
 
 			wantStatus(t, f.row(t), "succeeded", "")
 			reqs := f.model.requests()
-			if n := strings.Count(textOf(reqs[0].Messages), openingText); n != 0 {
+			lines := 0
+			for _, c := range reqs[0].System {
+				if c.Text == openingLine {
+					lines++
+					if c.Cacheable {
+						t.Error("the opening line is a cache breakpoint of its own")
+					}
+				}
+			}
+			if got := lines == 1; got != tc.wantLine {
+				t.Errorf("the system prompt holds the opening line %d times, want it %v", lines, tc.wantLine)
+			}
+			if n := strings.Count(textOf(reqs[0].Messages), openingNote); n != 0 {
 				t.Errorf("the first request holds the opening %d times; it rides the one after the first tools", n)
 			}
 			last := textOf(reqs[len(reqs)-1].Messages)
-			if got := strings.Count(last, openingText); got != tc.want {
-				t.Errorf("the run's requests hold the opening %d times, want %d", got, tc.want)
+			if got := strings.Count(last, openingNote); got != tc.wantNote {
+				t.Errorf("the run's requests hold the opening %d times, want %d", got, tc.wantNote)
 			}
-			if strings.Contains(last, "The user sent this while you were working:\n"+openingText) {
+			if strings.Contains(last, "The user sent this while you were working:\n"+openingNote) {
 				t.Error("the opening reached the model as the person's words")
 			}
 		})

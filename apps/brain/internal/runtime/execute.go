@@ -433,6 +433,15 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	tell, known := e.tellerOf(context.WithoutCancel(ctx), row)
 	nudger, leave := e.nudgerFor(row, built, tell != nil, known)
 	defer leave()
+	if nudger != nil && nudger.isRoot {
+		// The root whose first step is noted to open is the one run told
+		// to in its system prompt: not a delegate, and not one whose channel
+		// shows its person every step. Static, so a cached prefix before it
+		// still matches; not a breakpoint of its own, as instructions,
+		// skills, discovery and memory take all four.
+		built.Spec.System = append(slices.Clip(built.Spec.System),
+			agent.Content{Type: agent.ContentText, Text: openingLine})
+	}
 
 	resuming, msgs, err := e.begin(ctx, row, msgs)
 	if err != nil {
@@ -440,7 +449,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	}
 	// A run a person's message started opens with a line; one resumed by an
 	// answer, an approval or a restart has been heard from already.
-	if nudger != nil && nudger.opens && !resuming {
+	if nudger != nil && nudger.isRoot && !resuming {
 		e.quiet.opening(row.RootRunID)
 	}
 	if resuming {
@@ -538,7 +547,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
 		return nil, leave
 	}
-	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, opens: row.ParentRunID == nil}, leave
+	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: row.ParentRunID == nil}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its

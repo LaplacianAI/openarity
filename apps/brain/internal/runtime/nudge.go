@@ -18,17 +18,16 @@ const (
 	countWithin = 2 * time.Second
 )
 
-// openingText is the note a run that holds reply gets as its first step
-// starts, riding the request after its first tool calls: the person who just
-// asked hears what is being done before the work, not only the answer after
-// it. Worded for a model that already said so, which carries on.
-const openingText = "If you have not yet told your person what you are about to do, say it now in one line with " +
-	"reply, then carry on. If you have, carry on."
-
-// openingPrompt is the system prompt's line for a run that holds reply, so
-// a model opens on its own; openingText catches one that does not.
-const openingPrompt = "When a task takes more than one step, your first call is reply: one line telling your " +
+// openingLine is the system prompt's line for a root that holds reply, so a
+// model opens on its own. openingNote catches one that does not: it is
+// handed to the root as its first step starts and rides the request after
+// that step's tool calls, by which time the model may have opened already,
+// or may be on a task of one step. It is worded for both, which carry on.
+const openingLine = "When a task takes more than one step, your first call is reply: one line telling your " +
 	"person what you are about to do. Then do the work."
+
+const openingNote = "If this task takes more than one step and you have not yet told your person what you are " +
+	"about to do, say it now in one line with reply, then carry on. Otherwise carry on."
 
 var nudgeText = fmt.Sprintf("Your person has heard nothing from you for %d minutes. With reply, say in a few words "+
 	"what you are doing now, then carry on.", int(quietFor/time.Minute))
@@ -52,7 +51,7 @@ type quiet struct {
 	gen    uint64
 	nudged bool
 	// open is a tree whose person has just asked it something and heard
-	// nothing yet: its root's first step is noted to open (openingText).
+	// nothing yet: its root's first step is noted to open (openingNote).
 	open bool
 	// spent is a tree with too few replies left to be nudged again: what it
 	// has said only grows.
@@ -119,15 +118,18 @@ type nudging struct {
 	book *quietBook
 	root uuid.UUID
 	said saidCounter
-	// opens is the tree's root, the one run that opens.
-	opens bool
+	// isRoot is the tree's root, the one run that opens.
+	isRoot bool
 }
 
-// opens is true once, for the root of a tree marked to open whose person
-// has heard nothing since: the note is then given, and the quiet stretch
-// starts from it, so the 3-minute nudge comes 3 minutes after the opening.
-func (n *nudging) opened() bool {
-	if !n.opens {
+// claimOpening reports and consumes the tree's pending opening: true once,
+// for the root of a tree marked to open whose person has heard nothing
+// since. The quiet stretch starts from it, so the 3-minute nudge comes 3
+// minutes after the opening. A tree marked to open was just started by a
+// message, so it has said nothing and has its replies left; spent is checked
+// all the same.
+func (n *nudging) claimOpening() bool {
+	if !n.isRoot {
 		return false
 	}
 	q, ok := n.book.of(n.root)

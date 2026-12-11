@@ -520,7 +520,7 @@ to tell you, in a few words, what it is doing now. It is reminded once each
 quiet stretch, and not while two or fewer of its ten are left, so it can
 still answer what you write. The opening counts among the ten. A channel
 whose `reply_mode` is `events` already shows you every step, so its runs are
-not reminded, the opening included.
+not asked for the opening line or reminded of it.
 
 A run busy in one long step, such as waiting on a delegate, reaches no next
 step until it returns. When you write to it then, and the step has run for
