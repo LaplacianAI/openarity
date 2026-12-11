@@ -76,8 +76,8 @@ spec:
             # pulls an allowed image it lacks, and prunes every image under
             # them that nothing needs, so name room-image repositories only.
             # SANDBOXD_PULL names full references to pull in the background
-            # at start and always keep: list both :…-standard and the lite
-            # tag to keep both across restarts.
+            # at start, if missing, and always keep: only references that
+            # never move. A :latest there stays at the build first pulled.
             - name: SANDBOXD_IMAGES
               value: ghcr.io/laplacianai/openarity-sandbox
             - name: SANDBOXD_PULL

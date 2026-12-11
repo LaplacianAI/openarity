@@ -88,7 +88,15 @@ sandboxd and `Reconcile` opens each room's egress guard again.
   last 24 hours (`keepUsed`; the brain asks for a commit's standard and lite
   images alike, and one must not evict the other). That last is memory only:
   after a restart the first prune keeps only what a room or `SANDBOXD_PULL`
-  names, so list both variants there to keep both warm. While it runs, the
+  names, and the next start pulls the rest again once. The brain asks for
+  `sha-<commit>` images and a team's own image is whatever it last set, so
+  neither belongs in `SANDBOXD_PULL`: the prune keeps them as rooms use
+  them. `SANDBOXD_PULL` suits only a reference that never moves (one an
+  operator pins with `OPENARITY_SANDBOX_IMAGE`): it is pulled only when
+  missing, so a `:latest` there stays at the build first pulled, and is kept
+  for good. An own image must be in a registry: one that exists only on
+  sandboxd's daemon is removed like any other and cannot be pulled back.
+  While it runs, the
   room images it holds are about those used in a day, plus any a container
   holds (409) and any dangling; there is no count. Of the rest it removes the tags
   under `SANDBOXD_IMAGES`, then the digests there when nothing of the image
