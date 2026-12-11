@@ -135,3 +135,22 @@ FROM sessions WHERE team_id = $1 AND id = $2;
 SELECT pg_advisory_xact_lock(hashtext('memories'), hashtext(
     sqlc.arg(team_id)::uuid::text || ':' || sqlc.arg(scope)::text || ':' ||
     COALESCE(sqlc.narg(agent_id)::uuid::text, sqlc.narg(session_id)::uuid::text, sqlc.narg(user_id)::uuid::text, '')));
+
+-- name: GetMemoryEmbeddingFingerprint :one
+-- What a person's or a conversation's memory was last embedded from, so the
+-- projector embeds it again only when the text, the model or its width
+-- changed.
+SELECT model, content_sha256, cardinality(embedding)::int AS dimensions
+FROM memory_embeddings WHERE memory_id = $1;
+
+-- name: UpsertMemoryEmbedding :exec
+INSERT INTO memory_embeddings (memory_id, model, content_sha256, embedding)
+VALUES (sqlc.arg(memory_id), sqlc.arg(model), sqlc.arg(content_sha256), sqlc.arg(embedding)::real[])
+ON CONFLICT (memory_id) DO UPDATE SET
+    model = EXCLUDED.model, content_sha256 = EXCLUDED.content_sha256, embedding = EXCLUDED.embedding;
+
+-- name: DeleteMemoryEmbedding :exec
+-- Only the team's own: memory_embeddings has no team, so it is read through
+-- memories. A memory deleted took its row with it, by cascade.
+DELETE FROM memory_embeddings e USING memories m
+WHERE e.memory_id = m.id AND m.team_id = sqlc.arg(team_id) AND m.id = sqlc.arg(memory_id);

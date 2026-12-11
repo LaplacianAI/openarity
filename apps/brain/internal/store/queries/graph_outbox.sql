@@ -55,4 +55,6 @@ SELECT 'skill', id FROM skills WHERE skills.team_id = sqlc.arg('team_id')
 UNION ALL
 SELECT 'mcp_tool', id FROM mcp_tools WHERE mcp_tools.team_id = sqlc.arg('team_id')
 UNION ALL
-SELECT 'agent', id FROM agents WHERE agents.team_id = sqlc.arg('team_id');
+SELECT 'agent', id FROM agents WHERE agents.team_id = sqlc.arg('team_id')
+UNION ALL
+SELECT 'memory', id FROM memories WHERE memories.team_id = sqlc.arg('team_id') AND memories.status = 'active';

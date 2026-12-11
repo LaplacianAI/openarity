@@ -29,9 +29,11 @@ const (
 	entitySkill  entity = "skill"
 	entityTool   entity = "mcp_tool"
 	entityAgent  entity = "agent"
+	entityMemory entity = "memory"
 )
 
-var projectionOrder = []entity{entityTeam, entityServer, entitySkill, entityTool, entityAgent}
+// A memory comes after its agent, so the agent's node is there to remember it.
+var projectionOrder = []entity{entityTeam, entityServer, entitySkill, entityTool, entityAgent, entityMemory}
 
 type Store interface {
 	WithAdvisoryLock(ctx context.Context, key int64, fn func(context.Context) error) (bool, error)
@@ -46,6 +48,10 @@ type Store interface {
 	ListAgentMCPServers(ctx context.Context, agentID uuid.UUID) ([]db.AgentMcpServer, error)
 	ListAgentSkills(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListGraphEntities(ctx context.Context, teamID uuid.UUID) ([]db.ListGraphEntitiesRow, error)
+	GetMemory(ctx context.Context, arg db.GetMemoryParams) (db.Memory, error)
+	GetMemoryEmbeddingFingerprint(ctx context.Context, memoryID uuid.UUID) (db.GetMemoryEmbeddingFingerprintRow, error)
+	UpsertMemoryEmbedding(ctx context.Context, arg db.UpsertMemoryEmbeddingParams) error
+	DeleteMemoryEmbedding(ctx context.Context, arg db.DeleteMemoryEmbeddingParams) error
 }
 
 type Projector struct {
@@ -190,6 +196,8 @@ func (p *Projector) project(ctx context.Context, team uuid.UUID, e entity, id uu
 		return p.tool(ctx, team, id)
 	case entityAgent:
 		return p.agent(ctx, team, id)
+	case entityMemory:
+		return p.memory(ctx, team, id)
 	default:
 		return fmt.Errorf("graph: the outbox names a %q, which nothing here projects", string(e))
 	}
@@ -295,6 +303,20 @@ func (p *Projector) agent(ctx context.Context, team, id uuid.UUID) error {
 	return p.graph.SetOutEdges(ctx, team, ref, EdgeHasSkill, LabelSkill, has)
 }
 
+// vector embeds text, or returns nil when it was last embedded from the same
+// text by the same model.
+func (p *Projector) vector(ctx context.Context, text, model string, sha []byte) ([]float32, []byte, error) {
+	sum := sha256.Sum256([]byte(text))
+	if model == p.embed.Model() && bytes.Equal(sha, sum[:]) {
+		return nil, nil, nil
+	}
+	vectors, err := p.embed.Embed(ctx, []string{text})
+	if err != nil {
+		return nil, nil, err
+	}
+	return vectors[0], sum[:], nil
+}
+
 func (p *Projector) owned(ctx context.Context, team uuid.UUID, n Node) error {
 	if err := p.graph.PutNode(ctx, team, n); err != nil {
 		return err
@@ -304,24 +326,25 @@ func (p *Projector) owned(ctx context.Context, team uuid.UUID, n Node) error {
 
 func (p *Projector) embedded(ctx context.Context, team uuid.UUID, ref Ref, name, description string) (Node, error) {
 	n := Node{Ref: ref, Props: map[string]any{"name": name, "description": description}}
-
-	text := name + "\n" + description
-	sum := sha256.Sum256([]byte(text))
-
-	model, sha, _, err := p.graph.Fingerprint(ctx, team, ref)
-	if err != nil {
+	if err := p.withVector(ctx, team, &n, name+"\n"+description); err != nil {
 		return Node{}, err
 	}
-	if model == p.embed.Model() && bytes.Equal(sha, sum[:]) {
-		return n, nil
-	}
-
-	vectors, err := p.embed.Embed(ctx, []string{text})
-	if err != nil {
-		return Node{}, err
-	}
-	n.Embedding, n.Model, n.ContentSHA256 = vectors[0], p.embed.Model(), sum[:]
 	return n, nil
+}
+
+// withVector gives n a vector of text, unless the node in the graph already
+// holds one made from the same text by the same model.
+func (p *Projector) withVector(ctx context.Context, team uuid.UUID, n *Node, text string) error {
+	model, sha, _, err := p.graph.Fingerprint(ctx, team, n.Ref)
+	if err != nil {
+		return err
+	}
+	vector, sum, err := p.vector(ctx, text, model, sha)
+	if err != nil || vector == nil {
+		return err
+	}
+	n.Embedding, n.Model, n.ContentSHA256 = vector, p.embed.Model(), sum
+	return nil
 }
 
 func (p *Projector) Backlog(ctx context.Context) (outstanding int64, oldest time.Time, err error) {

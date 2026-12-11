@@ -23,15 +23,17 @@ const (
 	LabelToolkit Label = "Toolkit"
 	LabelTool    Label = "Tool"
 	LabelSkill   Label = "Skill"
+	LabelMemory  Label = "Memory"
 )
 
 type EdgeType string
 
 const (
-	EdgeOwns     EdgeType = "OWNS"
-	EdgeGranted  EdgeType = "GRANTED"
-	EdgeContains EdgeType = "CONTAINS"
-	EdgeHasSkill EdgeType = "HAS_SKILL"
+	EdgeOwns      EdgeType = "OWNS"
+	EdgeGranted   EdgeType = "GRANTED"
+	EdgeContains  EdgeType = "CONTAINS"
+	EdgeHasSkill  EdgeType = "HAS_SKILL"
+	EdgeRemembers EdgeType = "REMEMBERS"
 )
 
 const (
@@ -44,10 +46,23 @@ const (
 )
 
 var (
-	allLabels      = []Label{LabelTeam, LabelAgent, LabelToolkit, LabelTool, LabelSkill}
-	embeddedLabels = []Label{LabelAgent, LabelTool, LabelSkill}
-	reserved       = []string{"id", "embedding", "model", "content_sha256"}
+	allLabels = []Label{LabelTeam, LabelAgent, LabelToolkit, LabelTool, LabelSkill, LabelMemory}
+	// The labels with a vector and a full-text index, each with what its
+	// full-text index covers: a memory is its text, the rest a name and what
+	// it is for.
+	embeddedLabels = []embeddedLabel{
+		{LabelAgent, "n.name, n.description"},
+		{LabelTool, "n.name, n.description"},
+		{LabelSkill, "n.name, n.description"},
+		{LabelMemory, "n.text"},
+	}
+	reserved = []string{"id", "embedding", "model", "content_sha256"}
 )
+
+type embeddedLabel struct {
+	label    Label
+	fullText string
+}
 
 type Ref struct {
 	Label Label
@@ -132,10 +147,10 @@ func (g *Graph) EnsureIndexes(ctx context.Context, team uuid.UUID) error {
 	for _, l := range allLabels {
 		statements = append(statements, fmt.Sprintf("CREATE INDEX FOR (n:%s) ON (n.id)", l))
 	}
-	for _, l := range embeddedLabels {
+	for _, e := range embeddedLabels {
 		statements = append(statements,
-			fmt.Sprintf("CREATE VECTOR INDEX FOR (n:%s) ON (n.embedding) OPTIONS {dimension:%d, similarityFunction:'cosine'}", l, g.dims),
-			fmt.Sprintf("CREATE FULLTEXT INDEX FOR (n:%s) ON (n.name, n.description)", l))
+			fmt.Sprintf("CREATE VECTOR INDEX FOR (n:%s) ON (n.embedding) OPTIONS {dimension:%d, similarityFunction:'cosine'}", e.label, g.dims),
+			fmt.Sprintf("CREATE FULLTEXT INDEX FOR (n:%s) ON (%s)", e.label, e.fullText))
 	}
 
 	for _, statement := range statements {
@@ -163,7 +178,7 @@ func (g *Graph) PutNode(ctx context.Context, team uuid.UUID, n Node) error {
 
 	if n.Embedding != nil {
 		switch {
-		case !slices.Contains(embeddedLabels, n.Label):
+		case !slices.ContainsFunc(embeddedLabels, func(e embeddedLabel) bool { return e.label == n.Label }):
 			return fmt.Errorf("graph: a %s has no vector index, so its vector could never be searched", n.Label)
 		case len(n.Embedding) != g.dims:
 			return fmt.Errorf("graph: a vector of %d dimensions for an index of %d", len(n.Embedding), g.dims)
@@ -255,6 +270,30 @@ func (g *Graph) DeleteNode(ctx context.Context, team uuid.UUID, ref Ref) error {
 	return err
 }
 
+// UnlinkOthers deletes every edge of the given types that ends at to, except
+// one from keep. A node whose owner changed is linked to the new one first,
+// then unlinked from the rest, so it is never without an owner.
+func (g *Graph) UnlinkOthers(ctx context.Context, team uuid.UUID, to Ref, keep uuid.UUID, types ...EdgeType) error {
+	if len(types) == 0 {
+		return errors.New("graph: unlinking needs at least one edge type")
+	}
+	if err := named(string(to.Label)); err != nil {
+		return err
+	}
+	names := make([]string, len(types))
+	for i, t := range types {
+		if err := named(string(t)); err != nil {
+			return err
+		}
+		names[i] = string(t)
+	}
+
+	cypher := fmt.Sprintf("MATCH (f)-[e:%s]->(:%s {id: $id}) WHERE f.id <> $keep DELETE e",
+		strings.Join(names, "|"), to.Label)
+	_, err := g.run(ctx, team, false, cypher, map[string]any{"id": to.ID.String(), "keep": keep.String()})
+	return err
+}
+
 func (g *Graph) DropTeam(ctx context.Context, team uuid.UUID) error {
 	_, err := ordered(ctx, g.turn(team), func() (struct{}, error) {
 		return struct{}{}, g.db.SelectGraph(graphName(team)).Delete()
@@ -311,7 +350,8 @@ func (g *Graph) verifyIndexes(ctx context.Context, team uuid.UUID) error {
 		}
 	}
 
-	for _, l := range embeddedLabels {
+	for _, e := range embeddedLabels {
+		l := e.label
 		width, ok := widths[l]
 		switch {
 		case !ok:
@@ -509,10 +549,10 @@ func (g *Graph) View(ctx context.Context, team uuid.UUID, limit int) (Snapshot, 
 		return Snapshot{}, false, fmt.Errorf("graph: a view needs at least one node, and %d were asked for", limit)
 	}
 
-	res, err := g.run(ctx, team, true,
-		"MATCH (n) RETURN labels(n)[0], n.id, n.name, n.description, n.kind, n.model "+
-			"ORDER BY labels(n)[0], n.id LIMIT $limit",
-		map[string]any{"limit": limit + 1})
+	// A memory is read in Build > Memory, not drawn on the team's map.
+	cypher := fmt.Sprintf("MATCH (n) WHERE NOT n:%s RETURN labels(n)[0], n.id, n.name, n.description, n.kind, n.model "+
+		"ORDER BY labels(n)[0], n.id LIMIT $limit", LabelMemory)
+	res, err := g.run(ctx, team, true, cypher, map[string]any{"limit": limit + 1})
 	if absent(err) {
 		return Snapshot{}, false, nil
 	}

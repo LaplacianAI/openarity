@@ -441,6 +441,13 @@ type Memory struct {
 	UsedAt     *time.Time
 }
 
+type MemoryEmbedding struct {
+	MemoryID      uuid.UUID
+	Model         string
+	ContentSha256 []byte
+	Embedding     []float32
+}
+
 type MemoryRequest struct {
 	ID          uuid.UUID
 	TeamID      uuid.UUID

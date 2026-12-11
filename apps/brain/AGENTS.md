@@ -117,7 +117,7 @@ apps/brain/
   internal/approval/   the approval policy, pure: a call's class, allow, ask or deny, and the summary a person reads
   internal/discovery/  asking an MCP server for its tools, and what it may reach
   internal/mcpregistry/ looking MCP servers up in a registry with the official registry's API
-  internal/graph/      FalkorDB as an index over Postgres
+  internal/graph/      FalkorDB as an index over Postgres: agents, tools, skills, and an agent's and the team's memories (a person's and a conversation's are embedded into Postgres, never the graph)
     falkor.go          the client: one graph per team, nodes, edges, indexes
     params.go          query parameters, written here rather than by the library
     embed.go           vectors from the model router

@@ -60,6 +60,23 @@ func (q *Queries) ActiveInChain(ctx context.Context, arg ActiveInChainParams) ([
 	return items, nil
 }
 
+const deleteMemoryEmbedding = `-- name: DeleteMemoryEmbedding :exec
+DELETE FROM memory_embeddings e USING memories m
+WHERE e.memory_id = m.id AND m.team_id = $1 AND m.id = $2
+`
+
+type DeleteMemoryEmbeddingParams struct {
+	TeamID   uuid.UUID
+	MemoryID uuid.UUID
+}
+
+// Only the team's own: memory_embeddings has no team, so it is read through
+// memories. A memory deleted took its row with it, by cascade.
+func (q *Queries) DeleteMemoryEmbedding(ctx context.Context, arg DeleteMemoryEmbeddingParams) error {
+	_, err := q.db.Exec(ctx, deleteMemoryEmbedding, arg.TeamID, arg.MemoryID)
+	return err
+}
+
 const deleteUserMemory = `-- name: DeleteUserMemory :execrows
 DELETE FROM memories WHERE team_id = $1 AND id = $2 AND scope = 'user' AND user_id = $3
 `
@@ -146,6 +163,27 @@ func (q *Queries) GetMemory(ctx context.Context, arg GetMemoryParams) (Memory, e
 		&i.ChangedAt,
 		&i.UsedAt,
 	)
+	return i, err
+}
+
+const getMemoryEmbeddingFingerprint = `-- name: GetMemoryEmbeddingFingerprint :one
+SELECT model, content_sha256, cardinality(embedding)::int AS dimensions
+FROM memory_embeddings WHERE memory_id = $1
+`
+
+type GetMemoryEmbeddingFingerprintRow struct {
+	Model         string
+	ContentSha256 []byte
+	Dimensions    int32
+}
+
+// What a person's or a conversation's memory was last embedded from, so the
+// projector embeds it again only when the text, the model or its width
+// changed.
+func (q *Queries) GetMemoryEmbeddingFingerprint(ctx context.Context, memoryID uuid.UUID) (GetMemoryEmbeddingFingerprintRow, error) {
+	row := q.db.QueryRow(ctx, getMemoryEmbeddingFingerprint, memoryID)
+	var i GetMemoryEmbeddingFingerprintRow
+	err := row.Scan(&i.Model, &i.ContentSha256, &i.Dimensions)
 	return i, err
 }
 
@@ -585,5 +623,29 @@ WHERE id = ANY($1::uuid[])
 // When memories were last put in a prompt, at most once a day each.
 func (q *Queries) TouchMemories(ctx context.Context, ids []uuid.UUID) error {
 	_, err := q.db.Exec(ctx, touchMemories, ids)
+	return err
+}
+
+const upsertMemoryEmbedding = `-- name: UpsertMemoryEmbedding :exec
+INSERT INTO memory_embeddings (memory_id, model, content_sha256, embedding)
+VALUES ($1, $2, $3, $4::real[])
+ON CONFLICT (memory_id) DO UPDATE SET
+    model = EXCLUDED.model, content_sha256 = EXCLUDED.content_sha256, embedding = EXCLUDED.embedding
+`
+
+type UpsertMemoryEmbeddingParams struct {
+	MemoryID      uuid.UUID
+	Model         string
+	ContentSha256 []byte
+	Embedding     []float32
+}
+
+func (q *Queries) UpsertMemoryEmbedding(ctx context.Context, arg UpsertMemoryEmbeddingParams) error {
+	_, err := q.db.Exec(ctx, upsertMemoryEmbedding,
+		arg.MemoryID,
+		arg.Model,
+		arg.ContentSha256,
+		arg.Embedding,
+	)
 	return err
 }

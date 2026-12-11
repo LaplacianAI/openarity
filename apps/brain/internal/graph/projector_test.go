@@ -1112,7 +1112,7 @@ func TestAnEntityTheProjectorDoesNotKnowIsKeptAndReported(t *testing.T) {
 	}
 }
 
-// The five names in the switch are the five the constraint allows. Each is
+// The names in the switch are every name the constraint allows. Each is
 // written here by the trigger that owns it, never by this test, so a renamed
 // entity in a migration fails here.
 func TestTheProjectorKnowsEveryEntityTheTriggersWrite(t *testing.T) {
@@ -1120,6 +1120,7 @@ func TestTheProjectorKnowsEveryEntityTheTriggersWrite(t *testing.T) {
 
 	w := newWorld(t)
 	a := w.acme()
+	w.remember("repo", db.InsertMemoryParams{TeamID: a.team.ID, Scope: "agent", AgentID: &a.triage.ID, Text: "Issues go to the triage board."})
 	w.must(w.store.DeleteTeam(t.Context(), a.team.ID))
 
 	rows, err := w.sql.Query(t.Context(), "SELECT DISTINCT entity FROM graph_outbox ORDER BY entity")
