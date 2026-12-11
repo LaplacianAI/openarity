@@ -129,3 +129,83 @@ func TestOnlyAGetIsADownload(t *testing.T) {
 		t.Errorf("%d, Allow %q", w.Code, w.Header().Get("Allow"))
 	}
 }
+
+func put(t *testing.T, root, path string, body io.Reader, length int64) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/file?path="+url.QueryEscape(path), body)
+	r.ContentLength = length
+	Receive(w, r, root, quiet)
+	return w
+}
+
+// A file put is written whole at its path, relative to the root or absolute,
+// its directories made, and the answer says where and how large. Binary
+// bytes arrive as sent.
+func TestAFileIsReceivedWhole(t *testing.T) {
+	root := t.TempDir()
+	want := "\x89PNG\r\n\x1a\n\x00\xff"
+	w := put(t, root, "in/logo.png", strings.NewReader(want), int64(len(want)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	at := filepath.Join(root, "in", "logo.png")
+	if got, err := os.ReadFile(at); err != nil || string(got) != want {
+		t.Fatalf("wrote %q, %v", got, err)
+	}
+	if !strings.Contains(w.Body.String(), `"path":"`+at+`"`) || !strings.Contains(w.Body.String(), `"size":`+strconv.Itoa(len(want))) {
+		t.Errorf("answer %s", w.Body.String())
+	}
+
+	// Again, over it, absolute: replaced, keeping its mode.
+	if err := os.Chmod(at, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := put(t, root, at, strings.NewReader("v2"), 2); w.Code != http.StatusOK {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	info, _ := os.Stat(at)
+	if got, _ := os.ReadFile(at); string(got) != "v2" || info.Mode().Perm() != 0o600 {
+		t.Errorf("replaced with %q, mode %v", got, info.Mode().Perm())
+	}
+}
+
+// What cannot be put says why, as the room's own answer, and leaves nothing
+// behind: a directory, /proc, a body said or found to be too large.
+func TestAFileThatCannotBeReceivedSaysWhyAndLeavesNothing(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "dir"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		body       io.Reader
+		length     int64
+		status     int
+		says       string
+	}{
+		{"a directory", "dir", strings.NewReader("x"), 1, http.StatusUnprocessableEntity, "is a directory"},
+		{"proc", "/proc/self/environ", strings.NewReader("x"), 1, http.StatusUnprocessableEntity, "under /proc"},
+		{"no path", "", strings.NewReader("x"), 1, http.StatusUnprocessableEntity, "path is empty"},
+		{"said too large", "big.bin", strings.NewReader("x"), MaxDownload + 1, http.StatusRequestEntityTooLarge, "handed over up to"},
+		{"found too large", "big.bin", io.LimitReader(zeros{}, MaxDownload+1), -1, http.StatusRequestEntityTooLarge, "handed over up to"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := put(t, root, tc.path, tc.body, tc.length)
+			if w.Code != tc.status || w.Header().Get(ProblemHeader) != "1" || !strings.Contains(w.Body.String(), tc.says) {
+				t.Errorf("%d %q, mark %q", w.Code, w.Body.String(), w.Header().Get(ProblemHeader))
+			}
+		})
+	}
+	left, _ := filepath.Glob(filepath.Join(root, "*"))
+	if len(left) != 1 {
+		t.Errorf("left behind %v", left)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}

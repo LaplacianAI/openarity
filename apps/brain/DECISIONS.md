@@ -1308,6 +1308,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   earlier ones; one file read at a time, read by a client with the dial
   policy and no 8 MiB cap of its own (`discovery.RoomClient`); up to 100 MiB
   since F4b, below. A file an MCP tool returns stays at 25 MiB.
+- **A file of the conversation goes into the workspace with `put_file`.**
+  keep_file only went one way, so a person's file reached the model as an
+  image to look at and never the room: an agent asked to put a logo on a
+  canvas redrew it by eye. `put_file(id, path?)` streams the attachment from
+  the store (`objects.Encrypted.Open`) to the workspace role's `PUT /file`,
+  written beside its path and renamed, so a cut-off upload leaves nothing.
+  Only the workspace takes one: a command server's room is the server's,
+  shared by the team's sessions. Class `Room`, as Write: it changes only the
+  session's own room. Twenty a run, counted in the run's memory, as nothing
+  is recorded to count from; up to 100 MiB. The route is additive, so the
+  room contract stays 1: a room from an older image answers 405, which the
+  model is told as an image to rebuild, where a contract bump would refuse
+  every older own image outright. Copying every file in when the room starts
+  was turned down: it copies files nobody asked for, and misses those sent
+  after.
 - **Every object is written as v2, sealed in chunks (F4b).** v1 sealed a
   file as one GCM message, which opens only whole, so every read and write
   held the file. v2 is `"OAo2"`, a 32-byte salt, then 64 KiB chunks under a
