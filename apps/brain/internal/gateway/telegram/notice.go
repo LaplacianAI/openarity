@@ -66,3 +66,12 @@ func escapeMarkdown(s string) string {
 	}
 	return b.String()
 }
+
+// escapeWords writes words for a rich message that Sanitize reads after, as a
+// surface's label or a delegate's name: every Markdown punctuation character
+// is backslash-escaped, and < is written as the entity &lt;. Left as \<,
+// Sanitize would make it \&lt;, which reads as "&lt;"; left raw, Sanitize
+// skips it inside what it takes for a code span.
+func escapeWords(s string) string {
+	return strings.ReplaceAll(escapeMarkdown(s), `\<`, "&lt;")
+}

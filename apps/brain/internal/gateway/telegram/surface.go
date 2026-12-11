@@ -115,11 +115,3 @@ func canonicalInt(s string) (int, bool) {
 	}
 	return n, true
 }
-
-// escapeWords is escapeMarkdown for words Sanitize reads after them, as a
-// surface's are: a label or a name is words, never Markdown. It leaves < to
-// Sanitize, which writes it as &lt;; escaped here as well, the reader would
-// see "&lt;".
-func escapeWords(s string) string {
-	return strings.ReplaceAll(escapeMarkdown(s), `\<`, "<")
-}

@@ -125,6 +125,20 @@ func TestLabelsAndNamesAreWords(t *testing.T) {
 			`{"components":[{"id":"root","component":"Text","text":"x"}]}`, `a\<b`,
 			`a\\&lt;b:` + "\n\nx",
 		},
+		"a < between backticks": {
+			`{"components":[{"id":"root","component":"Text","text":"x"}]}`, "a`<foo>`b",
+			"a\\`&lt;foo\\>\\`b:\n\nx",
+		},
+		"a typed entity": {
+			`{"components":[{"id":"root","component":"ChoicePicker","label":"Tom &lt; Jerry",
+			  "options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]}`, "",
+			`Tom \&lt\; Jerry`,
+		},
+		"a < in an option of several": {
+			`{"components":[{"id":"root","component":"ChoicePicker","variant":"multipleSelection",
+			  "options":[{"label":"x<y","value":"a"},{"label":"` + "`<b>`" + `","value":"b"}]}]}`, "",
+			"1. x&lt;y\n2. \\`&lt;b\\>\\`\n\nReply with the numbers you want.",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := replyKeyboard(t, shownOut(t, tc.components, tc.by))[0]
@@ -135,6 +149,9 @@ func TestLabelsAndNamesAreWords(t *testing.T) {
 			// reader sees "&lt;"; an even run is backslashes, then a <.
 			if escapedTwice.MatchString(b.RichMessage.Markdown) {
 				t.Errorf("a < escaped twice shows as &lt;: %q", b.RichMessage.Markdown)
+			}
+			if strings.Contains(b.RichMessage.Markdown, "<") {
+				t.Errorf("a raw < reached Telegram: %q", b.RichMessage.Markdown)
 			}
 		})
 	}
