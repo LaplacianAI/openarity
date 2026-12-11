@@ -96,6 +96,35 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 	return i, err
 }
 
+const listChannelUsersOf = `-- name: ListChannelUsersOf :many
+SELECT DISTINCT cs.user_id FROM channel_senders cs
+JOIN users u ON u.id = cs.user_id
+WHERE cs.channel_id = $1 AND u.issuer = 'openarity:channel'
+ORDER BY cs.user_id
+`
+
+// ListChannelUsersOf is the channel users a channel's senders speak as,
+// whom deleting it, and its senders with it, may leave speaking as nobody.
+func (q *Queries) ListChannelUsersOf(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listChannelUsersOf, channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelsByTeam = `-- name: ListChannelsByTeam :many
 SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word,
     latest.last_message_at,
@@ -224,6 +253,30 @@ func (q *Queries) ListLiveChannelsOf(ctx context.Context, providers []string) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockChannel = `-- name: LockChannel :exec
+SELECT id FROM channels WHERE id = $1 FOR UPDATE
+`
+
+// LockChannel holds a channel being deleted, so no sender is bound to it
+// between reading its users and its delete: a bind shares it first.
+func (q *Queries) LockChannel(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockChannel, id)
+	return err
+}
+
+const shareChannel = `-- name: ShareChannel :one
+SELECT team_id FROM channels WHERE id = $1 FOR KEY SHARE
+`
+
+// ShareChannel is the first lock a sender's bind takes, the channel's, and
+// its team, whose lock the bind takes next (the order in store/members.go).
+func (q *Queries) ShareChannel(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, shareChannel, id)
+	var team_id uuid.UUID
+	err := row.Scan(&team_id)
+	return team_id, err
 }
 
 const updateChannel = `-- name: UpdateChannel :one

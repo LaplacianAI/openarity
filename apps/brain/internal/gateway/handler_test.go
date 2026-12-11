@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -205,6 +206,8 @@ func (f *fakeSecrets) Get(_ context.Context, path, key string) (string, error) {
 
 type fakeSink struct {
 	err error
+	// first is what the first Deliver answers, before err.
+	first error
 
 	batches [][]Delivery
 	channel Channel
@@ -213,6 +216,9 @@ type fakeSink struct {
 func (f *fakeSink) Deliver(_ context.Context, ch Channel, msgs []Delivery) error {
 	f.channel = ch
 	f.batches = append(f.batches, msgs)
+	if len(f.batches) == 1 && f.first != nil {
+		return f.first
+	}
 	return f.err
 }
 
@@ -239,6 +245,8 @@ type harness struct {
 	userID    uuid.UUID
 	// notifies mounts the provider as a Notifier, as Telegram is.
 	notifies bool
+	// logs is what the handler logged.
+	logs *bytes.Buffer
 }
 
 type notifyingProvider struct{ *hookProvider }
@@ -285,7 +293,8 @@ func (h *harness) mount(t *testing.T) {
 
 	h.mux = http.NewServeMux()
 	ingest := NewIngest(h.objects, h.objects, nil, discardLogger())
-	New(discardLogger(), h.store, h.secrets, registry, h.sink, ingest, h.store).Register(h.mux, nil)
+	h.logs = &bytes.Buffer{}
+	New(slog.New(slog.NewTextHandler(h.logs, nil)), h.store, h.secrets, registry, h.sink, ingest, h.store).Register(h.mux, nil)
 }
 
 func (h *harness) path() string {
@@ -806,6 +815,30 @@ func TestADeliveryToADeletedTeamIsRefusedNotRetried(t *testing.T) {
 
 	if rec := h.send(t, `{}`, true); rec.Code != http.StatusForbidden {
 		t.Errorf("status = %d, want 403", rec.Code)
+	}
+}
+
+// A sender moved to another user while their message was delivered is
+// asked for again, the retry resolving who they are now. That is expected,
+// so it is no error in the log, as a failed delivery is.
+func TestADeliveryWhoseSenderMovedIsRetried(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		err          error
+		level, never string
+	}{
+		{fmt.Errorf("deliver: %w", ErrSenderGone), "level=INFO", "level=ERROR"},
+		{errors.New("connection reset"), "level=ERROR", "level=INFO"},
+	} {
+		h := newHarness(t)
+		h.sink.err = tc.err
+		if rec := h.send(t, `{}`, true); rec.Code != http.StatusInternalServerError {
+			t.Errorf("%v: status = %d, want 500, so the provider sends it again", tc.err, rec.Code)
+		}
+		if logs := h.logs.String(); !strings.Contains(logs, tc.level) || strings.Contains(logs, tc.never) {
+			t.Errorf("%v: logged %q, want it at %s alone", tc.err, logs, tc.level)
+		}
 	}
 }
 

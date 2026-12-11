@@ -169,11 +169,14 @@ var final = []string{
 }
 
 // accepted reads chat.postMessage's answer: Slack says no with a 200 and
-// "ok": false. Its error is a code, never the token, so it is passed on.
+// "ok": false. Its error is a code, never the token, so it is passed on. A
+// missing scope also names the scope the call needed, so whoever reads the
+// error knows what to grant the app.
 func accepted(_ int, body []byte) error {
 	var a struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
+		OK     bool   `json:"ok"`
+		Error  string `json:"error"`
+		Needed string `json:"needed"`
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
 		return errors.New("slack's answer could not be read")
@@ -182,26 +185,48 @@ func accepted(_ int, body []byte) error {
 		return nil
 	}
 	code := clip(a.Error)
-	if slices.Contains(final, code) {
-		return fmt.Errorf("%w: slack said %s", gateway.ErrUnsendable, code)
+	said := code
+	if code == "missing_scope" && a.Needed != "" {
+		said += " (the app needs " + clipScopes(a.Needed) + ")"
 	}
-	return fmt.Errorf("slack said %s", code)
+	if slices.Contains(final, code) {
+		return fmt.Errorf("%w: slack said %s", gateway.ErrUnsendable, said)
+	}
+	return fmt.Errorf("slack said %s", said)
 }
 
 // clip keeps an error code to what a code is made of, so an answer cannot
 // write anything else into the reply's last error.
-func clip(code string) string {
+func clip(code string) string { return clipTo(code, maxCode, "_", "no reason") }
+
+// clipScopes keeps Slack's needed scopes to what scopes are made of, as clip
+// does a code: "files:write" or "chat:write,files:write".
+func clipScopes(scopes string) string {
+	return clipTo(scopes, maxScopes, "_:,.", "a scope Slack did not name")
+}
+
+const (
+	// maxCode is past Slack's longest error code.
+	maxCode = 64
+	// maxScopes is room for a few scopes, as a call needing more than one
+	// names them all.
+	maxScopes = 128
+)
+
+// clipTo keeps the lowercase letters, digits and extra characters of s, up
+// to most bytes, or empty when none are left.
+func clipTo(s string, most int, extra, empty string) string {
 	var b strings.Builder
-	for _, r := range code {
-		if b.Len() >= 64 {
+	for _, r := range s {
+		if b.Len() >= most {
 			break
 		}
-		if r == '_' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || strings.ContainsRune(extra, r) {
 			b.WriteRune(r)
 		}
 	}
 	if b.Len() == 0 {
-		return "no reason"
+		return empty
 	}
 	return b.String()
 }

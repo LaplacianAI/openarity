@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import type { Improvement } from "@/api/types";
+import { MEMORY_EXPECTS } from "@/lib/improvements";
 import { brain, choose, pageOf, type Seen, showAt, TEAM, team } from "@/test/brain";
 
 const { Route } = await import("@/routes/ui.improvements");
@@ -801,27 +802,314 @@ describe("tried on past runs", () => {
 });
 
 describe("a memory proposal", () => {
-  it("renders with no agent and no scope, naming whose memory it becomes", async () => {
-    brain({
-      ...team([...APPROVER, "memory:write"]),
-      ...lists([
-        proposal("m1", {
-          kind: "memory_new",
-          agent: null,
-          scope: null,
-          why: "Said in the release thread.",
-          changes: [{ field: "text", type: "text", before: null, after: "Prod runs on GKE." }],
-          memory: { scope: "team", owner: null, always: true, valid_until: null },
-          speaker: { id: "u1", name: "Priya" },
-          conversation: { id: "s1", kind: "group", channel: "#release", readable: true },
-        }),
-      ]),
+  /** What an element reads, its whitespace collapsed, as a person hears it. */
+  const words = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, " ").trim();
+  /** What a screen reader hears of an element: the arrows it skips left out. */
+  const spoken = (el: Element | null | undefined) => {
+    if (!el) return undefined;
+    const copy = el.cloneNode(true) as Element;
+    for (const hidden of copy.querySelectorAll("[aria-hidden]")) hidden.remove();
+    return words(copy);
+  };
+  /** The value beside a label in a list of terms, as it is heard. */
+  const termValue = (label: string) =>
+    spoken(screen.getByText(label, { selector: "dt" }).nextElementSibling);
+
+  const memoryProposal = (id: string, extra: Partial<Improvement>) =>
+    proposal(id, {
+      kind: "memory_new",
+      agent: null,
+      scope: null,
+      why: "Said in the release thread.",
+      hypothesis: MEMORY_EXPECTS,
+      changes: [
+        { field: "text", type: "text", before: null, after: "Prod runs on GKE." },
+        { field: "always", type: "value", before: "off", after: "on" },
+      ],
+      memory: {
+        text: "Prod runs on GKE.",
+        scope: "team",
+        owner: null,
+        always: true,
+        valid_until: null,
+      },
+      speaker: { id: "u1", name: "Priya" },
+      conversation: { id: "s1", kind: "group", channel: "#release", readable: true },
+      ...extra,
     });
+
+  const approver = () => team([...APPROVER, "memory:write"]);
+
+  it("renders with no agent and no scope, naming whose memory it becomes", async () => {
+    brain({ ...approver(), ...lists([memoryProposal("m0", {})]) });
     at();
     await screen.findByText(/Said in the release thread/);
     expect(screen.getByText("The team's memory")).toBeTruthy();
     expect(screen.getByText(/New memory/)).toBeTruthy();
     expect(screen.queryByText(/general/)).toBeNull();
     expect(screen.getByRole("button", { name: /Approve/ })).toBeTruthy();
+  });
+
+  it("reads a new fact as prose, says how it is used and who said it where, and leaves out the usual expectation", async () => {
+    brain({ ...approver(), ...lists([memoryProposal("m1", {})]) });
+    at();
+    const fact = await screen.findByText("Prod runs on GKE.");
+    // A fact is read as a sentence: never in mono, never in a diff.
+    expect(fact.closest("pre, code, .font-mono")).toBeNull();
+    // The label names the fact it stands over.
+    expect(fact.tagName).toBe("DD");
+    expect(words(fact.previousElementSibling)).toBe("Remembers");
+    expect(termValue("Used")).toBe("In every prompt");
+    expect(screen.queryByText("Holds until")).toBeNull();
+    expect(screen.queryByText(/Expects:/)).toBeNull();
+    const said = screen.getByText(/Said by/);
+    expect(words(said)).toBe("Said by Priya in a group conversation on #release");
+    expect(
+      within(said)
+        .getByRole("link", { name: "a group conversation on #release" })
+        .getAttribute("href"),
+    ).toBe("/ui/sessions/s1");
+  });
+
+  it("shows an expectation that is the proposer's own", async () => {
+    brain({
+      ...approver(),
+      ...lists([memoryProposal("m1b", { hypothesis: "Billing questions stop going to support." })]),
+    });
+    at();
+    expect(
+      await screen.findByText(/Expects: Billing questions stop going to support/),
+    ).toBeTruthy();
+  });
+
+  it("puts an edit's old fact above its new one, and says what its use was", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m2", {
+          kind: "memory_edit",
+          changes: [
+            {
+              field: "text",
+              type: "text",
+              before: "Prod runs on EKS.",
+              after: "Prod runs on GKE.",
+            },
+            { field: "always", type: "value", before: "off", after: "on" },
+            { field: "valid_until", type: "value", before: "none", after: "2026-12-31" },
+          ],
+          memory: {
+            text: "Prod runs on GKE.",
+            scope: "team",
+            owner: null,
+            always: true,
+            valid_until: "2026-12-31",
+          },
+        }),
+      ]),
+    });
+    at();
+    const now = await screen.findByText("Prod runs on EKS.");
+    const becomes = screen.getByText("Prod runs on GKE.");
+    expect(now.compareDocumentPosition(becomes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(words(now.previousElementSibling)).toBe("Now");
+    expect(words(becomes.previousElementSibling)).toBe("Becomes");
+    expect(termValue("Used")).toBe("was Found by search, now In every prompt");
+    expect(termValue("Holds until")).toBe("was no last day, now 31 Dec 2026");
+  });
+
+  it("shows the fact an edit keeps the wording of, when it changes only how it is used", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m6", {
+          kind: "memory_edit",
+          changes: [{ field: "always", type: "value", before: "on", after: "off" }],
+          memory: {
+            text: "Releases ship on Tuesdays.",
+            scope: "team",
+            owner: null,
+            always: false,
+            valid_until: null,
+          },
+        }),
+      ]),
+    });
+    at();
+    const fact = await screen.findByText("Releases ship on Tuesdays.");
+    expect(words(fact.previousElementSibling)).toBe("Keeps the wording");
+    expect(screen.queryByText("Now")).toBeNull();
+    expect(screen.queryByText("Becomes")).toBeNull();
+    expect(termValue("Used")).toBe("was In every prompt, now Found by search");
+  });
+
+  it("names the fact a drop forgets, and says nothing of a use it is losing", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m3", {
+          kind: "memory_drop",
+          changes: [
+            { field: "text", type: "text", before: "Deploys freeze on Fridays.", after: null },
+            { field: "always", type: "value", before: "on", after: "off" },
+          ],
+          memory: {
+            text: "Deploys freeze on Fridays.",
+            scope: "team",
+            owner: null,
+            always: true,
+            valid_until: null,
+          },
+        }),
+      ]),
+    });
+    at();
+    const fact = await screen.findByText("Deploys freeze on Fridays.");
+    expect(words(fact.previousElementSibling)).toBe("Forgets");
+    expect(screen.getByText(/Memory dropped/)).toBeTruthy();
+    expect(screen.queryByText("Used")).toBeNull();
+  });
+
+  it("says only where it was asked with no speaker, naming a conversation it cannot open", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m4", {
+          speaker: null,
+          // An id with readable false is still not a link: readable decides.
+          conversation: { id: "s9", kind: "direct", readable: false },
+        }),
+      ]),
+    });
+    at();
+    const asked = await screen.findByText(/Asked in/);
+    expect(words(asked)).toBe("Asked in a direct conversation");
+    expect(within(asked).queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/Said by/)).toBeNull();
+  });
+
+  it("takes a blank speaker for none", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m7", {
+          speaker: { id: "u2", name: "  " },
+          conversation: { kind: "direct", readable: false },
+        }),
+      ]),
+    });
+    at();
+    expect(words(await screen.findByText(/Asked in/))).toBe("Asked in a direct conversation");
+    expect(screen.queryByText(/Said by/)).toBeNull();
+  });
+
+  it("names the conversation a conversation's own memory belongs to", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m8", {
+          speaker: null,
+          memory: {
+            text: "Prod runs on GKE.",
+            scope: "conversation",
+            always: false,
+            valid_until: null,
+          },
+        }),
+      ]),
+    });
+    at();
+    const where = await screen.findByText(/Belongs to/);
+    expect(words(where)).toBe("Belongs to a group conversation on #release");
+    expect(screen.getByText("A conversation's memory")).toBeTruthy();
+  });
+
+  it("names the speaker alone with no conversation, and says nothing with neither", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m9", { conversation: null }),
+        memoryProposal("m10", { why: "Asked by nobody.", speaker: null, conversation: null }),
+      ]),
+    });
+    at();
+    expect(words(await screen.findByText(/Said by/))).toBe("Said by Priya");
+    const alone = (await screen.findByText(/Asked by nobody/)).closest("[data-improvement]");
+    expect(within(alone as HTMLElement).queryByText(/Said by|Asked in|Belongs to/)).toBeNull();
+  });
+
+  it("names a conversation it may open but has no id for, without a link", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m11", {
+          conversation: { kind: "thread", channel: "#ops", readable: true },
+        }),
+      ]),
+    });
+    at();
+    const said = await screen.findByText(/Said by/);
+    expect(words(said)).toBe("Said by Priya in a thread on #ops");
+    expect(within(said).queryByRole("link")).toBeNull();
+  });
+
+  it("names the speaker of a conversation's own memory, and where they said it", async () => {
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m12", {
+          memory: {
+            text: "Prod runs on GKE.",
+            scope: "conversation",
+            always: false,
+            valid_until: null,
+          },
+        }),
+      ]),
+    });
+    at();
+    expect(words(await screen.findByText(/Said by/))).toBe(
+      "Said by Priya in a group conversation on #release",
+    );
+    expect(screen.queryByText(/Belongs to/)).toBeNull();
+  });
+
+  it("keeps a fact's lines and shows its markup as text", async () => {
+    const raw = "<script>alert(1)</script>\nDeploys freeze on Fridays.";
+    brain({
+      ...approver(),
+      ...lists([
+        memoryProposal("m13", {
+          changes: [{ field: "text", type: "text", before: null, after: raw }],
+          memory: { text: raw, scope: "team", always: false, valid_until: null },
+        }),
+      ]),
+    });
+    at();
+    const fact = await screen.findByText((_, el) => el?.tagName === "DD" && el.textContent === raw);
+    expect(fact.querySelector("script")).toBeNull();
+    expect(fact.className).toContain("whitespace-pre-wrap");
+  });
+
+  it("withholds Approve without memory:write, and an agent's without agent:write too", async () => {
+    brain({
+      ...team(["improvement:approve"]),
+      ...lists([
+        memoryProposal("m5", {
+          agent: { id: "a1", name: "support-bot" },
+          memory: {
+            text: "Prod runs on GKE.",
+            scope: "agent",
+            owner: { id: "a1", name: "support-bot" },
+            always: false,
+          },
+        }),
+      ]),
+    });
+    at();
+    const note = await screen.findByText(/Approving this takes/);
+    expect(note.textContent).toContain("memory:write and agent:write");
+    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Reject/ })).toBeTruthy();
   });
 });

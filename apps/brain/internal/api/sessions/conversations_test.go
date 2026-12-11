@@ -243,6 +243,7 @@ func TestADeliveryThatFailsIsAServerError(t *testing.T) {
 	}{
 		"the database":     {errors.New("connection reset"), http.StatusInternalServerError},
 		"a deleted team":   {gateway.ErrTeamDeleted, http.StatusNotFound},
+		"a deleted sender": {gateway.ErrSenderGone, http.StatusUnauthorized},
 		"no dashboard row": {nil, http.StatusInternalServerError},
 	} {
 		t.Run(name, func(t *testing.T) {

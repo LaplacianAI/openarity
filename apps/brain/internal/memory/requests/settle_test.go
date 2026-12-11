@@ -720,3 +720,41 @@ func TestAnEndedCardWaitingIsNotTheSame(t *testing.T) {
 		t.Errorf("the model was shown the ended card:\n%s", got)
 	}
 }
+
+// The expectation is the sentence the dashboard matches to leave it out, on
+// every kind of memory proposal: changing it here without changing
+// MEMORY_EXPECTS there shows it again.
+func TestAProposalExpectsWhatTheDashboardLeavesOut(t *testing.T) {
+	cases := []struct {
+		kind       string
+		ask        string
+		correction bool
+		verdict    Verdict
+	}{
+		{"memory_new", "Deploys freeze on Fridays.", false, keep(relationNew, "Deploys freeze on Fridays.", "")},
+		{"memory_edit", "Prod moved to GKE.", false, keep(relationReplaces, "Prod runs on GKE.", "m1")},
+		{"memory_drop", "", true, keep(relationCorrects, "", "m1")},
+	}
+	for _, c := range cases {
+		t.Run(c.kind, func(t *testing.T) {
+			w := newWorld(t)
+			w.remember(t, memory.Owner{Scope: memory.Team}, "Prod runs on GCP.")
+			id := w.ask(t, "team", c.ask, c.correction)
+			w.answers(t, c.verdict)
+			w.sort(t, id)
+			f := w.finished(t, id)
+			if f.Proposal == nil {
+				t.Fatalf("finished = %+v, want proposed", f)
+			}
+			var kind, got string
+			w.scan(t, &kind, `SELECT kind FROM improvement_proposals WHERE id = $1`, *f.Proposal)
+			w.scan(t, &got, `SELECT hypothesis FROM improvement_proposals WHERE id = $1`, *f.Proposal)
+			if kind != c.kind {
+				t.Fatalf("proposal kind %s, want %s", kind, c.kind)
+			}
+			if got != "Runs that reach this memory know it without being told again." {
+				t.Errorf("hypothesis = %q, want the sentence the dashboard leaves out", got)
+			}
+		})
+	}
+}

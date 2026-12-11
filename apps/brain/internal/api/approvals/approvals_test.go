@@ -396,12 +396,13 @@ func TestADecidersRefusalIsItsStatus(t *testing.T) {
 		want int
 		body string
 	}{
-		"not allowed":  {err: errors.Join(ErrNotAllowed, errors.New("x")), none: true, want: http.StatusForbidden},
-		"not pending":  {err: ErrNotPending, row: db.Approval{ID: uuid.New(), Status: "denied"}, want: http.StatusConflict, body: "denied"},
-		"expired":      {err: ErrExpired, row: db.Approval{ID: uuid.New(), Status: "expired"}, want: http.StatusConflict, body: "expired"},
-		"gone":         {err: pgx.ErrNoRows, none: true, want: http.StatusNotFound},
-		"failed":       {err: errors.New("database down"), none: true, want: http.StatusInternalServerError},
-		"resume fails": {err: errors.New("enqueue refused"), row: db.Approval{ID: uuid.New(), Status: "approved"}, want: http.StatusOK, body: "approved"},
+		"not allowed":   {err: errors.Join(ErrNotAllowed, errors.New("x")), none: true, want: http.StatusForbidden},
+		"not pending":   {err: ErrNotPending, row: db.Approval{ID: uuid.New(), Status: "denied"}, want: http.StatusConflict, body: "denied"},
+		"expired":       {err: ErrExpired, row: db.Approval{ID: uuid.New(), Status: "expired"}, want: http.StatusConflict, body: "expired"},
+		"gone":          {err: pgx.ErrNoRows, none: true, want: http.StatusNotFound},
+		"answerer gone": {err: errors.Join(ErrAnswererGone, errors.New("x")), none: true, want: http.StatusUnauthorized},
+		"failed":        {err: errors.New("database down"), none: true, want: http.StatusInternalServerError},
+		"resume fails":  {err: errors.New("enqueue refused"), row: db.Approval{ID: uuid.New(), Status: "approved"}, want: http.StatusOK, body: "approved"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

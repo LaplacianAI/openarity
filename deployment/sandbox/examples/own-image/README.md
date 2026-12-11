@@ -10,7 +10,8 @@ its workspace, and its files reach the person through `keep_file` and
 
 1. **Its programs are already in a room image.** Lite has Node, Python, `uv`,
    git and curl; standard adds a browser, LibreOffice, poppler, pandoc,
-   ImageMagick, `ffmpeg`, Tesseract and Go (see [the room images](../../README.md)).
+   ImageMagick, `ffmpeg`, Tesseract and Go (see
+   [the room images](../../README.md)).
    Import the tool's skills, choose that image, and it works.
 2. **Its programs install in a few seconds.** A skill may tell the agent to
    `uvx` or `npx` them. That works on any image, but every new room downloads
@@ -44,8 +45,8 @@ Install as root, as the example does. A room runs unprivileged on a read-only
 root, so nothing can be installed later. Do not count on the image's `sandbox`
 user: sandboxd runs a room as 65534, and other providers may pick a user of
 their own. So leave what you install readable and runnable by any user, and
-nothing in `/home/sandbox`. Leave out `ENTRYPOINT` and `CMD`: the brain starts the room's
-command itself.
+nothing in `/home/sandbox`. Leave out `ENTRYPOINT` and `CMD`: the brain starts
+the room's command itself.
 
 Then save it. A team admin (the `team:settings` permission) opens Settings →
 Tools → Sandbox, chooses **Own** under Room image, and names the reference.
@@ -101,8 +102,9 @@ room contract at least the brain's, and that the example's programs run in
 the room:
 
 ```sh
-deployment/sandbox/examples/own-image/smoke.sh                 # FROM this checkout's lite image
-deployment/sandbox/examples/own-image/smoke.sh <base image>    # FROM a published one
+# FROM this checkout's lite image, or FROM a published one:
+deployment/sandbox/examples/own-image/smoke.sh
+deployment/sandbox/examples/own-image/smoke.sh <base image>
 ```
 
 For your own image, replace the commands in the script's last `docker exec`,

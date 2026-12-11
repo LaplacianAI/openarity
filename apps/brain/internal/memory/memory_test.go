@@ -597,3 +597,51 @@ func TestUseIsRecordedAtMostOnceADay(t *testing.T) {
 		t.Errorf("used_at %v was not moved on after two days", third)
 	}
 }
+
+// A memory about someone who is no user is not found, before their
+// membership is read: the user is locked first, as every path takes users
+// before memberships.
+func TestAMemoryAboutNobodyIsNotFound(t *testing.T) {
+	w := newWorld(t)
+	_, err := w.service.Add(t.Context(), w.team, Owner{Scope: User, UserID: uuid.New()}, Draft{Text: "Works in IST."}, w.person)
+	wantKind(t, err, NotFound)
+}
+
+// A channel user editing their own memory as they are removed waits in
+// turn as a member who logs in does: the edit takes the user before the
+// membership, as the removal locks a channel user first.
+func TestAChannelUsersEditAsTheyAreRemovedDoesNotDeadlock(t *testing.T) {
+	w := newWorld(t)
+	for i := range 20 {
+		var person uuid.UUID
+		w.scan(t, &person, `INSERT INTO users (issuer, subject) VALUES ('openarity:channel', $1) RETURNING id`, fmt.Sprintf("ch:%d", i))
+		w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, w.team, person)
+		mine := Owner{Scope: User, UserID: person}
+		m, err := w.service.Add(t.Context(), w.team, mine, Draft{Text: fmt.Sprintf("Works in IST, %d.", i)}, person)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var editErr, removeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, editErr = w.service.Edit(t.Context(), w.team, m.ID, Draft{Text: fmt.Sprintf("Works in CET, %d.", i)}, person)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			removeErr = w.store.RemoveMember(t.Context(), w.team, person)
+		}()
+		close(start)
+		wg.Wait()
+		if removeErr != nil {
+			t.Fatalf("round %d: RemoveMember: %v", i, removeErr)
+		}
+		if editErr != nil && KindOf(editErr) != NotFound {
+			t.Fatalf("round %d: Edit: %v", i, editErr)
+		}
+	}
+}

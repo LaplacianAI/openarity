@@ -117,8 +117,12 @@ type gate struct {
 	outcome, pause string
 	// busy is its last run still working: a schedule skips the time, a
 	// watcher holds the change.
-	busy    bool
-	session db.Session
+	busy bool
+	// makerBusy is its maker's user held by a bind moving their sender,
+	// which waits for this trigger's row: a schedule's fire tries again
+	// shortly, a watcher holds the change as it does for a busy run.
+	makerBusy bool
+	session   db.Session
 }
 
 // gateOf runs the checks every run a trigger starts passes, in order, as a
@@ -129,6 +133,17 @@ type gate struct {
 func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Time) (gate, error) {
 	if t.maker == nil {
 		return gate{outcome: skippedMaker, pause: MakerGone}, nil
+	}
+	// The maker's user is held before any row naming them is written, as
+	// every path takes users before their rows (store/members.go). A bind
+	// moving the maker's sender holds them and waits for this trigger's row,
+	// which this transaction holds, so this one does not wait for it.
+	held, err := tryHoldUser(ctx, q, *t.maker)
+	if err != nil {
+		return gate{}, fmt.Errorf("hold the %s's maker: %w", t.noun, err)
+	}
+	if !held {
+		return gate{makerBusy: true}, nil
 	}
 	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: t.team, UserID: *t.maker, Action: runWrite})
 	if err != nil {
@@ -178,4 +193,38 @@ func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Ti
 		return gate{}, fmt.Errorf("check the %s's last run: %w", t.noun, err)
 	}
 	return gate{session: session}, nil
+}
+
+// tryHoldUser takes a key share on a user without waiting, for a path that
+// already holds a trigger's row a bind may wait on. False is a user a bind
+// holds, or one deleted.
+func tryHoldUser(ctx context.Context, q *db.Queries, user uuid.UUID) (bool, error) {
+	_, err := q.TryKeyShareUser(ctx, user)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// holdTaker holds the person taking a schedule or watcher over, before its
+// rows are rewritten to name them (the order in store/members.go). The
+// trigger's row is already held, so a bind holding them is not waited for:
+// the take-over is refused, to be tried again. SKIP LOCKED finds no row for
+// a deleted user either; that one is told so, as trying again cannot help.
+func holdTaker(ctx context.Context, q *db.Queries, user uuid.UUID) error {
+	held, err := tryHoldUser(ctx, q, user)
+	if err != nil {
+		return fmt.Errorf("hold the person taking over: %w", err)
+	}
+	if held {
+		return nil
+	}
+	_, err = q.GetUser(ctx, user)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return refuse(Forbidden, "your account no longer exists; sign in again")
+	}
+	if err != nil {
+		return fmt.Errorf("read the person taking over: %w", err)
+	}
+	return refuse(Conflict, "your account is being changed right now; try again in a moment")
 }

@@ -208,6 +208,32 @@ func (q *Queries) FileReplyExists(ctx context.Context, arg FileReplyExistsParams
 	return column_1, err
 }
 
+const getFileReplyStatus = `-- name: GetFileReplyStatus :one
+SELECT status, last_error FROM replies
+WHERE run_id = $1::uuid AND call_id = $2::text AND kind = 'file'
+`
+
+type GetFileReplyStatusParams struct {
+	RunID  uuid.UUID
+	CallID string
+}
+
+type GetFileReplyStatusRow struct {
+	Status    string
+	LastError *string
+}
+
+// What became of a call's file reply so far: pending while it is being sent
+// or waits for a retry, then sent or failed. send_file reads it to tell the
+// model what happened rather than that the file was queued. Rides
+// replies_one_per_file_call.
+func (q *Queries) GetFileReplyStatus(ctx context.Context, arg GetFileReplyStatusParams) (GetFileReplyStatusRow, error) {
+	row := q.db.QueryRow(ctx, getFileReplyStatus, arg.RunID, arg.CallID)
+	var i GetFileReplyStatusRow
+	err := row.Scan(&i.Status, &i.LastError)
+	return i, err
+}
+
 const getReplyFile = `-- name: GetReplyFile :one
 SELECT a.team_id, a.object_key, a.filename, a.media_type, a.size_bytes
 FROM replies r

@@ -29,6 +29,8 @@ func (d decider) Decide(ctx context.Context, a approvals.Answer) (db.Approval, e
 		err = errors.Join(approvals.ErrNotPending, err)
 	case errors.Is(err, runtime.ErrExpired):
 		err = errors.Join(approvals.ErrExpired, err)
+	case errors.Is(err, runtime.ErrAnswererGone):
+		err = errors.Join(approvals.ErrAnswererGone, err)
 	}
 	return row, err
 }

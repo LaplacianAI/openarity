@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -362,6 +363,17 @@ func TestAStoreFailureIsToldPlainly(t *testing.T) {
 	}
 	if !errors.Is(err, cause) {
 		t.Error("the store's error is not the cause")
+	}
+}
+
+// A run for a person deleted since it began, as a sender's move deletes the
+// channel user it leaves, is told so: trying again names them again.
+func TestARequestForAPersonGoneSaysSo(t *testing.T) {
+	f := newRememberFixture()
+	f.store.fail = &pgconn.PgError{Code: "23503", ConstraintName: RequestUserFK}
+	_, err := f.call(t, f.direct(), map[string]any{"text": "I work in IST.", "scope": "user"})
+	if err == nil || !strings.Contains(err.Error(), "no longer a user") || strings.Contains(err.Error(), "try again") {
+		t.Errorf("err = %v, want the person gone, not a retry", err)
 	}
 }
 

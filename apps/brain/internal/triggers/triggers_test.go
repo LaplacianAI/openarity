@@ -310,6 +310,83 @@ func TestAFireStartsOneRunInTheSchedulesConversationAsItsMaker(t *testing.T) {
 	}
 }
 
+// holdUser is a bind moving a user's sender, from another connection: it
+// holds the user as LockUsers does until the test lets go.
+func (w *world) holdUser(t *testing.T, id uuid.UUID) pgx.Tx {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), w.raw.Config().ConnString())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(t.Context())) })
+	tx, err := conn.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	if _, err := tx.Exec(t.Context(), `SELECT id FROM users WHERE id = $1 FOR UPDATE`, id); err != nil {
+		t.Fatalf("hold the user: %v", err)
+	}
+	return tx
+}
+
+// within runs f, failing the test rather than hanging it when f waits on a
+// lock it should have let go of.
+func within(t *testing.T, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waited for the held user instead of letting go")
+		return nil
+	}
+}
+
+// A bind moving the maker's sender holds their user and then waits for the
+// schedule's row, which a fire holds from its claim. So the fire does not
+// wait for the user: it lets go, uncounted, and fires on its next try. Run
+// now says to try again.
+func TestAFireWhoseMakerABindHoldsFiresOnItsNextTry(t *testing.T) {
+	w := newWorld(t)
+	v := w.make(t, hourly("summary"))
+	w.clock = *v.NextFireAt
+	bind := w.holdUser(t, w.maker)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.firer.FireDue(t.Context(), 100, time.Minute)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("FireDue: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fire waited for the bind holding its maker")
+	}
+	if n := w.count(t, `SELECT count(*) FROM runs WHERE session_id = $1`, v.SessionID); n != 0 {
+		t.Errorf("%d runs started while the maker was held, want 0", n)
+	}
+	if n := w.count(t, `SELECT consecutive_failures FROM schedules WHERE id = $1`, v.ID); n != 0 {
+		t.Errorf("consecutive_failures = %d, want 0: a held maker is not the schedule's failure", n)
+	}
+	_, err := w.service.RunNow(t.Context(), w.who(), Ref{ID: v.ID})
+	kindIs(t, err, Conflict, "being moved")
+
+	if err := bind.Rollback(t.Context()); err != nil {
+		t.Fatalf("let the maker go: %v", err)
+	}
+	w.clock = w.clock.Add(retryAfter)
+	if fired, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil || fired != 1 {
+		t.Fatalf("FireDue after the bind = %d, %v; want 1", fired, err)
+	}
+	w.onlyRun(t, v.ID)
+}
+
 // Two workers on one due schedule fire it once: SKIP LOCKED keeps the second
 // off the row, and the fire's key is the last guard.
 func TestTwoWorkersFireATimeOnce(t *testing.T) {
@@ -430,8 +507,24 @@ func TestAMakerWhoMayNoLongerRunPausesTheSchedule(t *testing.T) {
 		t.Errorf("fires = %v", f)
 	}
 
-	// An admin takes it over and resumes it as themselves.
+	// An admin takes it over and resumes it as themselves; not while a bind
+	// holds them, which is refused rather than waited for, as the schedule's
+	// row is already held.
 	admin := Who{Team: w.team, User: w.other, Manage: true}
+	bind := w.holdUser(t, w.other)
+	err = within(t, func() error { _, err := w.service.TakeOver(t.Context(), admin, Ref{ID: v.ID}); return err })
+	kindIs(t, err, Conflict, "try again in a moment")
+	var maker uuid.UUID
+	w.scan(t, &maker, `SELECT created_by FROM schedules WHERE id = $1`, v.ID)
+	if maker != w.maker {
+		t.Fatalf("a refused take-over made %s its maker", maker)
+	}
+	if err := bind.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Someone no longer a user is told so, not to try again.
+	_, err = w.service.TakeOver(t.Context(), Who{Team: w.team, User: uuid.New(), Manage: true}, Ref{ID: v.ID})
+	kindIs(t, err, Forbidden, "no longer exists")
 	if _, err := w.service.TakeOver(t.Context(), admin, Ref{ID: v.ID}); err != nil {
 		t.Fatalf("TakeOver: %v", err)
 	}

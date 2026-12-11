@@ -1051,7 +1051,8 @@ export type TeamSettingsRequest = {
     room_image?: RoomImage;
     /**
      * With `room_image` own: the image's reference, as Docker reads one
-     * (registry/path:tag or an @sha256 digest), 1 to 255 bytes. Left out, the
+     * (registry/path:tag or an @sha256 digest), 1 to 255 characters (ASCII,
+     * so also 255 bytes). Left out, the
      * stored one stays while the image stays own; refused with any other
      * image, which forgets the stored one.
      */
@@ -1322,6 +1323,8 @@ export type Improvement = {
 };
 
 export type ImprovementMemory = {
+  /** The fact, whole: the one it makes, or the one it drops; sent even when an edit keeps the wording. */
+  text: string;
   scope: "team" | "agent" | "conversation";
   /** The agent of an agent's memory; null for the team's and a conversation's. */
   owner?: NamedRef | null;

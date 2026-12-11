@@ -3385,15 +3385,17 @@ describe("writing in a conversation", () => {
   it("names a clip as a file to download when its bytes can't be read", async () => {
     const webm = { id: "v1", filename: "demo.webm", media_type: "video/webm", size: 2048 };
     const { media } = await clips([webm], { status: 404, text: "gone" });
+    // The status is there, empty, before anything happens, so what it says next is announced.
+    const status = within(media).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
     await userEvent.click(within(media).getByRole("button", { name: "Play demo.webm" }));
     // One chip that downloads: no player, nothing left loading.
     await waitFor(() => expect(labels(media)).toEqual(["Download demo.webm"]));
     expect(media.querySelector("video")).toBeNull();
     // The focus play lost goes to it, and why is said.
     expect(within(media).getByRole("button", { name: "Download demo.webm" })).toHaveFocus();
-    expect(within(media).getByRole("status")).toHaveTextContent(
-      "demo.webm could not be played. Download it instead.",
-    );
+    expect(within(media).getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("demo.webm could not be played. Download it instead.");
   });
 
   // A clip of 100 MB takes a while: what is said and what may be pressed
@@ -3424,6 +3426,30 @@ describe("writing in a conversation", () => {
     expect(fetched("v1")).toHaveLength(1);
   });
 
+  // While one copy of a file loads, the other's download waits too; and a
+  // click anywhere meanwhile keeps the focus where the person put it.
+  it("holds a twin's download while the bytes come, and keeps the focus off after a click", async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { media, fetched } = await clips([MP4, MP4], async () => {
+      await gate;
+      return { text: "CLIP" };
+    });
+    const [first] = within(media).getAllByRole("button", { name: "Play demo.mp4" });
+    await userEvent.click(first as HTMLElement);
+    for (const download of within(media).getAllByRole("button", { name: "Download demo.mp4" })) {
+      expect(download).toBeDisabled();
+    }
+    // A click that takes no focus, as a button's does in Safari: the person moved on all the same.
+    fireEvent.pointerDown(document.body);
+    open();
+    const video = await within(media).findByLabelText("demo.mp4", { selector: "video" });
+    expect(video).not.toHaveFocus();
+    expect(fetched("v1")).toHaveLength(1);
+  });
+
   // The same file sent twice shares its bytes, and plays only where pressed.
   it("plays a file sent twice only where its play was pressed", async () => {
     const { media, fetched } = await clips([MP4, MP4]);
@@ -3431,8 +3457,12 @@ describe("writing in a conversation", () => {
     await userEvent.click(first as HTMLElement);
     await within(media).findByLabelText("demo.mp4", { selector: "video" });
     expect(media.querySelectorAll("video")).toHaveLength(1);
-    expect(second).toBeInTheDocument();
+    // The other is still play, waiting for nothing.
+    expect(second).toBeEnabled();
+    expect(second).not.toHaveAttribute("aria-busy");
     expect(fetched("v1")).toHaveLength(1);
+    // Only the pressed one made a URL for the bytes.
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   });
 
   it("names a clip as a file to download when the browser can't play it", async () => {
@@ -3441,6 +3471,8 @@ describe("writing in a conversation", () => {
     fireEvent.error(await within(media).findByLabelText("demo.mp4", { selector: "video" }));
     await waitFor(() => expect(labels(media)).toEqual(["Download demo.mp4"]));
     expect(media.querySelector("video")).toBeNull();
+    // The player had the focus; it goes to the chip that downloads, not to the body.
+    expect(within(media).getByRole("button", { name: "Download demo.mp4" })).toHaveFocus();
   });
 
   it("names a picture as a file when its bytes can't be read", async () => {

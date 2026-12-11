@@ -40,6 +40,8 @@ var (
 	ErrNotAllowed = errors.New("you may not answer this request")
 	ErrNotPending = errors.New("the request is already answered")
 	ErrExpired    = errors.New("the request expired before it was answered")
+	// ErrAnswererGone is the caller's user deleted while they answered.
+	ErrAnswererGone = errors.New("the person answering is no longer a user")
 )
 
 // An Answer is one person's yes or no, as the handler read it.
@@ -197,6 +199,8 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, h.logger, http.StatusConflict, view(got))
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "not found", http.StatusNotFound)
+	case errors.Is(err, ErrAnswererGone):
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	case err != nil && got.ID != uuid.Nil:
 		// Answered and recorded; only handing the run back failed, and the
 		// sweep starts it within a minute.

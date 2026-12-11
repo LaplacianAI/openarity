@@ -132,6 +132,12 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	// The caller's own user, deleted while they were sending: who they signed
+	// in as is no one now.
+	if errors.Is(err, gateway.ErrSenderGone) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to deliver the message", err)
 		return

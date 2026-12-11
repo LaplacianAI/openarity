@@ -1,10 +1,12 @@
 package store
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -61,6 +63,25 @@ func TestAFileIsOneReplyForItsCall(t *testing.T) {
 			t.Errorf("FileReplyExists(%s) = %v, %v; want %v", call, got, err, want)
 		}
 	}
+
+	// send_file waits on the status: pending until the sender settles it,
+	// and a call that wrote none has none.
+	status := func(call string) (db.GetFileReplyStatusRow, error) {
+		return s.GetFileReplyStatus(t.Context(), db.GetFileReplyStatusParams{RunID: r.ID, CallID: call})
+	}
+	if st, err := status("call-1"); err != nil || st.Status != "pending" || st.LastError != nil {
+		t.Errorf("status of a queued file = %+v, %v; want pending", st, err)
+	}
+	if _, err := status("call-3"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("status of a call that wrote none: err %v, want no rows", err)
+	}
+	if n, err := s.GiveUpReply(t.Context(), db.GiveUpReplyParams{ID: got.ID, Attempts: got.Attempts, Error: "unsendable: slack said missing_scope"}); err != nil || n != 1 {
+		t.Fatalf("GiveUpReply = %d, %v", n, err)
+	}
+	if st, err := status("call-1"); err != nil || st.Status != "failed" || st.LastError == nil || *st.LastError != "unsendable: slack said missing_scope" {
+		t.Errorf("status of a file given up = %+v, %v; want failed with its error", st, err)
+	}
+
 	f, err := s.GetReplyFile(t.Context(), got.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -193,7 +193,8 @@ function RoomImageChoice({
   onChange: (patch: Partial<SettingsDraft>) => void;
 }) {
   const replaces = view.replacesRooms && !providerChanged;
-  const bytes = new TextEncoder().encode(ownImage.trim()).length;
+  // A reference is ASCII, so characters are what the limit counts.
+  const typed = [...ownImage.trim()].length;
   return (
     <div className="space-y-4 border-t border-rule pt-4">
       <h3 className="text-sm font-medium">Rooms</h3>
@@ -217,7 +218,9 @@ function RoomImageChoice({
         <Field
           label="Image reference"
           htmlFor="settings-own-image"
-          limit={bytes > OWN_IMAGE_COUNT_FROM ? `${bytes} of ${OWN_IMAGE_MAX_BYTES} bytes` : null}
+          limit={
+            typed > OWN_IMAGE_COUNT_FROM ? `${typed} of ${OWN_IMAGE_MAX_BYTES} characters` : null
+          }
           hint="Build it from one of ours, at this version of Openarity, and push it where your sandbox can pull it. A room from an older build is refused until you build it again."
           error={ownImageProblem(ownImage)}
         >
