@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // A channel user's own request, finished while a sender's bind holds them:
@@ -58,9 +59,7 @@ func TestAFinishDuringABindOfItsPersonWaitsRatherThanDeadlocks(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() { done <- w.sorter.Finish(context.WithoutCancel(t.Context()), id, o) }()
-			eventually(t, "the finish waits on the bind", func() bool {
-				return w.count(t, `SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, pid) > 0
-			})
+			storetest.WaitBlockedOn(t, w.store.Pool(), int(pid), "the finish waits on the bind")
 
 			// The bind, as BindSender settles a lost channel user: their rows
 			// carried, or not, then their membership and the user deleted.

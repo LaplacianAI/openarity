@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // bindCarryingRuns is a sender's bind moving the run's user to another:
@@ -55,18 +56,7 @@ func bindCarryingRuns(t *testing.T, a waitingRun) (pgx.Tx, int32, uuid.UUID) {
 func finishBind(t *testing.T, a waitingRun, bind pgx.Tx, pid int32, to uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var n int
-		if err := a.raw.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("nothing waited on the bind")
-		}
-	}
+	storetest.WaitBlockedOn(t, a.raw, int(pid), "nothing waited on the bind")
 	if err := db.New(bind).CarryUser(ctx, db.CarryUserParams{FromUser: a.user, ToUser: to}); err != nil {
 		t.Fatalf("the bind carrying the conversation: %v", err)
 	}

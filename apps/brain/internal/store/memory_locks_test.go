@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // heldAsAFinish is a transaction holding a person's team, their user and
@@ -43,13 +44,7 @@ func heldAsAFinish(t *testing.T, s *Store, team, user uuid.UUID) (pgx.Tx, int) {
 // test when none ever does.
 func waitBlockedOn(t *testing.T, s *Store, pid int, what string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for count(t, s, `SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, pid) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: never", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	storetest.WaitBlockedOn(t, s.pool, pid, what)
 }
 
 // A removal from the team, run as RemoveMember runs it, while a person's
