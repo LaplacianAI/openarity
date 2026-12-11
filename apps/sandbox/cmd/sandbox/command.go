@@ -66,8 +66,9 @@ const usage = `usage: sandbox shim [--listen ADDR] -- COMMAND [ARGS...]
          SANDBOXD_DISK_BUDGET (optional)
          SANDBOXD_IMAGES: the image prefixes a room may run, comma-separated
          (default ghcr.io/laplacianai/openarity-sandbox); SANDBOXD_PULL: images
-         to pull in the background at start, each one allowed (optional);
-         sandboxd pulls an allowed image it does not have
+         to pull in the background at start if missing and always keep, each
+         one allowed and never moving, such as a digest (optional); sandboxd
+         pulls an allowed image it does not have
 
   shim   serve an MCP server that speaks stdio over Streamable HTTP, at /mcp;
          SHIM_TOKEN is the bearer token every caller must send; SHIM_EXIT_FILE

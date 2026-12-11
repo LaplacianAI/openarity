@@ -58,7 +58,7 @@
 #   # A new workspace that does not fit deletes the stopped one stopped longest, of any team; running rooms never.
 #   SANDBOXD_DISK_BUDGET=8589934592          # bytes, every workspace's disk, stopped ones too; default 8 GiB
 #   SANDBOXD_IMAGES=ghcr.io/laplacianai/openarity-sandbox   # optional, the default; allows :*-standard too
-#   SANDBOXD_PULL=ghcr.io/laplacianai/openarity-sandbox:latest,ghcr.io/laplacianai/openarity-sandbox:latest-standard   # optional; the standard one is about 4 GB unpacked
+#   SANDBOXD_PULL=ghcr.io/laplacianai/openarity-sandbox@sha256:<digest>   # optional; only references that never move, see below
 #
 # SANDBOXD_IMAGES is the only place a room's image may come from: a comma
 # separated list of repository prefixes, with no tag. A create for any other
@@ -66,13 +66,13 @@
 # run an arbitrary image. A team's own room image runs only once its
 # repository is listed here too: see deployment/sandbox/examples/own-image.
 # SANDBOXD_PULL lists full references (each under SANDBOXD_IMAGES) that
-# sandboxd pulls in the background when it starts, so the first room does not
-# wait for the download; a failure is only logged. Pruning runs after a pull
-# and once after these start-up pulls. What sandboxd pulled or found in the
-# last day is kept, in memory only: after a restart only images a room or
-# SANDBOXD_PULL names are kept, so list both the standard and lite variants
-# there. Every image under SANDBOXD_IMAGES is pruned: name room-image
-# repositories only (apps/sandbox/AGENTS.md has the rule).
+# sandboxd pulls in the background at start, if missing; a failure is only
+# logged. Pruning keeps what a room names and what sandboxd used in the last
+# day (a restart forgets the day; the next room then pulls once).
+# SANDBOXD_PULL is only for references that never move, such as a digest: a
+# :latest there goes stale and is kept for good. Every image under
+# SANDBOXD_IMAGES is pruned, so name room-image repositories only, and keep
+# teams' own images in a registry. The rule is in apps/sandbox/AGENTS.md.
 #
 # SANDBOXD_BIND is an address the brain's containers can reach and the
 # internet cannot: a private interface or a tailnet address, never 0.0.0.0.

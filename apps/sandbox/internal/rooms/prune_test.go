@@ -460,8 +460,8 @@ func TestAnAskWhileAPruneRunsIsOnePruneAfterIt(t *testing.T) {
 }
 
 // After a restart nothing remembers what was used, so a sibling image only
-// a use kept is removed by the first prune: the docs say to list both in
-// SANDBOXD_PULL.
+// a use kept is removed by the first prune; the next room start that needs
+// it pulls it again.
 func TestAfterARestartOnlyWhatIsNamedIsKept(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
