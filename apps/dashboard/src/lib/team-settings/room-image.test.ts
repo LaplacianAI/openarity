@@ -178,6 +178,10 @@ describe("ownImageProblem", () => {
     for (const ref of ["Acme/Room", "ghcr.io/acme/room:", "room@sha256:abc", "a b", "-room"]) {
       expect(ownImageProblem(ref), ref).toMatch(/not an image reference/);
     }
-    expect(ownImageProblem(`r/${"a".repeat(254)}`)).toMatch(/at most 255/);
+    // The limit is the brain's, in bytes: 255 is kept, 256 is not.
+    expect(ownImageProblem(`r/${"a".repeat(253)}`)).toBeNull();
+    expect(ownImageProblem(`r/${"a".repeat(254)}`)).toMatch(/at most 255 bytes/);
+    // A letter outside English takes two bytes, so 130 of them are over.
+    expect(ownImageProblem("é".repeat(130))).toMatch(/at most 255 bytes/);
   });
 });

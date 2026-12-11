@@ -1045,12 +1045,15 @@ export type TeamSettingsRequest = {
     workspace_size?: WorkspaceSize | null;
     /**
      * Left out, the stored image stays. `standard` is refused with a template
-     * of the team's own, and with a workspace size under 768 MB.
+     * of the team's own, and with a workspace size under 768 MB; `own` with a
+     * template too, and without an `own_image` sent or stored.
      */
     room_image?: RoomImage;
     /**
-     * With `room_image` own: the image's reference. Left out, the stored one
-     * stays while the image stays own; leaving own clears it.
+     * With `room_image` own: the image's reference, as Docker reads one
+     * (registry/path:tag or an @sha256 digest), 1 to 255 bytes. Left out, the
+     * stored one stays while the image stays own; refused with any other
+     * image, which forgets the stored one.
      */
     own_image?: string;
   };
