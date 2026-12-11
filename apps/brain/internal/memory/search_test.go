@@ -62,6 +62,8 @@ func TestAPersonsSearchFindsOnlyTheirOwnSearchableMemories(t *testing.T) {
 	w.exec(t, `UPDATE memories SET always = true WHERE id = $1`, always)
 	ended := w.keep(t, "user", "user_id", &w.person, "On leave until December.", []float32{1, 0})
 	w.exec(t, `UPDATE memories SET valid_until = $2 WHERE id = $1`, ended, w.clock.AddDate(0, 0, -1))
+	lastDay := w.keep(t, "user", "user_id", &w.person, "In Pune today.", []float32{-1, 0})
+	w.exec(t, `UPDATE memories SET valid_until = $2 WHERE id = $1`, lastDay, w.clock)
 	dropped := w.keep(t, "user", "user_id", &w.person, "Used to work in PST.", []float32{1, 0})
 	w.exec(t, `UPDATE memories SET status = 'dropped' WHERE id = $1`, dropped)
 	w.keep(t, "user", "user_id", &w.person, "Not embedded yet.", nil)
@@ -69,8 +71,9 @@ func TestAPersonsSearchFindsOnlyTheirOwnSearchableMemories(t *testing.T) {
 	w.exec(t, `INSERT INTO memory_embeddings (memory_id, model, content_sha256, embedding) VALUES ($1, 'old-model', '\x00', '{1,0}')`, other)
 
 	found := w.searchOwn(t, nil, &w.person, 10)
-	if got, want := textsOf(found), []string{"Works in IST.", "Prefers short answers.", "Likes tea."}; !slices.Equal(got, want) {
-		t.Errorf("found %q, want %q", got, want)
+	// One ending today is still true today; it scores worst here.
+	if got, want := textsOf(found), []string{"Works in IST.", "Prefers short answers.", "Likes tea.", "In Pune today."}; !slices.Equal(got, want) {
+		t.Fatalf("found %q, want %q", got, want)
 	}
 	if found[0].Score < 0.999 || found[0].Scope != User {
 		t.Errorf("the best is %+v, want a user memory scoring 1", found[0])
@@ -91,12 +94,23 @@ func TestAConversationsSearchFindsOnlyItsOwn(t *testing.T) {
 	}
 }
 
-// A run for nobody's own memory, a delegate's, asks nothing.
+// A run for nobody's own memory, a delegate's, asks nothing; nor does a
+// search for fewer than one.
 func TestARunForNobodysMemoryFindsNoneAndAsksNothing(t *testing.T) {
-	asked := 0
-	found, err := SearchOwn(t.Context(), countingSearcher{&asked}, db.ListOwnSearchMemoriesParams{}, []float32{1}, 10)
-	if err != nil || len(found) != 0 || asked != 0 {
-		t.Errorf("found %v, err %v, asked %d times; want none and no query", found, err, asked)
+	person := uuid.New()
+	for name, c := range map[string]struct {
+		p     db.ListOwnSearchMemoriesParams
+		limit int
+	}{
+		"nobody's":      {db.ListOwnSearchMemoriesParams{}, 10},
+		"a limit of 0":  {db.ListOwnSearchMemoriesParams{UserID: &person}, 0},
+		"a limit of -1": {db.ListOwnSearchMemoriesParams{UserID: &person}, -1},
+	} {
+		asked := 0
+		found, err := SearchOwn(t.Context(), countingSearcher{&asked}, c.p, []float32{1}, c.limit)
+		if err != nil || len(found) != 0 || asked != 0 {
+			t.Errorf("%s: found %v, err %v, asked %d times; want none and no query", name, found, err, asked)
+		}
 	}
 }
 

@@ -176,7 +176,6 @@ func TestAMemorySearchThatFailsIsAToolError(t *testing.T) {
 	for name, set := range map[string]func(*graphFixture){
 		"graph": func(f *graphFixture) { f.memories.err = errors.New("graph: connection refused") },
 		"store": func(f *graphFixture) { f.own.err = errors.New("conn closed") },
-		"touch": func(f *graphFixture) { f.own.touchErr = errors.New("conn closed") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, _ := personsGraphFixture()
@@ -186,6 +185,37 @@ func TestAMemorySearchThatFailsIsAToolError(t *testing.T) {
 				t.Errorf("output %q and no error, want the failure reported", out)
 			}
 		})
+	}
+}
+
+// Recording a memory's use is bookkeeping, as it is for a prompt: a failure
+// is logged and the search still answers.
+func TestAFailedTouchIsLoggedAndTheSearchStands(t *testing.T) {
+	f, _ := personsGraphFixture()
+	f.memories.hits = []graph.MemoryHit{{ID: uuid.New(), Scope: "team", Text: "Prod is on GCP.", Score: 0.8}}
+	f.own.touchErr = errors.New("conn closed")
+
+	out, err := f.invoke(t, `{"query":"cloud","kinds":["memories"]}`)
+	if err != nil || !strings.Contains(out, "Prod is on GCP.") {
+		t.Errorf("output %q, err %v; want the memory found", out, err)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, "memories' use not recorded") || !strings.Contains(logs, "conn closed") {
+		t.Errorf("logs = %q, want the failure said", logs)
+	}
+}
+
+// A brain whose graph deps were built without memory search refuses the
+// kind, rather than failing midway.
+func TestMemoriesAreRefusedWhereTheyAreNotWired(t *testing.T) {
+	f, _ := personsGraphFixture()
+	deps := GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}
+	tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
+	_, err := tool.Invoke(t.Context(), json.RawMessage(`{"query":"cloud","kinds":["memories"]}`))
+	if err == nil || !strings.Contains(err.Error(), "cannot be searched on this brain") {
+		t.Errorf("err = %v, want the kind refused", err)
+	}
+	if len(f.embed.texts) != 0 {
+		t.Error("a refused kind embedded the query")
 	}
 }
 

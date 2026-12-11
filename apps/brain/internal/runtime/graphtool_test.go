@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,6 +99,7 @@ type graphFixture struct {
 	// held is the run's own MCP tools, owners whose memories it reads.
 	held   catalogue
 	owners memoryOwners
+	logs   bytes.Buffer
 }
 
 func newGraphFixture() *graphFixture {

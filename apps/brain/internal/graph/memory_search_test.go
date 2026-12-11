@@ -51,21 +51,28 @@ func TestAMemorySearchFindsTheTeamsAndItsOwnAgents(t *testing.T) {
 	o.personMemory(w, "ist", "Works in IST.")
 	w.drained()
 
-	got := w.searchMemories(o.team.ID, &o.agent.ID, testModel, "The deploy repo is infra-live.", 10)
-	if got[0] != "repo" {
-		t.Errorf("the best match is %s, want the memory searched for", got[0])
-	}
-	if slices.Sort(got); !slices.Equal(got, []string{"cloud", "repo", "today"}) {
-		t.Errorf("found %v, want the team's and the agent's searchable memories", got)
-	}
-	if got := w.searchMemories(o.team.ID, nil, testModel, "Prod is on GCP.", 10); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"cloud", "today"}) {
-		t.Errorf("a run with no agent found %v, want the team's alone", got)
-	}
-	if got := w.searchMemories(o.team.ID, &o.agent.ID, testModel, "Prod is on GCP.", 1); !slices.Equal(got, []string{"cloud"}) {
-		t.Errorf("a limit of 1 found %v, want the best", got)
-	}
-	if got := w.searchMemories(o.team.ID, &o.agent.ID, "another-model", "Prod is on GCP.", 10); len(got) != 0 {
-		t.Errorf("another model's query found %v, whose vectors cannot be compared", got)
+	for _, c := range []struct {
+		name         string
+		agent        *uuid.UUID
+		model, query string
+		limit        int
+		best         string
+		want         []string
+	}{
+		{"the agent's run", &o.agent.ID, testModel, "The deploy repo is infra-live.", 10, "repo", []string{"cloud", "repo", "today"}},
+		{"a run with no agent", nil, testModel, "Prod is on GCP.", 10, "cloud", []string{"cloud", "today"}},
+		{"a limit of one", &o.agent.ID, testModel, "Prod is on GCP.", 1, "cloud", []string{"cloud"}},
+		{"another model", &o.agent.ID, "another-model", "Prod is on GCP.", 10, "", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := w.searchMemories(o.team.ID, c.agent, c.model, c.query, c.limit)
+			if c.best != "" && (len(got) == 0 || got[0] != c.best) {
+				t.Fatalf("found %v, want %s best", got, c.best)
+			}
+			if sorted := slices.Sorted(slices.Values(got)); !slices.Equal(sorted, c.want) {
+				t.Errorf("found %v, want %v", sorted, c.want)
+			}
+		})
 	}
 }
 

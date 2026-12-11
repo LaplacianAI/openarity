@@ -3,6 +3,7 @@ package memory
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"slices"
 
@@ -26,14 +27,15 @@ type OwnSearcher interface {
 // SearchOwn ranks one person's or one conversation's memories against a
 // query's vector, best first, at most limit. They are never in the team's
 // graph, which every run searches, so they are ranked here, over the one
-// owner the run is for; a run for nobody's names neither and finds none.
+// owner the run is for; a run for nobody's names neither and finds none, as
+// does a limit below one.
 func SearchOwn(ctx context.Context, q OwnSearcher, p db.ListOwnSearchMemoriesParams, query []float32, limit int) ([]Found, error) {
-	if p.SessionID == nil && p.UserID == nil {
+	if limit < 1 || (p.SessionID == nil && p.UserID == nil) {
 		return nil, nil
 	}
 	rows, err := q.ListOwnSearchMemories(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading the memories to rank: %w", err)
 	}
 	found := make([]Found, 0, len(rows))
 	for _, r := range rows {
