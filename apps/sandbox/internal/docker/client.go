@@ -111,6 +111,8 @@ type Network struct {
 	Labels     map[string]string
 	Internal   bool
 	Containers map[string]Member // by container id
+	// Created is when the daemon made it: for a room, when it was created.
+	Created time.Time
 }
 
 // Member is a container on a network.
@@ -346,6 +348,7 @@ type networkJSON struct {
 	Name       string
 	Labels     map[string]string
 	Internal   bool
+	Created    time.Time
 	Containers map[string]struct {
 		Name        string
 		IPv4Address string
@@ -353,7 +356,7 @@ type networkJSON struct {
 }
 
 func (n networkJSON) network() Network {
-	out := Network{ID: n.ID, Name: n.Name, Labels: n.Labels, Internal: n.Internal, Containers: map[string]Member{}}
+	out := Network{ID: n.ID, Name: n.Name, Labels: n.Labels, Internal: n.Internal, Created: n.Created, Containers: map[string]Member{}}
 	for id, m := range n.Containers {
 		ip, _, _ := strings.Cut(m.IPv4Address, "/")
 		out.Containers[id] = Member{Name: m.Name, IPv4: ip}
