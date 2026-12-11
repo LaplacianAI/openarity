@@ -130,6 +130,21 @@ func (q *Queries) ClaimDueReplies(ctx context.Context, arg ClaimDueRepliesParams
 	return items, nil
 }
 
+const countRunAsides = `-- name: CountRunAsides :one
+SELECT count(*) FROM run_events
+WHERE run_id = $1::uuid AND kind = 'said' AND payload->>'tool_call_id' LIKE 'aside:%'
+`
+
+// The side answers a run has given, in any of its executions: its said
+// events named by aside's call. Keep 'aside:%' in step with aside.go's
+// asideCall.
+func (q *Queries) CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunAsides, runID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRunFilesSent = `-- name: CountRunFilesSent :one
 SELECT count(*) FROM (
     SELECT call_id FROM replies WHERE run_id = $1::uuid AND kind = 'file'

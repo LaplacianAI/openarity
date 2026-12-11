@@ -75,7 +75,7 @@ func TestTextHeldTooLongIsWrittenWithoutWaitingForMore(t *testing.T) {
 
 	st := &stops{}
 	ch := make(chan agent.Event)
-	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0), true, nil, ch, nil, st.stop, nil)
+	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0, 0), true, nil, ch, nil, st.stop, nil)
 	ch <- agent.TextEvent{Delta: "Thinking"}
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -99,7 +99,7 @@ func TestANoteIsWrittenAfterTheTextBeforeIt(t *testing.T) {
 	st := &stops{}
 	ch := make(chan agent.Event)
 	notes := make(chan note)
-	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0), true, nil, ch, notes, st.stop, nil)
+	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0, 0), true, nil, ch, notes, st.stop, nil)
 	ch <- agent.TextEvent{Delta: "Proposing"}
 	n := note{kind: "proposed", payload: map[string]any{}, done: make(chan noteWritten, 1)}
 	notes <- n
@@ -140,7 +140,7 @@ func TestASideAnswersUsageIsCountedButNeverEndsTheRun(t *testing.T) {
 		st := &stops{}
 		ch := make(chan agent.Event)
 		notes := make(chan note)
-		lines := newSoftLines(budget, 2*minReserve)
+		lines := newSoftLines(budget, 0, 2*minReserve)
 		done := record(t.Context(), h.store, h.id, worker, lines, false, nil, ch, notes, st.stop, nil)
 		n := note{usage: &agent.UsageEvent{Model: "test/model", Usage: agent.Usage{InputTokens: in}}, done: make(chan noteWritten, 1)}
 		notes <- n

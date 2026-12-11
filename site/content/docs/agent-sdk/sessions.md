@@ -149,6 +149,24 @@ before and redoes the one it was in, tool calls included.**
     than continuing after the `interrupt()` — so it is a known shape rather than a
     novel risk.
 
+### Keeping the calls a step made
+
+`Spec.SaveCalls` saves the transcript once more, as soon as a response asks
+for tools and before they run. A run that dies during a call then resumes
+knowing which calls it made, rather than asking again, which matters when a
+call is long or costly, such as handing work to another agent.
+
+The saved transcript then ends in calls without results, and a provider
+refuses a request that leaves a call unanswered. So it is off by default:
+turn it on only when whatever resumes the run first gives each open call a
+result of its own, such as "this call was cut off; here is what is known of
+it".
+
+```go
+spec.Session = session
+spec.SaveCalls = true // and close open calls before resuming
+```
+
 ## The stores
 
 | Package | Backend | Give it |

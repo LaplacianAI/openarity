@@ -717,10 +717,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   were cancelled). After its `resumed` event and its catch-up, `carryOn`
   lists the running children that have not beaten for `heartbeatLostAfter`
   (60 s; the parent itself is taken over only after `staleAfter`, 90 s, so a
-  dead worker's children are past it by a beat, which a test holds), takes up
-  each whose call in the last turn closeCalls closed as ended, one child a
-  call, together as a pattern that runs a turn's calls together ran them, and
-  puts its report, or its waiting report, in that call. `AdoptOrphan` takes
+  dead worker's children are past it by a beat, which a test holds) and takes
+  up each, together as a pattern that runs a turn's calls together ran them.
+  One whose call in the last turn closeCalls closed as ended reports in that
+  call, one child a call: its report, or its waiting report. One whose call
+  was answered already reports in the catch-up message, saved at once before
+  the reap. `AdoptOrphan` takes
   only that parent's child, so a stray resume cannot take another tree's.
   The reports are saved at once, as a child carried on to its end is never
   listed again. A child resumes from its own transcript like any run, so it
@@ -728,9 +730,28 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   only its report: its call stays ended, unless the worker is stopping or the
   store fails to hand it over, which fail the run, as asking again could
   repeat what the child did. Then `ReapChildren` fails what is still
-  running, with `reapReason`: a child that beats, which is another worker's,
-  or one whose call is not open. The catch-up comes first so a child carried
-  on that parks is not taken up again in the same resume.
+  running, with `reapReason`: a child that beats, which is another worker's.
+  The catch-up comes first so a child carried on that parks is not taken up
+  again in the same resume.
+- **A run's turn is saved before its calls run, and a child woken from a
+  wait is carried on too.** On staging on 11 Dec every restart failed the
+  delegates at work: the SDK saved a transcript only before each request,
+  so a turn whose delegate call was running was not stored, the resumed
+  parent found no open call, and the reap took the child (37 minutes of one
+  child's work at 16:07). The brain now sets `Spec.SaveCalls`, which saves
+  the turn as soon as it asks for tools; `closeCalls` already closes what a
+  resume finds open, which the SDK leaves to its caller. And a child woken
+  from a wait for room runs with its call answered already ("it waits for
+  room"), so it never had an open call: `carryOn` carries on every orphan,
+  and one whose call is answered reports in the catch-up message instead.
+  What a run spent stays spent across a resume: its token count was already
+  kept on its row, and its soft lines now start from it rather than from the
+  whole budget; its side answers count those it gave before (`asidesPerRun`
+  is per run). Left as they were: a resumed run's soft lines start unwrapped
+  and uncompacted, so a run resumed past its wrap-up line is told to wrap up
+  again, which costs a note; and a turn that cannot be saved after the
+  model answered is dropped with its usage, as its calls must not run
+  without a record.
 - **Whatever ends a run ends what it left running.** `finish` reaps the
   run's running subtree once it has recorded the run, so a resume that fails
   before its own reap (its agent deleted, its clock spent) leaves no child

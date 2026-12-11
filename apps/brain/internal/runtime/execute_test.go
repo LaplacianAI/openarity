@@ -25,6 +25,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
@@ -2226,5 +2227,17 @@ func TestARunTellsItsPersonSomethingAndCarriesOn(t *testing.T) {
 				t.Errorf("kicked %v for said at %d", steps.seqs, seq)
 			}
 		})
+	}
+}
+
+// A resumed run's soft lines count from what it spent: its side answers
+// are not asked for out of a budget it no longer has.
+func TestAResumedRunsLinesCountWhatItSpent(t *testing.T) {
+	budget := int64(1_000_000)
+	row := db.Run{TokenBudget: &budget, InputTokens: 900_000, CachedInputTokens: 100_000, OutputTokens: 20_000}
+	l := linesFor(row, 4096)
+	want := budget - harness.Spent(900_000, 100_000, 20_000) - l.reserve()
+	if got := l.left.Load(); got != want {
+		t.Errorf("left = %d, want %d", got, want)
 	}
 }

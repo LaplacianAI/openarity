@@ -451,20 +451,32 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		// While it waited: each child carries on, and each answer is acted
 		// on, then told to the model as its next message. First, so a child
 		// carried on below that waits is not taken up twice.
-		said, err := e.catchUp(ctx, row, built, l)
+		c, err := e.catchUp(ctx, row, built, l)
 		if err != nil {
 			return "", "", err
 		}
 		// What ran beneath the run when its worker stopped carries on, its
-		// report its call's result; what is left running is cut off.
-		if msgs, err = e.carryOn(ctx, row, msgs, l); err != nil {
+		// report its call's result, or a part of the catch-up when its call
+		// was answered already; what is left running is cut off.
+		var reports []string
+		if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
+			return "", "", err
+		}
+		if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
+			msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
+			// Kept before the reap and the marks: a child carried on to its
+			// end is never listed again, and an answer marked told is never
+			// read again, so a telling held only in memory would be lost
+			// with the worker.
+			if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
+				return "", "", fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
+			}
+		}
+		if err := e.marked(ctx, row, c); err != nil {
 			return "", "", err
 		}
 		if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
 			return "", "", fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
-		}
-		if len(said) > 0 {
-			msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
 		}
 	} else {
 		err = appendEvent(ctx, e.store, row.ID, l.Worker, "started", startedOf(built.Agent, built.Spec))
@@ -490,7 +502,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if e.streamer != nil && streamsText(row) {
 		runner, streams = e.streamer, true
 	}
-	lines := newSoftLines(harness.BudgetOf(row.TokenBudget), int64(built.Spec.Model.MaxTokens))
+	lines := linesFor(row, int64(built.Spec.Model.MaxTokens))
 	lines.steps = built.Spec.MaxSteps
 	lines.nudger = nudger
 	calls := newBusyCalls(time.Now)
@@ -624,6 +636,14 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, call
 		stop()
 		<-done
 	}
+}
+
+// linesFor is the run's soft lines. A resumed run has spent what it spent
+// before: what is left counts from that, not from the whole budget, until its
+// first call counts it anew.
+func linesFor(row db.Run, maxOut int64) *softLines {
+	return newSoftLines(harness.BudgetOf(row.TokenBudget),
+		harness.Spent(row.InputTokens, row.CachedInputTokens, row.OutputTokens), maxOut)
 }
 
 func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string, stop context.CancelCauseFunc) {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -130,30 +132,202 @@ func TestEachChildCarriedOnAnswersItsOwnCall(t *testing.T) {
 	}
 }
 
-// A child that still beats is another worker's: it is reaped, as before, and
-// its call stays closed as ended. So is one whose call is not open, and one
-// of a run that was not resumed.
-func TestOnlyAChildLeftByItsWorkerOnAnOpenCallIsCarriedOn(t *testing.T) {
+// A child that still beats is another worker's: it is reaped, as before,
+// and its call stays closed as ended.
+func TestAChildThatStillBeatsIsReaped(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("carried on", 1, 1)))
-	f.resumes(t, []agent.Message{
-		userSaid(runInput), delegated("call_1"),
-		{Role: agent.RoleTool, ToolCallID: "call_1", Content: []agent.Content{{Type: agent.ContentText, Text: "an answer it already had"}}},
-		delegated("call_2"),
-	})
-	beating := f.orphan(t, f.run, f.agent, "call_2", 5)
-	answered := f.orphan(t, f.run, f.agent, "call_1", 120)
+	f.resumes(t, []agent.Message{userSaid(runInput), delegated("call_1")})
+	beating := f.orphan(t, f.run, f.agent, "call_1", 5)
 
 	f.mustExecute(t)
 
-	for _, id := range []uuid.UUID{beating.ID, answered.ID} {
-		wantStatus(t, f.get(t, id), "failed", reapReason)
-	}
+	wantStatus(t, f.get(t, beating.ID), "failed", reapReason)
 	reqs := f.model.requests()
 	if len(reqs) != 1 {
-		t.Fatalf("the model was asked %d times; no child should have run", len(reqs))
+		t.Fatalf("the model was asked %d times; the child should not have run", len(reqs))
 	}
-	if said := resultOf(reqs[0].Messages, "call_2"); said != endedMidCall {
-		t.Errorf("call_2 reads %q, want it closed as ended", said)
+	if said := resultOf(reqs[0].Messages, "call_1"); said != endedMidCall {
+		t.Errorf("call_1 reads %q, want it closed as ended", said)
+	}
+}
+
+// A child woken from a wait for room runs with its call already answered
+// ("it waits for room"): a restart then carries it on, and its report is
+// in the message the parent's model reads first, not lost to the reap.
+func TestAChildWokenFromAWaitIsCarriedOnAfterARestart(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("the scripts are revised", 1, 1), answer("carried on", 1, 1)))
+	f.resumes(t, wokenFromAWait())
+	child := f.orphan(t, f.run, f.agent, "call_1", 120, userSaid("revise the scripts"))
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	got := f.get(t, child.ID)
+	wantStatus(t, got, "succeeded", "")
+	reqs := f.model.requests()
+	if len(reqs) != 2 {
+		t.Fatalf("the model was asked %d times, want the child's and the parent's", len(reqs))
+	}
+	last := reqs[1].Messages[len(reqs[1].Messages)-1].Text()
+	if !strings.HasPrefix(last, whileYouWaited) || !strings.Contains(last, "the scripts are revised") || !strings.Contains(last, `run="`+child.ID.String()+`"`) {
+		t.Errorf("the parent's model read %q last; want the child's report in the catch-up", last)
+	}
+	if said := resultOf(reqs[1].Messages, "call_1"); said != "billing is waiting for room in the team's sandbox" {
+		t.Errorf("call_1 reads %q; its answer is kept as it was", said)
+	}
+}
+
+// The catch-up holding a carried-on child's report is stored before the
+// parent's first request: the child is never listed again, so a worker that
+// stops before that request must not take the report with it.
+func TestACatchUpIsKeptBeforeTheParentsFirstRequest(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("the scripts are revised", 1, 1)))
+	var started atomic.Int32
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+		if started.Add(1) > 1 { // the parent's: its worker stops before it asks
+			return nil, errors.New("the worker stopped")
+		}
+		return f.model, nil
+	}, agent.Endpoint{BaseURL: "http://model.test"})
+	f.resumes(t, wokenFromAWait())
+	child := f.orphan(t, f.run, f.agent, "call_1", 120, userSaid("revise the scripts"))
+
+	if err := f.exec.Execute(t.Context(), f.run, worker); err != nil && !strings.Contains(err.Error(), "the worker stopped") {
+		t.Fatalf("Execute = %v, want the parent stopped as it started", err)
+	}
+	if got := f.row(t); got.Status == "running" || !strings.Contains(deref(got.Error), "the worker stopped") {
+		t.Fatalf("the parent is %s (%s); want it ended as its client failed", got.Status, deref(got.Error))
+	}
+
+	wantStatus(t, f.get(t, child.ID), "succeeded", "")
+	msgs, err := f.sessions.Messages(t.Context(), transcriptOf(f.row(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := msgs[len(msgs)-1].Text()
+	if !strings.HasPrefix(last, whileYouWaited) || !strings.Contains(last, `run="`+child.ID.String()+`"`) {
+		t.Errorf("the stored transcript ends %q; want the catch-up with the child's report", last)
+	}
+}
+
+// Children carried on outside a call report in the order they were
+// started, whichever ends first; two on one call: the first started reports
+// in the call, the other in the catch-up.
+func TestReportsOutsideACallComeInTheOrderTheChildrenStarted(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("a report", 1, 1), answer("a report", 1, 1), answer("a report", 1, 1), answer("a report", 1, 1), answer("carried on", 1, 1)))
+	// The first child started ends last.
+	slowed := slowFor{inner: f.model, when: "the first child", by: 300 * time.Millisecond}
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return slowed, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+	f.resumes(t, append(wokenFromAWait(), delegated("call_2")))
+	one := f.orphan(t, f.run, f.agent, "call_1", 120, userSaid("the first child"))
+	two := f.orphan(t, f.run, f.agent, "call_9", 120, userSaid("the second child"))
+	inCall := f.orphan(t, f.run, f.agent, "call_2", 120, userSaid("the third child"))
+	sameCall := f.orphan(t, f.run, f.agent, "call_2", 120, userSaid("the fourth child"))
+
+	f.mustExecute(t)
+
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	catchUp := last[len(last)-1].Text()
+	first, second := strings.Index(catchUp, one.ID.String()), strings.Index(catchUp, two.ID.String())
+	if first < 0 || second < 0 || first > second {
+		t.Errorf("the catch-up reads %q; want %s's report before %s's", catchUp, one.ID, two.ID)
+	}
+	if said := resultOf(last, "call_2"); !strings.Contains(said, inCall.ID.String()) {
+		t.Errorf("call_2 reads %q; want the first child started on it", said)
+	}
+	if !strings.Contains(catchUp, sameCall.ID.String()) {
+		t.Errorf("the catch-up lacks the second child on call_2")
+	}
+}
+
+// slowFor holds back the answer to a request whose messages hold when.
+type slowFor struct {
+	inner *scripted
+	when  string
+	by    time.Duration
+}
+
+func (s slowFor) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
+	if strings.Contains(textOf(req.Messages), s.when) {
+		time.Sleep(s.by)
+	}
+	return s.inner.Complete(ctx, req)
+}
+
+func (s slowFor) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
+	return s.inner.Stream(ctx, req)
+}
+
+// What a resume caught up on is marked told only once the catch-up is kept:
+// a catch-up that cannot be saved leaves the ended wait untold, to be told
+// on the next resume.
+func TestAnAnswerIsMarkedToldOnlyOnceTheCatchUpIsKept(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("carried on", 1, 1)))
+	f.resumes(t, []agent.Message{userSaid(runInput), {Role: agent.RoleAssistant, Content: []agent.Content{{Type: agent.ContentText, Text: "It waits for room."}}}})
+	row := f.row(t)
+	f.mustExec(t, `INSERT INTO room_waits (team_id, run_id, root_run_id, session_id, reason, retry_at, ended, ended_at)
+		VALUES ($1, $2, $2, $3, 'full', now(), 'room', now())`, f.team, f.run, row.SessionID)
+	f.exec.sessions = savesFail{f.sessions}
+
+	_ = f.exec.Execute(t.Context(), f.run, worker)
+
+	if got := f.row(t); !strings.Contains(deref(got.Error), "keeping what run") {
+		t.Fatalf("the run is %s (%s); want it failed keeping its catch-up", got.Status, deref(got.Error))
+	}
+	for _, w := range f.roomWaits(t) {
+		if w.ToldAt != nil {
+			t.Error("the wait was marked told, though its telling was never kept")
+		}
+	}
+}
+
+// savesFail is a transcript store whose saves fail.
+type savesFail struct{ agent.Store }
+
+func (savesFail) Save(context.Context, string, []agent.Message) error { return errors.New("disk full") }
+
+// wokenFromAWait is a parent's transcript whose delegate call_1 was answered
+// that the child waits for room, as it is when the child parks.
+func wokenFromAWait() []agent.Message {
+	return []agent.Message{
+		userSaid(runInput), delegated("call_1"),
+		{Role: agent.RoleTool, ToolCallID: "call_1", Content: []agent.Content{{Type: agent.ContentText, Text: "billing is waiting for room in the team's sandbox"}}},
+		{Role: agent.RoleAssistant, Content: []agent.Content{{Type: agent.ContentText, Text: "It waits for the sandbox."}}},
+	}
+}
+
+// While a delegate works, the turn that called it is in the transcript:
+// a worker that stops now leaves the call open for the resumed run to find.
+func TestATurnIsKeptWhileItsDelegateWorks(t *testing.T) {
+	f := newExecFixture(t, newScripted(callTool("call_1", "delegate", delegateArgs), blocked()))
+	f.teamLead(t)
+	var kept atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 2 { // the second call is the child's: the parent's turn is in flight
+			if !f.model.waitForACall() {
+				return
+			}
+		}
+		msgs, err := f.sessions.Messages(context.Background(), transcriptOf(f.row(t)))
+		if err == nil {
+			for _, m := range msgs {
+				for _, c := range m.ToolCalls {
+					kept.Store(kept.Load() || c.ID == "call_1")
+				}
+			}
+		}
+		_, _ = f.pool.Exec(context.Background(), `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run)
+	}()
+
+	f.mustExecute(t)
+	<-done
+
+	if !kept.Load() {
+		t.Error("the transcript lacked call_1 while its delegate worked; a restart then would reap the child")
 	}
 }
 

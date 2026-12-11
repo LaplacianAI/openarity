@@ -90,7 +90,7 @@ func feedTelling(t *testing.T, h heldRun, events ...agent.Event) []told {
 	l := &telling{}
 	st := &stops{}
 	ch := make(chan agent.Event)
-	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0), true, l.tell, ch, nil, st.stop, nil)
+	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0, 0), true, l.tell, ch, nil, st.stop, nil)
 	for _, e := range events {
 		select {
 		case ch <- e:

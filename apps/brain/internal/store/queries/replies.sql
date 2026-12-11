@@ -306,6 +306,13 @@ WHERE r.id = sqlc.arg('run_id')::uuid
   AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)
 ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 
+-- The side answers a run has given, in any of its executions: its said
+-- events named by aside's call. Keep 'aside:%' in step with aside.go's
+-- asideCall.
+-- name: CountRunAsides :one
+SELECT count(*) FROM run_events
+WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'said' AND payload->>'tool_call_id' LIKE 'aside:%';
+
 -- How often a run's tree has told its person something, for reply's limit:
 -- every delegate's counts, so a tree of five cannot send fifty. What it
 -- showed (show) is told too, so words and surfaces share the one limit.

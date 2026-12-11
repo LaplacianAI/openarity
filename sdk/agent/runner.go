@@ -159,7 +159,7 @@ func (r *Runner) run(ctx context.Context, spec Spec, msgs []Message,
 			func(e Event) { emit(ctx, events, e) })
 	}
 	if spec.Session != nil {
-		sending = &savingClient{inner: sending, session: spec.Session, splice: splice}
+		sending = &savingClient{inner: sending, session: spec.Session, splice: splice, calls: spec.SaveCalls}
 	}
 
 	steered := &steeringClient{

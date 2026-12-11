@@ -289,7 +289,7 @@ func TestANudgeTakenBackLateChangesNothing(t *testing.T) {
 // lined is a soft line holding a run, nudged within n's tree.
 func lined(n *nudging) (*softLines, *fakeRun) {
 	run := &fakeRun{}
-	lines := newSoftLines(1_000_000, 0)
+	lines := newSoftLines(1_000_000, 0, 0)
 	lines.hold(run)
 	lines.nudger = n
 	return lines, run

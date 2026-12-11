@@ -77,7 +77,7 @@ func used(input int) agent.UsageEvent {
 func TestTheSoftLinesCompactFirstThenWrapUpEachOnce(t *testing.T) {
 	t.Parallel()
 	run := &fakeRun{}
-	l := newSoftLines(1_000_000, 4_000)
+	l := newSoftLines(1_000_000, 0, 4_000)
 	l.hold(run)
 
 	// Plenty left: nothing.
@@ -111,7 +111,7 @@ func wrote(input, output int) agent.UsageEvent {
 func TestTheWrapUpKeepsRoomForWhatTheRunWrites(t *testing.T) {
 	t.Parallel()
 	run := &fakeRun{}
-	l := newSoftLines(1_000_000, 200_000)
+	l := newSoftLines(1_000_000, 0, 200_000)
 	l.hold(run)
 
 	// 300k left, 50k a call, 3k answers: room for many more calls.
@@ -142,7 +142,7 @@ func TestTheWrapUpPricesTheNextCallAsTheBudgetCountsIt(t *testing.T) {
 		"more cached than read, near spent": {90_000, 20_000, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newSoftLines(200_000, 200_000)
+			l := newSoftLines(200_000, 0, 200_000)
 			l.hold(&fakeRun{})
 			e := agent.UsageEvent{Usage: agent.Usage{InputTokens: 60_000, CachedInputTokens: c.cached, OutputTokens: 1_000}}
 			if w := l.spent(200_000-c.left, e); (w != nil) != c.wraps {
@@ -176,7 +176,7 @@ func TestTheReserveFollowsTheLargestAnswer(t *testing.T) {
 		"a small max_tokens rules": {4_000, []int{1_000}, 4_000},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newSoftLines(1_000_000, c.maxOut)
+			l := newSoftLines(1_000_000, 0, c.maxOut)
 			l.hold(&fakeRun{})
 			for _, w := range c.writes {
 				l.spent(0, wrote(1_000, w))
@@ -191,7 +191,7 @@ func TestTheReserveFollowsTheLargestAnswer(t *testing.T) {
 // A summary's output is a summary, not an answer: it does not grow the reserve.
 func TestASummaryDoesNotGrowTheReserve(t *testing.T) {
 	t.Parallel()
-	l := newSoftLines(1_000_000, 200_000)
+	l := newSoftLines(1_000_000, 0, 200_000)
 	l.hold(&fakeRun{})
 	summary := wrote(300_000, 60_000)
 	summary.Summary = true
@@ -204,7 +204,7 @@ func TestASummaryDoesNotGrowTheReserve(t *testing.T) {
 func TestASummaryCallsSizeDoesNotWrapUpTheRun(t *testing.T) {
 	t.Parallel()
 	run := &fakeRun{}
-	l := newSoftLines(1_000_000, 4_000)
+	l := newSoftLines(1_000_000, 0, 4_000)
 	l.hold(run)
 
 	summary := used(300_000)
@@ -216,7 +216,7 @@ func TestASummaryCallsSizeDoesNotWrapUpTheRun(t *testing.T) {
 
 func TestNoLineIsAskedBeforeTheRunIsHeld(t *testing.T) {
 	t.Parallel()
-	l := newSoftLines(100, 10)
+	l := newSoftLines(100, 0, 10)
 
 	if w := l.spent(99, used(50)); w != nil {
 		t.Fatalf("wrap %+v before the run was held", w)
@@ -226,7 +226,7 @@ func TestNoLineIsAskedBeforeTheRunIsHeld(t *testing.T) {
 func TestTheClockAndTheBudgetWrapUpOnceBetweenThem(t *testing.T) {
 	t.Parallel()
 	run := &fakeRun{}
-	l := newSoftLines(1_000_000, 4_000)
+	l := newSoftLines(1_000_000, 0, 4_000)
 	l.hold(run)
 
 	if !l.wrap(timeWrapUp) {
@@ -243,7 +243,7 @@ func TestTheClockAndTheBudgetWrapUpOnceBetweenThem(t *testing.T) {
 func TestAWrapUpTheRunRefusesIsNotRecorded(t *testing.T) {
 	t.Parallel()
 	run := &fakeRun{wrapErr: agent.ErrRunFinished}
-	l := newSoftLines(1_000_000, 4_000)
+	l := newSoftLines(1_000_000, 0, 4_000)
 	l.hold(run)
 
 	if w := l.spent(999_000, used(20_000)); w != nil {
@@ -272,7 +272,7 @@ func TestOnlyALimitKeepsWhatARunHad(t *testing.T) {
 func TestARunNearItsLastStepIsAskedToWrapUpOnce(t *testing.T) {
 	t.Parallel()
 	run := &fakeRun{}
-	l := newSoftLines(1_000_000, 4_000)
+	l := newSoftLines(1_000_000, 0, 4_000)
 	l.steps = 30
 	l.hold(run)
 
@@ -288,7 +288,7 @@ func TestARunNearItsLastStepIsAskedToWrapUpOnce(t *testing.T) {
 	}
 
 	short := &fakeRun{}
-	s := newSoftLines(1_000_000, 4_000)
+	s := newSoftLines(1_000_000, 0, 4_000)
 	s.steps = 3
 	s.hold(short)
 	for step := 1; step <= 3; step++ {
@@ -296,7 +296,7 @@ func TestARunNearItsLastStepIsAskedToWrapUpOnce(t *testing.T) {
 			t.Fatalf("a run of 3 steps was asked at step %d", step)
 		}
 	}
-	four := newSoftLines(1_000_000, 4_000)
+	four := newSoftLines(1_000_000, 0, 4_000)
 	four.steps = 4
 	four.hold(&fakeRun{})
 	if four.stepped(1) != nil || four.stepped(2) == nil {

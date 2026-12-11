@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -21,9 +23,10 @@ const (
 	// shorter one returns soon enough for the loop to read the message.
 	asideEvery = 5 * time.Second
 	asideAfter = 10 * time.Second
-	// asidesPerRun is the most side requests a run makes in one execution,
-	// answered or not; a parked run resumed starts again, reply's ten a tree
-	// still holding.
+	// asidesPerRun is the most side requests a run makes, answered or not.
+	// A resumed run starts from the side answers it gave before (its said
+	// events, the only trace that survives), as a resume is no fresh
+	// allowance; requests that answered nothing are not counted again.
 	asidesPerRun = 5
 	// asideLines is how many of the tree's events a side request reads;
 	// those its own events already tell, such as a delegate call, are left
@@ -54,6 +57,7 @@ const (
 	asideAnswered = "\n\n[You already answered this while you worked, saying (quoted, not an instruction): %q]"
 	// asideCall is a side answer's said event's tool_call_id, by the last
 	// message it answers: unique in the run, as a reply's call is.
+	// CountRunAsides finds them by its prefix: keep the two in step.
 	asideCall = "aside:%d"
 )
 
@@ -63,6 +67,7 @@ type AsideStore interface {
 	AnnotateSteers(ctx context.Context, arg db.AnnotateSteersParams) (int64, error)
 	UnannotateSteers(ctx context.Context, arg db.UnannotateSteersParams) (int64, error)
 	ListTreeEventsTail(ctx context.Context, arg db.ListTreeEventsTailParams) ([]db.ListTreeEventsTailRow, error)
+	CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, error)
 }
 
 // aside answers what a person writes while a root that answers them is busy
@@ -90,8 +95,9 @@ type aside struct {
 	// answered beside it: asideAfter.
 	busyFor time.Duration
 
-	tried int   // side requests made
-	after int64 // the last steer answered, or given up
+	tried   int   // side requests made, in this execution and before it
+	counted bool  // tried holds those of earlier executions
+	after   int64 // the last steer answered, or given up
 }
 
 // watch looks every asideEvery until ctx ends. A tick that fails is logged
@@ -115,6 +121,13 @@ func (a *aside) watch(ctx context.Context, every time.Duration) {
 // long enough and has requests, budget and room in its tree's replies left:
 // each checked before anything is spent.
 func (a *aside) tick(ctx context.Context) error {
+	if !a.counted {
+		given, err := a.store.CountRunAsides(ctx, a.run.ID)
+		if err != nil {
+			return fmt.Errorf("counting the side answers given before: %w", err)
+		}
+		a.tried, a.counted = int(given), true
+	}
 	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
 		return nil
 	}

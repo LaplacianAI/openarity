@@ -235,6 +235,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	built := Built{Spec: specOf(a), Agent: a.Name, servers: &runServers{b: b, keeper: b.keeperFor(run)}, answerable: map[string]agent.Tool{}, reads: map[string]bool{}}
 	built.Spec.Session = session
+	// A turn is kept while its calls run, so a resume finds the calls a
+	// stopped worker left open (closeCalls closes them, carryOn takes up the
+	// children they started) rather than asking again.
+	built.Spec.SaveCalls = true
 	gates, err := b.policyFor(ctx, run, settings, built.Spec.Pattern, l)
 	if err != nil {
 		return Built{}, err
