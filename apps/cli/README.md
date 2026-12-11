@@ -15,7 +15,7 @@ make build      # or just compile into ./bin
 oa --help
 ```
 
-Requires Go 1.27.4. Nothing else — no database, no services.
+Requires Go 1.27.5. Nothing else — no database, no services.
 
 ## The gate
 
