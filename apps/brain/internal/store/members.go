@@ -57,24 +57,29 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 // A run started from the dashboard (StartRun) takes its conversation, then
 // names its caller, without holding them first: the caller signs in, so no
 // bind deletes them or carries rows from them, and the conversation is a
-// dashboard one, which no bind rewrites.
+// dashboard one, which no bind rewrites. CarryUser rewrites a user's
+// conversations and runs in one statement whose order among tables is not
+// promised, so each path above is tested with the bind taking the run, or
+// the messages, first. DECISIONS.md says which pairs are tested, and how.
 //
-// Nor do the other writers of a column CarryUser rewrites hold anyone: a
-// rating (GiveRunFeedback), an improvement decided, reverted or cleared
-// (proposals.Decider), a blueprint proposal applied, an MCP connection made.
-// A bind carries only from a channel user (carry), and only a person who
-// signs in writes these, so no row they hold names the user a bind moves.
-// A question answered and a request given up from chat hold the sender
-// already (gateway.holdForDelivery). A way to rate, decide or connect from
-// chat would change that: it holds its user first, like a delivery. A
-// rating then matters most, as a person rating a run while a bind brings
-// their channel user's rating of it would wait on each other over the one
-// (run, user) key.
+// The other writers of a column CarryUser rewrites take no user lock
+// either: a rating (GiveRunFeedback), an improvement decided, reverted or
+// cleared (proposals.Decider), a blueprint proposal applied
+// (MarkProposalApplied) and an MCP connection made (UpsertOAuthConnection).
+// None of them can meet a bind. A bind carries only from a channel user
+// (carry), and these are written only through the API, by a person who
+// signs in, which a channel user never does: they have no session. A
+// question answered (answerQuestion) and a request given up (Supersede)
+// from chat are written in the delivery's transaction, which has locked
+// the sender's user already (gateway.holdForDelivery).
 //
-// CarryUser rewrites a user's conversations and runs in one statement whose
-// order among tables is not promised, so each path above is tested with the
-// bind taking the run, or the messages, first. DECISIONS.md says which pairs
-// are tested, and how.
+// A way to rate, decide or connect from chat would change that, and must
+// lock the user before any row that names them, as holdForDelivery does. A
+// rating would deadlock without it: a person rating a run, while a bind
+// brings their channel user's rating of the same run, writes the same
+// (run_id, user_id) key. The rating's foreign-key check on the user waits
+// on the bind's user lock, and the bind's unique check on that key waits
+// on the rating's insert.
 
 // BindSender is ApproveSender. When it moved the last binding of a channel
 // user, their history goes to the new user, and they are deleted, or kept
