@@ -86,16 +86,22 @@ func TestWordsWithMarksStayAsTyped(t *testing.T) {
 	}
 }
 
-// Nothing to mark is drawn as nothing, never as the marks alone.
+// Nothing to mark is drawn as nothing: never the marks alone, nor a blank
+// paragraph where it would have been.
 func TestNothingToMarkIsNoMarks(t *testing.T) {
 	t.Parallel()
 
 	out := gateway.Outbound{
 		ID: "run-1:7", Session: gateway.Session{Ref: "919876543210@s.whatsapp.net", Kind: gateway.SessionDirect},
 		Kind: "event", Text: "x",
-		Blocks: []surface.Block{{Kind: surface.BlockHeader}, {Kind: surface.BlockText, Text: "words"}},
+		Blocks: []surface.Block{
+			{Kind: surface.BlockHeader},
+			{Kind: surface.BlockText, Text: "words"},
+			{Kind: surface.BlockContext},
+			{Kind: surface.BlockText, Text: "more"},
+		},
 	}
-	if ps := parts(t, out); len(ps) != 1 || strings.Contains(ps[0].Text, "**") || strings.Contains(ps[0].Text, "*") {
-		t.Errorf("parts %+v, want no marks", ps)
+	if ps := parts(t, out); len(ps) != 1 || ps[0].Text != "words\n\nmore" {
+		t.Errorf("parts %+v, want %q alone", ps, "words\n\nmore")
 	}
 }

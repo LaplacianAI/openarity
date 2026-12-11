@@ -326,3 +326,30 @@ func TestADeclineFormKeepsNoLandingPlace(t *testing.T) {
 		t.Error("views.open reads a landing place")
 	}
 }
+
+// An approval past what one message's words hold is sent in parts, its
+// buttons under the last alone. Each part reads where it landed, but the
+// sender keeps the first's, so a tap on the buttons finds no prompt and is
+// redrawn from the words Slack hands back (DECISIONS: a settled message).
+func TestAnApprovalInPartsHasItsButtonsUnderTheLast(t *testing.T) {
+	long := strings.Repeat("A paragraph about the disk filling up. ", 200)
+	text := long + "\n\n" + long + "\n\n" + long + "\n\nfooter"
+	out := gateway.Outbound{
+		ID: "ap-out", Session: gateway.Session{Ref: thread}, Kind: "approval", Text: text,
+		Prompt: &approval.Prompt{Requests: []approval.PromptRequest{pr("ap-1", true)}},
+	}
+	reqs, err := replier(t).Reply(gateway.Channel{}, out, creds(), receivedAt)
+	if err != nil || len(reqs) < 2 {
+		t.Fatalf("Reply = %d, %v; want several parts", len(reqs), err)
+	}
+	for i, r := range reqs {
+		_, bs, _ := sentBlocks(t, r.Body)
+		last := i == len(reqs)-1
+		if got := strings.Count(types(bs), "actions"); (got == 1) != last || got > 1 {
+			t.Errorf("part %d of %d: blocks %s; want the buttons under the last alone", i+1, len(reqs), types(bs))
+		}
+		if r.Posted == nil {
+			t.Errorf("part %d: where it landed is not read", i+1)
+		}
+	}
+}

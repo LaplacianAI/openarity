@@ -1,6 +1,7 @@
 package whatsapp
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -63,6 +64,9 @@ func surfaceText(sh *gateway.Shown) (string, *Poll) {
 			parts = append(parts, b.Text)
 		}
 	}
+	// A block that draws as nothing, such as an empty header, leaves no
+	// blank paragraph behind.
+	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
 	return strings.Join(parts, "\n\n"), poll
 }
 
