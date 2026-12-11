@@ -14,7 +14,7 @@ can serve its own conversations the same way, and any Go client can read them.
 go get github.com/LaplacianAI/openarity/sdk/stream
 ```
 
-Needs Go 1.26.11. The `stream` package links only the standard library, and a
+Needs Go 1.26.12. The `stream` package links only the standard library, and a
 `make check` step fails if it ever links anything else. `agentstream`, the
 bridge from [`sdk/agent`](../agent/README.md), is the one package that links the
 agent SDK.
