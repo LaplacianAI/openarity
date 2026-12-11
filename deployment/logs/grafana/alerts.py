@@ -1,6 +1,6 @@
 """Create the stack's alert rules in Grafana: `make grafana-alerts`.
 
-Seventeen rules in three evaluation groups, from what the brain keeps in
+The rules, in three evaluation groups, from what the brain keeps in
 Postgres (runs, the reply and notice outboxes, the cleanup queues) and what it
 logs to Loki. Each group is PUT whole under a fixed uid, so running it again
 updates the same rules rather than adding copies; a rule changed in the UI is
@@ -10,6 +10,9 @@ The rules stay editable in Grafana (X-Disable-Provenance), so a threshold can
 be tuned there first. They name no contact point: an alert goes where the
 default notification policy sends it, which is set once in Grafana with the
 contact point, since a Slack webhook is a secret this file cannot hold.
+Grafana evaluates every rule itself and sends to that contact point
+directly, so a notice needs neither Loki nor Alloy: the rules about logs
+still reach someone when logs stop. Grafana itself down sends nothing.
 
 Needs, in Grafana: the Openarity folder (the dashboard provisioning makes it),
 a Loki datasource (provisioned) and a PostgreSQL datasource on the openarity
@@ -121,14 +124,19 @@ GROUPS = {
         # is what fires.
         rule("oa-worker-silent", C, "Worker silent", loki('sum(count_over_time({service="worker"}[30m]))'),
              "lt", 1, "5m", "critical", "The worker has logged nothing for 30 minutes", no_data="Alerting"),
-        # Every container's lines reach Loki through Alloy, and socket-proxy
-        # alone logs Alloy's polling, a few thousand lines in ten minutes. So
-        # under 100 from everything together is the pipeline, not a service:
-        # Loki refusing writes, as it does once its disk is 90% full, or Alloy
-        # not shipping. Under 100 rather than none, because a refusing Loki
-        # still lets the odd batch through. It fires before Worker silent.
+        # Every container's lines reach Loki through Alloy. Over the seven
+        # days to 11 Dec 2026, outside that morning's outage, ten minutes of
+        # all of them came to 3,032 at the quietest and about 3,100 on most;
+        # the outage read 360, then 2. Under 1,000 is two thirds of the
+        # quietest gone: the outage's first ten minutes fire it, not only the
+        # silence after, and an ordinary quiet hour does not. Read at now it
+        # gave 4,017, so the newest lines are in when it looks. Selected by
+        # the service label Alloy gives every line: renaming that label in
+        # config.alloy fires this, and it is summed, so one service falling
+        # silent while the rest talk does not (Worker silent is for that).
         rule("oa-logs-silent", C, "Logs not arriving", loki('sum(count_over_time({service=~".+"}[10m]))'),
-             "lt", 100, "5m", "critical", "Almost nothing has reached Loki for 10 minutes: check the disk Loki writes to, then Alloy",
+             "lt", 1000, "5m", "critical",
+             "Most lines have not reached Loki for 10 minutes: check the disk Loki writes to (Loki disk filling), then Alloy",
              no_data="Alerting"),
         rule("oa-whatsapp-lease", C, "WhatsApp lost its lease", sql(
             "SELECT count(*) AS value FROM whatsapp_accounts WHERE state = 'connected' "
@@ -163,6 +171,13 @@ GROUPS = {
         rule("oa-sweep-fallbacks", W, "Sweep fallbacks",
              loki('sum(count_over_time({service=~"brain|worker"} |= "the sweep will" [15m]))'),
              "gt", 5, "10m", "warning", "Enqueuing keeps failing; the sweep is doing the queue's work"),
+        # disk-usage says how full the disk Loki writes to is every five
+        # minutes. Loki refuses lines once it is 90% full, so 80% is warned of
+        # while it still takes them. No data is left to Logs not arriving.
+        rule("oa-loki-disk", W, "Loki disk filling", loki(
+            'max(max_over_time({service="disk-usage"} | json | unwrap used_pct [15m]))'),
+             "gt", 80, "0s", "warning",
+             "The disk Loki writes to is over 80% full; Loki stops taking logs at 90%. Free it: docker image prune, docker system df"),
         rule("oa-infra-crash", W, "Infrastructure crashes",
              loki('sum(count_over_time({service=~"postgres|falkordb|loki"} |~ "(?i)(fatal|panic|out of memory)" [5m]))'),
              "gt", 0, "0s", "warning", "Postgres, FalkorDB or Loki logged a fatal error"),

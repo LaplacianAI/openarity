@@ -273,7 +273,7 @@ browser-down:
 
 ## grafana: add Loki, Alloy and Grafana for the stack's logs — needs GRAFANA_ADMIN_PASSWORD in .env
 grafana:
-	$(COMPOSE) $(GRAFANA) up -d --wait grafana alloy
+	$(COMPOSE) $(GRAFANA) up -d --wait grafana alloy disk-usage
 	@printf '\n%s\n%s\n\n' \
 	  "grafana    http://$${GRAFANA_BIND:-$${BIND_ADDR:-127.0.0.1}}:$${GRAFANA_PORT:-13000}  (admin, GRAFANA_ADMIN_PASSWORD)" \
 	  "dashboard  Openarity / Openarity brain"

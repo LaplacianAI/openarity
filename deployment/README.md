@@ -762,16 +762,19 @@ make grafana
 Grafana is at `http://<BIND_ADDR>:13000`, signed in as `admin`, with the
 **Openarity brain** dashboard: replies and notices given up, kicks left to the
 sweep, files not kept, webhooks refused, warnings and errors by service, and
-every line, searchable by a run's id. Loki keeps seven days.
+every line, searchable by a run's id. Loki keeps seven days. A small
+`disk-usage` container logs how full the disk Loki writes to is every five
+minutes, as Loki stops taking lines once it is 90% full.
 
 Alerts are rules in Grafana, made by `make grafana-alerts` from
 `logs/grafana/alerts.py`: runs stuck or left queued, replies given up, the
-brain unreachable or the worker gone quiet, logs no longer reaching Loki, the
-graph falling behind, cleanup that will not drain, and token spend. They need
-a PostgreSQL data source on the `openarity` database with a read-only user,
-added in Grafana, and they go where the default notification policy sends
-them, so set a contact point there first. Run it again to put a rule back.
-`GRAFANA_ROOT_URL` in `.env` is the address a notification links to.
+brain unreachable or the worker gone quiet, logs no longer reaching Loki or
+its disk filling, the graph falling behind, cleanup that will not
+drain, and token spend. They need a PostgreSQL data source on the `openarity`
+database with a read-only user, added in Grafana, and they go where the
+default notification policy sends them, so set a contact point there first.
+Run it again to put a rule back. `GRAFANA_ROOT_URL` in `.env` is the address
+a notification links to.
 
 The **Openarity usage** dashboard reads the same PostgreSQL data source:
 runs and how they ended, tokens by agent and team, run and queue times, the

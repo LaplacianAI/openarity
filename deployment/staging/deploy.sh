@@ -221,7 +221,7 @@ switch() {
 		compose up -d --no-deps "$browser"
 	fi
 	if [ "$grafana" = 1 ]; then
-		compose up -d --no-deps socket-proxy loki alloy grafana
+		compose up -d --no-deps socket-proxy loki alloy grafana disk-usage
 	fi
 	compose up -d --no-deps --force-recreate "${brains[@]}"
 	wait_healthy
@@ -229,10 +229,16 @@ switch() {
 	printf '%s %s %s\n' "$slot" "$tag" "$digest" >"$STATE_DIR/current"
 	# Each deploy pulls a brain image under its own sha- tag, and a tagged
 	# image is never dangling, so a plain prune removed none of them. -a
-	# removes every image no container uses; until= keeps the last three
-	# days' builds, so going back to one needs no pull. sandboxd's room
-	# images are in its own rootless Docker, which this does not reach.
-	docker image prune -af --filter until=72h >/dev/null
+	# removes every image no container uses; until= keeps what was built in
+	# the last three days. until= reads when an image was built, not pulled:
+	# an unused older one goes too (migrate's, which runs --rm, a profile's
+	# browser, a stopped Loki's), and its next use pulls it again, as does
+	# going back to a brain built over three days ago. sandboxd's room images
+	# are in its own rootless Docker, which this does not reach. The deploy
+	# has succeeded by now, so a prune that fails is said, not fatal.
+	if ! docker image prune -af --filter until=72h >/dev/null; then
+		echo "deploy: pruning old images failed; the deploy stands" >&2
+	fi
 	tell "deployed $slot $digest"
 }
 
