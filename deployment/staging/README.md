@@ -252,7 +252,8 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
    set `SANDBOXD_PULL=ghcr.io/laplacianai/openarity-sandbox:latest` in the
    same `.env`: it is pulled in the background at start. The standard room
    image is the same repository's `:latest-standard` (about 4 GB unpacked),
-   which the default `SANDBOXD_IMAGES` allows too.
+   which the default `SANDBOXD_IMAGES` allows too; list both, comma
+   separated, to keep both across restarts.
 
 3. As `openarity`, let the brain dial that one address, beside SearXNG's if
    it is there, in its `deployment/.env`:
@@ -272,11 +273,15 @@ system daemon (openarity, CI deploys here)     rootless daemon (sandboxd)
    ```
 
 To update it, pull its checkout and `up -d --build` again; a newer room image
-is pulled by the first room that needs it, and after each pull sandboxd removes
-the room images nothing needs, as
-[apps/sandbox/AGENTS.md](../../apps/sandbox/AGENTS.md) describes. A pull request deployed to staging can read the brain's environment,
-the sandboxd token among the team's secrets with it, and so can make rooms:
-keep the budget small and the token staging's own.
+is pulled by the first room that needs it. Pruning runs after a pull and once
+after the start-up pulls. What sandboxd pulled or found in the last day is
+kept, in memory only: after a restart only images a room or `SANDBOXD_PULL`
+names are kept, so list both the standard and lite variants there. Every image
+under `SANDBOXD_IMAGES` is pruned: name room-image repositories only. The rule
+is in [apps/sandbox/AGENTS.md](../../apps/sandbox/AGENTS.md). A pull request
+deployed to staging can read the brain's environment, the sandboxd token among
+the team's secrets with it, and so can make rooms: keep the budget small and
+the token staging's own.
 
 ### Logs in Grafana
 

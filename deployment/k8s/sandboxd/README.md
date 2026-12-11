@@ -62,11 +62,13 @@ arrangement sandboxd runs in.
   daemon has to reach the registry, and the first start of an image is slow:
   list it in `SANDBOXD_PULL` to have it pulled at start. The standard room
   image, `:latest-standard` and `:sha-<commit>-standard` of the same
-  repository, is about 4 GB unpacked, and the default allows it. After each
-  pull, and once the start-up pulls are done, sandboxd removes the room
-  images nothing has needed for a day (see
-  [apps/sandbox/AGENTS.md](../../../apps/sandbox/AGENTS.md)), so they do not
-  pile up past a day's commits. `npx -y
+  repository, is about 4 GB unpacked, and the default allows it. Pruning
+  runs after a pull and once after the start-up pulls. What sandboxd pulled
+  or found in the last day is kept, in memory only: after a pod restart only
+  images a room or `SANDBOXD_PULL` names are kept, so list both the standard
+  and lite variants there. Every image under `SANDBOXD_IMAGES` is pruned:
+  name room-image repositories only (the rule is in
+  [apps/sandbox/AGENTS.md](../../../apps/sandbox/AGENTS.md)). `npx -y
   pkg@version` inside a room needs the room's egress list to reach npm.
 
 ## How it is put together

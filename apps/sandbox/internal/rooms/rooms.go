@@ -233,9 +233,9 @@ type Service struct {
 	images []string // the repository prefixes a room's image may be under
 	warm   []string // the images kept ready, pulled at start
 
-	pmu   sync.Mutex
-	pulls map[string]*pull     // by image, while one is under way
-	used  map[string]time.Time // by image, when this process last pulled it or found it for a start
+	pmu      sync.Mutex
+	pulls    map[string]*pull     // by image, while one is under way
+	lastUsed map[string]time.Time // by image, when this process last pulled it or found it for a start
 
 	// pruneWanted holds one request for a prune of room images: Prunes takes
 	// it, and asking while one waits asks nothing more.
@@ -273,7 +273,7 @@ func New(e Engine, g Egress, logger *slog.Logger, l Limits, self string, key []b
 	return &Service{
 		engine: e, egress: g, logger: logger, limits: l, self: self, key: key,
 		images: images.Allowed, warm: images.Warm,
-		pulls: map[string]*pull{}, used: map[string]time.Time{}, starting: map[string]int{},
+		pulls: map[string]*pull{}, lastUsed: map[string]time.Time{}, starting: map[string]int{},
 		pruneWanted: make(chan struct{}, 1),
 	}
 }
@@ -414,7 +414,7 @@ const keepUsed = 24 * time.Hour
 
 func (s *Service) markUsed(image string) {
 	s.pmu.Lock()
-	s.used[image] = time.Now()
+	s.lastUsed[image] = time.Now()
 	s.pmu.Unlock()
 }
 
@@ -422,9 +422,9 @@ func (s *Service) markUsed(image string) {
 func (s *Service) forgetOldUses() {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
-	for img, at := range s.used {
+	for img, at := range s.lastUsed {
 		if time.Since(at) >= keepUsed {
-			delete(s.used, img)
+			delete(s.lastUsed, img)
 		}
 	}
 }
@@ -521,7 +521,7 @@ func (s *Service) neededImages(ctx context.Context) (map[string]bool, error) {
 	for img := range s.pulls {
 		refs[img] = true
 	}
-	for img := range s.used {
+	for img := range s.lastUsed {
 		refs[img] = true
 	}
 	s.pmu.Unlock()
@@ -568,8 +568,8 @@ func prunable(images []docker.Image, needed map[string]bool, allowed []string) [
 		if needed[img.ID] {
 			continue
 		}
+		all := slices.Concat(img.Tags, img.Digests)
 		refs := img.Tags
-		all := append(slices.Clone(img.Tags), img.Digests...)
 		if !slices.ContainsFunc(all, func(r string) bool { return !Allowed(r, allowed) }) {
 			refs = all
 		}

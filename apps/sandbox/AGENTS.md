@@ -88,8 +88,9 @@ sandboxd and `Reconcile` opens each room's egress guard again.
   last 24 hours (`keepUsed`; the brain asks for a commit's standard and lite
   images alike, and one must not evict the other). That last is memory only:
   after a restart the first prune keeps only what a room or `SANDBOXD_PULL`
-  names, so list both variants there to keep both warm. Disk is bounded by
-  the images used in a day, not by a count. Of the rest it removes the tags
+  names, so list both variants there to keep both warm. While it runs, the
+  room images it holds are about those used in a day, plus any a container
+  holds (409) and any dangling; there is no count. Of the rest it removes the tags
   under `SANDBOXD_IMAGES`, then the digests there when nothing of the image
   is outside them (`prunable`): the daemon deletes a whole image by a
   digest, another repository's tag with it. An image with neither tag nor

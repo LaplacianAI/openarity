@@ -187,17 +187,19 @@ func TestAPruneKeepsWhatAnyRoomWarmListOrPullNeeds(t *testing.T) {
 	if err := s.Stop(t.Context(), stopped); err != nil {
 		t.Fatal(err)
 	}
+	// its start marked the image used: only its spec is to keep it here
+	delete(s.lastUsed, "room:stopped")
 	mustCreate(t, s, Spec{Image: "room:made"})
 	// A pull that has just finished, its waiters not yet told.
 	s.pulls["room:pulling"] = &pull{done: make(chan struct{})}
-	s.used["room:recent"] = time.Now().Add(-keepUsed + time.Minute)
-	s.used["room:stale"] = time.Now().Add(-keepUsed - time.Minute)
+	s.lastUsed["room:recent"] = time.Now().Add(-keepUsed + time.Minute)
+	s.lastUsed["room:stale"] = time.Now().Add(-keepUsed - time.Minute)
 
 	s.pruneImages(t.Context())
 	if got := removed(e); !slices.Equal(got, []string{"room:old", "room:stale"}) {
 		t.Fatalf("removed %v, want room:old and room:stale", got)
 	}
-	if _, ok := s.used["room:stale"]; ok {
+	if _, ok := s.lastUsed["room:stale"]; ok {
 		t.Error("a use past keepUsed is still remembered")
 	}
 }
@@ -365,7 +367,7 @@ func TestAStartRetriesItsCreateOnceAndOnlyForAMissingImage(t *testing.T) {
 // The brain asks for a commit's standard and lite images alike: a room's
 // pull must not let the next prune take the other, still to be wanted, once
 // its own room is gone.
-func TestAnImageThisProcessPulledIsKeptAfterItsRoomIsGone(t *testing.T) {
+func TestAnImageThisProcessUsedIsKeptAfterItsRoomIsGone(t *testing.T) {
 	t.Parallel()
 	s, e, _ := service(DefaultLimits())
 	e.absent = map[string]bool{"room:lite": true}
@@ -449,6 +451,11 @@ func TestAnAskWhileAPruneRunsIsOnePruneAfterIt(t *testing.T) {
 	}
 	if len(s.pruneWanted) != 0 {
 		t.Fatal("a third prune is waiting")
+	}
+	select {
+	case <-e.listed:
+		t.Fatal("a third prune ran")
+	case <-time.After(50 * time.Millisecond):
 	}
 }
 
