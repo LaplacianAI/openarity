@@ -23,15 +23,17 @@ const (
 	LabelToolkit Label = "Toolkit"
 	LabelTool    Label = "Tool"
 	LabelSkill   Label = "Skill"
+	LabelMemory  Label = "Memory"
 )
 
 type EdgeType string
 
 const (
-	EdgeOwns     EdgeType = "OWNS"
-	EdgeGranted  EdgeType = "GRANTED"
-	EdgeContains EdgeType = "CONTAINS"
-	EdgeHasSkill EdgeType = "HAS_SKILL"
+	EdgeOwns      EdgeType = "OWNS"
+	EdgeGranted   EdgeType = "GRANTED"
+	EdgeContains  EdgeType = "CONTAINS"
+	EdgeHasSkill  EdgeType = "HAS_SKILL"
+	EdgeRemembers EdgeType = "REMEMBERS"
 )
 
 const (
@@ -44,9 +46,15 @@ const (
 )
 
 var (
-	allLabels      = []Label{LabelTeam, LabelAgent, LabelToolkit, LabelTool, LabelSkill}
-	embeddedLabels = []Label{LabelAgent, LabelTool, LabelSkill}
-	reserved       = []string{"id", "embedding", "model", "content_sha256"}
+	allLabels      = []Label{LabelTeam, LabelAgent, LabelToolkit, LabelTool, LabelSkill, LabelMemory}
+	embeddedLabels = []Label{LabelAgent, LabelTool, LabelSkill, LabelMemory}
+	// What each embedded label's full-text index covers: a memory is its
+	// text, the rest a name and what it is for.
+	fullText = map[Label]string{
+		LabelAgent: "n.name, n.description", LabelTool: "n.name, n.description",
+		LabelSkill: "n.name, n.description", LabelMemory: "n.text",
+	}
+	reserved = []string{"id", "embedding", "model", "content_sha256"}
 )
 
 type Ref struct {
@@ -135,7 +143,7 @@ func (g *Graph) EnsureIndexes(ctx context.Context, team uuid.UUID) error {
 	for _, l := range embeddedLabels {
 		statements = append(statements,
 			fmt.Sprintf("CREATE VECTOR INDEX FOR (n:%s) ON (n.embedding) OPTIONS {dimension:%d, similarityFunction:'cosine'}", l, g.dims),
-			fmt.Sprintf("CREATE FULLTEXT INDEX FOR (n:%s) ON (n.name, n.description)", l))
+			fmt.Sprintf("CREATE FULLTEXT INDEX FOR (n:%s) ON (%s)", l, fullText[l]))
 	}
 
 	for _, statement := range statements {
@@ -510,7 +518,8 @@ func (g *Graph) View(ctx context.Context, team uuid.UUID, limit int) (Snapshot, 
 	}
 
 	res, err := g.run(ctx, team, true,
-		"MATCH (n) RETURN labels(n)[0], n.id, n.name, n.description, n.kind, n.model "+
+		// A memory is read in Build > Memory, not drawn on the team's map.
+		"MATCH (n) WHERE NOT n:Memory RETURN labels(n)[0], n.id, n.name, n.description, n.kind, n.model "+
 			"ORDER BY labels(n)[0], n.id LIMIT $limit",
 		map[string]any{"limit": limit + 1})
 	if absent(err) {

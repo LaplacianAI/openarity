@@ -29,9 +29,11 @@ const (
 	entitySkill  entity = "skill"
 	entityTool   entity = "mcp_tool"
 	entityAgent  entity = "agent"
+	entityMemory entity = "memory"
 )
 
-var projectionOrder = []entity{entityTeam, entityServer, entitySkill, entityTool, entityAgent}
+// A memory comes after its agent, so the agent's node is there to remember it.
+var projectionOrder = []entity{entityTeam, entityServer, entitySkill, entityTool, entityAgent, entityMemory}
 
 type Store interface {
 	WithAdvisoryLock(ctx context.Context, key int64, fn func(context.Context) error) (bool, error)
@@ -46,6 +48,10 @@ type Store interface {
 	ListAgentMCPServers(ctx context.Context, agentID uuid.UUID) ([]db.AgentMcpServer, error)
 	ListAgentSkills(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListGraphEntities(ctx context.Context, teamID uuid.UUID) ([]db.ListGraphEntitiesRow, error)
+	GetMemory(ctx context.Context, arg db.GetMemoryParams) (db.Memory, error)
+	GetMemoryEmbeddingFingerprint(ctx context.Context, memoryID uuid.UUID) (db.GetMemoryEmbeddingFingerprintRow, error)
+	UpsertMemoryEmbedding(ctx context.Context, arg db.UpsertMemoryEmbeddingParams) error
+	DeleteMemoryEmbedding(ctx context.Context, memoryID uuid.UUID) error
 }
 
 type Projector struct {
@@ -190,6 +196,8 @@ func (p *Projector) project(ctx context.Context, team uuid.UUID, e entity, id uu
 		return p.tool(ctx, team, id)
 	case entityAgent:
 		return p.agent(ctx, team, id)
+	case entityMemory:
+		return p.memory(ctx, team, id)
 	default:
 		return fmt.Errorf("graph: the outbox names a %q, which nothing here projects", string(e))
 	}
@@ -295,6 +303,96 @@ func (p *Projector) agent(ctx context.Context, team, id uuid.UUID) error {
 	return p.graph.SetOutEdges(ctx, team, ref, EdgeHasSkill, LabelSkill, has)
 }
 
+// memory projects an agent's or the team's memory as a node of the team's
+// graph, and embeds a person's or a conversation's into memory_embeddings,
+// never the graph: every run's search reads the graph, and those two are read
+// only by a run for that person or in that conversation. A memory no longer
+// active (replaced, dropped, deleted) leaves both.
+func (p *Projector) memory(ctx context.Context, team, id uuid.UUID) error {
+	ref := Ref{Label: LabelMemory, ID: id}
+
+	row, err := p.store.GetMemory(ctx, db.GetMemoryParams{TeamID: team, ID: id})
+	missing := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !missing {
+		return err
+	}
+	if missing || row.Status != "active" {
+		if err := p.graph.DeleteNode(ctx, team, ref); err != nil {
+			return err
+		}
+		return p.store.DeleteMemoryEmbedding(ctx, id)
+	}
+
+	switch row.Scope {
+	case "agent", "team":
+		return p.graphMemory(ctx, team, ref, row)
+	case "user", "conversation":
+		return p.ownMemory(ctx, row)
+	default:
+		return fmt.Errorf("graph: memory %s has the scope %q, which nothing here projects", id, row.Scope)
+	}
+}
+
+func (p *Projector) graphMemory(ctx context.Context, team uuid.UUID, ref Ref, row db.Memory) error {
+	n := Node{Ref: ref, Props: map[string]any{
+		"text": row.Text, "scope": row.Scope, "always": row.Always,
+		// null removes what an earlier projection set.
+		"agent_id": nil, "valid_until": nil,
+	}}
+	if row.AgentID != nil {
+		n.Props["agent_id"] = row.AgentID.String()
+	}
+	if row.ValidUntil.Valid {
+		n.Props["valid_until"] = row.ValidUntil.Time.Format(time.DateOnly)
+	}
+
+	model, sha, _, err := p.graph.Fingerprint(ctx, team, ref)
+	if err != nil {
+		return err
+	}
+	if vector, sum, err := p.vector(ctx, row.Text, model, sha); err != nil {
+		return err
+	} else if vector != nil {
+		n.Embedding, n.Model, n.ContentSHA256 = vector, p.embed.Model(), sum
+	}
+	if err := p.graph.PutNode(ctx, team, n); err != nil {
+		return err
+	}
+
+	if row.Scope == "agent" {
+		return p.graph.Link(ctx, team, Ref{Label: LabelAgent, ID: *row.AgentID}, EdgeRemembers, ref)
+	}
+	return p.graph.Link(ctx, team, Ref{Label: LabelTeam, ID: team}, EdgeOwns, ref)
+}
+
+func (p *Projector) ownMemory(ctx context.Context, row db.Memory) error {
+	was, err := p.store.GetMemoryEmbeddingFingerprint(ctx, row.ID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	vector, sum, err := p.vector(ctx, row.Text, was.Model, was.ContentSha256)
+	if err != nil || vector == nil {
+		return err
+	}
+	return p.store.UpsertMemoryEmbedding(ctx, db.UpsertMemoryEmbeddingParams{
+		MemoryID: row.ID, Model: p.embed.Model(), ContentSha256: sum, Embedding: vector,
+	})
+}
+
+// vector embeds text, or returns nil when it was last embedded from the same
+// text by the same model.
+func (p *Projector) vector(ctx context.Context, text, model string, sha []byte) ([]float32, []byte, error) {
+	sum := sha256.Sum256([]byte(text))
+	if model == p.embed.Model() && bytes.Equal(sha, sum[:]) {
+		return nil, nil, nil
+	}
+	vectors, err := p.embed.Embed(ctx, []string{text})
+	if err != nil {
+		return nil, nil, err
+	}
+	return vectors[0], sum[:], nil
+}
+
 func (p *Projector) owned(ctx context.Context, team uuid.UUID, n Node) error {
 	if err := p.graph.PutNode(ctx, team, n); err != nil {
 		return err
@@ -305,22 +403,15 @@ func (p *Projector) owned(ctx context.Context, team uuid.UUID, n Node) error {
 func (p *Projector) embedded(ctx context.Context, team uuid.UUID, ref Ref, name, description string) (Node, error) {
 	n := Node{Ref: ref, Props: map[string]any{"name": name, "description": description}}
 
-	text := name + "\n" + description
-	sum := sha256.Sum256([]byte(text))
-
 	model, sha, _, err := p.graph.Fingerprint(ctx, team, ref)
 	if err != nil {
 		return Node{}, err
 	}
-	if model == p.embed.Model() && bytes.Equal(sha, sum[:]) {
-		return n, nil
+	vector, sum, err := p.vector(ctx, name+"\n"+description, model, sha)
+	if err != nil || vector == nil {
+		return n, err
 	}
-
-	vectors, err := p.embed.Embed(ctx, []string{text})
-	if err != nil {
-		return Node{}, err
-	}
-	n.Embedding, n.Model, n.ContentSHA256 = vectors[0], p.embed.Model(), sum[:]
+	n.Embedding, n.Model, n.ContentSHA256 = vector, p.embed.Model(), sum
 	return n, nil
 }
 

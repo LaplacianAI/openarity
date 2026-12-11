@@ -127,6 +127,8 @@ UNION ALL
 SELECT 'mcp_tool', id FROM mcp_tools WHERE mcp_tools.team_id = $1
 UNION ALL
 SELECT 'agent', id FROM agents WHERE agents.team_id = $1
+UNION ALL
+SELECT 'memory', id FROM memories WHERE memories.team_id = $1 AND memories.status = 'active'
 `
 
 type ListGraphEntitiesRow struct {
