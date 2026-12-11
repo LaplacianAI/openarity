@@ -162,6 +162,16 @@ func TestChoicePollOptionsAreEachTheirOwn(t *testing.T) {
 			[]string{"Approve 7k2f", "Approve 7K2O", "Approve 7K2FX", "Approve  7K2F"},
 		},
 		"another word before a code": {[]string{"Allow 7K2F"}, []string{"Allow 7K2F"}},
+		"a numbered one, then the approval's": {
+			[]string{"Approve 7K2F (2)", "Approve 7K2F"},
+			[]string{"Approve 7K2F (2)", "Approve 7K2F (3)"},
+		},
+		"the approval's, then a numbered one": {
+			[]string{"Approve 7K2F", "Approve 7K2F (2)"},
+			[]string{"Approve 7K2F (2)", "Approve 7K2F (2) (2)"},
+		},
+		"the approval's twice": {[]string{"Approve 7K2F", "Approve 7K2F"}, []string{"Approve 7K2F (2)", "Approve 7K2F (3)"}},
+		"no code, twice":       {[]string{"Approve all", "Approve all"}, []string{"Approve all", "Approve all (2)"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var c surface.Choice
@@ -176,8 +186,10 @@ func TestChoicePollOptionsAreEachTheirOwn(t *testing.T) {
 }
 
 // drawnWithin is ChoicePollOptions, failed rather than waited on when it
-// does not end in a second: its numbering loops until a name is free, and a
+// does not end in 5 seconds: its numbering loops until a name is free, and a
 // broken guard would loop forever under the package's 20 minute timeout.
+// A loop that never ends is left spinning in its goroutine until the test
+// binary exits; it fails the test either way.
 func drawnWithin(t *testing.T, c surface.Choice) []string {
 	t.Helper()
 	done := make(chan []string, 1)
@@ -185,7 +197,7 @@ func drawnWithin(t *testing.T, c surface.Choice) []string {
 	select {
 	case got := <-done:
 		return got
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("ChoicePollOptions did not end")
 		return nil
 	}

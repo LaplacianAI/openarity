@@ -3,7 +3,6 @@ package whatsapp
 import (
 	"strings"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/markdown"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
@@ -18,16 +17,15 @@ const PollPart = ":poll"
 const choiceQuestion = "Choose one"
 
 // pollQuestionMax is the most a poll's question holds. Neither question this
-// package asks is cut to it, so both are held within it as the code is
-// compiled: a negative constant converted to uint does not compile.
+// package asks is cut to it, so each is held within it as the code is
+// compiled, beside where it is written: a choice's here, an approval's by
+// PollQuestion.
 const pollQuestionMax = 255
 
-const (
-	// A choice's question is its label, whole.
-	_ = uint(pollQuestionMax - surface.MaxLabel)
-	// An approval's is "Allow <tool>? (<code>)", the tool cut to toolNameRunes.
-	_ = uint(pollQuestionMax - len("Allow ? ()") - toolNameRunes - approval.CodeLength)
-)
+// If this does not compile, surface.MaxLabel was raised past what a poll's
+// question holds, and a choice's question, its label whole, could be
+// refused by WhatsApp: a negative constant is no uint.
+const _ = uint(pollQuestionMax - surface.MaxLabel)
 
 // surfaceText is what a run showed as Markdown, and the poll its choice is
 // voted on: words as they are, a table in a code block so its columns line

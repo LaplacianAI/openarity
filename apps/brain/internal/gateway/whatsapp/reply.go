@@ -66,6 +66,18 @@ type Poll struct {
 // question stays within the pollQuestionMax WhatsApp takes.
 const toolNameRunes = 200
 
+// An approval's poll question is askHead, the tool, askMid, the code and
+// askTail: "Allow create_issue on github? (7K2F)".
+const (
+	askHead = "Allow "
+	askMid  = "? ("
+	askTail = ")"
+)
+
+// If this does not compile, an approval's poll question can be longer than
+// the pollQuestionMax WhatsApp takes: a negative constant is no uint.
+const _ = uint(pollQuestionMax - len(askHead+askMid+askTail) - toolNameRunes - approval.CodeLength)
+
 // PollQuestion is what an approval's poll asks: the tool as a person reads
 // it, and the code.
 func PollQuestion(tool, code string) string {
@@ -73,7 +85,7 @@ func PollQuestion(tool, code string) string {
 	if len(name) > toolNameRunes {
 		name = append(name[:toolNameRunes-1], '…')
 	}
-	return "Allow " + string(name) + "? (" + code + ")"
+	return askHead + string(name) + askMid + code + askTail
 }
 
 // Reply is a run's answer, or a step of it, as parts: WhatsApp's own marks

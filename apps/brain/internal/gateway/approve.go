@@ -79,7 +79,7 @@ func typed(text, trigger string) (Decision, string, bool) {
 		return d, "", true
 	}
 	code := strings.ToUpper(words[1])
-	if len(code) != 4 {
+	if !approval.IsCode(code) {
 		return "", "", false
 	}
 	return d, code, true

@@ -2,11 +2,9 @@ package runtime
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -339,7 +337,7 @@ func (p *policy) request(ctx context.Context, at target, requireOther bool, call
 	}
 	summary := approvalSummary(fields)
 	for range codeTries {
-		code, err := newCode()
+		code, err := approval.NewCode()
 		if err != nil {
 			return err
 		}
@@ -368,19 +366,6 @@ func (p *policy) request(ctx context.Context, at target, requireOther bool, call
 		})
 	}
 	return fmt.Errorf("could not draw an unused code for the request to approve %s", at.name)
-}
-
-func newCode() (string, error) {
-	var b strings.Builder
-	limit := big.NewInt(int64(len(approval.CodeAlphabet)))
-	for range approval.CodeLength {
-		n, err := rand.Int(rand.Reader, limit)
-		if err != nil {
-			return "", fmt.Errorf("drawing a code: %w", err)
-		}
-		b.WriteByte(approval.CodeAlphabet[n.Int64()])
-	}
-	return b.String(), nil
 }
 
 func approvalSummary(fields []approval.Field) string {

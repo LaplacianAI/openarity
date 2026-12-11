@@ -17,3 +17,24 @@ func TestIsCodeTakesOnlyACodeAsDrawn(t *testing.T) {
 		}
 	}
 }
+
+// Every code NewCode draws is one IsCode takes, and they differ.
+func TestANewCodeIsACode(t *testing.T) {
+	t.Parallel()
+
+	seen := map[string]bool{}
+	for range 1000 {
+		c, err := NewCode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !IsCode(c) {
+			t.Fatalf("NewCode drew %q, which IsCode refuses", c)
+		}
+		seen[c] = true
+	}
+	// 32^4 codes: a thousand draws repeat a few at most.
+	if len(seen) < 900 {
+		t.Errorf("%d distinct codes in 1000 draws", len(seen))
+	}
+}
