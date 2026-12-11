@@ -16,10 +16,16 @@ const PollPart = ":poll"
 // choiceQuestion is a poll's question when its choice has no label.
 const choiceQuestion = "Choose one"
 
-// pollQuestionMax is the most a poll's question holds. A choice's label,
-// its question, is surface.MaxLabel characters at most, so it is never cut;
-// a test pins that the longest label fits.
+// pollQuestionMax is the most a poll's question holds. Neither question this
+// package asks is cut to it, so each is held within it as the code is
+// compiled, beside where it is written: a choice's here, an approval's by
+// PollQuestion.
 const pollQuestionMax = 255
+
+// If this does not compile, surface.MaxLabel was raised past what a poll's
+// question holds, and a choice's question, its label whole, could be
+// refused by WhatsApp: a negative constant is no uint.
+const _ = uint(pollQuestionMax - surface.MaxLabel)
 
 // surfaceText is what a run showed as Markdown, and the poll its choice is
 // voted on: words as they are, a table in a code block so its columns line
