@@ -262,6 +262,16 @@ type OutboundRequest struct {
 	// at most the first 64 KiB of the body, and an error is the request
 	// failing. Nil takes every 2xx as done.
 	Accepted func(status int, body []byte) error
+	// StatusDrawn, on a status row's first request, is the provider saying
+	// it drew Outbound.Status whole, not the row's own line alone: only then
+	// are the rows queued after it sent with it.
+	StatusDrawn bool
+	// Refused reads an answer that is not a 2xx, for a provider whose
+	// platform says why in its body: Telegram's 400 for a message that can
+	// no longer be edited. It is called with at most the first 64 KiB of the
+	// body; nil is the request succeeding after all, and nil Refused fails
+	// every one.
+	Refused func(status int, body []byte) error
 	// Posted reads, from the same answer, where the message landed, for a
 	// platform whose post can be answered in its own thread: Slack's
 	// "<channel>:<ts>". The sender keeps it on the reply as posted_ref, for
@@ -321,6 +331,10 @@ type Outbound struct {
 	// line and arguments) or a delegate's words (its name, then them). Nil
 	// for a message that is its Text alone. Text says the same in words.
 	Blocks []surface.Block
+	// Status, for a StatusEditor, is the run's status message this row is
+	// drawn as, every line of it: the provider draws it in place of Text,
+	// which is this row's line alone. Nil for every other reply.
+	Status *Status
 }
 
 // Shown is a surface as a provider draws it: its blocks, in order, and the
@@ -394,6 +408,7 @@ type Registry struct {
 	directs   map[string]DirectOpener
 	finders   map[string]ChannelFinder
 	listers   map[string]ChannelLister
+	editors   map[string]StatusEditor
 }
 
 func NewRegistry(providers ...Provider) (Registry, error) {
@@ -402,6 +417,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		toURL: map[string]bool{}, events: map[string]bool{}, files: map[string]int64{}, whole: map[string]bool{}, uploaders: map[string]FileUploader{}, connects: map[string]Connector{}, notifiers: map[string]Notifier{},
 		sockets: map[string]bool{}, issuers: map[string]bool{},
 		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, listers: map[string]ChannelLister{},
+		editors: map[string]StatusEditor{},
 	}
 	for _, p := range providers {
 		name := p.Name()
@@ -471,6 +487,9 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		if l, ok := p.(ChannelLister); ok {
 			reg.listers[name] = l
 		}
+		if e, ok := p.(StatusEditor); ok {
+			reg.editors[name] = e
+		}
 		if s, ok := p.(Setup); ok {
 			for _, k := range s.Supplied() {
 				if !slices.Contains(p.Keys(), k) {
@@ -492,6 +511,13 @@ func (r Registry) Get(name string) (Provider, bool) {
 func (r Registry) Replier(name string) (Replier, bool) {
 	rp, ok := r.repliers[name]
 	return rp, ok
+}
+
+// StatusEditor is how the named provider edits a run's status message, if
+// it can.
+func (r Registry) StatusEditor(name string) (StatusEditor, bool) {
+	e, ok := r.editors[name]
+	return e, ok
 }
 
 // Uploader is how the named provider sends a file in steps, if it does.

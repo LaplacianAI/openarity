@@ -333,6 +333,20 @@ func (provider) Reply(
 		// the same in words.
 		out.Text = blocksText(out.Blocks)
 	}
+	if out.Status != nil {
+		// A run's status message, its first post: one past what a message
+		// holds is sent as this row's own line.
+		drawn := statusText(out.Status)
+		if !fitsOne(drawn) {
+			return texts(token, chatID, thread, out, nil)
+		}
+		out.Text = drawn
+		reqs, err := texts(token, chatID, thread, out, nil)
+		if err == nil {
+			reqs[0].StatusDrawn = true
+		}
+		return reqs, err
+	}
 	switch {
 	case out.Kind == "notice" && out.Notice != nil && len(out.Notice.Handle) > 0:
 		return tapNotice(token, chatID, thread, out)
@@ -372,6 +386,8 @@ func texts(token string, chatID, thread int64, out gateway.Outbound, keys *inlin
 		if err != nil {
 			return nil, err
 		}
+		// Where it landed: a status message is edited there.
+		req.Posted = postedRef
 		reqs = append(reqs, req)
 	}
 	return reqs, nil
