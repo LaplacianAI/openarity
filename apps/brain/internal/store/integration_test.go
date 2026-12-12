@@ -20,12 +20,13 @@ import (
 
 // The oldest Postgres these tests can run against, which is not the oldest
 // Postgres the brain can run against. schema_test.go asserts SQLSTATE 23001,
-// and 18 is the first release that raises it: 13 through 17 report the same
+// and 18 is the first release that raises it: 14 through 17 report the same
 // refusal as a plain foreign key violation, 23503. Measured against every one
 // of those releases rather than read from a changelog.
 //
-// The brain itself needs 13, for gen_random_uuid() in the first migration —
-// also measured, by applying every migration to 11 through 18. The only code
+// The brain itself needs 14: run_spent() in 20261128090000_run_cached_tokens.sql
+// has an SQL-standard RETURN body, which 13 rejects with SQLSTATE 42601 — also
+// measured, and held by CI's postgres-floor job. The only code
 // production matches on is 23505, which has been stable throughout. So this
 // number belongs to the test suite alone, and saying so is half the point of
 // the message below.
@@ -81,7 +82,7 @@ func checkServerVersion(dsn string, floor int) error {
 	if num < floor {
 		return fmt.Errorf(`BRAIN_TEST_POSTGRES_DSN points at PostgreSQL %s on %s.
 These tests need 18 or newer: schema_test.go asserts SQLSTATE 23001, and 18 is
-the first release that raises it. The brain itself runs on 13 or newer — this
+the first release that raises it. The brain itself runs on 14 or newer — this
 floor belongs to the test suite, not to the product.
 If a compose database is up, this is probably not it. Try:
     make check db=openarity_test port=15432`, version, serverAddr(dsn))
@@ -210,7 +211,7 @@ func TestCheckServerVersionRefusesAServerBelowTheFloor(t *testing.T) {
 	}
 
 	got := err.Error()
-	for _, want := range []string{serverAddr(dsn), "18 or newer", "SQLSTATE 23001", "13 or newer"} {
+	for _, want := range []string{serverAddr(dsn), "18 or newer", "SQLSTATE 23001", "14 or newer"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the refusal never mentions %q:\n%s", want, got)
 		}

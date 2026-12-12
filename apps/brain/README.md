@@ -13,8 +13,8 @@ make run        # sources .env if present, Ctrl-C to shut down gracefully
 make build      # compile everything (go build ./..., writes no binary)
 ```
 
-Requires Go 1.27.5 and a Postgres 13 or newer — 13 is where `gen_random_uuid()`
-became built-in, which the first migration needs. Running the tests needs 18,
+Requires Go 1.27.5 and a Postgres 14 or newer — 14 is where SQL-standard
+function bodies (`RETURN …`) arrived, which `run_spent` uses. Running the tests needs 18,
 for a reason that belongs to them and not to the brain; see [the gate](#the-gate).
 CI runs against Postgres 18.
 
@@ -65,8 +65,8 @@ it, `serve`, `migrateUp` and every query read 0% and the total drops from 97.6%
 to 77.8% — which looks like a coverage problem and is not one. `make cover`
 warns when the variable is unset for exactly this reason.
 
-**The tests need Postgres 18, where the brain needs 13.** The schema tests
-assert `SQLSTATE 23001`, and 18 is the first release to raise it — 13 through
+**The tests need Postgres 18, where the brain needs 14.** The schema tests
+assert `SQLSTATE 23001`, and 18 is the first release to raise it — 14 through
 17 report the same refusal as a plain foreign key violation, `23503`. The suite
 refuses to run below 18 and names the version and the address it reached:
 

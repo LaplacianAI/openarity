@@ -980,7 +980,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   badge, not the name, is what says which ran.
 - **Deleting the hub agent nulls the setting, and the API keeps the hub in
   its team.** `team_settings.hub_agent_id` is `ON DELETE SET NULL`, which returns
-  the team to the orchestrator. Postgres 13 has no `SET NULL (column)`, so a
+  the team to the orchestrator. Postgres before 15 has no `SET NULL (column)`, so a
   composite key would null `team_id` too; same-team is the API's to enforce,
   and `CreateHubRun` and `GET /settings` both read a hub outside the team as
   none rather than trust the row.
@@ -1101,13 +1101,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   sets both and asserts the LLM one received nothing. `EMBEDDING_BASE_URL`
   has no default and does not fall back to `LLM_BASE_URL`: it is set with the
   model or not at all.
-- **The test suite's Postgres floor is 18; the brain's is 13.** Both measured,
-  not read off a changelog. 13 is where `gen_random_uuid()` became built-in, and
-  every migration applies and rolls back on 13 through 18. 18 is the first
-  release to raise `SQLSTATE 23001` for an `ON DELETE RESTRICT` refusal, which
-  `schema_test.go` asserts; 13 through 17 report it as `23503`. `internal/store`
-  has a `TestMain` that refuses below 18 rather than skipping — the bug it
-  exists for was a suite running green against a server nobody chose, and a
+- **The test suite's Postgres floor is 18; the brain's is 14.** Both measured,
+  not read off a changelog. 14 is where SQL-standard function bodies
+  (`RETURN …`) arrived, which `run_spent` uses; 13 stops at that migration
+  with `SQLSTATE 42601`, and every migration applies and rolls back on 14,
+  which CI's `postgres-floor` job holds. It was 13, for `gen_random_uuid()`,
+  until that migration. The floor was raised rather than the function
+  rewritten, since every database shipped for the brain runs 18; who loses is
+  a self-hosted 13, which must upgrade before taking that migration, and 13
+  left upstream support in November 2025. 18 is the first release to raise
+  `SQLSTATE 23001` for an `ON DELETE RESTRICT` refusal, which `schema_test.go`
+  asserts; 14 through 17 report it as `23503`. `internal/store` has a
+  `TestMain` that refuses below 18 rather than skipping — the bug it exists for
+  was a suite running green against a server nobody chose, and a
   skip is that same silence in a different colour.
 - **Two listeners, one process.** The API binds loopback; webhooks bind
   publicly. The auth models are opposites — user credentials versus request

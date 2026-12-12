@@ -10,8 +10,8 @@ For the whole thing instead — a real identity provider, a secret store that
 survives a restart, the dashboard — that is one command and it is on the
 [Docker page](../get-started/docker.md). This page needs Go; that one does not.
 
-Needs Go 1.27.5 and a Postgres 13 or newer you can reach. 13 is where
-`gen_random_uuid()` became built-in, which the first migration uses. Running the
+Needs Go 1.27.5 and a Postgres 14 or newer you can reach. 14 is where
+SQL-standard function bodies (`RETURN …`) arrived, which `run_spent` uses. Running the
 *tests* needs 18.
 
 

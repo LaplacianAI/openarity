@@ -107,6 +107,51 @@ jobs:
           [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] || { echo "HEAD is not a merge commit" >&2; exit 2; }
           apps/brain/scripts/migrations-after.sh HEAD^1
 
+  # The brain's documented Postgres floor, 14 (CONTRIBUTING.md), held: every
+  # migration applies, rolls back to none, and applies again on it. Every
+  # other job runs 18, where a feature newer than the floor would pass unseen,
+  # as run_spent's RETURN body passed while the floor still said 13.
+  postgres-floor:
+    needs: changes
+    if: needs.changes.outputs.brain == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/brain
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      OPENARITY_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/brain/go.mod
+          cache-dependency-path: apps/brain/go.sum
+
+      - name: Build the brain
+        run: go build -o "$RUNNER_TEMP/brain" ./cmd/brain
+
+      - name: Every migration applies, rolls back and applies again
+        run: |
+          n=$(ls internal/store/migrations/*.sql | wc -l | tr -d " ")
+          "$RUNNER_TEMP/brain" migrate up
+          for _ in $(seq "$n"); do "$RUNNER_TEMP/brain" migrate down; done
+          left=$(psql "$OPENARITY_POSTGRES_DSN" -tAc 'SELECT count(*) FROM goose_db_version WHERE is_applied AND version_id > 0')
+          [ "$left" -eq 0 ] || { echo "$left migrations still applied after $n downs" >&2; exit 1; }
+          "$RUNNER_TEMP/brain" migrate up
+
   brain:
     needs: changes
     if: needs.changes.outputs.brain == 'true'
