@@ -161,13 +161,16 @@ CI always sets it from a Postgres service container, so these tests always run
 there. Each test creates its own schema and drops it afterwards, so pointing
 this at a scratch database is safe.
 
-### The tests need Postgres 18; the brain needs 13
+### The tests need Postgres 18; the brain needs 14
 
 Two floors, and only one of them is about the product.
 
-The brain needs **13**, because the first migration calls `gen_random_uuid()`
-and 13 is where that became built-in — every migration applies and rolls back
-cleanly on 13 through 18, and fails on 12 with `SQLSTATE 42883`.
+The brain needs **14**, because `run_spent` in
+`20261128090000_run_cached_tokens.sql` writes its body as `RETURN …`, without
+quotes, and 14 is where that became valid. Every migration applies and rolls
+back cleanly on 14, and 13 stops at that one with `SQLSTATE 42601`. (13 is
+also where `gen_random_uuid()`, which the first migration calls, became
+built-in, so 12 fails sooner, with `SQLSTATE 42883`.)
 
 The tests need **18**, because `schema_test.go` asserts `SQLSTATE 23001` for an
 `ON DELETE RESTRICT` refusal, and 18 is the first release that raises it. Every
@@ -181,7 +184,7 @@ production matches on is `23505` — so this floor is the test suite's alone.
 ```text
 BRAIN_TEST_POSTGRES_DSN points at PostgreSQL 14.17 (Homebrew) on 127.0.0.1:5432.
 These tests need 18 or newer: schema_test.go asserts SQLSTATE 23001, and 18 is
-the first release that raises it. The brain itself runs on 13 or newer — this
+the first release that raises it. The brain itself runs on 14 or newer — this
 floor belongs to the test suite, not to the product.
 If a compose database is up, this is probably not it. Try:
     make check db=openarity_test port=15432

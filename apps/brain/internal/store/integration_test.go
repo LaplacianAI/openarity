@@ -81,7 +81,7 @@ func checkServerVersion(dsn string, floor int) error {
 	if num < floor {
 		return fmt.Errorf(`BRAIN_TEST_POSTGRES_DSN points at PostgreSQL %s on %s.
 These tests need 18 or newer: schema_test.go asserts SQLSTATE 23001, and 18 is
-the first release that raises it. The brain itself runs on 13 or newer — this
+the first release that raises it. The brain itself runs on 14 or newer — this
 floor belongs to the test suite, not to the product.
 If a compose database is up, this is probably not it. Try:
     make check db=openarity_test port=15432`, version, serverAddr(dsn))
@@ -210,7 +210,7 @@ func TestCheckServerVersionRefusesAServerBelowTheFloor(t *testing.T) {
 	}
 
 	got := err.Error()
-	for _, want := range []string{serverAddr(dsn), "18 or newer", "SQLSTATE 23001", "13 or newer"} {
+	for _, want := range []string{serverAddr(dsn), "18 or newer", "SQLSTATE 23001", "14 or newer"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the refusal never mentions %q:\n%s", want, got)
 		}
