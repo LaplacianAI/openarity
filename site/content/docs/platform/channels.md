@@ -313,7 +313,7 @@ too, hands it to that agent, which reads it next. When you cancel the
 top-level run, the one your first message started, what you sent before
 the cancel is not answered, and the next run does not read it. What you
 send after it, while that run is still stopping, is answered by a new run
-once it has stopped; nothing answers it beside the run meanwhile. A
+once it has stopped, and not by a side answer while it stops. A
 top-level run that is queued or waiting for you when you cancel it stops
 at once, and nothing sent to it before is answered; your next message
 starts a new run. Your messages are marked read in

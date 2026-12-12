@@ -1913,9 +1913,12 @@ func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) (
 
 const takeSteersUnlessCancelled = `-- name: TakeSteersUnlessCancelled :many
 WITH RECURSIVE chain AS (
+    -- The run, then each run above it, up to its root.
     SELECT id, parent_run_id, cancel_requested_at FROM runs WHERE id = $1::uuid
     UNION ALL
-    SELECT r.id, r.parent_run_id, r.cancel_requested_at FROM runs r JOIN chain c ON r.id = c.parent_run_id
+    SELECT r.id, r.parent_run_id, r.cancel_requested_at
+    FROM runs r
+    JOIN chain c ON r.id = c.parent_run_id
 ), gone AS (
     DELETE FROM agent_steers
     WHERE session = $2::text

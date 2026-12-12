@@ -537,7 +537,7 @@ func TestANudgeAtARunsLastStepIsTakenBack(t *testing.T) {
 	// The step's request leaves before its step event is recorded, so the
 	// nudge that event gives comes after it: as it would with a slow write,
 	// made certain rather than left to the race between the two.
-	f.exec.store = stepRecordedAfterRequest{Store: f.store, model: f.model, step: 2}
+	f.exec.store = stepRecordedAfterRequest{Store: f.store, model: f.model, step: 2, t: t}
 	c := newClock()
 	f.exec.WithClock(c.now)
 	var tree *quiet
@@ -597,18 +597,27 @@ func TestADelegateCarriedOnAtAResumeIsNudged(t *testing.T) {
 
 // stepRecordedAfterRequest holds step's event back until the model has its
 // request, so whatever the recorder does for that step happens after the
-// request left.
+// request left. One request a step, as the script has; the model signals each
+// on called, which nothing else reads here. Not signalled in time fails the
+// test rather than letting it race again.
 type stepRecordedAfterRequest struct {
 	*store.Store
 	model *scripted
 	step  int
+	t     *testing.T
 }
 
 func (s stepRecordedAfterRequest) AppendRunEvent(ctx context.Context, p db.AppendRunEventParams) (int32, error) {
 	var at stepPayload
 	if p.Kind == "step" && json.Unmarshal(p.Payload, &at) == nil && at.Step == s.step {
-		for deadline := time.Now().Add(5 * time.Second); len(s.model.requests()) < s.step && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
+		timeout := time.After(5 * time.Second)
+		for asked := 0; asked < s.step; asked++ {
+			select {
+			case <-s.model.called:
+			case <-timeout:
+				s.t.Errorf("the model did not get request %d in time", s.step)
+				return s.Store.AppendRunEvent(ctx, p)
+			}
 		}
 	}
 	return s.Store.AppendRunEvent(ctx, p)

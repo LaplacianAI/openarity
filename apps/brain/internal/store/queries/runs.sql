@@ -332,9 +332,12 @@ WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
 -- after it.
 -- name: TakeSteersUnlessCancelled :many
 WITH RECURSIVE chain AS (
+    -- The run, then each run above it, up to its root.
     SELECT id, parent_run_id, cancel_requested_at FROM runs WHERE id = sqlc.arg('run_id')::uuid
     UNION ALL
-    SELECT r.id, r.parent_run_id, r.cancel_requested_at FROM runs r JOIN chain c ON r.id = c.parent_run_id
+    SELECT r.id, r.parent_run_id, r.cancel_requested_at
+    FROM runs r
+    JOIN chain c ON r.id = c.parent_run_id
 ), gone AS (
     DELETE FROM agent_steers
     WHERE session = sqlc.arg('session')::text

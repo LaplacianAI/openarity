@@ -103,6 +103,13 @@ func shiftBack(t *testing.T, s *Store, query string, id any, by string) {
 	}
 }
 
+// flagCancel asks a run to cancel as RequestRunCancel does a running one,
+// without its cascade.
+func flagCancel(t *testing.T, s *Store, run uuid.UUID) {
+	t.Helper()
+	backdateCancel(t, s, run, "0 seconds")
+}
+
 // backdateSteers, backdateMessage and backdateCancel move a key's steers, a
 // message, or a run's cancel back by an offset.
 func backdateSteers(t *testing.T, s *Store, key, by string) {
@@ -406,10 +413,9 @@ func TestARunAskedToCancelTakesNoMoreSteers(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	root, child, _ := treeOf(t, s, "platform")
-	take := func(key string, run uuid.UUID) []string { return takeSteers(t, s, key, run) }
 	addSteer(t, s, root.ID, "first")
 	addSteer(t, s, root.ID, "second")
-	if got := take(*root.Transcript, root.ID); !slices.Equal(got, []string{"first", "second"}) {
+	if got := takeSteers(t, s, *root.Transcript, root.ID); !slices.Equal(got, []string{"first", "second"}) {
 		t.Fatalf("took %q, want both in order", got)
 	}
 
@@ -418,10 +424,10 @@ func TestARunAskedToCancelTakesNoMoreSteers(t *testing.T) {
 	}
 	addSteer(t, s, root.ID, "while it stops")
 	addSteer(t, s, child.ID, "to the delegate")
-	if got := take(*root.Transcript, root.ID); len(got) != 0 {
+	if got := takeSteers(t, s, *root.Transcript, root.ID); len(got) != 0 {
 		t.Errorf("the root took %q after the cancel", got)
 	}
-	if got := take(child.ID.String(), child.ID); len(got) != 0 {
+	if got := takeSteers(t, s, child.ID.String(), child.ID); len(got) != 0 {
 		t.Errorf("the delegate took %q after its root's cancel", got)
 	}
 	if got := steersAt(t, s, child.ID.String()); !slices.Equal(got, []string{"to the delegate"}) {
@@ -435,18 +441,13 @@ func TestARunUnderAFlaggedAncestorTakesNoSteers(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	root, child, grandchild := treeOf(t, s, "platform")
-	flag := func(run uuid.UUID) {
-		t.Helper()
-		if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, run); err != nil {
-			t.Fatal(err)
-		}
-	}
+
 	addSteer(t, s, grandchild.ID, "first")
 	if got := takeSteers(t, s, grandchild.ID.String(), grandchild.ID); !slices.Equal(got, []string{"first"}) {
 		t.Fatalf("with nothing flagged the grandchild took %q", got)
 	}
 
-	flag(child.ID)
+	flagCancel(t, s, child.ID)
 	addSteer(t, s, grandchild.ID, "under a flagged delegate")
 	addSteer(t, s, child.ID, "to the flagged delegate")
 	if got := takeSteers(t, s, grandchild.ID.String(), grandchild.ID); len(got) != 0 {
@@ -461,6 +462,24 @@ func TestARunUnderAFlaggedAncestorTakesNoSteers(t *testing.T) {
 	}
 	if got := steersAt(t, s, grandchild.ID.String()); !slices.Equal(got, []string{"under a flagged delegate"}) {
 		t.Errorf("the grandchild holds %q, want the message kept", got)
+	}
+
+	// Two levels up: only the root flagged refuses the grandchild too.
+	other, middle, deepest := treeOf(t, s, "elsewhere")
+	flagCancel(t, s, other.ID)
+	addSteer(t, s, deepest.ID, "two levels down")
+	addSteer(t, s, other.ID, "the root's own")
+	if got := takeSteers(t, s, deepest.ID.String(), deepest.ID); len(got) != 0 {
+		t.Errorf("the grandchild of a flagged root took %q", got)
+	}
+	if got := takeSteers(t, s, middle.ID.String(), middle.ID); len(got) != 0 {
+		t.Errorf("the delegate of a flagged root took %q", got)
+	}
+	if got := takeSteers(t, s, *other.Transcript, other.ID); len(got) != 0 {
+		t.Errorf("the flagged root took %q", got)
+	}
+	if got := steersAt(t, s, *other.Transcript); !slices.Equal(got, []string{"the root's own"}) {
+		t.Errorf("the flagged root holds %q, want its own unread", got)
 	}
 }
 

@@ -195,7 +195,8 @@ func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
 		return fmt.Errorf("marking the messages answered: %w", err)
 	}
 	if marked != int64(len(ids)) {
-		// The loop took one while the model wrote: it answers them itself.
+		// The loop took one while the model wrote, and answers them itself;
+		// or the root was asked to cancel, and the run after it answers.
 		a.unmark(ctx, ids, suffix)
 		return nil
 	}
