@@ -48,7 +48,7 @@ var graphSchema = json.RawMessage(`{
       "description": "what to return; agents, tools and skills when left out, so memories only when named"
     },
     "hops": {"type": "integer", "minimum": 0, "maximum": 3, "description": "how far to walk from each match; 0 when left out"},
-    "server": {"type": "string", "description": "only this MCP server's tools; agents and skills are not narrowed"}
+    "server": {"type": "string", "description": "only this MCP server's tools; agents, skills and memories are not narrowed. A server you do not hold is refused, whatever the kinds"}
   },
   "required": ["query"]
 }`)
@@ -136,12 +136,13 @@ type graphOutput struct {
 // match among them says what to call it by, and a server names them. owners
 // is whose memories the run reads; memories are searched only when asked.
 func GraphTool(deps GraphDeps, team uuid.UUID, reach ReachSource, owners memoryOwners, held catalogue) agent.Tool {
+	g := graphCall{deps: deps, team: team, reach: reach, owners: owners, held: held}
 	return agent.Tool{
 		Name:        GraphToolName,
 		Description: graphDescription,
 		Schema:      graphSchema,
 		Invoke: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			results, err := searchGraph(ctx, deps, team, reach, owners, held, raw)
+			results, err := g.search(ctx, raw)
 			if err != nil {
 				return "", err
 			}
@@ -150,72 +151,90 @@ func GraphTool(deps GraphDeps, team uuid.UUID, reach ReachSource, owners memoryO
 	}
 }
 
-// searchGraph answers one call: the graph's kinds within the reach, and the
-// run's memories when asked, merged by score, the best ten of all.
-func searchGraph(ctx context.Context, deps GraphDeps, team uuid.UUID, reach ReachSource, owners memoryOwners, held catalogue, raw json.RawMessage) ([]graphResult, error) {
+// graphCall is what every call of one run's graph tool searches with.
+type graphCall struct {
+	deps   GraphDeps
+	team   uuid.UUID
+	reach  ReachSource
+	owners memoryOwners
+	held   catalogue
+}
+
+// search answers one call: the graph's kinds within the reach, and the run's
+// memories when asked, merged by score, the best ten of all.
+func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResult, error) {
 	query, kinds, hops, server, err := parseGraphArgs(raw)
-	if err != nil || len(kinds) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	memories := slices.Contains(kinds, graph.KindMemory)
 	if memories {
-		if !owners.on {
+		if !g.owners.on {
 			return nil, errors.New("kinds: this run keeps no memory, so memories cannot be searched")
 		}
-		if deps.Memories == nil || deps.Own == nil {
+		if g.deps.Memories == nil || g.deps.Own == nil {
 			return nil, errors.New("kinds: memories cannot be searched on this brain")
 		}
+	}
+	// A server it does not hold is a mistake whatever the kinds, though only
+	// tools are narrowed by one.
+	if _, err := g.serverTools(server); err != nil {
+		return nil, err
 	}
 	kinds = slices.DeleteFunc(kinds, func(k graph.Kind) bool { return k == graph.KindMemory })
 
 	var scope graph.Reach
 	if len(kinds) > 0 {
-		if scope, err = scopeOf(ctx, reach, held, server); err != nil {
+		if scope, err = g.scope(ctx, server); err != nil {
 			return nil, err
 		}
 	}
 
-	vectors, err := deps.Embed.Embed(ctx, []string{query})
+	vectors, err := g.deps.Embed.Embed(ctx, []string{query})
 	if err != nil {
 		return nil, fmt.Errorf("embedding the query: %w", err)
 	}
 
 	var results []graphResult
 	if len(kinds) > 0 {
-		hits, err := deps.Search.Search(ctx, team, graph.Search{
-			Vector: vectors[0], Model: deps.Embed.Model(),
+		hits, err := g.deps.Search.Search(ctx, g.team, graph.Search{
+			Vector: vectors[0], Model: g.deps.Embed.Model(),
 			Kinds: kinds, Hops: hops, Reach: scope, Limit: graphResults,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("searching the graph: %w", err)
 		}
-		results = resultsOf(hits, held.names)
+		results = resultsOf(hits, g.held.names)
 	}
 	if memories {
-		found, err := searchMemories(ctx, deps, team, owners, vectors[0])
+		found, err := g.memories(ctx, vectors[0])
 		if err != nil {
 			return nil, err
 		}
 		results = append(results, found...)
 	}
 
-	// Each search is best first; merged, the best of both stay.
+	// The graph's hits and the memories come from separate searches, so
+	// they are ordered together here; stable, so ties keep the graph's first.
 	slices.SortStableFunc(results, func(a, b graphResult) int { return cmp.Compare(b.score, a.score) })
 	results = results[:min(len(results), graphResults)]
-	touch(ctx, deps, results)
+	g.touch(ctx, results)
 	return results, nil
 }
 
-// scopeOf is the reach, narrowed to one server's tools when the call names
+// scope is the reach, narrowed to one server's tools when the call names
 // one. Narrowed within the reach, so it can only take away.
-func scopeOf(ctx context.Context, reach ReachSource, held catalogue, server string) (graph.Reach, error) {
-	scope, err := reach(ctx)
-	if err != nil || server == "" {
-		return scope, err
+func (g graphCall) scope(ctx context.Context, server string) (graph.Reach, error) {
+	if server == "" {
+		return g.reach(ctx)
 	}
-	ids, ok := held.byServer[server]
-	if !ok {
-		return graph.Reach{}, fmt.Errorf("server: this agent holds no MCP server named %q; it holds %s", server, serverNames(held))
+	ids, err := g.serverTools(server)
+	if err != nil {
+		return graph.Reach{}, err
+	}
+	scope, err := g.reach(ctx)
+	if err != nil {
+		return graph.Reach{}, err
 	}
 	scope.Tools = slices.DeleteFunc(slices.Clone(scope.Tools), func(id uuid.UUID) bool {
 		return !slices.Contains(ids, id)
@@ -223,19 +242,32 @@ func scopeOf(ctx context.Context, reach ReachSource, held catalogue, server stri
 	return scope, nil
 }
 
-// searchMemories finds the agent's and the team's memories in the graph, and
-// the person's or the conversation's in Postgres, each best first.
-func searchMemories(ctx context.Context, deps GraphDeps, team uuid.UUID, owners memoryOwners, vector []float32) ([]graphResult, error) {
+// serverTools is the tools of an MCP server the run holds; none for no
+// server, and an error naming those it holds for one it does not.
+func (g graphCall) serverTools(server string) ([]uuid.UUID, error) {
+	if server == "" {
+		return nil, nil
+	}
+	ids, ok := g.held.byServer[server]
+	if !ok {
+		return nil, fmt.Errorf("server: this agent holds no MCP server named %q; it holds %s", server, serverNames(g.held))
+	}
+	return ids, nil
+}
+
+// memories finds the agent's and the team's memories in the graph, and the
+// person's or the conversation's in Postgres; the caller orders them.
+func (g graphCall) memories(ctx context.Context, vector []float32) ([]graphResult, error) {
 	today := memory.Today(time.Now())
-	shared, err := deps.Memories.SearchMemories(ctx, team, graph.MemorySearch{
-		Vector: vector, Model: deps.Embed.Model(), Agent: owners.agent,
+	shared, err := g.deps.Memories.SearchMemories(ctx, g.team, graph.MemorySearch{
+		Vector: vector, Model: g.deps.Embed.Model(), Agent: g.owners.agent,
 		Today: today.Time.Format(time.DateOnly), Limit: graphResults,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("searching the team's memories: %w", err)
 	}
-	own, err := memory.SearchOwn(ctx, deps.Own, db.ListOwnSearchMemoriesParams{
-		TeamID: team, Today: today, Model: deps.Embed.Model(), SessionID: owners.session, UserID: owners.person,
+	own, err := memory.SearchOwn(ctx, g.deps.Own, db.ListOwnSearchMemoriesParams{
+		TeamID: g.team, Today: today, Model: g.deps.Embed.Model(), SessionID: g.owners.session, UserID: g.owners.person,
 	}, vector, graphResults)
 	if err != nil {
 		return nil, fmt.Errorf("searching the run's own memories: %w", err)
@@ -248,7 +280,6 @@ func searchMemories(ctx context.Context, deps GraphDeps, team uuid.UUID, owners 
 	for _, f := range own {
 		out = append(out, memoryResult(f.ID, string(f.Scope), f.Text, f.Score))
 	}
-	slices.SortStableFunc(out, func(a, b graphResult) int { return cmp.Compare(b.score, a.score) })
 	return out, nil
 }
 
@@ -262,7 +293,7 @@ func memoryResult(id uuid.UUID, scope, text string, score float64) graphResult {
 // touch records that the memories a search returned were used, as a prompt
 // does, so the improver does not propose dropping what runs look up. Like a
 // prompt's, it is bookkeeping: a failure is logged, and the search stands.
-func touch(ctx context.Context, deps GraphDeps, results []graphResult) {
+func (g graphCall) touch(ctx context.Context, results []graphResult) {
 	var ids []uuid.UUID
 	for _, r := range results {
 		if r.memory != uuid.Nil {
@@ -272,8 +303,8 @@ func touch(ctx context.Context, deps GraphDeps, results []graphResult) {
 	if len(ids) == 0 {
 		return
 	}
-	if err := deps.Own.TouchMemories(ctx, ids); err != nil {
-		deps.Logger.WarnContext(ctx, "memories' use not recorded", "memories", len(ids), "err", err)
+	if err := g.deps.Own.TouchMemories(ctx, ids); err != nil {
+		cmp.Or(g.deps.Logger, slog.Default()).WarnContext(ctx, "memories' use not recorded", "memories", len(ids), "err", err)
 	}
 }
 
