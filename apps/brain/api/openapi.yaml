@@ -1128,12 +1128,13 @@ paths:
         Hidden means absent, not redacted: nothing here says how many
         conversations were left out.
 
-        Newest first, by when a person last wrote in each, on any channel, the
-        dashboard's included, or when it started if no one has. A session
-        started by `POST /runs` keeps its start time, and an agent's post never
-        moves one, though it may be what `last_message` shows. Each item carries
-        `channel_name`, `participant`, `last_message` and `latest_run_status`,
-        as on the team's list, so the two never disagree about a row.
+        Newest first, by when a person last wrote in each on any channel (the
+        dashboard's included), or when it started if no one has. A session
+        started by `POST /runs` keeps its start time until a person writes in
+        it, and an agent's post never moves one, though it may be what
+        `last_message` shows. Each item carries `channel_name`, `participant`,
+        `last_message` and `latest_run_status`, as on the team's list, so the
+        two never disagree about a row.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -1167,12 +1168,13 @@ paths:
         participant's own, plus everything if the caller holds
         `session:read_all`.
 
-        Newest first, by when a person last wrote in each, on any channel, the
-        dashboard's included, or when it started if no one has. A session
-        started by `POST /runs` keeps its start time, and an agent's post never
-        moves one, though it may be what `last_message` shows. Each item carries
-        `channel_name`, `participant`, `last_message` and `latest_run_status`,
-        so a list can be read without opening each session.
+        Newest first, by when a person last wrote in each on any channel (the
+        dashboard's included), or when it started if no one has. A session
+        started by `POST /runs` keeps its start time until a person writes in
+        it, and an agent's post never moves one, though it may be what
+        `last_message` shows. Each item carries `channel_name`, `participant`,
+        `last_message` and `latest_run_status`, so a list can be read without
+        opening each session.
 
         A value outside a filter's set is a 400, not an ignored filter. A
         cursor is only meaningful with the filters it was issued under.
@@ -6681,11 +6683,11 @@ components:
           type: string
           format: date-time
           description: |
-            When a person last wrote in it, on any channel, the dashboard's
-            included, or when it started if no one has; the order these are
-            listed in. A session started by `POST /runs` keeps its start time,
-            and an agent's post never moves it, though it may be what
-            `last_message` shows.
+            When a person last wrote in it on any channel (the dashboard's
+            included), or when it started if no one has; the order these are
+            listed in. A session started by `POST /runs` keeps its start time
+            until a person writes in it, and an agent's post never moves it,
+            though it may be what `last_message` shows.
         first_asked:
           type: string
           nullable: true
