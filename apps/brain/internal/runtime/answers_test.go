@@ -304,6 +304,7 @@ func TestATurnIsKeptWhileItsDelegateWorks(t *testing.T) {
 	f := newExecFixture(t, newScripted(callTool("call_1", "delegate", delegateArgs), blocked()))
 	f.teamLead(t)
 	var kept atomic.Bool
+	var failed atomic.Value
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -320,11 +321,16 @@ func TestATurnIsKeptWhileItsDelegateWorks(t *testing.T) {
 				}
 			}
 		}
-		_, _ = f.pool.Exec(context.Background(), `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run)
+		if err := flagCancel(context.Background(), f.pool, f.run); err != nil {
+			failed.Store(err.Error())
+		}
 	}()
 
 	f.mustExecute(t)
 	<-done
+	if msg, ok := failed.Load().(string); ok {
+		t.Fatalf("flag the cancel: %s", msg)
+	}
 
 	if !kept.Load() {
 		t.Error("the transcript lacked call_1 while its delegate worked; a restart then would reap the child")

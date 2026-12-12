@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -532,6 +534,10 @@ func TestANudgeAtARunsLastStepIsTakenBack(t *testing.T) {
 	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
 		agent.Endpoint{BaseURL: "http://model.test"})
 	f.exec.builder.WithReplies(f.store)
+	// The step's request leaves before its step event is recorded, so the
+	// nudge that event gives comes after it: as it would with a slow write,
+	// made certain rather than left to the race between the two.
+	f.exec.store = stepRecordedAfterRequest{Store: f.store, model: f.model, step: 2, t: t}
 	c := newClock()
 	f.exec.WithClock(c.now)
 	var tree *quiet
@@ -587,4 +593,32 @@ func TestADelegateCarriedOnAtAResumeIsNudged(t *testing.T) {
 	if strings.Contains(textOf(reqs[3].Messages), nudgeText) {
 		t.Error("the root was nudged in the stretch its delegate already was")
 	}
+}
+
+// stepRecordedAfterRequest holds step's event back until the model has its
+// request, so whatever the recorder does for that step happens after the
+// request left. One request a step, as the script has; the model signals each
+// on called, which nothing else reads here. Not signalled in time fails the
+// test rather than letting it race again.
+type stepRecordedAfterRequest struct {
+	*store.Store
+	model *scripted
+	step  int
+	t     *testing.T
+}
+
+func (s stepRecordedAfterRequest) AppendRunEvent(ctx context.Context, p db.AppendRunEventParams) (int32, error) {
+	var at stepPayload
+	if p.Kind == "step" && json.Unmarshal(p.Payload, &at) == nil && at.Step == s.step {
+		timeout := time.After(5 * time.Second)
+		for asked := 0; asked < s.step; asked++ {
+			select {
+			case <-s.model.called:
+			case <-timeout:
+				s.t.Errorf("the model did not get request %d in time", asked+1)
+				return s.Store.AppendRunEvent(ctx, p)
+			}
+		}
+	}
+	return s.Store.AppendRunEvent(ctx, p)
 }
