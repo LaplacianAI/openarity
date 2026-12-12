@@ -107,6 +107,7 @@ type ReplyStore interface {
 
 	GetReplyFile(ctx context.Context, id int64) (db.GetReplyFileRow, error)
 	ExtendReplyLease(ctx context.Context, arg db.ExtendReplyLeaseParams) (int64, error)
+	StatusStore
 }
 
 // FileReader reads a file as it is sent: the attachment store, which
@@ -273,6 +274,9 @@ type outgoing struct {
 	extend   func(ctx context.Context, lease time.Duration) (int64, error)
 	retry    func(ctx context.Context, msg string, after time.Duration) (int64, error)
 	giveUp   func(ctx context.Context, msg string) (int64, error)
+	// status, when set, sends a status row into its run's status message
+	// rather than through build.
+	status *statusSend
 }
 
 // replyID is the id a reply is sent under, for a receiver to drop a repeat,
@@ -348,6 +352,12 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 		giveUp: func(ctx context.Context, msg string) (int64, error) {
 			return s.store.GiveUpReply(ctx, db.GiveUpReplyParams{ID: row.ID, Attempts: row.Attempts, Error: msg})
 		},
+	}
+	if e, ok := s.reg.StatusEditor(row.Provider); ok && isStatus(row.Kind, row.Detail) {
+		o.status = &statusSend{
+			editor: e, ch: ch, id: row.ID,
+			outbound: func(now time.Time) (Outbound, error) { return outbound(nil, now) },
+		}
 	}
 	if u, ok := s.reg.Uploader(row.Provider); ok && row.Kind == "file" {
 		o.step = func(creds Credentials, file *OutFile, answers [][]byte) (OutboundRequest, bool, error) {
@@ -643,15 +653,25 @@ func (s *Sender) attempt(ctx context.Context, o outgoing) error {
 	if o.step != nil {
 		return s.upload(ctx, o, creds, file)
 	}
+	if o.status != nil {
+		return s.sendStatus(ctx, o, creds)
+	}
 	parts, err := o.build(creds, file)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnsendable, err)
 	}
+	_, err = s.postParts(ctx, o, parts, file)
+	return err
+}
+
+// postParts posts the parts not yet sent, each recorded as it goes, so a
+// retry starts at the first one not sent rather than sending the earlier
+// ones twice; posted is where the first landed, when its platform says.
+func (s *Sender) postParts(ctx context.Context, o outgoing, parts []OutboundRequest, file *OutFile) (string, error) {
 	if len(parts) == 0 {
-		return fmt.Errorf("%w: the %s provider built no request", ErrUnsendable, o.provider)
+		return "", fmt.Errorf("%w: the %s provider built no request", ErrUnsendable, o.provider)
 	}
-	// Each part is recorded as it goes, so a retry starts at the first one
-	// not sent rather than sending the earlier ones twice.
+	var first string
 	for i := int(o.partsSent); i < len(parts); i++ {
 		req, posted := withFile(parts[i], file), ""
 		if i == 0 && req.Posted != nil {
@@ -667,13 +687,16 @@ func (s *Sender) attempt(ctx context.Context, o outgoing) error {
 			}
 		}
 		if err := s.poster.Post(ctx, o.channelID, req); err != nil {
-			return err
+			return "", err
 		}
 		if err := o.recordPart(ctx, int32(i+1), posted); err != nil { //nolint:gosec // G115: parts are few
-			return err
+			return "", err
+		}
+		if i == 0 {
+			first = posted
 		}
 	}
-	return nil
+	return first, nil
 }
 
 // withFile gives a request's Stream the file it streams.
@@ -824,6 +847,9 @@ func (p httpPoster) Post(ctx context.Context, _ uuid.UUID, out OutboundRequest) 
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, replyReadLimit))
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if out.Refused != nil {
+			return out.Refused(resp.StatusCode, answer)
+		}
 		return fmt.Errorf("the reply URL answered %d", resp.StatusCode)
 	}
 	if out.Accepted != nil {

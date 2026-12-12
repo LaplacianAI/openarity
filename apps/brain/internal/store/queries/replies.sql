@@ -367,3 +367,79 @@ WHERE channel_id = sqlc.arg('channel_id')::uuid AND posted_ref = sqlc.arg('poste
   AND detail->'requests' @> jsonb_build_array(jsonb_build_object('id', sqlc.arg('approval_id')::text))
 ORDER BY id DESC
 LIMIT 1;
+
+-- A status row is a step or what a run said, a reply of kind event whose
+-- detail holds no surface: it is drawn into its run's status message, posted
+-- once and edited. These read it for the sender.
+--
+-- The status message a status row is drawn into: the one the reply before it
+-- in the conversation was, when that reply is a status row of the same tree,
+-- was sent, and nobody has written since. Anything else posted or written
+-- after it starts a new one, so the status is only ever edited while it is
+-- the newest message. first_id is its first row, where its lines begin.
+-- name: OpenStatus :one
+WITH me AS (
+    SELECT r.id, r.session_id, r.channel_id, ru.root_run_id
+    FROM replies r JOIN runs ru ON ru.id = r.run_id
+    WHERE r.id = sqlc.arg('id')
+), before AS (
+    SELECT p.id, p.run_id, p.kind, p.detail, p.status, p.posted_ref, p.sent_at
+    FROM replies p JOIN me ON p.session_id = me.session_id
+    -- A reply given up reached nobody, unless a part of it went out first.
+    WHERE p.id < me.id AND (p.status <> 'failed' OR p.parts_sent > 0)
+    ORDER BY p.id DESC
+    LIMIT 1
+)
+SELECT b.posted_ref::text AS ref,
+       (SELECT min(f.id) FROM replies f
+        WHERE f.channel_id = me.channel_id AND f.posted_ref = b.posted_ref)::bigint AS first_id
+FROM before b
+JOIN me ON true
+JOIN runs br ON br.id = b.run_id
+WHERE br.root_run_id = me.root_run_id
+  AND b.kind = 'event' AND NOT coalesce(b.detail ? 'surface', false)
+  AND b.status = 'sent' AND b.posted_ref IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM messages m
+                  WHERE m.session_id = me.session_id AND m.received_at > b.sent_at);
+
+-- The lines of a status message: the session's replies from from_id up to
+-- the newest already queued, oldest first, stopping at the first reply after
+-- this one that is not a status row of the same tree (none after it is given
+-- up yet: a conversation's replies are sent in order). Between from_id, where
+-- OpenStatus found the message begins, and this row lie only the tree's
+-- status rows, and replies given up before any part went out, which
+-- OpenStatus passes over: anything else would have closed the message. Those
+-- reached nobody and are no lines, but for the tree's own status rows: one
+-- given up is still a line of its status, drawn by this edit as by any.
+-- step is whether the row is a tool call's line rather than words the run
+-- said.
+-- name: StatusLines :many
+WITH me AS (
+    SELECT r.id, r.session_id, ru.root_run_id
+    FROM replies r JOIN runs ru ON ru.id = r.run_id
+    WHERE r.id = sqlc.arg('id')
+), stop AS (
+    SELECT min(o.id) AS id
+    FROM replies o
+    JOIN me ON o.session_id = me.session_id
+    JOIN runs orun ON orun.id = o.run_id
+    WHERE o.id > me.id
+      AND NOT (orun.root_run_id = me.root_run_id AND o.kind = 'event' AND NOT coalesce(o.detail ? 'surface', false))
+)
+SELECT r.id, r.text, r.detail, r.status, coalesce(e.kind = 'tool_call', false)::bool AS step
+FROM replies r
+JOIN me ON r.session_id = me.session_id
+JOIN runs ru ON ru.id = r.run_id
+LEFT JOIN run_events e ON e.run_id = r.run_id AND e.seq = r.event_seq
+CROSS JOIN stop
+WHERE r.id >= sqlc.arg('from_id')
+  AND (r.status <> 'failed'
+       OR (ru.root_run_id = me.root_run_id AND r.kind = 'event' AND NOT coalesce(r.detail ? 'surface', false)))
+  AND (stop.id IS NULL OR r.id < stop.id)
+ORDER BY r.id;
+
+-- Status rows drawn by another's send, which carried their lines: sent, as
+-- that message, where its platform said where it landed.
+-- name: StatusSent :execrows
+UPDATE replies SET status = 'sent', sent_at = now(), last_error = NULL, posted_ref = sqlc.narg('posted_ref')
+WHERE id = ANY(sqlc.arg('ids')::bigint[]) AND status = 'pending';
