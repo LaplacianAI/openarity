@@ -80,8 +80,8 @@ Three of Slack's four conversation types are in the second group. Threads are
 the exception that makes "one session per ref" look sufficient, and they are
 what you will test with.
 
-So `sessions` carries `status` and `last_message_at`. Every message bumps
-`last_message_at`, and the lists order by it. `status` is still only `open`,
+So `sessions` carries `status` and `last_message_at`. A person's message bumps
+`last_message_at`, and the lists order by it; an agent's post does not. `status` is still only `open`,
 though the lists already filter on it. The unique index is partial — `WHERE status = 'open'` — which today means
 exactly one session per conversation and find-or-create is unambiguous. When an
 idle sweep lands, the same index lets the next message open a second row for

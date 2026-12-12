@@ -5281,9 +5281,10 @@ type Session struct {
 	// is rendered as text. Sent by the lists only.
 	LastMessage *string `json:"last_message,omitempty" yaml:"last_message,omitempty"`
 
-	// LastMessageAt When a person last wrote in it, or when it started if no one has
-	// yet, and the order these are listed in. An agent's post does not
-	// move it, though it may be what `last_message` shows.
+	// LastMessageAt When it started, or when a person last wrote in it on its
+	// channel if that is later, and the order these are listed in. An
+	// agent's post does not move it, though it may be what
+	// `last_message` shows.
 	LastMessageAt time.Time `json:"last_message_at" yaml:"last_message_at"`
 
 	// LatestRunStatus How the newest top-level run in this session stands, and null
@@ -7640,9 +7641,9 @@ type ClientInterface interface {
 	// Hidden means absent, not redacted: nothing here says how many
 	// conversations were left out.
 	//
-	// Newest first, by when a person last wrote in each, or when it
-	// started if no one has yet: an agent's post shows as
-	// `last_message` but does not move a session up. Each item carries
+	// Newest first, by when each started or a person last wrote in it on
+	// its channel: an agent's post shows as `last_message` but does not
+	// move a session up. Each item carries
 	// `channel_name`, `participant`, `last_message` and
 	// `latest_run_status`, as on the team's list, so the two never
 	// disagree about a row.
@@ -8755,9 +8756,9 @@ type ClientInterface interface {
 	// participant's own, plus everything if the caller holds
 	// `session:read_all`.
 	//
-	// Newest first, by when a person last wrote in each, or when it
-	// started if no one has yet: an agent's post shows as
-	// `last_message` but does not move a session up. Each item carries
+	// Newest first, by when each started or a person last wrote in it on
+	// its channel: an agent's post shows as `last_message` but does not
+	// move a session up. Each item carries
 	// `channel_name`, `participant`, `last_message` and
 	// `latest_run_status`, so a list can be read without opening each
 	// session.
@@ -10717,9 +10718,9 @@ func (c *Client) ListPendingSenders(ctx context.Context, id TeamID, channelID Ch
 // Hidden means absent, not redacted: nothing here says how many
 // conversations were left out.
 //
-// Newest first, by when a person last wrote in each, or when it
-// started if no one has yet: an agent's post shows as
-// `last_message` but does not move a session up. Each item carries
+// Newest first, by when each started or a person last wrote in it on
+// its channel: an agent's post shows as `last_message` but does not
+// move a session up. Each item carries
 // `channel_name`, `participant`, `last_message` and
 // `latest_run_status`, as on the team's list, so the two never
 // disagree about a row.
@@ -12663,9 +12664,9 @@ func (c *Client) ListTeamPendingSenders(ctx context.Context, id TeamID, params *
 // participant's own, plus everything if the caller holds
 // `session:read_all`.
 //
-// Newest first, by when a person last wrote in each, or when it
-// started if no one has yet: an agent's post shows as
-// `last_message` but does not move a session up. Each item carries
+// Newest first, by when each started or a person last wrote in it on
+// its channel: an agent's post shows as `last_message` but does not
+// move a session up. Each item carries
 // `channel_name`, `participant`, `last_message` and
 // `latest_run_status`, so a list can be read without opening each
 // session.
@@ -21740,9 +21741,9 @@ type ClientWithResponsesInterface interface {
 	// Hidden means absent, not redacted: nothing here says how many
 	// conversations were left out.
 	//
-	// Newest first, by when a person last wrote in each, or when it
-	// started if no one has yet: an agent's post shows as
-	// `last_message` but does not move a session up. Each item carries
+	// Newest first, by when each started or a person last wrote in it on
+	// its channel: an agent's post shows as `last_message` but does not
+	// move a session up. Each item carries
 	// `channel_name`, `participant`, `last_message` and
 	// `latest_run_status`, as on the team's list, so the two never
 	// disagree about a row.
@@ -22945,9 +22946,9 @@ type ClientWithResponsesInterface interface {
 	// participant's own, plus everything if the caller holds
 	// `session:read_all`.
 	//
-	// Newest first, by when a person last wrote in each, or when it
-	// started if no one has yet: an agent's post shows as
-	// `last_message` but does not move a session up. Each item carries
+	// Newest first, by when each started or a person last wrote in it on
+	// its channel: an agent's post shows as `last_message` but does not
+	// move a session up. Each item carries
 	// `channel_name`, `participant`, `last_message` and
 	// `latest_run_status`, so a list can be read without opening each
 	// session.
@@ -31060,9 +31061,9 @@ func (c *ClientWithResponses) ListPendingSendersWithResponse(ctx context.Context
 // Hidden means absent, not redacted: nothing here says how many
 // conversations were left out.
 //
-// Newest first, by when a person last wrote in each, or when it
-// started if no one has yet: an agent's post shows as
-// `last_message` but does not move a session up. Each item carries
+// Newest first, by when each started or a person last wrote in it on
+// its channel: an agent's post shows as `last_message` but does not
+// move a session up. Each item carries
 // `channel_name`, `participant`, `last_message` and
 // `latest_run_status`, as on the team's list, so the two never
 // disagree about a row.
@@ -32764,9 +32765,9 @@ func (c *ClientWithResponses) ListTeamPendingSendersWithResponse(ctx context.Con
 // participant's own, plus everything if the caller holds
 // `session:read_all`.
 //
-// Newest first, by when a person last wrote in each, or when it
-// started if no one has yet: an agent's post shows as
-// `last_message` but does not move a session up. Each item carries
+// Newest first, by when each started or a person last wrote in it on
+// its channel: an agent's post shows as `last_message` but does not
+// move a session up. Each item carries
 // `channel_name`, `participant`, `last_message` and
 // `latest_run_status`, so a list can be read without opening each
 // session.
