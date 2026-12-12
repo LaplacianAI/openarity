@@ -82,11 +82,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 - **A run's progress is one status message, edited, not a message a step.**
   Slack and Telegram post a run's first step or words and edit that message
   to show each line after it (PR 3b, approved 2026-12-12): a run of twelve
-  steps was twelve messages and twelve notifications. Only the answer, an
-  approval, a question, a shown surface and a file are new messages, so only
-  they notify. The status is edited only while it is the newest message in
-  the conversation: anything posted or written after it starts a new one
-  below, where the person is reading. Each step stays its own outbox row and
+  steps was twelve messages and twelve notifications. The status notifies
+  once, when it is first posted, and its edits never; the answer, an
+  approval, a question, a shown surface and a file are new messages and
+  notify as before. The status is edited only while it is the newest message
+  in the conversation: anything posted or written after it starts a new one
+  below, where the person is reading. Written means a message the brain
+  stored, so chatter it never receives (a Telegram group in privacy mode, a
+  Slack thread message that does not mention it) leaves the status open. A
+  status past what one message holds goes on in a new one below, which
+  notifies once more; a single line too long for any is a message of its
+  own. Each step stays its own outbox row and
   every edit carries the whole status, so a lost edit heals at the next and
   nothing about ordering or retries changes; a timer was rejected, since a
   burst queued while one sends is drawn into that one edit anyway. The last

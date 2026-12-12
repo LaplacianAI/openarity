@@ -279,3 +279,57 @@ func TestAStatusesLinesPassOverGivenUpRows(t *testing.T) {
 		t.Errorf("lines %+v, want %d and %d alone", rows, first, self)
 	}
 }
+
+// givenUp marks a reply given up, after parts of it went out.
+func givenUp(t *testing.T, s *Store, id int64, parts int) {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(),
+		`UPDATE replies SET status = 'failed', last_error = 'gone', parts_sent = $2 WHERE id = $1`, id, parts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A status row of the tree given up is still a line of its status: the next
+// edit draws it. Another tree's, which reached nobody, is no line.
+func TestAGivenUpStatusRowIsStillALine(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "kept")
+	r := newStatusRun(t, s, c)
+	// Started first: its person's message would close the status.
+	other := newStatusRun(t, s, c)
+	first := r.said(t, "I'll look at the disk.", "")
+	sent(t, s, first, "M1")
+	mine := r.step(t, "Using `Bash`…")
+	givenUp(t, s, mine, 0)
+	theirs := other.step(t, "Using `read_logs`…")
+	givenUp(t, s, theirs, 0)
+	self := r.step(t, "Using `Bash`…")
+
+	open, ok := openOf(t, s, self)
+	if !ok || open.Ref != "M1" || open.FirstID != first {
+		t.Fatalf("open = %+v, %v; want M1 from %d", open, ok, first)
+	}
+	rows, err := s.StatusLines(t.Context(), db.StatusLinesParams{ID: self, FromID: open.FirstID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || rows[0].ID != first || rows[1].ID != mine || rows[2].ID != self {
+		t.Errorf("lines %+v, want %d, %d and %d", rows, first, mine, self)
+	}
+}
+
+// A reply given up after a part of it went out reached the person: the
+// status above it is closed, as by any message after it.
+func TestAPartlySentReplyClosesTheStatus(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	r := newStatusRun(t, s, newConversation(t, s, "partly"))
+	sent(t, s, r.said(t, "I'll look at the disk.", ""), "M1")
+	givenUp(t, s, r.queue(t, "approval", "step", "May I?", `{"requests":[]}`), 1)
+	if got, ok := openOf(t, s, r.step(t, "Using `Bash`…")); ok {
+		t.Errorf("open = %+v, want none: part of the approval reached the person", got)
+	}
+}

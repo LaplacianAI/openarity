@@ -818,7 +818,8 @@ WITH me AS (
 ), before AS (
     SELECT p.id, p.run_id, p.kind, p.detail, p.status, p.posted_ref, p.sent_at
     FROM replies p JOIN me ON p.session_id = me.session_id
-    WHERE p.id < me.id AND p.status <> 'failed'
+    -- A reply given up reached nobody, unless a part of it went out first.
+    WHERE p.id < me.id AND (p.status <> 'failed' OR p.parts_sent > 0)
     ORDER BY p.id DESC
     LIMIT 1
 )
@@ -986,9 +987,12 @@ WITH me AS (
 SELECT r.id, r.text, r.detail, r.status, coalesce(e.kind = 'tool_call', false)::bool AS step
 FROM replies r
 JOIN me ON r.session_id = me.session_id
+JOIN runs ru ON ru.id = r.run_id
 LEFT JOIN run_events e ON e.run_id = r.run_id AND e.seq = r.event_seq
 CROSS JOIN stop
-WHERE r.id >= $1 AND r.status <> 'failed'
+WHERE r.id >= $1
+  AND (r.status <> 'failed'
+       OR (ru.root_run_id = me.root_run_id AND r.kind = 'event' AND NOT coalesce(r.detail ? 'surface', false)))
   AND (stop.id IS NULL OR r.id < stop.id)
 ORDER BY r.id
 `
@@ -1009,10 +1013,12 @@ type StatusLinesRow struct {
 // The lines of a status message: the session's replies from from_id up to
 // the newest already queued, oldest first, stopping at the first reply after
 // this one that is not a status row of the same tree (none after it is given
-// up yet: a conversation's replies are sent in order). One given up before it
-// reached nobody and is no line, as OpenStatus passes over it; nothing else
-// lies between from_id, where OpenStatus found the message begins, and this
-// row: anything sent there would have closed it.
+// up yet: a conversation's replies are sent in order). Between from_id, where
+// OpenStatus found the message begins, and this row lie only the tree's
+// status rows, and replies given up before any part went out, which
+// OpenStatus passes over: anything else would have closed the message. Those
+// reached nobody and are no lines, but for the tree's own status rows: one
+// given up is still a line of its status, drawn by this edit as by any.
 // step is whether the row is a tool call's line rather than words the run
 // said.
 func (q *Queries) StatusLines(ctx context.Context, arg StatusLinesParams) ([]StatusLinesRow, error) {
