@@ -26,6 +26,7 @@ type Approvals interface {
 	GetApproval(ctx context.Context, arg db.GetApprovalParams) (db.Approval, error)
 	GetOwnApprovalByCode(ctx context.Context, arg db.GetOwnApprovalByCodeParams) (db.Approval, error)
 	GetApprovalPrompt(ctx context.Context, arg db.GetApprovalPromptParams) (db.GetApprovalPromptRow, error)
+	ListApprovalsByIDs(ctx context.Context, arg db.ListApprovalsByIDsParams) ([]db.Approval, error)
 	DecideApproval(ctx context.Context, arg db.DecideApprovalParams) (db.Approval, error)
 	InsertNotice(ctx context.Context, arg db.InsertNoticeParams) (int64, error)
 }
@@ -239,6 +240,9 @@ func answerTap(ctx context.Context, c chat, t tap) (outcome, error) {
 		if n.Original, err = c.promptOf(ctx, *t.over); err != nil {
 			return outcome{}, err
 		}
+		if n.Standing, err = c.standing(ctx, n.Original); err != nil {
+			return outcome{}, err
+		}
 		return c.tell(ctx, t.over.RootRunID, over(*t.over), n)
 	}
 	return outcome{}, nil
@@ -263,6 +267,40 @@ func (c chat) promptOf(ctx context.Context, a db.Approval) (*Settled, error) {
 		return nil, fmt.Errorf("the prompt that asked request %s: %w", a.ID, err)
 	}
 	return &Settled{Kind: "approval", Text: row.Text, Detail: row.Detail}, nil
+}
+
+// standing is where each request of the prompt a tap settles stands, read
+// in the transaction that stores the tap, which holds the conversation every
+// decision takes: one over, by id, to its outcome; one still waiting is left
+// out, so the prompt is redrawn with its buttons. Nil for no prompt, or one
+// whose requests do not read, which settles the whole prompt as before.
+func (c chat) standing(ctx context.Context, prompt *Settled) (map[string]string, error) {
+	if prompt == nil {
+		return nil, nil
+	}
+	// A prompt that does not read has no requests to read.
+	var p approval.Prompt
+	_ = json.Unmarshal(prompt.Detail, &p)
+	ids := make([]uuid.UUID, 0, len(p.Requests))
+	for _, r := range p.Requests {
+		if id, err := uuid.Parse(r.ID); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := c.q.ListApprovalsByIDs(ctx, db.ListApprovalsByIDsParams{TeamID: c.ch.TeamID, Ids: ids})
+	if err != nil {
+		return nil, fmt.Errorf("where the prompt's requests stand: %w", err)
+	}
+	standing := make(map[string]string, len(rows))
+	for _, a := range rows {
+		if a.Status != "pending" {
+			standing[a.ID.String()] = over(a)
+		}
+	}
+	return standing, nil
 }
 
 // pollChoice is the decision a poll vote makes on the request with this code:
@@ -346,6 +384,10 @@ func (c chat) decide(ctx context.Context, a db.Approval, d Decision, reason stri
 	}
 	if err := c.q.AppendDecidedEvents(ctx, []uuid.UUID{decided.ID}); err != nil {
 		return outcome{}, fmt.Errorf("record the answer to request %s: %w", decided.ID, err)
+	}
+	// Read after the decision, so this request is among those over.
+	if handle.Standing, err = c.standing(ctx, original); err != nil {
+		return outcome{}, err
 	}
 	out, err := c.tell(ctx, decided.RootRunID, over(decided), handle)
 	if err != nil {

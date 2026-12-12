@@ -112,6 +112,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   before falls back to the words Slack handed back, and so does an approval
   sent in parts, past what one message holds: the sender keeps where its
   first part landed, and its buttons are under the last.
+- **A tap settles its own request, not the whole prompt.** One prompt may ask
+  for several calls, each with its row of buttons. A tap on one used to take
+  every row away, leaving the rest to be answered by typing a code nothing
+  on screen showed (N3, #412's review). The tap's notice now says where each
+  request of that prompt stands (`ReplyNotice.Standing`, an outcome by id for
+  each one over). It is read in the tap's transaction, which holds the
+  conversation's lock every decision takes, and notices go out in order, so
+  the last one sent is the latest. Slack redraws each request's line as its
+  outcome, or as asked with its buttons while it waits. Telegram keeps the
+  keyboard rows of those waiting. A request answered elsewhere (a typed code,
+  the dashboard) keeps its buttons until the next tap on that message, which
+  is told it is over and draws every outcome. Telegram's tap names its
+  message (`<chat>:<message id>`) to find the prompt, so a prompt in two
+  messages falls back as Slack's does: the keyboard goes.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

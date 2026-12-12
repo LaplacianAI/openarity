@@ -154,6 +154,50 @@ func TestASettledApprovalIsRedrawnFromWhatWasStored(t *testing.T) {
 	}
 }
 
+// A prompt whose requests each say where they stand keeps the buttons of
+// the one still waiting, and only its; the outcome is on its request's line,
+// so none goes under. With none waiting, no buttons are left. Past what a
+// message holds, it is the outcome alone, as before.
+func TestASettledPromptKeepsTheButtonsOfWhatWaits(t *testing.T) {
+	lines := []surface.Block{
+		{Kind: surface.BlockHeader, Text: "2 calls wait for approval"},
+		{Kind: surface.BlockText, Text: "May I?"},
+		{Kind: surface.BlockContext, Text: "Approved: Bash."},
+		{Kind: surface.BlockContext, Text: "Read · reply yes M3BB or no M3BB · 45 min left"},
+	}
+	redraw := func(blocks []surface.Block, waiting ...bool) (string, []slackBlock, bool) {
+		t.Helper()
+		reqs := []approval.PromptRequest{pr("ap-1", false), pr("ap-2", len(waiting) > 0 && waiting[0])}
+		drawn := &gateway.Outbound{Kind: "approval", Text: "May I?", Blocks: blocks, Prompt: &approval.Prompt{Requests: reqs}}
+		n := gateway.ReplyNotice{Handle: handleFor(t), Settled: true, Standing: map[string]string{"ap-1": "Approved: Bash."}, Drawn: drawn}
+		out, err := noticeReply(t, n, "Approved: Bash.")
+		if err != nil || len(out) != 1 {
+			t.Fatalf("%v %d", err, len(out))
+		}
+		return sentBlocks(t, out[0].Body)
+	}
+
+	_, bs, replace := redraw(lines, true)
+	if !replace || types(bs) != "header,markdown,context,context,actions" {
+		t.Fatalf("one waiting: replace %v, blocks %s", replace, types(bs))
+	}
+	if bs[4]["block_id"] != "approval:ap-2" {
+		t.Errorf("buttons for %v, want ap-2", bs[4]["block_id"])
+	}
+
+	if _, bs, _ = redraw(lines); types(bs) != "header,markdown,context,context" {
+		t.Errorf("none waiting: blocks %s, want no buttons and no outcome under", types(bs))
+	}
+
+	many := append([]surface.Block{}, lines...)
+	for len(many) < 50 { // a message holds 50 blocks; the buttons make 51
+		many = append(many, surface.Block{Kind: surface.BlockDivider})
+	}
+	if _, bs, _ = redraw(many, true); types(bs) != "markdown" || bs[0]["text"] != "Approved: Bash." {
+		t.Errorf("past a message: blocks %s, want the outcome alone", types(bs))
+	}
+}
+
 // A settled choice is redrawn with its question and no controls, under the
 // name of the delegate that showed it.
 func TestASettledChoiceIsRedrawnWithoutItsControls(t *testing.T) {

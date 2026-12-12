@@ -148,7 +148,10 @@ func tap(q *callbackQuery, at time.Time) gateway.Result {
 				in.Text = b.said
 			}
 		}
-		in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Handle: h}
+		// The message is named as postedRef records a sent one, so the
+		// gateway finds the prompt it showed.
+		message := strconv.FormatInt(q.Message.Chat.ID, 10) + ":" + strconv.FormatInt(q.Message.MessageID, 10)
+		in.Answer = &gateway.Answer{ApprovalID: id, Decision: decision, Message: message, Handle: h}
 	}
 	return gateway.Result{Messages: []gateway.Inbound{in}}
 }
@@ -193,10 +196,11 @@ type editMessageReplyMarkup struct {
 // alertMax is the longest text Telegram shows with answerCallbackQuery.
 const alertMax = 200
 
-// tapNotice answers a tap where it was made, in order: the keyboard is taken
-// away when the tap settled its request, so an old prompt cannot be tapped
-// again; then Text goes into the chat for everyone, as a message of its own
-// (the prompt's text is the agent's, and is left as it was said); and the
+// tapNotice answers a tap where it was made, in order: when the tap settled
+// its request, the keyboard keeps only the rows of those still waiting, so
+// an answered one cannot be tapped again; then Text goes into the chat for
+// everyone, as a message of its own (the prompt's text is the agent's, and
+// is left as it was said); and the
 // query is answered last. A Private word is the query's answer instead, an
 // alert only the tapper sees, and goes to nobody else.
 //
@@ -218,11 +222,23 @@ func tapNotice(token string, chatID, thread int64, out gateway.Outbound) ([]gate
 		return nil
 	}
 	if out.Notice.Settled {
+		// The rows of the requests still waiting stay; with none, the
+		// keyboard goes.
+		keys := inlineKeyboard{InlineKeyboard: [][]inlineButton{}}
+		if d := out.Notice.Drawn; d != nil && d.Prompt != nil {
+			if waiting := keyboardOf(d.Prompt); waiting != nil {
+				keys = *waiting
+			}
+		}
 		if err := add("editMessageReplyMarkup", editMessageReplyMarkup{
-			ChatID: h.Chat, MessageID: h.Message, ReplyMarkup: inlineKeyboard{InlineKeyboard: [][]inlineButton{}},
+			ChatID: h.Chat, MessageID: h.Message, ReplyMarkup: keys,
 		}); err != nil {
 			return nil, err
 		}
+		// A second tap on a button already settled asks for the keyboard
+		// it shows: Telegram's "not modified" is done, not a failure that
+		// would hold the outcome and the query's answer back.
+		reqs[len(reqs)-1].Refused = refusedEdit
 	}
 	answer := answerCallbackQuery{CallbackQueryID: h.Query}
 	if out.Notice.Private {

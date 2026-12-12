@@ -178,6 +178,10 @@ func TestATapIsAnAnswerInTheChatItWasMadeIn(t *testing.T) {
 		if a == nil || a.ApprovalID != reqA || a.Decision != want {
 			t.Fatalf("%s: answer = %+v", data, a)
 		}
+		// Named as a sent message's posted_ref is, "<chat>:<message id>".
+		if a.Message != "4242:31" {
+			t.Errorf("%s: message %q, want 4242:31", data, a.Message)
+		}
 		var h struct {
 			Query   string `json:"query"`
 			Chat    int64  `json:"chat"`
@@ -314,6 +318,54 @@ func TestASettledTapRemovesTheKeyboardSaysTheOutcomeAndAnswersTheQuery(t *testin
 	if got := string(bodies[2]); got != `{"callback_query_id":"4417709230112"}` {
 		t.Errorf("answer = %s", got)
 	}
+}
+
+// A tap that settles one request of several keeps the rows of those still
+// waiting, and only theirs; with none waiting, or no prompt redrawn, the
+// keyboard goes.
+func TestASettledTapKeepsTheRowsOfWhatWaits(t *testing.T) {
+	t.Parallel()
+
+	edit := func(drawn *gateway.Outbound) editMessageReplyMarkupBody {
+		t.Helper()
+		names, bodies := methods(t, noticeOf(gateway.ReplyNotice{Handle: tapHandle(), Settled: true, Drawn: drawn}, "Approved: github create_issue."))
+		if names[0] != "editMessageReplyMarkup" {
+			t.Fatalf("requests = %v", names)
+		}
+		var e editMessageReplyMarkupBody
+		if err := json.Unmarshal(bodies[0], &e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	waiting := prompt(request1(reqA, false), request1(reqB, true))
+	rows := edit(&waiting).ReplyMarkup.InlineKeyboard
+	if len(rows) != 1 || len(rows[0]) != 3 || rows[0][0].CallbackData != "a:"+reqB {
+		t.Errorf("one waiting: rows %+v, want reqB's alone", rows)
+	}
+	// Asked for the keyboard it shows already, as a second tap on a settled
+	// button is, Telegram says "not modified": the edit is done.
+	reqs, _ := reply(t, noticeOf(gateway.ReplyNotice{Handle: tapHandle(), Settled: true, Drawn: &waiting}, "Approved."))
+	if r := reqs[0]; r.Refused == nil || r.Refused(400, []byte(`{"ok":false,"description":"Bad Request: message is not modified"}`)) != nil {
+		t.Error("an edit to the keyboard already shown is refused")
+	}
+	if r := reqs[0]; r.Refused(400, []byte(`{"ok":false,"description":"Bad Request: chat not found"}`)) == nil {
+		t.Error("any other refusal is taken")
+	}
+	none := prompt(request1(reqA, false), request1(reqB, false))
+	for name, drawn := range map[string]*gateway.Outbound{"none waiting": &none, "nothing redrawn": nil} {
+		if rows := edit(drawn).ReplyMarkup.InlineKeyboard; rows == nil || len(rows) != 0 {
+			t.Errorf("%s: rows %+v, want an empty keyboard", name, rows)
+		}
+	}
+}
+
+type editMessageReplyMarkupBody struct {
+	ReplyMarkup struct {
+		InlineKeyboard [][]struct {
+			CallbackData string `json:"callback_data"`
+		} `json:"inline_keyboard"`
+	} `json:"reply_markup"`
 }
 
 // Someone else's tap is told only to them, as an alert, and nothing is said in

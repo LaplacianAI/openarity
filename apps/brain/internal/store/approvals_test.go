@@ -333,6 +333,37 @@ func TestPendingRequestsAreFoundByTheirConversation(t *testing.T) {
 	}
 }
 
+// A prompt's requests are read by id, answered or not, and only the team's:
+// an id from another team, or one that names nothing, reads nothing.
+func TestAPromptsRequestsAreReadByIDWithinTheTeam(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newRunFixture(t, s, "by-ids")
+	other := newRunFixture(t, s, "by-ids-other")
+	root := mustInsertRun(t, s, inState(f.root(), "running"))
+	elsewhere := mustInsertRun(t, s, inState(other.root(), "running"))
+
+	waiting := mustAsk(t, s, asking(f, root, root, "call_1", "ABCD"))
+	answered := approve(t, s, mustAsk(t, s, asking(f, root, root, "call_2", "WXYZ")))
+	theirs := mustAsk(t, s, asking(other, elsewhere, elsewhere, "call_1", "ABCD"))
+
+	got, err := s.ListApprovalsByIDs(t.Context(), db.ListApprovalsByIDsParams{
+		TeamID: f.team, Ids: []uuid.UUID{waiting.ID, answered.ID, theirs.ID, uuid.New()},
+	})
+	if err != nil {
+		t.Fatalf("ListApprovalsByIDs: %v", err)
+	}
+	status := map[uuid.UUID]string{}
+	for _, a := range got {
+		status[a.ID] = a.Status
+	}
+	want := map[uuid.UUID]string{waiting.ID: "pending", answered.ID: "approved"}
+	if len(status) != len(want) || status[waiting.ID] != "pending" || status[answered.ID] != "approved" {
+		t.Errorf("read %v, want %v and nothing of another team's", status, want)
+	}
+}
+
 func TestARuleIsOnePerTargetWhateverItsCase(t *testing.T) {
 	t.Parallel()
 

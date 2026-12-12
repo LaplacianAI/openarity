@@ -17,11 +17,36 @@ func promptBlocks(p *approval.Prompt, now time.Time) []surface.Block {
 	return layPrompt(p, func(r approval.PromptRequest) string { return approval.RequestLine(r, now) })
 }
 
-// settledPrompt is an answered prompt as blocks, redrawn with the outcome
-// under it: each request named by its tool alone, as its code and the time
-// left no longer ask anything.
-func settledPrompt(p *approval.Prompt) []surface.Block {
-	return layPrompt(p, func(r approval.PromptRequest) string { return approval.ToolName(r.Tool) })
+// settledPrompt is a prompt a tap settled, redrawn. Where each request
+// stands is known: one over is its outcome, one still waiting its line as it
+// was asked, code and time left. Where it is not (a notice written before
+// it was kept), the whole prompt is over, with the outcome under it: each
+// request named by its tool alone.
+func settledPrompt(p *approval.Prompt, standing map[string]string, now time.Time) []surface.Block {
+	if standing == nil {
+		return layPrompt(p, func(r approval.PromptRequest) string { return approval.ToolName(r.Tool) })
+	}
+	return layPrompt(p, func(r approval.PromptRequest) string {
+		if said, ok := standing[r.ID]; ok {
+			return said
+		}
+		return approval.RequestLine(r, now)
+	})
+}
+
+// standingPrompt is the prompt with only the requests still waiting asked,
+// so a platform draws buttons for those alone. Where each stands is not
+// known, none is asked: the whole prompt is settled.
+func standingPrompt(p *approval.Prompt, standing map[string]string) *approval.Prompt {
+	out := *p
+	out.Requests = make([]approval.PromptRequest, len(p.Requests))
+	for i, r := range p.Requests {
+		if _, over := standing[r.ID]; over || standing == nil {
+			r.Ask = false
+		}
+		out.Requests[i] = r
+	}
+	return &out
 }
 
 func layPrompt(p *approval.Prompt, line func(approval.PromptRequest) string) []surface.Block {

@@ -380,6 +380,11 @@ type ReplyNotice struct {
 	// from the words it hands back, which may have lost their line breaks.
 	// Nil for a notice written before it was kept.
 	Original *Settled `json:"original,omitempty"`
+	// Standing is where each request of the prompt a tap settled stands as
+	// it is stored: one over, by id, to its outcome (Approved: Bash.); one
+	// absent still waits, and the prompt is redrawn with its buttons. Nil for
+	// a notice written before it was kept, which settles the whole prompt.
+	Standing map[string]string `json:"standing,omitempty"`
 	// Drawn is Original read as the sender reads a reply: its blocks and
 	// what it showed. Set as the notice is sent, never stored.
 	Drawn *Outbound `json:"-"`
