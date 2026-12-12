@@ -48,9 +48,9 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 		Use:     "list <team>",
 		Aliases: []string{"ls"},
 		Short:   "List a team's conversations",
-		Long: "Newest first, by when each started or a person last wrote in it on\n" +
-			"its channel, so the one you are looking for is usually on the first\n" +
-			"page.\n\n" +
+		Long: "Newest first, by when a person last wrote in each, on any channel,\n" +
+			"the dashboard's included, or when it started if no one has, so the\n" +
+			"one you are looking for is usually on the first page.\n\n" +
 			"--channel narrows it to the ones that arrived on a single channel.\n" +
 			"Without it you also see the sessions that arrived on none: a session\n" +
 			"started from the dashboard or the API has no webhook behind it, and\n" +

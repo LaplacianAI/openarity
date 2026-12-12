@@ -1981,12 +1981,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   conversation, and the adapter chooses what that means through `Session.Ref` —
   a provider gives you identity, never episode. It belongs to a *team* rather
   than to a channel, because a channel is only one way a session starts and
-  because a workspace or a sandbox will hang off it. `sessions` carries
-  `status` and `last_message_at`. A person's message on a channel bumps `last_message_at`, which
-  orders the lists and their cursor. `status` is still only `open`, though the
-  lists already filter on it: a Slack thread ends on its own, a direct message
-  never does, and an idle sweep is the only thing that can tell them apart. The partial unique index is what lets that land as
-  an UPDATE rather than a redesign. See `internal/gateway/AGENTS.md`.
+  because a workspace or a sandbox will hang off it. `sessions` carries `status`
+  and `last_message_at`. A person's message on a channel, the dashboard's
+  included, bumps `last_message_at`; an agent's post does not. The lists and
+  their cursor order by it. `status` is still only `open`, though the lists
+  already filter on it: a Slack thread ends on its own, a direct message never
+  does, and an idle sweep is the only thing that can tell them apart. The
+  partial unique index is what lets that land as an UPDATE rather than a
+  redesign. See `internal/gateway/AGENTS.md`.
 - **A direct session belongs to one person; the check is a permission, not a
   role.** `group` and `thread` sessions are the team's, `direct` is its
   participant's, and `session:read_all` is what lets anyone else read one. The

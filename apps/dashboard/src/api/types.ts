@@ -266,7 +266,11 @@ export type Session = {
   kind: string;
   status: SessionStatus;
   started_at: string;
-  /** When it started, or when a person last wrote in it on its channel if later, and the list's order; an agent's post does not move it. */
+  /**
+   * When a person last wrote in it, on any channel, the dashboard's included,
+   * or when it started if no one has; the list's order. A session started by
+   * `POST /runs` keeps its start time, and an agent's post never moves it.
+   */
   last_message_at: string;
   /**
    * The oldest top-level run's input, cut by the brain to 140 characters;
