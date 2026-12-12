@@ -5283,9 +5283,9 @@ type Session struct {
 
 	// LastMessageAt When a person last wrote in it on any channel (the dashboard's
 	// included), or when it started if no one has; the order these are
-	// listed in. A session started by `POST /runs` keeps its start time
-	// until a person writes in it, and an agent's post never moves it,
-	// though it may be what `last_message` shows.
+	// listed in. A session started by `POST /runs` keeps its start time,
+	// and an agent's post never moves it, though it may be what
+	// `last_message` shows.
 	LastMessageAt time.Time `json:"last_message_at" yaml:"last_message_at"`
 
 	// LatestRunStatus How the newest top-level run in this session stands, and null
@@ -7644,11 +7644,10 @@ type ClientInterface interface {
 	//
 	// Newest first, by when a person last wrote in each on any channel (the
 	// dashboard's included), or when it started if no one has. A session
-	// started by `POST /runs` keeps its start time until a person writes in
-	// it, and an agent's post never moves one, though it may be what
-	// `last_message` shows. Each item carries `channel_name`, `participant`,
-	// `last_message` and `latest_run_status`, as on the team's list, so the
-	// two never disagree about a row.
+	// started by `POST /runs` keeps its start time, and an agent's post never
+	// moves one, though it may be what `last_message` shows. Each item carries
+	// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+	// as on the team's list, so the two never disagree about a row.
 	//
 	// Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 	ListChannelSessions(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8760,11 +8759,10 @@ type ClientInterface interface {
 	//
 	// Newest first, by when a person last wrote in each on any channel (the
 	// dashboard's included), or when it started if no one has. A session
-	// started by `POST /runs` keeps its start time until a person writes in
-	// it, and an agent's post never moves one, though it may be what
-	// `last_message` shows. Each item carries `channel_name`, `participant`,
-	// `last_message` and `latest_run_status`, so a list can be read without
-	// opening each session.
+	// started by `POST /runs` keeps its start time, and an agent's post never
+	// moves one, though it may be what `last_message` shows. Each item carries
+	// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+	// so a list can be read without opening each session.
 	//
 	// A value outside a filter's set is a 400, not an ignored filter. A
 	// cursor is only meaningful with the filters it was issued under.
@@ -10723,11 +10721,10 @@ func (c *Client) ListPendingSenders(ctx context.Context, id TeamID, channelID Ch
 //
 // Newest first, by when a person last wrote in each on any channel (the
 // dashboard's included), or when it started if no one has. A session
-// started by `POST /runs` keeps its start time until a person writes in
-// it, and an agent's post never moves one, though it may be what
-// `last_message` shows. Each item carries `channel_name`, `participant`,
-// `last_message` and `latest_run_status`, as on the team's list, so the
-// two never disagree about a row.
+// started by `POST /runs` keeps its start time, and an agent's post never
+// moves one, though it may be what `last_message` shows. Each item carries
+// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+// as on the team's list, so the two never disagree about a row.
 //
 // Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 func (c *Client) ListChannelSessions(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12670,11 +12667,10 @@ func (c *Client) ListTeamPendingSenders(ctx context.Context, id TeamID, params *
 //
 // Newest first, by when a person last wrote in each on any channel (the
 // dashboard's included), or when it started if no one has. A session
-// started by `POST /runs` keeps its start time until a person writes in
-// it, and an agent's post never moves one, though it may be what
-// `last_message` shows. Each item carries `channel_name`, `participant`,
-// `last_message` and `latest_run_status`, so a list can be read without
-// opening each session.
+// started by `POST /runs` keeps its start time, and an agent's post never
+// moves one, though it may be what `last_message` shows. Each item carries
+// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+// so a list can be read without opening each session.
 //
 // A value outside a filter's set is a 400, not an ignored filter. A
 // cursor is only meaningful with the filters it was issued under.
@@ -21748,11 +21744,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Newest first, by when a person last wrote in each on any channel (the
 	// dashboard's included), or when it started if no one has. A session
-	// started by `POST /runs` keeps its start time until a person writes in
-	// it, and an agent's post never moves one, though it may be what
-	// `last_message` shows. Each item carries `channel_name`, `participant`,
-	// `last_message` and `latest_run_status`, as on the team's list, so the
-	// two never disagree about a row.
+	// started by `POST /runs` keeps its start time, and an agent's post never
+	// moves one, though it may be what `last_message` shows. Each item carries
+	// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+	// as on the team's list, so the two never disagree about a row.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -22954,11 +22949,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Newest first, by when a person last wrote in each on any channel (the
 	// dashboard's included), or when it started if no one has. A session
-	// started by `POST /runs` keeps its start time until a person writes in
-	// it, and an agent's post never moves one, though it may be what
-	// `last_message` shows. Each item carries `channel_name`, `participant`,
-	// `last_message` and `latest_run_status`, so a list can be read without
-	// opening each session.
+	// started by `POST /runs` keeps its start time, and an agent's post never
+	// moves one, though it may be what `last_message` shows. Each item carries
+	// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+	// so a list can be read without opening each session.
 	//
 	// A value outside a filter's set is a 400, not an ignored filter. A
 	// cursor is only meaningful with the filters it was issued under.
@@ -31070,11 +31064,10 @@ func (c *ClientWithResponses) ListPendingSendersWithResponse(ctx context.Context
 //
 // Newest first, by when a person last wrote in each on any channel (the
 // dashboard's included), or when it started if no one has. A session
-// started by `POST /runs` keeps its start time until a person writes in
-// it, and an agent's post never moves one, though it may be what
-// `last_message` shows. Each item carries `channel_name`, `participant`,
-// `last_message` and `latest_run_status`, as on the team's list, so the
-// two never disagree about a row.
+// started by `POST /runs` keeps its start time, and an agent's post never
+// moves one, though it may be what `last_message` shows. Each item carries
+// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+// as on the team's list, so the two never disagree about a row.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -32775,11 +32768,10 @@ func (c *ClientWithResponses) ListTeamPendingSendersWithResponse(ctx context.Con
 //
 // Newest first, by when a person last wrote in each on any channel (the
 // dashboard's included), or when it started if no one has. A session
-// started by `POST /runs` keeps its start time until a person writes in
-// it, and an agent's post never moves one, though it may be what
-// `last_message` shows. Each item carries `channel_name`, `participant`,
-// `last_message` and `latest_run_status`, so a list can be read without
-// opening each session.
+// started by `POST /runs` keeps its start time, and an agent's post never
+// moves one, though it may be what `last_message` shows. Each item carries
+// `channel_name`, `participant`, `last_message` and `latest_run_status`,
+// so a list can be read without opening each session.
 //
 // A value outside a filter's set is a 400, not an ignored filter. A
 // cursor is only meaningful with the filters it was issued under.

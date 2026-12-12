@@ -269,8 +269,7 @@ export type Session = {
   /**
    * When a person last wrote in it on any channel (the dashboard's included),
    * or when it started if no one has; the list's order. A session started by
-   * `POST /runs` keeps its start time until a person writes in it, and an
-   * agent's post never moves it.
+   * `POST /runs` keeps its start time, and an agent's post never moves it.
    */
   last_message_at: string;
   /**
