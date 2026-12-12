@@ -810,6 +810,52 @@ func (q *Queries) ListRunSaid(ctx context.Context, runID uuid.UUID) ([]string, e
 	return items, nil
 }
 
+const openStatus = `-- name: OpenStatus :one
+WITH me AS (
+    SELECT r.id, r.session_id, r.channel_id, ru.root_run_id
+    FROM replies r JOIN runs ru ON ru.id = r.run_id
+    WHERE r.id = $1
+), before AS (
+    SELECT p.id, p.run_id, p.kind, p.detail, p.status, p.posted_ref, p.sent_at
+    FROM replies p JOIN me ON p.session_id = me.session_id
+    WHERE p.id < me.id AND p.status <> 'failed'
+    ORDER BY p.id DESC
+    LIMIT 1
+)
+SELECT b.posted_ref::text AS ref,
+       (SELECT min(f.id) FROM replies f
+        WHERE f.channel_id = me.channel_id AND f.posted_ref = b.posted_ref)::bigint AS first_id
+FROM before b
+JOIN me ON true
+JOIN runs br ON br.id = b.run_id
+WHERE br.root_run_id = me.root_run_id
+  AND b.kind = 'event' AND NOT coalesce(b.detail ? 'surface', false)
+  AND b.status = 'sent' AND b.posted_ref IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM messages m
+                  WHERE m.session_id = me.session_id AND m.received_at > b.sent_at)
+`
+
+type OpenStatusRow struct {
+	Ref     string
+	FirstID int64
+}
+
+// A status row is a step or what a run said, a reply of kind event whose
+// detail holds no surface: it is drawn into its run's status message, posted
+// once and edited. These read it for the sender.
+//
+// The status message a status row is drawn into: the one the reply before it
+// in the conversation was, when that reply is a status row of the same tree,
+// was sent, and nobody has written since. Anything else posted or written
+// after it starts a new one, so the status is only ever edited while it is
+// the newest message. first_id is its first row, where its lines begin.
+func (q *Queries) OpenStatus(ctx context.Context, id int64) (OpenStatusRow, error) {
+	row := q.db.QueryRow(ctx, openStatus, id)
+	var i OpenStatusRow
+	err := row.Scan(&i.Ref, &i.FirstID)
+	return i, err
+}
+
 const replyPartSent = `-- name: ReplyPartSent :execrows
 UPDATE replies SET parts_sent = $1,
                    posted_ref = coalesce(posted_ref, $2)
@@ -922,4 +968,92 @@ func (q *Queries) RunTriggerWord(ctx context.Context, runID uuid.UUID) (string, 
 	var column_1 string
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const statusLines = `-- name: StatusLines :many
+WITH me AS (
+    SELECT r.id, r.session_id, ru.root_run_id
+    FROM replies r JOIN runs ru ON ru.id = r.run_id
+    WHERE r.id = $2
+), stop AS (
+    SELECT min(o.id) AS id
+    FROM replies o
+    JOIN me ON o.session_id = me.session_id
+    JOIN runs orun ON orun.id = o.run_id
+    WHERE o.id > me.id
+      AND NOT (orun.root_run_id = me.root_run_id AND o.kind = 'event' AND NOT coalesce(o.detail ? 'surface', false))
+)
+SELECT r.id, r.text, r.detail, r.status, coalesce(e.kind = 'tool_call', false)::bool AS step
+FROM replies r
+JOIN me ON r.session_id = me.session_id
+LEFT JOIN run_events e ON e.run_id = r.run_id AND e.seq = r.event_seq
+CROSS JOIN stop
+WHERE r.id >= $1
+  AND (stop.id IS NULL OR r.id < stop.id)
+ORDER BY r.id
+`
+
+type StatusLinesParams struct {
+	FromID int64
+	ID     int64
+}
+
+type StatusLinesRow struct {
+	ID     int64
+	Text   string
+	Detail []byte
+	Status string
+	Step   bool
+}
+
+// The lines of a status message: the session's replies from from_id up to
+// the newest already queued, oldest first, stopping at the first reply after
+// this one that is not a status row of the same tree. Nothing else lies
+// between from_id, where OpenStatus found the message begins, and this row:
+// anything that had would have closed it. step is whether the row is a tool
+// call's line rather than words the run said.
+func (q *Queries) StatusLines(ctx context.Context, arg StatusLinesParams) ([]StatusLinesRow, error) {
+	rows, err := q.db.Query(ctx, statusLines, arg.FromID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StatusLinesRow
+	for rows.Next() {
+		var i StatusLinesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Text,
+			&i.Detail,
+			&i.Status,
+			&i.Step,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const statusSent = `-- name: StatusSent :execrows
+UPDATE replies SET status = 'sent', sent_at = now(), last_error = NULL, posted_ref = $1
+WHERE id = ANY($2::bigint[]) AND status = 'pending'
+`
+
+type StatusSentParams struct {
+	PostedRef *string
+	Ids       []int64
+}
+
+// Status rows drawn by another's send, which carried their lines: sent, as
+// that message, where its platform said where it landed.
+func (q *Queries) StatusSent(ctx context.Context, arg StatusSentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, statusSent, arg.PostedRef, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

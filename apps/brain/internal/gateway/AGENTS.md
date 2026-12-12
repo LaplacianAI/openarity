@@ -286,6 +286,20 @@ message showed, which a provider names by `Answer.Message`, in the form its
 `Posted` reads; one that names none redraws nothing stored, and a provider
 that ignores `Drawn` (Telegram, WhatsApp) loses nothing by it.
 
+A `StatusEditor` (Slack, Telegram) shows a run's steps and what it said as
+one **status message**, posted once and edited, rather than a message each.
+A status row is a reply of kind `event` whose detail holds no surface; each
+is still its own outbox row, so order, retries and kicks are as for any
+reply. Sending one, the sender asks the store for the run's open status
+(`OpenStatus`: the reply before it in the conversation is a status row of
+the same tree, sent, landed somewhere, and nobody has written since) and
+edits it to show every line (`EditStatus`, `Outbound.Status`), or, with none
+open, an edit the platform refuses (`ErrNotEditable`) or a status past one
+message (`ErrStatusFull`), posts a new one of the lines from this row on.
+Every line queued after it goes with it and is marked sent as that message
+(`StatusSent`), so a burst of steps is one edit. A refusal a platform says
+in a non-2xx's body (Telegram's 400) is read by the request's `Refused`.
+
 A provider that says no inside a 2xx, as Slack's `"ok": false` does, sets
 `Accepted` on the `OutboundRequest` it builds: the poster and the download
 hand it the answer, and its error is the request's, retried unless it wraps

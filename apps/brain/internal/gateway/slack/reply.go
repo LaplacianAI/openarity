@@ -60,6 +60,19 @@ func (provider) Reply(
 	if err != nil {
 		return nil, err
 	}
+	if out.Status != nil {
+		// A run's status message, its first post: one past what a message
+		// holds is sent as this row's own line below.
+		if blocks, ok := statusBlocks(out.Status, out.ID); ok {
+			req, err := postJSON(token, postBlocks{
+				Channel: channel, ThreadTS: thread, Text: clipRunes(Sanitize(statusText(out.Status)), maxNotification), Blocks: blocks,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return []gateway.OutboundRequest{req}, nil
+		}
+	}
 	if out.Blocks != nil {
 		// The brain's own message laid out: an approval ends in its buttons.
 		// One past what a message holds, buttons and all, is sent as Text

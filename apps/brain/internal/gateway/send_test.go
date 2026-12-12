@@ -92,11 +92,34 @@ type outbox struct {
 	fileErr   error
 	fileReads []int64
 
+	// open is each status row's open status message, by the row's id; none
+	// is no message open. lines are a status's rows, by the row being sent
+	// and the first it is drawn from. statusSent is each StatusSent.
+	open       map[int64]db.OpenStatusRow
+	lines      map[[2]int64][]db.StatusLinesRow
+	statusSent []db.StatusSentParams
+
 	notices       []db.ClaimDueNoticesRow
 	noticeClaims  []db.ClaimDueNoticesParams
 	noticeSent    []db.NoticeSentParams
 	noticeRetried []db.RetryNoticeParams
 	noticeGaveUp  []db.GiveUpNoticeParams
+}
+
+func (o *outbox) OpenStatus(_ context.Context, id int64) (db.OpenStatusRow, error) {
+	if row, ok := o.open[id]; ok {
+		return row, nil
+	}
+	return db.OpenStatusRow{}, pgx.ErrNoRows
+}
+
+func (o *outbox) StatusLines(_ context.Context, arg db.StatusLinesParams) ([]db.StatusLinesRow, error) {
+	return o.lines[[2]int64{arg.ID, arg.FromID}], nil
+}
+
+func (o *outbox) StatusSent(_ context.Context, arg db.StatusSentParams) (int64, error) {
+	o.statusSent = append(o.statusSent, arg)
+	return int64(len(arg.Ids)), nil
 }
 
 func (o *outbox) ClaimDueNotices(_ context.Context, arg db.ClaimDueNoticesParams) ([]db.ClaimDueNoticesRow, error) {

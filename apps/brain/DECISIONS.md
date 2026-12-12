@@ -79,6 +79,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   mention; past 50 blocks, buttons included, as words), Telegram with its
   marks escaped, WhatsApp with its marks, and words holding a mark of their
   own (`create_issue`) as code, since WhatsApp has no escape.
+- **A run's progress is one status message, edited, not a message a step.**
+  Slack and Telegram post a run's first step or words and edit that message
+  to show each line after it (PR 3b, approved 2026-12-12): a run of twelve
+  steps was twelve messages and twelve notifications. Only the answer, an
+  approval, a question, a shown surface and a file are new messages, so only
+  they notify. The status is edited only while it is the newest message in
+  the conversation: anything posted or written after it starts a new one
+  below, where the person is reading. Each step stays its own outbox row and
+  every edit carries the whole status, so a lost edit heals at the next and
+  nothing about ordering or retries changes; a timer was rejected, since a
+  burst queued while one sends is drawn into that one edit anyway. The last
+  three steps are named and earlier ones counted; what the run said stays
+  whole. WhatsApp edits once its edit window is measured (3c).
 - **A settled message is redrawn from what was stored, never from what Slack
   hands back.** Slack's markdown block runs single line breaks together, and
   Slack hands a tapped message's markdown back with every line break turned
