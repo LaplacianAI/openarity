@@ -80,13 +80,14 @@ Three of Slack's four conversation types are in the second group. Threads are
 the exception that makes "one session per ref" look sufficient, and they are
 what you will test with.
 
-So `sessions` carries `status` and `last_message_at`. Every message bumps
-`last_message_at`, and the lists order by it. `status` is still only `open`,
-though the lists already filter on it. The unique index is partial — `WHERE status = 'open'` — which today means
-exactly one session per conversation and find-or-create is unambiguous. When an
-idle sweep lands, the same index lets the next message open a second row for
-the same ref, and `EnsureSession` does not change. That is the whole reason the
-columns are there before anything uses them.
+So `sessions` carries `status` and `last_message_at`. A person's message on a
+channel, the dashboard's included, bumps `last_message_at`; an agent's post does
+not. The lists order by it. `status` is still only `open`, though the lists
+already filter on it. The unique index is partial — `WHERE status = 'open'` —
+which today means exactly one session per conversation and find-or-create is
+unambiguous. When an idle sweep lands, the same index lets the next message open
+a second row for the same ref, and `EnsureSession` does not change. That is the
+whole reason the columns are there before anything uses them.
 
 **A session belongs to a team, not to a channel.** A channel is one way a
 session starts; the dashboard and the API are others, and neither has a webhook

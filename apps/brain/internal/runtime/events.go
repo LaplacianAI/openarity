@@ -15,11 +15,16 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 	"github.com/LaplacianAI/openarity/sdk/agent"
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 type EventStore interface {
 	AppendRunEvent(ctx context.Context, arg db.AppendRunEventParams) (int32, error)
+	// AppendPostEvent is AppendRunEvent for an event that is also a post:
+	// what an agent said to its conversation, kept with the event.
+	AppendPostEvent(ctx context.Context, arg db.AppendRunEventParams, kind, text string) (int32, error)
 	AddRunUsage(ctx context.Context, arg db.AddRunUsageParams) (int64, error)
 	// ConsumeSteer records the run taking the message behind a steer it read.
 	ConsumeSteer(ctx context.Context, runID uuid.UUID) error
@@ -388,7 +393,13 @@ func appendEventSeq(ctx context.Context, s EventStore, runID uuid.UUID, worker, 
 		return 0, fmt.Errorf("encoding the %s event: %w", kind, err)
 	}
 
-	seq, err := s.AppendRunEvent(ctx, db.AppendRunEventParams{RunID: runID, Kind: kind, Payload: raw, Worker: worker})
+	arg := db.AppendRunEventParams{RunID: runID, Kind: kind, Payload: raw, Worker: worker}
+	var seq int32
+	if as, text, ok := postOf(payload); ok {
+		seq, err = s.AppendPostEvent(ctx, arg, as, text)
+	} else {
+		seq, err = s.AppendRunEvent(ctx, arg)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrLostRun
 	}
@@ -417,4 +428,42 @@ type skippedPayload struct {
 	Step   int    `json:"step"`
 	What   string `json:"what"`
 	Reason string `json:"reason"`
+}
+
+// postOf is what an event says to the conversation, when it is a post: the
+// post's kind and its words as people read them. A reply, a question, a file
+// sent and a block shown are posts; an event with no words is not. The
+// answer is a post too, written where the run finishes.
+func postOf(payload any) (kind, text string, ok bool) {
+	switch p := payload.(type) {
+	case stream.Said:
+		kind, text = db.PostSaid, p.Text
+	case stream.Asked:
+		kind, text = db.PostAsked, p.Question
+	case stream.FileSent:
+		kind, text = db.PostFile, fileLine(p)
+	case stream.UI:
+		s, _, err := surface.FromMessage(p.Spec)
+		if err != nil {
+			return "", "", false
+		}
+		kind, text = db.PostShow, s.Plain()
+	default:
+		return "", "", false
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", "", false
+	}
+	text, _ = clip(text)
+	return kind, text, true
+}
+
+// fileLine is a file sent, as the conversation reads it: its name, and its
+// caption when it has one.
+func fileLine(f stream.FileSent) string {
+	line := "Sent " + f.File.Filename
+	if f.Caption != "" {
+		line += ": " + f.Caption
+	}
+	return line
 }

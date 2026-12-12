@@ -37,6 +37,9 @@ type listed struct {
 	ParticipantEmail   *string
 	ParticipantSubject *string
 	LastMessage        *string
+	LastMessageSeq     *int64
+	LastPost           string // cut to past the preview; empty with no post
+	LastPostSeq        *int64
 	LatestRunStatus    *string
 	FirstAsked         *string
 }
@@ -338,9 +341,19 @@ func listedView(row listed) listedSession {
 		session:         s,
 		ChannelName:     row.ChannelName,
 		Participant:     participant,
-		LastMessage:     preview(row.LastMessage),
+		LastMessage:     preview(lastSaid(row)),
 		LatestRunStatus: row.LatestRunStatus,
 	}
+}
+
+// lastSaid is the newest thing said in the session, by a person or an
+// agent: a post numbered after the newest message is newer. A message the
+// stream never numbered is older than every post.
+func lastSaid(row listed) *string {
+	if row.LastPostSeq != nil && (row.LastMessageSeq == nil || *row.LastPostSeq > *row.LastMessageSeq) {
+		return &row.LastPost
+	}
+	return row.LastMessage
 }
 
 func preview(text *string) *string {
