@@ -1108,10 +1108,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   which CI's `postgres-floor` job holds. It was 13, for `gen_random_uuid()`,
   until that migration. The floor was raised rather than the function
   rewritten, since every database shipped for the brain runs 18; who loses is
-  a self-hosted 13, which must upgrade before taking that migration, and 13
-  left upstream support in November 2025. 18 is the first release to raise
-  `SQLSTATE 23001` for an `ON DELETE RESTRICT` refusal, which `schema_test.go`
-  asserts; 14 through 17 report it as `23503`. `internal/store` has a
+  a self-hosted 13, which must upgrade before taking that migration. The floor
+  is what the migrations need, not what upstream still supports: 14 left
+  support in November 2026 and stays the floor until a migration needs 15.
+  18 is the first release to raise `SQLSTATE 23001` for an `ON DELETE
+  RESTRICT` refusal, which `schema_test.go` asserts; 14 through 17 report it as `23503`. `internal/store` has a
   `TestMain` that refuses below 18 rather than skipping — the bug it exists for
   was a suite running green against a server nobody chose, and a
   skip is that same silence in a different colour.
