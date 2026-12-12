@@ -156,3 +156,24 @@ func TestFromDetailReadsWhatShowWrote(t *testing.T) {
 		}
 	}
 }
+
+// What SaidBy writes, SplitSaid reads back: the name on one line and the
+// words, the name taken off once. The run answering's words are as they are.
+func TestADelegatesWordsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ by, words, name string }{
+		"a delegate":            {"researcher", "found it", "researcher"},
+		"words naming it again": {"researcher", "researcher: found it", "researcher"},
+		"a newline in its name": {"re\nsearcher", "found it", "re searcher"},
+		"the run answering":     {"", "found it", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			gotName, gotWords := SplitSaid(tc.by, SaidBy(tc.by, tc.words))
+			if gotName != tc.name || gotWords != tc.words {
+				t.Errorf("SplitSaid = %q, %q; want %q, %q", gotName, gotWords, tc.name, tc.words)
+			}
+		})
+	}
+}

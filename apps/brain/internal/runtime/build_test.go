@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1382,7 +1383,10 @@ func TestLoopsNamesEveryRegisteredPatternOnce(t *testing.T) {
 // --- the graph tool ---
 
 func (f *graphFixture) deps() *GraphDeps {
-	return &GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}
+	return &GraphDeps{
+		Search: f.search, Memories: f.memories, Embed: f.embed, Store: f.reach, Own: f.own,
+		Logger: slog.New(slog.NewTextHandler(&f.logs, nil)),
+	}
 }
 
 func graphTools(built Built) []agent.Tool {

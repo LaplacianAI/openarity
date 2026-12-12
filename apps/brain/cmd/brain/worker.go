@@ -155,7 +155,7 @@ func runJobs(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	graphDeps := &runtime.GraphDeps{Search: g, Embed: embedder, Store: dbStore}
+	graphDeps := &runtime.GraphDeps{Search: g, Memories: g, Embed: embedder, Store: dbStore, Own: dbStore, Logger: logger}
 	runs, err := newRunJob(cfg, logger, dbStore, secretStore, graphDeps, deps)
 	if err != nil {
 		closeGraph()

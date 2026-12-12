@@ -148,6 +148,11 @@ type Answer struct {
 	Hashes     [][]byte
 	Decision   Decision
 	Reason     string
+	// Message is the tapped message as the platform posted it, in the form
+	// OutboundRequest.Posted reads (Slack's "<channel>:<ts>"), so the prompt
+	// it showed is found exactly; empty where the platform says nothing of
+	// it, and the answer is then redrawn from nothing stored.
+	Message string
 	// Handle is what the platform needs to answer the tap where it was made:
 	// Slack's response_url and trigger_id, Telegram's callback query id and
 	// message. The gateway keeps it for the notice and never reads it.

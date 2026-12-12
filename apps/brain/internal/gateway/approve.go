@@ -25,6 +25,7 @@ type Approvals interface {
 	ListPendingApprovalsBySession(ctx context.Context, sessionID uuid.UUID) ([]db.Approval, error)
 	GetApproval(ctx context.Context, arg db.GetApprovalParams) (db.Approval, error)
 	GetOwnApprovalByCode(ctx context.Context, arg db.GetOwnApprovalByCodeParams) (db.Approval, error)
+	GetApprovalPrompt(ctx context.Context, arg db.GetApprovalPromptParams) (db.GetApprovalPromptRow, error)
 	DecideApproval(ctx context.Context, arg db.DecideApprovalParams) (db.Approval, error)
 	InsertNotice(ctx context.Context, arg db.InsertNoticeParams) (int64, error)
 }
@@ -233,9 +234,35 @@ func answerTap(ctx context.Context, c chat, t tap) (outcome, error) {
 	case t.pending != nil:
 		return c.decide(ctx, *t.pending, t.decision, t.reason)
 	case t.over != nil:
-		return c.tell(ctx, t.over.RootRunID, over(*t.over), ReplyNotice{Handle: c.m.Answer.Handle, Settled: true})
+		n := ReplyNotice{Handle: c.m.Answer.Handle, Settled: true}
+		var err error
+		if n.Original, err = c.promptOf(ctx, *t.over); err != nil {
+			return outcome{}, err
+		}
+		return c.tell(ctx, t.over.RootRunID, over(*t.over), n)
 	}
 	return outcome{}, nil
+}
+
+// promptOf is the prompt the tapped message showed, as it was stored, for
+// the notice settling a to redraw; nil for an answer typed or voted, or a tap
+// on a platform that does not say which message it was, which redraw nothing
+// stored, and for a prompt gone. It runs in the transaction that stores the
+// tap, so an error here fails it, and the platform delivers the tap again.
+func (c chat) promptOf(ctx context.Context, a db.Approval) (*Settled, error) {
+	if c.m.Answer == nil || c.m.Answer.Message == "" {
+		return nil, nil
+	}
+	row, err := c.q.GetApprovalPrompt(ctx, db.GetApprovalPromptParams{
+		ChannelID: c.ch.ID, PostedRef: c.m.Answer.Message, RunID: a.RootRunID, ApprovalID: a.ID.String(),
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("the prompt that asked request %s: %w", a.ID, err)
+	}
+	return &Settled{Kind: "approval", Text: row.Text, Detail: row.Detail}, nil
 }
 
 // pollChoice is the decision a poll vote makes on the request with this code:
@@ -289,6 +316,11 @@ func (c chat) decide(ctx context.Context, a db.Approval, d Decision, reason stri
 	// the sweep, a tree ending), so it is still pending: nothing to lock.
 	held := a
 	handle.Settled = true
+	original, err := c.promptOf(ctx, a)
+	if err != nil {
+		return outcome{}, err
+	}
+	handle.Original = original
 
 	status, scope, via, by, why := "denied", "once", "channel", &c.m.UserID, optional(reason)
 	switch d {

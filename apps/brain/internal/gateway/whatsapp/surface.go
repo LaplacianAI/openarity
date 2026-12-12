@@ -1,6 +1,7 @@
 package whatsapp
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -37,11 +38,24 @@ const _ = uint(pollQuestionMax - surface.MaxLabel)
 func surfaceText(sh *gateway.Shown) (string, *Poll) {
 	var parts []string
 	if sh.By != "" {
-		parts = append(parts, sh.By+":")
+		parts = append(parts, marked("_", sh.By))
 	}
 	var poll *Poll
 	for _, b := range sh.Blocks {
 		switch {
+		case b.Kind == surface.BlockHeader:
+			parts = append(parts, marked("**", b.Text))
+		case b.Kind == surface.BlockContext:
+			parts = append(parts, marked("_", b.Text))
+		case b.Kind == surface.BlockFields:
+			lines := make([]string, len(b.Fields))
+			for i, f := range b.Fields {
+				lines[i] = literal(f.Value)
+				if f.Label != "" {
+					lines[i] = marked("**", f.Label+":") + " " + lines[i]
+				}
+			}
+			parts = append(parts, strings.Join(lines, "\n"))
 		case b.Kind == surface.BlockTable:
 			parts = append(parts, markdown.Table(b.Columns, b.Rows))
 		case b.Kind == surface.BlockChoice && !b.Choice.Multi:
@@ -50,7 +64,38 @@ func surfaceText(sh *gateway.Shown) (string, *Poll) {
 			parts = append(parts, b.Text)
 		}
 	}
+	// A block that draws as nothing, such as an empty header, leaves no
+	// blank paragraph behind.
+	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
 	return strings.Join(parts, "\n\n"), poll
+}
+
+// marks are the characters Format and WhatsApp read as formatting.
+const marks = "*_~`"
+
+// marked is the brain's own words in a mark, bold or italic, or, when they
+// hold a mark of their own (a tool named create_issue), as code instead,
+// which neither Format nor WhatsApp reads inside: words never take on a
+// mark they did not ask for, nor break the one around them.
+func marked(mark, words string) string {
+	switch {
+	case words == "":
+		// Nothing to mark: two marks alone would be drawn as they are.
+		return ""
+	case !strings.ContainsAny(words, marks):
+		return mark + words + mark
+	}
+	return literal(words)
+}
+
+// literal is words that may hold marks, a call's argument, shown as typed:
+// as code when they hold one. A backtick, which would end the code early, is
+// drawn as a lookalike, ˋ.
+func literal(words string) string {
+	if !strings.ContainsAny(words, marks) {
+		return words
+	}
+	return "`" + strings.ReplaceAll(words, "`", "ˋ") + "`"
 }
 
 // choicePoll is a choice of one as a single-choice poll, its options as

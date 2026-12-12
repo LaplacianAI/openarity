@@ -105,7 +105,7 @@ func (r Reach) of(k Kind) []uuid.UUID {
 		return r.Tools
 	case KindSkill:
 		return r.Skills
-	case KindToolkit:
+	case KindToolkit, KindMemory:
 	}
 	return nil
 }

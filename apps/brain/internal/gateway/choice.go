@@ -37,6 +37,9 @@ type picked struct {
 	record []byte
 	// taken is the earlier answer's words, when a tap answered it first.
 	taken string
+	// shown is the reply that showed it, as stored, for the first tap's
+	// notice to redraw.
+	shown *Settled
 }
 
 // matchChoice reads a tap on a surface in this conversation: the reply that
@@ -77,7 +80,10 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 		return picked{}, false, err
 	}
 	said := strings.Join(labels, ", ")
-	p := picked{run: row.RunID, record: record, text: said, settledWords: said}
+	p := picked{
+		run: row.RunID, record: record, text: said, settledWords: said,
+		shown: &Settled{Kind: "event", Text: row.Text, Detail: row.Detail},
+	}
 	if choice.Label != "" {
 		p.text = choice.Label + " → " + said
 		p.settledWords = said + " for “" + choice.Label + "”"
@@ -226,5 +232,5 @@ func settle(ctx context.Context, c chat, p picked) (outcome, error) {
 	if who == "" {
 		who = "Someone"
 	}
-	return c.tell(ctx, p.run, who+" chose "+p.settledWords+".", ReplyNotice{Handle: handle, Settled: true})
+	return c.tell(ctx, p.run, who+" chose "+p.settledWords+".", ReplyNotice{Handle: handle, Settled: true, Original: p.shown})
 }

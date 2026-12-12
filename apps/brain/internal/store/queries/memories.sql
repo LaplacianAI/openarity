@@ -116,6 +116,19 @@ WHERE team_id = sqlc.arg(team_id) AND status = 'active' AND always
     OR (scope = 'user'         AND user_id    = sqlc.narg(user_id)))
 ORDER BY scope, created_at, id;
 
+-- name: ListOwnSearchMemories :many
+-- What a run may search of one person's or one conversation's memory, with
+-- the vector the model in use made: not an always memory, which its prompt
+-- already carries, and not one past its end date. Ranked in Go: an owner
+-- keeps at most the team's per-owner limit.
+SELECT m.id, m.scope, m.text, e.embedding::real[] AS embedding
+FROM memories m JOIN memory_embeddings e ON e.memory_id = m.id
+WHERE m.team_id = sqlc.arg(team_id) AND m.status = 'active' AND NOT m.always
+  AND (m.valid_until IS NULL OR m.valid_until >= sqlc.arg(today)::date)
+  AND e.model = sqlc.arg(model)
+  AND ((m.scope = 'conversation' AND m.session_id = sqlc.narg(session_id))
+    OR (m.scope = 'user'         AND m.user_id    = sqlc.narg(user_id)));
+
 -- name: TouchMemories :exec
 -- When memories were last put in a prompt, at most once a day each.
 UPDATE memories SET used_at = now()

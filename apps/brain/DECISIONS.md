@@ -68,6 +68,31 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   first tick. The poll stays once answered, as WhatsApp cannot take one
   back, and shows the vote, so the first is told nothing more; a later vote
   is told in the chat, which has nowhere private.
+- **The brain's own messages are laid out as blocks.** An approval prompt is
+  a header, the agent's words (`approval.Prompt.Said`, a line saying a call
+  waits when it said nothing, so only a prompt stored before has none), each
+  request's line and its arguments as fields; a delegate's words are its
+  name on a line of its own (`surface.Detail.By`; its text still prefixed,
+  by `surface.SaidBy`, for a platform that draws nothing). The gateway builds
+  them (`Outbound.Blocks`) and each provider draws them its own way: Slack as
+  Block Kit (every line but the words plain text, so no argument is a
+  mention; past 50 blocks, buttons included, as words), Telegram with its
+  marks escaped, WhatsApp with its marks, and words holding a mark of their
+  own (`create_issue`) as code, since WhatsApp has no escape.
+- **A settled message is redrawn from what was stored, never from what Slack
+  hands back.** Slack's markdown block runs single line breaks together, and
+  Slack hands a tapped message's markdown back with every line break turned
+  into spaces (both seen on staging, 2026-12-11), so each part is its own
+  block, and a settling tap's notice carries the reply it answers as stored
+  (`ReplyNotice.Original`): the surface a choice was on, or the prompt the
+  tapped message showed, found by where it was posted (`Answer.Message`,
+  Slack's `<channel>:<ts>`, matched to `posted_ref` in the tapped channel),
+  since a request still waiting is listed again by every later prompt. Slack
+  redraws it with the outcome in place of the controls and without the code
+  and time left. Telegram and WhatsApp settle as before. A notice written
+  before falls back to the words Slack handed back, and so does an approval
+  sent in parts, past what one message holds: the sender keeps where its
+  first part landed, and its buttons are under the last.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the
@@ -92,17 +117,16 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   opened only for `session:read_all`, as its memories are.
 
 - **An agent's and the team's memories are graph nodes; a person's and a
-  conversation's are not.** A run's search reads the team's graph (memories
-  once the search tool gains its memories kind, M3's second pull request), and
-  a person's memory is read only in a run for them alone, a conversation's
-  only in that conversation (memory M3 LLD, D1 and D3, approved 2026-12-11).
-  So the outbox names every memory, as it names agents and skills, and the
-  projector writes an active agent or team memory as a `Memory` node
-  (`REMEMBERS` from its agent, `OWNS` from the team), and embeds a person's or
-  a conversation's into `memory_embeddings` in Postgres instead. One model and
-  one score rank all four. Each side clears the other's copy and any old
-  owner's edge, so a memory whose scope or agent changed never stays where it
-  was. `memory_embeddings` has no team of its own: whatever reads it joins
+  conversation's are not.** A run's search reads the team's graph, and a
+  person's memory is read only in a run for them alone, a conversation's only
+  in that conversation (memory M3 LLD, D1 and D3, approved 2026-12-11). So the
+  outbox names every memory, as it names agents and skills, and the projector
+  writes an active agent or team memory as a `Memory` node (`REMEMBERS` from
+  its agent, `OWNS` from the team), and embeds a person's or a conversation's
+  into `memory_embeddings` in Postgres instead. One model and one score rank
+  all four. Each side clears the other's copy and any old owner's edge, so a
+  memory whose scope or agent changed never stays where it was.
+  `memory_embeddings` has no team of its own: whatever reads it joins
   `memories`. The trigger, not the memory package, names a change (D2): an
   agent deleted takes its memories by cascade, and only a trigger sees that.
   Its UPDATE names a row only when the text, always, valid until, status,
@@ -110,6 +134,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   moved sender carries `user_id`, and neither changes what is projected. The
   migration names every active memory already kept once, so none waits for a
   rebuild. The team's map in the dashboard leaves memories out.
+
+- **The graph tool's `memories` kind searches whose memories the prompt reads,
+  and only when named.** The run's agent's and the team's are searched in the
+  graph, a person's or a conversation's in Postgres, ranked in Go over that
+  one owner (memory M3, D1, D4, D5): the owners are `memoryOwnersOf`, the same
+  as the run's always memories, so a delegate never finds a person's memory
+  and the builder, or a team with memory off, is refused the kind. An always
+  memory is in the prompt already and one past its end date is no longer true,
+  so neither is found. It is not a default kind, so facts never crowd tools
+  out of an ordinary search. Both are merged with the graph's other kinds by
+  score, the best ten of all, and each memory returned is touched as a
+  prompt's are, so the improver does not propose dropping what runs look up.
+  The graph's search filters the scope before scoring rather than asking the
+  vector index, which finds the nearest k first and can come back empty for a
+  small scope.
 
 - **A person's schedules are our rows, fired by one DBOS tick a minute.**
   DBOS's own schedules keep every one in each worker's memory, re-listed every

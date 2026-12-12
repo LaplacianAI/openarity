@@ -1,0 +1,310 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+type fakeGraphMemories struct {
+	asked []graph.MemorySearch
+	hits  []graph.MemoryHit
+	err   error
+}
+
+func (f *fakeGraphMemories) SearchMemories(_ context.Context, _ uuid.UUID, s graph.MemorySearch) ([]graph.MemoryHit, error) {
+	f.asked = append(f.asked, s)
+	return f.hits, f.err
+}
+
+type fakeOwnMemories struct {
+	asked    []db.ListOwnSearchMemoriesParams
+	rows     []db.ListOwnSearchMemoriesRow
+	err      error
+	touched  [][]uuid.UUID
+	touchErr error
+}
+
+func (f *fakeOwnMemories) ListOwnSearchMemories(_ context.Context, p db.ListOwnSearchMemoriesParams) ([]db.ListOwnSearchMemoriesRow, error) {
+	f.asked = append(f.asked, p)
+	return f.rows, f.err
+}
+
+func (f *fakeOwnMemories) TouchMemories(_ context.Context, ids []uuid.UUID) error {
+	f.touched = append(f.touched, ids)
+	return f.touchErr
+}
+
+// personsGraphFixture is a run for a person, with an agent of its own.
+func personsGraphFixture() (*graphFixture, uuid.UUID) {
+	f := newGraphFixture()
+	person := uuid.New()
+	f.owners = memoryOwners{on: true, agent: &f.agent, person: &person}
+	return f, person
+}
+
+func TestMemoriesAreNotADefaultKind(t *testing.T) {
+	f, _ := personsGraphFixture()
+	if _, err := f.invoke(t, `{"query":"deploy"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.memories.asked) != 0 || len(f.own.asked) != 0 || len(f.own.touched) != 0 {
+		t.Errorf("a search with no kinds read memories: graph %d, own %d, touched %d",
+			len(f.memories.asked), len(f.own.asked), len(f.own.touched))
+	}
+	if kinds := f.search.asked[0].Kinds; slices.Contains(kinds, graph.KindMemory) {
+		t.Errorf("the graph was asked for %v", kinds)
+	}
+}
+
+// The builder, and every run of a team with memory off, keeps none, so the
+// kind is refused before anything is embedded or read.
+func TestMemoriesAreRefusedToARunThatKeepsNone(t *testing.T) {
+	f := newGraphFixture()
+	_, err := f.invoke(t, `{"query":"deploy","kinds":["agents","memories"]}`)
+	if err == nil || !strings.Contains(err.Error(), "keeps no memory") {
+		t.Errorf("err = %v, want memories refused", err)
+	}
+	if len(f.embed.texts) != 0 || f.search.calls() != 0 || len(f.memories.asked) != 0 || len(f.own.asked) != 0 {
+		t.Error("a refused kind embedded or searched")
+	}
+}
+
+// The graph is asked for the team's and the run's agent's, the store for its
+// person's, both with the embedder's model and today; nothing else is read.
+func TestMemoriesSearchTheRunsOwnersInBothStores(t *testing.T) {
+	f, person := personsGraphFixture()
+	if _, err := f.invoke(t, `{"query":"deploy","kinds":["memories"]}`); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().UTC().Format(time.DateOnly)
+
+	if len(f.memories.asked) != 1 {
+		t.Fatalf("the graph was asked %d times, want once", len(f.memories.asked))
+	}
+	s := f.memories.asked[0]
+	if s.Agent == nil || *s.Agent != f.agent || s.Model != "embed-model" || s.Today != today || s.Limit != graphResults ||
+		!slices.Equal(s.Vector, []float32{0.25, 0.75}) {
+		t.Errorf("the graph was asked %+v", s)
+	}
+	if len(f.own.asked) != 1 {
+		t.Fatalf("the store was asked %d times, want once", len(f.own.asked))
+	}
+	p := f.own.asked[0]
+	if p.UserID == nil || *p.UserID != person || p.SessionID != nil || p.TeamID != f.team || p.Model != "embed-model" ||
+		p.Today.Time.Format(time.DateOnly) != today {
+		t.Errorf("the store was asked %+v", p)
+	}
+	if f.search.calls() != 0 || len(f.reach.toolsOf) != 0 {
+		t.Errorf("memories alone searched the graph's kinds %d times and read the reach", f.search.calls())
+	}
+}
+
+// Agents, the team's memories and the person's are merged by score: the best
+// ten of all of them, and only the memories among those are touched.
+func TestMemoriesAreMergedWithTheRestByScore(t *testing.T) {
+	f, _ := personsGraphFixture()
+	f.search.hits = []graph.Hit{
+		{Kind: graph.KindAgent, ID: uuid.New(), Name: "deployer", Score: 0.9, Path: []graph.Step{{Kind: graph.KindAgent, Name: "deployer"}}},
+	}
+	shared := make([]uuid.UUID, 11)
+	for i := range shared {
+		shared[i] = uuid.New()
+		f.memories.hits = append(f.memories.hits, graph.MemoryHit{
+			ID: shared[i], Scope: "team", Text: fmt.Sprintf("team fact %02d", i), Score: 0.8 - float64(i)*0.01,
+		})
+	}
+	own := uuid.New()
+	// The query's own direction scores 1.
+	f.own.rows = []db.ListOwnSearchMemoriesRow{{ID: own, Scope: "user", Text: "Works in IST.", Embedding: []float32{0.25, 0.75}}}
+
+	out, err := f.invoke(t, `{"query":"deploy","kinds":["agents","memories"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Results []struct {
+			Kind, Name, Text string
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, r := range got.Results {
+		order = append(order, r.Name+r.Text)
+	}
+	want := []string{"Works in IST.", "deployer"}
+	for i := range 8 {
+		want = append(want, fmt.Sprintf("team fact %02d", i))
+	}
+	if !slices.Equal(order, want) {
+		t.Errorf("results = %q, want the best ten of all, best first: %q", order, want)
+	}
+
+	if len(f.own.touched) != 1 {
+		t.Fatalf("touched %d times, want once", len(f.own.touched))
+	}
+	if touched := append([]uuid.UUID{own}, shared[:8]...); !slices.Equal(f.own.touched[0], touched) {
+		t.Errorf("touched %v, want the nine memories returned", f.own.touched[0])
+	}
+}
+
+func TestAMemoryResultIsItsTextScopeAndScore(t *testing.T) {
+	f, _ := personsGraphFixture()
+	f.memories.hits = []graph.MemoryHit{{ID: uuid.New(), Scope: "team", Text: "Prod is on GCP.", Score: 0.80004}}
+	out, err := f.invoke(t, `{"query":"cloud","kinds":["memories"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"results":[{"kind":"memory","text":"Prod is on GCP.","scope":"team","score":0.8}]}`; out != want {
+		t.Errorf("output = %s, want %s", out, want)
+	}
+}
+
+func TestAMemorySearchThatFailsIsAToolError(t *testing.T) {
+	for name, set := range map[string]func(*graphFixture){
+		"graph": func(f *graphFixture) { f.memories.err = errors.New("graph: connection refused") },
+		"store": func(f *graphFixture) { f.own.err = errors.New("conn closed") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := personsGraphFixture()
+			f.memories.hits = []graph.MemoryHit{{ID: uuid.New(), Scope: "team", Text: "Prod is on GCP.", Score: 0.8}}
+			set(f)
+			if out, err := f.invoke(t, `{"query":"cloud","kinds":["memories"]}`); err == nil {
+				t.Errorf("output %q and no error, want the failure reported", out)
+			}
+		})
+	}
+}
+
+// Recording a memory's use is bookkeeping, as it is for a prompt: a failure
+// is logged and the search still answers.
+func TestAFailedTouchIsLoggedAndTheSearchStands(t *testing.T) {
+	f, _ := personsGraphFixture()
+	f.memories.hits = []graph.MemoryHit{{ID: uuid.New(), Scope: "team", Text: "Prod is on GCP.", Score: 0.8}}
+	f.own.touchErr = errors.New("conn closed")
+
+	out, err := f.invoke(t, `{"query":"cloud","kinds":["memories"]}`)
+	if err != nil || !strings.Contains(out, "Prod is on GCP.") {
+		t.Errorf("output %q, err %v; want the memory found", out, err)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, "memories' use not recorded") || !strings.Contains(logs, "conn closed") {
+		t.Errorf("logs = %q, want the failure said", logs)
+	}
+}
+
+// A brain whose graph deps were built without memory search refuses the
+// kind, rather than failing midway.
+func TestMemoriesAreRefusedWhereTheyAreNotWired(t *testing.T) {
+	f, _ := personsGraphFixture()
+	deps := GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}
+	tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
+	_, err := tool.Invoke(t.Context(), json.RawMessage(`{"query":"cloud","kinds":["memories"]}`))
+	if err == nil || !strings.Contains(err.Error(), "cannot be searched on this brain") {
+		t.Errorf("err = %v, want the kind refused", err)
+	}
+	if len(f.embed.texts) != 0 {
+		t.Error("a refused kind embedded the query")
+	}
+}
+
+// Whose memories a run reads, in its prompt and by search.
+func TestARunsMemoryOwners(t *testing.T) {
+	agentID, person, other := uuid.New(), uuid.New(), uuid.New()
+	on := db.TeamSetting{Memory: true, MemoryUser: true}
+	a := db.Agent{ID: agentID}
+	direct := &db.GetMemorySessionRow{ID: uuid.New(), Kind: "direct", UserID: &person}
+	group := &db.GetMemorySessionRow{ID: uuid.New(), Kind: "group"}
+
+	for _, c := range []struct {
+		name     string
+		run      db.Run
+		a        db.Agent
+		sess     *db.GetMemorySessionRow
+		settings db.TeamSetting
+		want     memoryOwners
+	}{
+		{"the builder", db.Run{Builder: true, UserID: &person}, db.Agent{}, direct, on, memoryOwners{}},
+		{"memory off", db.Run{UserID: &person}, a, direct, db.TeamSetting{}, memoryOwners{}},
+		{"the built-in hub in a group", db.Run{UserID: &person}, db.Agent{}, group, on, memoryOwners{on: true, session: &group.ID}},
+		{"an agent in the person's direct chat", db.Run{UserID: &person}, a, direct, on, memoryOwners{on: true, agent: &agentID, person: &person}},
+		{"another person in that chat", db.Run{UserID: &other}, a, direct, on, memoryOwners{on: true, agent: &agentID}},
+		{"a person's memory off", db.Run{UserID: &person}, a, direct, db.TeamSetting{Memory: true}, memoryOwners{on: true, agent: &agentID}},
+		// memorySession reads no conversation for a delegate.
+		{"a delegate", db.Run{UserID: &person}, a, nil, on, memoryOwners{on: true, agent: &agentID}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := memoryOwnersOf(c.run, c.a, c.sess, c.settings)
+			if got.on != c.want.on || !sameID(got.agent, c.want.agent) || !sameID(got.session, c.want.session) ||
+				!sameID(got.person, c.want.person) {
+				t.Errorf("owners = %s, want %s", ownersString(got), ownersString(c.want))
+			}
+		})
+	}
+}
+
+func sameID(a, b *uuid.UUID) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+func ownersString(o memoryOwners) string {
+	id := func(p *uuid.UUID) string {
+		if p == nil {
+			return "-"
+		}
+		return p.String()[:8]
+	}
+	return fmt.Sprintf("{on %v agent %s session %s person %s}", o.on, id(o.agent), id(o.session), id(o.person))
+}
+
+// Build hands the graph tool the owners its prompt reads: the person's in
+// their own direct chat, never a delegate's. The builder and a team with
+// memory off are TestARunsMemoryOwners'.
+func TestBuildSearchesTheMemoriesItsPromptReads(t *testing.T) {
+	search := func(t *testing.T, f *memoryFixture) (*fakeOwnMemories, error) {
+		t.Helper()
+		g := graphTools(f.build(t))
+		if len(g) != 1 {
+			t.Fatalf("graph tools = %d, want one", len(g))
+		}
+		_, err := g[0].Invoke(t.Context(), json.RawMessage(`{"query":"x","kinds":["memories"]}`))
+		return f.graph.own, err
+	}
+
+	t.Run("the person's direct chat", func(t *testing.T) {
+		f := newMemoryFixture()
+		f.runIn(f.direct, &f.person)
+		own, err := search(t, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := own.asked[0]; p.UserID == nil || *p.UserID != f.person || p.SessionID != nil {
+			t.Errorf("the store was asked %+v, want the person's", p)
+		}
+		if a := f.graph.memories.asked[0].Agent; a == nil || *a != f.agent.ID {
+			t.Errorf("the graph was asked for agent %v, want the run's", a)
+		}
+	})
+	t.Run("a delegate", func(t *testing.T) {
+		f := newMemoryFixture()
+		f.runIn(f.direct, &f.person)
+		parent := uuid.New()
+		f.run.ParentRunID = &parent
+		own, err := search(t, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(own.asked) != 0 {
+			t.Errorf("a delegate's search asked the store %+v, want no person's or conversation's memory", own.asked)
+		}
+	})
+}

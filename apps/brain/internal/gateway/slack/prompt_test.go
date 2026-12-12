@@ -335,6 +335,11 @@ func TestAFormNoticeOpensTheModal(t *testing.T) {
 	if a.Decision != gateway.Decline || a.ApprovalID != "ap-1" || a.Reason != "too risky" {
 		t.Errorf("answer %+v", a)
 	}
+	// The message the form was opened from goes with it, so the decline
+	// redraws the prompt that message showed.
+	if a.Message != tappedMessage {
+		t.Errorf("message %q, want %q", a.Message, tappedMessage)
+	}
 }
 
 // A notice with no handle is a typed reply's: words in the thread.

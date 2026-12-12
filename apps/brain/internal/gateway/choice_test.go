@@ -90,7 +90,7 @@ func (a *answering) showSurface(t *testing.T, d Delivery, components string) (ru
 	if a.store.shown == nil {
 		a.store.shown = map[string]db.GetShownReplyRow{}
 	}
-	a.store.shown[ref+"/"+session.ID.String()] = db.GetShownReplyRow{RunID: run, Detail: detail}
+	a.store.shown[ref+"/"+session.ID.String()] = db.GetShownReplyRow{RunID: run, Text: s.Plain(), Detail: detail}
 	return run, ref
 }
 
@@ -255,6 +255,11 @@ func TestATapIsStoredAsTheWordsOfWhatWasChosen(t *testing.T) {
 			}
 			if n.RunID != run || n.Text != "Asha chose No for “Pause Digest?”." || !rn.Settled || rn.Private || string(rn.Handle) != `{"h":1}` {
 				t.Errorf("notice = %+v %+v, want the run's, settled, saying who chose what", n, rn)
+			}
+			// The reply that showed it, as stored, for the platform to redraw.
+			shown := a.store.shown[ref+"/"+choiceSession(t, a)]
+			if o := rn.Original; o == nil || o.Kind != "event" || o.Text != shown.Text || string(o.Detail) != string(shown.Detail) {
+				t.Errorf("original = %+v, want the shown reply", rn.Original)
 			}
 		})
 	}
@@ -445,7 +450,7 @@ func TestAStepCarriesItsSurfaceOnlyWhenItReads(t *testing.T) {
 	tampered := strings.Replace(string(good), `ChoicePicker`, `Image`, 1)
 
 	out := Outbound{Kind: "event"}
-	if err := withDetail(&out, good); err != nil || out.Surface == nil {
+	if err := withDetail(&out, good, time.Now()); err != nil || out.Surface == nil {
 		t.Fatalf("withDetail = %v, %+v", err, out.Surface)
 	}
 	if out.Surface.By != "researcher" || string(out.Surface.Message) != string(msg) || len(out.Surface.Blocks) != 2 {
@@ -459,7 +464,7 @@ func TestAStepCarriesItsSurfaceOnlyWhenItReads(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := Outbound{Kind: "event"}
-			if err := withDetail(&out, detail); err != nil || out.Surface != nil {
+			if err := withDetail(&out, detail, time.Now()); err != nil || out.Surface != nil {
 				t.Errorf("withDetail = %v, %+v; want text", err, out.Surface)
 			}
 		})
@@ -632,4 +637,16 @@ func TestATapWhereTheChannelNoLongerAnswersIsRefused(t *testing.T) {
 	if !strings.Contains(a.log.String(), "no longer answers") {
 		t.Errorf("the refusal does not say why: %s", a.log.String())
 	}
+}
+
+// choiceSession is the id of the session the one surface shown is in.
+func choiceSession(t *testing.T, a *answering) string {
+	t.Helper()
+	for key := range a.store.shown {
+		if _, session, ok := strings.Cut(key, "/"); ok {
+			return session
+		}
+	}
+	t.Fatal("nothing shown")
+	return ""
 }

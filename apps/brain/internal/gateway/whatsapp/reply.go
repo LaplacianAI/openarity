@@ -103,7 +103,11 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 	// What a run showed is drawn in place of Text, the same surface in
 	// words: its choice of one as a poll after the words.
 	var poll *Poll
-	if out.Surface != nil {
+	switch {
+	case out.Blocks != nil:
+		// The brain's own message laid out; an approval's polls follow.
+		out.Text, _ = surfaceText(&gateway.Shown{Blocks: out.Blocks})
+	case out.Surface != nil:
 		out.Text, poll = surfaceText(out.Surface)
 	}
 	hasWords := strings.TrimSpace(out.Text) != ""

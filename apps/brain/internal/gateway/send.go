@@ -302,7 +302,7 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 	at := db.ReplySentParams{ID: row.ID, Attempts: row.Attempts}
 	id, tries := replyID(row)
 	ch := Channel{ID: row.ChannelID, TeamID: row.TeamID, ReplyURL: deref(row.ReplyUrl)}
-	outbound := func(file *OutFile) (Outbound, error) {
+	outbound := func(file *OutFile, now time.Time) (Outbound, error) {
 		out := Outbound{
 			ID:        id,
 			Session:   Session{Ref: deref(row.SessionRef), Kind: SessionKind(row.SessionKind)},
@@ -311,7 +311,7 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 			Text:      row.Text,
 			File:      file,
 		}
-		return out, withDetail(&out, row.Detail)
+		return out, withDetail(&out, row.Detail, now)
 	}
 	o := outgoing{
 		what: "reply", id: row.ID, attempts: row.Attempts, tries: tries, partsSent: row.PartsSent,
@@ -322,11 +322,12 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 			if !ok {
 				return nil, fmt.Errorf("the %s provider sends no replies", row.Provider)
 			}
-			out, err := outbound(file)
+			now := time.Now()
+			out, err := outbound(file, now)
 			if err != nil {
 				return nil, err
 			}
-			return rp.Reply(ch, out, creds, time.Now())
+			return rp.Reply(ch, out, creds, now)
 		},
 		sent: func(ctx context.Context) (int64, error) { return s.store.ReplySent(ctx, at) },
 		partSent: func(ctx context.Context, parts int32, posted string) (int64, error) {
@@ -350,7 +351,7 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 	}
 	if u, ok := s.reg.Uploader(row.Provider); ok && row.Kind == "file" {
 		o.step = func(creds Credentials, file *OutFile, answers [][]byte) (OutboundRequest, bool, error) {
-			out, err := outbound(file)
+			out, err := outbound(file, time.Now())
 			if err != nil {
 				return OutboundRequest{}, false, err
 			}
@@ -360,9 +361,10 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 	return o
 }
 
-// withDetail reads what a prompt or a notice carries beyond its text. One
-// that cannot be read is final: the same bytes fail the same way.
-func withDetail(out *Outbound, detail []byte) error {
+// withDetail reads what a prompt or a notice carries beyond its text, an
+// approval's time left counted from now. One that cannot be read is final:
+// the same bytes fail the same way.
+func withDetail(out *Outbound, detail []byte, now time.Time) error {
 	if len(detail) == 0 {
 		return nil
 	}
@@ -373,14 +375,35 @@ func withDetail(out *Outbound, detail []byte) error {
 			return fmt.Errorf("reading the prompt's requests: %w", err)
 		}
 		out.Prompt = &p
+		out.Blocks = promptBlocks(&p, now)
 	case "notice":
 		var n ReplyNotice
 		if err := json.Unmarshal(detail, &n); err != nil {
 			return fmt.Errorf("reading the notice: %w", err)
 		}
+		if o := n.Original; o != nil && (o.Kind == "approval" || o.Kind == "event") {
+			drawn := Outbound{ID: out.ID, Session: out.Session, Kind: o.Kind, Text: o.Text}
+			// An original that no longer reads is redrawn from nothing: the
+			// platform falls back to the words it was handed.
+			if withDetail(&drawn, o.Detail, now) == nil {
+				if drawn.Prompt != nil {
+					// Answered: its code and time left ask nothing now.
+					drawn.Blocks = settledPrompt(drawn.Prompt)
+				}
+				n.Drawn = &drawn
+			}
+		}
 		out.Notice = &n
 	case "event":
 		out.Surface = shownOf(detail)
+		if out.Surface == nil {
+			// A delegate's words carry its name alone. Detail that does not
+			// read is a step's words, as before it was kept.
+			var d surface.Detail
+			if json.Unmarshal(detail, &d) == nil && len(d.Surface) == 0 {
+				out.Blocks = saidBlocks(d.By, out.Text)
+			}
+		}
 	}
 	return nil
 }
