@@ -34,7 +34,7 @@ func (s *savingFromStore) TakeSteers(_ context.Context, session string) ([]strin
 func TestARunsSteersComeFromTheCancelAwareTake(t *testing.T) {
 	under := &savingFromStore{from: -1}
 	var asked string
-	wrapped := steersUntilCancel{Store: under, take: func(_ context.Context, session string) ([]string, error) {
+	wrapped := cancelAwareStore{Store: under, take: func(_ context.Context, session string) ([]string, error) {
 		asked = session
 		return []string{"kept"}, nil
 	}}
@@ -61,31 +61,26 @@ func TestARunsSteersComeFromTheCancelAwareTake(t *testing.T) {
 // as it would have). The wiring in run, end to end.
 func TestARunAskedToCancelReadsNoSteer(t *testing.T) {
 	first := callTool("c1", "no_such_tool", `{}`)
-	first.delay = 500 * time.Millisecond
+	first.release = make(chan struct{})
 	f := newExecFixture(t, newScripted(first, answer("Stopped.", 1, 1)))
 	// No heartbeat in this run's life, so the cancel is never seen and the
 	// loop asks again: only the take can keep the steer from it.
 	f.exec.every = time.Hour
 	flagged := make(chan error, 1)
 	go func() {
+		defer close(first.release)
 		ctx := t.Context()
-		for range 200 {
-			var running bool
-			if err := f.raw.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM run_events WHERE run_id = $1 AND kind = 'started')`, f.run).Scan(&running); err != nil {
-				flagged <- err
-				return
-			}
-			if running {
-				if _, err := f.raw.Exec(ctx, `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run); err != nil {
-					flagged <- err
-					return
-				}
-				flagged <- f.store.AddSteer(ctx, db.AddSteerParams{RunID: f.run, Text: darker})
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
+		select {
+		case <-f.model.called:
+		case <-time.After(10 * time.Second):
+			flagged <- errors.New("the model was never asked")
+			return
 		}
-		flagged <- errors.New("the run never started")
+		if _, err := f.raw.Exec(ctx, `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run); err != nil {
+			flagged <- err
+			return
+		}
+		flagged <- f.store.AddSteer(ctx, db.AddSteerParams{RunID: f.run, Text: darker})
 	}()
 
 	f.mustExecute(t)

@@ -229,7 +229,7 @@ func endApprovals(ctx context.Context, q *db.Queries, root uuid.UUID) error {
 //     its parent, which reads them next;
 //   - a cancelled root drops its tree's sent up to cancelAt, its own too, and
 //     ends the messages behind them as read by it: a run stopped on purpose
-//     answers nothing (as the reply it writes none), and the conversation's
+//     answers nothing (it writes no reply either), and the conversation's
 //     next run, which shares the root's transcript key, must not read or be
 //     credited with them. Those sent after the cancel was asked for become
 //     its own, and a follow-up answers them (FinishRunWithEvent's carryOn);

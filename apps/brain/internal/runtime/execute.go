@@ -406,7 +406,12 @@ func chainOf(agentID *uuid.UUID) []uuid.UUID {
 func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	stop context.CancelCauseFunc, model *string,
 ) (output, summary string, err error) {
-	session, err := agent.Open(transcriptOf(row), stopsReadingOnCancel(e.sessions, e.store, row))
+	session, err := agent.Open(transcriptOf(row), cancelAwareStore{
+		Store: e.sessions,
+		take: func(ctx context.Context, key string) ([]string, error) {
+			return e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
+		},
+	})
 	if err != nil {
 		return "", "", err
 	}

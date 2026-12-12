@@ -103,6 +103,32 @@ func shiftBack(t *testing.T, s *Store, query string, id any, by string) {
 	}
 }
 
+// backdateSteers, backdateMessage and backdateCancel move a key's steers, a
+// message, or a run's cancel back by an offset.
+func backdateSteers(t *testing.T, s *Store, key, by string) {
+	t.Helper()
+	shiftBack(t, s, `UPDATE agent_steers SET created_at = now() - $2::interval WHERE session = $1`, key, by)
+}
+
+func backdateMessage(t *testing.T, s *Store, id uuid.UUID, by string) {
+	t.Helper()
+	shiftBack(t, s, `UPDATE messages SET received_at = now() - $2::interval WHERE id = $1`, id, by)
+}
+
+func backdateCancel(t *testing.T, s *Store, run uuid.UUID, by string) {
+	t.Helper()
+	shiftBack(t, s, `UPDATE runs SET cancel_requested_at = now() - $2::interval WHERE id = $1`, run, by)
+}
+
+func takeSteers(t *testing.T, s *Store, key string, run uuid.UUID) []string {
+	t.Helper()
+	got, err := s.TakeSteersUnlessCancelled(t.Context(), db.TakeSteersUnlessCancelledParams{Session: key, RunID: run})
+	if err != nil {
+		t.Fatalf("TakeSteersUnlessCancelled: %v", err)
+	}
+	return got
+}
+
 func repliesOf(t *testing.T, s *Store, run uuid.UUID) int {
 	t.Helper()
 	var n int
@@ -314,9 +340,9 @@ func TestAMessageSentAfterTheCancelStartsARunOfItsOwn(t *testing.T) {
 	}
 	// Apart on the database's clock: the first message well before the
 	// cancel, the cancel before the second.
-	shiftBack(t, s, `UPDATE agent_steers SET created_at = now() - $2::interval WHERE session = $1`, child.String(), sentBefore)
-	shiftBack(t, s, `UPDATE messages SET received_at = now() - $2::interval WHERE id = $1`, before, sentBefore)
-	shiftBack(t, s, `UPDATE runs SET cancel_requested_at = now() - $2::interval WHERE id = $1`, root.ID, cancelledAgo)
+	backdateSteers(t, s, child.String(), sentBefore)
+	backdateMessage(t, s, before, sentBefore)
+	backdateCancel(t, s, root.ID, cancelledAgo)
 	after := c.says(t, s, "m3", "do the summary instead")
 	if err := s.MarkMessageAsks(t.Context(), after); err != nil {
 		t.Fatal(err)
@@ -359,8 +385,8 @@ func TestAMessageSentAfterTheCancelCarriesOnOutsideAChannel(t *testing.T) {
 	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
-	shiftBack(t, s, `UPDATE agent_steers SET created_at = now() - $2::interval WHERE session = $1`, child.ID.String(), sentBefore)
-	shiftBack(t, s, `UPDATE runs SET cancel_requested_at = now() - $2::interval WHERE id = $1`, root.ID, cancelledAgo)
+	backdateSteers(t, s, child.ID.String(), sentBefore)
+	backdateCancel(t, s, root.ID, cancelledAgo)
 	addSteer(t, s, child.ID, "after")
 
 	followUp := endRun(t, s, root.ID, "cancelled")
@@ -380,16 +406,7 @@ func TestARunAskedToCancelTakesNoMoreSteers(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	root, child, _ := treeOf(t, s, "platform")
-	take := func(key string, run uuid.UUID) []string {
-		t.Helper()
-		got, err := s.TakeSteersUnlessCancelled(t.Context(), db.TakeSteersUnlessCancelledParams{
-			Session: key, RunID: run, RootID: root.ID,
-		})
-		if err != nil {
-			t.Fatalf("TakeSteersUnlessCancelled: %v", err)
-		}
-		return got
-	}
+	take := func(key string, run uuid.UUID) []string { return takeSteers(t, s, key, run) }
 	addSteer(t, s, root.ID, "first")
 	addSteer(t, s, root.ID, "second")
 	if got := take(*root.Transcript, root.ID); !slices.Equal(got, []string{"first", "second"}) {
@@ -412,6 +429,69 @@ func TestARunAskedToCancelTakesNoMoreSteers(t *testing.T) {
 	}
 }
 
+// A delegate can be cancelled by itself: the take refuses for any run with a
+// flagged run anywhere above it, and still takes for one with none.
+func TestARunUnderAFlaggedAncestorTakesNoSteers(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, grandchild := treeOf(t, s, "platform")
+	flag := func(run uuid.UUID) {
+		t.Helper()
+		if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addSteer(t, s, grandchild.ID, "first")
+	if got := takeSteers(t, s, grandchild.ID.String(), grandchild.ID); !slices.Equal(got, []string{"first"}) {
+		t.Fatalf("with nothing flagged the grandchild took %q", got)
+	}
+
+	flag(child.ID)
+	addSteer(t, s, grandchild.ID, "under a flagged delegate")
+	addSteer(t, s, child.ID, "to the flagged delegate")
+	if got := takeSteers(t, s, grandchild.ID.String(), grandchild.ID); len(got) != 0 {
+		t.Errorf("the grandchild of a flagged delegate took %q", got)
+	}
+	if got := takeSteers(t, s, child.ID.String(), child.ID); len(got) != 0 {
+		t.Errorf("the flagged delegate took %q", got)
+	}
+	addSteer(t, s, root.ID, "to the root")
+	if got := takeSteers(t, s, *root.Transcript, root.ID); !slices.Equal(got, []string{"to the root"}) {
+		t.Errorf("the root, not flagged, took %q", got)
+	}
+	if got := steersAt(t, s, grandchild.ID.String()); !slices.Equal(got, []string{"under a flagged delegate"}) {
+		t.Errorf("the grandchild holds %q, want the message kept", got)
+	}
+}
+
+// A side answer never takes up what is sent to a tree whose root was asked
+// to cancel: the run after it answers that, and a side answer would answer
+// it twice. Neither read nor marked.
+func TestASideAnswerLeavesAFlaggedTreesSteers(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, _ := treeOf(t, s, "platform")
+	addSteer(t, s, child.ID, "status?")
+	got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: root.ID})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("UnreadSteers before the cancel = %+v, %v; want the message", got, err)
+	}
+	ids := []int64{got[0].ID}
+
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if again, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: root.ID}); err != nil || len(again) != 0 {
+		t.Errorf("UnreadSteers after the cancel = %+v, %v; want none", again, err)
+	}
+	if n, err := s.AnnotateSteers(t.Context(), db.AnnotateSteersParams{RootID: root.ID, Ids: ids, Suffix: " [answered]"}); err != nil || n != 0 {
+		t.Errorf("AnnotateSteers after the cancel = %d, %v; want none marked", n, err)
+	}
+	if held := steersAt(t, s, child.ID.String()); !slices.Equal(held, []string{"status?"}) {
+		t.Errorf("the delegate holds %q, want it unmarked", held)
+	}
+}
+
 // A run flagged, then parked or taken over, then cancelled at once has no
 // worker left to end it, so nothing carries on: what came after the first
 // flag is dropped with the rest, and the next run reads none of it.
@@ -424,7 +504,7 @@ func TestARootCancelledAgainLeavesNothingForTheNextRun(t *testing.T) {
 	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
 		t.Fatalf("flag: %v", err)
 	}
-	shiftBack(t, s, `UPDATE runs SET cancel_requested_at = now() - $2::interval WHERE id = $1`, root.ID, cancelledAgo)
+	backdateCancel(t, s, root.ID, cancelledAgo)
 	sent := c.says(t, s, "m2", "and this")
 	if err := s.MarkMessageAsks(t.Context(), sent); err != nil {
 		t.Fatal(err)

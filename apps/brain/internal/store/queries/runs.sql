@@ -323,17 +323,22 @@ WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
   AND (sqlc.narg('up_to')::timestamptz IS NULL OR created_at <= sqlc.narg('up_to')::timestamptz);
 
 -- What a run's loop takes before each request (the SDK store's TakeSteers),
--- oldest first, unless the run or its root has been asked to cancel: a run
--- stopping reads nothing more, so what is sent while it stops waits for the
--- run that answers it after (FinishRunWithEvent's carry-on, or its parent).
--- One statement, so a cancel either comes before the take or after it.
+-- oldest first, unless the run or any run above it has been asked to cancel:
+-- a delegate can be cancelled by itself, so the whole chain up to the root is
+-- read, not only the run and its root. A run stopping reads nothing more, so
+-- what is sent while it stops waits for the run that answers it after
+-- (FinishRunWithEvent's carry-on, or its parent). It takes no session lock:
+-- it is one statement, so a cancel's update either comes before the take or
+-- after it.
 -- name: TakeSteersUnlessCancelled :many
-WITH gone AS (
+WITH RECURSIVE chain AS (
+    SELECT id, parent_run_id, cancel_requested_at FROM runs WHERE id = sqlc.arg('run_id')::uuid
+    UNION ALL
+    SELECT r.id, r.parent_run_id, r.cancel_requested_at FROM runs r JOIN chain c ON r.id = c.parent_run_id
+), gone AS (
     DELETE FROM agent_steers
     WHERE session = sqlc.arg('session')::text
-      AND NOT EXISTS (SELECT 1 FROM runs
-                      WHERE id IN (sqlc.arg('run_id')::uuid, sqlc.arg('root_id')::uuid)
-                        AND cancel_requested_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM chain WHERE cancel_requested_at IS NOT NULL)
     RETURNING id, text
 )
 SELECT text FROM gone ORDER BY id;
@@ -343,20 +348,26 @@ SELECT text FROM gone ORDER BY id;
 -- still reads it. The whole tree's: a message goes to the run doing the work
 -- (SteerTree), a delegate as often as the root, and is handed up if that run
 -- ends first (HandSteersUp), staying in the tree and so marked or unmarked
--- wherever it went meanwhile.
+-- wherever it went meanwhile. None once the root has been asked to cancel:
+-- what is sent then is answered by the run after it, so a side answer would
+-- answer it twice.
 -- name: UnreadSteers :many
 SELECT st.id, st.text FROM agent_steers st
 WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND st.id > sqlc.arg('after')::bigint
+  AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL)
 ORDER BY st.id;
 
 -- Steers about to be answered while their run works, said so where the loop
 -- reads them, in one statement before the answer is sent: fewer rows than
--- ids is the loop having taken one meanwhile, which then answers them all.
+-- ids is the loop having taken one meanwhile, which then answers them all,
+-- or the root asked to cancel since they were read: the side answer is then
+-- dropped, as the run after it answers them.
 -- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || sqlc.arg('suffix')::text
 WHERE id = ANY(sqlc.arg('ids')::bigint[])
-  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
+  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
+  AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL);
 
 -- AnnotateSteers undone, for an answer not sent: only where the text still
 -- ends with the suffix.
