@@ -432,11 +432,14 @@ func TestAServerIsTrimmedAndAnEmptyOneNarrowsNothing(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newGraphFixture()
-			github, linear := f.reach.tools[0], uuid.New()
-			f.reach.tools = append(f.reach.tools, linear)
+			github, linear := uuid.New(), uuid.New()
+			f.reach.tools = []uuid.UUID{github, linear}
 			f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {github}, "linear": {linear}}}
 
-			args, _ := json.Marshal(map[string]any{"query": "issues", "kinds": []string{"tools"}, "server": c.server})
+			args, err := json.Marshal(map[string]any{"query": "issues", "kinds": []string{"tools"}, "server": c.server})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if _, err := f.invoke(t, string(args)); err != nil {
 				t.Fatal(err)
 			}
@@ -463,8 +466,12 @@ func TestAServerWithNoToolsInReachNarrowsToNone(t *testing.T) {
 	if f.search.calls() != 1 {
 		t.Fatalf("searched %d times, want once", f.search.calls())
 	}
-	if tools := f.search.asked[0].Reach.Tools; len(tools) != 0 {
-		t.Errorf("tools searched = %v, want none", tools)
+	asked := f.search.asked[0].Reach
+	if len(asked.Tools) != 0 {
+		t.Errorf("tools searched = %v, want none", asked.Tools)
+	}
+	if !slices.Equal(asked.Agents, f.reach.agents) || !slices.Equal(asked.Skills, f.reach.skills) {
+		t.Errorf("reach = %+v; agents and skills are not narrowed", asked)
 	}
 }
 

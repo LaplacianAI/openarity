@@ -177,8 +177,8 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 		}
 	}
 	// A server it does not hold is a mistake whatever the kinds, though only
-	// tools are narrowed by one.
-	tools, err := g.serverTools(server)
+	// tools are narrowed by one, below.
+	serverIDs, err := g.serverTools(server)
 	if err != nil {
 		return nil, err
 	}
@@ -186,8 +186,14 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 
 	var scope graph.Reach
 	if len(kinds) > 0 {
-		if scope, err = g.scope(ctx, server, tools); err != nil {
+		if scope, err = g.reach(ctx); err != nil {
 			return nil, err
+		}
+		// Narrowed within the reach, so a server can only take away.
+		if server != "" {
+			scope.Tools = slices.DeleteFunc(slices.Clone(scope.Tools), func(id uuid.UUID) bool {
+				return !slices.Contains(serverIDs, id)
+			})
 		}
 	}
 
@@ -221,22 +227,6 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 	results = results[:min(len(results), graphResults)]
 	g.touch(ctx, results)
 	return results, nil
-}
-
-// scope is the reach, narrowed to tools, the server's from serverTools, when
-// the call names one. Narrowed within the reach, so it can only take away.
-func (g graphCall) scope(ctx context.Context, server string, tools []uuid.UUID) (graph.Reach, error) {
-	scope, err := g.reach(ctx)
-	if err != nil {
-		return graph.Reach{}, err
-	}
-	if server == "" {
-		return scope, nil
-	}
-	scope.Tools = slices.DeleteFunc(slices.Clone(scope.Tools), func(id uuid.UUID) bool {
-		return !slices.Contains(tools, id)
-	})
-	return scope, nil
 }
 
 // serverTools is the tools the run holds from the named MCP server, which a

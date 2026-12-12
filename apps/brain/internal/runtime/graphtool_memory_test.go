@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -437,22 +438,54 @@ func TestGraphHitsAndMemoriesAreOrderedTogether(t *testing.T) {
 	// The query's own direction scores 1.
 	f.own.rows = []db.ListOwnSearchMemoriesRow{{ID: uuid.New(), Scope: "user", Text: "Works in IST.", Embedding: []float32{0.25, 0.75}}}
 
-	out, err := f.invoke(t, `{"query":"deploy","kinds":["agents","tools","memories"]}`)
+	got := searchOrder(t, f, `{"query":"deploy","kinds":["agents","tools","memories"]}`)
+	want := []string{
+		"memory:Works in IST.", "agent:deployer", "memory:Deploys go through CI.",
+		"tool:list_issues", "memory:Prod is on GCP.",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("results = %q, want %q", got, want)
+	}
+}
+
+// Ties keep each search's own order, the graph's hits first, however many
+// there are: past twelve the sort is no longer an insertion sort, which is
+// stable whatever it is asked. Scores alternate so the sort has work to do.
+func TestManyTiesKeepTheGraphsHitsFirst(t *testing.T) {
+	f, _ := personsGraphFixture()
+	score := func(i int) float64 { return 0.5 - float64(i%2)/10 }
+	for i := range 8 {
+		f.search.hits = append(f.search.hits, graph.Hit{Kind: graph.KindAgent, ID: uuid.New(), Name: fmt.Sprintf("agent%d", i), Score: score(i)})
+		f.memories.hits = append(f.memories.hits, graph.MemoryHit{ID: uuid.New(), Scope: "team", Text: fmt.Sprintf("fact %d", i), Score: score(i)})
+	}
+
+	got := searchOrder(t, f, `{"query":"deploy","kinds":["agents","memories"]}`)
+	want := []string{
+		"agent:agent0", "agent:agent2", "agent:agent4", "agent:agent6",
+		"memory:fact 0", "memory:fact 2", "memory:fact 4", "memory:fact 6",
+		"agent:agent1", "agent:agent3",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("results = %q, want %q", got, want)
+	}
+}
+
+// searchOrder is what a search returned, each as kind:name or kind:text.
+func searchOrder(t *testing.T, f *graphFixture, args string) []string {
+	t.Helper()
+	out, err := f.invoke(t, args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
-		Results []struct{ Name, Text string } `json:"results"`
+		Results []struct{ Kind, Name, Text string } `json:"results"`
 	}
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err)
 	}
-	var order []string
+	order := make([]string, 0, len(got.Results))
 	for _, r := range got.Results {
-		order = append(order, r.Name+r.Text)
+		order = append(order, r.Kind+":"+cmp.Or(r.Name, r.Text))
 	}
-	want := []string{"Works in IST.", "deployer", "Deploys go through CI.", "list_issues", "Prod is on GCP."}
-	if !slices.Equal(order, want) {
-		t.Errorf("results = %q, want %q", order, want)
-	}
+	return order
 }
