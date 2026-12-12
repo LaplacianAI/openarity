@@ -205,17 +205,72 @@ func TestAFailedTouchIsLoggedAndTheSearchStands(t *testing.T) {
 }
 
 // A brain whose graph deps were built without memory search refuses the
-// kind, rather than failing midway.
+// kind, rather than failing midway; either store missing is enough.
 func TestMemoriesAreRefusedWhereTheyAreNotWired(t *testing.T) {
-	f, _ := personsGraphFixture()
-	deps := GraphDeps{Search: f.search, Embed: f.embed, Store: f.reach}
-	tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
-	_, err := tool.Invoke(t.Context(), json.RawMessage(`{"query":"cloud","kinds":["memories"]}`))
-	if err == nil || !strings.Contains(err.Error(), "cannot be searched on this brain") {
-		t.Errorf("err = %v, want the kind refused", err)
+	for name, set := range map[string]func(*GraphDeps){
+		"no graph search": func(d *GraphDeps) { d.Memories = nil },
+		"no store":        func(d *GraphDeps) { d.Own = nil },
+		"neither":         func(d *GraphDeps) { d.Memories, d.Own = nil, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := personsGraphFixture()
+			deps := *f.deps()
+			set(&deps)
+			tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
+			_, err := tool.Invoke(t.Context(), json.RawMessage(`{"query":"cloud","kinds":["memories"]}`))
+			if err == nil || !strings.Contains(err.Error(), "cannot be searched on this brain") {
+				t.Errorf("err = %v, want the kind refused", err)
+			}
+			if len(f.embed.texts) != 0 {
+				t.Error("a refused kind embedded the query")
+			}
+		})
 	}
-	if len(f.embed.texts) != 0 {
-		t.Error("a refused kind embedded the query")
+}
+
+// A server narrows tools alone: memories asked beside them are all searched,
+// and a server the agent does not hold is refused even when only memories
+// are asked for.
+func TestAServerDoesNotNarrowMemories(t *testing.T) {
+	t.Run("beside tools", func(t *testing.T) {
+		f, person := personsGraphFixture()
+		github := f.reach.tools[0]
+		f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {github}, "linear": {uuid.New()}}}
+		if _, err := f.invoke(t, `{"query":"issues","kinds":["tools","memories"],"server":"github"}`); err != nil {
+			t.Fatal(err)
+		}
+		if tools := f.search.asked[0].Reach.Tools; !slices.Equal(tools, []uuid.UUID{github}) {
+			t.Errorf("tools searched = %v, want github's", tools)
+		}
+		if len(f.memories.asked) != 1 || len(f.own.asked) != 1 || *f.own.asked[0].UserID != person {
+			t.Errorf("memories asked: graph %d, store %+v; want both, unnarrowed", len(f.memories.asked), f.own.asked)
+		}
+	})
+	t.Run("a server it does not hold", func(t *testing.T) {
+		f, _ := personsGraphFixture()
+		f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {uuid.New()}}}
+		_, err := f.invoke(t, `{"query":"issues","kinds":["memories"],"server":"slack"}`)
+		if err == nil || !strings.Contains(err.Error(), `no MCP server named "slack"; it holds github`) {
+			t.Errorf("err = %v, want the server refused", err)
+		}
+		if len(f.embed.texts) != 0 || len(f.memories.asked) != 0 || len(f.own.asked) != 0 {
+			t.Error("a refused server embedded or searched")
+		}
+	})
+}
+
+// Deps built without a logger still answer when the touch fails.
+func TestAFailedTouchWithNoLoggerStillAnswers(t *testing.T) {
+	f, _ := personsGraphFixture()
+	f.memories.hits = []graph.MemoryHit{{ID: uuid.New(), Scope: "team", Text: "Prod is on GCP.", Score: 0.8}}
+	f.own.touchErr = errors.New("conn closed")
+	deps := *f.deps()
+	deps.Logger = nil
+
+	tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
+	out, err := tool.Invoke(t.Context(), json.RawMessage(`{"query":"cloud","kinds":["memories"]}`))
+	if err != nil || !strings.Contains(out, "Prod is on GCP.") {
+		t.Errorf("output %q, err %v; want the memory found", out, err)
 	}
 }
 
