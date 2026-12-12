@@ -34,7 +34,7 @@ internal/gateway/
   markdown/         an answer cut into messages a platform takes, and rewritten outside code; a table drawn as a code block
   slack/            a Slack app: v0 signatures in, markdown_text out in threads, auth.test at setup
   telegram/         a Telegram bot: secret_token in, rich messages out (a surface's choice of one on a keyboard), getMe at setup, files by getFile
-  whatsapp/         a number linked as a device: pure Map and Reply (a surface's choice of one as a poll); the connection is internal/whatsapp's
+  whatsapp/         a number linked as a device: pure Map and Reply (a surface's choice of one as a poll, a run's status edited); the connection is internal/whatsapp's
   <provider>/       one package per platform
 ```
 
@@ -291,7 +291,7 @@ its buttons while it waits (`Drawn.Prompt` asks those alone), and Telegram
 keeps the keyboard rows of those waiting. WhatsApp, a poll a request,
 ignores `Drawn` and loses nothing by it.
 
-A `StatusEditor` (Slack, Telegram) shows a run's steps and what it said as
+A `StatusEditor` (Slack, Telegram, WhatsApp) shows a run's steps and what it said as
 one **status message**, posted once and edited, rather than a message each.
 A status row is a reply of kind `event` whose detail holds no surface; each
 is still its own outbox row, so order, retries and kicks are as for any
@@ -301,6 +301,12 @@ the same tree, sent, landed somewhere, and nobody has written since) and
 edits it to show every line (`EditStatus`, `Outbound.Status`), or, with none
 open, an edit the platform refuses (`ErrNotEditable`) or a status past one
 message (`ErrStatusFull`), posts a new one of the lines from this row on.
+`EditStatus` is told when the open message was posted (`OpenMessage.At`,
+its first row's `sent_at`), so a provider whose platform takes edits only
+for a while refuses one past it itself: WhatsApp's edits a message for 14
+minutes. WhatsApp's socket tells each request the id the message was given
+(`whatsapp.Landed`, as an HTTP answer's body), which is its `Posted`; an
+edit is a part with `Edit` set, paced as any message, with nobody typing.
 Every line queued after it goes with it and is marked sent as that message
 (`StatusSent`), so a burst of steps is one edit. A refusal a platform says
 in a non-2xx's body (Telegram's 400) is read by the request's `Refused`.

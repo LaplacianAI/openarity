@@ -97,7 +97,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   nothing about ordering or retries changes; a timer was rejected, since a
   burst queued while one sends is drawn into that one edit anyway. The last
   three steps are named and earlier ones counted; what the run said stays
-  whole. WhatsApp edits once its edit window is measured (3c).
+  whole. WhatsApp's linked device edits its own messages too (3c, approved
+  2026-12-13): it edits a status for 14 minutes from its post, then starts a
+  new one. The window was not measured: WhatsApp says 15 minutes and
+  whatsmeow allows 20, so a minute under the shorter needs no probe, and a
+  late edit is never sent, whether WhatsApp would refuse it or drop it
+  unseen. An edit keeps the pause between messages to a chat and the
+  number's caps, since a linked number editing faster than a person looks
+  like a bot, but shows nobody typing, since nothing new appears.
 - **A settled message is redrawn from what was stored, never from what Slack
   hands back.** Slack's markdown block runs single line breaks together, and
   Slack hands a tapped message's markdown back with every line break turned

@@ -71,15 +71,23 @@ func (s Status) Steps() string {
 
 // StatusEditor is a Replier that edits a run's status message in place. A
 // status row it is sent is drawn by Reply with Outbound.Status set when no
-// message is open, and by EditStatus into the one posted as ref when one is.
+// message is open, and by EditStatus into the open one when one is.
 type StatusEditor interface {
 	Replier
-	// EditStatus builds the edit of the message posted as ref, in the form
-	// the provider's Posted reads, so it shows out.Status whole. Its request
-	// fails with ErrNotEditable when the platform no longer lets it be
-	// edited; EditStatus itself returns ErrStatusFull when the status no
-	// longer fits one message.
-	EditStatus(ch Channel, ref string, out Outbound, creds Credentials, now time.Time) (OutboundRequest, error)
+	// EditStatus builds the edit of the open message, so it shows
+	// out.Status whole. Its request fails with ErrNotEditable when the
+	// platform no longer lets it be edited; EditStatus itself returns
+	// ErrNotEditable for a message it knows is past its platform's time, and
+	// ErrStatusFull when the status no longer fits one message.
+	EditStatus(ch Channel, open OpenMessage, out Outbound, creds Credentials, now time.Time) (OutboundRequest, error)
+}
+
+// OpenMessage is a run's open status message: where it landed, in the form
+// the provider's Posted reads, and when it was posted, for a platform that
+// lets a message be edited only for a while.
+type OpenMessage struct {
+	Ref string
+	At  time.Time
 }
 
 var (
@@ -188,9 +196,12 @@ func (s *Sender) editStatus(ctx context.Context, o outgoing, creds Credentials) 
 	if err != nil {
 		return false, err
 	}
-	req, err := st.editor.EditStatus(st.ch, open.Ref, out, creds, now)
+	req, err := st.editor.EditStatus(st.ch, OpenMessage{Ref: open.Ref, At: open.OpenedAt}, out, creds, now)
 	switch {
 	case errors.Is(err, ErrStatusFull):
+		return false, nil
+	case errors.Is(err, ErrNotEditable):
+		s.logger.InfoContext(ctx, "status message past editing; posting a new one", "reply", o.id)
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("%w: %w", ErrUnsendable, err)

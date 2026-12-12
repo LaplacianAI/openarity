@@ -868,3 +868,76 @@ func TestAPartFitsItsLease(t *testing.T) {
 		t.Errorf("a part may take %v, past its %v lease", took, gateway.ReplyLease)
 	}
 }
+
+// statusEdit is the part that edits the status message WhatsApp gave the id
+// open, built by the adapter as the outbox does.
+func statusEdit(t *testing.T, to, open, text string) gateway.OutboundRequest {
+	t.Helper()
+	req, err := gwa.New().(gateway.StatusEditor).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: open, At: time.Now()}, gateway.Outbound{ //nolint:errcheck // it is a StatusEditor
+		ID: "run-1:7", Session: gateway.Session{Ref: to, Kind: gateway.SessionDirect}, Kind: "event",
+		Status: &gateway.Status{Lines: []gateway.StatusLine{{Text: text}}},
+	}, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+// An edit of a status message replaces the message it names, after the
+// pause any message to the chat waits, and shows nobody typing: nothing new
+// appears.
+func TestAStatusEditReplacesItsMessageWithoutTyping(t *testing.T) {
+	f, ch, cli := connected(t)
+	if err := f.a.Post(t.Context(), ch, part(t, gwa.Part{To: priya.String(), Text: "Looking."})); err != nil {
+		t.Fatal(err)
+	}
+	f.slept = nil
+	if err := f.a.Post(t.Context(), ch, statusEdit(t, priya.String(), "STATUS-1", "Looking. Found it.")); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	if len(cli.sent) != 2 {
+		t.Fatalf("sent %d messages; want the post and its edit", len(cli.sent))
+	}
+	pm := cli.sent[1].msg.GetEditedMessage().GetMessage().GetProtocolMessage()
+	if pm.GetType() != waE2E.ProtocolMessage_MESSAGE_EDIT || pm.GetKey().GetID() != "STATUS-1" || !pm.GetKey().GetFromMe() ||
+		pm.GetEditedMessage().GetExtendedTextMessage().GetText() != "Looking. Found it." {
+		t.Fatalf("sent %v; want an edit of STATUS-1 to the new words", cli.sent[1].msg)
+	}
+	if pm.GetEditedMessage().GetExtendedTextMessage().GetContextInfo().GetStanzaID() != "" {
+		t.Error("the edit quotes a message; the one it edits keeps its own quote")
+	}
+	if len(cli.presences) != 2 {
+		t.Errorf("presences %v; want the post's typing alone, none for the edit", cli.presences)
+	}
+	var total time.Duration
+	for _, d := range f.slept {
+		total += d
+	}
+	if total < chatGap-typing("Looking.", 0) {
+		t.Errorf("the edit waited %v; want what the post's typing left of the %v gap", total, chatGap)
+	}
+}
+
+// A part tells its request the id WhatsApp gave the message, so a status
+// message is edited by it; a part found sent before tells the id it was
+// sent with.
+func TestAPartSaysWhereItLanded(t *testing.T) {
+	f, ch, _ := connected(t)
+	req := part(t, gwa.Part{To: priya.String(), Text: "once"})
+	var landed []string
+	req.Accepted = func(_ int, body []byte) error {
+		landed = append(landed, string(body))
+		return nil
+	}
+	for range 2 {
+		if err := f.a.Post(t.Context(), ch, req); err != nil {
+			t.Fatalf("Post: %v", err)
+		}
+	}
+	if !slices.Equal(landed, []string{"SENT-1", "SENT-1"}) {
+		t.Errorf("landed %q; want SENT-1, sent and then found sent", landed)
+	}
+	if req.Posted == nil || req.Posted([]byte("SENT-1")) != "SENT-1" {
+		t.Error("the first part does not read where it landed")
+	}
+}

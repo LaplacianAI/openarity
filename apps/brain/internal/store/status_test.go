@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -131,6 +132,30 @@ func TestAStatusIsOpenWhileItIsTheNewestMessage(t *testing.T) {
 	}
 	if got, ok := openOf(t, s, r.step(t, "Using `Bash`…")); !ok || got.Ref != "M1" {
 		t.Errorf("past a failed line: open = %+v, %v; want M1", got, ok)
+	}
+}
+
+// A status message opened when its first row was sent, not when its newest
+// was: a platform that takes edits only for a while counts from the post.
+func TestAStatusOpenedWhenItsFirstRowWasSent(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "status-opened")
+	r := newStatusRun(t, s, c)
+
+	first := r.said(t, "I'll look at the disk.", "")
+	sent(t, s, first, "M1")
+	second := r.step(t, "Using `Bash`…")
+	sent(t, s, second, "M1")
+	posted := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	if _, err := s.pool.Exec(t.Context(),
+		`UPDATE replies SET sent_at = $2 WHERE id = $1`, first, posted); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := openOf(t, s, r.step(t, "Using `read_logs`…"))
+	if !ok || got.FirstID != first || !got.OpenedAt.Equal(posted) {
+		t.Errorf("open = %+v, %v; want from %d, opened at %v", got, ok, first, posted)
 	}
 }
 

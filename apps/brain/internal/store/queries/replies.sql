@@ -386,7 +386,9 @@ LIMIT 1;
 -- in the conversation was, when that reply is a status row of the same tree,
 -- was sent, and nobody has written since. Anything else posted or written
 -- after it starts a new one, so the status is only ever edited while it is
--- the newest message. first_id is its first row, where its lines begin.
+-- the newest message. first_id is its first row, where its lines begin, and
+-- opened_at when that row was sent, near enough when the message was posted,
+-- for a platform that lets a message be edited only for a while.
 -- name: OpenStatus :one
 WITH me AS (
     SELECT r.id, r.session_id, r.channel_id, ru.root_run_id
@@ -400,11 +402,13 @@ WITH me AS (
     ORDER BY p.id DESC
     LIMIT 1
 )
-SELECT b.posted_ref::text AS ref,
-       (SELECT min(f.id) FROM replies f
-        WHERE f.channel_id = me.channel_id AND f.posted_ref = b.posted_ref)::bigint AS first_id
+SELECT b.posted_ref::text AS ref, f.id::bigint AS first_id,
+       coalesce(f.sent_at, b.sent_at)::timestamptz AS opened_at
 FROM before b
 JOIN me ON true
+CROSS JOIN LATERAL (SELECT f.id, f.sent_at FROM replies f
+                    WHERE f.channel_id = me.channel_id AND f.posted_ref = b.posted_ref
+                    ORDER BY f.id LIMIT 1) f
 JOIN runs br ON br.id = b.run_id
 WHERE br.root_run_id = me.root_run_id
   AND b.kind = 'event' AND NOT coalesce(b.detail ? 'surface', false)

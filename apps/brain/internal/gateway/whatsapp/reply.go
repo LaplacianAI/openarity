@@ -42,6 +42,9 @@ type Part struct {
 	// File, when set, makes this part a document and not text: Text is
 	// empty. The socket uploads it, then sends the message naming it.
 	File *File `json:"file,omitempty"`
+	// Edit, when set, makes this text an edit of the message WhatsApp gave
+	// that id, a run's status message, rather than a message of its own.
+	Edit string `json:"edit,omitempty"`
 }
 
 // File is a file a run sent, its bytes in the part (base64 in JSON).
@@ -100,6 +103,18 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 	if out.Kind == "file" {
 		return document(to, out)
 	}
+	if out.Status != nil {
+		// A run's status message, its first post: one past what a message
+		// holds is sent as this row's own line below.
+		if text, ok := statusMessage(out.Status); ok {
+			req, err := request(Part{ID: out.ID + ":0", To: to, Text: text, Quote: out.InReplyTo})
+			if err != nil {
+				return nil, err
+			}
+			req.Posted, req.StatusDrawn = posted, true
+			return []gateway.OutboundRequest{req}, nil
+		}
+	}
 	// What a run showed is drawn in place of Text, the same surface in
 	// words: its choice of one as a poll after the words.
 	var poll *Poll
@@ -127,6 +142,11 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 		req, err := request(p)
 		if err != nil {
 			return nil, err
+		}
+		if i == 0 {
+			// Where it landed, so a status line sent as a message of its
+			// own is still a status message the next line edits.
+			req.Posted = posted
 		}
 		reqs = append(reqs, req)
 	}
@@ -199,6 +219,9 @@ func ReadPart(req gateway.OutboundRequest) (Part, error) {
 	}
 	if p.ID == "" || p.To == "" || kinds != 1 || (p.File != nil && p.File.Size <= 0) {
 		return Part{}, errors.New("whatsapp: a part with no id, address, or exactly one of text, a poll and a file")
+	}
+	if p.Edit != "" && (p.Text == "" || p.Quote != "") {
+		return Part{}, errors.New("whatsapp: an edit that is not text alone")
 	}
 	if p.File != nil && (req.Stream == nil || req.Stream.Size != p.File.Size) {
 		return Part{}, errors.New("whatsapp: a file part that does not stream its file")

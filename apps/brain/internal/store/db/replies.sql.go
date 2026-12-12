@@ -833,11 +833,13 @@ WITH me AS (
     ORDER BY p.id DESC
     LIMIT 1
 )
-SELECT b.posted_ref::text AS ref,
-       (SELECT min(f.id) FROM replies f
-        WHERE f.channel_id = me.channel_id AND f.posted_ref = b.posted_ref)::bigint AS first_id
+SELECT b.posted_ref::text AS ref, f.id::bigint AS first_id,
+       coalesce(f.sent_at, b.sent_at)::timestamptz AS opened_at
 FROM before b
 JOIN me ON true
+CROSS JOIN LATERAL (SELECT f.id, f.sent_at FROM replies f
+                    WHERE f.channel_id = me.channel_id AND f.posted_ref = b.posted_ref
+                    ORDER BY f.id LIMIT 1) f
 JOIN runs br ON br.id = b.run_id
 WHERE br.root_run_id = me.root_run_id
   AND b.kind = 'event' AND NOT coalesce(b.detail ? 'surface', false)
@@ -847,8 +849,9 @@ WHERE br.root_run_id = me.root_run_id
 `
 
 type OpenStatusRow struct {
-	Ref     string
-	FirstID int64
+	Ref      string
+	FirstID  int64
+	OpenedAt time.Time
 }
 
 // A status row is a step or what a run said, a reply of kind event whose
@@ -859,11 +862,13 @@ type OpenStatusRow struct {
 // in the conversation was, when that reply is a status row of the same tree,
 // was sent, and nobody has written since. Anything else posted or written
 // after it starts a new one, so the status is only ever edited while it is
-// the newest message. first_id is its first row, where its lines begin.
+// the newest message. first_id is its first row, where its lines begin, and
+// opened_at when that row was sent, near enough when the message was posted,
+// for a platform that lets a message be edited only for a while.
 func (q *Queries) OpenStatus(ctx context.Context, id int64) (OpenStatusRow, error) {
 	row := q.db.QueryRow(ctx, openStatus, id)
 	var i OpenStatusRow
-	err := row.Scan(&i.Ref, &i.FirstID)
+	err := row.Scan(&i.Ref, &i.FirstID, &i.OpenedAt)
 	return i, err
 }
 
