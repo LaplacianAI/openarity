@@ -1111,11 +1111,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   a self-hosted 13, which must upgrade before taking that migration. The floor
   is what the migrations need, not what upstream still supports: 14 left
   support in November 2026 and stays the floor until a migration needs 15.
-  18 is the first release to raise `SQLSTATE 23001` for an `ON DELETE
-  RESTRICT` refusal, which `schema_test.go` asserts; 14 through 17 report it as `23503`. `internal/store` has a
-  `TestMain` that refuses below 18 rather than skipping — the bug it exists for
-  was a suite running green against a server nobody chose, and a
-  skip is that same silence in a different colour.
+  18 is the first release to raise `SQLSTATE 23001` for an
+  `ON DELETE RESTRICT` refusal, which `schema_test.go` asserts; 14 through 17
+  report it as `23503`. `internal/store` has a `TestMain` that refuses below
+  18 rather than skipping — the bug it exists for was a suite running green
+  against a server nobody chose, and a skip is that same silence in a
+  different colour.
 - **Two listeners, one process.** The API binds loopback; webhooks bind
   publicly. The auth models are opposites — user credentials versus request
   signature — so they never share a listener. Signature verification needs the
