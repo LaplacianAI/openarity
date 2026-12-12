@@ -127,6 +127,10 @@ type Executor struct {
 	// notes holds, for each run executing here, the channel its recorder takes
 	// the brain's own events on, so they are written in order with the agent's.
 	notes sync.Map
+	// busy holds, for each run executing here, its open calls, so a root's
+	// side answers can tell whether the run at work, often a delegate, is
+	// busy.
+	busy sync.Map
 
 	// asides makes the client a side answer asks with (aside.go). Nil, and
 	// a busy run answers nothing until its call returns.
@@ -450,54 +454,10 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if nudger.opens() && !resuming {
 		e.quiet.opening(row.RootRunID)
 	}
-	if resuming {
-		if err = appendEvent(ctx, e.store, row.ID, l.Worker, "resumed", resumedPayload{Messages: len(msgs)}); err != nil {
-			return "", "", err
-		}
-		// While it waited: each child carries on, and each answer is acted
-		// on, then told to the model as its next message. First, so a child
-		// carried on below that waits is not taken up twice.
-		c, err := e.catchUp(ctx, row, built, l)
-		if err != nil {
-			return "", "", err
-		}
-		// What ran beneath the run when its worker stopped carries on, its
-		// report its call's result, or a part of the catch-up when its call
-		// was answered already; what is left running is cut off.
-		var reports []string
-		if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
-			return "", "", err
-		}
-		if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
-			msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
-			// Kept before the reap and the marks: a child carried on to its
-			// end is never listed again, and an answer marked told is never
-			// read again, so a telling held only in memory would be lost
-			// with the worker.
-			if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
-				return "", "", fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
-			}
-		}
-		if err := e.marked(ctx, row, c); err != nil {
-			return "", "", err
-		}
-		if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
-			return "", "", fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
-		}
-	} else {
-		err = appendEvent(ctx, e.store, row.ID, l.Worker, "started", startedOf(built.Agent, built.Spec))
-	}
-	if err != nil {
-		return "", "", err
-	}
 
-	for _, u := range built.Unavailable {
-		if err := appendEvent(ctx, e.store, row.ID, l.Worker, "tool_unavailable",
-			unavailablePayload(u)); err != nil {
-			return "", "", err
-		}
-	}
-
+	// The recorder is the run's one writer of its events from here, as side
+	// answers start now: before a resume's catch-up, which can run a
+	// delegate for minutes, and which writes through it beside them.
 	// Unbuffered, so a tool runs only once the recorder holds its call, and a
 	// note written from inside the tool lands after it.
 	events := make(chan agent.Event)
@@ -512,16 +472,47 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	lines.steps = built.Spec.MaxSteps
 	lines.nudger = nudger
 	calls := newBusyCalls(time.Now)
+	e.busy.Store(row.ID, calls)
+	defer e.busy.Delete(row.ID)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
 		streams, tell, events, notes, stop, calls)
+	// Stopped, and waited for, before the recorder is: it notes through it.
+	stopAside := e.startAside(withSession(ctx, row.SessionID), row, built, calls, lines)
+	ended := sync.OnceFunc(func() {
+		stopAside()
+		close(events)
+		<-recorded
+	})
+	defer ended()
+
+	if resuming {
+		if err = e.note(ctx, row.ID, l.Worker, "resumed", resumedPayload{Messages: len(msgs)}); err != nil {
+			return "", "", err
+		}
+		calls.open(catchingUp)
+		if msgs, err = e.resume(ctx, row, built, l, msgs); err != nil {
+			return "", "", err
+		}
+		calls.close(catchingUp)
+	} else {
+		err = e.note(ctx, row.ID, l.Worker, "started", startedOf(built.Agent, built.Spec))
+	}
+	if err != nil {
+		return "", "", err
+	}
+
+	for _, u := range built.Unavailable {
+		if err := e.note(ctx, row.ID, l.Worker, "tool_unavailable", unavailablePayload(u)); err != nil {
+			return "", "", err
+		}
+	}
+
 	// The model client reads the conversation's files for each request.
 	// A script's calls are kept, so a resume after the worker stops during
 	// one tells the model what it did.
 	runCtx := agent.WithCallJournal(withSession(ctx, row.SessionID), journal{store: e.store, run: row.ID})
 	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, events)
 	lines.hold(run)
-	// Stopped, and waited for, before the recorder is: it notes through it.
-	stopAside := e.startAside(withSession(ctx, row.SessionID), row, built, calls, lines)
 	if until, ok := ctx.Deadline(); ok {
 		clock := time.AfterFunc(time.Until(until)-timeWrapBefore, func() {
 			if lines.wrap(timeWrapUp) {
@@ -531,12 +522,50 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		defer clock.Stop()
 	}
 	result, err := run.Wait()
-	stopAside()
-	close(events)
-	<-recorded
+	ended()
 	lines.ended()
 
 	return result.Output, run.Summary(), err
+}
+
+// catchingUp is a resume's catch-up, counted as one of the root's calls.
+const catchingUp = "catch-up"
+
+// resume is a resumed run's catch-up: what happened while it waited told,
+// its children carried on, and what is left cut off. It returns the
+// messages the loop goes on from.
+func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineage, msgs []agent.Message) ([]agent.Message, error) {
+	// While it waited: each child carries on, and each answer is acted
+	// on, then told to the model as its next message. First, so a child
+	// carried on below that waits is not taken up twice.
+	c, err := e.catchUp(ctx, row, built, l)
+	if err != nil {
+		return nil, err
+	}
+	// What ran beneath the run when its worker stopped carries on, its
+	// report its call's result, or a part of the catch-up when its call
+	// was answered already; what is left running is cut off.
+	var reports []string
+	if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
+		return nil, err
+	}
+	if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
+		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
+		// Kept before the reap and the marks: a child carried on to its
+		// end is never listed again, and an answer marked told is never
+		// read again, so a telling held only in memory would be lost
+		// with the worker.
+		if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
+			return nil, fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
+		}
+	}
+	if err := e.marked(ctx, row, c); err != nil {
+		return nil, err
+	}
+	if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
+		return nil, fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
+	}
+	return msgs, nil
 }
 
 // nudgerFor is the run's nudge, and what leaves its tree's book once the run
@@ -616,6 +645,16 @@ func send(ctx context.Context, notes chan note, n note) (noteWritten, error) {
 	return <-n.done, nil
 }
 
+// busyOf is the open calls of a run executing here.
+func (e *Executor) busyOf(runID uuid.UUID) (*busyCalls, bool) {
+	calls, ok := e.busy.Load(runID)
+	if !ok {
+		return nil, false
+	}
+	busy, ok := calls.(*busyCalls)
+	return busy, ok
+}
+
 // startAside starts a root's side answers, when it answers a person and
 // there is a client to ask with, and returns what stops them and waits.
 func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, calls *busyCalls, lines *softLines) func() {
@@ -629,7 +668,7 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, call
 	}
 	a := &aside{
 		store: e.store, client: client, model: built.Spec.Model, run: row, saying: built.saying,
-		calls: calls, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
+		calls: calls, busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
 		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, row.ID, u) },
 	}
 	watching, stop := context.WithCancel(ctx)

@@ -538,12 +538,15 @@ still answer what you write. The opening counts among the ten. A channel
 whose `reply_mode` is `events` already shows you every step, so its runs are
 not asked for the opening line or reminded of it.
 
-A run busy in one long step, such as waiting on a delegate, reaches no next
-step until it returns. When you write to it then, and the step has run for
-at least ten seconds, it answers you beside the step instead: one short
-answer, from your task and the latest of what it and its delegates have
-done, sent as `reply` sends one. That holds when your message went to a
-delegate too. The step goes on, and the run or delegate that then reads
+A run busy in one long step, such as a tool call, reaches no next step
+until it returns. Your message goes to the run doing the work, often a
+delegate. When that run has been in one call for at least ten seconds,
+you are answered beside the call instead: one short answer, from your task
+and the latest of what the run and its delegates have done, sent as
+`reply` sends one. A run between steps, or in a shorter call, reads your
+message itself soon, so nothing is answered beside it. The same holds
+while a run picks up after its worker restarted and finishes the
+delegates the worker left. The step goes on, and the run or delegate that then reads
 your message reads it marked as already answered, so it does not answer
 twice; if it reads your message first, it answers it itself and the side
 answer is dropped. A run makes five side requests at most, answered or

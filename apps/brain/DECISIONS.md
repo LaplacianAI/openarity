@@ -2463,6 +2463,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   never answered. A message with no row, as through the API, makes no
   room.
 
+  Whether to answer beside is the working run's to decide (`WorkingRun`,
+  the run `SteerTree` steers): a side answer waits until that run has been
+  in one call for ten seconds, read from its open calls in memory, since a
+  tree runs in one worker. Before, the root's delegate call decided, so a
+  delegate between quick steps was answered beside although it would read
+  the message within seconds. A run's request is not counted as busy: a
+  long one is often its last, writing the answer itself. Side answers
+  start before a resume's catch-up, which counts as one of the root's
+  calls, so a message while a restart finishes a delegate is answered too.
+  The recorder starts before the catch-up as well, and the catch-up writes
+  the root's events through it: an event's seq is the run's last plus one,
+  so a side answer writing beside a second writer could collide with it.
+
 ## Skills, full descriptions
 
 - **`add-env-var`** — adding any new environment variable. Covers the struct

@@ -284,7 +284,7 @@ func (e *Executor) answered(ctx context.Context, row db.Run, built Built, worker
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", nil, fmt.Errorf("reading what made %s's call %s: %w", a.Tool, a.CallID, err)
 	}
-	if err := appendEvent(ctx, e.store, row.ID, worker, "tool_call", toolCallPayload{
+	if err := e.note(ctx, row.ID, worker, "tool_call", toolCallPayload{
 		ID: a.CallID, Name: a.Tool, Arguments: string(a.Arguments), Parent: parent,
 	}); err != nil {
 		return "", nil, err
@@ -312,7 +312,7 @@ func (e *Executor) answered(ctx context.Context, row db.Run, built Built, worker
 		said = "A person approved it, and it was made. Its result:\n" + out
 		attached = result.Attach
 	}
-	if err := appendEvent(ctx, e.store, row.ID, worker, "tool_result", recorded); err != nil {
+	if err := e.note(ctx, row.ID, worker, "tool_result", recorded); err != nil {
 		return "", nil, err
 	}
 	return said, attached, nil

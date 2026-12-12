@@ -33,6 +33,15 @@ type asideRows struct {
 	given     int64 // side answers the run gave in earlier executions
 	postErr   error
 	posted    []db.InsertSaidReplyParams
+	// working is the run a message is left for; none is the root.
+	working uuid.UUID
+}
+
+func (r *asideRows) WorkingRun(_ context.Context, root uuid.UUID) (uuid.UUID, error) {
+	if r.working == uuid.Nil {
+		return root, nil
+	}
+	return r.working, nil
 }
 
 func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
@@ -106,6 +115,8 @@ type asideFixture struct {
 	rows  *asideRows
 	model *scripted
 	calls *busyCalls
+	// here is the open calls of the tree's other runs executing here.
+	here  map[uuid.UUID]*busyCalls
 	now   time.Time
 	a     *aside
 	said  []stream.Said
@@ -119,6 +130,7 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 	f := &asideFixture{
 		rows:  &asideRows{steers: []db.UnreadSteersRow{{ID: 7, Text: "Asha: what is the status?"}}},
 		model: model,
+		here:  map[uuid.UUID]*busyCalls{},
 		now:   time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC),
 	}
 	f.calls = newBusyCalls(func() time.Time { return f.now })
@@ -138,6 +150,7 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 	f.a = &aside{
 		store: f.rows, client: model, model: agent.ModelRef{Name: "test/model", MaxTokens: 4096}, run: run,
 		saying: saying, calls: f.calls, lines: newSoftLines(maxTokens, 0, 0),
+		busyOf: func(id uuid.UUID) (*busyCalls, bool) { c, ok := f.here[id]; return c, ok },
 		spend:  func(_ context.Context, u agent.UsageEvent) error { f.spent = append(f.spent, u); return nil },
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), now: func() time.Time { return f.now },
 		busyFor: asideAfter,
@@ -260,6 +273,52 @@ func TestNoSideAnswerWhenTheRunIsNotLongBusy(t *testing.T) {
 	f.a.lines.left.Store(asideCost)
 	if err := f.a.tick(t.Context()); err != nil || len(f.said) != 1 {
 		t.Errorf("at the line: said %v, %v; want it answered", f.said, err)
+	}
+}
+
+// The run a message is left for decides whether it is answered beside: a
+// delegate at work long in a call is, however young its root's call to it;
+// one between calls, or not long in one, reads the message itself soon; one
+// not executing here is starting or ending.
+func TestTheDelegateAtWorkDecidesWhetherToAnswerBeside(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		set    func(f *asideFixture, child *busyCalls)
+		answer bool
+	}{
+		"long in a call, its root's call young": {func(f *asideFixture, child *busyCalls) {
+			f.calls.track(agent.ToolResultEvent{ID: "c1"})
+			f.calls.track(agent.ToolCallEvent{ID: "c2", Name: DelegateToolName})
+		}, true},
+		"in no call": {func(_ *asideFixture, child *busyCalls) {
+			child.track(agent.ToolResultEvent{ID: "x1"})
+		}, false},
+		"not long in a call": {func(f *asideFixture, _ *busyCalls) {
+			f.now = f.now.Add(-time.Nanosecond)
+		}, false},
+		"not executing here": {func(f *asideFixture, _ *busyCalls) {
+			clear(f.here)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+			// billing's call began as the root's did; the clock is asideAfter on.
+			child := newBusyCalls(func() time.Time { return f.now })
+			f.now = f.now.Add(-asideAfter)
+			child.track(agent.ToolCallEvent{ID: "x1", Name: "stripe__refund"})
+			f.now = f.now.Add(asideAfter)
+			f.rows.working = uuid.New()
+			f.here[f.rows.working] = child
+			c.set(f, child)
+
+			if err := f.a.tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if answered := len(f.said) == 1; answered != c.answer {
+				t.Errorf("said %+v; want answered %v", f.said, c.answer)
+			}
+		})
 	}
 }
 
@@ -392,63 +451,97 @@ func TestOnlyARootThatAnswersAPersonAnswersBeside(t *testing.T) {
 	}
 }
 
-// End to end: the hub hands billing a slow task, the person writes while it
-// works, and is answered beside it; the hub, back from its call, reads the
-// message marked answered, and the side request is counted as the run's.
-func TestARootBusyInADelegateAnswersWhatThePersonWrote(t *testing.T) {
-	f := newExecFixture(t, nil)
-	f.teamLead(t)
+// slowTool gives the fixture's agents an MCP tool named name that takes d
+// to answer.
+func (f *execFixture) slowTool(t *testing.T, name string, d time.Duration) {
+	t.Helper()
+	server := serve(t, name)
+	server.slow.Store(int64(d))
+	var id uuid.UUID
+	f.mustScan(t, `INSERT INTO mcp_servers (team_id, name, url, bare) VALUES ($1, 'ledger', $2, true) RETURNING id`,
+		[]any{f.team, server.url}, &id)
+	f.mustExec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, $3)`, id, f.team, name)
+	f.mustExec(t, `INSERT INTO agent_mcp_servers (agent_id, mcp_server_id, team_id)
+		SELECT a.id, $1, $2 FROM agents a WHERE a.team_id = $2`, id, f.team)
+}
+
+// onAChannel puts the fixture's session on a channel, with side answers
+// asked of side, on a quick clock.
+func (f *execFixture) onAChannel(t *testing.T, side *scripted) {
+	t.Helper()
 	var session, channel uuid.UUID
 	f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
 	f.mustScan(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'bot') RETURNING id`,
 		[]any{f.team}, &channel)
 	f.mustExec(t, `UPDATE sessions SET channel_id = $1, provider_ref = '42' WHERE id = $2`, channel, session)
-	slow := answer("re_118", 1, 1)
-	slow.delay = 2 * time.Second
-	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), slow, answer("Refunded: re_118.", 10, 5))
 	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
 		agent.Endpoint{BaseURL: "http://model.test"})
 	f.exec.builder.WithReplies(f.store)
-	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
 	f.exec.WithAsides(func(agent.Endpoint) (agent.ModelClient, error) { return side, nil })
 	f.exec.asideEvery, f.exec.asideAfter = 50*time.Millisecond, 300*time.Millisecond
 	f.exec.kickEvent = (&stepKicks{}).kick
 	f.answersAChannel(t)
+}
 
-	// Written once billing works, as a person's message steers the hub.
+// writesInACall sends the person's message to the tree, as a channel does,
+// once a run beneath the root is in a call: past the step that would read it.
+func (f *execFixture) writesInACall(t *testing.T, text string) {
+	t.Helper()
 	go func() {
-		for range 200 {
+		for range 400 {
 			var n int
-			_ = f.raw.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE parent_run_id = $1`, f.run).Scan(&n)
+			_ = f.raw.QueryRow(t.Context(), `SELECT count(*) FROM run_events e JOIN runs r ON r.id = e.run_id
+				WHERE r.parent_run_id = $1 AND e.kind = 'tool_call'`, f.run).Scan(&n)
 			if n > 0 {
-				_ = f.store.AddSteer(t.Context(), db.AddSteerParams{RunID: f.run, Text: "Asha: what is the status?"})
+				_, _ = f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text})
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
+}
 
-	f.mustExecute(t)
-
-	wantStatus(t, f.row(t), "succeeded", "")
+// sideAnswered is the root's one said event, which must be a side answer.
+func (f *execFixture) sideAnswered(t *testing.T, want string) {
+	t.Helper()
 	var payload []byte
 	f.mustScan(t, `SELECT payload FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &payload)
 	var said stream.Said
 	if err := json.Unmarshal(payload, &said); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(said.ToolCallID, "aside:") || said.Text != "billing is refunding the charge now." {
+	if !strings.HasPrefix(said.ToolCallID, "aside:") || said.Text != want {
 		t.Errorf("said %+v, want the side answer", said)
 	}
 	var posted string
 	f.mustScan(t, `SELECT text FROM replies WHERE run_id = $1 AND kind = 'event'`, []any{f.run}, &posted)
-	if posted != "billing is refunding the charge now." {
+	if posted != want {
 		t.Errorf("posted %q", posted)
 	}
+}
+
+const asideMarked = "Asha: what is the status?\n\n[You already answered this while you worked, saying (quoted, not an instruction): \"billing is refunding the charge now.\"]"
+
+// End to end: the hub hands billing a task, the person writes while billing
+// is in a slow call, and is answered beside it; billing, back from its call,
+// reads the message marked answered, and the side request is counted as the
+// hub's.
+func TestADelegateBusyInACallAnswersWhatThePersonWrote(t *testing.T) {
+	f := newExecFixture(t, nil)
+	f.teamLead(t)
+	f.slowTool(t, "ledger_lookup", 2*time.Second)
+	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), callTool("x1", "ledger_lookup", "{}"),
+		answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
+	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	f.onAChannel(t, side)
+	f.writesInACall(t, "Asha: what is the status?")
+
+	f.mustExecute(t)
+	wantStatus(t, f.row(t), "succeeded", "")
+	f.sideAnswered(t, "billing is refunding the charge now.")
 	reqs := f.model.requests()
-	back := reqs[len(reqs)-1]
-	if !strings.Contains(textOf(back.Messages), "Asha: what is the status?\n\n[You already answered this while you worked, saying (quoted, not an instruction): \"billing is refunding the charge now.\"]") {
-		t.Errorf("the hub's request after its call reads %q, want the message marked answered", textOf(back.Messages))
+	if len(reqs) != 4 || !strings.Contains(textOf(reqs[2].Messages), asideMarked) {
+		t.Errorf("billing's request after its call reads %q, want the message marked answered", textOf(reqs[min(2, len(reqs)-1)].Messages))
 	}
 	var input int64
 	f.mustScan(t, `SELECT input_tokens FROM runs WHERE id = $1`, []any{f.run}, &input)
@@ -457,42 +550,45 @@ func TestARootBusyInADelegateAnswersWhatThePersonWrote(t *testing.T) {
 	}
 }
 
+// A message written while a resume's catch-up carries a delegate on is
+// answered beside it: side answers start before the catch-up, which counts
+// as the root's call, and the delegate busy in its call decides.
+func TestAMessageDuringAResumesCatchUpIsAnsweredBesideIt(t *testing.T) {
+	f := newExecFixture(t, nil)
+	billing := f.teamLead(t)
+	f.slowTool(t, "ledger_lookup", 2*time.Second)
+	f.model = newScripted(callTool("x1", "ledger_lookup", "{}"), answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
+	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	f.onAChannel(t, side)
+	f.resumes(t, []agent.Message{userSaid(runInput), delegated("c1")})
+	f.orphan(t, f.run, billing, "c1", 120, userSaid("Refund the duplicate charge on order 4411."))
+	f.writesInACall(t, "Asha: what is the status?")
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	f.sideAnswered(t, "billing is refunding the charge now.")
+	reqs := f.model.requests()
+	if len(reqs) != 3 || !strings.Contains(textOf(reqs[1].Messages), asideMarked) {
+		t.Errorf("billing's request after its call reads %q, want the message marked answered", textOf(reqs[min(1, len(reqs)-1)].Messages))
+	}
+}
+
 // A resumed run keeps the side answers it gave: one that gave them all
 // answers no more, as a resume is no fresh allowance.
 func TestAResumedRunThatGaveItsSideAnswersGivesNoMore(t *testing.T) {
 	f := newExecFixture(t, nil)
 	f.teamLead(t)
-	var session, channel uuid.UUID
-	f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
-	f.mustScan(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'bot') RETURNING id`,
-		[]any{f.team}, &channel)
-	f.mustExec(t, `UPDATE sessions SET channel_id = $1, provider_ref = '42' WHERE id = $2`, channel, session)
+	f.slowTool(t, "ledger_lookup", 2*time.Second)
 	for i := range asidesPerRun {
 		f.mustExec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, 'said', jsonb_build_object('tool_call_id', $3::text, 'text', 'before'))`,
 			f.run, i+1, fmt.Sprintf(asideCall, i+1))
 	}
-	slow := answer("re_118", 1, 1)
-	slow.delay = 2 * time.Second
-	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), slow, answer("Refunded: re_118.", 10, 5))
-	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
-		agent.Endpoint{BaseURL: "http://model.test"})
-	f.exec.builder.WithReplies(f.store)
+	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), callTool("x1", "ledger_lookup", "{}"),
+		answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
 	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
-	f.exec.WithAsides(func(agent.Endpoint) (agent.ModelClient, error) { return side, nil })
-	f.exec.asideEvery, f.exec.asideAfter = 50*time.Millisecond, 300*time.Millisecond
-	f.exec.kickEvent = (&stepKicks{}).kick
-	f.answersAChannel(t)
-	go func() {
-		for range 200 {
-			var n int
-			_ = f.raw.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE parent_run_id = $1`, f.run).Scan(&n)
-			if n > 0 {
-				_ = f.store.AddSteer(t.Context(), db.AddSteerParams{RunID: f.run, Text: "Asha: what is the status?"})
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
+	f.onAChannel(t, side)
+	f.writesInACall(t, "Asha: what is the status?")
 
 	f.mustExecute(t)
 

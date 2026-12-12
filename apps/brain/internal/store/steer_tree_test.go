@@ -26,11 +26,24 @@ func steersAt(t *testing.T, s *Store, key string) []string {
 	return texts
 }
 
+// steerTree steers the tree, and checks WorkingRun names the run it steered,
+// as a side answer asks whether that run is busy.
 func steerTree(t *testing.T, s *Store, root db.Run, text string) string {
 	t.Helper()
+	working, err := s.WorkingRun(t.Context(), root.ID)
+	if err != nil {
+		t.Fatalf("WorkingRun: %v", err)
+	}
+	var want string
+	if err := s.pool.QueryRow(t.Context(), `SELECT coalesce(transcript, id::text) FROM runs WHERE id = $1`, working).Scan(&want); err != nil {
+		t.Fatalf("the working run's key: %v", err)
+	}
 	key, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: root.ID, Text: text})
 	if err != nil {
 		t.Fatalf("SteerTree: %v", err)
+	}
+	if key != want {
+		t.Errorf("SteerTree steered %q, but WorkingRun names %q", key, want)
 	}
 	return key
 }

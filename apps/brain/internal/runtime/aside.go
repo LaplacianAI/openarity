@@ -19,8 +19,9 @@ import (
 
 const (
 	// asideEvery is how often a root busy in a call looks for a message to
-	// answer, and asideAfter how long the call must have run first: a
-	// shorter one returns soon enough for the loop to read the message.
+	// answer, and asideAfter how long the run that will read it must have
+	// been in a call first: a shorter one returns soon enough for that run's
+	// loop to read the message.
 	asideEvery = 5 * time.Second
 	asideAfter = 10 * time.Second
 	// asidesPerRun is the most side requests a run makes, answered or not.
@@ -68,11 +69,14 @@ type AsideStore interface {
 	UnannotateSteers(ctx context.Context, arg db.UnannotateSteersParams) (int64, error)
 	ListTreeEventsTail(ctx context.Context, arg db.ListTreeEventsTailParams) ([]db.ListTreeEventsTailRow, error)
 	CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, error)
+	WorkingRun(ctx context.Context, rootID uuid.UUID) (uuid.UUID, error)
 }
 
-// aside answers what a person writes while a root that answers them is busy
-// in a long call, a delegate's most often: its loop makes no request until
-// the call returns, so a steer would wait as long. One short request with no
+// aside answers what a person writes while the run that will read it is busy
+// in a long call: the run a message is left for (WorkingRun), a delegate at
+// work or the root, makes no request until its call returns, so a steer
+// would wait as long. A resume's catch-up counts as the root's call: it
+// starts before it, as a delegate carried on can run for minutes. One short request with no
 // tools answers from what the tree has done, said as reply says it; the
 // steer stays for the loop, marked answered, so the run never stops for it
 // and never answers it twice. The marks are made before the answer is sent:
@@ -85,14 +89,17 @@ type aside struct {
 	model  agent.ModelRef
 	run    db.Run
 	saying *replying
+	// calls is the root's open calls; busyOf another run's in the tree,
+	// executing here, as its delegates do.
 	calls  *busyCalls
+	busyOf func(runID uuid.UUID) (*busyCalls, bool)
 	lines  *softLines
 	// spend counts a side request's tokens as the run's own.
 	spend  func(ctx context.Context, u agent.UsageEvent) error
 	logger *slog.Logger
 	now    func() time.Time
-	// busyFor is how long a call must have run before a message is
-	// answered beside it: asideAfter.
+	// busyFor is how long the working run's call must have run before a
+	// message is answered beside it: asideAfter.
 	busyFor time.Duration
 
 	tried   int   // side requests made, in this execution and before it
@@ -117,9 +124,9 @@ func (a *aside) watch(ctx context.Context, every time.Duration) {
 	}
 }
 
-// tick answers the steers not yet answered, when the run is busy in a call
-// long enough and has requests, budget and room in its tree's replies left:
-// each checked before anything is spent.
+// tick answers the steers not yet answered, when the run that will read them
+// is busy in a call long enough and the root has requests, budget and room
+// in its tree's replies left: each checked before anything is spent.
 func (a *aside) tick(ctx context.Context) error {
 	if !a.counted {
 		given, err := a.store.CountRunAsides(ctx, a.run.ID)
@@ -131,7 +138,15 @@ func (a *aside) tick(ctx context.Context) error {
 	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
 		return nil
 	}
-	began, busy := a.calls.oldest()
+	// A root in no call is in a request, and reads its tree's messages
+	// soon: whichever run they were left for has ended, or ends first.
+	if _, busy := a.calls.oldest(); !busy {
+		return nil
+	}
+	began, busy, err := a.workingSince(ctx)
+	if err != nil {
+		return err
+	}
 	if !busy || a.now().Sub(began) < a.busyFor {
 		return nil
 	}
@@ -151,6 +166,25 @@ func (a *aside) tick(ctx context.Context) error {
 	}
 	a.tried++
 	return a.answer(ctx, steers[:min(len(steers), asideSteers)])
+}
+
+// workingSince is when the oldest open call of the run a message is left for
+// began: the root's, or a delegate's at work. One not executing here is
+// starting or ending, and is not busy.
+func (a *aside) workingSince(ctx context.Context) (time.Time, bool, error) {
+	working, err := a.store.WorkingRun(ctx, a.run.ID)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("reading which run is at work: %w", err)
+	}
+	calls := a.calls
+	if working != a.run.ID {
+		var here bool
+		if calls, here = a.busyOf(working); !here {
+			return time.Time{}, false, nil
+		}
+	}
+	began, busy := calls.oldest()
+	return began, busy, nil
 }
 
 func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {

@@ -113,6 +113,21 @@ func (o *busyCalls) track(e agent.Event) {
 	}
 }
 
+// open counts work outside the loop's calls as one, by a name no call has,
+// as a resume's catch-up is: the run reads no message until it is done.
+func (o *busyCalls) open(name string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.began["\x00"+name] = o.now()
+}
+
+// close ends what open began.
+func (o *busyCalls) close(name string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.began, "\x00"+name)
+}
+
 // oldest is when the longest-running call still open began; false is none.
 func (o *busyCalls) oldest() (time.Time, bool) {
 	o.mu.Lock()

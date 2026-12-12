@@ -286,6 +286,18 @@ WHERE r.id = coalesce(
     sqlc.arg('root_id')::uuid)
 RETURNING session;
 
+-- The run SteerTree leaves a message for: the tree's deepest running run,
+-- the newest at that depth, or the root when none runs. A side answer asks
+-- whether that run is busy, as it is the one that will read the message.
+-- Keep the two in step.
+-- name: WorkingRun :one
+SELECT coalesce(
+    (SELECT w.id FROM runs w
+     WHERE w.root_run_id = sqlc.arg('root_id')::uuid AND w.status = 'running'
+     ORDER BY w.depth DESC, w.created_at DESC, w.id DESC
+     LIMIT 1),
+    sqlc.arg('root_id')::uuid)::uuid AS id;
+
 -- Steers no run beneath one will read, handed to the run that will: those of
 -- every run below from_id, and of from_id itself with with_self, go to to_id;
 -- with only_ids, only those runs' (a reap's), the walk still going through
