@@ -48,7 +48,7 @@ var graphSchema = json.RawMessage(`{
       "description": "what to return; agents, tools and skills when left out, so memories only when named"
     },
     "hops": {"type": "integer", "minimum": 0, "maximum": 3, "description": "how far to walk from each match; 0 when left out"},
-    "server": {"type": "string", "description": "only this MCP server's tools; agents, skills and memories are not narrowed"}
+    "server": {"type": "string", "description": "only this MCP server's tools; agents, skills and memories are not narrowed. A server you do not hold is refused, whatever the kinds"}
   },
   "required": ["query"]
 }`)
@@ -164,7 +164,7 @@ type graphCall struct {
 // memories when asked, merged by score, the best ten of all.
 func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResult, error) {
 	query, kinds, hops, server, err := parseGraphArgs(raw)
-	if err != nil || len(kinds) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	memories := slices.Contains(kinds, graph.KindMemory)
@@ -178,8 +178,8 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 	}
 	// A server it does not hold is a mistake whatever the kinds, though only
 	// tools are narrowed by one.
-	if _, ok := g.held.byServer[server]; server != "" && !ok {
-		return nil, fmt.Errorf("server: this agent holds no MCP server named %q; it holds %s", server, serverNames(g.held))
+	if _, err := g.serverTools(server); err != nil {
+		return nil, err
 	}
 	kinds = slices.DeleteFunc(kinds, func(k graph.Kind) bool { return k == graph.KindMemory })
 
@@ -214,6 +214,8 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 		results = append(results, found...)
 	}
 
+	// The graph's hits and the memories come from separate searches, so
+	// they are ordered together here; stable, so ties keep the graph's first.
 	slices.SortStableFunc(results, func(a, b graphResult) int { return cmp.Compare(b.score, a.score) })
 	results = results[:min(len(results), graphResults)]
 	g.touch(ctx, results)
@@ -223,15 +225,34 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 // scope is the reach, narrowed to one server's tools when the call names
 // one. Narrowed within the reach, so it can only take away.
 func (g graphCall) scope(ctx context.Context, server string) (graph.Reach, error) {
-	scope, err := g.reach(ctx)
-	if err != nil || server == "" {
-		return scope, err
+	if server == "" {
+		return g.reach(ctx)
 	}
-	ids := g.held.byServer[server]
+	ids, err := g.serverTools(server)
+	if err != nil {
+		return graph.Reach{}, err
+	}
+	scope, err := g.reach(ctx)
+	if err != nil {
+		return graph.Reach{}, err
+	}
 	scope.Tools = slices.DeleteFunc(slices.Clone(scope.Tools), func(id uuid.UUID) bool {
 		return !slices.Contains(ids, id)
 	})
 	return scope, nil
+}
+
+// serverTools is the tools of an MCP server the run holds; none for no
+// server, and an error naming those it holds for one it does not.
+func (g graphCall) serverTools(server string) ([]uuid.UUID, error) {
+	if server == "" {
+		return nil, nil
+	}
+	ids, ok := g.held.byServer[server]
+	if !ok {
+		return nil, fmt.Errorf("server: this agent holds no MCP server named %q; it holds %s", server, serverNames(g.held))
+	}
+	return ids, nil
 }
 
 // memories finds the agent's and the team's memories in the graph, and the
