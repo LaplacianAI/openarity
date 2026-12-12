@@ -441,7 +441,6 @@ func TestARunUnderAFlaggedAncestorTakesNoSteers(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	root, child, grandchild := treeOf(t, s, "platform")
-
 	addSteer(t, s, grandchild.ID, "first")
 	if got := takeSteers(t, s, grandchild.ID.String(), grandchild.ID); !slices.Equal(got, []string{"first"}) {
 		t.Fatalf("with nothing flagged the grandchild took %q", got)
@@ -481,6 +480,9 @@ func TestARunUnderAFlaggedAncestorTakesNoSteers(t *testing.T) {
 	if got := steersAt(t, s, *other.Transcript); !slices.Equal(got, []string{"the root's own"}) {
 		t.Errorf("the flagged root holds %q, want its own unread", got)
 	}
+	if got := steersAt(t, s, deepest.ID.String()); !slices.Equal(got, []string{"two levels down"}) {
+		t.Errorf("the grandchild holds %q, want its message kept", got)
+	}
 }
 
 // A side answer never takes up what is sent to a tree whose root was asked
@@ -508,6 +510,27 @@ func TestASideAnswerLeavesAFlaggedTreesSteers(t *testing.T) {
 	}
 	if held := steersAt(t, s, child.ID.String()); !slices.Equal(held, []string{"status?"}) {
 		t.Errorf("the delegate holds %q, want it unmarked", held)
+	}
+}
+
+// Side answers stop only for a root asked to cancel. A delegate cancelled by
+// itself leaves its tree's other messages to them: the root still answers
+// beside its call, and the delegate hands its own up as it ends.
+func TestASideAnswerStillReadsATreeWithOnlyADelegateFlagged(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, grandchild := treeOf(t, s, "platform")
+	addSteer(t, s, grandchild.ID, "status?")
+	flagCancel(t, s, child.ID)
+
+	got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: root.ID})
+	if err != nil || len(got) != 1 || got[0].Text != "status?" {
+		t.Fatalf("UnreadSteers = %+v, %v; want the message", got, err)
+	}
+	if n, err := s.AnnotateSteers(t.Context(), db.AnnotateSteersParams{
+		RootID: root.ID, Ids: []int64{got[0].ID}, Suffix: " [answered]",
+	}); err != nil || n != 1 {
+		t.Errorf("AnnotateSteers = %d, %v; want it marked", n, err)
 	}
 }
 

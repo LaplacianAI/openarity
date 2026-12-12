@@ -57,7 +57,7 @@ func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, err
 			ended = append(ended, row.ID)
 			// No worker is left to end this run, so nothing will carry on
 			// what was sent after an earlier flag: a cancelled root drops
-			// its tree's steers and ends their messages, all of them (no
+			// its tree's steers and marks their messages read, all of them (no
 			// cutoff). A run parked or taken over since that flag read none
 			// of them either.
 			if err := settleSteers(ctx, q, row.ID, row.ParentRunID, row.Status, nil); err != nil {

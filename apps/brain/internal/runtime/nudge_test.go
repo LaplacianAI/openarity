@@ -615,7 +615,7 @@ func (s stepRecordedAfterRequest) AppendRunEvent(ctx context.Context, p db.Appen
 			select {
 			case <-s.model.called:
 			case <-timeout:
-				s.t.Errorf("the model did not get request %d in time", s.step)
+				s.t.Errorf("the model did not get request %d in time", asked+1)
 				return s.Store.AppendRunEvent(ctx, p)
 			}
 		}

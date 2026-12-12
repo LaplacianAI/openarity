@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -76,7 +79,7 @@ func TestARunAskedToCancelReadsNoSteer(t *testing.T) {
 			flagged <- errors.New("the model was never asked")
 			return
 		}
-		if _, err := f.raw.Exec(ctx, `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run); err != nil {
+		if err := flagCancel(ctx, f.raw, f.run); err != nil {
 			flagged <- err
 			return
 		}
@@ -102,4 +105,12 @@ func TestARunAskedToCancelReadsNoSteer(t *testing.T) {
 	if input != darker {
 		t.Errorf("the run after it got %q, want the message it never read", input)
 	}
+}
+
+// flagCancel asks a run to cancel as RequestRunCancel does a running one,
+// without its cascade: off the test's goroutine, so it reports rather than
+// failing the test itself.
+func flagCancel(ctx context.Context, raw *pgx.Conn, run uuid.UUID) error {
+	_, err := raw.Exec(ctx, `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, run)
+	return err
 }
