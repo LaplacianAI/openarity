@@ -178,11 +178,13 @@ func TestASettledPromptKeepsTheButtonsOfWhatWaits(t *testing.T) {
 	}
 
 	_, bs, replace := redraw(lines, true)
-	if !replace || types(bs) != "header,markdown,context,context,actions" {
+	// The last block before the buttons says which request they are for,
+	// as the prompt lists several though one is left.
+	if !replace || types(bs) != "header,markdown,context,context,context,actions" {
 		t.Fatalf("one waiting: replace %v, blocks %s", replace, types(bs))
 	}
-	if bs[4]["block_id"] != "approval:ap-2" {
-		t.Errorf("buttons for %v, want ap-2", bs[4]["block_id"])
+	if bs[5]["block_id"] != "approval:ap-2" {
+		t.Errorf("buttons for %v, want ap-2", bs[5]["block_id"])
 	}
 
 	if _, bs, _ = redraw(lines); types(bs) != "header,markdown,context,context" {

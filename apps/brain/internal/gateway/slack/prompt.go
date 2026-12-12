@@ -98,8 +98,9 @@ func approvalBlocks(p *approval.Prompt) []block {
 	}
 	var out []block
 	for _, r := range asks {
-		if len(asks) > 1 {
-			// More than one request: say which a row of buttons is for.
+		if len(p.Requests) > 1 {
+			// More than one request in the prompt, even with one left to
+			// ask: say which a row of buttons is for.
 			label := approval.ToolName(r.Tool)
 			if r.Summary != "" {
 				label += ": " + r.Summary

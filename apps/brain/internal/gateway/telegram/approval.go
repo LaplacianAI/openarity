@@ -50,9 +50,9 @@ type inlineKeyboard struct {
 }
 
 // keyboardOf draws a row for each request the chat asks its person to answer.
-// With several, each button names its request by its code, which the footer
-// shows beside the tool. Nil when no request is to be asked, so Reply sends
-// the text alone.
+// With several in the prompt, each button names its request by its code,
+// which the footer shows beside the tool. Nil when no request is to be
+// asked, so Reply sends the text alone.
 func keyboardOf(p *approval.Prompt) *inlineKeyboard {
 	var asked []approval.PromptRequest
 	for _, r := range p.Requests {
@@ -67,12 +67,15 @@ func keyboardOf(p *approval.Prompt) *inlineKeyboard {
 		return nil
 	}
 	kb := &inlineKeyboard{}
+	// The text lists every request of the prompt, so a button names its
+	// request whenever the prompt has several, even with one left to ask.
+	several := len(p.Requests) > 1
 	for _, r := range asked {
 		id, _ := uuid.Parse(r.ID)
 		row := make([]inlineButton, 0, len(buttons))
 		for _, b := range buttons {
 			text := b.label
-			if len(asked) > 1 && r.Code != "" {
+			if several && r.Code != "" {
 				text += " " + r.Code
 			}
 			row = append(row, inlineButton{Text: text, CallbackData: string(b.letter) + ":" + id.String()})

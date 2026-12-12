@@ -343,6 +343,10 @@ func TestASettledTapKeepsTheRowsOfWhatWaits(t *testing.T) {
 	if len(rows) != 1 || len(rows[0]) != 3 || rows[0][0].CallbackData != "a:"+reqB {
 		t.Errorf("one waiting: rows %+v, want reqB's alone", rows)
 	}
+	// The text still lists both, so the row left names its request.
+	if len(rows) == 1 && rows[0][0].Text != "Approve 7k2f" {
+		t.Errorf("one waiting: button %q, want it to name its request's code", rows[0][0].Text)
+	}
 	// Asked for the keyboard it shows already, as a second tap on a settled
 	// button is, Telegram says "not modified": the edit is done.
 	reqs, _ := reply(t, noticeOf(gateway.ReplyNotice{Handle: tapHandle(), Settled: true, Drawn: &waiting}, "Approved."))
@@ -363,6 +367,7 @@ func TestASettledTapKeepsTheRowsOfWhatWaits(t *testing.T) {
 type editMessageReplyMarkupBody struct {
 	ReplyMarkup struct {
 		InlineKeyboard [][]struct {
+			Text         string `json:"text"`
 			CallbackData string `json:"callback_data"`
 		} `json:"inline_keyboard"`
 	} `json:"reply_markup"`

@@ -125,7 +125,13 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the dashboard) keeps its buttons until the next tap on that message, which
   is told it is over and draws every outcome. Telegram's tap names its
   message (`<chat>:<message id>`) to find the prompt, so a prompt in two
-  messages falls back as Slack's does: the keyboard goes.
+  messages falls back as Slack's does: the keyboard goes. A Slack prompt
+  whose redraw, buttons and all, is past what one message holds (50 blocks)
+  is replaced by the outcome alone, as before this: the requests still
+  waiting lose their buttons, and are answered by typing (a bare yes is
+  told their codes) or on the dashboard. Slack refuses
+  such a message for good, so drawing it anyway would lose the outcome too;
+  only a prompt asking for many calls at once is that large.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the

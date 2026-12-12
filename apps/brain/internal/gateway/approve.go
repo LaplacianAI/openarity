@@ -236,11 +236,7 @@ func answerTap(ctx context.Context, c chat, t tap) (outcome, error) {
 		return c.decide(ctx, *t.pending, t.decision, t.reason)
 	case t.over != nil:
 		n := ReplyNotice{Handle: c.m.Answer.Handle, Settled: true}
-		var err error
-		if n.Original, err = c.promptOf(ctx, *t.over); err != nil {
-			return outcome{}, err
-		}
-		if n.Standing, err = c.standing(ctx, n.Original); err != nil {
+		if err := c.settling(ctx, *t.over, &n); err != nil {
 			return outcome{}, err
 		}
 		return c.tell(ctx, t.over.RootRunID, over(*t.over), n)
@@ -269,11 +265,26 @@ func (c chat) promptOf(ctx context.Context, a db.Approval) (*Settled, error) {
 	return &Settled{Kind: "approval", Text: row.Text, Detail: row.Detail}, nil
 }
 
+// settling fills a notice that settles a's request with the prompt the
+// tapped message showed and where each of its requests stands. It is called
+// once a is decided, so a is among those over.
+func (c chat) settling(ctx context.Context, a db.Approval, n *ReplyNotice) error {
+	var err error
+	if n.Original, err = c.promptOf(ctx, a); err != nil {
+		return err
+	}
+	n.Standing, err = c.standing(ctx, n.Original)
+	return err
+}
+
 // standing is where each request of the prompt a tap settles stands, read
 // in the transaction that stores the tap, which holds the conversation every
 // decision takes: one over, by id, to its outcome; one still waiting is left
-// out, so the prompt is redrawn with its buttons. Nil for no prompt, or one
-// whose requests do not read, which settles the whole prompt as before.
+// out, so the prompt is redrawn with its buttons. Nil for no prompt, one
+// whose requests do not read, or none over, which settles the whole prompt
+// as before. Never an empty map: Standing is omitempty, so one would be
+// read back as nil, settling everything, and none over cannot follow a
+// decision anyway.
 func (c chat) standing(ctx context.Context, prompt *Settled) (map[string]string, error) {
 	if prompt == nil {
 		return nil, nil
@@ -299,6 +310,9 @@ func (c chat) standing(ctx context.Context, prompt *Settled) (map[string]string,
 		if a.Status != "pending" {
 			standing[a.ID.String()] = over(a)
 		}
+	}
+	if len(standing) == 0 {
+		return nil, nil
 	}
 	return standing, nil
 }
@@ -354,11 +368,6 @@ func (c chat) decide(ctx context.Context, a db.Approval, d Decision, reason stri
 	// the sweep, a tree ending), so it is still pending: nothing to lock.
 	held := a
 	handle.Settled = true
-	original, err := c.promptOf(ctx, a)
-	if err != nil {
-		return outcome{}, err
-	}
-	handle.Original = original
 
 	status, scope, via, by, why := "denied", "once", "channel", &c.m.UserID, optional(reason)
 	switch d {
@@ -385,8 +394,7 @@ func (c chat) decide(ctx context.Context, a db.Approval, d Decision, reason stri
 	if err := c.q.AppendDecidedEvents(ctx, []uuid.UUID{decided.ID}); err != nil {
 		return outcome{}, fmt.Errorf("record the answer to request %s: %w", decided.ID, err)
 	}
-	// Read after the decision, so this request is among those over.
-	if handle.Standing, err = c.standing(ctx, original); err != nil {
+	if err := c.settling(ctx, decided, &handle); err != nil {
 		return outcome{}, err
 	}
 	out, err := c.tell(ctx, decided.RootRunID, over(decided), handle)

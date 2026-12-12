@@ -142,6 +142,13 @@ func TestATapSaysWhereEachRequestOfItsPromptStands(t *testing.T) {
 		t.Errorf("a tap on one over: standing %v, want %v", got, want)
 	}
 
+	// With none of its requests over, where they stand is not known rather
+	// than an empty map, which a stored notice would read back as nil.
+	f.requests[restart.ID], f.requests[clear.ID] = restart, clear
+	if got, err := tapping(clear).standing(t.Context(), &Settled{Detail: prompt}); err != nil || got != nil {
+		t.Errorf("none over: %v, %v; want nil", got, err)
+	}
+
 	// Typed, it names no message: there is no prompt to redraw, so nothing
 	// is read of where its requests stand.
 	typed := tapping(clear)
