@@ -35,6 +35,7 @@ type Store interface {
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChildRun(ctx context.Context, arg db.StartChildRunParams) (db.Run, error)
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
+	TakeSteersUnlessCancelled(ctx context.Context, arg db.TakeSteersUnlessCancelledParams) ([]string, error)
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
 	RunShowsEvents(ctx context.Context, runID uuid.UUID) (bool, error)
 	RunTriggerWord(ctx context.Context, runID uuid.UUID) (string, error)
@@ -405,7 +406,12 @@ func chainOf(agentID *uuid.UUID) []uuid.UUID {
 func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	stop context.CancelCauseFunc, model *string,
 ) (output, summary string, err error) {
-	session, err := agent.Open(transcriptOf(row), e.sessions)
+	session, err := agent.Open(transcriptOf(row), cancelAwareStore{
+		Store: e.sessions,
+		take: func(ctx context.Context, key string) ([]string, error) {
+			return e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
+		},
+	})
 	if err != nil {
 		return "", "", err
 	}

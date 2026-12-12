@@ -79,7 +79,8 @@ type AddSteerParams struct {
 
 // A message for a run that is already working, under the transcript its loop
 // takes steers from before every request: the session's, or a run from before
-// shared transcripts its own id.
+// shared transcripts its own id. Every steer query keys a run so,
+// coalesce(transcript, id::text): keep them in step.
 func (q *Queries) AddSteer(ctx context.Context, arg AddSteerParams) error {
 	_, err := q.db.Exec(ctx, addSteer, arg.Text, arg.RunID)
 	return err
@@ -215,20 +216,23 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 const annotateSteers = `-- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || $1::text
 WHERE id = ANY($2::bigint[])
-  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
+  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $3::uuid)
+  AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = $3::uuid AND c.cancel_requested_at IS NOT NULL)
 `
 
 type AnnotateSteersParams struct {
 	Suffix string
 	Ids    []int64
-	RunID  uuid.UUID
+	RootID uuid.UUID
 }
 
 // Steers about to be answered while their run works, said so where the loop
 // reads them, in one statement before the answer is sent: fewer rows than
-// ids is the loop having taken one meanwhile, which then answers them all.
+// ids is the loop having taken one meanwhile, which then answers them all,
+// or the root asked to cancel since they were read: the side answer is then
+// dropped, as the run after it answers them.
 func (q *Queries) AnnotateSteers(ctx context.Context, arg AnnotateSteersParams) (int64, error) {
-	result, err := q.db.Exec(ctx, annotateSteers, arg.Suffix, arg.Ids, arg.RunID)
+	result, err := q.db.Exec(ctx, annotateSteers, arg.Suffix, arg.Ids, arg.RootID)
 	if err != nil {
 		return 0, err
 	}
@@ -651,6 +655,28 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 	return i, err
 }
 
+const deleteTreeSteers = `-- name: DeleteTreeSteers :exec
+DELETE FROM agent_steers
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+                  WHERE r.root_run_id = $1::uuid)
+  AND ($2::timestamptz IS NULL OR created_at <= $2::timestamptz)
+`
+
+type DeleteTreeSteersParams struct {
+	RootID uuid.UUID
+	UpTo   *time.Time
+}
+
+// A cancelled tree's steers sent up to its cancel, dropped: nobody reads for
+// a run stopped on purpose, and the conversation's next run must not read a
+// message sent to this one. The root's transcript key is the session's, so
+// its own go too. One sent after the cancel was asked for stays, for the run
+// that answers it next; no up_to drops them all.
+func (q *Queries) DeleteTreeSteers(ctx context.Context, arg DeleteTreeSteersParams) error {
+	_, err := q.db.Exec(ctx, deleteTreeSteers, arg.RootID, arg.UpTo)
+	return err
+}
+
 const finishRun = `-- name: FinishRun :execrows
 UPDATE runs SET
     status      = $1::text,
@@ -794,6 +820,49 @@ func (q *Queries) GetRunVisible(ctx context.Context, arg GetRunVisibleParams) (R
 		&i.WaitingFor,
 	)
 	return i, err
+}
+
+const handSteersUp = `-- name: HandSteersUp :exec
+WITH RECURSIVE below AS (
+    SELECT id FROM runs
+    WHERE parent_run_id = $2::uuid
+       OR ($3::bool AND id = $2::uuid)
+    UNION ALL
+    SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
+), target AS (
+    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = $4::uuid
+)
+UPDATE agent_steers SET session = (SELECT session FROM target)
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id
+                  WHERE $1::uuid[] IS NULL OR r.id = ANY($1::uuid[]))
+  AND session <> (SELECT session FROM target)
+`
+
+type HandSteersUpParams struct {
+	OnlyIds  []uuid.UUID
+	FromID   uuid.UUID
+	WithSelf bool
+	ToID     uuid.UUID
+}
+
+// Steers no run beneath one will read, handed to the run that will: those of
+// every run below from_id, and of from_id itself with with_self, go to to_id;
+// with only_ids, only those runs' (a reap's), the walk still going through
+// the rest. A delegate that ends hands its own and its delegates' to its
+// parent; a root that ends takes its delegates'; a reap hands the reaped
+// runs' to the run carrying on. A message sent to the run doing the work is
+// so never lost to that run ending first, and keeps its place: the steer
+// keeps its id. The key is AddSteer's, coalesce(transcript, id::text); a
+// delegate has no transcript of its own, so its key is its id, never its
+// root's.
+func (q *Queries) HandSteersUp(ctx context.Context, arg HandSteersUpParams) error {
+	_, err := q.db.Exec(ctx, handSteersUp,
+		arg.OnlyIds,
+		arg.FromID,
+		arg.WithSelf,
+		arg.ToID,
+	)
+	return err
 }
 
 const heartbeatRun = `-- name: HeartbeatRun :one
@@ -1737,6 +1806,38 @@ func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (R
 	return i, err
 }
 
+const steerTree = `-- name: SteerTree :one
+INSERT INTO agent_steers (session, text)
+SELECT coalesce(r.transcript, r.id::text), $1 FROM runs r
+WHERE r.id = coalesce(
+    (SELECT w.id FROM runs w
+     WHERE w.root_run_id = $2::uuid AND w.status = 'running'
+     ORDER BY w.depth DESC, w.created_at DESC, w.id DESC
+     LIMIT 1),
+    $2::uuid)
+RETURNING session
+`
+
+type SteerTreeParams struct {
+	Text   string
+	RootID uuid.UUID
+}
+
+// A person's message for a tree at work, left for the run doing the work
+// now: its deepest running run, the newest of those at one depth, so a
+// delegate at work reads it at its next step rather than its root after the
+// delegate returns; the root, when none of the tree runs. Parallel delegates
+// at one depth: the newest is steered. The caller holds the session's lock,
+// as a run's finish does, so the run it picks cannot end unseen; one that
+// ends before it reads hands the message up (HandSteersUp). Returns the
+// transcript key it was left under; no row, no such root.
+func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
+	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.RootID)
+	var session string
+	err := row.Scan(&session)
+	return session, err
+}
+
 const takeLeftoverSteers = `-- name: TakeLeftoverSteers :many
 WITH gone AS (
     DELETE FROM agent_steers
@@ -1810,6 +1911,56 @@ func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) (
 	return items, nil
 }
 
+const takeSteersUnlessCancelled = `-- name: TakeSteersUnlessCancelled :many
+WITH RECURSIVE chain AS (
+    -- The run, then each run above it, up to its root.
+    SELECT id, parent_run_id, cancel_requested_at FROM runs WHERE id = $1::uuid
+    UNION ALL
+    SELECT r.id, r.parent_run_id, r.cancel_requested_at
+    FROM runs r
+    JOIN chain c ON r.id = c.parent_run_id
+), gone AS (
+    DELETE FROM agent_steers
+    WHERE session = $2::text
+      AND NOT EXISTS (SELECT 1 FROM chain WHERE cancel_requested_at IS NOT NULL)
+    RETURNING id, text
+)
+SELECT text FROM gone ORDER BY id
+`
+
+type TakeSteersUnlessCancelledParams struct {
+	RunID   uuid.UUID
+	Session string
+}
+
+// What a run's loop takes before each request (the SDK store's TakeSteers),
+// oldest first, unless the run or any run above it has been asked to cancel:
+// a delegate can be cancelled by itself, so the whole chain up to the root is
+// read, not only the run and its root. A run stopping reads nothing more, so
+// what is sent while it stops waits for the run that answers it after
+// (FinishRunWithEvent's carry-on, or its parent). It takes no session lock:
+// it is one statement, so a cancel's update either comes before the take or
+// after it.
+func (q *Queries) TakeSteersUnlessCancelled(ctx context.Context, arg TakeSteersUnlessCancelledParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, takeSteersUnlessCancelled, arg.RunID, arg.Session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		items = append(items, text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const transcriptRunAt = `-- name: TranscriptRunAt :one
 SELECT id FROM runs
 WHERE transcript = $1::text
@@ -1860,19 +2011,19 @@ const unannotateSteers = `-- name: UnannotateSteers :execrows
 UPDATE agent_steers SET text = left(text, length(text) - length($1::text))
 WHERE id = ANY($2::bigint[])
   AND right(text, length($1::text)) = $1::text
-  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
+  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $3::uuid)
 `
 
 type UnannotateSteersParams struct {
 	Suffix string
 	Ids    []int64
-	RunID  uuid.UUID
+	RootID uuid.UUID
 }
 
 // AnnotateSteers undone, for an answer not sent: only where the text still
 // ends with the suffix.
 func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersParams) (int64, error) {
-	result, err := q.db.Exec(ctx, unannotateSteers, arg.Suffix, arg.Ids, arg.RunID)
+	result, err := q.db.Exec(ctx, unannotateSteers, arg.Suffix, arg.Ids, arg.RootID)
 	if err != nil {
 		return 0, err
 	}
@@ -1881,14 +2032,15 @@ func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersPara
 
 const unreadSteers = `-- name: UnreadSteers :many
 SELECT st.id, st.text FROM agent_steers st
-WHERE st.session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $1::uuid)
+WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $1::uuid)
   AND st.id > $2::bigint
+  AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = $1::uuid AND c.cancel_requested_at IS NOT NULL)
 ORDER BY st.id
 `
 
 type UnreadSteersParams struct {
-	RunID uuid.UUID
-	After int64
+	RootID uuid.UUID
+	After  int64
 }
 
 type UnreadSteersRow struct {
@@ -1896,10 +2048,16 @@ type UnreadSteersRow struct {
 	Text string
 }
 
-// The steers a run's loop has not yet taken, after the one last answered
-// beside it (aside.go): read, not taken, so the loop still reads each.
+// The steers a tree's loops have not yet taken, after the one last answered
+// beside its root (aside.go): read, not taken, so the run each was steered to
+// still reads it. The whole tree's: a message goes to the run doing the work
+// (SteerTree), a delegate as often as the root, and is handed up if that run
+// ends first (HandSteersUp), staying in the tree and so marked or unmarked
+// wherever it went meanwhile. None once the root has been asked to cancel:
+// what is sent then is answered by the run after it, so a side answer would
+// answer it twice.
 func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]UnreadSteersRow, error) {
-	rows, err := q.db.Query(ctx, unreadSteers, arg.RunID, arg.After)
+	rows, err := q.db.Query(ctx, unreadSteers, arg.RootID, arg.After)
 	if err != nil {
 		return nil, err
 	}

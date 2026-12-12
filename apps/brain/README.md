@@ -16,7 +16,7 @@ make build      # compile everything (go build ./..., writes no binary)
 Requires Go 1.27.5 and a Postgres 14 or newer — 14 is where SQL-standard
 function bodies (`RETURN …`) arrived, which `run_spent` uses. Running the tests needs 18,
 for a reason that belongs to them and not to the brain; see [the gate](#the-gate).
-CI runs against Postgres 18.
+CI runs the tests against Postgres 18, and the migrations against 14 as well.
 
 `make run` needs a database and a way to authenticate callers. The service
 refuses to start with no authentication configured rather than serving an open

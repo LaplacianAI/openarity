@@ -9,10 +9,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// A run's steers are read beside its loop without being taken, after the
-// last one answered and only its own; marked answered together, they are
-// read so by the loop, and marked or unmarked only in the run's own
-// transcript. One the loop took first is marked nowhere, and counted out.
+// A tree's steers are read beside its root's loop without being taken, after
+// the last one answered and only its own; marked answered together, they are
+// read so by the loop, and marked or unmarked only within the tree. One the loop took first is marked nowhere, and counted out.
 func TestSteersAreReadBesideTheLoopAndMarked(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
@@ -37,7 +36,7 @@ func TestSteersAreReadBesideTheLoopAndMarked(t *testing.T) {
 
 	unread := func(after int64) []db.UnreadSteersRow {
 		t.Helper()
-		got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RunID: r.ID, After: after})
+		got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: r.ID, After: after})
 		if err != nil {
 			t.Fatalf("UnreadSteers: %v", err)
 		}
@@ -57,7 +56,7 @@ func TestSteersAreReadBesideTheLoopAndMarked(t *testing.T) {
 	ids := []int64{got[0].ID, got[1].ID}
 	mark := func(run uuid.UUID, ids []int64) int64 {
 		t.Helper()
-		n, err := s.AnnotateSteers(t.Context(), db.AnnotateSteersParams{RunID: run, Ids: ids, Suffix: " [answered]"})
+		n, err := s.AnnotateSteers(t.Context(), db.AnnotateSteersParams{RootID: run, Ids: ids, Suffix: " [answered]"})
 		if err != nil {
 			t.Fatalf("AnnotateSteers: %v", err)
 		}
@@ -65,7 +64,7 @@ func TestSteersAreReadBesideTheLoopAndMarked(t *testing.T) {
 	}
 	unmark := func(run uuid.UUID, ids []int64) int64 {
 		t.Helper()
-		n, err := s.UnannotateSteers(t.Context(), db.UnannotateSteersParams{RunID: run, Ids: ids, Suffix: " [answered]"})
+		n, err := s.UnannotateSteers(t.Context(), db.UnannotateSteersParams{RootID: run, Ids: ids, Suffix: " [answered]"})
 		if err != nil {
 			t.Fatalf("UnannotateSteers: %v", err)
 		}
