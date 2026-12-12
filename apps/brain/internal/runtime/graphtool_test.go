@@ -414,6 +414,58 @@ func TestAServerTheAgentDoesNotHoldIsRefusedNamingThoseItDoes(t *testing.T) {
 	if _, err := f.invoke(t, `{"query":"issues","server":"slack"}`); err == nil || !strings.Contains(err.Error(), "it holds none") {
 		t.Errorf("err = %v, want it to say the agent holds none", err)
 	}
+	if len(f.embed.texts) != 0 || f.search.calls() != 0 {
+		t.Errorf("embedded %d and searched %d times for a server it does not hold", len(f.embed.texts), f.search.calls())
+	}
+}
+
+// A server's name is trimmed as the query is, and an empty one is no server:
+// the whole reach is searched.
+func TestAServerIsTrimmedAndAnEmptyOneNarrowsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name, server string
+		narrowed     bool
+	}{
+		{"padded", " github ", true},
+		{"empty", "", false},
+		{"blank", "   ", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newGraphFixture()
+			github, linear := f.reach.tools[0], uuid.New()
+			f.reach.tools = append(f.reach.tools, linear)
+			f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {github}, "linear": {linear}}}
+
+			args, _ := json.Marshal(map[string]any{"query": "issues", "kinds": []string{"tools"}, "server": c.server})
+			if _, err := f.invoke(t, string(args)); err != nil {
+				t.Fatal(err)
+			}
+			want := []uuid.UUID{github, linear}
+			if c.narrowed {
+				want = []uuid.UUID{github}
+			}
+			if got := f.search.asked[0].Reach.Tools; !slices.Equal(got, want) {
+				t.Errorf("tools searched = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// A server the agent holds, none of whose tools are in the reach, narrows
+// the tools to none: an answer without them, not an error.
+func TestAServerWithNoToolsInReachNarrowsToNone(t *testing.T) {
+	f := newGraphFixture()
+	f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {uuid.New()}}}
+
+	if _, err := f.invoke(t, `{"query":"issues","kinds":["tools"],"server":"github"}`); err != nil {
+		t.Fatal(err)
+	}
+	if f.search.calls() != 1 {
+		t.Fatalf("searched %d times, want once", f.search.calls())
+	}
+	if tools := f.search.asked[0].Reach.Tools; len(tools) != 0 {
+		t.Errorf("tools searched = %v, want none", tools)
+	}
 }
 
 func (f *graphFixture) selectTools(t *testing.T, task string, limit int) ([]string, error) {
