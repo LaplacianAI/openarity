@@ -14,7 +14,7 @@ about to change.
 | Go       | 1.27.5  | pinned by `go.work` and each app's `go.mod`; `sdk/agent` asks its users for 1.26.12 only |
 | make     | any     |                                                        |
 | Node     | 24      | the dashboard only; CI runs 24                         |
-| Postgres | 13+     | optional — database tests skip without one; CI runs 18 |
+| Postgres | 14+     | optional — database tests skip without one; CI runs 18 |
 
 ## Getting set up
 
@@ -174,7 +174,7 @@ built-in, so 12 fails sooner, with `SQLSTATE 42883`.)
 
 The tests need **18**, because `schema_test.go` asserts `SQLSTATE 23001` for an
 `ON DELETE RESTRICT` refusal, and 18 is the first release that raises it. Every
-version from 13 to 17 reports the same refusal as `23503`, a plain foreign key
+version from 14 to 17 reports the same refusal as `23503`, a plain foreign key
 violation. Nothing in `internal/api` reads a code that moved — the only one
 production matches on is `23505` — so this floor is the test suite's alone.
 

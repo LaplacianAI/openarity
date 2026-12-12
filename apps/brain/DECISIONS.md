@@ -1083,16 +1083,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   has no default and does not fall back to `LLM_BASE_URL`: it is set with the
   model or not at all.
 - **The test suite's Postgres floor is 18; the brain's is 14.** Both measured,
-  not read off a changelog. 14 is where a SQL function's body can be written
-  unquoted, as `run_spent` is; 13 stops at that migration with `SQLSTATE
-  42601`, and every migration applies and rolls back on 14. It was 13, for
-  `gen_random_uuid()`, until that migration; the floor was raised rather than
-  the function rewritten, since every database shipped for the brain runs 18.
-  18 is the first release to raise `SQLSTATE 23001` for an `ON DELETE
-  RESTRICT` refusal, which `schema_test.go` asserts; 13 through 17 report it
-  as `23503`. `internal/store`
-  has a `TestMain` that refuses below 18 rather than skipping — the bug it
-  exists for was a suite running green against a server nobody chose, and a
+  not read off a changelog. 14 is where SQL-standard function bodies
+  (`RETURN …`) arrived, which `run_spent` uses; 13 stops at that migration
+  with `SQLSTATE 42601`, and every migration applies and rolls back on 14,
+  which CI's `postgres-floor` job holds. It was 13, for `gen_random_uuid()`,
+  until that migration. The floor was raised rather than the function
+  rewritten, since every database shipped for the brain runs 18; who loses is
+  a self-hosted 13, which must upgrade before taking that migration, and 13
+  left upstream support in November 2025. 18 is the first release to raise
+  `SQLSTATE 23001` for an `ON DELETE RESTRICT` refusal, which `schema_test.go`
+  asserts; 14 through 17 report it as `23503`. `internal/store` has a
+  `TestMain` that refuses below 18 rather than skipping — the bug it exists for
+  was a suite running green against a server nobody chose, and a
   skip is that same silence in a different colour.
 - **Two listeners, one process.** The API binds loopback; webhooks bind
   publicly. The auth models are opposites — user credentials versus request

@@ -235,7 +235,7 @@ CREATE TRIGGER attachments_tombstone_deleted_objects
 `REFERENCING OLD TABLE` gives the function a relation holding every row the
 statement removed, so deleting a team with ten thousand attachments is one
 `INSERT ... SELECT` rather than ten thousand invocations. Postgres 10 and
-later; the floor here is 13, so it is always available.
+later; the floor here is 14, so it is always available.
 
 `FOR EACH ROW` is right only when the work genuinely cannot be expressed
 against a set.

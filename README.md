@@ -222,8 +222,8 @@ brain answers, and prints the address and the sign-in. See
 **The brain on its own**, which is what you want while writing code — no
 identity provider to configure, no container to rebuild.
 
-Requires Go 1.27.5 and a Postgres 14 or newer you can reach — 14 is where a
-SQL function's body can be written without quotes, which a migration uses. Running
+Requires Go 1.27.5 and a Postgres 14 or newer you can reach — 14 is where
+SQL-standard function bodies (`RETURN …`) arrived, which `run_spent` uses. Running
 the *tests* needs 18; see [CONTRIBUTING.md](CONTRIBUTING.md). CI runs against
 Postgres 18.
 

@@ -20,12 +20,13 @@ import (
 
 // The oldest Postgres these tests can run against, which is not the oldest
 // Postgres the brain can run against. schema_test.go asserts SQLSTATE 23001,
-// and 18 is the first release that raises it: 13 through 17 report the same
+// and 18 is the first release that raises it: 14 through 17 report the same
 // refusal as a plain foreign key violation, 23503. Measured against every one
 // of those releases rather than read from a changelog.
 //
-// The brain itself needs 13, for gen_random_uuid() in the first migration —
-// also measured, by applying every migration to 11 through 18. The only code
+// The brain itself needs 14: run_spent() in 20261128090000_run_cached_tokens.sql
+// has an SQL-standard RETURN body, which 13 rejects with SQLSTATE 42601 — also
+// measured, and held by CI's postgres-floor job. The only code
 // production matches on is 23505, which has been stable throughout. So this
 // number belongs to the test suite alone, and saying so is half the point of
 // the message below.
