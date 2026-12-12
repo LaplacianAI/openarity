@@ -98,8 +98,9 @@ func approvalBlocks(p *approval.Prompt) []block {
 	}
 	var out []block
 	for _, r := range asks {
-		if len(asks) > 1 {
-			// More than one request: say which a row of buttons is for.
+		if len(p.Requests) > 1 {
+			// More than one request in the prompt, even with one left to
+			// ask: say which a row of buttons is for.
 			label := approval.ToolName(r.Tool)
 			if r.Summary != "" {
 				label += ": " + r.Summary
@@ -141,7 +142,7 @@ func tapNotice(token string, out gateway.Outbound) (gateway.OutboundRequest, err
 		return gateway.OutboundRequest{}, fmt.Errorf("%w: slack: the tap's response_url is not Slack's", gateway.ErrUnsendable)
 	}
 	if n.Settled && !n.Private && n.Drawn != nil {
-		if blocks, ok := settledBlocks(n.Drawn, out.Text); ok {
+		if blocks, ok := settledBlocks(n.Drawn, n.Standing != nil, out.Text); ok {
 			return hookPost(h.ResponseURL, hookBody{
 				ReplaceOriginal: true, Text: clipRunes(Sanitize(out.Text), maxNotification), Blocks: blocks,
 			})
@@ -199,11 +200,17 @@ func hookPost(url string, body hookBody) (gateway.OutboundRequest, error) {
 
 // settledBlocks is a tapped message redrawn from what was stored, its
 // controls gone and the outcome under it: an approval's blocks, or what a
-// run showed, or, for a prompt stored before its blocks, its words. ok is
-// false past what a message holds.
-func settledBlocks(drawn *gateway.Outbound, outcome string) ([]block, bool) {
+// run showed, or, for a prompt stored before its blocks, its words. A
+// prompt whose requests each say where they stand (standing) has the
+// outcome on its request's line already, and keeps the buttons of those
+// still waiting. ok is false past what a message holds.
+func settledBlocks(drawn *gateway.Outbound, standing bool, outcome string) ([]block, bool) {
 	bs := drawn.Blocks
 	switch {
+	case bs != nil && drawn.Prompt != nil && standing:
+		blocks, ok := drawBlocks(bs, "", true)
+		blocks = append(blocks, approvalBlocks(drawn.Prompt)...)
+		return blocks, ok && len(blocks) <= maxBlocks
 	case bs != nil:
 	case drawn.Surface != nil:
 		if drawn.Surface.By != "" {

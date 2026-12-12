@@ -23,6 +23,12 @@ SELECT * FROM approvals WHERE run_id = $1 AND call_id = $2;
 -- name: GetApproval :one
 SELECT * FROM approvals WHERE id = $1 AND team_id = $2;
 
+-- Where each request of one prompt stands, read in the transaction that
+-- settles a tap on it. Scoped to the team, so an id from another team reads
+-- nothing.
+-- name: ListApprovalsByIDs :many
+SELECT * FROM approvals WHERE team_id = sqlc.arg(team_id) AND id = ANY(sqlc.arg(ids)::uuid[]);
+
 -- Held for the length of a decision, so two people answering at once are
 -- served one after the other and the second sees the first's answer.
 -- name: LockApproval :one
