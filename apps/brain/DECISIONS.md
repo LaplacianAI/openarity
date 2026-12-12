@@ -2355,22 +2355,34 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer
   went to the root's transcript, and the root makes no request while it is
-  inside a delegate call. `SteerTree` now steers the tree's deepest running
-  run (`WorkingRun`), which reads it at its next step; delegates holding
-  reply are told in their system prompt how such a message reaches them and
-  that one meant for their parent goes in their report. The inbox and a
-  run's finish both take the session's lock, so a delegate that ends unread
-  hands its steers to its parent in its finish's transaction
-  (`HandSteersToParent`). The SDK's steer continuation already has a
-  delegate that answered read a late steer before it ends, so the hand-back
-  covers only the gap before the finish is recorded. Rejected: the root
-  wording the delegate's answer, as the root is blocked in the call and
-  would need a second model's request; and a copy of the steer for the root,
-  as `ConsumeSteer` takes the oldest pending message per steer read, and a
-  second read would take the next one. The reply limit counts only what was
-  said unasked (`CountSaidInTree` less the messages the tree read beyond
-  the one that started it): on 11 Dec a delegate's progress lines spent four
-  of the ten and a later question was never answered.
+  inside a delegate call. The `SteerTree` query now leaves it for the tree's
+  deepest running run, the newest at that depth, or the root when none runs;
+  one statement, so the channel inbox and the API take the same choice.
+  Delegates holding reply are told in their system prompt how such a
+  message reaches them and that one meant for their parent goes in their
+  report. A delegate does not continue for a steer that arrives after its
+  last request (`SteerContinuations` is raised only for a channel-answering
+  root), so a steer it never read is handed up (`HandSteersUp`) however it
+  ends: its finish hands its own and its subtree's to its parent, a root's
+  finish takes its delegates' before its leftovers are carried on, a
+  cancelled tree's go to the root as the root's own stay for the next run,
+  and a reap hands the reaped runs' to the parent, or past it once it has
+  ended. Each runs under the session's lock, which the inbox takes too, so
+  a steer cannot land on a run that ends unseen. Side answers read the
+  whole tree's unread steers (`UnreadSteers` by root), so a message that
+  waits on a delegate in a long call is still answered beside it, and its
+  mark moves with it when it is handed up. Rejected: the root wording the
+  delegate's answer, as the root is blocked in the call and would need a
+  second model's request; and a copy of the steer for the root, as
+  `ConsumeSteer` takes the oldest pending message per steer read, and a
+  second read would take the next one. That also means the run credited
+  with reading a message is the one that read the oldest waiting, not
+  necessarily its own. The reply limit counts only what was said unasked
+  (`CountSaidInTree` less the messages the tree read beyond the one that
+  started it, never below zero): on 11 Dec a delegate's progress lines
+  spent four of the ten and a later question was never answered. A message
+  with no row, as through the API, makes no room. The side-request limit
+  is per run across resumes (#415); channels.md now says so.
 
 ## Skills, full descriptions
 

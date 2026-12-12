@@ -59,6 +59,11 @@ func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, err
 		if err := q.AppendFinishedEvents(ctx, ended); err != nil {
 			return fmt.Errorf("record the end of the runs cancelled with %s: %w", id, err)
 		}
+		if row.Status == "cancelled" {
+			if err := handSteersUp(ctx, q, row.ID, row.ParentRunID); err != nil {
+				return err
+			}
+		}
 		if row.Status == "cancelled" && row.ParentRunID == nil {
 			if err := endApprovals(ctx, q, id); err != nil {
 				return err
@@ -96,7 +101,16 @@ func (s *Store) ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]
 		if err := q.AppendFinishedEvents(ctx, reaped); err != nil {
 			return fmt.Errorf("record the end of the children of %s: %w", arg.ParentID, err)
 		}
-		return nil
+		// What they were sent and never read goes where their parent's own
+		// does: to it, while it carries on; to its parent, once it ended.
+		parent, err := q.GetRun(ctx, arg.ParentID)
+		if err != nil {
+			return fmt.Errorf("read run %s: %w", arg.ParentID, err)
+		}
+		if parent.FinishedAt != nil {
+			return handSteersUp(ctx, q, parent.ID, parent.ParentRunID)
+		}
+		return handSteersUp(ctx, q, parent.ID, nil)
 	})
 	return reaped, err
 }

@@ -135,7 +135,7 @@ func (a *aside) tick(ctx context.Context) error {
 	if !busy || a.now().Sub(began) < a.busyFor {
 		return nil
 	}
-	steers, err := a.store.UnreadSteers(ctx, db.UnreadSteersParams{RunID: a.run.ID, After: a.after})
+	steers, err := a.store.UnreadSteers(ctx, db.UnreadSteersParams{RootID: a.run.ID, After: a.after})
 	if err != nil {
 		return fmt.Errorf("reading the messages written meanwhile: %w", err)
 	}
@@ -190,7 +190,7 @@ func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
 	}
 
 	suffix := fmt.Sprintf(asideAnswered, text)
-	marked, err := a.store.AnnotateSteers(ctx, db.AnnotateSteersParams{RunID: a.run.ID, Ids: ids, Suffix: suffix})
+	marked, err := a.store.AnnotateSteers(ctx, db.AnnotateSteersParams{RootID: a.run.ID, Ids: ids, Suffix: suffix})
 	if err != nil {
 		return fmt.Errorf("marking the messages answered: %w", err)
 	}
@@ -216,7 +216,7 @@ func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
 func (a *aside) unmark(ctx context.Context, ids []int64, suffix string) {
 	undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if _, err := a.store.UnannotateSteers(undo, db.UnannotateSteersParams{RunID: a.run.ID, Ids: ids, Suffix: suffix}); err != nil {
+	if _, err := a.store.UnannotateSteers(undo, db.UnannotateSteersParams{RootID: a.run.ID, Ids: ids, Suffix: suffix}); err != nil {
 		a.logger.WarnContext(undo, "Side answer marks not undone", "run", a.run.ID, "error", err)
 	}
 }

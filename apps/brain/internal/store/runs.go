@@ -72,11 +72,10 @@ func (s *Store) FinishRunWithEvent(
 		if _, err = q.AppendRunEvent(ctx, event); err != nil {
 			return err
 		}
-		if !top {
-			// A message steered to it that it never read is its parent's.
-			if err := q.HandSteersToParent(ctx, run.ID); err != nil {
-				return fmt.Errorf("hand run %s's unread steers to its parent: %w", run.ID, err)
-			}
+		// Before the leftovers are taken: what its delegates were sent and
+		// never read is the run's now, as is all of a delegate's its parent's.
+		if err := handSteersUp(ctx, q, run.ID, run.ParentRunID); err != nil {
+			return err
 		}
 		if top {
 			if err := endApprovals(ctx, q, run.ID); err != nil {
@@ -208,6 +207,21 @@ func endApprovals(ctx context.Context, q *db.Queries, root uuid.UUID) error {
 	}
 	if err := q.AppendDecidedEvents(ctx, ids); err != nil {
 		return fmt.Errorf("record the end of what run %s asked: %w", root, err)
+	}
+	return nil
+}
+
+// handSteersUp hands what was steered to an ended run's tree, and never read,
+// to the run that reads it next: a delegate's to its parent, a root's
+// delegates' to the root, whose leftovers are then answered or carried on
+// (TakeLeftoverSteers) as its own are. Steers keep their order.
+func handSteersUp(ctx context.Context, q *db.Queries, id uuid.UUID, parent *uuid.UUID) error {
+	arg := db.HandSteersUpParams{FromID: id, ToID: id}
+	if parent != nil {
+		arg.WithSelf, arg.ToID = true, *parent
+	}
+	if err := q.HandSteersUp(ctx, arg); err != nil {
+		return fmt.Errorf("hand the unread steers of run %s's tree up: %w", id, err)
 	}
 	return nil
 }

@@ -41,8 +41,7 @@ type Teams interface {
 type Runs interface {
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 	ActiveSessionRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error)
-	AddSteer(ctx context.Context, arg db.AddSteerParams) error
-	WorkingRun(ctx context.Context, rootID uuid.UUID) (uuid.UUID, error)
+	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	HubCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)

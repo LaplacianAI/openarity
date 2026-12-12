@@ -304,10 +304,12 @@ user. If the conversation already has a run going, the message does not start a
 second one: it is added to the running run as steering, in the form
 `Display name: text`, and the run reads it between its steps. While a
 delegate is at work, the message goes to that delegate, the deepest one
-working, which reads it at its next step: it acts on it and answers you, or
-says it in its report when it is for the agent that handed it the work. A
-delegate that ends before reading it hands it to that agent, which reads it
-next. The conversation shows which run read it.
+working (the newest, when several work side by side), which reads it at its
+next step: it acts on it and answers you, or says it in its report when it
+is for the agent that handed it the work. A delegate that cannot reply to
+you puts what it means for you in its report. A delegate that ends before
+reading it, however it ends, hands it to that agent, which reads it next.
+Your messages are marked read in the order you sent them.
 Otherwise it starts a new run, and the run is in the conversation's list of
 runs like any other.
 
@@ -508,8 +510,8 @@ answer. A delegate's words go to the same conversation with its agent's name
 before them, and its report tells the agent that handed it the work what it
 already said, so that is not said again. A run and its delegates say ten
 things at most before the answer, and one more for each message of yours
-they read while working, so a question you ask is always answered. A schedule's or a watcher's run has no
-`reply`: nobody is waiting, and its answer is its one message.
+they read while working, room for its answer. A schedule's or a watcher's
+run has no `reply`: nobody is waiting, and its answer is its one message.
 
 A run your message starts opens with a line saying what it is about to do,
 as "Tagging v0.4.0 now, then the docs." does above. Its system prompt asks
@@ -532,10 +534,11 @@ A run busy in one long step, such as waiting on a delegate, reaches no next
 step until it returns. When you write to it then, and the step has run for
 at least ten seconds, it answers you beside the step instead: one short
 answer, from your task and the latest of what it and its delegates have
-done, sent as `reply` sends one. The step goes on, and when it returns the
-run reads your message marked as already answered, so it does not answer
-twice; if the run reads your message first, it answers it itself and the
-side answer is dropped. A run makes five side requests at most, answered or
+done, sent as `reply` sends one. That holds when your message went to a
+delegate too. The step goes on, and the run or delegate that then reads
+your message reads it marked as already answered, so it does not answer
+twice; if it reads your message first, it answers it itself and the side
+answer is dropped. A run makes five side requests at most, answered or
 not, across all the times it works, and only while its token budget has
 room for one beside its own answer; each is counted in the budget and among
 the ten things it says.

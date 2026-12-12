@@ -172,20 +172,21 @@ SELECT greatest(0,
      JOIN messages m ON m.session_id = root.session_id AND m.received_at >= root.created_at
      WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id
        AND m.consumed_by IN (SELECT r.id FROM runs r WHERE r.root_run_id = root.id))
-)::bigint
+)::bigint AS said
 `
 
 // How often a run's tree has told its person something unasked, for
 // reply's limit: every delegate's counts, so a tree of five cannot send
 // fifty. What it showed (show) is told too, so words and surfaces share the
 // one limit. Each message the tree read while it worked, beyond the one that
-// started it, makes room for its answer: a person who asks is answered,
-// however much the tree said before.
+// started it, gives the tree one more say: room for its answer, however
+// much it said before. A message with no row (a direct session steered
+// through the API) gives none, and the count never falls below zero.
 func (q *Queries) CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSaidInTree, rootID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+	var said int64
+	err := row.Scan(&said)
+	return said, err
 }
 
 const extendReplyLease = `-- name: ExtendReplyLease :execrows

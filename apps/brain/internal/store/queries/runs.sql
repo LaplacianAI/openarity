@@ -266,31 +266,56 @@ LIMIT 1;
 INSERT INTO agent_steers (session, text)
 SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
 
--- The run of a tree doing the work now, which a message steers: its deepest
--- running run, the newest of those at one depth. No row: none of the tree
--- runs, and the root is the one to steer. The caller holds the session's
--- lock, as a run's finish does, so the run it names cannot end unseen.
--- name: WorkingRun :one
-SELECT id FROM runs
-WHERE root_run_id = sqlc.arg('root_id')::uuid AND status = 'running'
-ORDER BY depth DESC, created_at DESC, id DESC
-LIMIT 1;
+-- A person's message for a tree at work, left for the run doing the work
+-- now: its deepest running run, the newest of those at one depth, so a
+-- delegate at work reads it at its next step rather than its root after the
+-- delegate returns; the root, when none of the tree runs. Parallel delegates
+-- at one depth: the newest is steered. The caller holds the session's lock,
+-- as a run's finish does, so the run it picks cannot end unseen; one that
+-- ends before it reads hands the message up (HandSteersUp). Returns the
+-- transcript key it was left under; no row, no such root.
+-- name: SteerTree :one
+INSERT INTO agent_steers (session, text)
+SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r
+WHERE r.id = coalesce(
+    (SELECT w.id FROM runs w
+     WHERE w.root_run_id = sqlc.arg('root_id')::uuid AND w.status = 'running'
+     ORDER BY w.depth DESC, w.created_at DESC, w.id DESC
+     LIMIT 1),
+    sqlc.arg('root_id')::uuid)
+RETURNING session;
 
--- A delegate that ended with steers it never read hands them to its
--- parent, whose loop reads them next: a message sent to the run doing the
--- work is never lost to it ending first.
--- name: HandSteersToParent :exec
-UPDATE agent_steers SET session = (
-    SELECT coalesce(p.transcript, p.id::text) FROM runs c JOIN runs p ON p.id = c.parent_run_id
-    WHERE c.id = sqlc.arg('run_id')::uuid)
-WHERE session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r
-                 WHERE r.id = sqlc.arg('run_id')::uuid AND r.parent_run_id IS NOT NULL);
+-- Steers no run beneath one will read, handed to the run that will: those of
+-- every run below from_id, and of from_id itself with with_self, go to to_id.
+-- A delegate that ends hands its own and its delegates' to its parent; a root
+-- that ends, or a run whose delegates are reaped, takes its delegates'. A
+-- message sent to the run doing the work is so never lost to that run ending
+-- first, however it ends, and keeps its place: the steer keeps its id. The key
+-- is AddSteer's, coalesce(transcript, id::text); a delegate has no transcript
+-- of its own, so its key is its id, never its root's.
+-- name: HandSteersUp :exec
+WITH RECURSIVE below AS (
+    SELECT id FROM runs
+    WHERE parent_run_id = sqlc.arg('from_id')::uuid
+       OR (sqlc.arg('with_self')::bool AND id = sqlc.arg('from_id')::uuid)
+    UNION
+    SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
+), target AS (
+    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = sqlc.arg('to_id')::uuid
+)
+UPDATE agent_steers SET session = (SELECT session FROM target)
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id)
+  AND session <> (SELECT session FROM target);
 
--- The steers a run's loop has not yet taken, after the one last answered
--- beside it (aside.go): read, not taken, so the loop still reads each.
+-- The steers a tree's loops have not yet taken, after the one last answered
+-- beside its root (aside.go): read, not taken, so the run each was steered to
+-- still reads it. The whole tree's: a message goes to the run doing the work
+-- (SteerTree), a delegate as often as the root, and is handed up if that run
+-- ends first (HandSteersUp), staying in the tree and so marked or unmarked
+-- wherever it went meanwhile.
 -- name: UnreadSteers :many
 SELECT st.id, st.text FROM agent_steers st
-WHERE st.session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
+WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND st.id > sqlc.arg('after')::bigint
 ORDER BY st.id;
 
@@ -300,7 +325,7 @@ ORDER BY st.id;
 -- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || sqlc.arg('suffix')::text
 WHERE id = ANY(sqlc.arg('ids')::bigint[])
-  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid);
+  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
 
 -- AnnotateSteers undone, for an answer not sent: only where the text still
 -- ends with the suffix.
@@ -308,7 +333,7 @@ WHERE id = ANY(sqlc.arg('ids')::bigint[])
 UPDATE agent_steers SET text = left(text, length(text) - length(sqlc.arg('suffix')::text))
 WHERE id = ANY(sqlc.arg('ids')::bigint[])
   AND right(text, length(sqlc.arg('suffix')::text)) = sqlc.arg('suffix')::text
-  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid);
+  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
 
 -- Steers written after the run's last request, which nothing will ever read.
 -- Deleted as they are returned, oldest first, so they are answered once. Only

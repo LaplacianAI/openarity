@@ -215,20 +215,20 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 const annotateSteers = `-- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || $1::text
 WHERE id = ANY($2::bigint[])
-  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
+  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $3::uuid)
 `
 
 type AnnotateSteersParams struct {
 	Suffix string
 	Ids    []int64
-	RunID  uuid.UUID
+	RootID uuid.UUID
 }
 
 // Steers about to be answered while their run works, said so where the loop
 // reads them, in one statement before the answer is sent: fewer rows than
 // ids is the loop having taken one meanwhile, which then answers them all.
 func (q *Queries) AnnotateSteers(ctx context.Context, arg AnnotateSteersParams) (int64, error) {
-	result, err := q.db.Exec(ctx, annotateSteers, arg.Suffix, arg.Ids, arg.RunID)
+	result, err := q.db.Exec(ctx, annotateSteers, arg.Suffix, arg.Ids, arg.RootID)
 	if err != nil {
 		return 0, err
 	}
@@ -796,19 +796,37 @@ func (q *Queries) GetRunVisible(ctx context.Context, arg GetRunVisibleParams) (R
 	return i, err
 }
 
-const handSteersToParent = `-- name: HandSteersToParent :exec
-UPDATE agent_steers SET session = (
-    SELECT coalesce(p.transcript, p.id::text) FROM runs c JOIN runs p ON p.id = c.parent_run_id
-    WHERE c.id = $1::uuid)
-WHERE session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r
-                 WHERE r.id = $1::uuid AND r.parent_run_id IS NOT NULL)
+const handSteersUp = `-- name: HandSteersUp :exec
+WITH RECURSIVE below AS (
+    SELECT id FROM runs
+    WHERE parent_run_id = $1::uuid
+       OR ($2::bool AND id = $1::uuid)
+    UNION
+    SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
+), target AS (
+    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = $3::uuid
+)
+UPDATE agent_steers SET session = (SELECT session FROM target)
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id)
+  AND session <> (SELECT session FROM target)
 `
 
-// A delegate that ended with steers it never read hands them to its
-// parent, whose loop reads them next: a message sent to the run doing the
-// work is never lost to it ending first.
-func (q *Queries) HandSteersToParent(ctx context.Context, runID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, handSteersToParent, runID)
+type HandSteersUpParams struct {
+	FromID   uuid.UUID
+	WithSelf bool
+	ToID     uuid.UUID
+}
+
+// Steers no run beneath one will read, handed to the run that will: those of
+// every run below from_id, and of from_id itself with with_self, go to to_id.
+// A delegate that ends hands its own and its delegates' to its parent; a root
+// that ends, or a run whose delegates are reaped, takes its delegates'. A
+// message sent to the run doing the work is so never lost to that run ending
+// first, however it ends, and keeps its place: the steer keeps its id. The key
+// is AddSteer's, coalesce(transcript, id::text); a delegate has no transcript
+// of its own, so its key is its id, never its root's.
+func (q *Queries) HandSteersUp(ctx context.Context, arg HandSteersUpParams) error {
+	_, err := q.db.Exec(ctx, handSteersUp, arg.FromID, arg.WithSelf, arg.ToID)
 	return err
 }
 
@@ -1753,6 +1771,38 @@ func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (R
 	return i, err
 }
 
+const steerTree = `-- name: SteerTree :one
+INSERT INTO agent_steers (session, text)
+SELECT coalesce(r.transcript, r.id::text), $1 FROM runs r
+WHERE r.id = coalesce(
+    (SELECT w.id FROM runs w
+     WHERE w.root_run_id = $2::uuid AND w.status = 'running'
+     ORDER BY w.depth DESC, w.created_at DESC, w.id DESC
+     LIMIT 1),
+    $2::uuid)
+RETURNING session
+`
+
+type SteerTreeParams struct {
+	Text   string
+	RootID uuid.UUID
+}
+
+// A person's message for a tree at work, left for the run doing the work
+// now: its deepest running run, the newest of those at one depth, so a
+// delegate at work reads it at its next step rather than its root after the
+// delegate returns; the root, when none of the tree runs. Parallel delegates
+// at one depth: the newest is steered. The caller holds the session's lock,
+// as a run's finish does, so the run it picks cannot end unseen; one that
+// ends before it reads hands the message up (HandSteersUp). Returns the
+// transcript key it was left under; no row, no such root.
+func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
+	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.RootID)
+	var session string
+	err := row.Scan(&session)
+	return session, err
+}
+
 const takeLeftoverSteers = `-- name: TakeLeftoverSteers :many
 WITH gone AS (
     DELETE FROM agent_steers
@@ -1876,19 +1926,19 @@ const unannotateSteers = `-- name: UnannotateSteers :execrows
 UPDATE agent_steers SET text = left(text, length(text) - length($1::text))
 WHERE id = ANY($2::bigint[])
   AND right(text, length($1::text)) = $1::text
-  AND session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $3::uuid)
+  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $3::uuid)
 `
 
 type UnannotateSteersParams struct {
 	Suffix string
 	Ids    []int64
-	RunID  uuid.UUID
+	RootID uuid.UUID
 }
 
 // AnnotateSteers undone, for an answer not sent: only where the text still
 // ends with the suffix.
 func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersParams) (int64, error) {
-	result, err := q.db.Exec(ctx, unannotateSteers, arg.Suffix, arg.Ids, arg.RunID)
+	result, err := q.db.Exec(ctx, unannotateSteers, arg.Suffix, arg.Ids, arg.RootID)
 	if err != nil {
 		return 0, err
 	}
@@ -1897,14 +1947,14 @@ func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersPara
 
 const unreadSteers = `-- name: UnreadSteers :many
 SELECT st.id, st.text FROM agent_steers st
-WHERE st.session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $1::uuid)
+WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $1::uuid)
   AND st.id > $2::bigint
 ORDER BY st.id
 `
 
 type UnreadSteersParams struct {
-	RunID uuid.UUID
-	After int64
+	RootID uuid.UUID
+	After  int64
 }
 
 type UnreadSteersRow struct {
@@ -1912,10 +1962,14 @@ type UnreadSteersRow struct {
 	Text string
 }
 
-// The steers a run's loop has not yet taken, after the one last answered
-// beside it (aside.go): read, not taken, so the loop still reads each.
+// The steers a tree's loops have not yet taken, after the one last answered
+// beside its root (aside.go): read, not taken, so the run each was steered to
+// still reads it. The whole tree's: a message goes to the run doing the work
+// (SteerTree), a delegate as often as the root, and is handed up if that run
+// ends first (HandSteersUp), staying in the tree and so marked or unmarked
+// wherever it went meanwhile.
 func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]UnreadSteersRow, error) {
-	rows, err := q.db.Query(ctx, unreadSteers, arg.RunID, arg.After)
+	rows, err := q.db.Query(ctx, unreadSteers, arg.RootID, arg.After)
 	if err != nil {
 		return nil, err
 	}
@@ -1932,22 +1986,4 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 		return nil, err
 	}
 	return items, nil
-}
-
-const workingRun = `-- name: WorkingRun :one
-SELECT id FROM runs
-WHERE root_run_id = $1::uuid AND status = 'running'
-ORDER BY depth DESC, created_at DESC, id DESC
-LIMIT 1
-`
-
-// The run of a tree doing the work now, which a message steers: its deepest
-// running run, the newest of those at one depth. No row: none of the tree
-// runs, and the root is the one to steer. The caller holds the session's
-// lock, as a run's finish does, so the run it names cannot end unseen.
-func (q *Queries) WorkingRun(ctx context.Context, rootID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, workingRun, rootID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }

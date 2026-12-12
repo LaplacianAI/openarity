@@ -75,7 +75,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err := q.MarkMessageAsks(ctx, messageID); err != nil {
 			return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 		}
-		if _, err := SteerTree(ctx, q, active, steer(m)); err != nil {
+		if err := SteerTree(ctx, q, active, steer(m)); err != nil {
 			return outcome{}, err
 		}
 		resumed, err := Supersede(ctx, q, active, m.UserID, via)
@@ -107,31 +107,20 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	return outcome{run: id}, nil
 }
 
-// Steering is what steering a tree needs: the run doing its work, and a
-// steer left for it.
+// Steering is what steering a tree needs.
 type Steering interface {
-	WorkingRun(ctx context.Context, rootID uuid.UUID) (uuid.UUID, error)
-	AddSteer(ctx context.Context, arg db.AddSteerParams) error
+	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 }
 
 // SteerTree leaves a person's message for the run of root's tree doing the
-// work now, its deepest running run: a delegate at work reads it at its next
-// step, rather than its root after the delegate returns. With none running,
-// the root reads it. The caller holds the session's lock, which a run's
-// finish takes too, so a delegate that ends before it reads hands it to its
-// parent (HandSteersToParent). It returns the run steered.
-func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string) (uuid.UUID, error) {
-	run, err := q.WorkingRun(ctx, root)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		run = root
-	case err != nil:
-		return uuid.Nil, fmt.Errorf("the run of %s's tree at work: %w", root, err)
+// work now (store query SteerTree): a delegate at work reads it at its next
+// step, rather than its root after the delegate returns. The caller holds the
+// session's lock.
+func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string) error {
+	if _, err := q.SteerTree(ctx, db.SteerTreeParams{RootID: root, Text: text}); err != nil {
+		return fmt.Errorf("steer the tree of run %s: %w", root, err)
 	}
-	if err := q.AddSteer(ctx, db.AddSteerParams{RunID: run, Text: text}); err != nil {
-		return uuid.Nil, fmt.Errorf("steer run %s: %w", run, err)
-	}
-	return run, nil
+	return nil
 }
 
 // mayStart is why the sender may not start runs, or "" when they may: the

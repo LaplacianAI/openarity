@@ -162,16 +162,15 @@ func (f *inboxStore) ActiveSessionRun(_ context.Context, sessionID uuid.UUID) (u
 	return uuid.Nil, pgx.ErrNoRows
 }
 
-func (f *inboxStore) WorkingRun(_ context.Context, root uuid.UUID) (uuid.UUID, error) {
-	if id, ok := f.working[root]; ok {
-		return id, nil
+// SteerTree steers the run of the root's tree at work, as the query does:
+// the one in working, else the root.
+func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (string, error) {
+	run := arg.RootID
+	if id, ok := f.working[arg.RootID]; ok {
+		run = id
 	}
-	return uuid.Nil, pgx.ErrNoRows
-}
-
-func (f *inboxStore) AddSteer(_ context.Context, arg db.AddSteerParams) error {
-	f.steers[arg.RunID] = append(slices.Clone(f.steers[arg.RunID]), arg.Text)
-	return nil
+	f.steers[run] = append(slices.Clone(f.steers[run]), arg.Text)
+	return run.String(), nil
 }
 
 func (f *inboxStore) EndTreeRoomWaits(_ context.Context, arg db.EndTreeRoomWaitsParams) (int64, error) {

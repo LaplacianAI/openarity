@@ -1,14 +1,11 @@
 package runtime
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -27,39 +24,47 @@ func (f *execFixture) onTheDashboard(t *testing.T) (session, channel uuid.UUID) 
 	return session, channel
 }
 
-// written is a message the person wrote into the run's session as it works,
-// waiting for a run to read it.
-func (f *execFixture) written(t *testing.T, session, channel uuid.UUID, text string) uuid.UUID {
-	t.Helper()
-	var user, id uuid.UUID
-	f.mustScan(t, `INSERT INTO users (issuer, subject) VALUES ('dev', $1) RETURNING id`, []any{uuid.NewString()}, &user)
-	f.mustScan(t, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text, asks)
-		VALUES ($1, $2, $3, $4, $5, true) RETURNING id`, []any{channel, session, user, uuid.NewString(), text}, &id)
-	return id
-}
-
 // steerOnceAChildWorks writes text into the session once the run has a
-// child, steered as the inbox steers it: to the run of the tree at work.
-func (f *execFixture) steerOnceAChildWorks(t *testing.T, session, channel uuid.UUID, text string) (message chan uuid.UUID) {
+// child, steered as the inbox steers it (SteerTree). It sends the message's
+// id, or uuid.Nil with the error reported, and never calls t.Fatal off the
+// test's goroutine.
+func (f *execFixture) steerOnceAChildWorks(t *testing.T, session, channel uuid.UUID, text string) <-chan uuid.UUID {
 	t.Helper()
-	message = make(chan uuid.UUID, 1)
+	ctx := t.Context()
+	message := make(chan uuid.UUID, 1)
 	go func() {
-		defer close(message)
-		for range 400 {
-			var n int
-			_ = f.raw.QueryRow(context.Background(), `SELECT count(*) FROM runs WHERE parent_run_id = $1 AND status = 'running'`, f.run).Scan(&n)
-			if n > 0 {
-				id := f.written(t, session, channel, text)
-				run, err := f.store.WorkingRun(context.Background(), f.run)
-				if errors.Is(err, pgx.ErrNoRows) {
-					run = f.run
+		message <- func() uuid.UUID {
+			for range 400 {
+				var n int
+				if err := f.raw.QueryRow(ctx, `SELECT count(*) FROM runs WHERE parent_run_id = $1 AND status = 'running'`,
+					f.run).Scan(&n); err != nil {
+					t.Errorf("count the children: %v", err)
+					return uuid.Nil
 				}
-				_ = f.store.AddSteer(context.Background(), db.AddSteerParams{RunID: run, Text: text})
-				message <- id
-				return
+				if n == 0 {
+					time.Sleep(5 * time.Millisecond)
+					continue
+				}
+				var user, id uuid.UUID
+				if err := f.raw.QueryRow(ctx, `INSERT INTO users (issuer, subject) VALUES ('dev', $1) RETURNING id`,
+					uuid.NewString()).Scan(&user); err != nil {
+					t.Errorf("insert the writer: %v", err)
+					return uuid.Nil
+				}
+				if err := f.raw.QueryRow(ctx, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text, asks)
+					VALUES ($1, $2, $3, $4, $5, true) RETURNING id`, channel, session, user, uuid.NewString(), text).Scan(&id); err != nil {
+					t.Errorf("insert the message: %v", err)
+					return uuid.Nil
+				}
+				if _, err := f.store.SteerTree(ctx, db.SteerTreeParams{RootID: f.run, Text: text}); err != nil {
+					t.Errorf("SteerTree: %v", err)
+					return uuid.Nil
+				}
+				return id
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
+			t.Error("no child started")
+			return uuid.Nil
+		}()
 	}()
 	return message
 }
@@ -81,6 +86,9 @@ func TestAMessageReachesTheDelegateAtWork(t *testing.T) {
 	f.mustExecute(t)
 
 	message := <-written
+	if message == uuid.Nil {
+		t.FailNow()
+	}
 	children := f.children(t, f.run)
 	if len(children) != 1 {
 		t.Fatalf("%d children, want 1", len(children))
@@ -102,88 +110,6 @@ func TestAMessageReachesTheDelegateAtWork(t *testing.T) {
 	f.mustScan(t, `SELECT consumed_by FROM messages WHERE id = $1`, []any{message}, &by)
 	if by == nil || *by != children[0].ID {
 		t.Errorf("the message was read by %v, want the delegate %s", by, children[0].ID)
-	}
-}
-
-// A delegate that ends without reading a message steered to it hands it to
-// its parent, in the same transaction as its finish: the parent's loop reads
-// it next.
-func TestAMessageADelegateNeverReadGoesToItsParent(t *testing.T) {
-	f := newExecFixture(t, newScripted())
-	f.resumes(t, []agent.Message{userSaid(runInput)})
-	child := f.orphan(t, f.run, f.agent, "call_1", 0)
-	if err := f.store.AddSteer(t.Context(), db.AddSteerParams{RunID: child.ID, Text: darker}); err != nil {
-		t.Fatal(err)
-	}
-
-	rendered := "Rendered."
-	n, _, err := f.store.FinishRunWithEvent(t.Context(),
-		db.FinishRunParams{ID: child.ID, Worker: "w-dead", Status: "succeeded", Output: &rendered},
-		db.AppendRunEventParams{RunID: child.ID, Kind: "finished", Payload: []byte(`{"status":"succeeded"}`), Worker: "w-dead"})
-	if err != nil || n != 1 {
-		t.Fatalf("FinishRunWithEvent = %d, %v", n, err)
-	}
-
-	if got, _ := f.sessions.TakeSteers(t.Context(), child.ID.String()); len(got) != 0 {
-		t.Errorf("the ended delegate still holds %q", got)
-	}
-	got, err := f.sessions.TakeSteers(t.Context(), transcriptOf(f.row(t)))
-	if err != nil || len(got) != 1 || got[0] != darker {
-		t.Errorf("the parent's steers = %q, %v; want the message", got, err)
-	}
-}
-
-// The run at work is the deepest running one; with none, the root is.
-func TestTheRunAtWorkIsTheDeepestRunning(t *testing.T) {
-	f := newExecFixture(t, newScripted())
-	f.mustExec(t, `UPDATE runs SET status = 'running', worker = 'w', heartbeat_at = now() WHERE id = $1`, f.run)
-	if _, err := f.store.WorkingRun(t.Context(), f.run); !errors.Is(err, pgx.ErrNoRows) && err != nil {
-		t.Fatal(err)
-	}
-	child := f.orphan(t, f.run, f.agent, "call_1", 0)
-	grandchild := f.orphan(t, child.ID, f.agent, "call_2", 0)
-	if got, err := f.store.WorkingRun(t.Context(), f.run); err != nil || got != grandchild.ID {
-		t.Errorf("WorkingRun = %v, %v; want the grandchild", got, err)
-	}
-	f.mustExec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, grandchild.ID)
-	if got, err := f.store.WorkingRun(t.Context(), f.run); err != nil || got != child.ID {
-		t.Errorf("WorkingRun = %v, %v; want the child once the grandchild ended", got, err)
-	}
-	f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, child.ID)
-	if got, err := f.store.WorkingRun(t.Context(), f.run); err != nil || got != f.run {
-		t.Errorf("WorkingRun = %v, %v; want the root when no delegate runs", got, err)
-	}
-}
-
-// Each message the tree read while it worked makes room for its answer, so
-// a tree that said all it may still answers a person who asks; the message
-// that started it does not.
-func TestEachMessageReadMakesRoomForItsAnswer(t *testing.T) {
-	f := newExecFixture(t, newScripted())
-	session, channel := f.onTheDashboard(t)
-	for i := range repliesPerTree {
-		f.mustExec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, 'said', '{}')`, f.run, i+1)
-	}
-	count := func() int64 {
-		n, err := f.store.CountSaidInTree(t.Context(), f.run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if n := count(); n != repliesPerTree {
-		t.Fatalf("counted %d, want %d", n, repliesPerTree)
-	}
-	started := f.written(t, session, channel, "render the episodes")
-	f.mustExec(t, `UPDATE runs SET message_id = $1 WHERE id = $2`, started, f.run)
-	f.mustExec(t, `UPDATE messages SET consumed_by = $1 WHERE id = $2`, f.run, started)
-	if n := count(); n != repliesPerTree {
-		t.Errorf("counted %d after the starting message, want it to make no room", n)
-	}
-	asked := f.written(t, session, channel, "status?")
-	f.mustExec(t, `UPDATE messages SET consumed_by = $1 WHERE id = $2`, f.run, asked)
-	if n := count(); n != repliesPerTree-1 {
-		t.Errorf("counted %d after a message read, want room for its answer", n)
 	}
 }
 
