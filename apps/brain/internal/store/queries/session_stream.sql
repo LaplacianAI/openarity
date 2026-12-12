@@ -66,7 +66,8 @@ UPDATE messages SET answer = true WHERE id = $1;
 
 -- A run taking pending messages of its session, oldest first, and saying so
 -- in its events: the one given, the oldest one when first_only, or all of
--- them. Taking none writes nothing.
+-- them; with up_to, only those received by then (NULL leaves none out).
+-- Taking none writes nothing.
 -- name: ConsumeMessages :execrows
 WITH taken AS (
     UPDATE messages m SET consumed_by = sqlc.arg('run_id')::uuid
@@ -76,7 +77,7 @@ WITH taken AS (
         WHERE r.id = sqlc.arg('run_id')::uuid
           AND p.asks AND p.consumed_by IS NULL
           AND (sqlc.narg('only')::uuid IS NULL OR p.id = sqlc.narg('only')::uuid)
-          AND (sqlc.narg('received_by')::timestamptz IS NULL OR p.received_at <= sqlc.narg('received_by')::timestamptz)
+          AND (sqlc.narg('up_to')::timestamptz IS NULL OR p.received_at <= sqlc.narg('up_to')::timestamptz)
         ORDER BY p.session_seq
         LIMIT CASE WHEN sqlc.arg('first_only')::bool THEN 1 END)
     RETURNING m.id, m.session_seq

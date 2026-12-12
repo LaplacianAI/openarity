@@ -322,6 +322,22 @@ WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
                   WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND (sqlc.narg('up_to')::timestamptz IS NULL OR created_at <= sqlc.narg('up_to')::timestamptz);
 
+-- What a run's loop takes before each request (the SDK store's TakeSteers),
+-- oldest first, unless the run or its root has been asked to cancel: a run
+-- stopping reads nothing more, so what is sent while it stops waits for the
+-- run that answers it after (FinishRunWithEvent's carry-on, or its parent).
+-- One statement, so a cancel either comes before the take or after it.
+-- name: TakeSteersUnlessCancelled :many
+WITH gone AS (
+    DELETE FROM agent_steers
+    WHERE session = sqlc.arg('session')::text
+      AND NOT EXISTS (SELECT 1 FROM runs
+                      WHERE id IN (sqlc.arg('run_id')::uuid, sqlc.arg('root_id')::uuid)
+                        AND cancel_requested_at IS NOT NULL)
+    RETURNING id, text
+)
+SELECT text FROM gone ORDER BY id;
+
 -- The steers a tree's loops have not yet taken, after the one last answered
 -- beside its root (aside.go): read, not taken, so the run each was steered to
 -- still reads it. The whole tree's: a message goes to the run doing the work

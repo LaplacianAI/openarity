@@ -88,6 +88,30 @@ func eventKinds(t *testing.T, s *Store, run uuid.UUID) []string {
 	return kinds
 }
 
+// sentBefore and cancelledAgo place a message before a cancel on the
+// database's clock: now() is a transaction's start, so the test moves the
+// earlier rows back rather than sleeping.
+const (
+	sentBefore   = "10 seconds"
+	cancelledAgo = "5 seconds"
+)
+
+func shiftBack(t *testing.T, s *Store, query string, id any, by string) {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(), query, id, by); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+}
+
+func repliesOf(t *testing.T, s *Store, run uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM replies WHERE run_id = $1`, run).Scan(&n); err != nil {
+		t.Fatalf("count replies: %v", err)
+	}
+	return n
+}
+
 // treeOf is a running root with a running delegate and, below it, a running
 // grandchild.
 func treeOf(t *testing.T, s *Store, team string) (root, child, grandchild db.Run) {
@@ -290,15 +314,9 @@ func TestAMessageSentAfterTheCancelStartsARunOfItsOwn(t *testing.T) {
 	}
 	// Apart on the database's clock: the first message well before the
 	// cancel, the cancel before the second.
-	for q, arg := range map[string]any{
-		`UPDATE agent_steers SET created_at = now() - interval '10 seconds' WHERE session = $1`: child.String(),
-		`UPDATE runs SET cancel_requested_at = now() - interval '5 seconds' WHERE id = $1`:      root.ID,
-		`UPDATE messages SET received_at = now() - interval '10 seconds' WHERE id = $1`:         before,
-	} {
-		if _, err := s.pool.Exec(t.Context(), q, arg); err != nil {
-			t.Fatal(err)
-		}
-	}
+	shiftBack(t, s, `UPDATE agent_steers SET created_at = now() - $2::interval WHERE session = $1`, child.String(), sentBefore)
+	shiftBack(t, s, `UPDATE messages SET received_at = now() - $2::interval WHERE id = $1`, before, sentBefore)
+	shiftBack(t, s, `UPDATE runs SET cancel_requested_at = now() - $2::interval WHERE id = $1`, root.ID, cancelledAgo)
 	after := c.says(t, s, "m3", "do the summary instead")
 	if err := s.MarkMessageAsks(t.Context(), after); err != nil {
 		t.Fatal(err)
@@ -324,6 +342,109 @@ func TestAMessageSentAfterTheCancelStartsARunOfItsOwn(t *testing.T) {
 		if got := steersAt(t, s, key); len(got) != 0 {
 			t.Errorf("%s still holds %q", key, got)
 		}
+	}
+	if n := repliesOf(t, s, root.ID); n != 0 {
+		t.Errorf("the cancelled run wrote %d replies, want none", n)
+	}
+}
+
+// Outside a channel, what was sent after the cancel goes to a follow-up of
+// the same kind, in the same transcript.
+func TestAMessageSentAfterTheCancelCarriesOnOutsideAChannel(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, grandchild := treeOf(t, s, "platform")
+	endRun(t, s, grandchild.ID, "succeeded")
+	addSteer(t, s, child.ID, "before")
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	shiftBack(t, s, `UPDATE agent_steers SET created_at = now() - $2::interval WHERE session = $1`, child.ID.String(), sentBefore)
+	shiftBack(t, s, `UPDATE runs SET cancel_requested_at = now() - $2::interval WHERE id = $1`, root.ID, cancelledAgo)
+	addSteer(t, s, child.ID, "after")
+
+	followUp := endRun(t, s, root.ID, "cancelled")
+	if followUp == uuid.Nil {
+		t.Fatal("no run for the message sent after the cancel")
+	}
+	r := statusOf(t, s, followUp)
+	if r.Input != "after" || r.ReplyToChannel || r.Transcript == nil || *r.Transcript != *root.Transcript {
+		t.Errorf("the follow-up is %q (channel %v, transcript %v), want only the later message, in the same transcript",
+			r.Input, r.ReplyToChannel, r.Transcript)
+	}
+}
+
+// A run asked to cancel reads no more steers, the root's or a delegate's,
+// so what is sent while it stops waits for the run that answers it.
+func TestARunAskedToCancelTakesNoMoreSteers(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, _ := treeOf(t, s, "platform")
+	take := func(key string, run uuid.UUID) []string {
+		t.Helper()
+		got, err := s.TakeSteersUnlessCancelled(t.Context(), db.TakeSteersUnlessCancelledParams{
+			Session: key, RunID: run, RootID: root.ID,
+		})
+		if err != nil {
+			t.Fatalf("TakeSteersUnlessCancelled: %v", err)
+		}
+		return got
+	}
+	addSteer(t, s, root.ID, "first")
+	addSteer(t, s, root.ID, "second")
+	if got := take(*root.Transcript, root.ID); !slices.Equal(got, []string{"first", "second"}) {
+		t.Fatalf("took %q, want both in order", got)
+	}
+
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	addSteer(t, s, root.ID, "while it stops")
+	addSteer(t, s, child.ID, "to the delegate")
+	if got := take(*root.Transcript, root.ID); len(got) != 0 {
+		t.Errorf("the root took %q after the cancel", got)
+	}
+	if got := take(child.ID.String(), child.ID); len(got) != 0 {
+		t.Errorf("the delegate took %q after its root's cancel", got)
+	}
+	if got := steersAt(t, s, child.ID.String()); !slices.Equal(got, []string{"to the delegate"}) {
+		t.Errorf("the delegate holds %q, want the message kept", got)
+	}
+}
+
+// A run flagged, then parked or taken over, then cancelled at once has no
+// worker left to end it, so nothing carries on: what came after the first
+// flag is dropped with the rest, and the next run reads none of it.
+func TestARootCancelledAgainLeavesNothingForTheNextRun(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	c := newConversation(t, s, "cancelled-twice")
+	root := c.working(t, s, "m1")
+	child := delegateOf(t, s, root, "billing")
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("flag: %v", err)
+	}
+	shiftBack(t, s, `UPDATE runs SET cancel_requested_at = now() - $2::interval WHERE id = $1`, root.ID, cancelledAgo)
+	sent := c.says(t, s, "m2", "and this")
+	if err := s.MarkMessageAsks(t.Context(), sent); err != nil {
+		t.Fatal(err)
+	}
+	steerTree(t, s, root, "and this")
+	age(t, s, root.ID, "heartbeat_at", 3600)
+	if _, err := s.TakeOverStaleRuns(t.Context(), 60); err != nil {
+		t.Fatalf("TakeOverStaleRuns: %v", err)
+	}
+
+	if got, err := s.RequestRunCancel(t.Context(), root.ID); err != nil || got.Status != "cancelled" {
+		t.Fatalf("cancel = %s, %v", got.Status, err)
+	}
+	for _, key := range []string{*root.Transcript, child.String()} {
+		if got := steersAt(t, s, key); len(got) != 0 {
+			t.Errorf("%s still holds %q", key, got)
+		}
+	}
+	if by := readerOf(t, s, sent); by == nil || *by != root.ID {
+		t.Errorf("the message is read by %v, want the cancelled root", by)
 	}
 }
 

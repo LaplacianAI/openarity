@@ -112,20 +112,21 @@ HAVING count(*) > 0
 `
 
 type ConsumeMessagesParams struct {
-	RunID      uuid.UUID
-	Only       *uuid.UUID
-	ReceivedBy *time.Time
-	FirstOnly  bool
+	RunID     uuid.UUID
+	Only      *uuid.UUID
+	UpTo      *time.Time
+	FirstOnly bool
 }
 
 // A run taking pending messages of its session, oldest first, and saying so
 // in its events: the one given, the oldest one when first_only, or all of
-// them. Taking none writes nothing.
+// them; with up_to, only those received by then (NULL leaves none out).
+// Taking none writes nothing.
 func (q *Queries) ConsumeMessages(ctx context.Context, arg ConsumeMessagesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, consumeMessages,
 		arg.RunID,
 		arg.Only,
-		arg.ReceivedBy,
+		arg.UpTo,
 		arg.FirstOnly,
 	)
 	if err != nil {

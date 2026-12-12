@@ -2379,8 +2379,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the cancelled one has ended: "cancel, then do this instead" is answered.
   Rejected: skipping a cancel-requested run in `ActiveSessionRun`, which
   would start a second run writing the session's transcript while the first
-  still saves its last turn. Each runs under the session's lock, which the inbox takes too, so
-  a steer cannot land on a run that ends unseen. Side answers read the
+  still saves its last turn. A run asked to cancel takes no more steers
+  (`TakeSteersUnlessCancelled`, which the runtime's store wrapper calls in
+  place of the SDK store's `TakeSteers`), so its loop, still running until
+  a heartbeat sees the cancel, cannot read and so swallow a message sent
+  after it. A root cancelled at once by `RequestRunCancel` (queued or
+  waiting) has no worker to carry anything on, so it drops all of its
+  tree's, whatever an earlier flag said. The follow-up runs as the
+  cancelled run's user, as `answerChannel`'s always has, not the sender of
+  the later message. The cutoff compares transaction start times: a
+  message whose transaction began before the cancel but committed after it
+  counts as before; `session_seq` would be exact, later.
+
+  A run's finish and a cancel each run under the session's lock, which the
+  inbox takes too, so a steer cannot land on a run that ends unseen. Side
+  answers read the
   whole tree's unread steers (`UnreadSteers` by root), so a message that
   waits on a delegate in a long call is still answered beside it, and its
   mark moves with it when it is handed up. Rejected: the root wording the

@@ -33,7 +33,9 @@ const Apology = "Sorry, the team couldn't answer that just now. Please try again
 //     and on its schedule or watcher, and one whose whole answer is Silent
 //     writes no reply.
 //
-// A cancelled run does neither; someone stopped it on purpose.
+// A cancelled run does neither; someone stopped it on purpose. What was sent
+// to it after the cancel was asked for is answered by a run of its own
+// (settleSteers).
 func (s *Store) FinishRunWithEvent(
 	ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams,
 ) (int64, uuid.UUID, error) {
@@ -113,9 +115,9 @@ func (s *Store) FinishRunWithEvent(
 	return n, followUp, nil
 }
 
-// carryOn starts a run for the steers a finished run never read: the same
-// kind of run, continuing the same transcript, so a message sent as it
-// finished is answered rather than lost.
+// carryOn starts a run for the steers a finished run never read
+// (startFollowUp), so a message sent as it finished is answered rather than
+// lost.
 func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) {
 	left, err := q.TakeLeftoverSteers(ctx, run.ID)
 	if err != nil {
@@ -136,20 +138,19 @@ func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.Tak
 		texts[i] = l.Text
 	}
 	input := strings.Join(texts, "\n")
+	id := uuid.New()
+	var err error
 	if run.ReplyToChannel {
-		id := uuid.New()
-		if _, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
+		_, err = q.CreateChannelRun(ctx, db.CreateChannelRunParams{
 			ID: id, TeamID: run.TeamID, SessionID: run.SessionID, UserID: run.UserID, Input: input,
-		}); err != nil {
-			return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
-		}
-		return id, nil
+		})
+	} else {
+		_, err = q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input})
 	}
-	next, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: uuid.New(), After: run.ID, Input: input})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
 	}
-	return next.ID, nil
+	return id, nil
 }
 
 func answerChannel(ctx context.Context, q *db.Queries, run db.Run, finish db.FinishRunParams, silent bool) (uuid.UUID, error) {
@@ -245,7 +246,7 @@ func settleSteers(
 		if err := q.DeleteTreeSteers(ctx, db.DeleteTreeSteersParams{RootID: id, UpTo: cancelAt}); err != nil {
 			return fmt.Errorf("drop the steers of cancelled run %s: %w", id, err)
 		}
-		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: id, ReceivedBy: cancelAt}); err != nil {
+		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: id, UpTo: cancelAt}); err != nil {
 			return fmt.Errorf("end the messages sent to cancelled run %s: %w", id, err)
 		}
 	}

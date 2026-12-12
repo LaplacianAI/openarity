@@ -1908,6 +1908,49 @@ func (q *Queries) TakeOverStaleRuns(ctx context.Context, staleSeconds float64) (
 	return items, nil
 }
 
+const takeSteersUnlessCancelled = `-- name: TakeSteersUnlessCancelled :many
+WITH gone AS (
+    DELETE FROM agent_steers
+    WHERE session = $1::text
+      AND NOT EXISTS (SELECT 1 FROM runs
+                      WHERE id IN ($2::uuid, $3::uuid)
+                        AND cancel_requested_at IS NOT NULL)
+    RETURNING id, text
+)
+SELECT text FROM gone ORDER BY id
+`
+
+type TakeSteersUnlessCancelledParams struct {
+	Session string
+	RunID   uuid.UUID
+	RootID  uuid.UUID
+}
+
+// What a run's loop takes before each request (the SDK store's TakeSteers),
+// oldest first, unless the run or its root has been asked to cancel: a run
+// stopping reads nothing more, so what is sent while it stops waits for the
+// run that answers it after (FinishRunWithEvent's carry-on, or its parent).
+// One statement, so a cancel either comes before the take or after it.
+func (q *Queries) TakeSteersUnlessCancelled(ctx context.Context, arg TakeSteersUnlessCancelledParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, takeSteersUnlessCancelled, arg.Session, arg.RunID, arg.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		items = append(items, text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const transcriptRunAt = `-- name: TranscriptRunAt :one
 SELECT id FROM runs
 WHERE transcript = $1::text
