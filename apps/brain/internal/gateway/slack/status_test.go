@@ -38,6 +38,9 @@ func TestAStatusIsPostedAsBlocks(t *testing.T) {
 	if err != nil || len(reqs) != 1 {
 		t.Fatalf("Reply = %d, %v", len(reqs), err)
 	}
+	if !reqs[0].StatusDrawn {
+		t.Error("a status drawn whole does not say so")
+	}
 	if !strings.HasSuffix(reqs[0].URL, "/chat.postMessage") || reqs[0].Posted == nil {
 		t.Errorf("%s, Posted %v; want a post that reads where it landed", reqs[0].URL, reqs[0].Posted != nil)
 	}
@@ -73,6 +76,9 @@ func TestAStatusTooLongIsPostedAsItsLine(t *testing.T) {
 	}
 	if err := json.Unmarshal(reqs[0].Body, &b); err != nil || b.Markdown != "Using `read_logs`…" {
 		t.Errorf("sent %s, want the row's own line", reqs[0].Body)
+	}
+	if reqs[0].StatusDrawn {
+		t.Error("the row's own line says it drew the whole status")
 	}
 }
 

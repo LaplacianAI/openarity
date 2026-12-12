@@ -247,3 +247,35 @@ func TestCarriedRowsAreSentAsTheirMessage(t *testing.T) {
 		t.Errorf("a row carried to nowhere landed at %v, %v; want none", posted, err)
 	}
 }
+
+// A reply given up between a status's first line and this one reached
+// nobody: the status stays open past it, and its words are no line.
+func TestAStatusesLinesPassOverGivenUpRows(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	r := newStatusRun(t, s, newConversation(t, s, "given-up"))
+	first := r.said(t, "I'll look at the disk.", "")
+	sent(t, s, first, "M1")
+	for _, id := range []int64{
+		r.queue(t, "approval", "step", "May I?", `{"requests":[]}`),
+		r.queue(t, "event", "ui", "a table", `{"surface":{"version":"v0.9"}}`),
+	} {
+		if _, err := s.pool.Exec(t.Context(), `UPDATE replies SET status = 'failed', last_error = 'gone' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	self := r.step(t, "Using `Bash`…")
+
+	open, ok := openOf(t, s, self)
+	if !ok || open.Ref != "M1" || open.FirstID != first {
+		t.Fatalf("open = %+v, %v; want M1 from %d", open, ok, first)
+	}
+	rows, err := s.StatusLines(t.Context(), db.StatusLinesParams{ID: self, FromID: open.FirstID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].ID != first || rows[1].ID != self {
+		t.Errorf("lines %+v, want %d and %d alone", rows, first, self)
+	}
+}

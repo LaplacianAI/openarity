@@ -336,9 +336,16 @@ func (provider) Reply(
 	if out.Status != nil {
 		// A run's status message, its first post: one past what a message
 		// holds is sent as this row's own line.
-		if drawn := statusText(out.Status); fitsOne(drawn) {
-			out.Text = drawn
+		drawn := statusText(out.Status)
+		if !fitsOne(drawn) {
+			return texts(token, chatID, thread, out, nil)
 		}
+		out.Text = drawn
+		reqs, err := texts(token, chatID, thread, out, nil)
+		if err == nil {
+			reqs[0].StatusDrawn = true
+		}
+		return reqs, err
 	}
 	switch {
 	case out.Kind == "notice" && out.Notice != nil && len(out.Notice.Handle) > 0:

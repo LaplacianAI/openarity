@@ -150,20 +150,20 @@ func (s *Sender) sendStatus(ctx context.Context, o outgoing, creds Credentials) 
 			return err
 		}
 	}
-	rows, err := s.store.StatusLines(ctx, db.StatusLinesParams{ID: st.id, FromID: st.id})
+	out, carried, now, err := s.drawStatus(ctx, o, st.id)
 	if err != nil {
-		return fmt.Errorf("reading the status's lines: %w", err)
+		return err
 	}
-	lines, carried := statusLines(rows, st.id)
-	now := time.Now()
-	out, err := st.outbound(now)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnsendable, err)
-	}
-	out.Status = &Status{Lines: lines}
 	parts, err := st.editor.Reply(st.ch, out, creds, now)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnsendable, err)
+	}
+	if o.partsSent > 0 || len(parts) == 0 || !parts[0].StatusDrawn {
+		// Only what this send draws is carried. A retry's message went out
+		// on an earlier attempt, before the rows queued since; a status past
+		// one message is sent as this row's line alone. Either way the rows
+		// after it send themselves.
+		carried = nil
 	}
 	posted, err := s.postParts(ctx, o, parts, nil)
 	if err != nil {
@@ -184,17 +184,10 @@ func (s *Sender) editStatus(ctx context.Context, o outgoing, creds Credentials) 
 	case err != nil:
 		return false, fmt.Errorf("reading the open status: %w", err)
 	}
-	rows, err := s.store.StatusLines(ctx, db.StatusLinesParams{ID: st.id, FromID: open.FirstID})
+	out, carried, now, err := s.drawStatus(ctx, o, open.FirstID)
 	if err != nil {
-		return false, fmt.Errorf("reading the status's lines: %w", err)
+		return false, err
 	}
-	lines, carried := statusLines(rows, st.id)
-	now := time.Now()
-	out, err := st.outbound(now)
-	if err != nil {
-		return false, fmt.Errorf("%w: %w", ErrUnsendable, err)
-	}
-	out.Status = &Status{Lines: lines}
 	req, err := st.editor.EditStatus(st.ch, open.Ref, out, creds, now)
 	switch {
 	case errors.Is(err, ErrStatusFull):
@@ -214,6 +207,24 @@ func (s *Sender) editStatus(ctx context.Context, o outgoing, creds Credentials) 
 		return false, err
 	}
 	return true, s.carry(ctx, carried, open.Ref)
+}
+
+// drawStatus is the row as sent with its status's lines from the row from
+// on, and the rows queued after it that those lines carry.
+func (s *Sender) drawStatus(ctx context.Context, o outgoing, from int64) (Outbound, []int64, time.Time, error) {
+	st := o.status
+	rows, err := s.store.StatusLines(ctx, db.StatusLinesParams{ID: st.id, FromID: from})
+	if err != nil {
+		return Outbound{}, nil, time.Time{}, fmt.Errorf("reading the status's lines: %w", err)
+	}
+	lines, carried := statusLines(rows, st.id)
+	now := time.Now()
+	out, err := st.outbound(now)
+	if err != nil {
+		return Outbound{}, nil, time.Time{}, fmt.Errorf("%w: %w", ErrUnsendable, err)
+	}
+	out.Status = &Status{Lines: lines}
+	return out, carried, now, nil
 }
 
 // carry marks the rows a send drew after its own as sent, as the message it

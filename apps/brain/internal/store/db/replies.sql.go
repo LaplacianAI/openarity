@@ -988,7 +988,7 @@ FROM replies r
 JOIN me ON r.session_id = me.session_id
 LEFT JOIN run_events e ON e.run_id = r.run_id AND e.seq = r.event_seq
 CROSS JOIN stop
-WHERE r.id >= $1
+WHERE r.id >= $1 AND r.status <> 'failed'
   AND (stop.id IS NULL OR r.id < stop.id)
 ORDER BY r.id
 `
@@ -1008,10 +1008,13 @@ type StatusLinesRow struct {
 
 // The lines of a status message: the session's replies from from_id up to
 // the newest already queued, oldest first, stopping at the first reply after
-// this one that is not a status row of the same tree. Nothing else lies
-// between from_id, where OpenStatus found the message begins, and this row:
-// anything that had would have closed it. step is whether the row is a tool
-// call's line rather than words the run said.
+// this one that is not a status row of the same tree (none after it is given
+// up yet: a conversation's replies are sent in order). One given up before it
+// reached nobody and is no line, as OpenStatus passes over it; nothing else
+// lies between from_id, where OpenStatus found the message begins, and this
+// row: anything sent there would have closed it.
+// step is whether the row is a tool call's line rather than words the run
+// said.
 func (q *Queries) StatusLines(ctx context.Context, arg StatusLinesParams) ([]StatusLinesRow, error) {
 	rows, err := q.db.Query(ctx, statusLines, arg.FromID, arg.ID)
 	if err != nil {

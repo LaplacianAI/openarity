@@ -36,12 +36,16 @@ func linesOf(st *Status) string {
 }
 
 func (e *editor) Reply(ch Channel, out Outbound, creds Credentials, now time.Time) ([]OutboundRequest, error) {
-	if out.Status != nil {
+	whole := out.Status != nil && (e.full == 0 || len(out.Status.Lines) <= e.full)
+	if whole {
 		out.Text = "post:" + linesOf(out.Status)
 	}
 	reqs, err := e.relay.Reply(ch, out, creds, now)
 	for i := range reqs {
 		reqs[i].Posted = func([]byte) string { return "M1" }
+	}
+	if whole && len(reqs) > 0 {
+		reqs[0].StatusDrawn = true
 	}
 	return reqs, err
 }
@@ -242,12 +246,44 @@ func TestAStatusPostCutShortResumesAsAPost(t *testing.T) {
 	row.PartsSent = 1
 	s.store.due = []db.ClaimDueRepliesRow{row}
 	s.store.open = map[int64]db.OpenStatusRow{11: {Ref: "M0", FirstID: 9}}
-	s.store.lines = map[[2]int64][]db.StatusLinesRow{{11, 11}: {{ID: 11, Text: "two", Status: "pending"}}}
+	// Queued since the first part went: drawn by nothing yet.
+	s.store.lines = map[[2]int64][]db.StatusLinesRow{{11, 11}: {
+		{ID: 11, Text: "two", Status: "pending"}, {ID: 12, Text: "three", Status: "pending"},
+	}}
 	if _, err := s.sender.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(ed.edits) != 0 || !slices.Equal(rcv.bodies, []string{"post:two #2"}) {
+	if len(ed.edits) != 0 || !slices.Equal(rcv.bodies, []string{"post:two|three #2"}) {
 		t.Errorf("edits %v, sent %q; want the second part alone", ed.edits, rcv.bodies)
+	}
+	if len(s.store.statusSent) != 0 || len(s.store.sent) != 1 {
+		t.Errorf("carried %+v, sent %+v; want the row alone sent, the row queued since left to send itself", s.store.statusSent, s.store.sent)
+	}
+}
+
+// A status past one message is posted as this row's line alone, so the rows
+// queued after it, whose lines it does not carry, are left to send
+// themselves.
+func TestAStatusPastOnePostLeavesItsBurstPending(t *testing.T) {
+	t.Parallel()
+
+	s, ed := newEditing(t)
+	ed.full = 1
+	rcv := newReceiver(t, http.StatusOK)
+	s.store.due = []db.ClaimDueRepliesRow{statusRow(rcv.URL, 10)}
+	s.store.lines = map[[2]int64][]db.StatusLinesRow{{10, 10}: {
+		{ID: 10, Text: "Using `read_logs`…", Status: "pending", Step: true},
+		{ID: 11, Text: "two", Status: "pending"},
+		{ID: 12, Text: "three", Status: "pending"},
+	}}
+	if _, err := s.sender.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rcv.bodies, []string{"Using `read_logs`…"}) {
+		t.Errorf("sent %q, want the row's own line", rcv.bodies)
+	}
+	if len(s.store.statusSent) != 0 {
+		t.Errorf("carried %+v, want none: their lines were not drawn", s.store.statusSent)
 	}
 }
 

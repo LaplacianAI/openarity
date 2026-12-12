@@ -47,6 +47,9 @@ func TestAStatusIsPostedAsOneRichMessage(t *testing.T) {
 	if reqs[0].Posted == nil {
 		t.Fatal("a post that does not read where it landed")
 	}
+	if !reqs[0].StatusDrawn {
+		t.Error("a status drawn whole does not say so")
+	}
 	for answer, want := range map[string]string{
 		`{"ok":true,"result":{"message_id":17,"chat":{"id":-1004242}}}`: "-1004242:17",
 		`{"ok":false}`: "",
@@ -64,9 +67,12 @@ func TestAStatusIsPostedAsOneRichMessage(t *testing.T) {
 func TestAStatusTooLongIsPostedAsItsLine(t *testing.T) {
 	t.Parallel()
 
-	_, bodies := reply(t, statusOut(&gateway.Status{Lines: []gateway.StatusLine{{Text: strings.Repeat("words ", 6000)}}}))
+	reqs, bodies := reply(t, statusOut(&gateway.Status{Lines: []gateway.StatusLine{{Text: strings.Repeat("words ", 6000)}}}))
 	if len(bodies) != 1 || bodies[0].RichMessage.Markdown != "Using `read_logs`…" {
 		t.Errorf("sent %d parts, first %q; want the row's own line", len(bodies), bodies[0].RichMessage.Markdown)
+	}
+	if reqs[0].StatusDrawn {
+		t.Error("the row's own line says it drew the whole status")
 	}
 }
 

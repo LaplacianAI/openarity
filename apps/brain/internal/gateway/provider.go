@@ -262,6 +262,10 @@ type OutboundRequest struct {
 	// at most the first 64 KiB of the body, and an error is the request
 	// failing. Nil takes every 2xx as done.
 	Accepted func(status int, body []byte) error
+	// StatusDrawn, on a status row's first request, is the provider saying
+	// it drew Outbound.Status whole, not the row's own line alone: only then
+	// are the rows queued after it sent with it.
+	StatusDrawn bool
 	// Refused reads an answer that is not a 2xx, for a provider whose
 	// platform says why in its body: Telegram's 400 for a message that can
 	// no longer be edited. It is called with at most the first 64 KiB of the

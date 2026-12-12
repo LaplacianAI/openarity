@@ -70,6 +70,7 @@ func (provider) Reply(
 			if err != nil {
 				return nil, err
 			}
+			req.StatusDrawn = true
 			return []gateway.OutboundRequest{req}, nil
 		}
 	}
