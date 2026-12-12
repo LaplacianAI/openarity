@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -298,6 +299,7 @@ func TestAServerDoesNotNarrowMemories(t *testing.T) {
 // Deps built without a logger still answer when the touch fails, and say so
 // to the default logger.
 func TestAFailedTouchWithNoLoggerStillAnswers(t *testing.T) {
+	// slog's default is the process's, so this test cannot run in parallel.
 	var logs bytes.Buffer
 	was := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -407,4 +409,83 @@ func TestBuildSearchesTheMemoriesItsPromptReads(t *testing.T) {
 			t.Errorf("a delegate's search asked the store %+v, want no person's or conversation's memory", own.asked)
 		}
 	})
+}
+
+// A run that keeps no memory is told so before anything about the server it
+// named: the first mistake the call made is the one it hears.
+func TestNoMemoryIsSaidBeforeAServerItDoesNotHold(t *testing.T) {
+	f := newGraphFixture()
+	f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {uuid.New()}}}
+
+	_, err := f.invoke(t, `{"query":"issues","kinds":["memories"],"server":"slack"}`)
+	if err == nil || !strings.Contains(err.Error(), "this run keeps no memory") {
+		t.Errorf("err = %v, want the memory refusal first", err)
+	}
+}
+
+// One order across both searches, best first, and a tie between a graph hit
+// and a memory keeps the graph's hit first.
+func TestGraphHitsAndMemoriesAreOrderedTogether(t *testing.T) {
+	f, _ := personsGraphFixture()
+	f.search.hits = []graph.Hit{
+		{Kind: graph.KindAgent, ID: uuid.New(), Name: "deployer", Score: 0.9},
+		{Kind: graph.KindTool, ID: uuid.New(), Name: "list_issues", Score: 0.5},
+	}
+	f.memories.hits = []graph.MemoryHit{
+		{ID: uuid.New(), Scope: "team", Text: "Deploys go through CI.", Score: 0.9},
+		{ID: uuid.New(), Scope: "team", Text: "Prod is on GCP.", Score: 0.3},
+	}
+	// The query's own direction scores 1.
+	f.own.rows = []db.ListOwnSearchMemoriesRow{{ID: uuid.New(), Scope: "user", Text: "Works in IST.", Embedding: []float32{0.25, 0.75}}}
+
+	got := searchOrder(t, f, `{"query":"deploy","kinds":["agents","tools","memories"]}`)
+	want := []string{
+		"memory:Works in IST.", "agent:deployer", "memory:Deploys go through CI.",
+		"tool:list_issues", "memory:Prod is on GCP.",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("results = %q, want %q", got, want)
+	}
+}
+
+// Ties keep each search's own order, the graph's hits first, however many
+// there are: past twelve the sort is no longer an insertion sort, which is
+// stable whatever it is asked. Scores alternate so the sort has work to do.
+func TestManyTiesKeepTheGraphsHitsFirst(t *testing.T) {
+	f, _ := personsGraphFixture()
+	score := func(i int) float64 { return 0.5 - float64(i%2)/10 }
+	for i := range 8 {
+		f.search.hits = append(f.search.hits, graph.Hit{Kind: graph.KindAgent, ID: uuid.New(), Name: fmt.Sprintf("agent%d", i), Score: score(i)})
+		f.memories.hits = append(f.memories.hits, graph.MemoryHit{ID: uuid.New(), Scope: "team", Text: fmt.Sprintf("fact %d", i), Score: score(i)})
+	}
+
+	got := searchOrder(t, f, `{"query":"deploy","kinds":["agents","memories"]}`)
+	want := []string{
+		"agent:agent0", "agent:agent2", "agent:agent4", "agent:agent6",
+		"memory:fact 0", "memory:fact 2", "memory:fact 4", "memory:fact 6",
+		"agent:agent1", "agent:agent3",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("results = %q, want %q", got, want)
+	}
+}
+
+// searchOrder is what a search returned, each as kind:name or kind:text.
+func searchOrder(t *testing.T, f *graphFixture, args string) []string {
+	t.Helper()
+	out, err := f.invoke(t, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Results []struct{ Kind, Name, Text string } `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	order := make([]string, 0, len(got.Results))
+	for _, r := range got.Results {
+		order = append(order, r.Kind+":"+cmp.Or(r.Name, r.Text))
+	}
+	return order
 }

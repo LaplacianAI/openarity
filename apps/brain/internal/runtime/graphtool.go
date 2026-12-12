@@ -177,16 +177,23 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 		}
 	}
 	// A server it does not hold is a mistake whatever the kinds, though only
-	// tools are narrowed by one.
-	if _, err := g.serverTools(server); err != nil {
+	// tools are narrowed by one, below.
+	serverIDs, err := g.serverTools(server)
+	if err != nil {
 		return nil, err
 	}
 	kinds = slices.DeleteFunc(kinds, func(k graph.Kind) bool { return k == graph.KindMemory })
 
 	var scope graph.Reach
 	if len(kinds) > 0 {
-		if scope, err = g.scope(ctx, server); err != nil {
+		if scope, err = g.reach(ctx); err != nil {
 			return nil, err
+		}
+		// Narrowed within the reach, so a server can only take away.
+		if server != "" {
+			scope.Tools = slices.DeleteFunc(slices.Clone(scope.Tools), func(id uuid.UUID) bool {
+				return !slices.Contains(serverIDs, id)
+			})
 		}
 	}
 
@@ -222,28 +229,9 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 	return results, nil
 }
 
-// scope is the reach, narrowed to one server's tools when the call names
-// one. Narrowed within the reach, so it can only take away.
-func (g graphCall) scope(ctx context.Context, server string) (graph.Reach, error) {
-	if server == "" {
-		return g.reach(ctx)
-	}
-	ids, err := g.serverTools(server)
-	if err != nil {
-		return graph.Reach{}, err
-	}
-	scope, err := g.reach(ctx)
-	if err != nil {
-		return graph.Reach{}, err
-	}
-	scope.Tools = slices.DeleteFunc(slices.Clone(scope.Tools), func(id uuid.UUID) bool {
-		return !slices.Contains(ids, id)
-	})
-	return scope, nil
-}
-
-// serverTools is the tools of an MCP server the run holds; none for no
-// server, and an error naming those it holds for one it does not.
+// serverTools is the tools the run holds from the named MCP server, which a
+// held server may have none of. No server named is nil and no error; a
+// server it does not hold is an error naming those it does.
 func (g graphCall) serverTools(server string) ([]uuid.UUID, error) {
 	if server == "" {
 		return nil, nil
