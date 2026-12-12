@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,7 +30,7 @@ func finishFired(ctx context.Context, q *db.Queries, run db.Run, finish db.Finis
 	if run.ParentRunID != nil {
 		return false, nil
 	}
-	silent := finish.Status == "succeeded" && finish.Output != nil && strings.TrimSpace(*finish.Output) == Silent
+	silent := finish.Status == "succeeded" && answerWords(finish.Output) == Silent
 	outcome := "failed"
 	switch {
 	case silent:

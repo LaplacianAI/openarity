@@ -266,6 +266,7 @@ export type Session = {
   kind: string;
   status: SessionStatus;
   started_at: string;
+  /** When a person last wrote in it, or when it started if no one has yet, and the list's order; an agent's post does not move it. */
   last_message_at: string;
   /**
    * The oldest top-level run's input, cut by the brain to 140 characters;
@@ -285,7 +286,7 @@ export type ListedSession = Session & {
   channel_name: string | null;
   /** An email, else the provider's subject: who a direct session is with, or who spoke last. */
   participant: string | null;
-  /** The newest message, cut by the brain to 140 characters. A stranger's text: render it as text. */
+  /** The newest thing said, by a person or an agent, cut by the brain to 140 characters. A stranger's text: render it as text. */
   last_message: string | null;
   /** The newest top-level run's status; null with no run. */
   latest_run_status: RunStatus | null;

@@ -340,31 +340,15 @@ func (q *Queries) ListSessionEvents(ctx context.Context, arg ListSessionEventsPa
 }
 
 const listSessionHistory = `-- name: ListSessionHistory :many
-SELECT x.seq, x.at, x.ours, x.who, x.text, x.files, x.mentions
-FROM (
-    SELECT coalesce(m.session_seq, 0) AS seq, m.received_at AS at, false AS ours,
-           coalesce(nullif(m.sender_name, ''), u.email, '')::text AS who,
-           m.text,
-           (SELECT coalesce(array_agg(a.filename ORDER BY a.created_at, a.id), '{}')
-              FROM attachments a WHERE a.message_id = m.id)::text[] AS files,
-           m.mentions
-    FROM messages m
-    LEFT JOIN users u ON u.id = m.user_id
-    WHERE m.session_id = $1::uuid
-      AND m.session_seq < $2::bigint
-      AND NOT m.answer
-    UNION ALL
-    SELECT coalesce(e.session_seq, 0), e.created_at, true, ''::text, coalesce(r.output, ''), '{}'::text[], '[]'::jsonb
-    FROM run_events e
-    JOIN runs r ON r.id = e.run_id
-    WHERE e.session_id = $1::uuid
-      AND e.session_seq < $2::bigint
-      AND e.kind = 'finished'
-      AND r.parent_run_id IS NULL
-      AND r.status = 'succeeded'
-      AND coalesce(r.output, '') <> ''
-) x
-ORDER BY x.seq DESC
+SELECT coalesce(c.session_seq, 0)::bigint AS seq, c.at::timestamptz AS at,
+       c.agent_id, c.agent::text AS agent, c.who::text AS who, c.text::text AS text,
+       (SELECT coalesce(array_agg(a.filename ORDER BY a.created_at, a.id), '{}')
+          FROM attachments a WHERE a.message_id = c.message_id)::text[] AS files,
+       c.mentions::jsonb AS mentions
+FROM conversation c
+WHERE c.session_id = $1::uuid
+  AND c.session_seq < $2::bigint
+ORDER BY c.session_seq DESC
 LIMIT $3
 `
 
@@ -377,19 +361,21 @@ type ListSessionHistoryParams struct {
 type ListSessionHistoryRow struct {
 	Seq      int64
 	At       time.Time
-	Ours     bool
+	AgentID  *uuid.UUID
+	Agent    string
 	Who      string
 	Text     string
 	Files    []string
 	Mentions []byte
 }
 
-// A conversation read back: what people wrote and what the bot answered,
-// before a sequence number, newest first. An answer is a top-level run that
-// succeeded with output; a delegated run's, a failed run's and a run's steps
-// are not part of the conversation. Rows the stream never numbered are not
-// read. who is the sender's name, else their email, else empty; mentions
-// are how a message's mentions are shown, none for an answer.
+// A conversation read back: what people wrote and what agents posted,
+// before a sequence number, newest first. A run's steps, a delegate's answer
+// and the brain's own notices are not part of it. Rows the stream never
+// numbered are not read. agent is the posting agent's name, empty for a
+// person; who is a person's name, else their email, else empty, and the
+// agent's name for a post; mentions are how a message's mentions are shown,
+// none for a post.
 func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistoryParams) ([]ListSessionHistoryRow, error) {
 	rows, err := q.db.Query(ctx, listSessionHistory, arg.SessionID, arg.Before, arg.PageSize)
 	if err != nil {
@@ -402,7 +388,8 @@ func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistory
 		if err := rows.Scan(
 			&i.Seq,
 			&i.At,
-			&i.Ours,
+			&i.AgentID,
+			&i.Agent,
 			&i.Who,
 			&i.Text,
 			&i.Files,

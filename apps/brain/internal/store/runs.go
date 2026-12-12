@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -69,10 +70,14 @@ func (s *Store) FinishRunWithEvent(
 		if n, err = q.FinishRun(ctx, finish); err != nil || n == 0 {
 			return err
 		}
-		if _, err = q.AppendRunEvent(ctx, event); err != nil {
+		seq, err := q.AppendRunEvent(ctx, event)
+		if err != nil {
 			return err
 		}
 		if top {
+			if err := keepAnswer(ctx, q, run.ID, seq, finish); err != nil {
+				return err
+			}
 			if err := endApprovals(ctx, q, run.ID); err != nil {
 				return err
 			}
@@ -202,6 +207,58 @@ func endApprovals(ctx context.Context, q *db.Queries, root uuid.UUID) error {
 	}
 	if err := q.AppendDecidedEvents(ctx, ids); err != nil {
 		return fmt.Errorf("record the end of what run %s asked: %w", root, err)
+	}
+	return nil
+}
+
+// keepAnswer writes a top-level run's answer as a post at its finished
+// event, when it says something: a silent answer, an empty one and a run
+// that did not succeed post nothing.
+func keepAnswer(ctx context.Context, q *db.Queries, run uuid.UUID, seq int32, finish db.FinishRunParams) error {
+	if finish.Status != "succeeded" {
+		return nil
+	}
+	if words := answerWords(finish.Output); words == "" || words == Silent {
+		return nil
+	}
+	if err := insertPost(ctx, q, run, seq, db.PostAnswer, *finish.Output); err != nil {
+		return fmt.Errorf("keep run %s's answer in its conversation: %w", run, err)
+	}
+	return nil
+}
+
+// answerWords is an answer as Silent and an empty answer are judged:
+// trimmed, and empty for none.
+func answerWords(out *string) string {
+	if out == nil {
+		return ""
+	}
+	return strings.TrimSpace(*out)
+}
+
+// MaxPost is the most of a post's text kept, in bytes: what the
+// conversation reads back is cut far shorter, and the whole answer or event
+// stays on the run. The backfill migration cuts at as many characters.
+const MaxPost = 64 << 10
+
+// insertPost writes the post for the event the transaction has just
+// written, its text cut to MaxPost on a character. That event is numbered
+// in its session by its trigger, as every run's is, so no row written is a
+// post lost while its event commits: an error, rolling both back.
+func insertPost(ctx context.Context, q *db.Queries, run uuid.UUID, seq int32, kind, text string) error {
+	if len(text) > MaxPost {
+		cut := MaxPost
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut]
+	}
+	n, err := q.InsertPost(ctx, db.InsertPostParams{RunID: run, EventSeq: seq, Kind: kind, Text: text})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("no post was written for event %d", seq)
 	}
 	return nil
 }

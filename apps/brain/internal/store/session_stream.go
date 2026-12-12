@@ -32,6 +32,28 @@ func (s *Store) AppendRunEvent(ctx context.Context, arg db.AppendRunEventParams)
 	return seq, err
 }
 
+// AppendPostEvent writes one of a run's events that is also a post, what an
+// agent said to its conversation, with the post in the same transaction:
+// numbered as the event, never one without the other. No row is a run this
+// worker no longer holds, as for any event.
+func (s *Store) AppendPostEvent(ctx context.Context, arg db.AppendRunEventParams, kind, text string) (int32, error) {
+	var seq int32
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if _, err := q.LockRunSession(ctx, arg.RunID); err != nil {
+			return err
+		}
+		var err error
+		if seq, err = q.AppendRunEvent(ctx, arg); err != nil {
+			return err
+		}
+		if err := insertPost(ctx, q, arg.RunID, seq, kind, text); err != nil {
+			return fmt.Errorf("keep what run %s said: %w", arg.RunID, err)
+		}
+		return nil
+	})
+	return seq, err
+}
+
 // RequestRunCancel cancels a queued or waiting run at once, with every child
 // it left running or waiting, and flags a running one for its worker. Each run it ends says so
 // with a finished event, since no worker is there to write one, and what a

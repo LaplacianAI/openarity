@@ -5275,13 +5275,15 @@ type Session struct {
 	// team's, a `direct` is one person's.
 	Kind SessionKind `json:"kind" yaml:"kind"`
 
-	// LastMessage The newest message's text, cut to 140 characters where a
-	// character starts and ended with `…` when it was cut. Null with no
-	// messages. It is a stranger's text, and is rendered as text. Sent by
-	// the lists only.
+	// LastMessage The newest thing said, by a person or an agent's post, cut to 140
+	// characters where a character starts and ended with `…` when it was
+	// cut. Null when nothing was said. It may be a stranger's text, and
+	// is rendered as text. Sent by the lists only.
 	LastMessage *string `json:"last_message,omitempty" yaml:"last_message,omitempty"`
 
-	// LastMessageAt The order these are listed in
+	// LastMessageAt When a person last wrote in it, or when it started if no one has
+	// yet, and the order these are listed in. An agent's post does not
+	// move it, though it may be what `last_message` shows.
 	LastMessageAt time.Time `json:"last_message_at" yaml:"last_message_at"`
 
 	// LatestRunStatus How the newest top-level run in this session stands, and null
@@ -7638,9 +7640,12 @@ type ClientInterface interface {
 	// Hidden means absent, not redacted: nothing here says how many
 	// conversations were left out.
 	//
-	// Most recently spoken in first. Each item carries `channel_name`,
-	// `participant`, `last_message` and `latest_run_status`, as on the
-	// team's list, so the two never disagree about a row.
+	// Newest first, by when a person last wrote in each, or when it
+	// started if no one has yet: an agent's post shows as
+	// `last_message` but does not move a session up. Each item carries
+	// `channel_name`, `participant`, `last_message` and
+	// `latest_run_status`, as on the team's list, so the two never
+	// disagree about a row.
 	//
 	// Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 	ListChannelSessions(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8750,9 +8755,12 @@ type ClientInterface interface {
 	// participant's own, plus everything if the caller holds
 	// `session:read_all`.
 	//
-	// Most recently spoken in first. Each item carries `channel_name`,
-	// `participant`, `last_message` and `latest_run_status`, so a list can
-	// be read without opening each session.
+	// Newest first, by when a person last wrote in each, or when it
+	// started if no one has yet: an agent's post shows as
+	// `last_message` but does not move a session up. Each item carries
+	// `channel_name`, `participant`, `last_message` and
+	// `latest_run_status`, so a list can be read without opening each
+	// session.
 	//
 	// A value outside a filter's set is a 400, not an ignored filter. A
 	// cursor is only meaningful with the filters it was issued under.
@@ -10709,9 +10717,12 @@ func (c *Client) ListPendingSenders(ctx context.Context, id TeamID, channelID Ch
 // Hidden means absent, not redacted: nothing here says how many
 // conversations were left out.
 //
-// Most recently spoken in first. Each item carries `channel_name`,
-// `participant`, `last_message` and `latest_run_status`, as on the
-// team's list, so the two never disagree about a row.
+// Newest first, by when a person last wrote in each, or when it
+// started if no one has yet: an agent's post shows as
+// `last_message` but does not move a session up. Each item carries
+// `channel_name`, `participant`, `last_message` and
+// `latest_run_status`, as on the team's list, so the two never
+// disagree about a row.
 //
 // Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 func (c *Client) ListChannelSessions(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12652,9 +12663,12 @@ func (c *Client) ListTeamPendingSenders(ctx context.Context, id TeamID, params *
 // participant's own, plus everything if the caller holds
 // `session:read_all`.
 //
-// Most recently spoken in first. Each item carries `channel_name`,
-// `participant`, `last_message` and `latest_run_status`, so a list can
-// be read without opening each session.
+// Newest first, by when a person last wrote in each, or when it
+// started if no one has yet: an agent's post shows as
+// `last_message` but does not move a session up. Each item carries
+// `channel_name`, `participant`, `last_message` and
+// `latest_run_status`, so a list can be read without opening each
+// session.
 //
 // A value outside a filter's set is a 400, not an ignored filter. A
 // cursor is only meaningful with the filters it was issued under.
@@ -21726,9 +21740,12 @@ type ClientWithResponsesInterface interface {
 	// Hidden means absent, not redacted: nothing here says how many
 	// conversations were left out.
 	//
-	// Most recently spoken in first. Each item carries `channel_name`,
-	// `participant`, `last_message` and `latest_run_status`, as on the
-	// team's list, so the two never disagree about a row.
+	// Newest first, by when a person last wrote in each, or when it
+	// started if no one has yet: an agent's post shows as
+	// `last_message` but does not move a session up. Each item carries
+	// `channel_name`, `participant`, `last_message` and
+	// `latest_run_status`, as on the team's list, so the two never
+	// disagree about a row.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -22928,9 +22945,12 @@ type ClientWithResponsesInterface interface {
 	// participant's own, plus everything if the caller holds
 	// `session:read_all`.
 	//
-	// Most recently spoken in first. Each item carries `channel_name`,
-	// `participant`, `last_message` and `latest_run_status`, so a list can
-	// be read without opening each session.
+	// Newest first, by when a person last wrote in each, or when it
+	// started if no one has yet: an agent's post shows as
+	// `last_message` but does not move a session up. Each item carries
+	// `channel_name`, `participant`, `last_message` and
+	// `latest_run_status`, so a list can be read without opening each
+	// session.
 	//
 	// A value outside a filter's set is a 400, not an ignored filter. A
 	// cursor is only meaningful with the filters it was issued under.
@@ -31040,9 +31060,12 @@ func (c *ClientWithResponses) ListPendingSendersWithResponse(ctx context.Context
 // Hidden means absent, not redacted: nothing here says how many
 // conversations were left out.
 //
-// Most recently spoken in first. Each item carries `channel_name`,
-// `participant`, `last_message` and `latest_run_status`, as on the
-// team's list, so the two never disagree about a row.
+// Newest first, by when a person last wrote in each, or when it
+// started if no one has yet: an agent's post shows as
+// `last_message` but does not move a session up. Each item carries
+// `channel_name`, `participant`, `last_message` and
+// `latest_run_status`, as on the team's list, so the two never
+// disagree about a row.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -32741,9 +32764,12 @@ func (c *ClientWithResponses) ListTeamPendingSendersWithResponse(ctx context.Con
 // participant's own, plus everything if the caller holds
 // `session:read_all`.
 //
-// Most recently spoken in first. Each item carries `channel_name`,
-// `participant`, `last_message` and `latest_run_status`, so a list can
-// be read without opening each session.
+// Newest first, by when a person last wrote in each, or when it
+// started if no one has yet: an agent's post shows as
+// `last_message` but does not move a session up. Each item carries
+// `channel_name`, `participant`, `last_message` and
+// `latest_run_status`, so a list can be read without opening each
+// session.
 //
 // A value outside a filter's set is a 400, not an ignored filter. A
 // cursor is only meaningful with the filters it was issued under.

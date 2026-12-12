@@ -1128,9 +1128,12 @@ paths:
         Hidden means absent, not redacted: nothing here says how many
         conversations were left out.
 
-        Most recently spoken in first. Each item carries `channel_name`,
-        `participant`, `last_message` and `latest_run_status`, as on the
-        team's list, so the two never disagree about a row.
+        Newest first, by when a person last wrote in each, or when it
+        started if no one has yet: an agent's post shows as
+        `last_message` but does not move a session up. Each item carries
+        `channel_name`, `participant`, `last_message` and
+        `latest_run_status`, as on the team's list, so the two never
+        disagree about a row.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -1164,9 +1167,12 @@ paths:
         participant's own, plus everything if the caller holds
         `session:read_all`.
 
-        Most recently spoken in first. Each item carries `channel_name`,
-        `participant`, `last_message` and `latest_run_status`, so a list can
-        be read without opening each session.
+        Newest first, by when a person last wrote in each, or when it
+        started if no one has yet: an agent's post shows as
+        `last_message` but does not move a session up. Each item carries
+        `channel_name`, `participant`, `last_message` and
+        `latest_run_status`, so a list can be read without opening each
+        session.
 
         A value outside a filter's set is a 400, not an ignored filter. A
         cursor is only meaningful with the filters it was issued under.
@@ -6674,7 +6680,10 @@ components:
         last_message_at:
           type: string
           format: date-time
-          description: The order these are listed in
+          description: |
+            When a person last wrote in it, or when it started if no one has
+            yet, and the order these are listed in. An agent's post does not
+            move it, though it may be what `last_message` shows.
         first_asked:
           type: string
           nullable: true
@@ -6703,10 +6712,10 @@ components:
           type: string
           nullable: true
           description: |
-            The newest message's text, cut to 140 characters where a
-            character starts and ended with `…` when it was cut. Null with no
-            messages. It is a stranger's text, and is rendered as text. Sent by
-            the lists only.
+            The newest thing said, by a person or an agent's post, cut to 140
+            characters where a character starts and ended with `…` when it was
+            cut. Null when nothing was said. It may be a stranger's text, and
+            is rendered as text. Sent by the lists only.
         latest_run_status:
           $ref: "#/components/schemas/RunStatus"
           description: |
