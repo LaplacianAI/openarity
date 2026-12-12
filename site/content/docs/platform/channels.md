@@ -307,10 +307,13 @@ delegate is at work, the message goes to that delegate, the deepest one
 working (the newest, when several work side by side), which reads it at its
 next step: it acts on it and answers you, or says it in its report when it
 is for the agent that handed it the work. A delegate that cannot reply to
-you cannot answer it itself. A delegate that ends before reading it,
-however it ends, hands it to that agent, which reads it next. A message
-sent to a run that is then cancelled is not answered, and the next run does
-not read it. Your messages are marked read in the order you sent them.
+you says what it means for you in its report, and the agent above it tells
+you. A delegate that ends before reading it, however it ends, cancelled
+too, hands it to that agent, which reads it next. When you cancel the whole
+run, what you sent before the cancel is not answered, and the next run does
+not read it; what you send after it, while the run is still stopping, is
+answered by a new run once it has stopped. Your messages are marked read in
+the order you sent them.
 Otherwise it starts a new run, and the run is in the conversation's list of
 runs like any other.
 

@@ -55,7 +55,7 @@ func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, err
 		ended := row.EndedChildren
 		if row.Status == "cancelled" {
 			ended = append(ended, row.ID)
-			if err := settleSteers(ctx, q, row.ID, row.ParentRunID, row.Status); err != nil {
+			if err := settleSteers(ctx, q, row.ID, row.ParentRunID, row.Status, row.CancelRequestedAt); err != nil {
 				return err
 			}
 		}

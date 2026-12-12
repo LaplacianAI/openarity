@@ -71,7 +71,7 @@ func (s *Store) FinishRunWithEvent(
 		}
 		// Before the leftovers are taken, and before its finished event, so
 		// a cancelled run's consumed event comes first.
-		if err := settleSteers(ctx, q, run.ID, run.ParentRunID, finish.Status); err != nil {
+		if err := settleSteers(ctx, q, run.ID, run.ParentRunID, finish.Status, run.CancelRequestedAt); err != nil {
 			return err
 		}
 		if _, err = q.AppendRunEvent(ctx, event); err != nil {
@@ -87,8 +87,12 @@ func (s *Store) FinishRunWithEvent(
 			return err
 		}
 		switch {
-		case !top || finish.Status == "cancelled":
+		case !top:
 			return nil
+		case finish.Status == "cancelled":
+			// Nothing is said for it; what was sent after the cancel was
+			// asked for is answered by a run of its own.
+			followUp, err = carryOn(ctx, q, run)
 		case run.ReplyToChannel:
 			followUp, err = answerChannel(ctx, q, run, finish, silent)
 		default:
@@ -120,13 +124,28 @@ func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) 
 	if len(left) == 0 {
 		return uuid.Nil, nil
 	}
+	return startFollowUp(ctx, q, run, left)
+}
+
+// startFollowUp starts the run that answers left, the steers run never read:
+// a channel's run for a channel's conversation, which answers there, and
+// otherwise the same kind of run in the same transcript.
+func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.TakeLeftoverSteersRow) (uuid.UUID, error) {
 	texts := make([]string, len(left))
 	for i, l := range left {
 		texts[i] = l.Text
 	}
-	next, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{
-		ID: uuid.New(), After: run.ID, Input: strings.Join(texts, "\n"),
-	})
+	input := strings.Join(texts, "\n")
+	if run.ReplyToChannel {
+		id := uuid.New()
+		if _, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
+			ID: id, TeamID: run.TeamID, SessionID: run.SessionID, UserID: run.UserID, Input: input,
+		}); err != nil {
+			return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
+		}
+		return id, nil
+	}
+	next, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: uuid.New(), After: run.ID, Input: input})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
 	}
@@ -145,16 +164,8 @@ func answerChannel(ctx context.Context, q *db.Queries, run db.Run, finish db.Fin
 	var unreadSince *time.Time
 	if len(left) > 0 {
 		unreadSince = &left[0].CreatedAt
-		texts := make([]string, len(left))
-		for i, l := range left {
-			texts[i] = l.Text
-		}
-		followUp = uuid.New()
-		if _, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
-			ID: followUp, TeamID: run.TeamID, SessionID: run.SessionID, UserID: run.UserID,
-			Input: strings.Join(texts, "\n"),
-		}); err != nil {
-			return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
+		if followUp, err = startFollowUp(ctx, q, run, left); err != nil {
+			return uuid.Nil, err
 		}
 	}
 
@@ -212,28 +223,33 @@ func endApprovals(ctx context.Context, q *db.Queries, root uuid.UUID) error {
 }
 
 // settleSteers deals with what was steered to an ended run's tree and never
-// read. A delegate's, its own and its delegates', go to its parent, which
-// reads them next. A root's delegates' become its own, answered or carried on
-// with its leftovers (TakeLeftoverSteers). A cancelled root's are dropped, its
-// own too, and the messages behind them ended as read by it: a run stopped on
-// purpose answers nothing (as the reply it writes none), and the
-// conversation's next run, which shares the root's transcript key, must not
-// read or be credited with them.
-func settleSteers(ctx context.Context, q *db.Queries, id uuid.UUID, parent *uuid.UUID, status string) error {
-	switch {
-	case parent != nil:
+// read. The cases go in this order, as a cancelled delegate is a delegate:
+//   - a delegate's (finished or cancelled), its own and its delegates', go to
+//     its parent, which reads them next;
+//   - a cancelled root drops its tree's sent up to cancelAt, its own too, and
+//     ends the messages behind them as read by it: a run stopped on purpose
+//     answers nothing (as the reply it writes none), and the conversation's
+//     next run, which shares the root's transcript key, must not read or be
+//     credited with them. Those sent after the cancel was asked for become
+//     its own, and a follow-up answers them (FinishRunWithEvent's carryOn);
+//     no cancelAt drops them all;
+//   - any other root's delegates' become its own, answered or carried on
+//     with its leftovers (TakeLeftoverSteers).
+func settleSteers(
+	ctx context.Context, q *db.Queries, id uuid.UUID, parent *uuid.UUID, status string, cancelAt *time.Time,
+) error {
+	if parent != nil {
 		return handSteersUp(ctx, q, db.HandSteersUpParams{FromID: id, WithSelf: true, ToID: *parent})
-	case status == "cancelled":
-		if err := q.DeleteTreeSteers(ctx, id); err != nil {
+	}
+	if status == "cancelled" {
+		if err := q.DeleteTreeSteers(ctx, db.DeleteTreeSteersParams{RootID: id, UpTo: cancelAt}); err != nil {
 			return fmt.Errorf("drop the steers of cancelled run %s: %w", id, err)
 		}
-		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: id}); err != nil {
+		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: id, ReceivedBy: cancelAt}); err != nil {
 			return fmt.Errorf("end the messages sent to cancelled run %s: %w", id, err)
 		}
-		return nil
-	default:
-		return handSteersUp(ctx, q, db.HandSteersUpParams{FromID: id, ToID: id})
 	}
+	return handSteersUp(ctx, q, db.HandSteersUpParams{FromID: id, ToID: id})
 }
 
 func handSteersUp(ctx context.Context, q *db.Queries, arg db.HandSteersUpParams) error {

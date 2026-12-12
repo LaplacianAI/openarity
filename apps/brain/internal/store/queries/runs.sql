@@ -311,13 +311,16 @@ WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN bel
                   WHERE sqlc.narg('only_ids')::uuid[] IS NULL OR r.id = ANY(sqlc.narg('only_ids')::uuid[]))
   AND session <> (SELECT session FROM target);
 
--- A cancelled tree's steers, dropped: nobody reads for a run stopped on
--- purpose, and the conversation's next run must not read a message sent to
--- this one. The root's transcript key is the session's, so its own go too.
+-- A cancelled tree's steers sent up to its cancel, dropped: nobody reads for
+-- a run stopped on purpose, and the conversation's next run must not read a
+-- message sent to this one. The root's transcript key is the session's, so
+-- its own go too. One sent after the cancel was asked for stays, for the run
+-- that answers it next; no up_to drops them all.
 -- name: DeleteTreeSteers :exec
 DELETE FROM agent_steers
 WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
-                  WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
+                  WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
+  AND (sqlc.narg('up_to')::timestamptz IS NULL OR created_at <= sqlc.narg('up_to')::timestamptz);
 
 -- The steers a tree's loops have not yet taken, after the one last answered
 -- beside its root (aside.go): read, not taken, so the run each was steered to

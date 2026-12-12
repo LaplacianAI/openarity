@@ -656,13 +656,21 @@ const deleteTreeSteers = `-- name: DeleteTreeSteers :exec
 DELETE FROM agent_steers
 WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
                   WHERE r.root_run_id = $1::uuid)
+  AND ($2::timestamptz IS NULL OR created_at <= $2::timestamptz)
 `
 
-// A cancelled tree's steers, dropped: nobody reads for a run stopped on
-// purpose, and the conversation's next run must not read a message sent to
-// this one. The root's transcript key is the session's, so its own go too.
-func (q *Queries) DeleteTreeSteers(ctx context.Context, rootID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteTreeSteers, rootID)
+type DeleteTreeSteersParams struct {
+	RootID uuid.UUID
+	UpTo   *time.Time
+}
+
+// A cancelled tree's steers sent up to its cancel, dropped: nobody reads for
+// a run stopped on purpose, and the conversation's next run must not read a
+// message sent to this one. The root's transcript key is the session's, so
+// its own go too. One sent after the cancel was asked for stays, for the run
+// that answers it next; no up_to drops them all.
+func (q *Queries) DeleteTreeSteers(ctx context.Context, arg DeleteTreeSteersParams) error {
+	_, err := q.db.Exec(ctx, deleteTreeSteers, arg.RootID, arg.UpTo)
 	return err
 }
 

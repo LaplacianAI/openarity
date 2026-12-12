@@ -55,6 +55,39 @@ func endRun(t *testing.T, s *Store, id uuid.UUID, status string) uuid.UUID {
 	return followUp
 }
 
+// makeWaiting parks a run as a run waiting for a person is parked.
+func makeWaiting(t *testing.T, s *Store, id uuid.UUID) {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
+		waiting_since = now() WHERE id = $1`, id); err != nil {
+		t.Fatalf("park %s: %v", id, err)
+	}
+}
+
+// readerOf is the run a message is read by, or nil.
+func readerOf(t *testing.T, s *Store, message uuid.UUID) *uuid.UUID {
+	t.Helper()
+	var by *uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `SELECT consumed_by FROM messages WHERE id = $1`, message).Scan(&by); err != nil {
+		t.Fatalf("read message %s: %v", message, err)
+	}
+	return by
+}
+
+// eventKinds are a run's events' kinds, in order.
+func eventKinds(t *testing.T, s *Store, run uuid.UUID) []string {
+	t.Helper()
+	rows, err := s.pool.Query(t.Context(), `SELECT kind FROM run_events WHERE run_id = $1 ORDER BY seq`, run)
+	if err != nil {
+		t.Fatalf("read events: %v", err)
+	}
+	kinds, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("read events: %v", err)
+	}
+	return kinds
+}
+
 // treeOf is a running root with a running delegate and, below it, a running
 // grandchild.
 func treeOf(t *testing.T, s *Store, team string) (root, child, grandchild db.Run) {
@@ -70,46 +103,51 @@ func treeOf(t *testing.T, s *Store, team string) (root, child, grandchild db.Run
 
 // A message goes to the deepest running run of the tree, the newest of
 // those at one depth; with none running, to the root. No root, no steer.
+// The cases run in order on one tree, each changing it for the next.
 func TestAMessageGoesToTheDeepestRunningRun(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
 	root := createRun(t, s, f)
 	claim(t, s, root.ID, "w1")
-	if key := steerTree(t, s, root, "alone"); key != *root.Transcript {
-		t.Errorf("with no delegate the steer went to %q, want the root's %q", key, *root.Transcript)
-	}
-
 	clerk := insertAgent(t, s, f.team, "clerk")
-	child := mustStartChild(t, s, root, clerk, "c1")
-	grandchild := mustStartChild(t, s, child, f.agent, "c2")
-	if key := steerTree(t, s, root, "deep"); key != grandchild.ID.String() {
-		t.Errorf("the steer went to %q, want the grandchild", key)
-	}
+	var child, sibling db.Run
 
-	endRun(t, s, grandchild.ID, "succeeded")
-	sibling := mustStartChild(t, s, root, clerk, "c3")
-	if key := steerTree(t, s, root, "newest"); key != sibling.ID.String() {
-		t.Errorf("the steer went to %q, want the newest delegate at the deepest depth", key)
-	}
-
-	for _, id := range []uuid.UUID{child.ID, sibling.ID} {
-		if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-			waiting_since = now() WHERE id = $1`, id); err != nil {
-			t.Fatal(err)
+	t.Run("no delegate: the root", func(t *testing.T) {
+		if key := steerTree(t, s, root, "alone"); key != *root.Transcript {
+			t.Errorf("the steer went to %q, want the root's %q", key, *root.Transcript)
 		}
-	}
-	if key := steerTree(t, s, root, "waiting"); key != *root.Transcript {
-		t.Errorf("with every delegate waiting the steer went to %q, want the root", key)
-	}
-
-	_, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: uuid.New(), Text: "nobody"})
-	if !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("steering no tree: err = %v, want no row", err)
-	}
-	if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"alone", "waiting"}) {
-		t.Errorf("the root holds %q", got)
-	}
+	})
+	t.Run("the deepest running", func(t *testing.T) {
+		child = mustStartChild(t, s, root, clerk, "c1")
+		grandchild := mustStartChild(t, s, child, f.agent, "c2")
+		if key := steerTree(t, s, root, "deep"); key != grandchild.ID.String() {
+			t.Errorf("the steer went to %q, want the grandchild", key)
+		}
+		endRun(t, s, grandchild.ID, "succeeded")
+	})
+	t.Run("the newest at the deepest depth", func(t *testing.T) {
+		sibling = mustStartChild(t, s, root, clerk, "c3")
+		if key := steerTree(t, s, root, "newest"); key != sibling.ID.String() {
+			t.Errorf("the steer went to %q, want the newest delegate", key)
+		}
+	})
+	t.Run("every delegate waiting: the root", func(t *testing.T) {
+		makeWaiting(t, s, child.ID)
+		makeWaiting(t, s, sibling.ID)
+		if key := steerTree(t, s, root, "waiting"); key != *root.Transcript {
+			t.Errorf("the steer went to %q, want the root", key)
+		}
+		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"alone", "waiting"}) {
+			t.Errorf("the root holds %q", got)
+		}
+	})
+	t.Run("no such root: no steer", func(t *testing.T) {
+		_, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: uuid.New(), Text: "nobody"})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("err = %v, want no row", err)
+		}
+	})
 }
 
 // A delegate that finishes hands what it and the runs below it never read to
@@ -223,23 +261,69 @@ func TestACancelledRootDropsItsTreesSteers(t *testing.T) {
 			t.Errorf("%s still holds %q", key, got)
 		}
 	}
-	var by *uuid.UUID
-	if err := s.pool.QueryRow(t.Context(), `SELECT consumed_by FROM messages WHERE id = $1`, sent).Scan(&by); err != nil {
-		t.Fatal(err)
-	}
-	if by == nil || *by != root.ID {
+	if by := readerOf(t, s, sent); by == nil || *by != root.ID {
 		t.Errorf("the message is read by %v, want the cancelled root", by)
 	}
-	var kinds []string
-	rows, err := s.pool.Query(t.Context(), `SELECT kind FROM run_events WHERE run_id = $1 ORDER BY seq`, root.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kinds, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
-		t.Fatal(err)
-	}
+	kinds := eventKinds(t, s, root.ID)
 	if len(kinds) < 2 || kinds[len(kinds)-2] != "consumed" || kinds[len(kinds)-1] != "finished" {
 		t.Errorf("the run's last events are %q, want consumed then finished", kinds)
+	}
+}
+
+// A message sent after the cancel was asked for, before the worker ended the
+// run, is not dropped with it: a follow-up run answers it, once the cancelled
+// run has ended, and is credited with it. What came before the cancel is
+// still dropped.
+func TestAMessageSentAfterTheCancelStartsARunOfItsOwn(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	c := newConversation(t, s, "cancel-window")
+	root := c.working(t, s, "m1")
+	child := delegateOf(t, s, root, "billing")
+	before := c.says(t, s, "m2", "stop that")
+	if err := s.MarkMessageAsks(t.Context(), before); err != nil {
+		t.Fatal(err)
+	}
+	steerTree(t, s, root, "stop that")
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	// Apart on the database's clock: the first message well before the
+	// cancel, the cancel before the second.
+	for q, arg := range map[string]any{
+		`UPDATE agent_steers SET created_at = now() - interval '10 seconds' WHERE session = $1`: child.String(),
+		`UPDATE runs SET cancel_requested_at = now() - interval '5 seconds' WHERE id = $1`:      root.ID,
+		`UPDATE messages SET received_at = now() - interval '10 seconds' WHERE id = $1`:         before,
+	} {
+		if _, err := s.pool.Exec(t.Context(), q, arg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := c.says(t, s, "m3", "do the summary instead")
+	if err := s.MarkMessageAsks(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	if key := steerTree(t, s, root, "do the summary instead"); key != child.String() {
+		t.Fatalf("the steer went to %q, want the delegate still at work", key)
+	}
+
+	followUp := endChannelRun(t, s, root.ID, "cancelled", "", "")
+	if followUp == uuid.Nil {
+		t.Fatal("no run for the message sent after the cancel")
+	}
+	if r := statusOf(t, s, followUp); r.Input != "do the summary instead" {
+		t.Errorf("the follow-up's input is %q, want only the later message", r.Input)
+	}
+	if by := readerOf(t, s, before); by == nil || *by != root.ID {
+		t.Errorf("the earlier message is read by %v, want the cancelled root", by)
+	}
+	if by := readerOf(t, s, after); by == nil || *by != followUp {
+		t.Errorf("the later message is read by %v, want the follow-up", by)
+	}
+	for _, key := range []string{*root.Transcript, child.String()} {
+		if got := steersAt(t, s, key); len(got) != 0 {
+			t.Errorf("%s still holds %q", key, got)
+		}
 	}
 }
 
@@ -278,10 +362,7 @@ func TestACancelledDelegateHandsItsSteersToItsParent(t *testing.T) {
 	s := queryStore(t)
 	root, child, grandchild := treeOf(t, s, "platform")
 	endRun(t, s, grandchild.ID, "succeeded")
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-		waiting_since = now() WHERE id = $1`, child.ID); err != nil {
-		t.Fatal(err)
-	}
+	makeWaiting(t, s, child.ID)
 	addSteer(t, s, child.ID, "not that one")
 
 	if got, err := s.RequestRunCancel(t.Context(), child.ID); err != nil || got.Status != "cancelled" {
@@ -299,17 +380,22 @@ func TestAReapHandsUpOnlyTheReapedRunsSteers(t *testing.T) {
 	s := queryStore(t)
 	root, child, grandchild := treeOf(t, s, "platform")
 	waiting := mustStartChild(t, s, root, *child.AgentID, "c9")
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-		waiting_since = now() WHERE id = $1`, waiting.ID); err != nil {
-		t.Fatal(err)
-	}
+	makeWaiting(t, s, waiting.ID)
 	addSteer(t, s, waiting.ID, "held")
 	addSteer(t, s, grandchild.ID, "reaped")
 
-	for range 2 {
-		if _, err := s.ReapChildren(t.Context(), db.ReapChildrenParams{ParentID: root.ID, Reason: "resumed"}); err != nil {
-			t.Fatalf("ReapChildren: %v", err)
-		}
+	reaped, err := s.ReapChildren(t.Context(), db.ReapChildrenParams{ParentID: root.ID, Reason: "resumed"})
+	if err != nil {
+		t.Fatalf("ReapChildren: %v", err)
+	}
+	if got, want := sortedIDs(reaped...), sortedIDs(child.ID, grandchild.ID); !slices.Equal(got, want) {
+		t.Fatalf("reaped %v, want the running child and its child", got)
+	}
+	if again, err := s.ReapChildren(t.Context(), db.ReapChildrenParams{ParentID: root.ID, Reason: "resumed"}); err != nil || len(again) != 0 {
+		t.Fatalf("a second reap = %v, %v; want nothing", again, err)
+	}
+	if got := statusOf(t, s, waiting.ID).Status; got != "waiting" {
+		t.Errorf("the waiting child is %s, want still waiting", got)
 	}
 	if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"reaped"}) {
 		t.Errorf("the root holds %q, want only the reaped run's", got)

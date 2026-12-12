@@ -2367,10 +2367,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   cancel, hands its own and its subtree's to its parent; a root's finish
   takes its delegates' before its leftovers are carried on; and a reap hands
   the reaped runs' (only theirs: a waiting child left keeps its own) to the
-  parent, or past it once it has ended. A cancelled root drops its tree's,
+  parent, or past it once it has ended.
+
+  A cancelled root drops its tree's steers sent up to `cancel_requested_at`,
   its own too, and ends the messages behind them as read by it, before its
   finished event: it answers nothing, and the next run in the conversation,
-  which shares its transcript key, must not read or be credited with them. Each runs under the session's lock, which the inbox takes too, so
+  which shares its transcript key, must not read or be credited with them.
+  What arrives after the cancel was asked for, while the worker is still
+  stopping the run, still goes to the tree (one writer per transcript, so
+  no second run starts beside it) and is carried on to a follow-up run once
+  the cancelled one has ended: "cancel, then do this instead" is answered.
+  Rejected: skipping a cancel-requested run in `ActiveSessionRun`, which
+  would start a second run writing the session's transcript while the first
+  still saves its last turn. Each runs under the session's lock, which the inbox takes too, so
   a steer cannot land on a run that ends unseen. Side answers read the
   whole tree's unread steers (`UnreadSteers` by root), so a message that
   waits on a delegate in a long call is still answered beside it, and its
