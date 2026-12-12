@@ -606,6 +606,10 @@ func (f failing) AppendRunEvent(context.Context, db.AppendRunEventParams) (int32
 	return 0, f.err
 }
 
+func (f failing) AppendPostEvent(context.Context, db.AppendRunEventParams, string, string) (int32, error) {
+	return 0, f.err
+}
+
 func (f failing) AddRunUsage(context.Context, db.AddRunUsageParams) (int64, error) {
 	return 0, f.err
 }

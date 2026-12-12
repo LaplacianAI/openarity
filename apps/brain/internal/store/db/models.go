@@ -167,6 +167,21 @@ type CodeCell struct {
 	StartedAt time.Time
 }
 
+type Conversation struct {
+	SessionID  uuid.UUID
+	SessionSeq *int64
+	At         time.Time
+	MessageID  uuid.UUID
+	UserID     uuid.UUID
+	RunID      *uuid.UUID
+	AgentID    *uuid.UUID
+	Agent      string
+	Kind       string
+	Who        string
+	Text       string
+	Mentions   []byte
+}
+
 type DeletedObject struct {
 	ObjectKey      string
 	TeamID         uuid.UUID
@@ -522,6 +537,19 @@ type PendingSender struct {
 type Permission struct {
 	Name        string
 	Description string
+}
+
+type Post struct {
+	ID         uuid.UUID
+	SessionID  uuid.UUID
+	SessionSeq int64
+	RunID      uuid.UUID
+	EventSeq   int32
+	AgentID    *uuid.UUID
+	AgentName  string
+	Kind       string
+	Text       string
+	CreatedAt  time.Time
 }
 
 type Proposal struct {

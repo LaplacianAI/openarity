@@ -426,7 +426,12 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			posted = len(rows)
 		}
 		if len(said) > 1 || posted > 0 {
-			h := historyTool(b.store, run.SessionID)
+			// Its own posts are "you" by its id; an agent since deleted has none.
+			self := uuid.Nil
+			if run.AgentID != nil {
+				self = *run.AgentID
+			}
+			h := historyTool(b.store, run.SessionID, self)
 			built.reads[h.Name] = true
 			built.Spec.Tools = append(built.Spec.Tools, h)
 		}
