@@ -79,7 +79,8 @@ type AddSteerParams struct {
 
 // A message for a run that is already working, under the transcript its loop
 // takes steers from before every request: the session's, or a run from before
-// shared transcripts its own id.
+// shared transcripts its own id. Every steer query keys a run so,
+// coalesce(transcript, id::text): keep them in step.
 func (q *Queries) AddSteer(ctx context.Context, arg AddSteerParams) error {
 	_, err := q.db.Exec(ctx, addSteer, arg.Text, arg.RunID)
 	return err
@@ -651,6 +652,20 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 	return i, err
 }
 
+const deleteTreeSteers = `-- name: DeleteTreeSteers :exec
+DELETE FROM agent_steers
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+                  WHERE r.root_run_id = $1::uuid)
+`
+
+// A cancelled tree's steers, dropped: nobody reads for a run stopped on
+// purpose, and the conversation's next run must not read a message sent to
+// this one. The root's transcript key is the session's, so its own go too.
+func (q *Queries) DeleteTreeSteers(ctx context.Context, rootID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTreeSteers, rootID)
+	return err
+}
+
 const finishRun = `-- name: FinishRun :execrows
 UPDATE runs SET
     status      = $1::text,
@@ -799,34 +814,43 @@ func (q *Queries) GetRunVisible(ctx context.Context, arg GetRunVisibleParams) (R
 const handSteersUp = `-- name: HandSteersUp :exec
 WITH RECURSIVE below AS (
     SELECT id FROM runs
-    WHERE parent_run_id = $1::uuid
-       OR ($2::bool AND id = $1::uuid)
-    UNION
+    WHERE parent_run_id = $2::uuid
+       OR ($3::bool AND id = $2::uuid)
+    UNION ALL
     SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
 ), target AS (
-    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = $3::uuid
+    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = $4::uuid
 )
 UPDATE agent_steers SET session = (SELECT session FROM target)
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id)
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id
+                  WHERE $1::uuid[] IS NULL OR r.id = ANY($1::uuid[]))
   AND session <> (SELECT session FROM target)
 `
 
 type HandSteersUpParams struct {
+	OnlyIds  []uuid.UUID
 	FromID   uuid.UUID
 	WithSelf bool
 	ToID     uuid.UUID
 }
 
 // Steers no run beneath one will read, handed to the run that will: those of
-// every run below from_id, and of from_id itself with with_self, go to to_id.
-// A delegate that ends hands its own and its delegates' to its parent; a root
-// that ends, or a run whose delegates are reaped, takes its delegates'. A
-// message sent to the run doing the work is so never lost to that run ending
-// first, however it ends, and keeps its place: the steer keeps its id. The key
-// is AddSteer's, coalesce(transcript, id::text); a delegate has no transcript
-// of its own, so its key is its id, never its root's.
+// every run below from_id, and of from_id itself with with_self, go to to_id;
+// with only_ids, only those runs' (a reap's), the walk still going through
+// the rest. A delegate that ends hands its own and its delegates' to its
+// parent; a root that ends takes its delegates'; a reap hands the reaped
+// runs' to the run carrying on. A message sent to the run doing the work is
+// so never lost to that run ending first, and keeps its place: the steer
+// keeps its id. The key is AddSteer's, coalesce(transcript, id::text); a
+// delegate has no transcript of its own, so its key is its id, never its
+// root's.
 func (q *Queries) HandSteersUp(ctx context.Context, arg HandSteersUpParams) error {
-	_, err := q.db.Exec(ctx, handSteersUp, arg.FromID, arg.WithSelf, arg.ToID)
+	_, err := q.db.Exec(ctx, handSteersUp,
+		arg.OnlyIds,
+		arg.FromID,
+		arg.WithSelf,
+		arg.ToID,
+	)
 	return err
 }
 

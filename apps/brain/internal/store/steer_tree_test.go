@@ -197,10 +197,55 @@ func TestARootThatEndsCarriesOnItsDelegatesSteers(t *testing.T) {
 	}
 }
 
-// A cancelled tree keeps what its delegates were sent where the root's own
-// would be, for the conversation's next run; a running run only flagged
-// hands nothing yet.
-func TestACancelledTreeHandsItsSteersToTheRoot(t *testing.T) {
+// A root its worker ends as cancelled drops its tree's steers, its own
+// too, and ends the messages behind them as read by it: the conversation's
+// next run reads none of them and is credited with none.
+func TestACancelledRootDropsItsTreesSteers(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	c := newConversation(t, s, "cancelled-tree")
+	root := c.working(t, s, "m1")
+	child := delegateOf(t, s, root, "billing")
+	sent := c.says(t, s, "m2", "stop that")
+	if err := s.MarkMessageAsks(t.Context(), sent); err != nil {
+		t.Fatal(err)
+	}
+	if key := steerTree(t, s, root, "stop that"); key != child.String() {
+		t.Fatalf("the steer went to %q, want the delegate", key)
+	}
+	addSteer(t, s, root.ID, "and this")
+
+	if followUp := endChannelRun(t, s, root.ID, "cancelled", "", ""); followUp != uuid.Nil {
+		t.Errorf("a cancelled run started follow-up %s", followUp)
+	}
+	for _, key := range []string{*root.Transcript, child.String()} {
+		if got := steersAt(t, s, key); len(got) != 0 {
+			t.Errorf("%s still holds %q", key, got)
+		}
+	}
+	var by *uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `SELECT consumed_by FROM messages WHERE id = $1`, sent).Scan(&by); err != nil {
+		t.Fatal(err)
+	}
+	if by == nil || *by != root.ID {
+		t.Errorf("the message is read by %v, want the cancelled root", by)
+	}
+	var kinds []string
+	rows, err := s.pool.Query(t.Context(), `SELECT kind FROM run_events WHERE run_id = $1 ORDER BY seq`, root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kinds, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		t.Fatal(err)
+	}
+	if len(kinds) < 2 || kinds[len(kinds)-2] != "consumed" || kinds[len(kinds)-1] != "finished" {
+		t.Errorf("the run's last events are %q, want consumed then finished", kinds)
+	}
+}
+
+// A queued tree cancelled at once drops its steers as a cancelled root does;
+// a running one, only flagged, hands nothing until its worker ends it.
+func TestACancelledQueuedTreeDropsItsSteers(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	root, child, _ := treeOf(t, s, "platform")
@@ -210,7 +255,7 @@ func TestACancelledTreeHandsItsSteersToTheRoot(t *testing.T) {
 		t.Fatalf("cancel: %v", err)
 	}
 	if got := steersAt(t, s, child.ID.String()); !slices.Equal(got, []string{"stop that"}) {
-		t.Errorf("a flagged run's delegate holds %q; its worker hands it up as it ends", got)
+		t.Errorf("a flagged run's delegate holds %q; its worker settles it as it ends", got)
 	}
 
 	age(t, s, root.ID, "heartbeat_at", 3600)
@@ -220,8 +265,57 @@ func TestACancelledTreeHandsItsSteersToTheRoot(t *testing.T) {
 	if got, err := s.RequestRunCancel(t.Context(), root.ID); err != nil || got.Status != "cancelled" {
 		t.Fatalf("cancel = %s, %v", got.Status, err)
 	}
-	if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"stop that"}) {
+	for _, key := range []string{*root.Transcript, child.ID.String()} {
+		if got := steersAt(t, s, key); len(got) != 0 {
+			t.Errorf("%s still holds %q", key, got)
+		}
+	}
+}
+
+// A delegate cancelled on its own hands what it was sent to its parent.
+func TestACancelledDelegateHandsItsSteersToItsParent(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, grandchild := treeOf(t, s, "platform")
+	endRun(t, s, grandchild.ID, "succeeded")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
+		waiting_since = now() WHERE id = $1`, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	addSteer(t, s, child.ID, "not that one")
+
+	if got, err := s.RequestRunCancel(t.Context(), child.ID); err != nil || got.Status != "cancelled" {
+		t.Fatalf("cancel = %s, %v", got.Status, err)
+	}
+	if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"not that one"}) {
 		t.Errorf("the root holds %q, want the delegate's message", got)
+	}
+}
+
+// A reap hands up only what the reaped runs were sent: a waiting child it
+// leaves keeps its own, and a reap of nothing moves nothing.
+func TestAReapHandsUpOnlyTheReapedRunsSteers(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, grandchild := treeOf(t, s, "platform")
+	waiting := mustStartChild(t, s, root, *child.AgentID, "c9")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
+		waiting_since = now() WHERE id = $1`, waiting.ID); err != nil {
+		t.Fatal(err)
+	}
+	addSteer(t, s, waiting.ID, "held")
+	addSteer(t, s, grandchild.ID, "reaped")
+
+	for range 2 {
+		if _, err := s.ReapChildren(t.Context(), db.ReapChildrenParams{ParentID: root.ID, Reason: "resumed"}); err != nil {
+			t.Fatalf("ReapChildren: %v", err)
+		}
+	}
+	if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"reaped"}) {
+		t.Errorf("the root holds %q, want only the reaped run's", got)
+	}
+	if got := steersAt(t, s, waiting.ID.String()); !slices.Equal(got, []string{"held"}) {
+		t.Errorf("the waiting child holds %q, want its own", got)
 	}
 }
 

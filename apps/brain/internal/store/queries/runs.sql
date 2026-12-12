@@ -261,7 +261,8 @@ LIMIT 1;
 
 -- A message for a run that is already working, under the transcript its loop
 -- takes steers from before every request: the session's, or a run from before
--- shared transcripts its own id.
+-- shared transcripts its own id. Every steer query keys a run so,
+-- coalesce(transcript, id::text): keep them in step.
 -- name: AddSteer :exec
 INSERT INTO agent_steers (session, text)
 SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
@@ -286,26 +287,37 @@ WHERE r.id = coalesce(
 RETURNING session;
 
 -- Steers no run beneath one will read, handed to the run that will: those of
--- every run below from_id, and of from_id itself with with_self, go to to_id.
--- A delegate that ends hands its own and its delegates' to its parent; a root
--- that ends, or a run whose delegates are reaped, takes its delegates'. A
--- message sent to the run doing the work is so never lost to that run ending
--- first, however it ends, and keeps its place: the steer keeps its id. The key
--- is AddSteer's, coalesce(transcript, id::text); a delegate has no transcript
--- of its own, so its key is its id, never its root's.
+-- every run below from_id, and of from_id itself with with_self, go to to_id;
+-- with only_ids, only those runs' (a reap's), the walk still going through
+-- the rest. A delegate that ends hands its own and its delegates' to its
+-- parent; a root that ends takes its delegates'; a reap hands the reaped
+-- runs' to the run carrying on. A message sent to the run doing the work is
+-- so never lost to that run ending first, and keeps its place: the steer
+-- keeps its id. The key is AddSteer's, coalesce(transcript, id::text); a
+-- delegate has no transcript of its own, so its key is its id, never its
+-- root's.
 -- name: HandSteersUp :exec
 WITH RECURSIVE below AS (
     SELECT id FROM runs
     WHERE parent_run_id = sqlc.arg('from_id')::uuid
        OR (sqlc.arg('with_self')::bool AND id = sqlc.arg('from_id')::uuid)
-    UNION
+    UNION ALL
     SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
 ), target AS (
     SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = sqlc.arg('to_id')::uuid
 )
 UPDATE agent_steers SET session = (SELECT session FROM target)
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id)
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id
+                  WHERE sqlc.narg('only_ids')::uuid[] IS NULL OR r.id = ANY(sqlc.narg('only_ids')::uuid[]))
   AND session <> (SELECT session FROM target);
+
+-- A cancelled tree's steers, dropped: nobody reads for a run stopped on
+-- purpose, and the conversation's next run must not read a message sent to
+-- this one. The root's transcript key is the session's, so its own go too.
+-- name: DeleteTreeSteers :exec
+DELETE FROM agent_steers
+WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+                  WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
 
 -- The steers a tree's loops have not yet taken, after the one last answered
 -- beside its root (aside.go): read, not taken, so the run each was steered to

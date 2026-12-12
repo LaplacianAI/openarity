@@ -69,12 +69,12 @@ func (s *Store) FinishRunWithEvent(
 		if n, err = q.FinishRun(ctx, finish); err != nil || n == 0 {
 			return err
 		}
-		if _, err = q.AppendRunEvent(ctx, event); err != nil {
+		// Before the leftovers are taken, and before its finished event, so
+		// a cancelled run's consumed event comes first.
+		if err := settleSteers(ctx, q, run.ID, run.ParentRunID, finish.Status); err != nil {
 			return err
 		}
-		// Before the leftovers are taken: what its delegates were sent and
-		// never read is the run's now, as is all of a delegate's its parent's.
-		if err := handSteersUp(ctx, q, run.ID, run.ParentRunID); err != nil {
+		if _, err = q.AppendRunEvent(ctx, event); err != nil {
 			return err
 		}
 		if top {
@@ -211,17 +211,34 @@ func endApprovals(ctx context.Context, q *db.Queries, root uuid.UUID) error {
 	return nil
 }
 
-// handSteersUp hands what was steered to an ended run's tree, and never read,
-// to the run that reads it next: a delegate's to its parent, a root's
-// delegates' to the root, whose leftovers are then answered or carried on
-// (TakeLeftoverSteers) as its own are. Steers keep their order.
-func handSteersUp(ctx context.Context, q *db.Queries, id uuid.UUID, parent *uuid.UUID) error {
-	arg := db.HandSteersUpParams{FromID: id, ToID: id}
-	if parent != nil {
-		arg.WithSelf, arg.ToID = true, *parent
+// settleSteers deals with what was steered to an ended run's tree and never
+// read. A delegate's, its own and its delegates', go to its parent, which
+// reads them next. A root's delegates' become its own, answered or carried on
+// with its leftovers (TakeLeftoverSteers). A cancelled root's are dropped, its
+// own too, and the messages behind them ended as read by it: a run stopped on
+// purpose answers nothing (as the reply it writes none), and the
+// conversation's next run, which shares the root's transcript key, must not
+// read or be credited with them.
+func settleSteers(ctx context.Context, q *db.Queries, id uuid.UUID, parent *uuid.UUID, status string) error {
+	switch {
+	case parent != nil:
+		return handSteersUp(ctx, q, db.HandSteersUpParams{FromID: id, WithSelf: true, ToID: *parent})
+	case status == "cancelled":
+		if err := q.DeleteTreeSteers(ctx, id); err != nil {
+			return fmt.Errorf("drop the steers of cancelled run %s: %w", id, err)
+		}
+		if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: id}); err != nil {
+			return fmt.Errorf("end the messages sent to cancelled run %s: %w", id, err)
+		}
+		return nil
+	default:
+		return handSteersUp(ctx, q, db.HandSteersUpParams{FromID: id, ToID: id})
 	}
+}
+
+func handSteersUp(ctx context.Context, q *db.Queries, arg db.HandSteersUpParams) error {
 	if err := q.HandSteersUp(ctx, arg); err != nil {
-		return fmt.Errorf("hand the unread steers of run %s's tree up: %w", id, err)
+		return fmt.Errorf("hand the unread steers below run %s to run %s: %w", arg.FromID, arg.ToID, err)
 	}
 	return nil
 }

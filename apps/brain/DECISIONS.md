@@ -2360,14 +2360,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   one statement, so the channel inbox and the API take the same choice.
   Delegates holding reply are told in their system prompt how such a
   message reaches them and that one meant for their parent goes in their
-  report. A delegate does not continue for a steer that arrives after its
-  last request (`SteerContinuations` is raised only for a channel-answering
-  root), so a steer it never read is handed up (`HandSteersUp`) however it
-  ends: its finish hands its own and its subtree's to its parent, a root's
-  finish takes its delegates' before its leftovers are carried on, a
-  cancelled tree's go to the root as the root's own stay for the next run,
-  and a reap hands the reaped runs' to the parent, or past it once it has
-  ended. Each runs under the session's lock, which the inbox takes too, so
+  report. By default a delegate does not continue for a steer that arrives
+  after its last request (`SteerContinuations` is 0 unless the agent sets
+  it, and is raised only for a channel-answering root), so a steer it never
+  read is handed up (`HandSteersUp`) however it ends: its finish, or its
+  cancel, hands its own and its subtree's to its parent; a root's finish
+  takes its delegates' before its leftovers are carried on; and a reap hands
+  the reaped runs' (only theirs: a waiting child left keeps its own) to the
+  parent, or past it once it has ended. A cancelled root drops its tree's,
+  its own too, and ends the messages behind them as read by it, before its
+  finished event: it answers nothing, and the next run in the conversation,
+  which shares its transcript key, must not read or be credited with them. Each runs under the session's lock, which the inbox takes too, so
   a steer cannot land on a run that ends unseen. Side answers read the
   whole tree's unread steers (`UnreadSteers` by root), so a message that
   waits on a delegate in a long call is still answered beside it, and its
@@ -2381,8 +2384,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (`CountSaidInTree` less the messages the tree read beyond the one that
   started it, never below zero): on 11 Dec a delegate's progress lines
   spent four of the ten and a later question was never answered. A message
-  with no row, as through the API, makes no room. The side-request limit
-  is per run across resumes (#415); channels.md now says so.
+  with no row, as through the API, makes no room.
 
 ## Skills, full descriptions
 
