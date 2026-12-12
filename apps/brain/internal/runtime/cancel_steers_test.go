@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -110,7 +109,7 @@ func TestARunAskedToCancelReadsNoSteer(t *testing.T) {
 // flagCancel asks a run to cancel as RequestRunCancel does a running one,
 // without its cascade: off the test's goroutine, so it reports rather than
 // failing the test itself.
-func flagCancel(ctx context.Context, raw *pgx.Conn, run uuid.UUID) error {
-	_, err := raw.Exec(ctx, `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, run)
+func flagCancel(ctx context.Context, conn db.DBTX, run uuid.UUID) error {
+	_, err := conn.Exec(ctx, `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, run)
 	return err
 }

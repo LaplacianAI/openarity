@@ -1686,7 +1686,7 @@ func TestCancellingTheRootCancelsTheChildThenTheRoot(t *testing.T) {
 				return
 			}
 		}
-		if _, err := f.pool.Exec(context.Background(), `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run); err != nil {
+		if err := flagCancel(context.Background(), f.pool, f.run); err != nil {
 			failed.Store(err.Error())
 		}
 	}()

@@ -515,7 +515,7 @@ func TestASideAnswerLeavesAFlaggedTreesSteers(t *testing.T) {
 
 // Side answers stop only for a root asked to cancel. A delegate cancelled by
 // itself leaves its tree's other messages to them: the root still answers
-// beside its call, and the delegate hands its own up as it ends.
+// beside its call.
 func TestASideAnswerStillReadsATreeWithOnlyADelegateFlagged(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
@@ -524,13 +524,19 @@ func TestASideAnswerStillReadsATreeWithOnlyADelegateFlagged(t *testing.T) {
 	flagCancel(t, s, child.ID)
 
 	got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: root.ID})
-	if err != nil || len(got) != 1 || got[0].Text != "status?" {
-		t.Fatalf("UnreadSteers = %+v, %v; want the message", got, err)
+	if err != nil {
+		t.Fatalf("UnreadSteers: %v", err)
+	}
+	if len(got) != 1 || got[0].Text != "status?" {
+		t.Fatalf("UnreadSteers = %+v; want the message", got)
 	}
 	if n, err := s.AnnotateSteers(t.Context(), db.AnnotateSteersParams{
 		RootID: root.ID, Ids: []int64{got[0].ID}, Suffix: " [answered]",
 	}); err != nil || n != 1 {
 		t.Errorf("AnnotateSteers = %d, %v; want it marked", n, err)
+	}
+	if held := steersAt(t, s, grandchild.ID.String()); !slices.Equal(held, []string{"status? [answered]"}) {
+		t.Errorf("the grandchild holds %q, want it marked answered", held)
 	}
 }
 

@@ -320,7 +320,7 @@ func TestATurnIsKeptWhileItsDelegateWorks(t *testing.T) {
 				}
 			}
 		}
-		_, _ = f.pool.Exec(context.Background(), `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run)
+		_ = flagCancel(context.Background(), f.pool, f.run)
 	}()
 
 	f.mustExecute(t)
