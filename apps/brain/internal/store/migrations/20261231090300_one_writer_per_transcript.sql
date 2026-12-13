@@ -10,7 +10,7 @@
 -- for someone to finish or cancel one and run it again. The index is built
 -- without holding writes, and a build that fails leaves an INVALID index
 -- behind, which IF NOT EXISTS would take as done; so one left by an earlier
--- try is dropped first.
+-- try is dropped first, of either index here.
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -19,6 +19,10 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_index i
                WHERE i.indexrelid = to_regclass('runs_one_writer') AND NOT i.indisvalid) THEN
         DROP INDEX runs_one_writer;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_index i
+               WHERE i.indexrelid = to_regclass('runs_transcript_newest') AND NOT i.indisvalid) THEN
+        DROP INDEX runs_transcript_newest;
     END IF;
     SELECT string_agg(d.transcript, ', ') INTO dup FROM (
         SELECT transcript FROM runs
@@ -36,5 +40,12 @@ END $$;
 CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS runs_one_writer ON runs (transcript)
 WHERE parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting');
 
+-- A transcript's newest top-level run, which agent_transcript reads for every
+-- run a conversation starts: without this it reads and sorts every run on the
+-- key, as many as a long conversation has.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS runs_transcript_newest
+ON runs (transcript, created_at DESC, id DESC) WHERE parent_run_id IS NULL;
+
 -- +goose Down
+DROP INDEX CONCURRENTLY IF EXISTS runs_transcript_newest;
 DROP INDEX CONCURRENTLY IF EXISTS runs_one_writer;

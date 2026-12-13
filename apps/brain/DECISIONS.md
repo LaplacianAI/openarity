@@ -639,16 +639,23 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   splices it back into every save, so the Postgres store's rewrite of the whole
   transcript keeps it, and a resumed run carries on from it with no model call
   and no query of its own. The `compacted` event is the trace's, not state.
-- **A session is one conversation with one transcript.** Every top-level run
-  in a session continues the same transcript (`runs.transcript`,
-  `session:<id>`), so a follow-up sees what the last run read and did, as
-  Claude Code and OpenCode carry a conversation; compaction keeps it bounded.
-  A delegate keeps its own. A session has one writer, so one top-level run
-  works in it at a time: a message to a busy session is a steer into that
-  run, from a chat or from `POST /runs` (200 with that run), and one that
-  arrives after its last model call starts the next run when it finishes, of
-  the same kind. A channel's session takes runs only from its chat, so every
-  answer reaches it. A run writes its place, `transcript_from`, before its
+- **Each agent keeps one transcript in a conversation.** Every top-level run
+  of an agent in a session continues that agent's transcript there
+  (`runs.transcript`, `session:<id>:agent:<agent>`, chosen by the SQL
+  function `agent_transcript`), so a follow-up sees what the agent's last run
+  read and did, as Claude Code and OpenCode carry a conversation; compaction
+  keeps it bounded. A delegate keeps its own. Conversations from before kept
+  one shared `session:<id>`: the agent of its newest top-level run keeps it,
+  and no stored transcript moves. A hub changed in a conversation starts the
+  new agent's own transcript; it reads what it missed through `history`. A
+  transcript has one writer, held by the unique index `runs_one_writer`, so
+  one top-level run of an agent works in a session at a time. `POST /runs`
+  steers the agent it names when that agent is working there (200 with that
+  run), and another agent's run may start beside it; a chat, a schedule or a
+  watcher still steers whatever run works in its conversation, so those have
+  one at a time. A message that arrives after a run's last model call starts
+  the next run when it finishes, of the same kind. A channel's session takes
+  runs only from its chat, so every answer reaches it. A run writes its place, `transcript_from`, before its
   first message, so a crash between the two writes it once. A channel's run
   is told, as text, only what was said since the last run: a group's
   chatter, which reached no run. Further back it reads with `history`
@@ -2451,7 +2458,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   A cancelled root drops its tree's steers sent up to
   `cancel_requested_at`, its own too, and ends the messages behind them as
   read by it, before its finished event: it answers nothing, and the next
-  run in the conversation, which shares its transcript key, must not read
+  run on its transcript, which shares its key, must not read
   or be credited with them. What arrives after the cancel was asked for,
   while the worker is still stopping the run, still goes to the tree (one
   writer per transcript, so no second run starts beside it) and is carried

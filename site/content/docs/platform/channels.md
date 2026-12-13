@@ -327,16 +327,20 @@ an answer of its own. Each reply quotes the newest message its own run read.
 
 ### A conversation remembers
 
-A conversation is one transcript. Each run in it carries on from where the last
-one stopped: the questions, the answers, and what the tools returned, so a
+Each agent keeps one transcript in a conversation. Each of its runs there
+carries on from where its last one stopped: the questions, the answers, and what the tools returned, so a
 follow-up such as "what did that page say about Windows?" reads the page the
 last run fetched rather than fetching it again. As the transcript grows it is
 compacted: older turns are folded into a summary, and recent ones are kept
 word for word.
 
+If the team changes its hub agent, the new one starts a transcript of its own
+in the conversation, and is shown what was said there before it.
+
 In a group, most messages are not addressed to the bot and start no run. The
-next run is shown those that came since the last one finished, at most 20 of
-them and 8 KiB, before the message that asked it, each with the sender's name.
+next run is shown those that came since its agent's last run there finished,
+at most 20 of them and 8 KiB, before the message that asked it, each with the
+sender's name.
 
 To go further back, the run reads the conversation with its `history` tool:
 what people wrote and what the bot answered, oldest first, a page at a time

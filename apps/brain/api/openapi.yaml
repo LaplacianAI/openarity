@@ -2714,8 +2714,9 @@ paths:
                 $ref: "#/components/schemas/Run"
         "200":
           description: |
-            A run was already working in the session, and the input went to
-            it. This is that run; nothing new was queued.
+            The agent asked for (the hub when none is named) already had a
+            run working in the session, and the input went to it. This is
+            that run; nothing new was queued.
           content:
             application/json:
               schema:

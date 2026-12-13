@@ -380,7 +380,7 @@ SELECT $1::uuid, ss.team_id, ss.id, $1::uuid,
        a.token_budget, $4::bool, false,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
-       agent_transcript(ss.id, coalesce(a.id::text, 'orchestrator'))
+       agent_transcript(ss.id, a.id, $4::bool, false)
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id
 LEFT JOIN team_settings ts ON ts.team_id = ss.team_id

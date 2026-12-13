@@ -170,10 +170,7 @@ func TestTheActiveSessionRunIsTheQueuedOrRunningTopLevelOne(t *testing.T) {
 	if got, err := s.ActiveSessionRun(t.Context(), c.session.ID); err != nil || got != dashboard {
 		t.Fatalf("with a dashboard run, ActiveSessionRun = %s, %v; want it", got, err)
 	}
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, dashboard); err != nil {
-		t.Fatalf("finishing: %v", err)
-	}
+	settle(t, s, dashboard)
 
 	child := ranIn(t, s, c.team, c.session.ID, agent, "running", 4)
 	if _, err := s.pool.Exec(t.Context(),

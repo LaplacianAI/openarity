@@ -226,7 +226,8 @@ func (s teamStore) UpdateMember(ctx context.Context, teamID, userID uuid.UUID, c
 type runStore struct{ *store.Store }
 
 // agentOf is the agent a run start names, or nil for the team's hub, as
-// ActiveAgentRun takes it.
+// ActiveAgentRun takes it. arg is StartRun's own copy, so the pointer is to
+// that and lives as long as the call.
 func agentOf(arg runs.StartArgs) *uuid.UUID {
 	if arg.Hub {
 		return nil

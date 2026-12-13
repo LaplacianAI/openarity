@@ -193,7 +193,7 @@ SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
        a.token_budget, sqlc.arg('hub')::bool, false,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
-       agent_transcript(ss.id, coalesce(a.id::text, 'orchestrator'))
+       agent_transcript(ss.id, a.id, sqlc.arg('hub')::bool, false)
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id
 LEFT JOIN team_settings ts ON ts.team_id = ss.team_id

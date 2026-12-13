@@ -16,12 +16,12 @@ const activeAgentRun = `-- name: ActiveAgentRun :one
 SELECT r.id FROM runs r
 WHERE r.session_id = $1::uuid AND r.parent_run_id IS NULL
   AND r.status IN ('queued', 'running', 'waiting')
-  AND r.transcript = agent_transcript($1::uuid, coalesce(
-        $2::uuid::text,
-        (SELECT a.id::text FROM team_settings s
-         JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
-         WHERE s.team_id = $3::uuid),
-        'orchestrator'))
+  AND r.transcript = agent_transcript($1::uuid,
+        coalesce($2::uuid,
+                 (SELECT a.id FROM team_settings s
+                  JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
+                  WHERE s.team_id = $3::uuid)),
+        $2::uuid IS NULL, false)
 ORDER BY r.created_at DESC, r.id DESC
 LIMIT 1
 `
@@ -34,10 +34,12 @@ type ActiveAgentRunParams struct {
 
 // The top-level run one agent has working in this conversation: each agent
 // keeps a transcript of its own here (agent_transcript), and a transcript has
-// one writer. The agent is named as a run names it: its id, or, with no
-// agent_id, the team's hub, its chosen agent or else the built-in
-// orchestrator. Read it under the session's lock, as ActiveSessionRun is. No
-// run, no row.
+// one writer. agent_id names the agent; with none it is the hub of team_id,
+// read as CreateHubRun reads it: the team's chosen agent, or else the
+// built-in orchestrator. The two read it in separate statements, so a hub
+// changed between them can send the insert to a transcript whose run is
+// working, which runs_one_writer refuses. Read it under the session's lock,
+// as ActiveSessionRun is. No run, no row.
 func (q *Queries) ActiveAgentRun(ctx context.Context, arg ActiveAgentRunParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, activeAgentRun, arg.SessionID, arg.AgentID, arg.TeamID)
 	var id uuid.UUID
@@ -53,8 +55,9 @@ LIMIT 1
 `
 
 // The top-level run working in this conversation now, of any kind and any
-// agent's: a channel's or a schedule's conversation takes one at a time. Read
-// it only while holding the session's lock (EnsureSession or LockSession):
+// agent's. The paths that start runs for a channel's or a trigger's
+// conversation ask this, not ActiveAgentRun, so those conversations have one
+// working at a time; POST /runs asks per agent. Read it only while holding the session's lock (EnsureSession or LockSession):
 // every path that makes a top-level run terminal takes that lock first, so
 // what this returns cannot finish, and no follow-up can appear, before the
 // caller commits. No run, no row.
@@ -407,7 +410,7 @@ SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
        agent_transcript($2::uuid,
-                        CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.id::text, 'orchestrator') END)
+                        CASE WHEN ss.builder THEN NULL ELSE a.id END, NOT ss.builder, ss.builder)
 FROM teams t
 JOIN sessions ss ON ss.id = $2::uuid
 JOIN channels ch ON ch.id = ss.channel_id
@@ -550,7 +553,7 @@ const createHubRun = `-- name: CreateHubRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, hub, transcript)
 SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
        a.id, coalesce(a.name, 'orchestrator'), $3::uuid, $4::text,
-       a.token_budget, true, agent_transcript($2::uuid, coalesce(a.id::text, 'orchestrator'))
+       a.token_budget, true, agent_transcript($2::uuid, a.id, true, false)
 FROM teams t
 LEFT JOIN team_settings s ON s.team_id = t.id
 LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
@@ -622,7 +625,7 @@ const createRun = `-- name: CreateRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, transcript)
 SELECT $1::uuid, a.team_id, $2::uuid, $1::uuid,
        a.id, a.name, $3::uuid, $4::text, a.token_budget,
-       agent_transcript($2::uuid, a.id::text)
+       agent_transcript($2::uuid, a.id, false, false)
 FROM agents a
 WHERE a.id = $5 AND a.team_id = $6
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
@@ -703,8 +706,8 @@ type DeleteTreeSteersParams struct {
 
 // A cancelled tree's steers sent up to its cancel, dropped: nobody reads for
 // a run stopped on purpose, and the conversation's next run must not read a
-// message sent to this one. The root's transcript key is the session's, so
-// its own go too. One sent after the cancel was asked for stays, for the run
+// message sent to this one. The root's steers are kept under its transcript
+// key, so its own go too. One sent after the cancel was asked for stays, for the run
 // that answers it next; no up_to drops them all.
 func (q *Queries) DeleteTreeSteers(ctx context.Context, arg DeleteTreeSteersParams) error {
 	_, err := q.db.Exec(ctx, deleteTreeSteers, arg.RootID, arg.UpTo)
@@ -1892,8 +1895,8 @@ type TakeLeftoverSteersRow struct {
 
 // Steers written after the run's last request, which nothing will ever read.
 // Deleted as they are returned, oldest first, so they are answered once. Only
-// one top-level run of a session works at a time, so its transcript's steers
-// are its own.
+// one top-level run of a transcript works at a time (runs_one_writer), so its
+// transcript's steers are its own.
 func (q *Queries) TakeLeftoverSteers(ctx context.Context, runID uuid.UUID) ([]TakeLeftoverSteersRow, error) {
 	rows, err := q.db.Query(ctx, takeLeftoverSteers, runID)
 	if err != nil {

@@ -296,6 +296,12 @@ func TestAFireStartsOneRunInTheSchedulesConversationAsItsMaker(t *testing.T) {
 	if session != v.SessionID || user != w.maker || !hub || reply {
 		t.Errorf("run in %s as %s hub=%v reply=%v; want the schedule's conversation, as its maker, by the hub, answered in its stream", session, user, hub, reply)
 	}
+	// The hub keeps its own transcript there, named as every run of it is.
+	var transcript string
+	w.scan(t, &transcript, `SELECT transcript FROM runs WHERE id = $1`, run)
+	if want := "session:" + v.SessionID.String() + ":agent:orchestrator"; transcript != want {
+		t.Errorf("transcript = %q, want %q", transcript, want)
+	}
 	if !strings.Contains(input, `scheduled run of "summary"`) || !strings.Contains(input, "Summarise what changed.") ||
 		!strings.Contains(input, store.Silent) {
 		t.Errorf("input = %q", input)

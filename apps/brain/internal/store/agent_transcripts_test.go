@@ -250,3 +250,79 @@ func TestAnotherAgentsRunDoesNotCutTheHistoryShort(t *testing.T) {
 		t.Errorf("said = %q, want %q: since this transcript's last run, through the other agent's", got, want)
 	}
 }
+
+// The builder answers a builder conversation under a transcript of its own,
+// named for it, never for the hub agent the conversation would otherwise
+// have.
+func TestTheBuilderKeepsItsOwnTranscript(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "build")
+	hub := insertAgent(t, s, c.team, "lead")
+	setHub(t, s, c.team, &hub)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET builder = true WHERE id = $1`, c.session.ID); err != nil {
+		t.Fatal(err)
+	}
+	m := c.says(t, s, "b-1", "make me an agent")
+	r, err := c.startRun(t, s.Queries, &m, "make me an agent")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	if want := transcriptKey(c.session.ID, "builder"); r.Transcript == nil || *r.Transcript != want {
+		t.Errorf("the builder's transcript is %v; want %s", deref(r.Transcript), want)
+	}
+}
+
+// A delegate keeps no transcript of its own, so it works beside its parent,
+// and beside another delegate of it, without the one-writer rule refusing it.
+func TestDelegatesWorkBesideTheirParent(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newRunFixture(t, s, "platform")
+	parent := runOf(t, s, f, f.agent)
+	claim(t, s, parent.ID, "w1")
+	for _, call := range []string{"c1", "c2"} {
+		if c := mustStartChild(t, s, parent, f.agent, call); c.Transcript != nil {
+			t.Errorf("delegate %s has transcript %s; want none of its own", call, *c.Transcript)
+		}
+	}
+}
+
+// legacyRun is a finished top-level run on the conversation's old shared key,
+// as every run had before each agent kept its own.
+func legacyRun(t *testing.T, s *Store, f runFixture, agent *uuid.UUID, name string, hub bool) {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(), `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, hub, input, status, finished_at, transcript)
+		SELECT g, $1, $2, g, $3, $4, $5, 'before', 'succeeded', now(), 'session:' || $2::uuid::text
+		FROM gen_random_uuid() g`, f.team, f.session, agent, name, hub); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An old key whose agent was deleted is kept by nobody, whatever the deleted
+// agent was named: an agent named for a built-in does not hand its history to
+// that built-in. A deleted hub agent's is the orchestrator's, the hub after it.
+func TestAnOldKeyWhoseAgentIsGone(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	old := func(f runFixture) string { return "session:" + f.session.String() }
+
+	named := newRunFixture(t, s, "named")
+	legacyRun(t, s, named, nil, "orchestrator", false)
+	if r := hubRun(t, s, named); r.Transcript == nil || *r.Transcript != transcriptKey(named.session, "orchestrator") {
+		t.Errorf("the orchestrator took %v; want its own, not a deleted agent's named like it", deref(r.Transcript))
+	}
+	if r := runOf(t, s, named, named.agent); r.Transcript == nil || *r.Transcript == old(named) {
+		t.Errorf("another agent took the old key %v; want nobody to", deref(r.Transcript))
+	}
+
+	hubGone := newRunFixture(t, s, "hub-gone")
+	legacyRun(t, s, hubGone, nil, "lead", true)
+	if r := hubRun(t, s, hubGone); r.Transcript == nil || *r.Transcript != old(hubGone) {
+		t.Errorf("the orchestrator got %v; want the deleted hub's %s, as the hub after it", deref(r.Transcript), old(hubGone))
+	}
+}
