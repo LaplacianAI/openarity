@@ -414,6 +414,96 @@ func TestAServerTheAgentDoesNotHoldIsRefusedNamingThoseItDoes(t *testing.T) {
 	if _, err := f.invoke(t, `{"query":"issues","server":"slack"}`); err == nil || !strings.Contains(err.Error(), "it holds none") {
 		t.Errorf("err = %v, want it to say the agent holds none", err)
 	}
+	if len(f.embed.texts) != 0 || f.search.calls() != 0 {
+		t.Errorf("embedded %d and searched %d times for a server it does not hold", len(f.embed.texts), f.search.calls())
+	}
+}
+
+// A server's name is trimmed as the query is, and an empty one is no server:
+// the whole reach is searched.
+func TestAServerIsTrimmedAndAnEmptyOneNarrowsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name, server string
+		narrowed     bool
+	}{
+		{"padded", " github ", true},
+		{"empty", "", false},
+		{"blank", "   ", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newGraphFixture()
+			github, linear := uuid.New(), uuid.New()
+			f.reach.tools = []uuid.UUID{github, linear}
+			f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {github}, "linear": {linear}}}
+
+			args, err := json.Marshal(map[string]any{"query": "issues", "kinds": []string{"tools"}, "server": c.server})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.invoke(t, string(args)); err != nil {
+				t.Fatal(err)
+			}
+			want := []uuid.UUID{github, linear}
+			if c.narrowed {
+				want = []uuid.UUID{github}
+			}
+			if got := f.search.asked[0].Reach.Tools; !slices.Equal(got, want) {
+				t.Errorf("tools searched = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// A server's name is matched exactly: the model is told the names it holds,
+// and a near miss is refused naming them rather than guessed at.
+func TestAServerNameIsMatchedExactly(t *testing.T) {
+	f := newGraphFixture()
+	f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {f.reach.tools[0]}}}
+
+	_, err := f.invoke(t, `{"query":"issues","kinds":["tools"],"server":"GitHub"}`)
+	if err == nil || !strings.Contains(err.Error(), `no MCP server named "GitHub"; it holds github`) {
+		t.Errorf("err = %v, want the near miss refused naming github", err)
+	}
+	if f.search.calls() != 0 {
+		t.Errorf("searched %d times for a server it does not hold", f.search.calls())
+	}
+}
+
+// A reach that cannot be read fails the call before anything is embedded,
+// with a server named as without one.
+func TestAReachThatFailsWithAServerIsAToolError(t *testing.T) {
+	f := newGraphFixture()
+	f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {f.reach.tools[0]}}}
+	f.reach.toolsErr = errors.New("conn closed")
+
+	_, err := f.invoke(t, `{"query":"issues","kinds":["tools"],"server":"github"}`)
+	if err == nil || !strings.Contains(err.Error(), "conn closed") {
+		t.Errorf("err = %v, want the reach's failure", err)
+	}
+	if len(f.embed.texts) != 0 || f.search.calls() != 0 {
+		t.Errorf("embedded %d and searched %d times after the reach failed", len(f.embed.texts), f.search.calls())
+	}
+}
+
+// A server the agent holds, none of whose tools are in the reach, narrows
+// the tools to none: an answer without them, not an error.
+func TestAServerWithNoToolsInReachNarrowsToNone(t *testing.T) {
+	f := newGraphFixture()
+	f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {uuid.New()}}}
+
+	if _, err := f.invoke(t, `{"query":"issues","kinds":["tools"],"server":"github"}`); err != nil {
+		t.Fatal(err)
+	}
+	if f.search.calls() != 1 {
+		t.Fatalf("searched %d times, want once", f.search.calls())
+	}
+	asked := f.search.asked[0].Reach
+	if len(asked.Tools) != 0 {
+		t.Errorf("tools searched = %v, want none", asked.Tools)
+	}
+	if !slices.Equal(asked.Agents, f.reach.agents) || !slices.Equal(asked.Skills, f.reach.skills) {
+		t.Errorf("reach = %+v; agents and skills are not narrowed", asked)
+	}
 }
 
 func (f *graphFixture) selectTools(t *testing.T, task string, limit int) ([]string, error) {
