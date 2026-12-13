@@ -122,7 +122,7 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	}
 	if row.SizeBytes < 0 {
 		p.logger.ErrorContext(ctx, "put_file: a file's recorded size is negative", "file", id, "size", row.SizeBytes)
-		return "", fmt.Errorf("%s has no size recorded that a file can have; nothing was put", row.Filename)
+		return "", fmt.Errorf("%s has a negative size recorded for it; nothing was put", row.Filename)
 	}
 	if row.SizeBytes > roomfile.Max {
 		return "", fmt.Errorf("%s is %s; a file is put up to %s, so it was not put",
@@ -219,18 +219,13 @@ const maxEmptyReads = 100
 
 // watched is a stored file as it is sent: how much went, and why it stopped
 // short, if it did: the store's own failure, or a file that is not the size
-// its row says. It hands out the recorded size at most, and before the last
-// of it leaves, reads one byte further: a file that goes on fails there, so
-// the body ends short of its Content-Length and the room keeps nothing.
-// Left to the transport, the extra bytes are found only after the recorded
-// ones have gone, and a room that answered first has kept the file cut.
-// A read that fails hands out nothing, whatever it read: bytes given with an
-// error are still written, and the last of them would complete the body.
-// Closed once, whoever closes it first: the request's transport, or
-// put_file, which can close it while the transport is still reading. The
-// store's readers take that: a Close ends a Read under way, as an HTTP
-// body's and a file's do, and the decrypting reader's Close only closes
-// them.
+// its row says. It hands out the recorded size at most, reads one byte
+// further before the read that would complete it leaves, and hands out
+// nothing from a read that fails; why is in DECISIONS.md, "put_file
+// withholds a file's last read". It is read by one reader at a time, the
+// request's transport. Closed once, whoever closes it first: the transport,
+// or put_file, which can close it while the transport is still reading; a
+// Close ends a Read under way in the store's readers.
 type watched struct {
 	r    io.ReadCloser
 	size int64

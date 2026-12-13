@@ -84,6 +84,13 @@ func (r *fakeRoom) bodies(route string) [][]byte {
 	return got
 }
 
+// bodiesOnceDone is bodies once every request the room took has been
+// answered: the server is closed, which waits for them, and takes no more.
+func (r *fakeRoom) bodiesOnceDone(route string) [][]byte {
+	r.srv.Close()
+	return r.bodies(route)
+}
+
 func (r *fakeRoom) answer(route string, status int, body string) {
 	r.mu.Lock()
 	r.replies[route] = reply{status: status, body: body}

@@ -1516,13 +1516,13 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the read that would complete it leaves, reads one byte further: a file
   that goes on fails there, the read is withheld, the body ends short, and
   the room, which keeps an upload only once it arrives whole, keeps
-  nothing. Any failure of the store's withholds the read that has it, for
-  the same reason: bytes given with an error are still written. `put_file`
-  reads the body's failure before the call's outcome. The cost is one more
-  read of the store a put, for a byte past the recorded size. Rejected: checking after the transport is done,
-  as the room may already have kept the cut file; and sending with no
-  Content-Length, which loses the room's refusal of an oversized file
-  before any of it is sent.
+  nothing. A read the store fails is withheld too, for the same reason:
+  bytes given with an error are still written. `put_file` reads the body's
+  failure before the call's outcome. The cost is one more read of the store
+  per put, for a byte past the recorded size. Rejected: checking after the
+  transport is done, as the room may already have kept the cut file; and
+  sending with no Content-Length, which loses the room's refusal of an
+  oversized file before any of it is sent.
 - **Every object is written as v2, sealed in chunks (F4b).** v1 sealed a
   file as one GCM message, which opens only whole, so every read and write
   held the file. v2 is `"OAo2"`, a 32-byte salt, then 64 KiB chunks under a
