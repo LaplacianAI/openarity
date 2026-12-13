@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -106,6 +107,28 @@ func TestARunResumedAtItsLimitMakesOneStepAndWrapsUp(t *testing.T) {
 	}
 }
 
+// A small limit pays for a resume: an agent of 3 steps resumed after 2 has
+// one left, is never asked to wrap up (too few steps to ask), and ends at
+// its limit, failed, if that step calls a tool.
+func TestASmallLimitResumedHasOneStepAndNoWrapUp(t *testing.T) {
+	f := newExecFixture(t, newScripted(callTool("c3", "nosuch", "{}"), answer("done", 1, 1)))
+	f.mustExec(t, `UPDATE agents SET max_steps = 3 WHERE id = $1`, f.agent)
+	f.withStepsBefore(t, 2)
+
+	f.mustExecute(t)
+
+	if n := len(f.model.requests()); n != 1 {
+		t.Errorf("the model was asked %d times, want once", n)
+	}
+	steps, wrapped := f.stepsOf(t)
+	if !slices.Equal(steps, []int{1, 2, 3}) || wrapped {
+		t.Errorf("steps %v, wrapped up %v; want 3 after the 2, never asked to wrap up", steps, wrapped)
+	}
+	if r := f.row(t); r.Status != "failed" || !strings.Contains(deref(r.Error), "hit MaxSteps") {
+		t.Errorf("run %s %q, want failed at its limit", r.Status, deref(r.Error))
+	}
+}
+
 // A step and a skipped step are numbered on from the steps before; nothing
 // else is touched, and a fresh run's, or no lines', are as the SDK gave them.
 // This execution's first step is the one after the steps before.
@@ -130,7 +153,7 @@ func TestStepsAreNumberedOnFromTheStepsBefore(t *testing.T) {
 	for step, first := range map[int]bool{4: true, 1: false, 5: false} {
 		on.step = step
 		if on.firstStep() != first {
-			t.Errorf("step %d after 3: first %v, want %v", step, !first, first)
+			t.Errorf("step %d after 3: first %v, want %v", step, on.firstStep(), first)
 		}
 	}
 }

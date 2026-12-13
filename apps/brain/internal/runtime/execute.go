@@ -472,6 +472,8 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		}
 		stepsBefore = int(last)
 	}
+	// Before remainingSteps cuts built's MaxSteps below: the recorder's wrap-up
+	// keeps the agent's whole limit, copied here, as steps go on from before.
 	rec := e.startRecording(ctx, row, l, built, nudger, tell, stop, streams, stepsBefore)
 	defer rec.end()
 
@@ -520,8 +522,8 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 // remainingSteps is what is left of an agent's step limit after the steps a
 // run took before, and never less than least, the fewest its pattern starts
 // with: a run resumed at or past its limit is asked to wrap up in those
-// steps (softLines.stepped) rather than refused before them, a small grace of
-// least. A limit of none is left as it is, for the SDK to refuse.
+// steps (softLines.stepped) rather than refused before them, a grace of up
+// to least steps. A limit of none is left as it is, for the SDK to refuse.
 func remainingSteps(limit, before, least int) int {
 	if limit <= 0 {
 		return limit
