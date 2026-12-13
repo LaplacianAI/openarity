@@ -2495,19 +2495,29 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   beside a second writer could collide with it.
 
 - **A resumed run's steps go on from its last.** The SDK numbers each
-  execution's steps from 1 and counts `MaxSteps` per execution, so a run
-  resumed after a restart showed step 1 again and got its agent's whole
-  limit a second time. On resume the brain reads the last recorded step
-  (`LastStep`), adds it to every step and skipped event the recorder
-  writes (`softLines.numbered`), and gives the SDK what is left of the
-  limit: a run resumed at 18 of 20 has two, and is asked to wrap up at
-  once, at the same overall step a run never stopped would be. What is
-  left is never less than the run's pattern starts with (`leastSteps`):
-  one for ReAct and ReWOO, two for Plan, three for `Reflection(1)`, so a
-  run resumed at its limit makes the step it is asked to wrap up in
-  rather than being refused at the start. Rejected: grace steps beyond
-  that; a person raises the agent's limit. The opening note still keys
-  on the execution's own first step, as a resumed run opens nothing.
+  execution's steps from 1 and counts `MaxSteps` per execution, so a
+  resumed run showed step 1 again and got its agent's whole limit again.
+  On every resume (a restart, an approval, an answer, a wait for room or
+  for a delegate) the brain reads the last recorded step (`LastStep`),
+  adds it to every step and skipped event the recorder writes
+  (`softLines.numbered`), and gives the SDK what is left
+  (`remainingSteps`). The limit so counts across all of a run's
+  executions: a run resumed at 18 of 20 has two. What is left is never
+  less than the run's pattern starts with (`leastSteps`): one for ReAct
+  and ReWOO, two for Plan, three for `Reflection(1)`, which refuse fewer.
+  That floor is a small grace: a step can read "21 of 20", and each
+  resume past the limit grants that many more. The wrap-up is asked when
+  the overall step reaches the limit less `stepsLeft`, so a run resumed
+  at 18 of 20 is first asked at 19, one step later than a run never
+  stopped. Rejected: more grace than the floor; a person raises the
+  agent's limit. The cost falls on small limits: every wait spends
+  steps, and a limit of 3 or less is never asked to wrap up (`stepped`
+  skips it), so it may end at `ErrMaxSteps`. Runs recorded before this
+  keep their per-execution numbering, so `LastStep` undercounts them.
+  ReWOO refuses a plan longer than what is left as `ErrMaxSteps`, which
+  it answers as no plan: a skipped event, then an answer with no
+  evidence. The opening note keys on this execution's first step
+  (`firstStep`), as a resumed run opens nothing.
 
 ## Skills, full descriptions
 

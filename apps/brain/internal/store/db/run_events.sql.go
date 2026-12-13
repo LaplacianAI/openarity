@@ -98,7 +98,7 @@ func (q *Queries) AppendRunEvent(ctx context.Context, arg AppendRunEventParams) 
 
 const lastStep = `-- name: LastStep :one
 SELECT coalesce(max((payload->>'step')::int), 0)::int AS step FROM run_events
-WHERE run_id = $1::uuid AND kind = 'step'
+WHERE run_id = $1::uuid AND kind = 'step' AND jsonb_typeof(payload->'step') = 'number'
 `
 
 // The highest step a run's earlier executions recorded, 0 for none: a

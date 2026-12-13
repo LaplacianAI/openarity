@@ -3,13 +3,15 @@ package runtime
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
 // withStepsBefore records steps 1 to n as an earlier execution of the
-// fixture's run did, and its transcript, so the run resumes.
+// fixture's run did, and its transcript, so the run resumes. The run must
+// have no events yet: their seqs start at 1.
 func (f *execFixture) withStepsBefore(t *testing.T, n int) {
 	t.Helper()
 	for step := 1; step <= n; step++ {
@@ -76,8 +78,60 @@ func TestARunResumedNearItsLimitWrapsUpAndStopsThere(t *testing.T) {
 		t.Errorf("the model was asked %d times, want the 2 steps left", n)
 	}
 	steps, wrapped := f.stepsOf(t)
-	if !slices.Equal(steps[18:], []int{19, 20}) || !wrapped {
-		t.Errorf("steps after 18: %v, wrapped up %v; want 19 and 20, wrapped up", steps[18:], wrapped)
+	if len(steps) != 20 || !slices.Equal(steps[18:], []int{19, 20}) || !wrapped {
+		t.Errorf("steps %v, wrapped up %v; want 19 and 20 after the 18, wrapped up", steps, wrapped)
+	}
+}
+
+// A run resumed at or past its limit still makes the one step its pattern
+// starts with, and is asked to wrap up in it, rather than refused.
+func TestARunResumedAtItsLimitMakesOneStepAndWrapsUp(t *testing.T) {
+	for _, before := range []int{20, 25} {
+		t.Run(strconv.Itoa(before), func(t *testing.T) {
+			f := newExecFixture(t, newScripted(answer("done with what I have", 1, 1)))
+			f.mustExec(t, `UPDATE agents SET max_steps = 20 WHERE id = $1`, f.agent)
+			f.withStepsBefore(t, before)
+
+			f.mustExecute(t)
+
+			wantStatus(t, f.row(t), "succeeded", "")
+			if n := len(f.model.requests()); n != 1 {
+				t.Errorf("the model was asked %d times, want once", n)
+			}
+			steps, wrapped := f.stepsOf(t)
+			if len(steps) != before+1 || steps[before] != before+1 || !wrapped {
+				t.Errorf("steps %v, wrapped up %v; want %d after the %d, wrapped up", steps, wrapped, before+1, before)
+			}
+		})
+	}
+}
+
+// A step and a skipped step are numbered on from the steps before; nothing
+// else is touched, and a fresh run's, or no lines', are as the SDK gave them.
+// This execution's first step is the one after the steps before.
+func TestStepsAreNumberedOnFromTheStepsBefore(t *testing.T) {
+	t.Parallel()
+	on := &softLines{stepsBefore: 3}
+	for _, c := range []struct {
+		lines *softLines
+		in    agent.Event
+		want  agent.Event
+	}{
+		{on, agent.StepEvent{Step: 1}, agent.StepEvent{Step: 4}},
+		{on, agent.SkippedEvent{Step: 2, What: "plan"}, agent.SkippedEvent{Step: 5, What: "plan"}},
+		{on, agent.TextEvent{Delta: "hi"}, agent.TextEvent{Delta: "hi"}},
+		{&softLines{}, agent.StepEvent{Step: 1}, agent.StepEvent{Step: 1}},
+		{nil, agent.StepEvent{Step: 1}, agent.StepEvent{Step: 1}},
+	} {
+		if got := c.lines.numbered(c.in); got != c.want {
+			t.Errorf("numbered(%+v) = %+v, want %+v", c.in, got, c.want)
+		}
+	}
+	for step, first := range map[int]bool{4: true, 1: false, 5: false} {
+		on.step = step
+		if on.firstStep() != first {
+			t.Errorf("step %d after 3: first %v, want %v", step, !first, first)
+		}
 	}
 }
 
@@ -97,9 +151,12 @@ func TestStepsLeftOfALimit(t *testing.T) {
 		{agent.PatternPlan, 20, 19, 2},
 		{agent.PatternReflection, 20, 19, 3},
 		{agent.PatternReWOO, 20, 20, 1},
+		// No limit is left as it is, for the SDK to refuse.
+		{agent.PatternReAct, 0, 5, 0},
+		{agent.PatternPlan, -1, 5, -1},
 	} {
-		if got := stepsLeftOf(c.limit, c.before, leastSteps(c.pattern)); got != c.want {
-			t.Errorf("%s: stepsLeftOf(%d, %d) = %d, want %d", c.pattern, c.limit, c.before, got, c.want)
+		if got := remainingSteps(c.limit, c.before, leastSteps(c.pattern)); got != c.want {
+			t.Errorf("%s: remainingSteps(%d, %d) = %d, want %d", c.pattern, c.limit, c.before, got, c.want)
 		}
 	}
 }
@@ -108,7 +165,7 @@ func TestStepsLeftOfALimit(t *testing.T) {
 // one step fewer is refused, the least is not.
 func TestLeastStepsIsWhatEachPatternStartsWith(t *testing.T) {
 	t.Parallel()
-	for _, p := range Patterns() {
+	for _, p := range slices.Concat(Patterns(), StreamingPatterns()) {
 		least := leastSteps(p.Name())
 		for steps, refused := range map[int]bool{least - 1: true, least: false} {
 			_, err := p.Run(t.Context(), agent.Input{Model: newScripted(answer("done", 1, 1)), Spec: agent.Spec{MaxSteps: steps}})
