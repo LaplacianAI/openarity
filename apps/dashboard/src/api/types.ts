@@ -1052,9 +1052,8 @@ export type TeamSettingsRequest = {
     /**
      * With `room_image` own: the image's reference, as Docker reads one
      * (registry/path:tag or an @sha256 digest), 1 to 255 characters (ASCII,
-     * so also 255 bytes). Left out, the
-     * stored one stays while the image stays own; refused with any other
-     * image, which forgets the stored one.
+     * so also 255 bytes). Left out, the stored one stays while the image
+     * stays own; refused with any other image, which forgets the stored one.
      */
     own_image?: string;
   };

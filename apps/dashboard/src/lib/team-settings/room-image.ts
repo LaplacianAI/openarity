@@ -25,15 +25,20 @@ export const ROOM_IMAGE_ABOUT: Record<RoomImage, string> = {
   own: "Your team's own image: one of ours, with the programs your skills call added.",
 };
 
-/** The longest image reference the brain keeps, in bytes; a reference is ASCII, so in characters too. */
-export const OWN_IMAGE_MAX_BYTES = 255;
+/**
+ * The longest image reference the brain keeps. The brain counts 255 bytes; a
+ * reference that passes the form is ASCII, where a byte is a character, so
+ * the page counts characters, with ownImageLength.
+ */
+export const OWN_IMAGE_MAX_CHARS = 255;
 /** Past this many characters the field shows how many are used, before the limit is near. */
 export const OWN_IMAGE_COUNT_FROM = 200;
 
 /**
  * An image reference as the brain takes one, kept in step with its
  * ownImageRef: an optional registry host and port, a lowercase path, then a
- * tag, a digest, or both.
+ * tag, a digest, or both. It must stay ASCII-only: ownImageProblem counts
+ * characters against the brain's limit in bytes, which agree only for ASCII.
  */
 const OWN_IMAGE_REF = new RegExp(
   "^" +
@@ -43,16 +48,21 @@ const OWN_IMAGE_REF = new RegExp(
     "(?:@sha256:[a-f0-9]{64})?$",
 );
 
+/** How long a typed reference is, as the page counts it: characters, once trimmed. */
+export function ownImageLength(typed: string): number {
+  return [...typed.trim()].length;
+}
+
 /** What is wrong with a typed reference, or null; an empty one is said on Save. */
 export function ownImageProblem(typed: string): string | null {
   const ref = typed.trim();
   if (ref === "") return null;
-  // The form first: a reference is plain ASCII, so past it bytes are characters.
+  // The form first: past it a reference is ASCII, so its characters are the brain's bytes.
   if (!OWN_IMAGE_REF.test(ref)) {
     return "This is not an image reference. Write it as Docker does, such as ghcr.io/acme/room:1, in lowercase.";
   }
-  if (new TextEncoder().encode(ref).length > OWN_IMAGE_MAX_BYTES) {
-    return `An image reference is at most ${OWN_IMAGE_MAX_BYTES} characters.`;
+  if (ownImageLength(ref) > OWN_IMAGE_MAX_CHARS) {
+    return `An image reference is at most ${OWN_IMAGE_MAX_CHARS} characters.`;
   }
   return null;
 }

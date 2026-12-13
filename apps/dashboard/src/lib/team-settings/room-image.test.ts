@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RoomImage, SandboxProvider, TeamSettings } from "@/api/types";
 import {
   hasOwnTemplate,
+  ownImageLength,
   ownImageProblem,
   ROOM_IMAGE_ABOUT,
   ROOM_IMAGES,
@@ -178,10 +179,21 @@ describe("ownImageProblem", () => {
     for (const ref of ["Acme/Room", "ghcr.io/acme/room:", "room@sha256:abc", "a b", "-room"]) {
       expect(ownImageProblem(ref), ref).toMatch(/not an image reference/);
     }
-    // The limit is the brain's, in bytes: 255 is kept, 256 is not.
+    // The brain's 255 bytes, counted as characters, which past the form they are: 255 is kept, 256 is not.
     expect(ownImageProblem(`r/${"a".repeat(253)}`)).toBeNull();
     expect(ownImageProblem(`r/${"a".repeat(254)}`)).toMatch(/at most 255 characters/);
     // A letter outside ASCII is never a reference, whatever its length.
     expect(ownImageProblem("é".repeat(130))).toMatch(/not an image reference/);
+  });
+});
+
+describe("ownImageLength", () => {
+  it("counts a typed reference in characters, as the counter shows it, once trimmed", () => {
+    expect(ownImageLength("  ghcr.io/acme/room:1 ")).toBe(19);
+    // Two bytes each in UTF-8, one character each to the person typing.
+    expect(ownImageLength("é".repeat(201))).toBe(201);
+    // One character, though two UTF-16 units and four bytes.
+    expect(ownImageLength("😀")).toBe(1);
+    expect(ownImageLength("   ")).toBe(0);
   });
 });

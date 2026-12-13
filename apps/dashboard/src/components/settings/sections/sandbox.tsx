@@ -9,7 +9,8 @@ import type { SettingsDraft } from "@/lib/team-settings/draft";
 import {
   hasOwnTemplate,
   OWN_IMAGE_COUNT_FROM,
-  OWN_IMAGE_MAX_BYTES,
+  OWN_IMAGE_MAX_CHARS,
+  ownImageLength,
   ownImageProblem,
   ROOM_IMAGE_ABOUT,
   ROOM_IMAGES,
@@ -193,8 +194,7 @@ function RoomImageChoice({
   onChange: (patch: Partial<SettingsDraft>) => void;
 }) {
   const replaces = view.replacesRooms && !providerChanged;
-  // A reference is ASCII, so characters are what the limit counts.
-  const typed = [...ownImage.trim()].length;
+  const used = ownImageLength(ownImage);
   return (
     <div className="space-y-4 border-t border-rule pt-4">
       <h3 className="text-sm font-medium">Rooms</h3>
@@ -219,7 +219,7 @@ function RoomImageChoice({
           label="Image reference"
           htmlFor="settings-own-image"
           limit={
-            typed > OWN_IMAGE_COUNT_FROM ? `${typed} of ${OWN_IMAGE_MAX_BYTES} characters` : null
+            used > OWN_IMAGE_COUNT_FROM ? `${used} of ${OWN_IMAGE_MAX_CHARS} characters` : null
           }
           hint="Build it from one of ours, at this version of Openarity, and push it where your sandbox can pull it. A room from an older build is refused until you build it again."
           error={ownImageProblem(ownImage)}
