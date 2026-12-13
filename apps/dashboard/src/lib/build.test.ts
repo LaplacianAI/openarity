@@ -26,11 +26,27 @@ describe("a conversation's turns", () => {
         run("hub", "2026-01-03", { builder: false }),
         run("a", "2026-01-01"),
       ],
-      [proposal("p1", "b", "2026-01-02T01"), proposal("p2", "b", "2026-01-02T02")],
+      [proposal("p1", "b", "2026-01-02T01:00:00Z"), proposal("p2", "b", "2026-01-02T02:00:00Z")],
     );
     expect(turns.map((t) => [t.run.id, t.proposal?.id ?? null])).toEqual([
       ["a", null],
       ["b", "p2"],
+    ]);
+  });
+
+  // The brain trims a fraction's trailing zeros: as text "…:05Z" sorts
+  // after "…:05.5Z", which is half a second later.
+  it("orders by time, not by the text of the time", () => {
+    const turns = turnsOf(
+      [run("late", "2026-01-01T00:00:05.5Z"), run("early", "2026-01-01T00:00:05Z")],
+      [
+        proposal("newer", "late", "2026-01-01T00:00:06.5Z"),
+        proposal("older", "late", "2026-01-01T00:00:06Z"),
+      ],
+    );
+    expect(turns.map((t) => [t.run.id, t.proposal?.id ?? null])).toEqual([
+      ["early", null],
+      ["late", "newer"],
     ]);
   });
 

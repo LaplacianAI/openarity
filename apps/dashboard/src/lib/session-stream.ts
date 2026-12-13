@@ -552,6 +552,13 @@ export function questionsIn(c: Conversation, run: RunTurn): Question[] {
   return inTree(c, run, (r) => r.questions);
 }
 
+/** Whether no run of the conversation is at work or waiting on a person: what it showed asks nobody now. */
+export function atRest(c: Conversation): boolean {
+  return !Object.values(c.runs).some(
+    (r) => r.parent === null && (r.status === "running" || r.status === "waiting"),
+  );
+}
+
 /**
  * A stream time as milliseconds, 0 when it does not read. Never compare the
  * strings: the brain trims a fraction's trailing zeros, so "…:05Z" sorts

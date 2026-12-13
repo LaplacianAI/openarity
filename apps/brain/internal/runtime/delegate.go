@@ -251,15 +251,20 @@ func namesOf(ctx context.Context, s DelegateStore, ids []uuid.UUID) ([]string, e
 func saidWords(rows []db.ListRunSaidRow) []string {
 	said := make([]string, 0, len(rows))
 	for _, r := range rows {
-		if r.Spec == nil {
-			said = append(said, r.Text)
+		words := r.Text
+		if r.Spec != nil {
+			surf, _, err := surface.FromMessage(r.Spec)
+			if err != nil {
+				continue
+			}
+			words = surf.Plain()
+		}
+		// A said event with no text, or a ui event with no spec, said
+		// nothing: an empty line would read as something said.
+		if strings.TrimSpace(words) == "" {
 			continue
 		}
-		surf, _, err := surface.FromMessage(r.Spec)
-		if err != nil {
-			continue
-		}
-		said = append(said, surf.Plain())
+		said = append(said, words)
 	}
 	return said
 }

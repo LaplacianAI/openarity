@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
+import { STALLED, STALLED_MS } from "@/components/choose";
 import { brain, feed, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
 
 const { Route } = await import("@/routes/ui.sessions.$sessionId");
@@ -24,7 +25,15 @@ function wide() {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** A wide table's box is wider inside than out, as layout would make it; jsdom lays nothing out. */
+function overflowing() {
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+}
+
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   window.matchMedia = real;
   vi.unstubAllGlobals();
   window.sessionStorage.clear();
@@ -128,6 +137,8 @@ function page(opts: {
   frames: string[];
   send?: Parameters<typeof brain>[0][string];
   can?: string[];
+  /** Routes that answer otherwise than the page's usual brain. */
+  routes?: Parameters<typeof brain>[0];
 }) {
   const f = feed();
   for (const x of opts.frames) f.push(x);
@@ -154,6 +165,7 @@ function page(opts: {
     "GET /teams/{id}/sessions/{sid}/attachments": { body: { items: [] } },
     "GET /teams/{id}/sessions/{sid}/runs": { body: { items: [] } },
     ...(opts.send ? { [SEND]: opts.send } : {}),
+    ...opts.routes,
   });
   showAt(`/ui/sessions/${SID}?tab=messages`, [["/ui/sessions/$sessionId", Route]]);
   return { seen, push: f.push };
@@ -250,7 +262,43 @@ describe("what a run shows", () => {
     await userEvent.click(await option("Northwind"));
     const alert = await within(await question()).findByRole("alert");
     expect(alert).toHaveTextContent("Your choice was not sent: the question does not offer that.");
-    expect(within(await question()).getByRole("button", { name: "Northwind" })).toBeEnabled();
+    expect(within(await question()).getByRole("button", { name: "Northwind" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+
+  it.each([
+    [403, "only the person this conversation is with answers it, with run:write."],
+    [409, "this conversation is answered where it is held, not here."],
+    [401, "sign in again, then tap it again."],
+  ])("says what a %i refusal means for a choice", async (status, words) => {
+    page({ frames: shown(QUOTES), send: { status, text: "refused" } });
+    await userEvent.click(await option("Northwind"));
+    expect(await within(await question()).findByRole("alert")).toHaveTextContent(
+      `Your choice was not sent: ${words}`,
+    );
+  });
+
+  it("stops saying it sends when a stored choice never streams back, and says to reload", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page({
+      frames: shown(QUOTES),
+      send: { status: 202, body: { session_id: SID, message_id: "m-tap" } },
+    });
+    await user.click(await option("Fabrikam"));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("group", { name: "Which supplier?" })).getByRole("button", {
+          name: /Fabrikam/,
+        }),
+      ).toHaveAttribute("aria-busy", "true"),
+    );
+    vi.advanceTimersByTime(STALLED_MS);
+    expect(await within(await question()).findByRole("alert")).toHaveTextContent(STALLED);
+    expect(within(await question()).getByRole("button", { name: "Fabrikam" })).not.toHaveAttribute(
+      "aria-busy",
+    );
   });
 
   it("says a send that failed was not sent, and a tap again sends under the same key", async () => {
@@ -266,7 +314,7 @@ describe("what a run shows", () => {
     });
     await userEvent.click(await option("Fabrikam"));
     expect(await within(await question()).findByRole("alert")).toHaveTextContent(
-      "Your choice may not have been sent: the brain did not answer. Tap again; it is sent once.",
+      "Your choice may not have been sent: the brain did not answer. Tap it again; if the first went through, that one stands.",
     );
     await userEvent.click(await option("Fabrikam"));
     await waitFor(() => expect(posts).toBe(2));
@@ -289,6 +337,7 @@ describe("what a run shows", () => {
         components: [{ id: "root", component: "Table", columns: ["Run", "Tokens"], rows }],
       },
     };
+    overflowing();
     page({ frames: shown(long) });
     const box = await screen.findByRole("region", { name: "Table of Run, Tokens" });
     expect(box).toHaveAttribute("tabindex", "0");
@@ -296,6 +345,28 @@ describe("what a run shows", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
     expect(within(box).getAllByRole("row")).toHaveLength(13);
     expect(box).toHaveFocus();
+  });
+
+  it("keeps a table that fits out of the keyboard's way", async () => {
+    wide();
+    page({ frames: shown(QUOTES) });
+    const box = await screen.findByRole("region", { name: "Table of Supplier, Total" });
+    expect(box).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("opens the rest of a table's cards on a phone, and moves focus to them", async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => [`#${i + 1}`, String(i)]);
+    const long = {
+      createSurface: {
+        components: [{ id: "root", component: "Table", columns: ["Run", "Tokens"], rows }],
+      },
+    };
+    page({ frames: shown(long) });
+    const cards = await screen.findByRole("region", { name: "Table of Run, Tokens" });
+    expect(within(cards).getAllByRole("listitem")).toHaveLength(10);
+    await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
+    expect(within(cards).getAllByRole("listitem")).toHaveLength(12);
+    expect(cards).toHaveFocus();
   });
 
   it("sends a choice of several as the positions ticked, in order", async () => {
@@ -328,7 +399,9 @@ describe("what a run shows", () => {
       );
     await userEvent.click(await box("Assembly"));
     await userEvent.click(await box("Armrests"));
-    await userEvent.click(screen.getByRole("button", { name: "Send 2 choices" }));
+    const send = screen.getByRole("button", { name: "Send 2 choices" });
+    expect(send).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(send);
     await waitFor(() => expect(sends(seen)).toHaveLength(1));
     expect(sends(seen)[0]?.choice).toEqual({ surface: REF, options: [0, 2] });
   });
@@ -346,6 +419,34 @@ describe("what a run shows", () => {
     push(tapped());
     await waitFor(() => expect(screen.getByText(/You chose Fabrikam/)).toHaveFocus());
     expect(screen.getByText(/You chose Fabrikam/)).toHaveAttribute("role", "status");
+  });
+
+  // Safari does not focus a button it clicks, and the tapped button is gone
+  // once the choice settles: focus is on the page itself.
+  it("moves focus to the settled choice from a tap that left focus nowhere", async () => {
+    const { push } = page({
+      frames: shown(QUOTES),
+      send: { status: 202, body: { session_id: SID, message_id: "m-tap" } },
+    });
+    const fabrikam = await option("Fabrikam");
+    await userEvent.click(fabrikam);
+    fabrikam.blur();
+    expect(document.body).toHaveFocus();
+    push(tapped());
+    await waitFor(() => expect(screen.getByText(/You chose Fabrikam/)).toHaveFocus());
+  });
+
+  it("leaves focus where the reader went after a tap", async () => {
+    const { push } = page({
+      frames: shown(QUOTES),
+      send: { status: 202, body: { session_id: SID, message_id: "m-tap" } },
+    });
+    await userEvent.click(await option("Fabrikam"));
+    const reply = await screen.findByRole("textbox", { name: "Reply" });
+    reply.focus();
+    push(tapped());
+    await screen.findByText(/You chose Fabrikam/);
+    expect(reply).toHaveFocus();
   });
 
   it("says a surface it cannot read is not drawn, rather than asking for a reload", async () => {
@@ -375,6 +476,42 @@ describe("what a run shows", () => {
     ).toBeInTheDocument();
   });
 
+  it("says a channel's choice is not answered once the run has ended, rather than waited for", async () => {
+    page({
+      session: { ...mine, channel_id: "tg", user_id: null, provider_ref: "chat-1" },
+      frames: shown(QUOTES, true),
+    });
+    await screen.findByText("Not answered yet. It can be answered only in Telegram.");
+  });
+
+  it("says a conversation with no chat has nowhere to answer, rather than nothing", async () => {
+    page({ session: { ...mine, channel_id: null, user_id: null }, frames: shown(QUOTES) });
+    await screen.findByText("This conversation has no chat to answer in.");
+    expect(within(await question()).queryByRole("button")).toBeNull();
+  });
+
+  it("offers and says nothing about answering until the reader's permissions are known", async () => {
+    const { seen } = page({
+      frames: shown(QUOTES),
+      routes: { "GET /teams/{id}/permissions": () => new Promise(() => {}) },
+    });
+    const choice = await question();
+    // Everything else the page reads has come back: only the permissions wait.
+    await waitFor(() => expect(seen.some((x) => x.path.endsWith("/channels"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(choice).queryByRole("button")).toBeNull();
+    expect(choice.querySelector("p")).toBeNull();
+    expect(screen.queryByText(/Answering takes|Replying takes/)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull();
+  });
+
+  it("names who answers another member's choice once the run has ended", async () => {
+    page({ session: { ...mine, user_id: "user-meera" }, frames: shown(QUOTES, true) });
+    await screen.findByText(
+      "Not answered yet. Only meera@team.test can answer, in their conversation.",
+    );
+  });
+
   it("is read-only in another member's conversation, and names whose it is", async () => {
     page({ session: { ...mine, user_id: "user-meera" }, frames: shown(QUOTES) });
     await screen.findByText(
@@ -383,12 +520,23 @@ describe("what a run shows", () => {
     expect(within(await question()).queryByRole("button")).toBeNull();
   });
 
-  it("names the composer for a field, which the next message answers", async () => {
+  it("names the composer for a field, which the next message answers, and moves focus to it", async () => {
     page({ frames: shown(FIELD) });
     expect(await screen.findByText("Your next message answers this.")).toBeInTheDocument();
-    expect(
-      await screen.findByRole("textbox", { name: "Answer: Which date suits you?" }),
-    ).toHaveAttribute("placeholder", "Answer: Which date suits you?");
+    const answer = await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
+    expect(answer).toHaveAttribute("placeholder", "Answer: Which date suits you?");
+    await waitFor(() => expect(answer).toHaveFocus());
+  });
+
+  it("leaves focus where the reader is when a field opens", async () => {
+    const { push } = page({ frames: [sf("run_started", { run_id: RUN, agent: "researcher" })] });
+    const reply = await screen.findByRole("textbox", { name: "Reply" });
+    const elsewhere = screen.getByRole("button", { name: "Attach files" });
+    elsewhere.focus();
+    for (const f of shown(FIELD).slice(1)) push(f);
+    await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
+    expect(elsewhere).toHaveFocus();
+    expect(reply).not.toHaveFocus();
   });
 
   it("lets the composer go back to a reply once someone has written since the field", async () => {

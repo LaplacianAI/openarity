@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowDown, ChevronRight, Loader2, Paperclip } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   downloadAttachment,
@@ -22,7 +22,8 @@ import { ApiError, nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
-import { Composer, useChoose } from "@/components/composer";
+import { useChoose } from "@/components/choose";
+import { Composer } from "@/components/composer";
 import { ConversationView, type Surfaces } from "@/components/conversation-view";
 import { Time } from "@/components/facts";
 import { saveDownload } from "@/components/file-chip";
@@ -41,6 +42,7 @@ import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
+import { atRest } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
 import { openField } from "@/lib/surface";
 import { cn } from "@/lib/utils";
@@ -304,7 +306,7 @@ function Conversation({
     return m ? m.email || m.subject : null;
   };
   const me = useMe();
-  const surfaces = useSurfaces(teamId, sessionId, session, me, nameOf);
+  const surfaces = useSurfaces(teamId, sessionId, session, me, nameOf, atRest(c));
 
   const [failed, setFailed] = useState<string | null>(null);
   const download = async (f: Pick<Attachment, "id" | "filename">) => {
@@ -462,17 +464,19 @@ function Writing({
   /** The question a field shown last asks, which the next reply answers. */
   field?: string | null;
 }) {
-  const canWrite = usePermissions(teamId).can(RUN_WRITE);
-  const channels = useQuery({
-    queryKey: ["channels", teamId, "all"],
-    queryFn: () => listChannels(teamId),
-    enabled: Boolean(session?.channel_id),
-  });
+  const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
   const [starting, setStarting] = useState(false);
-  const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
-  if (!session || !channel || me === null) return null;
-  const onDashboard = channel.provider === DASHBOARD;
-  const mine = onDashboard && session.user_id === me;
+  const replying = mine && canWrite;
+  // A field that opens asks for the next message: the composer takes focus,
+  // unless the reader is already somewhere else on the page.
+  useEffect(() => {
+    if (!replying || !field) return;
+    const at = document.activeElement;
+    if (at === null || at === document.body) document.getElementById(COMPOSER)?.focus();
+  }, [replying, field]);
+  // Nothing until it is known whose conversation this is and what the
+  // reader may do: a line that is wrong for a moment reads as true.
+  if (!session || !channel || me === null || !known) return null;
 
   return (
     <div
@@ -490,8 +494,9 @@ function Writing({
           </Button>
         </div>
       ) : null}
-      {mine && canWrite ? (
+      {replying ? (
         <Composer
+          id={COMPOSER}
           teamId={teamId}
           writes={{ kind: "reply", sessionId }}
           label={field ? `Answer: ${field}` : "Reply"}
@@ -528,6 +533,37 @@ function Writing({
 /** The dashboard's own channel: every team has one, made with the team. */
 const DASHBOARD = "dashboard";
 
+/** The reply box's id, which a field that opens moves focus to. */
+const COMPOSER = "conversation-reply";
+
+/**
+ * Who the reader is to this conversation: its channel, whether it is held on
+ * the dashboard and is the reader's own, and whether they may write. Known
+ * once the session, the reader, the channel and the permissions have all
+ * loaded; until then nothing is offered and nothing is said about it.
+ */
+function useAccess(teamId: string, session: Session | null, me: string | null) {
+  const permissions = usePermissions(teamId);
+  const channels = useQuery({
+    queryKey: ["channels", teamId, "all"],
+    queryFn: () => listChannels(teamId),
+    enabled: Boolean(session?.channel_id),
+  });
+  const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
+  const onDashboard = channel?.provider === DASHBOARD;
+  return {
+    channel,
+    onDashboard,
+    mine: onDashboard && me !== null && session?.user_id === me,
+    canWrite: permissions.can(RUN_WRITE),
+    known:
+      session !== null &&
+      me !== null &&
+      !permissions.isPending &&
+      (!session.channel_id || !channels.isPending),
+  };
+}
+
 /** The platforms a person knows a channel by, where its name alone would not say. */
 const PLATFORMS: Record<string, string> = {
   slack: "Slack",
@@ -546,30 +582,33 @@ function useSurfaces(
   session: Session | null,
   me: string | null,
   nameOf: (userId: string) => string | null,
+  ended: boolean,
 ): Surfaces {
-  const canWrite = usePermissions(teamId).can(RUN_WRITE);
-  const channels = useQuery({
-    queryKey: ["channels", teamId, "all"],
-    queryFn: () => listChannels(teamId),
-    enabled: Boolean(session?.channel_id),
-  });
+  const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
   const choosing = useChoose(teamId, sessionId);
-  const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
-  const onDashboard = channel?.provider === DASHBOARD;
-  const theirs = onDashboard && me !== null && session?.user_id === me;
   const place = channel ? (PLATFORMS[channel.provider] ?? channel.name) : "";
   const owner = session?.user_id ? nameOf(session.user_id) : null;
   return {
     ...choosing,
-    mine: theirs && canWrite,
+    known,
+    ended,
+    mine: mine && canWrite,
     where: channel && !onDashboard ? ` in ${place}` : "",
-    elsewhere: !channel
+    elsewhere: !known
       ? ""
-      : !onDashboard
-        ? `Waiting for an answer in ${place}. It can be answered only there.`
-        : theirs
-          ? `Answering takes ${RUN_WRITE}.`
-          : `Waiting for ${owner ?? "the person this conversation is with"}. It can be answered only in their conversation.`,
+      : !session?.channel_id
+        ? "This conversation has no chat to answer in."
+        : !channel
+          ? ""
+          : !onDashboard
+            ? ended
+              ? `Not answered yet. It can be answered only in ${place}.`
+              : `Waiting for an answer in ${place}. It can be answered only there.`
+            : mine
+              ? `Answering takes ${RUN_WRITE}.`
+              : ended
+                ? `Not answered yet. Only ${owner ?? "the person this conversation is with"} can answer, in their conversation.`
+                : `Waiting for ${owner ?? "the person this conversation is with"}. It can be answered only in their conversation.`,
   };
 }
 
