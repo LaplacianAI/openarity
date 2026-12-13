@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -53,18 +55,32 @@ func (j *journal) at(s string) int {
 	return slices.Index(j.lines, s)
 }
 
-// meet waits until n callers have arrived, or a second has passed: false
-// then, as a call made alone never meets the one after it.
-func meet(arrived *sync.WaitGroup) bool {
-	done := make(chan struct{})
-	go func() {
-		arrived.Wait()
-		close(done)
-	}()
+// meetWithin is how long a caller waits at a barrier for the rest.
+const meetWithin = time.Second
+
+// A barrier tells callers whether all of them arrived.
+type barrier struct {
+	mu   sync.Mutex
+	left int
+	all  chan struct{}
+}
+
+func newBarrier(n int) *barrier { return &barrier{left: n, all: make(chan struct{})} }
+
+// meet arrives, and waits for the rest for meetWithin at most: false then, as
+// a call made alone never meets the one after it.
+func (b *barrier) meet() bool {
+	b.mu.Lock()
+	if b.left--; b.left == 0 {
+		close(b.all)
+	}
+	b.mu.Unlock()
+	t := time.NewTimer(meetWithin)
+	defer t.Stop()
 	select {
-	case <-done:
+	case <-b.all:
 		return true
-	case <-time.After(time.Second):
+	case <-t.C:
 		return false
 	}
 }
@@ -84,11 +100,9 @@ func toolResults(msgs []agent.Message) []string {
 func TestConcurrentCallsOfATurnRunTogether(t *testing.T) {
 	t.Parallel()
 
-	var arrived sync.WaitGroup
-	arrived.Add(2)
+	arrived := newBarrier(2)
 	both := func(context.Context) (string, error) {
-		arrived.Done()
-		if !meet(&arrived) {
+		if !arrived.meet() {
 			return "alone", nil
 		}
 		return "together", nil
@@ -126,13 +140,11 @@ func TestASerialCallWaitsForTheBatchBeforeIt(t *testing.T) {
 	t.Parallel()
 
 	var j journal
-	var arrived sync.WaitGroup
-	arrived.Add(2)
+	arrived := newBarrier(2)
 	pair := func(name string) agent.Tool {
 		return concurrent(name, func(context.Context) (string, error) {
 			j.add(name + " start")
-			arrived.Done()
-			meet(&arrived)
+			arrived.meet()
 			time.Sleep(20 * time.Millisecond)
 			j.add(name + " end")
 			return name, nil
@@ -198,7 +210,8 @@ func TestResultsAreInCallOrderWhateverEndsFirst(t *testing.T) {
 
 // A call that suspends the run leaves the rest of its batch to end and keep
 // their results, and the batch after it unmade. The resume makes only the
-// call that waited, then the batch after it.
+// call that waited, then the batch after it, and the turn's results end in
+// the order of its calls.
 func TestASuspensionInABatchKeepsTheRestOfIt(t *testing.T) {
 	t.Parallel()
 
@@ -242,7 +255,7 @@ func TestASuspensionInABatchKeepsTheRestOfIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"c2=posted", "c1=sent", "c3=later"}; !slices.Equal(toolResults(second.Messages), want) {
+	if want := []string{"c1=sent", "c2=posted", "c3=later"}; !slices.Equal(toolResults(second.Messages), want) {
 		t.Errorf("results = %q, want %q", toolResults(second.Messages), want)
 	}
 	if s, p, l := sendAsked.Load(), postAsked.Load(), laterAsked.Load(); s != 2 || p != 1 || l != 1 {
@@ -256,12 +269,15 @@ func TestACancelledBatchEndsOnceEveryCallHasStopped(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(t.Context())
+	started := make(chan struct{})
 	var stopped atomic.Bool
 	quitter := concurrent("quitter", func(context.Context) (string, error) {
+		<-started
 		cancel()
 		return "never seen", nil
 	})
 	lingerer := concurrent("lingerer", func(ctx context.Context) (string, error) {
+		close(started)
 		<-ctx.Done()
 		time.Sleep(50 * time.Millisecond)
 		stopped.Store(true)
@@ -280,45 +296,147 @@ func TestACancelledBatchEndsOnceEveryCallHasStopped(t *testing.T) {
 	}
 }
 
-// Six Concurrent calls in one turn run four at a time.
-func TestABatchRunsFourCallsAtATime(t *testing.T) {
+// A context cancelled before the turn runs none of a batch's calls, and says
+// none started.
+func TestACancelledTurnStartsNoCallOfABatch(t *testing.T) {
 	t.Parallel()
 
-	var running, most atomic.Int32
-	busy := func(context.Context) (string, error) {
-		n := running.Add(1)
-		for {
-			m := most.Load()
-			if n <= m || most.CompareAndSwap(m, n) {
-				break
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-		running.Add(-1)
-		return "ok", nil
+	var ran atomic.Int32
+	var tools []agent.Tool
+	var names []string
+	for i := range 4 {
+		name := fmt.Sprintf("t%d", i)
+		names = append(names, name)
+		tools = append(tools, concurrent(name, func(context.Context) (string, error) {
+			ran.Add(1)
+			return "ran", nil
+		}))
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	events := make(chan agent.Event, 32)
+	got, err := CallTools(ctx, agent.Input{Spec: spec(tools...), Events: events}, askedFor(names...).ToolCalls)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if n := ran.Load(); n != 0 {
+		t.Errorf("%d calls ran on a cancelled context, want none", n)
+	}
+	close(events)
+	for e := range events {
+		if c, ok := e.(agent.ToolCallEvent); ok {
+			t.Errorf("call %s was said to start on a cancelled context", c.ID)
+		}
+	}
+	if len(got) != 0 {
+		t.Errorf("messages = %+v, want none", got)
+	}
+}
+
+// held is six Concurrent tools, t0 to t5, that say when they start and hold
+// until released.
+func held(starts chan<- string, release <-chan struct{}) ([]agent.Tool, []string) {
 	var tools []agent.Tool
 	var names []string
 	for i := range 6 {
 		name := fmt.Sprintf("t%d", i)
 		names = append(names, name)
-		tools = append(tools, concurrent(name, busy))
+		tools = append(tools, concurrent(name, func(ctx context.Context) (string, error) {
+			starts <- name
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return name, nil
+		}))
 	}
-	model := &fakeModel{turns: []turn{answered(askedFor(names...)), answered(text("done"))}}
-	got, err := ReAct().Run(t.Context(), agent.Input{Spec: spec(tools...), Messages: ask("go"), Model: model})
-	if err != nil {
+	return tools, names
+}
+
+// Six Concurrent calls in one turn run four at a time, the first four first,
+// and the rest in call order as slots free; each is said to start in call
+// order.
+func TestABatchRunsFourCallsAtATimeInCallOrder(t *testing.T) {
+	t.Parallel()
+
+	starts := make(chan string, 6)
+	release := make(chan struct{})
+	tools, names := held(starts, release)
+	events := make(chan agent.Event, 64)
+	done := make(chan error, 1)
+	var got []agent.Message
+	go func() {
+		var err error
+		got, err = CallTools(t.Context(), agent.Input{Spec: spec(tools...), Events: events}, askedFor(names...).ToolCalls)
+		done <- err
+	}()
+
+	var first []string
+	for range together {
+		first = append(first, <-starts)
+	}
+	slices.Sort(first)
+	if want := names[:together]; !slices.Equal(first, want) {
+		t.Errorf("first to start = %q, want %q", first, want)
+	}
+	select {
+	case name := <-starts:
+		t.Errorf("%s started while four calls held every slot", name)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if m := most.Load(); m != together {
-		t.Errorf("at most %d ran at once, want %d", m, together)
-	}
-	if n := len(toolResults(got.Messages)); n != 6 {
+	if n := len(toolResults(got)); n != 6 {
 		t.Errorf("%d results, want 6", n)
+	}
+
+	close(events)
+	var said []string
+	for e := range events {
+		if c, ok := e.(agent.ToolCallEvent); ok {
+			said = append(said, c.ID)
+		}
+	}
+	if want := []string{"c1", "c2", "c3", "c4", "c5", "c6"}; !slices.Equal(said, want) {
+		t.Errorf("calls said to start = %q, want call order %q", said, want)
+	}
+}
+
+// A cancel while calls wait for a slot starts none of them: the turn ends
+// once the running four have stopped, with no result for any.
+func TestACancelStartsNoCallWaitingForASlot(t *testing.T) {
+	t.Parallel()
+
+	starts := make(chan string, 6)
+	tools, names := held(starts, make(chan struct{}))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	var got []agent.Message
+	go func() {
+		var err error
+		got, err = CallTools(ctx, agent.Input{Spec: spec(tools...)}, askedFor(names...).ToolCalls)
+		done <- err
+	}()
+	for range together {
+		<-starts
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	close(starts)
+	for name := range starts {
+		t.Errorf("%s started after the cancel", name)
+	}
+	if len(got) != 0 {
+		t.Errorf("messages = %+v, want none", got)
 	}
 }
 
 // A tool that panics in a batch panics in the caller, as it would alone,
-// once the rest of the batch has ended.
+// once the rest of the batch has ended, with the stack it panicked on.
 func TestAPanicInABatchReachesTheCaller(t *testing.T) {
 	t.Parallel()
 
@@ -332,8 +450,9 @@ func TestAPanicInABatchReachesTheCaller(t *testing.T) {
 	model := &fakeModel{turns: []turn{answered(askedFor("boom", "other")), answered(text("done"))}}
 
 	defer func() {
-		if p := recover(); p != "tool broke" {
-			t.Errorf("recovered %v, want the tool's panic", p)
+		p, ok := recover().(error)
+		if !ok || !strings.Contains(p.Error(), "tool broke") || !strings.Contains(p.Error(), "concurrent_test.go") {
+			t.Errorf("recovered %v, want the tool's panic with the stack it panicked on", p)
 		}
 		if !ended.Load() {
 			t.Error("the panic reached the caller before the rest of the batch ended")
@@ -348,11 +467,9 @@ func TestAPanicInABatchReachesTheCaller(t *testing.T) {
 func TestCallToolsRunsATurnAsThePatternsDo(t *testing.T) {
 	t.Parallel()
 
-	var arrived sync.WaitGroup
-	arrived.Add(2)
+	arrived := newBarrier(2)
 	both := func(context.Context) (string, error) {
-		arrived.Done()
-		if !meet(&arrived) {
+		if !arrived.meet() {
 			return "alone", nil
 		}
 		return "together", nil
@@ -378,16 +495,14 @@ func TestCallToolsRunsATurnAsThePatternsDo(t *testing.T) {
 func TestReWOORunsIndependentStepsTogether(t *testing.T) {
 	t.Parallel()
 
-	var arrived sync.WaitGroup
-	arrived.Add(2)
+	arrived := newBarrier(2)
 	var j journal
 	var used string
 	look := func(name string) agent.Tool {
 		return concurrent(name, func(context.Context) (string, error) {
 			j.add(name + " start")
-			arrived.Done()
 			ran := "alone"
-			if meet(&arrived) {
+			if arrived.meet() {
 				ran = "together"
 			}
 			j.add(name + " " + ran)
@@ -445,6 +560,10 @@ func TestReadsStepLooksOnlyInsideTheBatch(t *testing.T) {
 		{`{"q":"#E12"}`, 1, 2, false},
 		{`{"q":"see #E3 and #E1"}`, 3, 3, true},
 		{`{}`, 1, 5, false},
+		{`{"q":"\u0023E2"}`, 2, 2, true},
+		{`{"q":["a",{"r":"#E2"}]}`, 2, 2, true},
+		{`{"#E2":"x"}`, 2, 2, false},
+		{`not json #E2`, 2, 2, true},
 	} {
 		if got := readsStep(json.RawMessage(c.args), c.lo, c.hi); got != c.want {
 			t.Errorf("readsStep(%s, %d, %d) = %v, want %v", c.args, c.lo, c.hi, got, c.want)
@@ -457,11 +576,9 @@ func TestReadsStepLooksOnlyInsideTheBatch(t *testing.T) {
 func TestFoundToolsCalledThroughCallToolRunTogether(t *testing.T) {
 	t.Parallel()
 
-	var arrived sync.WaitGroup
-	arrived.Add(2)
+	arrived := newBarrier(2)
 	both := func(context.Context) (string, error) {
-		arrived.Done()
-		if !meet(&arrived) {
+		if !arrived.meet() {
 			return "alone", nil
 		}
 		return "together", nil
@@ -485,5 +602,64 @@ func TestFoundToolsCalledThroughCallToolRunTogether(t *testing.T) {
 	}
 	if want := []string{"c1=together", "c2=together"}; !slices.Equal(toolResults(got.Messages), want) {
 		t.Errorf("results = %q, want %q", toolResults(got.Messages), want)
+	}
+}
+
+// A tool that ends its own goroutine in a batch answers that it stopped, and
+// the rest of the batch keeps its results.
+func TestAToolThatEndsItsGoroutineAnswersThatItStopped(t *testing.T) {
+	t.Parallel()
+
+	quits := concurrent("quits", func(context.Context) (string, error) {
+		runtime.Goexit()
+		return "", nil
+	})
+	fine := concurrent("fine", func(context.Context) (string, error) { return "fine", nil })
+	got, err := CallTools(t.Context(), agent.Input{Spec: spec(quits, fine)}, askedFor("quits", "fine").ToolCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"c1=" + stoppedWithoutAnswer, "c2=fine"}; !slices.Equal(toolResults(got), want) {
+		t.Errorf("results = %q, want %q", toolResults(got), want)
+	}
+}
+
+// A pattern of its own that makes a turn with CallTools gets the suspension
+// back, with the results of the rest of the batch, and none for the call
+// that suspended or the calls after it.
+func TestCallToolsReturnsASuspensionWithTheBatchsResults(t *testing.T) {
+	t.Parallel()
+
+	waits := concurrent("waits", func(context.Context) (string, error) {
+		return "", agent.Suspend("waiting for a person")
+	})
+	fine := concurrent("fine", func(context.Context) (string, error) { return "fine", nil })
+	later := agent.Tool{
+		Name: "later", Schema: json.RawMessage(`{"type":"object"}`),
+		Invoke: func(context.Context, json.RawMessage) (string, error) { return "later", nil },
+	}
+	got, err := CallTools(t.Context(), agent.Input{Spec: spec(waits, fine, later)}, askedFor("waits", "fine", "later").ToolCalls)
+	if !errors.Is(err, agent.ErrSuspended) {
+		t.Fatalf("err = %v, want one that matches ErrSuspended", err)
+	}
+	if want := []string{"c2=fine"}; !slices.Equal(toolResults(got), want) {
+		t.Errorf("results = %q, want %q", toolResults(got), want)
+	}
+}
+
+// A resumed turn's results are sorted into the order of its calls; one for
+// no call of the turn goes last.
+func TestInCallOrderPutsAStrangerLast(t *testing.T) {
+	t.Parallel()
+
+	result := func(id string) agent.Message { return agent.Message{Role: agent.RoleTool, ToolCallID: id} }
+	got := []agent.Message{result("c3"), result("x"), result("c1"), result("c2")}
+	inCallOrder(got, askedFor("a", "b", "c").ToolCalls)
+	var ids []string
+	for _, m := range got {
+		ids = append(ids, m.ToolCallID)
+	}
+	if want := []string{"c1", "c2", "c3", "x"}; !slices.Equal(ids, want) {
+		t.Errorf("order = %q, want %q", ids, want)
 	}
 }

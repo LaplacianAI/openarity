@@ -477,10 +477,19 @@ calls before it and keeps its place, so a tool with side effects never runs
 beside one that may depend on them. The model decides what depends on what:
 it asks for a call that needs another's result in a later turn. Mark only a
 tool that is safe to run beside itself, such as one that hands a task to
-another agent. Every pattern makes its calls this way. ReWOO runs its planned
-steps by the same rule, except that a step reading `#E` of a step in its own
-batch waits for that step. A tool found by search keeps its mark when it is
-called through `call_tool`.
+another agent. The four are per turn: an agent whose tool runs another agent
+can have four running, each with four of its own.
+
+Every pattern makes its calls this way, and a resume puts a turn's results back
+in call order. Calls are said to start in call order, and each result is said
+as its call ends, so a batch's call and result events interleave. A tool that
+panics beside others panics in the pattern once the rest of its batch has
+ended, with the stack it panicked on. ReWOO runs its planned steps by the same
+rule, except that a step reading `#E` of a step in its own batch waits for that
+step; a step that suspends ends the run with `ErrCannotWait` after the rest of
+its batch has run, so running the plan again makes those steps again. A tool
+found by search keeps its mark when it is called through `call_tool`, and its
+events name it rather than `call_tool`.
 
 ### Tools that return files
 
