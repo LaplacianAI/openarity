@@ -176,6 +176,12 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 	if by := readerOf(t, s, after); by == nil || *by != followUp {
 		t.Errorf("the later message is read by %v, want the follow-up", by)
 	}
+	if r := statusOf(t, s, followUp); r.Input != "do the summary instead" {
+		t.Errorf("the follow-up's input is %q, want the later message", r.Input)
+	}
+	if n := repliesOf(t, s, root.ID); n != 0 {
+		t.Errorf("the cancelled run wrote %d replies, want none", n)
+	}
 }
 
 // A run that succeeds with a delegate's message still unread keeps its

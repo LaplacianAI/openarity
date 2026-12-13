@@ -41,6 +41,18 @@ func TestEnsureSessionIsFindOrCreate(t *testing.T) {
 	}
 }
 
+// nearlyADay is how far forward a backdated session must move to count as
+// moved to now, with an hour to spare.
+const nearlyADay = 23 * time.Hour
+
+// backdateSession moves a session's last_message_at a day back and returns
+// it as the database holds it, so a test compares on one clock.
+func backdateSession(t *testing.T, s *Store, id uuid.UUID) time.Time {
+	t.Helper()
+	return scalar[time.Time](t, s,
+		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`, id)
+}
+
 // The same statement that finds the session moves it to the top of the list,
 // so a channel's sessions are ordered by when somebody last spoke rather than
 // by when the conversation started.
@@ -59,18 +71,6 @@ func TestEnsureSessionTouchesTheSession(t *testing.T) {
 		t.Errorf("last_message_at = %v; want it moved forward from %v", second.LastMessageAt, backdated)
 	}
 }
-
-// backdateSession moves a session's last_message_at a day back and returns
-// it as the database holds it, so a test compares on one clock.
-func backdateSession(t *testing.T, s *Store, id uuid.UUID) time.Time {
-	t.Helper()
-	return scalar[time.Time](t, s,
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`, id)
-}
-
-// nearlyADay is how far forward a backdated session must move to count as
-// moved to now, with an hour to spare.
-const nearlyADay = 23 * time.Hour
 
 // The kind is what the adapter saw when the conversation started. A later
 // message arriving differently does not turn a direct message into a thread.
