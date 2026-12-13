@@ -125,9 +125,14 @@ jobs:
           chmod 600 ~/.ssh/staging
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           # The server's forced command reads these four words and nothing else.
+          status=0
           ssh -i ~/.ssh/staging -p "${PORT:-22}" \
             -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 \
-            "$TARGET" deploy "$SLOT" "$TAG" "$DIGEST"
+            "$TARGET" deploy "$SLOT" "$TAG" "$DIGEST" 2>"$RUNNER_TEMP/deploy.err" || status=$?
+          cat "$RUNNER_TEMP/deploy.err" >&2
+          # A step the deploy went on past, on the run's summary as well as its log.
+          sed -n 's/^warning: \(.*\)$/::warning title=Staging deploy::\1/p' "$RUNNER_TEMP/deploy.err"
+          exit "$status"
 
       - name: Say so on the pull request
         if: steps.what.outputs.skip != 'true' && steps.what.outputs.pr != ''

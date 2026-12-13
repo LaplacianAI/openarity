@@ -170,11 +170,12 @@ GROUPS = {
         # minutes; on a full disk Loki writes nothing, so 80% warns while it
         # still can. Ten minutes holds two readings, so freeing the disk clears
         # it soon. No data fires: disk-usage stopped, or Loki already taking
-        # nothing, which is when the disk matters most. Five minutes pending,
-        # so a gap no longer than a deploy's recreate of disk-usage is not one.
+        # nothing, which is when the disk matters most. No pending period: the
+        # ten-minute window already spans a recreate of disk-usage, so only
+        # readings stopped past it fire, and a real warning should not wait.
         rule("oa-loki-disk", W, "Loki disk filling", loki(
             'max(max_over_time({service="disk-usage"} | json | unwrap used_pct [10m]))'),
-             "gt", 80, "5m", "warning",
+             "gt", 80, "0s", "warning",
              "The disk Loki writes to is over 80% full, or its reading stopped. Check docker system df, then docker image prune -a",
              no_data="Alerting"),
         rule("oa-infra-crash", W, "Infrastructure crashes",

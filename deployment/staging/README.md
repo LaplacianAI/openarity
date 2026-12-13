@@ -51,7 +51,8 @@ request can change the workflow files themselves.
 - **The server's output stays on the server.** Actions logs on a public
   repository are public. Over SSH, `deploy.sh` writes what compose, curl and
   the brain print to `~/.openarity-staging/deploy.log` and answers CI with one
-  line: what was deployed, or why not. Secrets are masked in logs, but an
+  line: what was deployed, or why not. A step it went on past, such as the
+  logs stack not starting, adds a fixed `warning:` line. Secrets are masked in logs, but an
   address printed by a tool is not a secret, so nothing would mask it.
 - **Assume a deployed pull request is hostile.** Once it runs, its code can read
   everything the brain's environment holds. Give staging its own credentials:
@@ -412,5 +413,7 @@ catches it: `ls` must be refused. `tailscale set --ssh=false` turns it off.
 - `ssh -i staging-ci openarity@<server> status` says what holds staging.
 - A failed deploy says only that it failed. Why is in
   `~/.openarity-staging/deploy.log` on the server.
+- A deploy that went on past a failed step, such as the logs stack not
+  starting or old images not pruned, shows a warning on the run's summary.
 - Changing a compose file or `deploy.sh` in a pull request does not change
   what that pull request is deployed with: the server uses main's.
