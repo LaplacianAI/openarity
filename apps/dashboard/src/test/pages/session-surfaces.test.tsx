@@ -3,7 +3,7 @@
  * and a choice, tapped in your own dashboard conversation and settled when
  * the message streams back; read-only anywhere else.
  */
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -172,6 +172,14 @@ const sends = (seen: Seen[]) =>
     .filter((x) => x.method === "POST" && x.path === `/teams/${TEAM}/sessions/${SID}/messages`)
     .map((x) => JSON.parse(String(x.body)) as Record<string, unknown>);
 
+/** A wide table's box, which its caption names through the table. */
+async function scrollBox(name: string) {
+  const table = await screen.findByRole("table", { name });
+  expect(table.parentElement).toHaveAttribute("role", "group");
+  expect(table.parentElement).not.toHaveAttribute("aria-label");
+  return table.parentElement as HTMLElement;
+}
+
 async function question() {
   return screen.findByRole("group", { name: "Which supplier?" });
 }
@@ -335,7 +343,7 @@ describe("what a run shows", () => {
     };
     overflowing();
     page({ frames: shown(long) });
-    const box = await screen.findByRole("group", { name: "Table of Run, Tokens" });
+    const box = await scrollBox("Table of Run, Tokens");
     expect(box).toHaveAttribute("tabindex", "0");
     expect(within(box).getAllByRole("row")).toHaveLength(11);
     await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
@@ -359,7 +367,7 @@ describe("what a run shows", () => {
       },
     };
     page({ frames: shown(long) });
-    const box = await screen.findByRole("group", { name: "Table of Run, Tokens" });
+    const box = await scrollBox("Table of Run, Tokens");
     expect(box).toHaveAttribute("tabindex", "-1");
     await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
     await waitFor(() => expect(box).toHaveAttribute("tabindex", "0"));
@@ -368,7 +376,7 @@ describe("what a run shows", () => {
   it("keeps a table that fits out of the keyboard's way", async () => {
     wide();
     page({ frames: shown(QUOTES) });
-    const box = await screen.findByRole("group", { name: "Table of Supplier, Total" });
+    const box = await scrollBox("Table of Supplier, Total");
     expect(box).toHaveAttribute("tabindex", "-1");
   });
 
@@ -588,12 +596,30 @@ describe("what a run shows", () => {
     expect(within(await question()).queryByRole("button")).toBeNull();
   });
 
+  // The run that showed it is still at work: it opened just now, whatever
+  // time the brain's clock gave it.
   it("names the composer for a field, which the next message answers, and moves focus to it", async () => {
-    page({ frames: shown(FIELD, false, new Date().toISOString()) });
+    page({ frames: shown(FIELD, false, "2020-01-01T00:00:00Z") });
     expect(await screen.findByText("Your next message answers this.")).toBeInTheDocument();
     const answer = await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
     expect(answer).toHaveAttribute("placeholder", "Answer: Which date suits you?");
     await waitFor(() => expect(answer).toHaveFocus());
+  });
+
+  // Switching tabs draws the conversation anew: the field it focused before
+  // is not focused again.
+  it("moves focus for a field once, however often the conversation is drawn anew", async () => {
+    page({ frames: shown(FIELD) });
+    const answer = await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
+    await waitFor(() => expect(answer).toHaveFocus());
+    answer.blur();
+    // A press, not a click: the tab changes while focus stays on the page.
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Runs/ }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: /Answer/ })).toBeNull());
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Conversation" }));
+    const again = await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(again).not.toHaveFocus();
   });
 
   it("leaves focus where the reader is when a field opens", async () => {
@@ -608,8 +634,13 @@ describe("what a run shows", () => {
   });
 
   // On a phone focus would raise the keyboard over a conversation being read.
+  // Showing a field ends the run's turn: one already open was shown by a run
+  // that has ended.
   it("leaves focus alone for a field already open when the page was opened", async () => {
-    page({ frames: shown(FIELD) });
+    const { push } = page({ frames: [] });
+    await screen.findByRole("textbox", { name: "Reply" });
+    // Read back as a page opened on it reads it: the field and its run's end at once.
+    push(shown(FIELD, true, new Date().toISOString()).join(""));
     const answer = await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
     await new Promise((r) => setTimeout(r, 50));
     expect(answer).not.toHaveFocus();

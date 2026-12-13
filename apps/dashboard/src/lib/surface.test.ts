@@ -242,7 +242,12 @@ describe("the helpers", () => {
 
   it("names the composer for the newest field until someone writes", () => {
     const c: Conversation = { ...empty, runs: { r1: runWith([fieldShown("When?")]) } };
-    expect(openField(c)).toEqual({ label: "When?", id: "r1:c1", at: "2026-12-13T10:00:00Z" });
+    expect(openField(c)).toEqual({
+      label: "When?",
+      id: "r1:c1",
+      runId: "r1",
+      at: "2026-12-13T10:00:00Z",
+    });
     const later = {
       id: "m1",
       userId: "u",
@@ -270,6 +275,35 @@ describe("the helpers", () => {
     expect(label).toBe(`${"a".repeat(118)}🙂…`);
     // No lone half of a pair: every high surrogate is followed by a low one.
     expect(label).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it("answers the newer of two fields shown in the same millisecond", () => {
+    const at = (field: Shown, when: string, call: string): Shown => ({
+      ...field,
+      toolCallId: call,
+      at: when,
+    });
+    const c: Conversation = {
+      ...empty,
+      runs: {
+        r1: runWith([
+          at(fieldShown("Earlier?"), "2026-12-13T10:00:00.1234Z", "c1"),
+          at(fieldShown("Later?"), "2026-12-13T10:00:00.12345Z", "c2"),
+        ]),
+      },
+    };
+    expect(openField(c)?.label).toBe("Later?");
+    const said = {
+      id: "m1",
+      userId: "u",
+      text: "Friday",
+      files: [],
+      at: "2026-12-13T10:00:00.123451Z",
+      pending: false,
+      readBy: null,
+      choice: null,
+    };
+    expect(writtenSince({ ...c, said: { m1: said } }, "2026-12-13T10:00:00.12345Z")).toBe(true);
   });
 
   it("never clips a flag or a family joined by ZWJ in half", () => {

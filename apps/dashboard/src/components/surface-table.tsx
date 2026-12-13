@@ -111,10 +111,10 @@ function TableRows({
   // Measured again when the box or the table in it changes size, and when
   // "Show all" adds rows, which may be wider than those shown.
   const [scrolls, setScrolls] = useState(false);
-  const count = shown.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the rows shown are read through the box's width, not by name
   useLayoutEffect(() => {
     const box = body.current;
-    if (!box || count < 0) return;
+    if (!box) return;
     const measure = () => setScrolls(box.scrollWidth > box.clientWidth);
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -122,14 +122,14 @@ function TableRows({
     watch.observe(box);
     if (box.firstElementChild) watch.observe(box.firstElementChild);
     return () => watch.disconnect();
-  }, [body, count]);
+  }, [body, shown.length]);
   return (
-    // A group, not a landmark: a conversation may hold many tables.
+    // A group, not a landmark: a conversation may hold many tables. Named by
+    // the table's caption alone, so the name is read once.
     // biome-ignore lint/a11y/useSemanticElements: a fieldset groups controls, and this scrolls a table
     <div
       ref={body}
       role="group"
-      aria-label={name}
       // A box that scrolls must be reachable by keyboard.
       tabIndex={scrolls ? 0 : -1}
       className="relative overflow-x-auto rounded-lg shadow-[inset_0_0_0_1px_var(--rule)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"

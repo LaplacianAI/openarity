@@ -42,7 +42,7 @@ import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
-import { atMs, atRest, type Conversation as Folded } from "@/lib/session-stream";
+import { atRest, type Conversation as Folded } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
 import { elsewhereText, type OpenField, openField } from "@/lib/surface";
 import { cn } from "@/lib/utils";
@@ -110,6 +110,9 @@ function SessionPage() {
   const navigate = Route.useNavigate();
   const { teamId } = useCurrentTeam();
   const session = useSession(teamId, sessionId);
+  // Kept by the page, not the conversation, which is drawn again when the
+  // layout or the tab changes: a field takes focus once, however often.
+  const fieldsSeen = useRef(new Set<string>());
 
   const runs = useInfiniteQuery({
     queryKey: ["sessions", teamId, sessionId, "runs"],
@@ -218,7 +221,14 @@ function SessionPage() {
             <h2 id="conversation" className="text-base font-medium">
               Conversation
             </h2>
-            <Conversation teamId={teamId} sessionId={sessionId} session={s} runs={runs} pane />
+            <Conversation
+              teamId={teamId}
+              sessionId={sessionId}
+              session={s}
+              runs={runs}
+              fieldsSeen={fieldsSeen.current}
+              pane
+            />
           </section>
           <section aria-labelledby="runs" className="flex min-h-0 flex-col gap-3">
             <h2 id="runs" className="flex items-center gap-2 text-base font-medium">
@@ -252,7 +262,13 @@ function SessionPage() {
             </TabsTrigger>
           </TabsList>
           <TabsContent value="messages">
-            <Conversation teamId={teamId} sessionId={sessionId} session={s} runs={runs} />
+            <Conversation
+              teamId={teamId}
+              sessionId={sessionId}
+              session={s}
+              runs={runs}
+              fieldsSeen={fieldsSeen.current}
+            />
           </TabsContent>
           <TabsContent value="runs">{runsPanel}</TabsContent>
         </Tabs>
@@ -277,17 +293,21 @@ function Conversation({
   sessionId,
   session,
   runs,
+  fieldsSeen,
   pane = false,
 }: {
   teamId: string;
   sessionId: string;
   session: Session | null;
   runs: RunsQuery;
+  /** The fields this page has seen open, by id: each moves focus once at most. */
+  fieldsSeen: Set<string>;
   /** A pane of its own, which scrolls by itself with the composer under it. */
   pane?: boolean;
 }) {
   const stream = useSessionStream(teamId, sessionId);
   const c = stream.conversation;
+  const field = openField(c);
   const attachments = useInfiniteQuery({
     queryKey: ["sessions", teamId, sessionId, "attachments"],
     queryFn: ({ pageParam }) => listAttachments(teamId, sessionId, pageParam),
@@ -306,6 +326,27 @@ function Conversation({
     return m ? m.email || m.subject : null;
   };
   const me = useMe();
+  // A field that opens asks for the next message: the composer takes focus,
+  // unless the reader is already somewhere else on the page. Only a field
+  // that opens while its run is at work, which is one that opened just now:
+  // one already open when the page was opened was shown by a run that has
+  // since ended its turn, and on a phone focus would raise the keyboard over
+  // a conversation being read. No clock decides it: the brain's and the
+  // browser's differ.
+  const fieldId = field?.id ?? null;
+  const fieldLive = field !== null && isAtWork(c.runs[field.runId]?.status);
+  // Seen once the reader may reply, so a field that arrives before their
+  // access has loaded is still focused when the composer comes.
+  const access = useAccess(teamId, session, me);
+  const replying = access.known && access.mine && access.canWrite;
+  useEffect(() => {
+    if (fieldId === null || fieldsSeen.has(fieldId)) return;
+    if (fieldLive && !replying) return;
+    fieldsSeen.add(fieldId);
+    if (!fieldLive) return;
+    const at = document.activeElement;
+    if (at === null || at === document.body) document.getElementById(COMPOSER)?.focus();
+  }, [fieldId, fieldLive, replying, fieldsSeen]);
   const surfaces = useSurfaces({ teamId, sessionId, session, me, nameOf, conversation: c });
 
   const [failed, setFailed] = useState<string | null>(null);
@@ -333,7 +374,7 @@ function Conversation({
       behind={follow.behind}
       onJump={follow.jump}
       pane={pane}
-      field={openField(c)}
+      field={field}
     />
   );
 
@@ -467,21 +508,6 @@ function Writing({
   const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
   const [starting, setStarting] = useState(false);
   const replying = mine && canWrite;
-  // A field that opens asks for the next message: the composer takes focus,
-  // unless the reader is already somewhere else on the page. Once a field,
-  // and only one that opened just now: a field already open when the page
-  // was opened is read first, and on a phone focus would raise the keyboard
-  // over it.
-  const focusedFor = useRef<string | null>(null);
-  const fieldId = field?.id ?? null;
-  const fieldAt = field?.at ?? null;
-  useEffect(() => {
-    if (!replying || fieldId === null || fieldAt === null || focusedFor.current === fieldId) return;
-    focusedFor.current = fieldId;
-    if (Date.now() - atMs(fieldAt) > JUST_NOW_MS) return;
-    const at = document.activeElement;
-    if (at === null || at === document.body) document.getElementById(COMPOSER)?.focus();
-  }, [replying, fieldId, fieldAt]);
   // Nothing until it is known whose conversation this is and what the
   // reader may do: a line that is wrong for a moment reads as true.
   if (!session || !channel || me === null || !known) return null;
@@ -544,12 +570,10 @@ const DASHBOARD = "dashboard";
 /** The reply box's id, which a field that opens moves focus to. */
 const COMPOSER = "conversation-reply";
 
-/**
- * How recently a field must have been shown for its opening to move focus:
- * one shown longer ago was already open when the page was. Generous, as the
- * brain's clock and the browser's differ.
- */
-const JUST_NOW_MS = 30_000;
+/** A run still at work or waiting on a person: what it shows now, it showed just now. */
+function isAtWork(status: string | undefined): boolean {
+  return status === "running" || status === "waiting";
+}
 
 /**
  * Who the reader is to this conversation: its channel, whether it is held on

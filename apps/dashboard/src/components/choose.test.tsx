@@ -63,4 +63,22 @@ describe("a choice that settles", () => {
     act(() => vi.advanceTimersByTime(STALLED_MS));
     expect(hook.result.current.errors).toEqual({});
   });
+
+  it("keeps no error for a send that fails after the stream settled it", async () => {
+    let fail: (r: { status: number; text: string }) => void = () => {};
+    brain({
+      ...team(["run:write"]),
+      [SEND]: () =>
+        new Promise((r) => {
+          fail = r;
+        }),
+    });
+    const hook = choosing();
+    act(() => hook.result.current.choose(REF, [1]));
+    hook.rerender({ settled: { [REF]: { values: ["fb"] } } });
+    await act(async () => fail({ status: 503, text: "the database is busy" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hook.result.current.errors).toEqual({});
+    expect(hook.result.current.sending).toEqual({});
+  });
 });

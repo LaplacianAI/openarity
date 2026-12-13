@@ -64,6 +64,9 @@ export function useChoose(
     setErrors((e) => without(e, settled));
   }, [settled]);
   const fail = useCallback((ref: string, why: string) => {
+    // Settled while it was sent: the stream has said what was chosen, and an
+    // error kept for it would only wait to be read.
+    if (Object.hasOwn(settledNow.current, ref)) return;
     setSending(({ [ref]: _, ...rest }) => rest);
     setErrors((e) => ({ ...e, [ref]: why }));
   }, []);

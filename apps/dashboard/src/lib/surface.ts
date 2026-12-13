@@ -8,7 +8,7 @@
  * binding that finds nothing reads as nothing, and a tree that loops or runs
  * too deep stops rather than hangs. Pure.
  */
-import { atMs, type Conversation, type Shown } from "@/lib/session-stream";
+import { type Conversation, compareTimes, type Shown } from "@/lib/session-stream";
 
 export type Option = { label: string; value: string };
 
@@ -207,7 +207,7 @@ function isObject(v: unknown): v is Raw {
 }
 
 /** A field the composer answers: its question, which surface asked it, and when. */
-export type OpenField = { label: string; id: string; at: string };
+export type OpenField = { label: string; id: string; runId: string; at: string };
 
 /**
  * The field the composer answers now: the newest surface shown, when it asks
@@ -216,7 +216,7 @@ export type OpenField = { label: string; id: string; at: string };
 export function openField(c: Conversation): OpenField | null {
   let newest: Shown | null = null;
   for (const r of Object.values(c.runs)) {
-    for (const s of r.shown) if (!newest || atMs(s.at) > atMs(newest.at)) newest = s;
+    for (const s of r.shown) if (!newest || compareTimes(s.at, newest.at) > 0) newest = s;
   }
   if (!newest || writtenSince(c, newest.at)) return null;
   const asks = parseSurface(newest.spec)?.asks;
@@ -224,6 +224,7 @@ export function openField(c: Conversation): OpenField | null {
   return {
     label: clip(asks.label) || "the question above",
     id: `${newest.runId}:${newest.toolCallId}`,
+    runId: newest.runId,
     at: newest.at,
   };
 }
@@ -231,14 +232,26 @@ export function openField(c: Conversation): OpenField | null {
 /** The most of a field's question the composer names: a label, not the question whole. */
 const FIELD_LABEL = 120;
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Made when first needed: a browser without Intl.Segmenter still loads the page. */
+let graphemes: Intl.Segmenter | null | undefined;
+
+function characters(s: string): string[] {
+  if (graphemes === undefined) {
+    graphemes =
+      typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+        : null;
+  }
+  // Without it, code points: an emoji whole, though a flag may be cut.
+  return graphemes ? Array.from(graphemes.segment(s), (g) => g.segment) : [...s];
+}
 
 /**
  * Counted in characters as a person sees them, graphemes, so an emoji, a
  * flag or a family joined by ZWJ is never cut in half.
  */
 function clip(s: string): string {
-  const t = Array.from(graphemes.segment(s.replace(/\s+/g, " ").trim()), (g) => g.segment);
+  const t = characters(s.replace(/\s+/g, " ").trim());
   if (t.length <= FIELD_LABEL) return t.join("");
   return `${t
     .slice(0, FIELD_LABEL - 1)
@@ -248,8 +261,7 @@ function clip(s: string): string {
 
 /** Whether anyone has written in the conversation after `at`. */
 export function writtenSince(c: Conversation, at: string): boolean {
-  const t = atMs(at);
-  return Object.values(c.said).some((m) => atMs(m.at) > t);
+  return Object.values(c.said).some((m) => compareTimes(m.at, at) > 0);
 }
 
 /** The key a choice on a surface is sent under: one a surface, so a double tap is one message. */
