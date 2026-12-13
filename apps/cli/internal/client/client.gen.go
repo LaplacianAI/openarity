@@ -8980,9 +8980,13 @@ type ClientInterface interface {
 	//
 	// A message carries text, files, or a `choice` alone. A choice the brain
 	// refuses (a surface not shown in this conversation, an option the
-	// surface does not have, more than one on a single choice, or a caller
-	// who may not start runs) stores nothing and is answered 202 with
-	// `unanswered` saying why and a nil `message_id`.
+	// surface does not have, more than one on a single choice, or no run
+	// able to answer it) stores nothing and is answered 202 with
+	// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+	// either: a stored message, which may also carry `unanswered`, or a
+	// refused choice; the nil `message_id` is what tells them apart. A
+	// caller without `run:write` is refused with a 403 before anything is
+	// read.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9006,9 +9010,13 @@ type ClientInterface interface {
 	//
 	// A message carries text, files, or a `choice` alone. A choice the brain
 	// refuses (a surface not shown in this conversation, an option the
-	// surface does not have, more than one on a single choice, or a caller
-	// who may not start runs) stores nothing and is answered 202 with
-	// `unanswered` saying why and a nil `message_id`.
+	// surface does not have, more than one on a single choice, or no run
+	// able to answer it) stores nothing and is answered 202 with
+	// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+	// either: a stored message, which may also carry `unanswered`, or a
+	// refused choice; the nil `message_id` is what tells them apart. A
+	// caller without `run:write` is refused with a 403 before anything is
+	// read.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12984,9 +12992,13 @@ func (c *Client) ListSessionMessages(ctx context.Context, id TeamID, sessionID o
 //
 // A message carries text, files, or a `choice` alone. A choice the brain
 // refuses (a surface not shown in this conversation, an option the
-// surface does not have, more than one on a single choice, or a caller
-// who may not start runs) stores nothing and is answered 202 with
-// `unanswered` saying why and a nil `message_id`.
+// surface does not have, more than one on a single choice, or no run
+// able to answer it) stores nothing and is answered 202 with
+// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+// either: a stored message, which may also carry `unanswered`, or a
+// refused choice; the nil `message_id` is what tells them apart. A
+// caller without `run:write` is refused with a 403 before anything is
+// read.
 //
 // Takes any type of body and a specified content type.
 //
@@ -13020,9 +13032,13 @@ func (c *Client) SendSessionMessageWithBody(ctx context.Context, id TeamID, sess
 //
 // A message carries text, files, or a `choice` alone. A choice the brain
 // refuses (a surface not shown in this conversation, an option the
-// surface does not have, more than one on a single choice, or a caller
-// who may not start runs) stores nothing and is answered 202 with
-// `unanswered` saying why and a nil `message_id`.
+// surface does not have, more than one on a single choice, or no run
+// able to answer it) stores nothing and is answered 202 with
+// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+// either: a stored message, which may also carry `unanswered`, or a
+// refused choice; the nil `message_id` is what tells them apart. A
+// caller without `run:write` is refused with a 403 before anything is
+// read.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -23196,9 +23212,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// A message carries text, files, or a `choice` alone. A choice the brain
 	// refuses (a surface not shown in this conversation, an option the
-	// surface does not have, more than one on a single choice, or a caller
-	// who may not start runs) stores nothing and is answered 202 with
-	// `unanswered` saying why and a nil `message_id`.
+	// surface does not have, more than one on a single choice, or no run
+	// able to answer it) stores nothing and is answered 202 with
+	// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+	// either: a stored message, which may also carry `unanswered`, or a
+	// refused choice; the nil `message_id` is what tells them apart. A
+	// caller without `run:write` is refused with a 403 before anything is
+	// read.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -23222,9 +23242,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// A message carries text, files, or a `choice` alone. A choice the brain
 	// refuses (a surface not shown in this conversation, an option the
-	// surface does not have, more than one on a single choice, or a caller
-	// who may not start runs) stores nothing and is answered 202 with
-	// `unanswered` saying why and a nil `message_id`.
+	// surface does not have, more than one on a single choice, or no run
+	// able to answer it) stores nothing and is answered 202 with
+	// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+	// either: a stored message, which may also carry `unanswered`, or a
+	// refused choice; the nil `message_id` is what tells them apart. A
+	// caller without `run:write` is refused with a 403 before anything is
+	// read.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -33075,9 +33099,13 @@ func (c *ClientWithResponses) ListSessionMessagesWithResponse(ctx context.Contex
 //
 // A message carries text, files, or a `choice` alone. A choice the brain
 // refuses (a surface not shown in this conversation, an option the
-// surface does not have, more than one on a single choice, or a caller
-// who may not start runs) stores nothing and is answered 202 with
-// `unanswered` saying why and a nil `message_id`.
+// surface does not have, more than one on a single choice, or no run
+// able to answer it) stores nothing and is answered 202 with
+// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+// either: a stored message, which may also carry `unanswered`, or a
+// refused choice; the nil `message_id` is what tells them apart. A
+// caller without `run:write` is refused with a 403 before anything is
+// read.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33107,9 +33135,13 @@ func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context
 //
 // A message carries text, files, or a `choice` alone. A choice the brain
 // refuses (a surface not shown in this conversation, an option the
-// surface does not have, more than one on a single choice, or a caller
-// who may not start runs) stores nothing and is answered 202 with
-// `unanswered` saying why and a nil `message_id`.
+// surface does not have, more than one on a single choice, or no run
+// able to answer it) stores nothing and is answered 202 with
+// `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
+// either: a stored message, which may also carry `unanswered`, or a
+// refused choice; the nil `message_id` is what tells them apart. A
+// caller without `run:write` is refused with a 403 before anything is
+// read.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
