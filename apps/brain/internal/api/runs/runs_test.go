@@ -1795,6 +1795,23 @@ func TestARunCannotBeStartedInAChannelsSession(t *testing.T) {
 	}
 }
 
+// A start that loses the race for its agent's transcript is told so, as a
+// conflict to send again, not as a server error.
+func TestAStartThatLosesItsAgentsTranscriptIsAConflict(t *testing.T) {
+	w := newWorld(t)
+	session := w.session("group", nil)
+	w.store.startErr = ErrAgentBusy
+
+	rec := w.call(t, w.me, http.MethodPost, w.runs(), start("hello", &session))
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "send the input again") {
+		t.Fatalf("status %d (%s), want 409 asking to send it again", rec.Code, rec.Body)
+	}
+	if len(w.starter.ids) != 0 || len(w.starter.resumed) != 0 {
+		t.Errorf("enqueued %v, resumed %v; want nothing handed to the workers", w.starter.ids, w.starter.resumed)
+	}
+}
+
 // A run says which message it answers, so a client lists that message's files
 // beside it; a run started any other way says none.
 func TestARunNamesTheMessageItAnswers(t *testing.T) {

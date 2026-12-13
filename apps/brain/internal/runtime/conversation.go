@@ -24,7 +24,7 @@ const (
 )
 
 // conversation is a channel run's first message: what people said since the
-// session's previous run, then the new message. The earlier runs' own work,
+// previous run on its transcript, then the new message. The earlier runs' own work,
 // their tool calls and answers, is in the transcript the run continues; what
 // is here is what never reached a run, as a group's chatter does.
 func (e *Executor) conversation(ctx context.Context, row db.Run) (string, error) {

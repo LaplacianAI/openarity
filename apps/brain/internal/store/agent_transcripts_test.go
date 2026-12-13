@@ -2,7 +2,9 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -189,5 +191,62 @@ func TestActiveAgentRunIsThatAgentsOwn(t *testing.T) {
 	}
 	if got, err := active(&writer); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("ActiveAgentRun(another agent) = %s, %v; want no row", got, err)
+	}
+}
+
+// A channel run is told what was said since its own transcript's previous
+// run, not since another agent's: what the conversation said while another
+// agent was the hub is in that agent's transcript, not in this one.
+func TestAnotherAgentsRunDoesNotCutTheHistoryShort(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "hub-away")
+
+	first := c.says(t, s, "m-1", "@bot is the export done?")
+	r1, err := c.startRun(t, s.Queries, &first, "@bot is the export done?")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	settle(t, s, r1.ID)
+	c.says(t, s, "m-2", "the export is late again")
+
+	away := insertAgent(t, s, c.team, "away")
+	setHub(t, s, c.team, &away)
+	other := c.says(t, s, "m-3", "@bot who owns the cron?")
+	r2, err := c.startRun(t, s.Queries, &other, "@bot who owns the cron?")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	settle(t, s, r2.ID)
+	c.says(t, s, "m-4", "it was the cron")
+
+	setHub(t, s, c.team, nil)
+	own := c.says(t, s, "m-5", "@bot why?")
+	r3, err := c.startRun(t, s.Queries, &own, "@bot why?")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	if r3.Transcript == nil || r1.Transcript == nil || *r3.Transcript != *r1.Transcript {
+		t.Fatalf("the hub's runs are on %v and %v; want one transcript", deref(r1.Transcript), deref(r3.Transcript))
+	}
+
+	var before time.Time
+	if err := s.pool.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	said, err := s.ListMessagesSinceLastRun(t.Context(), db.ListMessagesSinceLastRunParams{
+		SessionID: c.session.ID, Before: before, OwnMessage: &own, RunID: r3.ID, Turns: 10,
+	})
+	if err != nil {
+		t.Fatalf("ListMessagesSinceLastRun: %v", err)
+	}
+	var got []string
+	for _, m := range said {
+		got = append(got, m.Text)
+	}
+	want := []string{"it was the cron", "@bot who owns the cron?", "the export is late again"}
+	if !slices.Equal(got, want) {
+		t.Errorf("said = %q, want %q: since this transcript's last run, through the other agent's", got, want)
 	}
 }

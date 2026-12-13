@@ -429,6 +429,40 @@ func TestAnotherAgentStartsBesideTheOneWorking(t *testing.T) {
 	}
 }
 
+// A start whose insert finds its agent's transcript taken after all, as a hub
+// changed between the check and the insert leaves it, answers ErrAgentBusy
+// and writes nothing. The working run is filed under another session here, so
+// the check before the insert misses it as that race does.
+func TestAStartThatFindsItsTranscriptTakenIsAgentBusy(t *testing.T) {
+	w := newRunWorld(t)
+	session := w.teamSession
+	var elsewhere uuid.UUID
+	if err := w.raw.QueryRow(t.Context(),
+		`INSERT INTO sessions (team_id, kind) VALUES ($1, 'group') RETURNING id`, w.team).Scan(&elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, status, transcript)
+		SELECT g, $1, $2, g, 'orchestrator', 'earlier', 'queued', 'session:' || $3::uuid::text || ':agent:orchestrator'
+		FROM gen_random_uuid() g`, w.team, elsewhere, session); err != nil {
+		t.Fatal(err)
+	}
+	before := w.count(t, "runs")
+	if before != 1 {
+		t.Fatalf("%d runs before; want the one working on the hub's transcript", before)
+	}
+
+	_, err := w.store.StartRun(t.Context(), runs.StartArgs{
+		ID: uuid.New(), TeamID: w.team, Hub: true, UserID: w.user, SessionID: &session, Input: "what is due?",
+	})
+	if !errors.Is(err, runs.ErrAgentBusy) {
+		t.Fatalf("StartRun: %v; want ErrAgentBusy", err)
+	}
+	if n := w.count(t, "runs"); n != before {
+		t.Errorf("%d runs after; want %d, nothing written", n, before)
+	}
+}
+
 // Steering a run that waits on you gives up your request in the same
 // transaction: the run comes back queued at its next attempt, for the handler
 // to hand on, and the request ends answered by you, from the API.

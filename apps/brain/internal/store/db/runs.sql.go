@@ -971,6 +971,8 @@ WHERE m.session_id = $1::uuid
         SELECT coalesce(p.finished_at, p.created_at) FROM runs p
         WHERE p.session_id = $1::uuid AND p.parent_run_id IS NULL
           AND p.id <> $4::uuid AND p.created_at < $2::timestamptz
+          AND p.transcript IS NOT DISTINCT FROM
+              (SELECT c.transcript FROM runs c WHERE c.id = $4::uuid)
         ORDER BY p.created_at DESC LIMIT 1), '-infinity'::timestamptz)
 ORDER BY m.received_at DESC
 LIMIT $5::int
@@ -991,10 +993,12 @@ type ListMessagesSinceLastRunRow struct {
 	Mentions []byte
 }
 
-// What a session's people said since its previous top-level run finished, for
-// the next one: messages that started no run of their own, as a group's are.
-// Newest first, at most turns; with no previous run, the latest. A run's own
-// message is its input, not part of this.
+// What a session's people said since the previous top-level run on this run's
+// transcript finished, for this one: messages that started no run of their
+// own, as a group's are. Another agent's run does not cut it short, since
+// what that one read is in its transcript, not in this one. Newest first, at
+// most turns; with no previous run, the latest. A run's own message is its
+// input, not part of this.
 func (q *Queries) ListMessagesSinceLastRun(ctx context.Context, arg ListMessagesSinceLastRunParams) ([]ListMessagesSinceLastRunRow, error) {
 	rows, err := q.db.Query(ctx, listMessagesSinceLastRun,
 		arg.SessionID,

@@ -2748,7 +2748,10 @@ paths:
           description: |
             The run names no agent, the team chose no hub, and its settings
             have no model for the built-in orchestrator; or the session belongs
-            to a channel, whose runs come from its chat. Nothing is written.
+            to a channel, whose runs come from its chat; or the agent started
+            a run in the session while this request was starting one, as a
+            hub changed at that moment can, and sending the input again steers
+            it. Nothing is written.
           content:
             text/plain:
               schema:
@@ -2756,6 +2759,7 @@ paths:
                 examples:
                   - "the team has no model set, so its orchestrator cannot run; set one in the team's settings"
                   - "this session belongs to a channel; send the message there"
+                  - "the agent started working in this session just now; send the input again to steer it"
 
   /teams/{id}/runs/{runID}:
     parameters:

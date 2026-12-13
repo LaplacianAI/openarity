@@ -438,10 +438,12 @@ RETURNING *;
 UPDATE runs SET transcript_from = sqlc.arg('position')::int
 WHERE id = sqlc.arg('id')::uuid AND transcript_from IS NULL;
 
--- What a session's people said since its previous top-level run finished, for
--- the next one: messages that started no run of their own, as a group's are.
--- Newest first, at most turns; with no previous run, the latest. A run's own
--- message is its input, not part of this.
+-- What a session's people said since the previous top-level run on this run's
+-- transcript finished, for this one: messages that started no run of their
+-- own, as a group's are. Another agent's run does not cut it short, since
+-- what that one read is in its transcript, not in this one. Newest first, at
+-- most turns; with no previous run, the latest. A run's own message is its
+-- input, not part of this.
 -- name: ListMessagesSinceLastRun :many
 SELECT m.text, m.received_at AS at,
        coalesce(nullif(m.sender_name, ''), u.email, '')::text AS author,
@@ -456,6 +458,8 @@ WHERE m.session_id = sqlc.arg('session_id')::uuid
         SELECT coalesce(p.finished_at, p.created_at) FROM runs p
         WHERE p.session_id = sqlc.arg('session_id')::uuid AND p.parent_run_id IS NULL
           AND p.id <> sqlc.arg('run_id')::uuid AND p.created_at < sqlc.arg('before')::timestamptz
+          AND p.transcript IS NOT DISTINCT FROM
+              (SELECT c.transcript FROM runs c WHERE c.id = sqlc.arg('run_id')::uuid)
         ORDER BY p.created_at DESC LIMIT 1), '-infinity'::timestamptz)
 ORDER BY m.received_at DESC
 LIMIT sqlc.arg('turns')::int;

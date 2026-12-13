@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/agents"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
@@ -297,5 +298,17 @@ func (s runStore) StartRun(ctx context.Context, arg runs.StartArgs) (db.Run, err
 		})
 		return err
 	})
+	if oneWriterRefused(err) {
+		return run, runs.ErrAgentBusy
+	}
 	return run, err
+}
+
+// oneWriterRefused is the database refusing a second working run on a
+// transcript (runs_one_writer). The check before the insert names the agent
+// as it stood then; the insert reads the hub again, so a hub changed between
+// the two can land on a transcript whose run is working.
+func oneWriterRefused(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "runs_one_writer"
 }
