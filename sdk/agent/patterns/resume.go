@@ -1,6 +1,7 @@
 package patterns
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -15,7 +16,10 @@ type open struct {
 	results int
 	// files is the turn's files message, or -1.
 	files int
-	calls []agent.ToolCall
+	// calls are the ones left to make; asked, every call of the turn.
+	calls, asked []agent.ToolCall
+	// first is where the turn's results start.
+	first int
 }
 
 // openTurn is the turn msgs ends in when some of its calls have no result.
@@ -48,18 +52,21 @@ func openTurn(msgs []agent.Message) (open, bool) {
 	if files >= 0 {
 		results = files
 	}
-	return open{results: results, files: files, calls: calls}, true
+	return open{results: results, files: files, calls: calls, asked: msgs[i].ToolCalls, first: i + 1}, true
 }
 
 // finishTurn makes an open turn's remaining calls, in order, and keeps the
-// turn in the shape a provider takes: every result, then one message with
-// everything the turn's tools attached.
+// turn in the shape a provider takes: every result, in the order of the
+// calls, then one message with everything the turn's tools attached. That
+// message is the files attached before the suspension, then those after it,
+// each named by its call; a provider takes them in any order.
 func finishTurn(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 	msgs []agent.Message, o open,
 ) ([]agent.Message, error) {
 	results, attached, err := dispatch(ctx, in, byName, o.calls)
 
 	out := slices.Concat(msgs[:o.results], results)
+	inCallOrder(out[o.first:], o.asked)
 	var parts []agent.Content
 	if o.files >= 0 {
 		parts = slices.Clone(msgs[o.files].Content)
@@ -73,4 +80,21 @@ func finishTurn(ctx context.Context, in agent.Input, byName map[string]agent.Too
 		out = append(out, agent.Message{Role: agent.RoleUser, Content: parts, Attached: true})
 	}
 	return out, err
+}
+
+// inCallOrder sorts a turn's results into the order of its calls: those the
+// turn made before it was suspended and those its resume made are mixed. A
+// result for no call of the turn goes after the rest, in its order.
+func inCallOrder(results []agent.Message, calls []agent.ToolCall) {
+	at := make(map[string]int, len(calls))
+	for i, c := range calls {
+		at[c.ID] = i
+	}
+	rank := func(m agent.Message) int {
+		if i, ok := at[m.ToolCallID]; ok {
+			return i
+		}
+		return len(calls)
+	}
+	slices.SortStableFunc(results, func(a, b agent.Message) int { return cmp.Compare(rank(a), rank(b)) })
 }

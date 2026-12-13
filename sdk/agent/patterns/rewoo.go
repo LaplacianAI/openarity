@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -218,12 +217,15 @@ type stepFiles struct {
 	order  []agent.ToolCall
 }
 
+// execute runs a plan's steps and writes down what each came to. Steps run
+// in batches, as a turn's calls do: Concurrent steps next to each other
+// together, unless a step reads the evidence of one in its own batch, which
+// has not run yet; any other step alone, in its place. A step that suspends
+// the run ends it with ErrCannotWait, after the rest of its batch has run:
+// running the plan again makes those steps again.
 func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string, stepFiles, error) {
 	files := stepFiles{byCall: map[string][]agent.Content{}}
-	byName := make(map[string]agent.Tool, len(in.Spec.Tools))
-	for _, t := range in.Spec.Tools {
-		byName[t.Name] = t
-	}
+	byName := toolsByName(in.Spec.Tools)
 
 	var (
 		b        strings.Builder
@@ -231,44 +233,132 @@ func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string
 	)
 	b.WriteString("Evidence gathered by the plan:\n")
 
-	for i, s := range plan {
-		id := "#E" + strconv.Itoa(i+1)
+	for first := 0; first < len(plan); {
+		last := batchEnd(first, len(plan), func(i int) bool {
+			s := plan[i]
+			return byName[s.Tool].RunsConcurrently(s.Args) && !readsStep(s.Args, first+1, i)
+		})
+		steps := prepare(plan[first:last], first, evidence)
+		outcomes := runSteps(ctx, in, byName, steps)
 
-		args, err := substitute(s.Args, evidence)
-		if err != nil {
-			out := err.Error()
-			evidence = append(evidence, out)
-			record(&b, id, s.Tool, s.Args, out)
-			continue
+		var suspended error
+		for k, s := range steps {
+			o := outcomes[k]
+			if len(o.attach) > 0 {
+				files.byCall[s.id] = o.attach
+				files.order = append(files.order, agent.ToolCall{ID: s.id, Name: s.tool})
+			}
+			if o.suspended != nil && suspended == nil {
+				// The suspension is told, not wrapped: ErrCannotWait must not
+				// match agent.ErrSuspended, or a caller would park the run.
+				suspended = fmt.Errorf("%w: step %s, %s: %s", ErrCannotWait, s.id, s.tool, o.suspended.Error())
+			}
+			evidence = append(evidence, o.out)
+			record(&b, s.id, s.tool, s.args, o.out)
 		}
-
-		call := agent.ToolCall{ID: id, Name: s.Tool, Arguments: args}
-		in.Emit(ctx, agent.ToolCallEvent{ID: id, Name: s.Tool, Arguments: args})
-
-		started := time.Now()
-		out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
-		if len(attach) > 0 {
-			files.byCall[id] = attach
-			files.order = append(files.order, agent.ToolCall{ID: id, Name: s.Tool})
-		}
-
 		if ctx.Err() != nil {
 			return "", files, ctx.Err()
 		}
 		if suspended != nil {
-			return "", files, fmt.Errorf("%w: step %s, %s: %s", ErrCannotWait, id, s.Tool, suspended.Error())
+			return "", files, suspended
 		}
-
-		in.Emit(ctx, agent.ToolResultEvent{
-			ID: id, Name: s.Tool, Output: out,
-			Err: failure, Duration: time.Since(started),
-		})
-
-		evidence = append(evidence, out)
-		record(&b, id, s.Tool, args, out)
+		first = last
 	}
 
 	return b.String(), files, nil
+}
+
+// A prepared step is a planned step with its evidence filled in, ready to
+// run, or with the reason it could not be.
+type prepared struct {
+	id   string
+	tool string
+	// args are as filled in, or as planned when unfilled says why not.
+	args     json.RawMessage
+	unfilled error
+}
+
+// prepare fills in the evidence the steps of a batch read; the first of
+// them is step first+1.
+func prepare(steps []step, first int, evidence []string) []prepared {
+	out := make([]prepared, len(steps))
+	for k, s := range steps {
+		p := prepared{id: "#E" + strconv.Itoa(first+k+1), tool: s.Tool, args: s.Args}
+		if args, err := substitute(s.Args, evidence); err != nil {
+			p.unfilled = err
+		} else {
+			p.args = args
+		}
+		out[k] = p
+	}
+	return out
+}
+
+// runSteps runs a batch's steps as one batch of calls and gives each step its
+// outcome, by its index: a step that could not be filled in runs nothing and
+// says nothing, as no call was made, and the reason is its output.
+func runSteps(ctx context.Context, in agent.Input, byName map[string]agent.Tool, steps []prepared) []outcome {
+	out := make([]outcome, len(steps))
+	var (
+		calls []agent.ToolCall
+		at    []int
+	)
+	for k, s := range steps {
+		if s.unfilled != nil {
+			out[k] = outcome{out: s.unfilled.Error()}
+			continue
+		}
+		calls = append(calls, agent.ToolCall{ID: s.id, Name: s.tool, Arguments: s.args})
+		at = append(at, k)
+	}
+	for n, o := range runBatch(ctx, in, byName, calls) {
+		out[at[n]] = o
+	}
+	return out
+}
+
+// evidenceRef is a step's reference to another's evidence, #E and its number.
+var evidenceRef = regexp.MustCompile(`#E([0-9]+)`)
+
+// readsStep is whether args refer to the evidence of a step numbered from
+// lo to hi. It looks where substitute fills evidence in, in the string values
+// of the decoded arguments, so an escaped reference counts and a key does not.
+// Arguments that do not decode are read as they are.
+func readsStep(args json.RawMessage, lo, hi int) bool {
+	var doc any
+	if err := json.Unmarshal(args, &doc); err != nil {
+		return refersTo(string(args), lo, hi)
+	}
+	return valuesRefer(doc, lo, hi)
+}
+
+func valuesRefer(v any, lo, hi int) bool {
+	switch t := v.(type) {
+	case string:
+		return refersTo(t, lo, hi)
+	case []any:
+		for _, e := range t {
+			if valuesRefer(e, lo, hi) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, e := range t {
+			if valuesRefer(e, lo, hi) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func refersTo(s string, lo, hi int) bool {
+	for _, m := range evidenceRef.FindAllStringSubmatch(s, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n >= lo && n <= hi {
+			return true
+		}
+	}
+	return false
 }
 
 func record(b *strings.Builder, id, name string, args json.RawMessage, out string) {
