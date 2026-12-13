@@ -678,8 +678,8 @@ func TestTheTranscriptIsSavedUnderTheSession(t *testing.T) {
 	f.mustExecute(t)
 
 	row := f.row(t)
-	if transcriptOf(row) != "session:"+row.SessionID.String() {
-		t.Fatalf("the run's transcript is %q, want its session's", transcriptOf(row))
+	if row.AgentID == nil || transcriptOf(row) != "session:"+row.SessionID.String()+":agent:"+row.AgentID.String() {
+		t.Fatalf("the run's transcript is %q, want its agent's in its session", transcriptOf(row))
 	}
 	msgs, err := f.sessions.Messages(t.Context(), transcriptOf(row))
 	if err != nil || len(msgs) != 2 || msgs[0].Text() != dated(runInput) || msgs[1].Text() != "42" {
@@ -1454,13 +1454,26 @@ func TestAResumedParentReapsItsChildren(t *testing.T) {
 	wantStatus(t, f.row(t), "succeeded", "")
 }
 
+// anotherAgent is a second agent of the fixture's team, whose run may work
+// beside the fixture's in one conversation: each keeps a transcript of its own.
+func (f *execFixture) anotherAgent(t *testing.T) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := f.raw.QueryRow(t.Context(), `
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'auditor', 'test/model', 1024, 'react', 10) RETURNING id`, f.team).Scan(&id); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
+	return id
+}
+
 // A fresh run has nothing beneath it to reap, and must not reach for a
 // sibling's: the reap is the resumed run's own subtree.
 func TestAFreshRunReapsNothing(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("first time", 1, 1)))
 	mine := f.row(t)
 	otherRun, err := f.store.CreateRun(t.Context(), db.CreateRunParams{
-		ID: uuid.New(), TeamID: f.team, SessionID: mine.SessionID, AgentID: f.agent, Input: "elsewhere",
+		ID: uuid.New(), TeamID: f.team, SessionID: mine.SessionID, AgentID: f.anotherAgent(t), Input: "elsewhere",
 	})
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)

@@ -106,9 +106,11 @@ func TestARunWithNoMessageIsNotLimitedToOne(t *testing.T) {
 	c := newConversation(t, s, "late")
 
 	for i := range 2 {
-		if _, err := c.startRun(t, s.Queries, nil, "and one more thing"); err != nil {
+		r, err := c.startRun(t, s.Queries, nil, "and one more thing")
+		if err != nil {
 			t.Fatalf("CreateChannelRun %d with no message: %v", i, err)
 		}
+		settle(t, s, r.ID) // one run of the agent works at a time
 	}
 }
 
@@ -1045,6 +1047,7 @@ func TestASessionsTranscriptGoesWithItsLastRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateChannelRun: %v", err)
 	}
+	settle(t, s, first.ID) // one run of the agent works at a time
 	second, err := c.startRun(t, s.Queries, nil, "two")
 	if err != nil {
 		t.Fatalf("CreateChannelRun: %v", err)

@@ -344,9 +344,9 @@ func TestADeliveryToADeletedTeamLeavesClaimableTombstones(t *testing.T) {
 	}
 }
 
-// A session has one transcript, so one run works in it: a run started while
-// another is working there goes to that run as a steer, under its transcript,
-// and no second run is made.
+// An agent has one transcript in a session, so one run of it works there: a
+// run of that agent started while it is working goes to that run as a steer,
+// under its transcript, and no second run is made.
 func TestARunStartedInABusySessionSteersTheOneWorkingThere(t *testing.T) {
 	w := newRunWorld(t)
 	session := w.teamSession
@@ -359,7 +359,7 @@ func TestARunStartedInABusySessionSteersTheOneWorkingThere(t *testing.T) {
 	}
 	asked := uuid.New()
 	got, err := w.store.StartRun(t.Context(), runs.StartArgs{
-		ID: asked, TeamID: w.team, Hub: true, UserID: w.user, SessionID: &session, Input: "and the imports",
+		ID: asked, TeamID: w.team, AgentID: w.agent, UserID: w.user, SessionID: &session, Input: "and the imports",
 	})
 	if err != nil {
 		t.Fatalf("StartRun into the busy session: %v", err)
@@ -375,8 +375,8 @@ func TestARunStartedInABusySessionSteersTheOneWorkingThere(t *testing.T) {
 	if err := w.raw.QueryRow(t.Context(), `SELECT session, text FROM agent_steers`).Scan(&key, &text); err != nil {
 		t.Fatalf("reading the steer: %v", err)
 	}
-	if key != "session:"+session.String() || text != "and the imports" {
-		t.Errorf("steer = %q under %q; want the input under the session's transcript", text, key)
+	if key != *first.Transcript || text != "and the imports" {
+		t.Errorf("steer = %q under %q; want the input under the working run's transcript, %s", text, key, *first.Transcript)
 	}
 
 	// Once it has finished, the session takes a new run.
@@ -388,6 +388,44 @@ func TestARunStartedInABusySessionSteersTheOneWorkingThere(t *testing.T) {
 	})
 	if err != nil || next.ID != asked {
 		t.Errorf("after the first finished, StartRun = %s, %v; want a new run %s", next.ID, err, asked)
+	}
+}
+
+// orNil is the string a pointer holds, or <nil>, for a failure message.
+func orNil(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
+}
+
+// Another agent's run is not steered: it keeps a transcript of its own in the
+// session, so a run of the hub starts beside the named agent's working run.
+func TestAnotherAgentStartsBesideTheOneWorking(t *testing.T) {
+	w := newRunWorld(t)
+	session := w.teamSession
+	first, err := w.store.StartRun(t.Context(), runs.StartArgs{
+		ID: uuid.New(), TeamID: w.team, AgentID: w.agent, UserID: w.user, SessionID: &session, Input: "audit the exports",
+	})
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+
+	asked := uuid.New()
+	hub, err := w.store.StartRun(t.Context(), runs.StartArgs{
+		ID: asked, TeamID: w.team, Hub: true, UserID: w.user, SessionID: &session, Input: "what is due this week?",
+	})
+	if err != nil {
+		t.Fatalf("StartRun for the hub: %v", err)
+	}
+	if hub.ID != asked || hub.AgentName != "orchestrator" {
+		t.Fatalf("StartRun returned %s (%s); want a new hub run %s", hub.ID, hub.AgentName, asked)
+	}
+	if first.Transcript == nil || hub.Transcript == nil || *hub.Transcript == *first.Transcript {
+		t.Errorf("transcripts %v and %v; want one each", orNil(first.Transcript), orNil(hub.Transcript))
+	}
+	if n := w.count(t, "agent_steers"); n != 0 {
+		t.Errorf("%d steers written; want none, the working run is another agent's", n)
 	}
 }
 
@@ -416,7 +454,7 @@ func TestSteeringARunThatWaitsOnYouQueuesItAgain(t *testing.T) {
 	}
 
 	got, err := w.store.StartRun(t.Context(), runs.StartArgs{
-		ID: uuid.New(), TeamID: w.team, Hub: true, UserID: w.user, SessionID: &session, Input: "send it to Bob instead",
+		ID: uuid.New(), TeamID: w.team, AgentID: w.agent, UserID: w.user, SessionID: &session, Input: "send it to Bob instead",
 	})
 	if err != nil {
 		t.Fatalf("StartRun into the waiting session: %v", err)

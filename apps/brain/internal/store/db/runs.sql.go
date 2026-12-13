@@ -12,6 +12,39 @@ import (
 	"github.com/google/uuid"
 )
 
+const activeAgentRun = `-- name: ActiveAgentRun :one
+SELECT r.id FROM runs r
+WHERE r.session_id = $1::uuid AND r.parent_run_id IS NULL
+  AND r.status IN ('queued', 'running', 'waiting')
+  AND r.transcript = agent_transcript($1::uuid, coalesce(
+        $2::uuid::text,
+        (SELECT a.id::text FROM team_settings s
+         JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
+         WHERE s.team_id = $3::uuid),
+        'orchestrator'))
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT 1
+`
+
+type ActiveAgentRunParams struct {
+	SessionID uuid.UUID
+	AgentID   *uuid.UUID
+	TeamID    uuid.UUID
+}
+
+// The top-level run one agent has working in this conversation: each agent
+// keeps a transcript of its own here (agent_transcript), and a transcript has
+// one writer. The agent is named as a run names it: its id, or, with no
+// agent_id, the team's hub, its chosen agent or else the built-in
+// orchestrator. Read it under the session's lock, as ActiveSessionRun is. No
+// run, no row.
+func (q *Queries) ActiveAgentRun(ctx context.Context, arg ActiveAgentRunParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, activeAgentRun, arg.SessionID, arg.AgentID, arg.TeamID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const activeSessionRun = `-- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')
@@ -19,12 +52,12 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1
 `
 
-// The top-level run working in this conversation now, of any kind: a session
-// has one transcript, so it has one writer. Read it only while holding the
-// session's lock (EnsureSession or LockSession): every path that makes a
-// top-level run terminal takes that lock first, so what this returns cannot
-// finish, and no follow-up can appear, before the caller commits. No run, no
-// row.
+// The top-level run working in this conversation now, of any kind and any
+// agent's: a channel's or a schedule's conversation takes one at a time. Read
+// it only while holding the session's lock (EnsureSession or LockSession):
+// every path that makes a top-level run terminal takes that lock first, so
+// what this returns cannot finish, and no follow-up can appear, before the
+// caller commits. No run, no row.
 func (q *Queries) ActiveSessionRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, activeSessionRun, sessionID)
 	var id uuid.UUID
@@ -373,7 +406,8 @@ SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
        NOT ss.builder, ss.builder, $5::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
-       'session:' || $2::uuid::text
+       agent_transcript($2::uuid,
+                        CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.id::text, 'orchestrator') END)
 FROM teams t
 JOIN sessions ss ON ss.id = $2::uuid
 JOIN channels ch ON ch.id = ss.channel_id
@@ -516,7 +550,7 @@ const createHubRun = `-- name: CreateHubRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, hub, transcript)
 SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
        a.id, coalesce(a.name, 'orchestrator'), $3::uuid, $4::text,
-       a.token_budget, true, 'session:' || $2::uuid::text
+       a.token_budget, true, agent_transcript($2::uuid, coalesce(a.id::text, 'orchestrator'))
 FROM teams t
 LEFT JOIN team_settings s ON s.team_id = t.id
 LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
@@ -588,7 +622,7 @@ const createRun = `-- name: CreateRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, transcript)
 SELECT $1::uuid, a.team_id, $2::uuid, $1::uuid,
        a.id, a.name, $3::uuid, $4::text, a.token_budget,
-       'session:' || $2::uuid::text
+       agent_transcript($2::uuid, a.id::text)
 FROM agents a
 WHERE a.id = $5 AND a.team_id = $6
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for

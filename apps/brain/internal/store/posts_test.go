@@ -308,7 +308,7 @@ func TestAgentsLeaveASessionWhereItWas(t *testing.T) {
 	addSteer(t, s, child.ID, "and the refund?")
 	posted(t, s, root, "w1", db.PostSaid, "looking into it")
 	f.ended(t, s, root, "w1", "succeeded", "B is cheaper")
-	later := createRun(t, s, f.runFixture)
+	later := beside(t, s, f.runFixture)
 	claim(t, s, later.ID, "w2")
 	posted(t, s, later, "w2", db.PostSaid, "and again")
 
@@ -472,6 +472,24 @@ const (
 	backfillPosts       = 20261231090100
 )
 
+// runBefore makes a top-level run as runs were made before this migration:
+// under the conversation's one transcript, with no later function to name it.
+func runBefore(t *testing.T, s *Store, f runFixture) db.Run {
+	t.Helper()
+	var id uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, transcript)
+		SELECT g, $1, $2::uuid, g, $3, 'triage', 'triage the bug reports', 'session:' || $2::uuid::text
+		FROM gen_random_uuid() g RETURNING id`, f.team, f.session, f.agent).Scan(&id); err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	r, err := s.GetRun(t.Context(), id)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	return r
+}
+
 // What agents said before the table is recovered where the event holds it:
 // a reply, a question, and a top-level answer that said something. A
 // delegate's answer, a silent one, a blank reply and a shown block are not.
@@ -487,10 +505,10 @@ func TestPostsAreBackfilledAndRollBack(t *testing.T) {
 		t.Fatalf("UpTo(%d): %v", indexRepliesSession, err)
 	}
 	f := newStreamFixture(t, s)
-	root := createRun(t, s, f.runFixture)
+	root := runBefore(t, s, f.runFixture)
 	claim(t, s, root.ID, "w1")
 	child := mustStartChild(t, s, root, f.agent, "c1")
-	quiet := createRun(t, s, f.runFixture)
+	quiet := runBefore(t, s, f.runFixture)
 	event := func(run uuid.UUID, kind, payload string) {
 		t.Helper()
 		if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload)

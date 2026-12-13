@@ -4,7 +4,7 @@
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, transcript)
 SELECT sqlc.arg('id')::uuid, a.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        a.id, a.name, sqlc.narg('user_id')::uuid, sqlc.arg('input')::text, a.token_budget,
-       'session:' || sqlc.arg('session_id')::uuid::text
+       agent_transcript(sqlc.arg('session_id')::uuid, a.id::text)
 FROM agents a
 WHERE a.id = sqlc.arg('agent_id') AND a.team_id = sqlc.arg('team_id')
 RETURNING *;
@@ -16,7 +16,7 @@ RETURNING *;
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input, token_budget, hub, transcript)
 SELECT sqlc.arg('id')::uuid, t.id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        a.id, coalesce(a.name, 'orchestrator'), sqlc.narg('user_id')::uuid, sqlc.arg('input')::text,
-       a.token_budget, true, 'session:' || sqlc.arg('session_id')::uuid::text
+       a.token_budget, true, agent_transcript(sqlc.arg('session_id')::uuid, coalesce(a.id::text, 'orchestrator'))
 FROM teams t
 LEFT JOIN team_settings s ON s.team_id = t.id
 LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
@@ -235,7 +235,8 @@ SELECT sqlc.arg('id')::uuid, t.id, sqlc.arg('session_id')::uuid, sqlc.arg('id'):
        NOT ss.builder, ss.builder, sqlc.narg('message_id')::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
-       'session:' || sqlc.arg('session_id')::uuid::text
+       agent_transcript(sqlc.arg('session_id')::uuid,
+                        CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.id::text, 'orchestrator') END)
 FROM teams t
 JOIN sessions ss ON ss.id = sqlc.arg('session_id')::uuid
 JOIN channels ch ON ch.id = ss.channel_id
@@ -247,16 +248,35 @@ WHERE t.id = sqlc.arg('team_id')::uuid
         WHERE m.id = sqlc.narg('message_id')::uuid AND m.session_id = sqlc.arg('session_id')::uuid))
 RETURNING *;
 
--- The top-level run working in this conversation now, of any kind: a session
--- has one transcript, so it has one writer. Read it only while holding the
--- session's lock (EnsureSession or LockSession): every path that makes a
--- top-level run terminal takes that lock first, so what this returns cannot
--- finish, and no follow-up can appear, before the caller commits. No run, no
--- row.
+-- The top-level run working in this conversation now, of any kind and any
+-- agent's: a channel's or a schedule's conversation takes one at a time. Read
+-- it only while holding the session's lock (EnsureSession or LockSession):
+-- every path that makes a top-level run terminal takes that lock first, so
+-- what this returns cannot finish, and no follow-up can appear, before the
+-- caller commits. No run, no row.
 -- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')
 ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- The top-level run one agent has working in this conversation: each agent
+-- keeps a transcript of its own here (agent_transcript), and a transcript has
+-- one writer. The agent is named as a run names it: its id, or, with no
+-- agent_id, the team's hub, its chosen agent or else the built-in
+-- orchestrator. Read it under the session's lock, as ActiveSessionRun is. No
+-- run, no row.
+-- name: ActiveAgentRun :one
+SELECT r.id FROM runs r
+WHERE r.session_id = sqlc.arg('session_id')::uuid AND r.parent_run_id IS NULL
+  AND r.status IN ('queued', 'running', 'waiting')
+  AND r.transcript = agent_transcript(sqlc.arg('session_id')::uuid, coalesce(
+        sqlc.narg('agent_id')::uuid::text,
+        (SELECT a.id::text FROM team_settings s
+         JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
+         WHERE s.team_id = sqlc.arg('team_id')::uuid),
+        'orchestrator'))
+ORDER BY r.created_at DESC, r.id DESC
 LIMIT 1;
 
 -- A message for a run that is already working, under the transcript its loop

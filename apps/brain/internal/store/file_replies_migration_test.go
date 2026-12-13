@@ -247,8 +247,11 @@ func TestARunCountsTheFilesItSent(t *testing.T) {
 	s := queryStore(t)
 	c := newConversation(t, s, "file-count")
 	file := c.sentFile(t, s, "m-file", "teams/x/objects/export")
-	r := c.working(t, s, "m-1")
+	// The other run ended before this one began: the conversation's agent
+	// has one run working at a time.
 	other := c.working(t, s, "m-2")
+	exec(t, s, "UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = '"+other.ID.String()+"'")
+	r := c.working(t, s, "m-1")
 	// c1 has an event alone, c2 two events and its reply, c3 its reply alone,
 	// as a channel file whose event was never written: three calls.
 	for i, e := range []struct {

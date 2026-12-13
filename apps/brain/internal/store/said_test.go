@@ -79,6 +79,7 @@ func TestWhoARunTellsThingsMidRun(t *testing.T) {
 
 	// A run in the conversation that does not answer the channel, as one the
 	// API started there, tells nobody on it, and is sent nothing.
+	anotherHub(t, s, c) // another agent's, working beside the root
 	quiet := c.working(t, s, "m9")
 	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET reply_to_channel = false WHERE id = $1`, quiet.ID); err != nil {
 		t.Fatal(err)

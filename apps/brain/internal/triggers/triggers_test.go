@@ -731,6 +731,10 @@ func (w *world) proposal(t *testing.T) (ScheduleView, Origin) {
 
 func (w *world) chatRun(t *testing.T, session, message uuid.UUID) uuid.UUID {
 	t.Helper()
+	// The run before it has ended: the conversation's agent has one run
+	// working at a time, and a message to a working one steers it instead.
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()
+		WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')`, session)
 	run, err := w.store.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
 		ID: uuid.New(), TeamID: w.team, SessionID: session, UserID: &w.maker, Input: "x", MessageID: &message,
 	})
