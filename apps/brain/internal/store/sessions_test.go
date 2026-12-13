@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -41,18 +40,6 @@ func TestEnsureSessionIsFindOrCreate(t *testing.T) {
 	}
 }
 
-// nearlyADay is how far forward a backdated session must move to count as
-// moved to now, with an hour to spare.
-const nearlyADay = 23 * time.Hour
-
-// backdateSession moves a session's last_message_at a day back and returns
-// it as the database holds it, so a test compares on one clock.
-func backdateSession(t *testing.T, s *Store, id uuid.UUID) time.Time {
-	t.Helper()
-	return scalar[time.Time](t, s,
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`, id)
-}
-
 // The same statement that finds the session moves it to the top of the list,
 // so a channel's sessions are ordered by when somebody last spoke rather than
 // by when the conversation started.
@@ -63,7 +50,7 @@ func TestEnsureSessionTouchesTheSession(t *testing.T) {
 	ch, teamID := sessionFixture(t, s, "support")
 
 	first := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
-	backdated := backdateSession(t, s, first.ID)
+	backdated := backdateSession(t, s, first.ID, aDay)
 
 	// Moved to now, about a day after the backdated time.
 	second := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
@@ -196,7 +183,7 @@ func TestSessionsComeBackMostRecentFirst(t *testing.T) {
 	ch, teamID := sessionFixture(t, s, "support")
 
 	quiet := mustEnsureSession(t, s, teamID, ch.ID, "quiet", "direct")
-	backdateSession(t, s, quiet.ID)
+	backdateSession(t, s, quiet.ID, aDay)
 	busy := mustEnsureSession(t, s, teamID, ch.ID, "busy", "direct")
 
 	// Moderator, because this is about ordering: without it the two direct
@@ -514,13 +501,6 @@ func ranIn(t *testing.T, s *Store, teamID, session, agent uuid.UUID, status stri
 	id := mustInsertRun(t, s, inState(run{id: uuid.New(), team: teamID, session: session, agent: &agent}, status))
 	age(t, s, id, "created_at", secondsAgo)
 	return id
-}
-
-func deref(p *string) string {
-	if p == nil {
-		return "<nil>"
-	}
-	return *p
 }
 
 // A group session is shown by its channel, whoever spoke last, what they

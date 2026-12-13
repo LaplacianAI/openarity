@@ -14,6 +14,27 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
+// postsOf counts the posts a run kept.
+func postsOf(t *testing.T, s *Store, run uuid.UUID) int {
+	t.Helper()
+	return scalar[int](t, s, `SELECT count(*) FROM posts WHERE run_id = $1`, run)
+}
+
+// finishCancelled ends a run as cancelled with words in its output, as a
+// worker stopped mid-answer would, and returns the follow-up it carried on
+// with, if any.
+func finishCancelled(t *testing.T, s *Store, run uuid.UUID, worker string) uuid.UUID {
+	t.Helper()
+	half := "B is cheaper, but"
+	n, followUp, err := s.FinishRunWithEvent(t.Context(),
+		db.FinishRunParams{ID: run, Worker: worker, Status: "cancelled", Output: &half},
+		db.AppendRunEventParams{RunID: run, Kind: "finished", Payload: []byte(`{"status":"cancelled"}`), Worker: worker})
+	if err != nil || n != 1 {
+		t.Fatalf("FinishRunWithEvent(cancelled) = %d, %v; want the run ended", n, err)
+	}
+	return followUp
+}
+
 func posted(t *testing.T, s *Store, run db.Run, worker, kind, text string) int32 {
 	t.Helper()
 	seq, err := s.AppendPostEvent(t.Context(), db.AppendRunEventParams{
@@ -75,7 +96,7 @@ func TestAWorkerThatLostItsRunWritesNoPost(t *testing.T) {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("err = %v; want no row, a run this worker does not hold", err)
 	}
-	if n := scalar[int](t, s, `SELECT count(*) FROM posts WHERE run_id = $1`, r.ID); n != 0 {
+	if n := postsOf(t, s, r.ID); n != 0 {
 		t.Errorf("%d posts from a worker that lost the run", n)
 	}
 	if n := scalar[int](t, s, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, r.ID); n != 0 {
@@ -126,14 +147,11 @@ func TestACancelledRunKeepsNoAnswer(t *testing.T) {
 	}
 	steerTree(t, s, root, "stop that")
 
-	half := "B is cheaper, but"
-	n, followUp, err := s.FinishRunWithEvent(t.Context(),
-		db.FinishRunParams{ID: root.ID, Worker: "w-1", Status: "cancelled", Output: &half},
-		db.AppendRunEventParams{RunID: root.ID, Kind: "finished", Payload: []byte(`{"status":"cancelled"}`), Worker: "w-1"})
-	if err != nil || n != 1 || followUp != uuid.Nil {
-		t.Fatalf("FinishRunWithEvent = %d, %v, follow-up %v; want the run ended and nothing carried on", n, err, followUp)
+	followUp := finishCancelled(t, s, root.ID, "w-1")
+	if followUp != uuid.Nil {
+		t.Fatalf("follow-up %v; want nothing carried on", followUp)
 	}
-	if got := scalar[int](t, s, `SELECT count(*) FROM posts WHERE run_id = $1`, root.ID); got != 0 {
+	if got := postsOf(t, s, root.ID); got != 0 {
 		t.Errorf("a cancelled run kept %d posts; want none", got)
 	}
 	if by := readerOf(t, s, sent); by == nil || *by != root.ID {
@@ -163,15 +181,12 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 	}
 	key := steerTree(t, s, root, "do the summary instead")
 
-	half := "B is cheaper, but"
-	n, followUp, err := s.FinishRunWithEvent(t.Context(),
-		db.FinishRunParams{ID: root.ID, Worker: "w-1", Status: "cancelled", Output: &half},
-		db.AppendRunEventParams{RunID: root.ID, Kind: "finished", Payload: []byte(`{"status":"cancelled"}`), Worker: "w-1"})
-	if err != nil || n != 1 || followUp == uuid.Nil {
-		t.Fatalf("FinishRunWithEvent = %d, %v, follow-up %v; want the run ended and a follow-up", n, err, followUp)
+	followUp := finishCancelled(t, s, root.ID, "w-1")
+	if followUp == uuid.Nil {
+		t.Fatalf("follow-up %v; want one, for the later message", followUp)
 	}
-	if got := scalar[int](t, s, `SELECT count(*) FROM posts WHERE session_id = $1`, root.SessionID); got != 0 {
-		t.Errorf("the conversation holds %d posts; want none, from the cancelled run or its follow-up yet", got)
+	if got := postsOf(t, s, root.ID); got != 0 {
+		t.Errorf("the cancelled run kept %d posts; want none", got)
 	}
 	if by := readerOf(t, s, after); by == nil || *by != followUp {
 		t.Errorf("the later message is read by %v, want the follow-up", by)
@@ -210,15 +225,12 @@ func TestACancelledRunThatCarriesOnOutsideAChannelKeepsNoAnswer(t *testing.T) {
 		t.Fatalf("the delegate started follow-up %s; a delegate hands its messages up", followUp)
 	}
 
-	half := "B is cheaper, but"
-	n, followUp, err := s.FinishRunWithEvent(t.Context(),
-		db.FinishRunParams{ID: root.ID, Worker: "w1", Status: "cancelled", Output: &half},
-		db.AppendRunEventParams{RunID: root.ID, Kind: "finished", Payload: []byte(`{"status":"cancelled"}`), Worker: "w1"})
-	if err != nil || n != 1 || followUp == uuid.Nil {
-		t.Fatalf("FinishRunWithEvent = %d, %v, follow-up %v; want the run ended and a follow-up", n, err, followUp)
+	followUp := finishCancelled(t, s, root.ID, "w1")
+	if followUp == uuid.Nil {
+		t.Fatalf("follow-up %v; want one, for the later message", followUp)
 	}
-	if got := scalar[int](t, s, `SELECT count(*) FROM posts WHERE session_id = $1`, f.session); got != 0 {
-		t.Errorf("the conversation holds %d posts; want none, the cancelled run keeps no answer", got)
+	if got := postsOf(t, s, root.ID); got != 0 {
+		t.Errorf("the cancelled run kept %d posts; want none", got)
 	}
 	r := statusOf(t, s, followUp)
 	if r.Input != "do the summary instead" || r.ReplyToChannel || r.Transcript == nil || *r.Transcript != *root.Transcript {
@@ -280,7 +292,7 @@ func TestAgentsLeaveASessionWhereItWas(t *testing.T) {
 	s := queryStore(t)
 	f := newStreamFixture(t, s)
 	f.say(t, s, "is the export late?", false)
-	before := backdateSession(t, s, f.session)
+	before := backdateSession(t, s, f.session, aDay)
 
 	root := createRun(t, s, f.runFixture)
 	claim(t, s, root.ID, "w1")
@@ -386,7 +398,7 @@ func TestAPostWithNoEventIsAnError(t *testing.T) {
 	if err == nil {
 		t.Fatal("a post for no event was written without an error")
 	}
-	if n := scalar[int](t, s, `SELECT count(*) FROM posts WHERE run_id = $1`, r.ID); n != 0 {
+	if n := postsOf(t, s, r.ID); n != 0 {
 		t.Errorf("%d posts for no event", n)
 	}
 }

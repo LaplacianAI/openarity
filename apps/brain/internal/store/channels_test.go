@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -296,11 +297,7 @@ func sessionOn(t *testing.T, s *Store, teamID, channelID uuid.UUID, ref, kind st
 	if err != nil {
 		t.Fatalf("EnsureSession %s: %v", ref, err)
 	}
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - make_interval(mins => $2) WHERE id = $1`,
-		row.ID, minutesAgo); err != nil {
-		t.Fatalf("age %s: %v", ref, err)
-	}
+	backdateSession(t, s, row.ID, strconv.Itoa(minutesAgo)+" minutes")
 }
 
 // activityOf lists the team's channels as the caller would, by name.
