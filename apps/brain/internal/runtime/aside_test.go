@@ -463,6 +463,7 @@ func TestOnlyTheMarkAtTheEndSaysAMessageWasAnswered(t *testing.T) {
 		"Asha: status?":                           false,
 		"Asha: status?" + fmt.Sprintf(asideAnswered, "a\nb ü ] \"q\" \x00"): true,
 		"Asha: status?" + asideMark + "'x']":                                false,
+		"Asha: status?" + asideMark + `"a\q"]`:                              false,
 		"Asha: status?" + asideMark + "`x`]":                                false,
 	} {
 		if got := markedAnswered(text); got != want {
@@ -677,13 +678,15 @@ func (f *execFixture) onAChannel(t *testing.T, side *scripted) {
 
 // writesInACall sends the person's message to the tree, as a channel does,
 // once a run beneath the root is in a call: past the step that would read it.
-// The returned channel is closed once it is written. It ends with the test.
+// The returned channel is closed once it is written, or given up: it fails
+// the test, or the test ended first. It ends with the test.
 func (f *execFixture) writesInACall(t *testing.T, text string) <-chan struct{} {
 	t.Helper()
 	written, done := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { <-done })
 	go func() {
 		defer close(done)
+		defer close(written)
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
 		for range 400 {
@@ -691,11 +694,9 @@ func (f *execFixture) writesInACall(t *testing.T, text string) <-chan struct{} {
 			_ = f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events e JOIN runs r ON r.id = e.run_id
 				WHERE r.parent_run_id = $1 AND e.kind = 'tool_call'`, f.run).Scan(&n)
 			if n > 0 {
-				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil {
+				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil && t.Context().Err() == nil {
 					t.Errorf("SteerTree: %v", err)
-					return
 				}
-				close(written)
 				return
 			}
 			select {
