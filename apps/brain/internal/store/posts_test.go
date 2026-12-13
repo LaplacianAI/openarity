@@ -161,7 +161,7 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 	if err := s.MarkMessageAsks(t.Context(), after); err != nil {
 		t.Fatal(err)
 	}
-	steerTree(t, s, root, "do the summary instead")
+	key := steerTree(t, s, root, "do the summary instead")
 
 	half := "B is cheaper, but"
 	n, followUp, err := s.FinishRunWithEvent(t.Context(),
@@ -179,8 +179,52 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 	if r := statusOf(t, s, followUp); r.Input != "do the summary instead" {
 		t.Errorf("the follow-up's input is %q, want the later message", r.Input)
 	}
-	if n := repliesOf(t, s, root.ID); n != 0 {
-		t.Errorf("the cancelled run wrote %d replies, want none", n)
+	if replies := repliesOf(t, s, root.ID); replies != 0 {
+		t.Errorf("the cancelled run wrote %d replies, want none", replies)
+	}
+	for _, k := range []string{key, *root.Transcript} {
+		if got := steersAt(t, s, k); len(got) != 0 {
+			t.Errorf("%s still holds %q", k, got)
+		}
+	}
+}
+
+// Outside a channel the same holds: a run cancelled with a delegate's later
+// message unread carries on in a follow-up of its own kind, and neither keeps
+// an answer.
+func TestACancelledRunThatCarriesOnOutsideAChannelKeepsNoAnswer(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	root := createRun(t, s, f.runFixture)
+	claim(t, s, root.ID, "w1")
+	child := mustStartChild(t, s, root, f.agent, "c1")
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	backdateCancel(t, s, root.ID, cancelledAgo)
+	addSteer(t, s, child.ID, "do the summary instead")
+
+	half := "B is cheaper, but"
+	n, followUp, err := s.FinishRunWithEvent(t.Context(),
+		db.FinishRunParams{ID: root.ID, Worker: "w1", Status: "cancelled", Output: &half},
+		db.AppendRunEventParams{RunID: root.ID, Kind: "finished", Payload: []byte(`{"status":"cancelled"}`), Worker: "w1"})
+	if err != nil || n != 1 || followUp == uuid.Nil {
+		t.Fatalf("FinishRunWithEvent = %d, %v, follow-up %v; want the run ended and a follow-up", n, err, followUp)
+	}
+	if got := scalar[int](t, s, `SELECT count(*) FROM posts WHERE session_id = $1`, f.session); got != 0 {
+		t.Errorf("the conversation holds %d posts; want none, the cancelled run keeps no answer", got)
+	}
+	r := statusOf(t, s, followUp)
+	if r.Input != "do the summary instead" || r.ReplyToChannel || r.Transcript == nil || *r.Transcript != *root.Transcript {
+		t.Errorf("the follow-up is %q (channel %v, transcript %v), want the later message, in the same transcript",
+			r.Input, r.ReplyToChannel, r.Transcript)
+	}
+	for _, k := range []string{child.ID.String(), *root.Transcript} {
+		if got := steersAt(t, s, k); len(got) != 0 {
+			t.Errorf("%s still holds %q", k, got)
+		}
 	}
 }
 
