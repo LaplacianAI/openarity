@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
 	"github.com/google/uuid"
 
@@ -253,6 +255,14 @@ func TestABrainSideFailureIsToldPlainlyAndLogged(t *testing.T) {
 			if !strings.Contains(p.log.String(), tc.log) {
 				t.Errorf("log %q, want %q", p.log.String(), tc.log)
 			}
+			// The room never got a whole body to keep: it was cut short of
+			// the size it was told, before its last byte.
+			size := p.store.attached[0].SizeBytes
+			for _, body := range p.ws.room.bodies("/file") {
+				if int64(len(body)) >= size && tc.name == "longer than recorded" {
+					t.Errorf("the room got %d of %d bytes: a whole body it could keep", len(body), size)
+				}
+			}
 		})
 	}
 }
@@ -306,5 +316,47 @@ func TestAStoppedPutIsNotTheStoresFailure(t *testing.T) {
 	}
 	if strings.Contains(p.log.String(), "could not be read whole") {
 		t.Errorf("logged as the store's: %s", p.log.String())
+	}
+}
+
+// The reader hands out a stored file up to its recorded size, and finds one
+// that goes on before the last of it leaves: the body then ends short of its
+// Content-Length, and the room keeps nothing. One of exactly its size reads
+// to its end; one that ends early is short; read a byte at a time or at once.
+func TestTheBodyStopsBeforeTheLastByteOfAFileLongerThanRecorded(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		data   string
+		size   int64
+		want   string
+		failed error
+	}{
+		{"its size", "abcd", 4, "abcd", nil},
+		{"empty", "", 0, "", nil},
+		{"longer", "abcde", 4, "abc", errNotRecordedSize},
+		{"longer, empty recorded", "a", 0, "", errNotRecordedSize},
+		{"shorter", "abc", 4, "abc", errNotRecordedSize},
+	} {
+		for _, oneByte := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, a byte at a time %v", c.name, oneByte), func(t *testing.T) {
+				t.Parallel()
+				var r io.Reader = strings.NewReader(c.data)
+				if oneByte {
+					r = iotest.OneByteReader(r)
+				}
+				w := &watched{r: io.NopCloser(r), size: c.size}
+				got, err := io.ReadAll(w)
+				_, failed := w.result()
+				if !errors.Is(failed, c.failed) || !errors.Is(err, c.failed) {
+					t.Errorf("failed %v, read error %v; want %v", failed, err, c.failed)
+				}
+				// A file that goes on never has its last recorded byte handed out.
+				if c.failed == nil && string(got) != c.want ||
+					c.failed != nil && c.size > 0 && int64(len(got)) >= c.size {
+					t.Errorf("handed out %q, want %q", got, c.want)
+				}
+			})
+		}
 	}
 }

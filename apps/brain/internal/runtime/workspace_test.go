@@ -71,6 +71,19 @@ func newFakeRoom(t *testing.T) *fakeRoom {
 	return r
 }
 
+// bodies is each body sent to route, as the room got it.
+func (r *fakeRoom) bodies(route string) [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var got [][]byte
+	for _, s := range r.raw {
+		if s.path == route {
+			got = append(got, s.body)
+		}
+	}
+	return got
+}
+
 func (r *fakeRoom) answer(route string, status int, body string) {
 	r.mu.Lock()
 	r.replies[route] = reply{status: status, body: body}

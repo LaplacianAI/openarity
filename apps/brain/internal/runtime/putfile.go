@@ -164,17 +164,18 @@ func (p *putFile) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 	case ctx.Err() != nil:
 		return "", fmt.Errorf("%s was not put: the run stopped: %w", row.Filename, ctx.Err())
 	}
-	// Read once the request is done, as the transport may still be reading
-	// the body when the room answered early.
+	// Read once the request is done, and before its outcome: a body that
+	// failed never reached the room whole, so whatever the room answered,
+	// nothing was put.
 	read, failed := body.result()
 	switch {
-	case err == nil:
 	case errors.Is(failed, errNotRecordedSize):
 		p.logger.ErrorContext(ctx, "put_file: a file is not the size recorded", "file", id, "read", read, "recorded", row.SizeBytes)
 		return "", fmt.Errorf("%s is not the size recorded for it; nothing was put", row.Filename)
 	case failed != nil:
 		p.logger.ErrorContext(ctx, "put_file: a file could not be read whole", "file", id, "err", failed)
 		return "", fmt.Errorf("%s could not be read whole from where the conversation's files are kept; nothing was put", row.Filename)
+	case err == nil:
 	case errors.As(err, &prob):
 		return "", errors.New(prob.Msg)
 	case errors.Is(err, roomfile.ErrOld):
@@ -208,35 +209,89 @@ var errNotRecordedSize = errors.New("the file is not the size recorded")
 
 // watched is a stored file as it is sent: how many bytes went, and why it
 // stopped short, if it did: the store's own failure, or a file that is not
-// the size its row says. Closed once, whoever closes it first: the
-// request's transport, or put_file.
+// the size its row says. It hands out the recorded size at most, and before
+// the last of it, reads one byte further: a file that goes on fails there,
+// so the body ends short of its Content-Length and the room keeps nothing.
+// Left to the transport, the extra bytes are found only after the recorded
+// ones have gone, and a room that answered first has kept the file cut.
+// Closed once, whoever closes it first: the request's transport, or
+// put_file.
 type watched struct {
 	r    io.ReadCloser
 	size int64
 	once sync.Once
 
-	// mu holds n and failed: the transport reads the body on its own
+	// mu holds n, failed and ended: the transport reads the body on its own
 	// goroutine, which can still be running when the room has answered.
 	mu     sync.Mutex
 	n      int64
 	failed error
+	ended  bool // read to its end, at exactly its size
 }
 
 func (w *watched) Read(b []byte) (int, error) {
+	w.mu.Lock()
+	sent, failed, ended := w.n, w.failed, w.ended
+	w.mu.Unlock()
+	switch {
+	case failed != nil:
+		return 0, failed
+	case ended:
+		return 0, io.EOF
+	}
+	left := w.size - sent
+	if left <= 0 {
+		return 0, w.settle(0, w.past())
+	}
+	if int64(len(b)) > left {
+		b = b[:left]
+	}
 	n, err := w.r.Read(b)
+	if err == nil && int64(n) == left {
+		// The last recorded bytes: the file must end here, and is checked
+		// before they leave.
+		if err = w.past(); errors.Is(err, errNotRecordedSize) {
+			return 0, w.settle(int64(n)+1, err)
+		}
+	}
+	return n, w.settle(int64(n), err)
+}
+
+// past reads one byte beyond the recorded size: io.EOF for a file that ends
+// there, errNotRecordedSize for one that goes on, or the store's failure.
+func (w *watched) past() error {
+	var one [1]byte
+	for range 100 {
+		n, err := w.r.Read(one[:])
+		switch {
+		case n > 0:
+			return errNotRecordedSize
+		case err != nil:
+			return err
+		}
+	}
+	return io.ErrNoProgress
+}
+
+// settle counts n bytes read and records how the read ended: a file that
+// ends short of its size is not the size recorded; one that ends at it is
+// whole.
+func (w *watched) settle(n int64, err error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.n += int64(n)
+	w.n += n
 	switch {
-	case w.n > w.size, errors.Is(err, io.EOF) && w.n < w.size:
+	case errors.Is(err, io.EOF) && w.n < w.size:
 		w.failed = errNotRecordedSize
-		return n, w.failed
-	case err != nil && !errors.Is(err, io.EOF):
+		return w.failed
+	case errors.Is(err, io.EOF):
+		w.ended = true
+	case err != nil:
 		// A cancel or a deadline lands here too; put_file tells those as
 		// the call's before it reads this.
 		w.failed = err
 	}
-	return n, err
+	return err
 }
 
 // result is how many bytes went and why the body stopped short, if it did.

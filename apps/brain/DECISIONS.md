@@ -2546,6 +2546,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   The opening note keys on this execution's first step (`firstStep`), as
   a resumed run opens nothing.
 
+- **put_file stops a file longer than recorded before its last byte.**
+  The body is sent with Content-Length set to the size the file's row
+  records. Left to the transport, a longer file is found only after that
+  many bytes have gone, and a room that answered first has kept it cut
+  short, told as put. So the body (`watched`) hands out the recorded size
+  at most and, before the last of it, reads one byte further: a file that
+  goes on fails there, the body ends short, and the room, which keeps an
+  upload only once it arrives whole, keeps nothing. put_file reads the
+  body's failure before the call's outcome. Rejected: checking after the
+  transport is done, as the room may already have kept the cut file; and
+  sending with no Content-Length, which loses the room's refusal of an
+  oversized file before any of it is sent.
+
 ## Skills, full descriptions
 
 - **`add-env-var`** — adding any new environment variable. Covers the struct
