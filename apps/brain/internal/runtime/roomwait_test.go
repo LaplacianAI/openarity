@@ -349,7 +349,9 @@ func TestADelegateWaitsForRoomAndCarriesOnWithItsParent(t *testing.T) {
 		answer("refunded: re_118", 10, 5),
 	))
 	billing := f.teamLead(t)
-	f.mustExec(t, `UPDATE agents SET workspace = true WHERE id = $1`, billing)
+	// Its steps before the wait count against its limit on the resume:
+	// room for the ones after it, so it is not asked to wrap up at once.
+	f.mustExec(t, `UPDATE agents SET workspace = true, max_steps = 20 WHERE id = $1`, billing)
 
 	f.mustExecute(t)
 

@@ -136,7 +136,11 @@ type softLines struct {
 	budget int64
 	maxOut int64
 	// steps is the run's MaxSteps, set before it starts; zero asks nothing.
-	steps int
+	// It is the agent's whole limit, and before the steps the run took in
+	// its earlier executions: a resumed run's steps are numbered on from
+	// them (numbered), so its wrap-up lands at the same overall step.
+	steps  int
+	before int
 	// wrote is the most one of the run's calls has written: what an answer
 	// is measured by, rather than the model's max_tokens, which is often far
 	// more than any answer and would wrap a run up with much of its budget
@@ -212,6 +216,23 @@ func (l *softLines) spent(spent int64, e agent.UsageEvent) *wrapUpPayload {
 	return &wrapUpPayload{Reason: "budget", Left: left}
 }
 
+// numbered is e with its step counted from the run's first execution, not
+// this one's: the SDK numbers each execution's steps from 1.
+func (l *softLines) numbered(e agent.Event) agent.Event {
+	if l == nil || l.before == 0 {
+		return e
+	}
+	switch e := e.(type) {
+	case agent.StepEvent:
+		e.Step += l.before
+		return e
+	case agent.SkippedEvent:
+		e.Step += l.before
+		return e
+	}
+	return e
+}
+
 // stepped is called as each step starts. It returns the wrap-up to record
 // when this step is stepsLeft from the run's last. A run of so few steps that
 // the ask would refuse its tools almost at once is never asked.
@@ -246,7 +267,7 @@ func (l *softLines) nudge(ctx context.Context) {
 	// which leaves the book: nothing to restore. A note carried is kept in
 	// the transcript; compaction may later fold it into a summary, long
 	// after the model has read it.
-	if l.step == 1 && l.nudger.claimOpening() {
+	if l.step-l.before == 1 && l.nudger.claimOpening() {
 		_ = run.Note(openingNote)
 		return
 	}

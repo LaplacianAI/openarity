@@ -96,6 +96,21 @@ func (q *Queries) AppendRunEvent(ctx context.Context, arg AppendRunEventParams) 
 	return seq, err
 }
 
+const lastStep = `-- name: LastStep :one
+SELECT coalesce(max((payload->>'step')::int), 0)::int AS step FROM run_events
+WHERE run_id = $1::uuid AND kind = 'step'
+`
+
+// The highest step a run's earlier executions recorded, 0 for none: a
+// resumed run numbers its steps on from it, and counts them against its
+// agent's MaxSteps, which the SDK counts per execution.
+func (q *Queries) LastStep(ctx context.Context, runID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, lastStep, runID)
+	var step int32
+	err := row.Scan(&step)
+	return step, err
+}
+
 const listRunEvents = `-- name: ListRunEvents :many
 SELECT run_id, seq, kind, payload, created_at, session_id, session_seq FROM run_events
 WHERE run_id = $1 AND seq > $2::int

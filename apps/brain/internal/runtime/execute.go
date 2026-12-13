@@ -26,6 +26,7 @@ type Store interface {
 	DelegateStore
 	CodeStore
 	ToolCallParent(ctx context.Context, arg db.ToolCallParentParams) (string, error)
+	LastStep(ctx context.Context, runID uuid.UUID) (int32, error)
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
@@ -466,6 +467,14 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		if err := e.note(ctx, row.ID, l.Worker, "resumed", resumedPayload{Messages: len(msgs)}); err != nil {
 			return "", "", err
 		}
+		// Its steps go on from its last, and its earlier executions' count
+		// against its agent's limit: the SDK counts each execution's from 1.
+		before, err := e.store.LastStep(ctx, row.ID)
+		if err != nil {
+			return "", "", fmt.Errorf("reading run %s's last step: %w", row.ID, err)
+		}
+		rec.lines.before = int(before)
+		built.Spec.MaxSteps = stepsLeftOf(built.Spec.MaxSteps, int(before), leastSteps(built.Spec.Pattern))
 		release := rec.calls.hold()
 		msgs, err = e.resume(ctx, row, built, l, msgs)
 		release()
@@ -501,6 +510,15 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	rec.lines.ended()
 
 	return result.Output, run.Summary(), err
+}
+
+// stepsLeftOf is what is left of an agent's step limit after the steps a run
+// took before, and never less than least, the fewest its pattern starts with:
+// a run resumed at its limit is asked to wrap up in that step
+// (softLines.stepped) rather than refused before it. It is given no grace
+// beyond that: a person raises the agent's limit.
+func stepsLeftOf(limit, before, least int) int {
+	return max(least, limit-before)
 }
 
 // recording is a run's recorder, its one writer of events, and the side

@@ -214,6 +214,21 @@ func StreamingPatterns() []agent.Pattern {
 	}
 }
 
+// leastSteps is the fewest steps a pattern of Patterns starts with: one to
+// act; Plan's two, to plan and to act; Reflection(1)'s three, to answer,
+// critique and rewrite. Keep in step with Patterns.
+func leastSteps(p agent.PatternName) int {
+	switch p {
+	case agent.PatternPlan:
+		return 2
+	case agent.PatternReflection:
+		return 1 + 2*1
+	case agent.PatternReAct, agent.PatternReWOO, agent.PatternCustom:
+		return 1
+	}
+	return 1
+}
+
 func Loops() []string {
 	names := make([]string, 0, len(Patterns()))
 	for _, p := range Patterns() {

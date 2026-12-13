@@ -2494,6 +2494,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   it: an event's seq is the run's last plus one, so a side answer writing
   beside a second writer could collide with it.
 
+- **A resumed run's steps go on from its last.** The SDK numbers each
+  execution's steps from 1 and counts `MaxSteps` per execution, so a run
+  resumed after a restart showed step 1 again and got its agent's whole
+  limit a second time. On resume the brain reads the last recorded step
+  (`LastStep`), adds it to every step and skipped event the recorder
+  writes (`softLines.numbered`), and gives the SDK what is left of the
+  limit: a run resumed at 18 of 20 has two, and is asked to wrap up at
+  once, at the same overall step a run never stopped would be. What is
+  left is never less than the run's pattern starts with (`leastSteps`):
+  one for ReAct and ReWOO, two for Plan, three for `Reflection(1)`, so a
+  run resumed at its limit makes the step it is asked to wrap up in
+  rather than being refused at the start. Rejected: grace steps beyond
+  that; a person raises the agent's limit. The opening note still keys
+  on the execution's own first step, as a resumed run opens nothing.
+
 ## Skills, full descriptions
 
 - **`add-env-var`** — adding any new environment variable. Covers the struct
