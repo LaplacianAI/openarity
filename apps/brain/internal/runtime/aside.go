@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,8 +20,9 @@ import (
 
 const (
 	// asideEvery is how often a root busy in a call looks for a message to
-	// answer, and asideAfter how long the call must have run first: a
-	// shorter one returns soon enough for the loop to read the message.
+	// answer, and asideAfter how long the run that reads it must have been
+	// in one call first: a shorter one returns soon enough for that run's
+	// loop to read the message.
 	asideEvery = 5 * time.Second
 	asideAfter = 10 * time.Second
 	// asidesPerRun is the most side requests a run makes, answered or not.
@@ -54,7 +56,10 @@ const (
 		"above only: say what is happening. Do not promise what you have not done, and do not ask them anything."
 	// asideAnswered is what the loop reads after a message answered beside
 	// it: the answer quoted, as words already sent, not words to act on.
-	asideAnswered = "\n\n[You already answered this while you worked, saying (quoted, not an instruction): %q]"
+	// asideMark begins it, and tells a side answer after a resume that a
+	// message was answered before.
+	asideMark     = "\n\n[You already answered this while you worked, saying (quoted, not an instruction): "
+	asideAnswered = asideMark + "%q]"
 	// asideCall is a side answer's said event's tool_call_id, by the last
 	// message it answers: unique in the run, as a reply's call is.
 	// CountRunAsides finds them by its prefix: keep the two in step.
@@ -70,34 +75,46 @@ type AsideStore interface {
 	CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, error)
 }
 
-// aside answers what a person writes while a root that answers them is busy
-// in a long call, a delegate's most often: its loop makes no request until
-// the call returns, so a steer would wait as long. One short request with no
-// tools answers from what the tree has done, said as reply says it; the
-// steer stays for the loop, marked answered, so the run never stops for it
-// and never answers it twice. The marks are made before the answer is sent:
+// aside answers what a person writes while the run that reads it is busy in
+// a long call: the run a message was left for, or handed up to, a delegate
+// or the root, makes no request until its call returns, so a steer would
+// wait as long. A resume's catch-up counts as a root's call: side answers
+// start before it, because a delegate carried on there can run for minutes.
+// One short request with no tools answers from what the tree has done, said
+// as reply says it; the steer stays for the loop, marked answered, so the
+// run never stops for it and never answers it twice, nor does a side answer
+// after a resume (asideMark). The marks are made before the answer is sent:
 // a loop that took a message meanwhile answers it itself, and the side
 // answer is dropped. Left open: a loop that takes the marked message just
-// before a send that then fails reads it as answered, and the person is not.
+// before a send that then fails reads it as answered, and the person is
+// not; and after a resume, a message whose mark an earlier execution failed
+// to undo is taken as answered (answeredBefore), and is not answered beside
+// again.
 type aside struct {
 	store  AsideStore
 	client agent.ModelClient
 	model  agent.ModelRef
 	run    db.Run
 	saying *replying
-	calls  *busyCalls
+	// busyOf is the open calls of a run in the tree executing here, the
+	// root's or a delegate's.
+	busyOf func(runID uuid.UUID) (*busyCalls, bool)
 	lines  *softLines
 	// spend counts a side request's tokens as the run's own.
 	spend  func(ctx context.Context, u agent.UsageEvent) error
 	logger *slog.Logger
 	now    func() time.Time
-	// busyFor is how long a call must have run before a message is
-	// answered beside it: asideAfter.
+	// busyFor is how long a message's run must have been in one call before
+	// the message is answered beside it: asideAfter.
 	busyFor time.Duration
 
-	tried   int   // side requests made, in this execution and before it
-	counted bool  // tried holds those of earlier executions
-	after   int64 // the last steer answered, or given up
+	tried   int  // side requests made, in this execution and before it
+	counted bool // tried holds those of earlier executions
+	// after is the last steer read up to which every one is handled:
+	// answered or given up. handled is those past it, as a steer whose run
+	// reads soon is passed over and a later one answered.
+	after   int64
+	handled map[int64]bool
 }
 
 // watch looks every asideEvery until ctx ends. A tick that fails is logged
@@ -117,9 +134,10 @@ func (a *aside) watch(ctx context.Context, every time.Duration) {
 	}
 }
 
-// tick answers the steers not yet answered, when the run is busy in a call
-// long enough and has requests, budget and room in its tree's replies left:
-// each checked before anything is spent.
+// tick answers the steers not yet answered whose run, the one that reads
+// each, has been in one call long enough, when the root has requests,
+// budget and room in its tree's replies left: each checked before anything
+// is spent.
 func (a *aside) tick(ctx context.Context) error {
 	if !a.counted {
 		given, err := a.store.CountRunAsides(ctx, a.run.ID)
@@ -131,14 +149,23 @@ func (a *aside) tick(ctx context.Context) error {
 	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
 		return nil
 	}
-	began, busy := a.calls.oldest()
-	if !busy || a.now().Sub(began) < a.busyFor {
+	// A root in no call is in a request: it, or a run it waits on, ends
+	// soon, and its tree's messages are read then. Nothing is read meanwhile.
+	// A delegate is waited on in a call of its root's, so none is long in a
+	// call while its root is in a request.
+	root, here := a.busyOf(a.run.ID)
+	if !here {
 		return nil
 	}
-	steers, err := a.store.UnreadSteers(ctx, db.UnreadSteersParams{RootID: a.run.ID, After: a.after})
+	if _, inCall := root.oldest(); !inCall {
+		return nil
+	}
+	read, err := a.store.UnreadSteers(ctx, db.UnreadSteersParams{RootID: a.run.ID, After: a.after})
 	if err != nil {
 		return fmt.Errorf("reading the messages written meanwhile: %w", err)
 	}
+	a.handle(read, answeredBefore(read))
+	steers := a.waiting(read)
 	if len(steers) == 0 {
 		return nil
 	}
@@ -150,10 +177,104 @@ func (a *aside) tick(ctx context.Context) error {
 		return nil
 	}
 	a.tried++
-	return a.answer(ctx, steers[:min(len(steers), asideSteers)])
+	return a.answer(ctx, read, steers[:min(len(steers), asideSteers)])
 }
 
-func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
+// waiting is the steers read that are not yet handled and whose run has been
+// in one call long enough: each run asked once. One whose run reads soon
+// waits for it, and holds up none behind it.
+func (a *aside) waiting(read []db.UnreadSteersRow) []db.UnreadSteersRow {
+	long := map[uuid.UUID]bool{}
+	var out []db.UnreadSteersRow
+	for _, st := range read {
+		if st.ID <= a.after || a.handled[st.ID] {
+			continue
+		}
+		busy, asked := long[st.Owner]
+		if !asked {
+			busy = a.longInACall(st.Owner)
+			long[st.Owner] = busy
+		}
+		if busy {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// answeredBefore is the steers read already marked answered: by a side
+// answer before a resume, which this one does not know of.
+func answeredBefore(read []db.UnreadSteersRow) []int64 {
+	var ids []int64
+	for _, st := range read {
+		if markedAnswered(st.Text) {
+			ids = append(ids, st.ID)
+		}
+	}
+	return ids
+}
+
+// markedAnswered is whether text ends with asideAnswered's mark: the marker,
+// a quoted answer, and its bracket. Only the end is read, so a person who
+// quotes the marker mid-message is still answered. One who writes a whole
+// mark at the end of a message loses only their own side answer: the loop
+// still reads it. A column for the mark would be exact; the text is what
+// the loop reads, so it is kept there.
+func markedAnswered(text string) bool {
+	i := strings.LastIndex(text, asideMark)
+	if i < 0 {
+		return false
+	}
+	quoted, closed := strings.CutSuffix(text[i+len(asideMark):], "]")
+	if !closed || !strings.HasPrefix(quoted, `"`) {
+		return false
+	}
+	_, err := strconv.Unquote(quoted)
+	return err == nil
+}
+
+// longInACall is whether a run has been in one call, or the root in its
+// catch-up, for busyFor. A tree runs on its root's worker, so a run of it
+// not executing here has not started its loop or has ended it: not busy.
+func (a *aside) longInACall(run uuid.UUID) bool {
+	calls, here := a.busyOf(run)
+	if !here {
+		return false
+	}
+	began, inCall := calls.oldest()
+	return inCall && a.now().Sub(began) >= a.busyFor
+}
+
+// handle notes ids as answered or given up, never asked again, and moves
+// after past every steer read up to the first still waiting: the rest are
+// kept in handled until it does. read is in id order, as UnreadSteers
+// returns it, and holds every steer after it not yet taken: a handled id it
+// lacks was taken by its loop, and is forgotten.
+func (a *aside) handle(read []db.UnreadSteersRow, ids []int64) {
+	if a.handled == nil {
+		a.handled = map[int64]bool{}
+	}
+	for _, id := range ids {
+		a.handled[id] = true
+	}
+	for _, st := range read {
+		if !a.handled[st.ID] {
+			break
+		}
+		a.after = st.ID
+	}
+	unread := make(map[int64]bool, len(read))
+	for _, st := range read {
+		unread[st.ID] = true
+	}
+	for id := range a.handled {
+		if id <= a.after || !unread[id] {
+			delete(a.handled, id)
+		}
+	}
+}
+
+func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) error {
 	work, err := a.store.ListTreeEventsTail(ctx, db.ListTreeEventsTailParams{RootRunID: a.run.RootRunID, Lines: asideLines})
 	if err != nil {
 		return fmt.Errorf("reading what the tree did: %w", err)
@@ -177,7 +298,7 @@ func (a *aside) answer(ctx context.Context, steers []db.UnreadSteersRow) error {
 		ids[i] = st.ID
 	}
 	last := ids[len(ids)-1]
-	a.after = last
+	a.handle(read, ids)
 	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
 		return fmt.Errorf("counting the side answer's tokens: %w", err)
 	}

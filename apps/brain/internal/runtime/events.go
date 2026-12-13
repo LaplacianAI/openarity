@@ -88,11 +88,14 @@ type note struct {
 type busyCalls struct {
 	mu    sync.Mutex
 	began map[string]time.Time
-	now   func() time.Time
+	// held is work outside the loop's calls (hold), by its own number.
+	held map[int]time.Time
+	next int
+	now  func() time.Time
 }
 
 func newBusyCalls(now func() time.Time) *busyCalls {
-	return &busyCalls{began: map[string]time.Time{}, now: now}
+	return &busyCalls{began: map[string]time.Time{}, held: map[int]time.Time{}, now: now}
 }
 
 func (o *busyCalls) track(e agent.Event) {
@@ -113,15 +116,38 @@ func (o *busyCalls) track(e agent.Event) {
 	}
 }
 
-// oldest is when the longest-running call still open began; false is none.
+// hold counts work outside the loop's calls as one open call, until the
+// release it returns: a resume's catch-up, before which the run reads no
+// message.
+func (o *busyCalls) hold() (release func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.next++
+	id := o.next
+	o.held[id] = o.now()
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		delete(o.held, id)
+	}
+}
+
+// oldest is when the longest-running call, or held work, still open began;
+// false is none.
 func (o *busyCalls) oldest() (time.Time, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var first time.Time
-	for _, at := range o.began {
+	earliest := func(at time.Time) {
 		if first.IsZero() || at.Before(first) {
 			first = at
 		}
+	}
+	for _, at := range o.began {
+		earliest(at)
+	}
+	for _, at := range o.held {
+		earliest(at)
 	}
 	return first, !first.IsZero()
 }

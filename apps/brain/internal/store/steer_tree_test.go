@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -205,6 +206,57 @@ func TestAMessageGoesToTheDeepestRunningRun(t *testing.T) {
 			t.Errorf("err = %v, want no row", err)
 		}
 	})
+}
+
+// Each unread steer comes with the run that reads it, which a side answer
+// asks is busy: the root for its key, the session's; a delegate for its own;
+// and the parent for one handed up when its delegate ended.
+func TestAnUnreadSteerNamesTheRunThatReadsIt(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, grandchild := treeOf(t, s, "platform")
+	addSteer(t, s, root.ID, "for the root")
+	addSteer(t, s, child.ID, "for the clerk")
+	addSteer(t, s, grandchild.ID, "handed up")
+	endRun(t, s, grandchild.ID, "succeeded")
+
+	owners := ownersOf(t, s, root.ID)
+	want := map[string]uuid.UUID{"for the root": root.ID, "for the clerk": child.ID, "handed up": child.ID}
+	if !maps.Equal(owners, want) {
+		t.Errorf("owners = %v, want %v", owners, want)
+	}
+
+	// The clerk ends too: all of it is the root's to read.
+	endRun(t, s, child.ID, "succeeded")
+	if got := ownersOf(t, s, root.ID); !maps.Equal(got, map[string]uuid.UUID{
+		"for the root": root.ID, "for the clerk": root.ID, "handed up": root.ID,
+	}) {
+		t.Errorf("after the clerk ended, owners = %v; want the root", got)
+	}
+
+	// A root from before shared transcripts is keyed by its own id.
+	alone, _, _ := treeOf(t, s, "platform-old")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL WHERE id = $1`, alone.ID); err != nil {
+		t.Fatal(err)
+	}
+	addSteer(t, s, alone.ID, "for the old root")
+	if got := ownersOf(t, s, alone.ID); got["for the old root"] != alone.ID {
+		t.Errorf("owners = %v, want the old root", got)
+	}
+}
+
+// ownersOf is each of a tree's unread steers' owners, by its text.
+func ownersOf(t *testing.T, s *Store, root uuid.UUID) map[string]uuid.UUID {
+	t.Helper()
+	got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: root})
+	if err != nil {
+		t.Fatalf("UnreadSteers: %v", err)
+	}
+	owners := map[string]uuid.UUID{}
+	for _, st := range got {
+		owners[st.Text] = st.Owner
+	}
+	return owners
 }
 
 // A delegate that finishes hands what it and the runs below it never read to
