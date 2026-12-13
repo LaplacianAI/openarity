@@ -97,3 +97,14 @@ FROM run_events
 WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'tool_call' AND payload->>'id' = sqlc.arg('call_id')::text
 ORDER BY seq DESC
 LIMIT 1;
+
+-- The highest step a run's earlier executions recorded, 0 for none: a
+-- resumed run numbers its steps on from it, and counts them against its
+-- agent's MaxSteps, which the SDK counts per execution. Only a step written
+-- as a JSON number in integer form, up to nine digits, counts: not a string,
+-- a fraction, 10.0 or a negative. Any other is skipped, so a malformed event
+-- can neither fail the resume nor be counted.
+-- name: LastStep :one
+SELECT coalesce(max((payload->>'step')::int), 0)::int AS step FROM run_events
+WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'step'
+  AND jsonb_typeof(payload->'step') = 'number' AND (payload->>'step') ~ '^[0-9]{1,9}$';

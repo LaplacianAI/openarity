@@ -138,6 +138,9 @@ func TestAChildThatAsksAgainOnTheResumeWaitsAgain(t *testing.T) {
 		answer("Now I need an OK to copy accounts in.", 10, 5),
 		answer("Billing needs one more OK, to copy accounts in.", 10, 5),
 	))
+	// Billing's steps before its wait count against its limit on the
+	// resume: room for the ones after it, so it is not asked to wrap up.
+	f.mustExec(t, `UPDATE agents SET max_steps = 20 WHERE team_id = $1 AND name = 'billing'`, f.team)
 	f.mustExecute(t)
 	child := f.onlyChild(t)
 	if _, err := Decide(t.Context(), f.store, &resumes{}, Answer{

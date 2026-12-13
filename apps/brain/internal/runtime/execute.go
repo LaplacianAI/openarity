@@ -26,6 +26,7 @@ type Store interface {
 	DelegateStore
 	CodeStore
 	ToolCallParent(ctx context.Context, arg db.ToolCallParentParams) (string, error)
+	LastStep(ctx context.Context, runID uuid.UUID) (int32, error)
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
@@ -459,13 +460,28 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if e.streamer != nil && streamsText(row) {
 		runner, streams = e.streamer, true
 	}
-	rec := e.startRecording(ctx, row, l, built, nudger, tell, stop, streams)
+	// A resumed run's steps go on from its last, and its earlier
+	// executions' count against its agent's limit: the SDK counts each
+	// execution's from 1. Read before anything is written, so a failure
+	// leaves no resumed event behind.
+	stepsBefore := 0
+	if resuming {
+		last, err := e.store.LastStep(ctx, row.ID)
+		if err != nil {
+			return "", "", fmt.Errorf("reading run %s's last step: %w", row.ID, err)
+		}
+		stepsBefore = int(last)
+	}
+	// Before remainingSteps cuts built's MaxSteps below: the recorder's wrap-up
+	// keeps the agent's whole limit, copied here, as steps go on from before.
+	rec := e.startRecording(ctx, row, l, built, nudger, tell, stop, streams, stepsBefore)
 	defer rec.end()
 
 	if resuming {
 		if err := e.note(ctx, row.ID, l.Worker, "resumed", resumedPayload{Messages: len(msgs)}); err != nil {
 			return "", "", err
 		}
+		built.Spec.MaxSteps = remainingSteps(built.Spec.MaxSteps, stepsBefore, leastSteps(built.Spec.Pattern))
 		release := rec.calls.hold()
 		msgs, err = e.resume(ctx, row, built, l, msgs)
 		release()
@@ -503,6 +519,18 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	return result.Output, run.Summary(), err
 }
 
+// remainingSteps is what is left of an agent's step limit after the steps a
+// run took before, and never less than least, the fewest its pattern starts
+// with: a run resumed at or past its limit is asked to wrap up in those
+// steps (softLines.stepped) rather than refused before them, a grace of up
+// to least steps. A limit of none is left as it is, for the SDK to refuse.
+func remainingSteps(limit, before, least int) int {
+	if limit <= 0 {
+		return limit
+	}
+	return max(least, limit-before)
+}
+
 // recording is a run's recorder, its one writer of events, and the side
 // answers that write beside its loop: started together before a resume's
 // catch-up, which can carry a delegate on for minutes and writes through
@@ -521,13 +549,14 @@ type recording struct {
 }
 
 func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, built Built, nudger *nudging,
-	tell func(seq int32, text string), stop context.CancelCauseFunc, streams bool,
+	tell func(seq int32, text string), stop context.CancelCauseFunc, streams bool, stepsBefore int,
 ) *recording {
 	events := make(chan agent.Event)
 	notes := make(chan note)
 	e.notes.Store(row.ID, notes)
 	lines := linesFor(row, int64(built.Spec.Model.MaxTokens))
 	lines.steps = built.Spec.MaxSteps
+	lines.stepsBefore = stepsBefore
 	lines.nudger = nudger
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)
