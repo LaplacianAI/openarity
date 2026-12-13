@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -349,7 +350,9 @@ func TestADelegateWaitsForRoomAndCarriesOnWithItsParent(t *testing.T) {
 		answer("refunded: re_118", 10, 5),
 	))
 	billing := f.teamLead(t)
-	f.mustExec(t, `UPDATE agents SET workspace = true WHERE id = $1`, billing)
+	// Its steps before the wait count against its limit on the resume:
+	// room for the ones after it, so it is not asked to wrap up at once.
+	f.mustExec(t, `UPDATE agents SET workspace = true, max_steps = 20 WHERE id = $1`, billing)
 
 	f.mustExecute(t)
 
@@ -383,6 +386,16 @@ func TestADelegateWaitsForRoomAndCarriesOnWithItsParent(t *testing.T) {
 	}
 	if n := ws.room.calls("/exec"); n != 1 {
 		t.Errorf("the refund ran %d times", n)
+	}
+	// Billing's steps go on across its wait: 1 and 2 before it, then 3 and 4.
+	var steps []int
+	for _, e := range f.eventsOf(t, child.ID) {
+		if e.Kind == "step" {
+			steps = append(steps, payload[stepPayload](t, e).Step)
+		}
+	}
+	if !slices.Equal(steps, []int{1, 2, 3, 4}) {
+		t.Errorf("billing's steps %v, want 1 to 4 across its wait", steps)
 	}
 }
 

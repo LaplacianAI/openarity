@@ -1508,6 +1508,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   every older own image outright. Copying every file in when the room starts
   was turned down: it copies files nobody asked for, and misses those sent
   after.
+- **`put_file` withholds a file's last read until it has ended.** The body
+  is sent with Content-Length set to the size the file's row records. Left
+  to the transport, a longer file is found only after that many bytes have
+  gone, and a room that answered first has kept it cut short, told as put.
+  So the body (`watched`) hands out the recorded size at most, and before
+  the read that would complete it leaves, reads one byte further: a file
+  that goes on fails there, the read is withheld, the body ends short, and
+  the room, which keeps an upload only once it arrives whole, keeps
+  nothing. A read the store fails is withheld too, for the same reason:
+  bytes given with an error are still written. `put_file` reads the body's
+  failure before the call's outcome. The cost is one more read of the store
+  per put, for a byte past the recorded size. Rejected: checking after the
+  transport is done, as the room may already have kept the cut file; and
+  sending with no Content-Length, which loses the room's refusal of an
+  oversized file before any of it is sent.
 - **Every object is written as v2, sealed in chunks (F4b).** v1 sealed a
   file as one GCM message, which opens only whole, so every read and write
   held the file. v2 is `"OAo2"`, a 32-byte salt, then 64 KiB chunks under a
@@ -2512,6 +2527,39 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the catch-up as well, and the catch-up writes the root's events through
   it: an event's seq is the run's last plus one, so a side answer writing
   beside a second writer could collide with it.
+
+- **A resumed run's steps go on from its last.** The SDK numbers each
+  execution's steps from 1 and counts `MaxSteps` per execution, so a
+  resumed run showed step 1 again and got its agent's whole limit again.
+  On every resume (a restart, an approval, an answer, a wait for room or
+  for a delegate) the brain reads the last recorded step (`LastStep`),
+  adds it to every step and skipped event the recorder writes
+  (`softLines.numbered`), and gives the SDK what is left
+  (`remainingSteps`). The limit so counts across all of a run's
+  executions: a run resumed at 18 of 20 has two.
+
+  What is left is never less than the run's pattern starts with
+  (`leastSteps`): one for ReAct and ReWOO, two for Plan, three for
+  `Reflection(1)`, which refuse fewer. That floor is a small grace: a
+  step can read "21 of 20", and each resume past the limit grants that
+  many more. The wrap-up is asked when the overall step reaches the limit
+  less `stepsLeft`, so a run resumed at 18 of 20 is first asked at 19,
+  one step later than a run never stopped. Rejected: more grace than the
+  floor; a person raises the agent's limit.
+
+  The cost falls on small limits: every wait spends steps, and a limit of
+  3 or less is never asked to wrap up (`stepped` skips it), so it may end
+  at `ErrMaxSteps`. ReWOO refuses a plan longer than what is left as
+  `ErrMaxSteps`, which it answers as no plan: a skipped event, then an
+  answer with no evidence.
+
+  Left as they were: runs recorded before this keep their per-execution
+  numbering, so `LastStep` undercounts them; and within one execution, a
+  turn a message continues (`SteerContinuations`) runs the pattern again,
+  numbered from 1 and with its whole `MaxSteps` again.
+
+  The opening note keys on this execution's first step (`firstStep`), as
+  a resumed run opens nothing.
 
 ## Skills, full descriptions
 
