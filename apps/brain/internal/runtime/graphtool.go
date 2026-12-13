@@ -177,7 +177,8 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 		}
 	}
 	// A server it does not hold is a mistake whatever the kinds, though only
-	// tools are narrowed by one, below.
+	// tools are narrowed by one, below. serverIDs means something only when a
+	// server is named: nil is no server, not a server with no tools.
 	serverIDs, err := g.serverTools(server)
 	if err != nil {
 		return nil, err
@@ -189,11 +190,8 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 		if scope, err = g.reach(ctx); err != nil {
 			return nil, err
 		}
-		// Narrowed within the reach, so a server can only take away.
 		if server != "" {
-			scope.Tools = slices.DeleteFunc(slices.Clone(scope.Tools), func(id uuid.UUID) bool {
-				return !slices.Contains(serverIDs, id)
-			})
+			scope.Tools = withinReach(scope.Tools, serverIDs)
 		}
 	}
 
@@ -294,6 +292,14 @@ func (g graphCall) touch(ctx context.Context, results []graphResult) {
 	if err := g.deps.Own.TouchMemories(ctx, ids); err != nil {
 		cmp.Or(g.deps.Logger, slog.Default()).WarnContext(ctx, "memories' use not recorded", "memories", len(ids), "err", err)
 	}
+}
+
+// withinReach is the reach's tools that are also a server's, so a server can
+// only take away. The reach's own slice is left as it was.
+func withinReach(reach, server []uuid.UUID) []uuid.UUID {
+	return slices.DeleteFunc(slices.Clone(reach), func(id uuid.UUID) bool {
+		return !slices.Contains(server, id)
+	})
 }
 
 func serverNames(held catalogue) string {

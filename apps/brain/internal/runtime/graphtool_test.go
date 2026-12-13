@@ -454,6 +454,37 @@ func TestAServerIsTrimmedAndAnEmptyOneNarrowsNothing(t *testing.T) {
 	}
 }
 
+// A server's name is matched exactly: the model is told the names it holds,
+// and a near miss is refused naming them rather than guessed at.
+func TestAServerNameIsMatchedExactly(t *testing.T) {
+	f := newGraphFixture()
+	f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {f.reach.tools[0]}}}
+
+	_, err := f.invoke(t, `{"query":"issues","kinds":["tools"],"server":"GitHub"}`)
+	if err == nil || !strings.Contains(err.Error(), `no MCP server named "GitHub"; it holds github`) {
+		t.Errorf("err = %v, want the near miss refused naming github", err)
+	}
+	if f.search.calls() != 0 {
+		t.Errorf("searched %d times for a server it does not hold", f.search.calls())
+	}
+}
+
+// A reach that cannot be read fails the call before anything is embedded,
+// with a server named as without one.
+func TestAReachThatFailsWithAServerIsAToolError(t *testing.T) {
+	f := newGraphFixture()
+	f.held = catalogue{byServer: map[string][]uuid.UUID{"github": {f.reach.tools[0]}}}
+	f.reach.toolsErr = errors.New("conn closed")
+
+	_, err := f.invoke(t, `{"query":"issues","kinds":["tools"],"server":"github"}`)
+	if err == nil || !strings.Contains(err.Error(), "conn closed") {
+		t.Errorf("err = %v, want the reach's failure", err)
+	}
+	if len(f.embed.texts) != 0 || f.search.calls() != 0 {
+		t.Errorf("embedded %d and searched %d times after the reach failed", len(f.embed.texts), f.search.calls())
+	}
+}
+
 // A server the agent holds, none of whose tools are in the reach, narrows
 // the tools to none: an answer without them, not an error.
 func TestAServerWithNoToolsInReachNarrowsToNone(t *testing.T) {

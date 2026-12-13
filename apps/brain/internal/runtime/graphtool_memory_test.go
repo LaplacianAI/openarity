@@ -448,9 +448,10 @@ func TestGraphHitsAndMemoriesAreOrderedTogether(t *testing.T) {
 	}
 }
 
-// Ties keep each search's own order, the graph's hits first, however many
-// there are: past twelve the sort is no longer an insertion sort, which is
-// stable whatever it is asked. Scores alternate so the sort has work to do.
+// Ties keep each search's own order, the graph's hits first. This guards
+// against SortStableFunc becoming SortFunc: that sort keeps ties in order
+// below thirteen items, or when the scores are already sorted, so here there
+// are sixteen with scores that alternate.
 func TestManyTiesKeepTheGraphsHitsFirst(t *testing.T) {
 	f, _ := personsGraphFixture()
 	score := func(i int) float64 { return 0.5 - float64(i%2)/10 }
