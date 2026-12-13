@@ -540,8 +540,9 @@ not asked for the opening line or reminded of it.
 
 A run busy in one long step, such as a tool call, reaches no next step
 until it returns. Your message goes to the run doing the work, often a
-delegate. When that run has been in one call for at least ten seconds,
-you are answered beside the call instead: one short answer, from your task
+delegate, and waits for that run to read it. When that run has been in
+one call for at least ten seconds, you are answered beside the call
+instead: one short answer, from your task
 and the latest of what the run and its delegates have done, sent as
 `reply` sends one. A run between steps, or in a shorter call, reads your
 message itself soon, so nothing is answered beside it. The same holds

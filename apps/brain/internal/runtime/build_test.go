@@ -311,8 +311,9 @@ type mcpServer struct {
 	refuse atomic.Bool
 	// calls counts the tool calls it answered.
 	calls atomic.Int32
-	// slow is how long each call takes to answer, unless its caller gives up.
-	slow atomic.Int64
+	// held, while set, keeps each call from answering until it is closed or
+	// its caller gives up.
+	held atomic.Pointer[chan struct{}]
 }
 
 // offered is what each test server offers, by its address, for the fake
@@ -348,10 +349,12 @@ func serveAnswering(t *testing.T, answers map[string][]sdk.Content) *mcpServer {
 		server.AddTool(&sdk.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)},
 			func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 				s.calls.Add(1)
-				select {
-				case <-time.After(time.Duration(s.slow.Load())):
-				case <-ctx.Done():
-					return nil, ctx.Err()
+				if held := s.held.Load(); held != nil {
+					select {
+					case <-*held:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
 				}
 				return &sdk.CallToolResult{Content: content}, nil
 			})

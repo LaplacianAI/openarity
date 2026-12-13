@@ -2031,7 +2031,14 @@ func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersPara
 }
 
 const unreadSteers = `-- name: UnreadSteers :many
-SELECT st.id, st.text FROM agent_steers st
+SELECT st.id, st.text,
+       -- The run that reads it: the one its key is, by depth first, as a
+       -- root's key is the session's and its delegates' their own ids.
+       (SELECT r.id FROM runs r
+        WHERE r.root_run_id = $1::uuid AND coalesce(r.transcript, r.id::text) = st.session
+        ORDER BY r.depth, r.created_at, r.id
+        LIMIT 1)::uuid AS owner
+FROM agent_steers st
 WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $1::uuid)
   AND st.id > $2::bigint
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = $1::uuid AND c.cancel_requested_at IS NOT NULL)
@@ -2044,8 +2051,9 @@ type UnreadSteersParams struct {
 }
 
 type UnreadSteersRow struct {
-	ID   int64
-	Text string
+	ID    int64
+	Text  string
+	Owner uuid.UUID
 }
 
 // The steers a tree's loops have not yet taken, after the one last answered
@@ -2055,7 +2063,8 @@ type UnreadSteersRow struct {
 // ends first (HandSteersUp), staying in the tree and so marked or unmarked
 // wherever it went meanwhile. None once the root has been asked to cancel:
 // what is sent then is answered by the run after it, so a side answer would
-// answer it twice.
+// answer it twice. Each comes with its owner, the run that reads it, which a
+// side answer asks is busy.
 func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]UnreadSteersRow, error) {
 	rows, err := q.db.Query(ctx, unreadSteers, arg.RootID, arg.After)
 	if err != nil {
@@ -2065,7 +2074,7 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 	var items []UnreadSteersRow
 	for rows.Next() {
 		var i UnreadSteersRow
-		if err := rows.Scan(&i.ID, &i.Text); err != nil {
+		if err := rows.Scan(&i.ID, &i.Text, &i.Owner); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2074,24 +2083,4 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 		return nil, err
 	}
 	return items, nil
-}
-
-const workingRun = `-- name: WorkingRun :one
-SELECT coalesce(
-    (SELECT w.id FROM runs w
-     WHERE w.root_run_id = $1::uuid AND w.status = 'running'
-     ORDER BY w.depth DESC, w.created_at DESC, w.id DESC
-     LIMIT 1),
-    $1::uuid)::uuid AS id
-`
-
-// The run SteerTree leaves a message for: the tree's deepest running run,
-// the newest at that depth, or the root when none runs. A side answer asks
-// whether that run is busy, as it is the one that will read the message.
-// Keep the two in step.
-func (q *Queries) WorkingRun(ctx context.Context, rootID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, workingRun, rootID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }

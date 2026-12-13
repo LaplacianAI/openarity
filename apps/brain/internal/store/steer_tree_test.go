@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -26,24 +27,11 @@ func steersAt(t *testing.T, s *Store, key string) []string {
 	return texts
 }
 
-// steerTree steers the tree, and checks WorkingRun names the run it steered,
-// as a side answer asks whether that run is busy.
 func steerTree(t *testing.T, s *Store, root db.Run, text string) string {
 	t.Helper()
-	working, err := s.WorkingRun(t.Context(), root.ID)
-	if err != nil {
-		t.Fatalf("WorkingRun: %v", err)
-	}
-	var want string
-	if err := s.pool.QueryRow(t.Context(), `SELECT coalesce(transcript, id::text) FROM runs WHERE id = $1`, working).Scan(&want); err != nil {
-		t.Fatalf("the working run's key: %v", err)
-	}
 	key, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: root.ID, Text: text})
 	if err != nil {
 		t.Fatalf("SteerTree: %v", err)
-	}
-	if key != want {
-		t.Errorf("SteerTree steered %q, but WorkingRun names %q", key, want)
 	}
 	return key
 }
@@ -218,6 +206,32 @@ func TestAMessageGoesToTheDeepestRunningRun(t *testing.T) {
 			t.Errorf("err = %v, want no row", err)
 		}
 	})
+}
+
+// Each unread steer comes with the run that reads it, which a side answer
+// asks is busy: the root for its key, the session's; a delegate for its own;
+// and the parent for one handed up when its delegate ended.
+func TestAnUnreadSteerNamesTheRunThatReadsIt(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	root, child, grandchild := treeOf(t, s, "platform")
+	addSteer(t, s, root.ID, "for the root")
+	addSteer(t, s, child.ID, "for the clerk")
+	addSteer(t, s, grandchild.ID, "handed up")
+	endRun(t, s, grandchild.ID, "succeeded")
+
+	got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: root.ID})
+	if err != nil {
+		t.Fatalf("UnreadSteers: %v", err)
+	}
+	owners := map[string]uuid.UUID{}
+	for _, st := range got {
+		owners[st.Text] = st.Owner
+	}
+	want := map[string]uuid.UUID{"for the root": root.ID, "for the clerk": child.ID, "handed up": child.ID}
+	if !maps.Equal(owners, want) {
+		t.Errorf("owners = %v, want %v", owners, want)
+	}
 }
 
 // A delegate that finishes hands what it and the runs below it never read to

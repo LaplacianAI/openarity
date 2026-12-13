@@ -286,18 +286,6 @@ WHERE r.id = coalesce(
     sqlc.arg('root_id')::uuid)
 RETURNING session;
 
--- The run SteerTree leaves a message for: the tree's deepest running run,
--- the newest at that depth, or the root when none runs. A side answer asks
--- whether that run is busy, as it is the one that will read the message.
--- Keep the two in step.
--- name: WorkingRun :one
-SELECT coalesce(
-    (SELECT w.id FROM runs w
-     WHERE w.root_run_id = sqlc.arg('root_id')::uuid AND w.status = 'running'
-     ORDER BY w.depth DESC, w.created_at DESC, w.id DESC
-     LIMIT 1),
-    sqlc.arg('root_id')::uuid)::uuid AS id;
-
 -- Steers no run beneath one will read, handed to the run that will: those of
 -- every run below from_id, and of from_id itself with with_self, go to to_id;
 -- with only_ids, only those runs' (a reap's), the walk still going through
@@ -365,9 +353,17 @@ SELECT text FROM gone ORDER BY id;
 -- ends first (HandSteersUp), staying in the tree and so marked or unmarked
 -- wherever it went meanwhile. None once the root has been asked to cancel:
 -- what is sent then is answered by the run after it, so a side answer would
--- answer it twice.
+-- answer it twice. Each comes with its owner, the run that reads it, which a
+-- side answer asks is busy.
 -- name: UnreadSteers :many
-SELECT st.id, st.text FROM agent_steers st
+SELECT st.id, st.text,
+       -- The run that reads it: the one its key is, by depth first, as a
+       -- root's key is the session's and its delegates' their own ids.
+       (SELECT r.id FROM runs r
+        WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND coalesce(r.transcript, r.id::text) = st.session
+        ORDER BY r.depth, r.created_at, r.id
+        LIMIT 1)::uuid AS owner
+FROM agent_steers st
 WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND st.id > sqlc.arg('after')::bigint
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL)
