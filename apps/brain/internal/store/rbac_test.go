@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 // rbac.json is the product's defaults, not the last word: an enterprise
@@ -23,6 +26,32 @@ func scalar[T any](t *testing.T, s *Store, sql string, args ...any) T {
 		t.Fatalf("query %.60s…: %v", sql, err)
 	}
 	return v
+}
+
+// deref is a string a pointer holds, or <nil>, for a failure message.
+func deref(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
+}
+
+// aDay is how far back, as an interval, a test puts a session it wants to
+// see moved.
+const aDay = "1 day"
+
+// nearlyADay is how far forward a session put aDay back must come to count as
+// moved to now. It is an hour short of aDay, so the gap between the
+// database's clock and the statements that read it cannot fail the test.
+const nearlyADay = 23 * time.Hour
+
+// backdateSession moves a session's last_message_at back by an interval on
+// the database's clock, as backdateMessage does a message, and returns it as
+// the database holds it, so a test compares on one clock.
+func backdateSession(t *testing.T, s *Store, id uuid.UUID, by string) time.Time {
+	t.Helper()
+	return scalar[time.Time](t, s,
+		`UPDATE sessions SET last_message_at = now() - $2::interval WHERE id = $1 RETURNING last_message_at`, id, by)
 }
 
 func grantsOf(t *testing.T, s *Store, role string) []string {

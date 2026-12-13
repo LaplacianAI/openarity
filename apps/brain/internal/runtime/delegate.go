@@ -14,6 +14,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
@@ -48,7 +49,7 @@ type DelegateStore interface {
 	GetAgentByName(ctx context.Context, arg db.GetAgentByNameParams) (db.Agent, error)
 	ListAgentDelegates(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	TreeUsage(ctx context.Context, rootID uuid.UUID) (db.TreeUsageRow, error)
-	ListRunSaid(ctx context.Context, runID uuid.UUID) ([]string, error)
+	ListRunSaid(ctx context.Context, runID uuid.UUID) ([]db.ListRunSaidRow, error)
 }
 
 type Delegator interface {
@@ -102,8 +103,8 @@ func DelegateTool(deps DelegateDeps, caller db.Agent, run db.Run, l Lineage) age
 // while it worked. That read is best effort: a report without it is still the
 // report, and says it could not be read, so the parent knows it may repeat.
 func reportOf(ctx context.Context, s DelegateStore, child db.Run) string {
-	said, err := s.ListRunSaid(ctx, child.ID)
-	t := toldPerson{said: said, unread: err != nil}
+	rows, err := s.ListRunSaid(ctx, child.ID)
+	t := toldPerson{said: saidWords(rows), unread: err != nil}
 	if child.Status == "waiting" {
 		return waitingReport(child, t)
 	}
@@ -242,4 +243,23 @@ func namesOf(ctx context.Context, s DelegateStore, ids []uuid.UUID) ([]string, e
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+// saidWords is what a delegate told its person, as words: a surface shown
+// on a stream, which posted no reply, in the words a channel would have been
+// sent. One that no longer reads is left out rather than guessed at.
+func saidWords(rows []db.ListRunSaidRow) []string {
+	said := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if r.Spec == nil {
+			said = append(said, r.Text)
+			continue
+		}
+		surf, _, err := surface.FromMessage(r.Spec)
+		if err != nil {
+			continue
+		}
+		said = append(said, surf.Plain())
+	}
+	return said
 }

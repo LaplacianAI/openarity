@@ -285,9 +285,9 @@ func channelNames(rows []db.ListChannelsByTeamRow) []string {
 	return names
 }
 
-// sessionOn opens a session on a channel whose last message was minutesAgo,
-// on the database's clock. A direct session belongs to user.
-func sessionOn(t *testing.T, s *Store, teamID, channelID uuid.UUID, ref, kind string, user *uuid.UUID, minutesAgo int) {
+// sessionOn opens a session on a channel whose last message was ago, an
+// interval on the database's clock. A direct session belongs to user.
+func sessionOn(t *testing.T, s *Store, teamID, channelID uuid.UUID, ref, kind string, user *uuid.UUID, ago string) {
 	t.Helper()
 
 	row, err := s.EnsureSession(t.Context(), db.EnsureSessionParams{
@@ -296,11 +296,7 @@ func sessionOn(t *testing.T, s *Store, teamID, channelID uuid.UUID, ref, kind st
 	if err != nil {
 		t.Fatalf("EnsureSession %s: %v", ref, err)
 	}
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - make_interval(mins => $2) WHERE id = $1`,
-		row.ID, minutesAgo); err != nil {
-		t.Fatalf("age %s: %v", ref, err)
-	}
+	backdateSession(t, s, row.ID, ago)
 }
 
 // activityOf lists the team's channels as the caller would, by name.
@@ -331,10 +327,10 @@ func TestAListedChannelSaysWhenItWasLastUsed(t *testing.T) {
 	sales := mustCreateChannel(t, s, team.ID, "custom", "sales")
 	mustCreateChannel(t, s, team.ID, "custom", "quiet")
 
-	sessionOn(t, s, team.ID, support.ID, "t-1", "thread", nil, 5)
-	sessionOn(t, s, team.ID, support.ID, "t-2", "thread", nil, 90)
-	sessionOn(t, s, team.ID, support.ID, "t-3", "thread", nil, 25*60)
-	sessionOn(t, s, team.ID, sales.ID, "t-4", "thread", nil, 2)
+	sessionOn(t, s, team.ID, support.ID, "t-1", "thread", nil, "5 minutes")
+	sessionOn(t, s, team.ID, support.ID, "t-2", "thread", nil, "90 minutes")
+	sessionOn(t, s, team.ID, support.ID, "t-3", "thread", nil, "25 hours")
+	sessionOn(t, s, team.ID, sales.ID, "t-4", "thread", nil, "2 minutes")
 
 	got := activityOf(t, s, db.ListChannelsByTeamParams{TeamID: team.ID, Moderator: true})
 
@@ -360,8 +356,8 @@ func TestAListedChannelCountsOnlyWhatTheCallerMayOpen(t *testing.T) {
 	asha := insertUser(t, s, "dev", "asha")
 	bala := insertUser(t, s, "dev", "bala")
 
-	sessionOn(t, s, team.ID, dms.ID, "dm-asha", "direct", &asha, 3)
-	sessionOn(t, s, team.ID, dms.ID, "group", "group", nil, 60)
+	sessionOn(t, s, team.ID, dms.ID, "dm-asha", "direct", &asha, "3 minutes")
+	sessionOn(t, s, team.ID, dms.ID, "group", "group", nil, "1 hour")
 
 	for name, tc := range map[string]struct {
 		viewer    uuid.UUID

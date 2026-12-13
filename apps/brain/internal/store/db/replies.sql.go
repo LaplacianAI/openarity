@@ -330,6 +330,7 @@ SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL
         AND (s.channel_id IS NULL OR ch.provider = 'dashboard'
              OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))))::bool AS answers,
        (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,
+       (s.channel_id IS NULL)::bool AS no_channel,
        ((s.channel_id IS NULL OR ch.provider = 'dashboard'
          OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)))
         AND s.provider_ref IS DISTINCT FROM 'trigger:' || coalesce(s.schedule_id, s.watcher_id)::text)::bool AS asks
@@ -341,9 +342,10 @@ WHERE r.id = $1::uuid
 `
 
 type GetReplyReachRow struct {
-	Answers  bool
-	Streamed bool
-	Asks     bool
+	Answers   bool
+	Streamed  bool
+	NoChannel bool
+	Asks      bool
 }
 
 // Whether a run can tell its person something while it works (reply), and
@@ -356,10 +358,17 @@ type GetReplyReachRow struct {
 // whose owner is asked in the chat it posts to; but not one in its own
 // conversation on the dashboard (triggers names it 'trigger:<id>'), where
 // nobody writes and no chat of theirs is, so nothing could answer it.
+// no_channel is a conversation the API or the CLI began: read on its stream,
+// with no chat to tap a choice in.
 func (q *Queries) GetReplyReach(ctx context.Context, runID uuid.UUID) (GetReplyReachRow, error) {
 	row := q.db.QueryRow(ctx, getReplyReach, runID)
 	var i GetReplyReachRow
-	err := row.Scan(&i.Answers, &i.Streamed, &i.Asks)
+	err := row.Scan(
+		&i.Answers,
+		&i.Streamed,
+		&i.NoChannel,
+		&i.Asks,
+	)
 	return i, err
 }
 
@@ -387,6 +396,29 @@ func (q *Queries) GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) 
 	var i GetSessionFileReachRow
 	err := row.Scan(&i.Streamed, &i.Provider, &i.Postable)
 	return i, err
+}
+
+const getShownEvent = `-- name: GetShownEvent :one
+SELECT (e.payload->'spec')::jsonb AS spec
+FROM run_events e JOIN runs r ON r.id = e.run_id
+WHERE e.run_id = $1::uuid AND e.seq = $2::integer
+  AND e.kind = 'ui' AND r.session_id = $3::uuid
+`
+
+type GetShownEventParams struct {
+	RunID     uuid.UUID
+	Seq       int32
+	SessionID uuid.UUID
+}
+
+// The surface a run showed in a conversation read on its stream, the
+// dashboard's, which posts no reply: the run's ui event, as GetShownReply
+// finds a channel's by the reply that posted it, in the same session only.
+func (q *Queries) GetShownEvent(ctx context.Context, arg GetShownEventParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getShownEvent, arg.RunID, arg.Seq, arg.SessionID)
+	var spec []byte
+	err := row.Scan(&spec)
+	return spec, err
 }
 
 const getShownReply = `-- name: GetShownReply :one
@@ -773,13 +805,14 @@ func (q *Queries) ListRunReplies(ctx context.Context, runIds []uuid.UUID) ([]Lis
 }
 
 const listRunSaid = `-- name: ListRunSaid :many
-SELECT (CASE
+SELECT coalesce(CASE
           WHEN e.kind = 'ui' AND r.parent_run_id IS NOT NULL
                AND left(rp.text, length(r.agent_name) + 2) = r.agent_name || ': '
             THEN substr(rp.text, length(r.agent_name) + 3)
           WHEN e.kind = 'ui' THEN rp.text
           ELSE e.payload->>'text'
-        END)::text AS text
+        END, '')::text AS text,
+       (CASE WHEN e.kind = 'ui' AND rp.id IS NULL THEN e.payload->'spec' END)::jsonb AS spec
 FROM run_events e
 JOIN runs r ON r.id = e.run_id
 JOIN runs root ON root.id = r.root_run_id
@@ -787,10 +820,14 @@ JOIN sessions s ON s.id = root.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
 LEFT JOIN replies rp ON rp.run_id = e.run_id AND rp.event_seq = e.seq
 WHERE e.run_id = $1::uuid AND e.kind IN ('said', 'ui')
-  AND (rp.id IS NOT NULL
-       OR (e.kind = 'said' AND (s.channel_id IS NULL OR ch.provider = 'dashboard')))
+  AND (rp.id IS NOT NULL OR s.channel_id IS NULL OR ch.provider = 'dashboard')
 ORDER BY e.seq
 `
+
+type ListRunSaidRow struct {
+	Text string
+	Spec []byte
+}
 
 // What a delegate told its person, oldest first, for the report its parent
 // reads: so the parent does not say it again. Only what reached them: on a
@@ -798,21 +835,22 @@ ORDER BY e.seq
 // stream (GetReplyReach's streamed), where the event is the delivery, every
 // one. One whose post failed was put in the
 // delegate's answer instead, so the parent passes it on. What it showed
-// (show) is told on a channel only, as the text its reply carries, without
-// the agent's name the post puts before it.
-func (q *Queries) ListRunSaid(ctx context.Context, runID uuid.UUID) ([]string, error) {
+// (show) on a channel is the text its reply carries, without the agent's
+// name the post puts before it; on a stream, which posts no reply, it is the
+// surface itself (spec), which the caller puts into words.
+func (q *Queries) ListRunSaid(ctx context.Context, runID uuid.UUID) ([]ListRunSaidRow, error) {
 	rows, err := q.db.Query(ctx, listRunSaid, runID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListRunSaidRow
 	for rows.Next() {
-		var text string
-		if err := rows.Scan(&text); err != nil {
+		var i ListRunSaidRow
+		if err := rows.Scan(&i.Text, &i.Spec); err != nil {
 			return nil, err
 		}
-		items = append(items, text)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

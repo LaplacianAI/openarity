@@ -56,6 +56,14 @@ tell() {
 	say "$*"
 	if [ "$quiet" = 1 ]; then say "$*" >&3; fi
 }
+# A step that failed while the deploy went on, which the caller sees as well
+# as the log. Over SSH the caller's log is public: fixed text only, never what
+# compose, curl or the brain printed. CI's deploy step reads each warning: line
+# as an annotation for the run's summary.
+warn() {
+	say "warning: $*" >&2
+	if [ "$quiet" = 1 ]; then say "warning: $*" >&4; fi
+}
 refuse() {
 	say "refused: $*" >&2
 	if [ "$quiet" = 1 ]; then say "refused: $*; deploy.log on the server has the output" >&4; fi
@@ -221,11 +229,11 @@ switch() {
 		compose up -d --no-deps "$browser"
 	fi
 	# The logs stack is beside the brain, not part of it: an image it cannot
-	# pull (busybox's, after a prune with disk-usage stopped) is said, and
-	# the brain is still deployed.
+	# pull (busybox's, after a prune with disk-usage stopped) is warned of,
+	# and the brain is still deployed.
 	if [ "$grafana" = 1 ]; then
 		if ! compose up -d --no-deps socket-proxy loki alloy grafana disk-usage; then
-			echo "deploy: the logs stack did not start; the brain goes on" >&2
+			warn "the logs stack did not start; the brain goes on"
 		fi
 	fi
 	compose up -d --no-deps --force-recreate "${brains[@]}"
@@ -236,9 +244,9 @@ switch() {
 	# uses, built over three days ago. until= reads the build time, not the
 	# pull, so an older unused image (migrate's, a browser's, an old brain's)
 	# is pulled again when next used. sandboxd's rootless Docker is not
-	# reached. The deploy has succeeded, so a failed prune is only said.
+	# reached. The deploy has succeeded, so a failed prune is only warned of.
 	if ! docker image prune -af --filter until=72h >/dev/null; then
-		echo "deploy: pruning old images failed; the deploy stands" >&2
+		warn "pruning old images failed; the deploy stands"
 	fi
 	tell "deployed $slot $digest"
 }

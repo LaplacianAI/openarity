@@ -64,6 +64,9 @@ type replying struct {
 	store     ReplyStore
 	run       db.Run
 	toChannel bool
+	// noChannel is a conversation the API or the CLI began: read on its
+	// stream, with no chat where a surface's choice could be tapped.
+	noChannel bool
 	note      func(ctx context.Context, kind string, payload any) (int32, error)
 	kick      func(seq int32)
 	// heard marks the tree's person as told something (nudge.go); nil
@@ -340,7 +343,7 @@ func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (t 
 		return agent.Tool{}, false, nil
 	}
 	r := &replying{
-		store: b.replies, run: run, toChannel: !reach.Streamed,
+		store: b.replies, run: run, toChannel: !reach.Streamed, noChannel: reach.NoChannel,
 		note: func(ctx context.Context, kind string, p any) (int32, error) {
 			return b.noteSeq(ctx, run.ID, l.Worker, kind, p)
 		},

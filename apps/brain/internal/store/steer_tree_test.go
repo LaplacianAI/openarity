@@ -454,8 +454,8 @@ func TestAMessageSentAfterTheCancelCarriesOnOutsideAChannel(t *testing.T) {
 	}
 	r := statusOf(t, s, followUp)
 	if r.Input != "after" || r.ReplyToChannel || r.Transcript == nil || *r.Transcript != *root.Transcript {
-		t.Errorf("the follow-up is %q (channel %v, transcript %v), want only the later message, in the same transcript",
-			r.Input, r.ReplyToChannel, r.Transcript)
+		t.Errorf("the follow-up is %q (channel %v, transcript %s), want only the later message, in the same transcript",
+			r.Input, r.ReplyToChannel, deref(r.Transcript))
 	}
 }
 

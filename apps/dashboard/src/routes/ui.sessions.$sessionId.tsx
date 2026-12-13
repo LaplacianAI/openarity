@@ -22,8 +22,8 @@ import { ApiError, nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
-import { Composer } from "@/components/composer";
-import { ConversationView } from "@/components/conversation-view";
+import { Composer, useChoose } from "@/components/composer";
+import { ConversationView, type Surfaces } from "@/components/conversation-view";
 import { Time } from "@/components/facts";
 import { saveDownload } from "@/components/file-chip";
 import { isLive, RunDetail } from "@/components/run-detail";
@@ -42,6 +42,7 @@ import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
 import { sessionName } from "@/lib/sessions";
+import { openField } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
 type Tab = "messages" | "runs";
@@ -303,6 +304,7 @@ function Conversation({
     return m ? m.email || m.subject : null;
   };
   const me = useMe();
+  const surfaces = useSurfaces(teamId, sessionId, session, me, nameOf);
 
   const [failed, setFailed] = useState<string | null>(null);
   const download = async (f: Pick<Attachment, "id" | "filename">) => {
@@ -329,6 +331,7 @@ function Conversation({
       behind={follow.behind}
       onJump={follow.jump}
       pane={pane}
+      field={openField(c)}
     />
   );
 
@@ -360,6 +363,7 @@ function Conversation({
               sessionId={sessionId}
               rows={runs.data?.pages.flatMap((p) => p.items) ?? []}
               people={{ nameOf, me }}
+              surfaces={surfaces}
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (
@@ -445,6 +449,7 @@ function Writing({
   behind,
   onJump,
   pane = false,
+  field = null,
 }: {
   teamId: string;
   sessionId: string;
@@ -454,6 +459,8 @@ function Writing({
   onJump: () => void;
   /** Under its own pane, outside what scrolls, so it need not stick. */
   pane?: boolean;
+  /** The question a field shown last asks, which the next reply answers. */
+  field?: string | null;
 }) {
   const canWrite = usePermissions(teamId).can(RUN_WRITE);
   const channels = useQuery({
@@ -487,8 +494,8 @@ function Writing({
         <Composer
           teamId={teamId}
           writes={{ kind: "reply", sessionId }}
-          label="Reply"
-          placeholder="Write a reply…"
+          label={field ? `Answer: ${field}` : "Reply"}
+          placeholder={field ? `Answer: ${field}` : "Write a reply…"}
         />
       ) : starting ? (
         <Composer
@@ -520,6 +527,51 @@ function Writing({
 
 /** The dashboard's own channel: every team has one, made with the team. */
 const DASHBOARD = "dashboard";
+
+/** The platforms a person knows a channel by, where its name alone would not say. */
+const PLATFORMS: Record<string, string> = {
+  slack: "Slack",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+};
+
+/**
+ * How what runs show in this conversation is answered: by its person, in
+ * their own dashboard conversation, with a tap; anyone else reads who
+ * answers it, and where.
+ */
+function useSurfaces(
+  teamId: string,
+  sessionId: string,
+  session: Session | null,
+  me: string | null,
+  nameOf: (userId: string) => string | null,
+): Surfaces {
+  const canWrite = usePermissions(teamId).can(RUN_WRITE);
+  const channels = useQuery({
+    queryKey: ["channels", teamId, "all"],
+    queryFn: () => listChannels(teamId),
+    enabled: Boolean(session?.channel_id),
+  });
+  const choosing = useChoose(teamId, sessionId);
+  const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
+  const onDashboard = channel?.provider === DASHBOARD;
+  const theirs = onDashboard && me !== null && session?.user_id === me;
+  const place = channel ? (PLATFORMS[channel.provider] ?? channel.name) : "";
+  const owner = session?.user_id ? nameOf(session.user_id) : null;
+  return {
+    ...choosing,
+    mine: theirs && canWrite,
+    where: channel && !onDashboard ? ` in ${place}` : "",
+    elsewhere: !channel
+      ? ""
+      : !onDashboard
+        ? `Waiting for an answer in ${place}. It can be answered only there.`
+        : theirs
+          ? `Answering takes ${RUN_WRITE}.`
+          : `Waiting for ${owner ?? "the person this conversation is with"}. It can be answered only in their conversation.`,
+  };
+}
 
 /* ------------------------------------------------------------------- runs */
 

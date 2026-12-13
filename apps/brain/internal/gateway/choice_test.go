@@ -28,6 +28,14 @@ func (f *inboxStore) GetShownReply(_ context.Context, arg db.GetShownReplyParams
 	return db.GetShownReplyRow{}, pgx.ErrNoRows
 }
 
+func (f *inboxStore) GetShownEvent(_ context.Context, arg db.GetShownEventParams) ([]byte, error) {
+	key := arg.RunID.String() + ":" + strconv.Itoa(int(arg.Seq)) + "/" + arg.SessionID.String()
+	if spec, ok := f.events[key]; ok {
+		return spec, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
 func (f *inboxStore) GetSurfaceChoice(_ context.Context, arg db.GetSurfaceChoiceParams) (string, error) {
 	for _, m := range f.stored {
 		if m.SessionID == arg.SessionID && choiceSurface(m.Choice) == arg.Surface {
@@ -92,6 +100,134 @@ func (a *answering) showSurface(t *testing.T, d Delivery, components string) (ru
 	}
 	a.store.shown[ref+"/"+session.ID.String()] = db.GetShownReplyRow{RunID: run, Text: s.Plain(), Detail: detail}
 	return run, ref
+}
+
+// showStreamed has a run show a surface in the conversation d is in, as a
+// conversation read on its stream has it: by its ui event, with no reply.
+func (a *answering) showStreamed(t *testing.T, d Delivery) (run uuid.UUID, ref string) {
+	t.Helper()
+	s, err := surface.Parse([]byte(strings.Replace(pauseDigest, "VARIANT", "mutuallyExclusive", 1)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := s.Message("call-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := a.store.EnsureSession(t.Context(), db.EnsureSessionParams{
+		TeamID: a.ch.TeamID, ChannelID: a.ch.ID, ProviderRef: d.Session.Ref, Kind: string(d.Session.Kind),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run = uuid.New()
+	ref = run.String() + ":7"
+	if a.store.events == nil {
+		a.store.events = map[string][]byte{}
+	}
+	a.store.events[ref+"/"+session.ID.String()] = msg
+	return run, ref
+}
+
+// A tap on a surface only the stream showed, the dashboard's, is matched by
+// the run's ui event: stored as the words chosen with its choice, and the
+// run started. Nothing is posted to settle it; the stream shows it.
+func TestATapOnASurfaceTheStreamShowedIsMatchedByItsEvent(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("dash-1", "")
+	_, ref := a.showStreamed(t, d)
+	got := a.deliverOne(t, tapOn(d, ref, "", 1))
+	m := a.store.stored[a.ch.ID.String()+"/dash-1"]
+	if m.Text != "Pause Digest? → No" || !strings.Contains(string(m.Choice), `"surface":"`+ref+`"`) || !strings.Contains(string(m.Choice), `"values":["n"]`) {
+		t.Fatalf("stored %q with choice %s; want the words chosen and the choice", m.Text, m.Choice)
+	}
+	if got.Run == uuid.Nil || got.Unanswered != "" {
+		t.Errorf("delivered %+v; want a run started", got)
+	}
+	if len(a.store.notices) != 0 {
+		t.Errorf("notices %+v; want none: the stream shows the surface settled", a.store.notices)
+	}
+
+	// A second tap from the dashboard is told by its answer, and nothing is
+	// posted where nothing reads it.
+	d2 := delivery("dash-2", "")
+	d2.UserID = d.UserID
+	again := a.deliverOne(t, tapOn(d2, ref, "", 0))
+	if again.Unanswered != "a choice on a surface already answered" {
+		t.Errorf("the second tap: %+v; want it told the surface was answered", again)
+	}
+	if len(a.store.notices) != 0 {
+		t.Errorf("notices %+v; want none for the dashboard's second tap", a.store.notices)
+	}
+}
+
+// A tap naming a surface another conversation's run showed is refused: its
+// event is found only in its own session.
+func TestATapOnAnotherConversationsStreamedSurfaceIsRefused(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	other := delivery("x", "")
+	other.Session.Ref = "c-other"
+	_, ref := a.showStreamed(t, other)
+	got := a.deliverOne(t, tapOn(delivery("dash-3", ""), ref, "", 0))
+	if got.Unanswered != "a choice on nothing shown in this conversation" {
+		t.Errorf("delivered %+v; want it refused", got)
+	}
+	if _, ok := a.store.stored[a.ch.ID.String()+"/dash-3"]; ok {
+		t.Error("the tap was stored")
+	}
+}
+
+// A tap on a surface that is shown, naming options it does not offer, is
+// told so, not that nothing was shown: one it lacks, or two on a choice of
+// one. Nothing is stored, so the surface stays open.
+func TestATapOnOptionsTheSurfaceDoesNotOfferSaysSo(t *testing.T) {
+	t.Parallel()
+
+	for name, at := range map[string][]int{"an option it lacks": {5}, "two on a choice of one": {0, 1}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			d := delivery("dash-1", "")
+			_, ref := a.showStreamed(t, d)
+			got := a.deliverOne(t, tapOn(d, ref, "", at...))
+			if got.Unanswered != notOffered || got.Message != uuid.Nil {
+				t.Errorf("delivered %+v; want it refused as %q", got, notOffered)
+			}
+			if _, ok := a.store.stored[a.ch.ID.String()+"/dash-1"]; ok {
+				t.Error("the tap was stored")
+			}
+		})
+	}
+}
+
+// A channel's tap names a surface its reply posted: one only the stream
+// showed is nothing shown on the channel, refused before it is stored, while
+// the dashboard's tap on the same surface still answers it.
+func TestAChannelTapOnASurfaceOnlyTheStreamShowedIsRefused(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("tap-1", "")
+	_, ref := a.showStreamed(t, d)
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.store.stored[a.ch.ID.String()+"/tap-1"]; ok {
+		t.Error("the channel's tap was stored")
+	}
+	if len(a.store.created) != 0 || len(a.store.notices) != 0 {
+		t.Errorf("created %d runs and %d notices; want none", len(a.store.created), len(a.store.notices))
+	}
+
+	d2 := delivery("dash-1", "")
+	d2.UserID = d.UserID
+	if got := a.deliverOne(t, tapOn(d2, ref, "", 1)); got.Run == uuid.Nil {
+		t.Errorf("the dashboard's tap: %+v; want a run started", got)
+	}
 }
 
 func tapOn(d Delivery, ref, handle string, at ...int) Delivery {

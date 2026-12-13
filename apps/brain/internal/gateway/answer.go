@@ -35,7 +35,7 @@ type outcome struct {
 // so a yes is never a steer, never the next run's input, and never gives up
 // the very request it answers. A message that answered is not marked as
 // asking, so no run ever takes it.
-func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, t tap, messageID uuid.UUID, via string) (outcome, error) {
+func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, t tap, messageID uuid.UUID, from via) (outcome, error) {
 	c := chat{q: q, ch: ch, s: s, m: m, message: messageID}
 	if m.Answer != nil {
 		return answerTap(ctx, c, t)
@@ -78,7 +78,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err := SteerTree(ctx, q, active, steer(m)); err != nil {
 			return outcome{}, err
 		}
-		resumed, err := Supersede(ctx, q, active, m.UserID, via)
+		resumed, err := Supersede(ctx, q, active, m.UserID, string(from))
 		if err != nil {
 			return outcome{}, err
 		}

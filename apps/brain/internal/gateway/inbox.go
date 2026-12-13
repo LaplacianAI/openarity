@@ -119,9 +119,9 @@ func (i *Inbox) KickingNotices(kick func(ctx context.Context, messageID uuid.UUI
 // Delivered is what became of one message: the conversation it is in, and
 // the run it started or was sent to, or why it got no answer. Message is
 // uuid.Nil when nothing was stored: a message already stored under the same
-// ExternalID, dropped as the retry it is, or an answer given with a control
-// that names no request it may act on, refused (Unanswered says so). Only a
-// channel's message carries a control, so the dashboard never sees the second.
+// ExternalID, dropped as the retry it is, or an answer or a choice refused
+// before it was stored (Unanswered says why). Only a channel's message
+// carries an answer; the dashboard's may carry a choice.
 type Delivered struct {
 	Session    uuid.UUID
 	Message    uuid.UUID
@@ -146,7 +146,7 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 			refused = true
 			return tombstone(ctx, q, ch.TeamID, []Delivery{m})
 		}
-		d, out, err = deliverOne(ctx, q, ch, m, "dashboard")
+		d, out, err = deliverOne(ctx, q, ch, m, viaDashboard)
 		return err
 	}); err != nil {
 		return Delivered{}, err
@@ -179,7 +179,7 @@ func (i *Inbox) Deliver(ctx context.Context, ch Channel, msgs []Delivery) error 
 				refused = true
 				return tombstone(ctx, q, ch.TeamID, msgs[n:])
 			}
-			_, out, err = deliverOne(ctx, q, ch, m, "channel")
+			_, out, err = deliverOne(ctx, q, ch, m, viaChannel)
 			return err
 		}); err != nil {
 			return err
@@ -283,7 +283,16 @@ func tombstone(ctx context.Context, q Queries, teamID uuid.UUID, msgs []Delivery
 	return nil
 }
 
-func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via string) (Delivered, outcome, error) {
+// via is where a message came in: the dashboard, which reads the
+// conversation on its stream, or a channel, which is posted to.
+type via string
+
+const (
+	viaDashboard via = "dashboard"
+	viaChannel   via = "channel"
+)
+
+func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via) (Delivered, outcome, error) {
 	session, err := q.EnsureSession(ctx, db.EnsureSessionParams{
 		TeamID:      ch.TeamID,
 		ChannelID:   ch.ID,
@@ -320,7 +329,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 	var p picked
 	if m.Choice != nil {
 		var why string
-		if p, why, err = acceptChoice(ctx, q, ch, session, m); err != nil {
+		if p, why, err = acceptChoice(ctx, q, ch, session, m, from == viaDashboard); err != nil {
 			return Delivered{}, outcome{}, err
 		}
 		if why != "" {
@@ -376,15 +385,19 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 	d.Message = messageID
 	c := chat{q: q, ch: ch, s: session, m: m, message: messageID}
 	if p.taken != "" {
-		out, err := settle(ctx, c, p)
-		if err != nil {
-			return Delivered{}, outcome{}, err
+		// The dashboard's tap is told by what it answers and by the stream,
+		// which shows the surface settled; nothing is posted there.
+		var out outcome
+		if from != viaDashboard {
+			if out, err = settle(ctx, c, p); err != nil {
+				return Delivered{}, outcome{}, err
+			}
 		}
 		d.Unanswered = "a choice on a surface already answered"
 		out.unanswered = d.Unanswered
 		return d, out, nil
 	}
-	out, err := answer(ctx, q, ch, session, m, t, messageID, via)
+	out, err := answer(ctx, q, ch, session, m, t, messageID, from)
 	if err != nil {
 		return Delivered{}, outcome{}, err
 	}

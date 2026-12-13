@@ -416,7 +416,7 @@ function sayBody(
 ): { body: SayRequest } | { upload: FormData; onProgress?: Progress } {
   if (files.length === 0) return { body: say };
   const form = new FormData();
-  form.append("text", say.text);
+  form.append("text", say.text ?? "");
   form.append("key", say.key);
   if (say.builder) form.append("builder", "true");
   for (const f of files) form.append("files", f, f.name);
@@ -441,6 +441,7 @@ const SESSION_KINDS = new Set([
   "said",
   "asked",
   "answered",
+  "ui",
 ]);
 
 /**

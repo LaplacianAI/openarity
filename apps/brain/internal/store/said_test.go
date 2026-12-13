@@ -66,7 +66,7 @@ func TestWhoARunTellsThingsMidRun(t *testing.T) {
 	c := newConversation(t, s, "reach")
 
 	root := c.working(t, s, "m1")
-	if r := reachOf(t, s, root.ID); !r.Answers || r.Streamed {
+	if r := reachOf(t, s, root.ID); !r.Answers || r.Streamed || r.NoChannel {
 		t.Errorf("a channel run: %+v, want it to answer on the channel", r)
 	}
 	child := delegateOf(t, s, root, "billing")
@@ -101,8 +101,13 @@ func TestWhoARunTellsThingsMidRun(t *testing.T) {
 	alice := insertUser(t, s, testIssuer, "alice")
 	f.session = insertDirectSession(t, s, f.team, alice)
 	direct := createRun(t, s, f)
-	if r := reachOf(t, s, direct.ID); !r.Answers || !r.Streamed {
-		t.Errorf("a run read on its stream: %+v, want it to answer there", r)
+	if r := reachOf(t, s, direct.ID); !r.Answers || !r.Streamed || !r.NoChannel {
+		t.Errorf("a run read on its stream with no channel: %+v, want it to answer there, with no channel", r)
+	}
+	// The dashboard's own conversations are on its channel: a chat to tap in.
+	d := newStreamFixture(t, s)
+	if r := reachOf(t, s, createRun(t, s, d.runFixture).ID); !r.Answers || !r.Streamed || r.NoChannel {
+		t.Errorf("a dashboard run: %+v, want it streamed, on a channel", r)
 	}
 }
 
@@ -192,7 +197,7 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 	}
 	// On a channel, what reached the person: its own words, without the name
 	// its post carries, and not the one whose post failed.
-	told, err := s.ListRunSaid(t.Context(), child)
+	told, err := saidOf(t, s, child)
 	if err != nil || !slices.Equal(told, []string{"first", "second"}) {
 		t.Errorf("ListRunSaid = %q, %v; want what was posted", told, err)
 	}
@@ -203,7 +208,7 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	say(t, s, child, shown, "billing: Agent | Spent\nTriage | 12")
-	told, err = s.ListRunSaid(t.Context(), child)
+	told, err = saidOf(t, s, child)
 	if err != nil || !slices.Equal(told, []string{"first", "second", "Agent | Spent\nTriage | 12"}) {
 		t.Errorf("ListRunSaid = %q, %v; want the shown text, without the name", told, err)
 	}
@@ -217,12 +222,15 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	saysOnRun(t, s, direct.ID, "a")
-	saysOnRun(t, s, direct.ID, "b")
-	// A surface reaches nobody without its reply: none is listed.
-	if _, err := appendEvent(t, s, direct.ID, "w-1", "ui"); err != nil {
+	// What it showed is the delivery too, posted nowhere: listed as its
+	// surface, which the caller puts into words.
+	if _, err := s.AppendRunEvent(t.Context(), db.AppendRunEventParams{
+		RunID: direct.ID, Worker: "w-1", Kind: "ui", Payload: []byte(`{"tool_call_id":"c1","agent":"hub","spec":{"v":1}}`),
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if told, err := s.ListRunSaid(t.Context(), direct.ID); err != nil || !slices.Equal(told, []string{"a", "b"}) {
+	saysOnRun(t, s, direct.ID, "b")
+	if told, err := saidOf(t, s, direct.ID); err != nil || !slices.Equal(told, []string{"a", `spec:{"v": 1}`, "b"}) {
 		t.Errorf("ListRunSaid with no channel = %q, %v", told, err)
 	}
 
@@ -235,7 +243,7 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 	}
 	saysOnRun(t, s, dash.ID, "a")
 	saysOnRun(t, s, dash.ID, "b")
-	if told, err := s.ListRunSaid(t.Context(), dash.ID); err != nil || !slices.Equal(told, []string{"a", "b"}) {
+	if told, err := saidOf(t, s, dash.ID); err != nil || !slices.Equal(told, []string{"a", "b"}) {
 		t.Errorf("ListRunSaid on the dashboard channel = %q, %v", told, err)
 	}
 }
@@ -279,4 +287,20 @@ func TestEachMessageReadGivesTheTreeOneMoreSay(t *testing.T) {
 	if n := count(); n != 2 {
 		t.Errorf("a message another tree read counts: %d, want 2", n)
 	}
+}
+
+// saidOf is what ListRunSaid lists, as text: a surface with no reply as
+// "spec:" and the surface it holds.
+func saidOf(t *testing.T, s *Store, run uuid.UUID) ([]string, error) {
+	t.Helper()
+	rows, err := s.ListRunSaid(t.Context(), run)
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		if r.Spec != nil {
+			out[i] = "spec:" + string(r.Spec)
+			continue
+		}
+		out[i] = r.Text
+	}
+	return out, err
 }

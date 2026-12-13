@@ -91,11 +91,13 @@ func eventOf(row db.ListSessionEventsRow) (stream.Event, error) {
 			Text   string        `json:"text"`
 			Asks   bool          `json:"asks"`
 			Files  []stream.File `json:"files"`
+			// A tap on a surface, as the gateway stored it.
+			Choice *stream.Choice `json:"choice"`
 		}
 		if err := json.Unmarshal(row.Payload, &p); err != nil {
 			return nil, err
 		}
-		m := stream.Message{ID: p.ID, UserID: p.UserID}
+		m := stream.Message{ID: p.ID, UserID: p.UserID, Choice: p.Choice}
 		// A message of files alone says nothing in text.
 		if p.Text != "" || len(p.Files) == 0 {
 			m.Parts = append(m.Parts, stream.Part{Type: stream.PartText, Text: p.Text})
@@ -206,7 +208,16 @@ func eventOf(row db.ListSessionEventsRow) (stream.Event, error) {
 	case "answered":
 		return decode[stream.Answered](row.Payload)
 	case "ui":
-		return decode[stream.UI](row.Payload)
+		e, err := decode[stream.UI](row.Payload)
+		if err != nil {
+			return nil, err
+		}
+		// Named as a channel's reply to it is, <run id>:<seq>, which is how
+		// a tap on it names it back.
+		if row.RunID != nil && row.RunSeq != nil {
+			e.Surface = fmt.Sprintf("%s:%d", row.RunID, *row.RunSeq)
+		}
+		return e, nil
 	}
 	return stream.Custom{Name: row.Kind, Value: row.Payload}, nil
 }

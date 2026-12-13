@@ -590,7 +590,8 @@ has nowhere to send a question, so its runs never ask.
 ### Showing you a table or a choice
 
 Where a layout reads better than prose (a table, a list, a choice, a field to
-fill in) a run answering a channel shows it with its `show` tool. What it
+fill in) a run answering a channel or the dashboard shows it with its `show`
+tool. What it
 shows is checked before anything is sent: a small set of components in the
 [A2UI](https://a2ui.org) 1.0 format, with no HTML, script or address a client
 would load. Slack draws it: words as text, a table in lined-up columns, a
@@ -603,7 +604,8 @@ numbered, since WhatsApp counts every tick as a vote. Tapping or voting is the
 same as typing the answer. A `custom` channel is sent the A2UI message to draw
 itself.
 Every other channel, and a surface too big for one Slack message, gets it as
-text: one message of 4,000 characters at most, a delegate's under its agent's
+text: one message of 4,000 characters at most (a channel's limit; the
+dashboard draws the surface whole), a delegate's under its agent's
 name, with a choice numbered so you reply with a number:
 
 ```text
@@ -631,10 +633,17 @@ chosen (on WhatsApp, in the chat). A tap when the
 team cannot answer at all, as with no model set, or in a chat the channel no
 longer answers in, is not taken, so the choice stays open. Typing an answer
 does not close the choice: a tap after it is read too. A surface asks one
-thing at most, and counts among the ten things a run says. A run on the
-dashboard, or a schedule's or a watcher's, has no `show`: the dashboard draws
-no surface yet. On the session's stream it is a `ui` event holding the A2UI
-message; `oa runs events` prints a line saying a surface was shown. An MCP
+thing at most, and counts among the ten things a run says.
+
+The dashboard draws a surface in the conversation, in the run's turn: nothing
+is posted, and it is drawn from the `ui` event on the session's stream. In
+your own dashboard conversation you tap an option to choose it, and your next
+message answers a field, as the box you write in says. Anywhere else, in a
+channel's conversation or another member's, it is read-only and says who
+answers it and where. A conversation the API or the CLI began has no chat to
+choose in, so a run there shows a surface that asks nothing, and asks in
+words. A schedule's or a watcher's run, and the builder's, have no `show`.
+On the session's stream a surface is a `ui` event holding the A2UI message; `oa runs events` prints a line saying a surface was shown. An MCP
 server's tool named `show` is unavailable to a run that holds this one, as
 with `reply` and `ask`.
 

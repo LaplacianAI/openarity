@@ -66,6 +66,16 @@ type Message struct {
 	UserID string `json:"user_id,omitempty"`
 	Parts  []Part `json:"parts"`
 	State  State  `json:"state,omitempty"`
+	// Choice, on a message that answered a surface by choosing in it, is
+	// which surface and what was chosen; its text says the same in words.
+	Choice *Choice `json:"choice,omitempty"`
+}
+
+// Choice is a surface answered by choosing: the surface by the ref its UI
+// event carries, and the values of the options chosen, in their order.
+type Choice struct {
+	Surface string   `json:"surface"`
+	Values  []string `json:"values"`
 }
 
 // State is where a message that asked for an answer stands.
@@ -287,6 +297,9 @@ type UI struct {
 	ToolCallID string          `json:"tool_call_id"`
 	Agent      string          `json:"agent"`
 	Spec       json.RawMessage `json:"spec"`
+	// Surface is the ref a client names this surface by to answer it, and a
+	// Message's Choice names it by; absent where the server takes no answer.
+	Surface string `json:"surface,omitempty"`
 }
 
 // Custom is an event the catalog has no kind for: a server's own, named.

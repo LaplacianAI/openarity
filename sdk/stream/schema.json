@@ -39,7 +39,16 @@
         "id": { "type": "string" },
         "user_id": { "type": "string" },
         "parts": { "type": "array", "items": { "$ref": "#/$defs/part" } },
-        "state": { "type": "string", "enum": ["pending"], "description": "Absent on a message that asks for no answer." }
+        "state": { "type": "string", "enum": ["pending"], "description": "Absent on a message that asks for no answer." },
+        "choice": {
+          "type": "object",
+          "description": "On a message that answered a surface by choosing in it: the surface, by the ref its ui event carries, and the values of the options chosen. Its text says the same in words.",
+          "required": ["surface", "values"],
+          "properties": {
+            "surface": { "type": "string" },
+            "values": { "type": "array", "items": { "type": "string" } }
+          }
+        }
       }
     },
     "message_consumed": {
@@ -248,7 +257,8 @@
         "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
         "tool_call_id": { "type": "string", "description": "The call that showed it." },
         "agent": { "type": "string", "description": "The agent of the run that showed it; for a delegate, not the one answering." },
-        "spec": { "type": "object", "description": "One A2UI 1.0 message, a createSurface with its components and data model. Kept as written, so a client reads what a newer brain wrote." }
+        "spec": { "type": "object", "description": "One A2UI 1.0 message, a createSurface with its components and data model. Kept as written, so a client reads what a newer brain wrote." },
+        "surface": { "type": "string", "description": "The ref a client names this surface by to answer it, and a message's choice names it by. Absent where the server takes no answer." }
       }
     },
     "custom": {

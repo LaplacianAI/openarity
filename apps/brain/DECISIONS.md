@@ -10,9 +10,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   catalog lacks (so the catalog is ours, `urn:openarity:a2ui:catalog:1`).
   Unknown components and fields are refused, every binding must resolve, and
   what is stored is re-encoded from what was checked, with hidden characters
-  removed. It is given only to runs that answer a channel: the dashboard
-  draws no surface yet and is sent no text, so a surface there would reach
-  nobody. A ChoicePicker or TextField does not park the run: the tool tells
+  removed. It is given to every run that tells a person things: on a
+  channel it is also posted as a reply, and the dashboard draws it from the
+  `ui` event on the stream (PR 4b, with the renderer, so no surface reached
+  a dashboard that could not draw it). A schedule's or a watcher's run has
+  nobody to tell and gets none, and nor does the builder, whose page reads
+  a run's answer rather than the stream. A ChoicePicker or TextField does not park the run: the tool tells
   the model to end its turn, and the person's next message, which any
   message in that chat can be, answers it; parking waits for tappable
   answers, and a surface asks one thing at most. It shares reply's limit of ten things a
@@ -49,6 +52,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   a choice's question and options and a delegate's name are words: every
   Markdown punctuation character is backslash-escaped, and `<` is written as
   `&lt;` (`escapeWords`), so no raw tag reaches Telegram.
+- **The dashboard taps a surface through the send endpoint, named as a
+  channel's is.** A conversation read on its stream posts no reply, so the
+  stream gives each `ui` frame its `surface`, the same `<run id>:<seq>` a
+  channel's reply id is, and a tap is a `choice` on `POST
+  /sessions/{id}/messages` (PR 4a, approved 2026-12-13). It comes alone: the
+  gateway words it, as it does a channel's. `matchChoice` reads the reply that
+  showed it and, for a dashboard tap with none, the run's `ui` event in the
+  same session, rather than always the event: the channels' lookup stays as
+  it was tested, and a channel's tap never matches a surface only a stream
+  showed. Nothing
+  is posted to settle a dashboard tap, the first or a later one: a later one
+  is told in the answer's `unanswered`, and the stream shows the surface
+  settled by the message's `choice`. A second ref shape (the tool call id) was
+  rejected: one surface would have two names.
 - **WhatsApp asks a surface's choice by poll, and a vote names its poll by
   message.** A surface's words go as text, then its choice of one as a
   single-choice poll, the part `<run id>:<seq>:poll`. A vote carries only
@@ -2016,12 +2033,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   conversation, and the adapter chooses what that means through `Session.Ref` —
   a provider gives you identity, never episode. It belongs to a *team* rather
   than to a channel, because a channel is only one way a session starts and
-  because a workspace or a sandbox will hang off it. `sessions` carries
-  `status` and `last_message_at`. Every message bumps `last_message_at`, which
-  orders the lists and their cursor. `status` is still only `open`, though the
-  lists already filter on it: a Slack thread ends on its own, a direct message
-  never does, and an idle sweep is the only thing that can tell them apart. The partial unique index is what lets that land as
-  an UPDATE rather than a redesign. See `internal/gateway/AGENTS.md`.
+  because a workspace or a sandbox will hang off it. `sessions` carries `status`
+  and `last_message_at`. A person's message on a channel, the dashboard's
+  included, bumps `last_message_at`; an agent's post does not. The lists and
+  their cursor order by it. `status` is still only `open`, though the lists
+  already filter on it: a Slack thread ends on its own, a direct message never
+  does, and an idle sweep is the only thing that can tell them apart. The
+  partial unique index is what lets that land as an UPDATE rather than a
+  redesign. See `internal/gateway/AGENTS.md`.
 - **A direct session belongs to one person; the check is a permission, not a
   role.** `group` and `thread` sessions are the team's, `direct` is its
   participant's, and `session:read_all` is what lets anyone else read one. The
