@@ -36,14 +36,14 @@ func deref(p *string) string {
 	return *p
 }
 
-// aDay is how far back a test puts a session it wants to see moved, and
-// nearlyADay how far forward it must then come to count as moved to now: the
-// hour between them absorbs the gap between the database's clock and the
-// statements that read it.
-const (
-	aDay       = "1 day"
-	nearlyADay = 23 * time.Hour
-)
+// aDay is how far back, as an interval, a test puts a session it wants to
+// see moved.
+const aDay = "1 day"
+
+// nearlyADay is how far forward a session put aDay back must come to count as
+// moved to now. It is an hour short of aDay, so the gap between the
+// database's clock and the statements that read it cannot fail the test.
+const nearlyADay = 23 * time.Hour
 
 // backdateSession moves a session's last_message_at back by an interval on
 // the database's clock, as backdateMessage does a message, and returns it as

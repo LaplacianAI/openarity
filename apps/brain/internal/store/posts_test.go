@@ -183,10 +183,13 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 
 	followUp := finishCancelled(t, s, root.ID, "w-1")
 	if followUp == uuid.Nil {
-		t.Fatalf("follow-up %v; want one, for the later message", followUp)
+		t.Fatal("no follow-up for the later message")
 	}
 	if got := postsOf(t, s, root.ID); got != 0 {
 		t.Errorf("the cancelled run kept %d posts; want none", got)
+	}
+	if got := postsOf(t, s, followUp); got != 0 {
+		t.Errorf("the follow-up holds %d posts before it has run; want none", got)
 	}
 	if by := readerOf(t, s, after); by == nil || *by != followUp {
 		t.Errorf("the later message is read by %v, want the follow-up", by)
@@ -197,7 +200,8 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 	if replies := repliesOf(t, s, root.ID); replies != 0 {
 		t.Errorf("the cancelled run wrote %d replies, want none", replies)
 	}
-	// The run has no delegate, so the message waited under its own key.
+	// The run has no delegate, so the message was steered to the run itself,
+	// under its transcript's key.
 	if got := steersAt(t, s, key); len(got) != 0 {
 		t.Errorf("%s still holds %q", key, got)
 	}
@@ -206,8 +210,9 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 // Outside a channel the same holds: a run cancelled with a delegate's later
 // message unread carries on in a follow-up of its own kind, and neither keeps
 // an answer. Its delegate ends first, as a cancel ends a tree, and hands the
-// message up. Outside a channel a cancelled run carries on as any ended run
-// does, so this pins what comes of it, not which way it went.
+// message up. Outside a channel FinishRunWithEvent carries on a cancelled run
+// by the same call as any other ended run, so this pins the outcome (a
+// follow-up, and no answer kept), not the branch that led to it.
 func TestACancelledRunThatCarriesOnOutsideAChannelKeepsNoAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -227,10 +232,13 @@ func TestACancelledRunThatCarriesOnOutsideAChannelKeepsNoAnswer(t *testing.T) {
 
 	followUp := finishCancelled(t, s, root.ID, "w1")
 	if followUp == uuid.Nil {
-		t.Fatalf("follow-up %v; want one, for the later message", followUp)
+		t.Fatal("no follow-up for the later message")
 	}
 	if got := postsOf(t, s, root.ID); got != 0 {
 		t.Errorf("the cancelled run kept %d posts; want none", got)
+	}
+	if got := postsOf(t, s, followUp); got != 0 {
+		t.Errorf("the follow-up holds %d posts before it has run; want none", got)
 	}
 	r := statusOf(t, s, followUp)
 	if r.Input != "do the summary instead" || r.ReplyToChannel || r.Transcript == nil || *r.Transcript != *root.Transcript {
