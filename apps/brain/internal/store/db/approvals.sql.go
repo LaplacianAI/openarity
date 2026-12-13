@@ -522,6 +522,61 @@ func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) 
 	return i, err
 }
 
+const listApprovalsByIDs = `-- name: ListApprovalsByIDs :many
+SELECT id, team_id, run_id, root_run_id, call_id, tool, class, arguments, summary, status, code, requested_for, decided_by, decided_via, decision_scope, reason, expires_at, decided_at, used_at, created_at, require_other, told_at FROM approvals WHERE team_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListApprovalsByIDsParams struct {
+	TeamID uuid.UUID
+	Ids    []uuid.UUID
+}
+
+// Where each request of one prompt stands, read in the transaction that
+// settles a tap on it. Scoped to the team, so an id from another team reads
+// nothing.
+func (q *Queries) ListApprovalsByIDs(ctx context.Context, arg ListApprovalsByIDsParams) ([]Approval, error) {
+	rows, err := q.db.Query(ctx, listApprovalsByIDs, arg.TeamID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Approval
+	for rows.Next() {
+		var i Approval
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeamID,
+			&i.RunID,
+			&i.RootRunID,
+			&i.CallID,
+			&i.Tool,
+			&i.Class,
+			&i.Arguments,
+			&i.Summary,
+			&i.Status,
+			&i.Code,
+			&i.RequestedFor,
+			&i.DecidedBy,
+			&i.DecidedVia,
+			&i.DecisionScope,
+			&i.Reason,
+			&i.ExpiresAt,
+			&i.DecidedAt,
+			&i.UsedAt,
+			&i.CreatedAt,
+			&i.RequireOther,
+			&i.ToldAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDueApprovals = `-- name: ListDueApprovals :many
 SELECT id, team_id FROM approvals
 WHERE status = 'pending' AND expires_at <= now()

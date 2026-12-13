@@ -334,6 +334,11 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 			}))
 		}
 	}
+	// A delegate that can tell its person things may be written to while it
+	// works: a message to its tree is steered to the run doing the work.
+	if says && run.ParentRunID != nil {
+		built.Spec.System = append(slices.Clip(built.Spec.System), agent.Content{Type: agent.ContentText, Text: delegateSteers})
+	}
 	if err := b.remember(ctx, run, owners, &built); err != nil {
 		built.Close()
 		return Built{}, err
@@ -840,6 +845,13 @@ func limited(t agent.Tool) agent.Tool {
 	}
 	return t
 }
+
+// delegateSteers is a delegate's system line for what its person writes
+// while it works, which reaches it as "The user sent this while you were
+// working". Static, so a cached prefix before it still matches.
+const delegateSteers = "Your person may write to you while you work: their message arrives as \"The user sent " +
+	"this while you were working\". If it is about your work, act on it and answer them with reply. If it " +
+	"is for the run that gave you this work, finish and say it in your report."
 
 // withNote is a tool's description with this agent's note on it after. The
 // note is model-written, so it is one line of printable text: it cannot open

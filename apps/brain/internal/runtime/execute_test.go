@@ -46,6 +46,8 @@ type turn struct {
 	block bool
 	// delay holds the answer back, so a run lasts long enough to heartbeat.
 	delay time.Duration
+	// release, when set, holds the answer back until it is closed.
+	release chan struct{}
 }
 
 type scripted struct {
@@ -78,6 +80,13 @@ func (m *scripted) Complete(ctx context.Context, req agent.Request) (agent.Respo
 	if t.block {
 		<-ctx.Done()
 		return agent.Response{}, ctx.Err()
+	}
+	if t.release != nil {
+		select {
+		case <-t.release:
+		case <-ctx.Done():
+			return agent.Response{}, ctx.Err()
+		}
 	}
 	if t.delay > 0 {
 		select {
@@ -1677,7 +1686,7 @@ func TestCancellingTheRootCancelsTheChildThenTheRoot(t *testing.T) {
 				return
 			}
 		}
-		if _, err := f.pool.Exec(context.Background(), `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`, f.run); err != nil {
+		if err := flagCancel(context.Background(), f.pool, f.run); err != nil {
 			failed.Store(err.Error())
 		}
 	}()

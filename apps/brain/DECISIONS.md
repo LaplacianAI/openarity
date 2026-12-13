@@ -112,6 +112,26 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   before falls back to the words Slack handed back, and so does an approval
   sent in parts, past what one message holds: the sender keeps where its
   first part landed, and its buttons are under the last.
+- **A tap settles its own request, not the whole prompt.** One prompt may ask
+  for several calls, each with its row of buttons. A tap on one used to take
+  every row away, leaving the rest to be answered by typing a code nothing
+  on screen showed (N3, #412's review). The tap's notice now says where each
+  request of that prompt stands (`ReplyNotice.Standing`, an outcome by id for
+  each one over). It is read in the tap's transaction, which holds the
+  conversation's lock every decision takes, and notices go out in order, so
+  the last one sent is the latest. Slack redraws each request's line as its
+  outcome, or as asked with its buttons while it waits. Telegram keeps the
+  keyboard rows of those waiting. A request answered elsewhere (a typed code,
+  the dashboard) keeps its buttons until the next tap on that message, which
+  is told it is over and draws every outcome. Telegram's tap names its
+  message (`<chat>:<message id>`) to find the prompt, so a prompt in two
+  messages falls back as Slack's does: the keyboard goes. A Slack prompt
+  whose redraw, buttons and all, is past what one message holds (50 blocks)
+  is replaced by the outcome alone, as before this: the requests still
+  waiting lose their buttons, and are answered by typing (a bare yes is
+  told their codes) or on the dashboard. Slack refuses
+  such a message for good, so drawing it anyway would lose the outcome too;
+  only a prompt asking for many calls at once is that large.
 - **Memory: the narrowest scope wins, and memory is never policy.** When
   always memories disagree, the person's wins, then the conversation's, then
   the agent's, then the team's (memory design, approved 2026-12-05, in the
@@ -2378,6 +2398,70 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Sending the model's own text written beside its first tool call was turned
   down: models often write none, and when they do it is as often a note to
   themselves.
+
+- **A message goes to the run doing the work.** On staging on 11 Dec a
+  person's messages waited behind a delegate for up to 14 minutes: a steer
+  went to the root's transcript, and the root makes no request while it is
+  inside a delegate call. The `SteerTree` query now leaves it for the
+  tree's deepest running run, the newest at that depth, or the root when
+  none runs; one statement, so the channel inbox and the API take the same
+  choice. Delegates holding reply are told in their system prompt how such
+  a message reaches them and that one meant for their parent goes in their
+  report. By default a delegate does not continue for a steer that arrives
+  after its last request (`SteerContinuations` is 0 unless the agent sets
+  it, and is raised only for a channel-answering root), so a steer it
+  never read is handed up (`HandSteersUp`) however it ends: its finish, or
+  its cancel, hands its own and its subtree's to its parent; a root's
+  finish takes its delegates' before its leftovers are carried on; and a
+  reap hands the reaped runs' (only theirs: a waiting child left keeps its
+  own) to the parent, or past it once it has ended.
+
+  A cancelled root drops its tree's steers sent up to
+  `cancel_requested_at`, its own too, and ends the messages behind them as
+  read by it, before its finished event: it answers nothing, and the next
+  run in the conversation, which shares its transcript key, must not read
+  or be credited with them. What arrives after the cancel was asked for,
+  while the worker is still stopping the run, still goes to the tree (one
+  writer per transcript, so no second run starts beside it) and is carried
+  on to a follow-up run once the cancelled one has ended: "cancel, then do
+  this instead" is answered. Rejected: skipping a cancel-requested run in
+  `ActiveSessionRun`, which would start a second run writing the session's
+  transcript while the first still saves its last turn. A run asked to
+  cancel takes no more steers (`TakeSteersUnlessCancelled`, which the
+  runtime's store wrapper calls in place of the SDK store's `TakeSteers`),
+  so its loop, still running until a heartbeat sees the cancel, cannot
+  read and so swallow a message sent after it. The take reads the whole
+  chain of runs above it, since a delegate can be cancelled by itself
+  while its own delegates work. Side answers stop too (`UnreadSteers` and
+  `AnnotateSteers` refuse a flagged root), so the run after the cancel is
+  the one that answers. A flagged run that ends as succeeded or failed
+  before a heartbeat sees the flag is not settled as cancelled: its
+  leftovers, from before the flag as well, are carried on as any finished
+  run's are. A root cancelled at once by `RequestRunCancel` (queued or
+  waiting) has no worker to carry anything on, so it drops all of its
+  tree's, whatever an earlier flag said. The follow-up runs as the
+  cancelled run's user, as `answerChannel`'s always has, not the sender of
+  the later message. The cutoff compares transaction start times: a
+  message whose transaction began before the cancel but committed after it
+  counts as before; `session_seq` would be exact, later.
+
+  A run's finish and a cancel each run under the session's lock, which the
+  inbox takes too, so a steer cannot land on a run that ends unseen.
+
+  Side answers read the whole tree's unread steers (`UnreadSteers` by
+  root), so a message that waits on a delegate in a long call is still
+  answered beside it, and its mark moves with it when it is handed up.
+  Rejected: the root wording the delegate's answer, as the root is blocked
+  in the call and would need a second model's request; and a copy of the
+  steer for the root, as `ConsumeSteer` takes the oldest pending message
+  per steer read, and a second read would take the next one. That also
+  means the run credited with reading a message is the one that read the
+  oldest waiting, not necessarily its own. The reply limit counts only
+  what was said unasked (`CountSaidInTree` less the messages the tree read
+  beyond the one that started it, never below zero): on 11 Dec a
+  delegate's progress lines spent four of the ten and a later question was
+  never answered. A message with no row, as through the API, makes no
+  room.
 
 ## Skills, full descriptions
 

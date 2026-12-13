@@ -239,3 +239,44 @@ func TestWhatATreeSaidIsCountedTogether(t *testing.T) {
 		t.Errorf("ListRunSaid on the dashboard channel = %q, %v", told, err)
 	}
 }
+
+// Each message the tree read while it worked, beyond the one that started
+// it, gives it one more say; a message another tree read, or one sent before
+// this tree began, gives none, and the count never falls below zero.
+func TestEachMessageReadGivesTheTreeOneMoreSay(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	c := newConversation(t, s, "room")
+	root := c.working(t, s, "m1")
+	child := delegateOf(t, s, root, "billing")
+	count := func() int64 {
+		t.Helper()
+		n, err := s.CountSaidInTree(t.Context(), root.ID)
+		if err != nil {
+			t.Fatalf("CountSaidInTree: %v", err)
+		}
+		return n
+	}
+	read := func(by uuid.UUID, externalID string) {
+		t.Helper()
+		m := c.says(t, s, externalID, "status?")
+		if _, err := s.pool.Exec(t.Context(), `UPDATE messages SET consumed_by = $1 WHERE id = $2`, by, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(child, "m2")
+	if n := count(); n != 0 {
+		t.Errorf("a message read with nothing said counts %d, want 0", n)
+	}
+	for range 3 {
+		saysOnRun(t, s, root.ID, "progress")
+	}
+	if n := count(); n != 2 {
+		t.Errorf("3 said, 1 read by a delegate: %d, want 2", n)
+	}
+	other := newConversation(t, s, "room-elsewhere").working(t, s, "m9")
+	read(other.ID, "m3")
+	if n := count(); n != 2 {
+		t.Errorf("a message another tree read counts: %d, want 2", n)
+	}
+}

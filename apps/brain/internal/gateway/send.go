@@ -397,8 +397,10 @@ func withDetail(out *Outbound, detail []byte, now time.Time) error {
 			// platform falls back to the words it was handed.
 			if withDetail(&drawn, o.Detail, now) == nil {
 				if drawn.Prompt != nil {
-					// Answered: its code and time left ask nothing now.
-					drawn.Blocks = settledPrompt(drawn.Prompt)
+					// Drawn as it was asked; only what still waits is
+					// asked again, for the platform's buttons.
+					drawn.Blocks = settledPrompt(drawn.Prompt, n.Standing, now)
+					drawn.Prompt = standingPrompt(drawn.Prompt, n.Standing)
 				}
 				n.Drawn = &drawn
 			}

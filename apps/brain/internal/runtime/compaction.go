@@ -227,9 +227,10 @@ func (l *softLines) stepped(step int) *wrapUpPayload {
 }
 
 // nudge hands the run nudgeText as a step starts, when its tree has been
-// quiet for too long (nudge.go). The step's request is already on its way,
-// so the note rides the next one. Never once it is wrapping up: every tool,
-// reply among them, refuses from then on.
+// quiet for too long (nudge.go). The step's request may already be on its
+// way, so the note rides this request or the next: the recorder and the
+// request race. Never once it is wrapping up: every tool, reply among them,
+// refuses from then on.
 func (l *softLines) nudge(ctx context.Context) {
 	if l.nudger == nil || l.wrapped.Load() {
 		return

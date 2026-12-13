@@ -37,6 +37,9 @@ type inboxStore struct {
 	roomEnded  []db.EndTreeRoomWaitsParams
 	superseded []db.SupersedeApprovalsParams
 	decided    []uuid.UUID
+	// requests is every request by id, as DecideApproval decides one still
+	// pending and ListApprovalsByIDs reads them, within a team.
+	requests map[uuid.UUID]db.Approval
 
 	// Questions waiting: one in the message's own conversation, and one an
 	// automation of its sender's asks in the same chat. answered is each
@@ -96,7 +99,9 @@ type inboxStore struct {
 	// every run started. mayNot and noModel make the sender or the team unable
 	// to start one; runErr fails starting it.
 	active map[uuid.UUID]uuid.UUID
-	steers map[uuid.UUID][]string
+	// working is the run of each root's tree at work, when not the root.
+	working map[uuid.UUID]uuid.UUID
+	steers  map[uuid.UUID][]string
 	// asked is every message marked as asking; consumed every run taking
 	// messages, as the store was asked.
 	asked    []uuid.UUID
@@ -160,9 +165,15 @@ func (f *inboxStore) ActiveSessionRun(_ context.Context, sessionID uuid.UUID) (u
 	return uuid.Nil, pgx.ErrNoRows
 }
 
-func (f *inboxStore) AddSteer(_ context.Context, arg db.AddSteerParams) error {
-	f.steers[arg.RunID] = append(slices.Clone(f.steers[arg.RunID]), arg.Text)
-	return nil
+// SteerTree steers the run of the root's tree at work, as the query does:
+// the one in working, else the root.
+func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (string, error) {
+	run := arg.RootID
+	if id, ok := f.working[arg.RootID]; ok {
+		run = id
+	}
+	f.steers[run] = append(slices.Clone(f.steers[run]), arg.Text)
+	return run.String(), nil
 }
 
 func (f *inboxStore) EndTreeRoomWaits(_ context.Context, arg db.EndTreeRoomWaitsParams) (int64, error) {
@@ -1201,8 +1212,24 @@ func (f *inboxStore) GetApprovalPrompt(_ context.Context, arg db.GetApprovalProm
 	return db.GetApprovalPromptRow{}, pgx.ErrNoRows
 }
 
-func (f *inboxStore) DecideApproval(context.Context, db.DecideApprovalParams) (db.Approval, error) {
-	return db.Approval{}, pgx.ErrNoRows
+func (f *inboxStore) DecideApproval(_ context.Context, arg db.DecideApprovalParams) (db.Approval, error) {
+	a, ok := f.requests[arg.ID]
+	if !ok || a.TeamID != arg.TeamID || a.Status != "pending" {
+		return db.Approval{}, pgx.ErrNoRows
+	}
+	a.Status, a.DecisionScope = arg.Status, arg.DecisionScope
+	f.requests[arg.ID] = a
+	return a, nil
+}
+
+func (f *inboxStore) ListApprovalsByIDs(_ context.Context, arg db.ListApprovalsByIDsParams) ([]db.Approval, error) {
+	var out []db.Approval
+	for _, id := range arg.Ids {
+		if a, ok := f.requests[id]; ok && a.TeamID == arg.TeamID {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (f *inboxStore) InsertNotice(_ context.Context, arg db.InsertNoticeParams) (int64, error) {

@@ -256,8 +256,8 @@ func (s runStore) StartRun(ctx context.Context, arg runs.StartArgs) (db.Run, err
 			active, err := q.ActiveSessionRun(ctx, *sessionID)
 			switch {
 			case err == nil:
-				if err := q.AddSteer(ctx, db.AddSteerParams{RunID: active, Text: arg.Input}); err != nil {
-					return fmt.Errorf("steer run %s: %w", active, err)
+				if err := gateway.SteerTree(ctx, q, active, arg.Input); err != nil {
+					return err
 				}
 				// Queued again if this gave up what it waited for them
 				// to approve; the handler hands it back to the workers.

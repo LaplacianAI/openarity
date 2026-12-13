@@ -55,6 +55,14 @@ func (s *Store) RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, err
 		ended := row.EndedChildren
 		if row.Status == "cancelled" {
 			ended = append(ended, row.ID)
+			// No worker is left to end this run, so nothing will carry on
+			// what was sent after an earlier flag: a cancelled root drops
+			// its tree's steers and marks their messages read, all of them (no
+			// cutoff). A run parked or taken over since that flag read none
+			// of them either.
+			if err := settleSteers(ctx, q, row.ID, row.ParentRunID, row.Status, nil); err != nil {
+				return err
+			}
 		}
 		if err := q.AppendFinishedEvents(ctx, ended); err != nil {
 			return fmt.Errorf("record the end of the runs cancelled with %s: %w", id, err)
@@ -96,7 +104,23 @@ func (s *Store) ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]
 		if err := q.AppendFinishedEvents(ctx, reaped); err != nil {
 			return fmt.Errorf("record the end of the children of %s: %w", arg.ParentID, err)
 		}
-		return nil
+		if len(reaped) == 0 {
+			return nil
+		}
+		// What the reaped runs were sent and never read goes where their
+		// parent's own does: to it while it carries on, to its parent once it
+		// has ended. A root that ended settled its tree's already, and none
+		// can be steered after (SteerTree finds no active run), so there is
+		// nothing to move for it. A waiting child not reaped keeps its own.
+		parent, err := q.GetRun(ctx, arg.ParentID)
+		if err != nil {
+			return fmt.Errorf("read run %s: %w", arg.ParentID, err)
+		}
+		to := parent.ID
+		if parent.FinishedAt != nil && parent.ParentRunID != nil {
+			to = *parent.ParentRunID
+		}
+		return handSteersUp(ctx, q, db.HandSteersUpParams{FromID: parent.ID, ToID: to, OnlyIds: reaped})
 	})
 	return reaped, err
 }

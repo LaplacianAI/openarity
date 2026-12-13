@@ -302,7 +302,22 @@ These are logged on the brain; nothing is sent to the channel.
 An answered message goes to the team's hub, with the sender as the run's
 user. If the conversation already has a run going, the message does not start a
 second one: it is added to the running run as steering, in the form
-`Display name: text`, and the run reads it between its steps.
+`Display name: text`, and the run reads it between its steps. While a
+delegate is at work, the message goes to that delegate, the deepest one
+working (the newest, when several work side by side), which reads it at its
+next step: it acts on it and answers you, or says it in its report when it
+is for the agent that handed it the work. A delegate that cannot reply to
+you says what it means for you in its report, and the agent above it tells
+you. A delegate that ends before reading it, however it ends, cancelled
+too, hands it to that agent, which reads it next. When you cancel the
+top-level run, the one your first message started, what you sent before
+the cancel is not answered, and the next run does not read it. What you
+send after it, while that run is still stopping, is answered by a new run
+once it has stopped, and nothing else answers it while it stops. A
+top-level run that is queued or waiting for you when you cancel it stops
+at once, and nothing sent to it before is answered; your next message
+starts a new run. Your messages are marked read in
+the order you sent them.
 Otherwise it starts a new run, and the run is in the conversation's list of
 runs like any other.
 
@@ -502,8 +517,9 @@ Whatever the channel's `reply_mode`, it is sent as a step is, a reply of
 answer. A delegate's words go to the same conversation with its agent's name
 before them, and its report tells the agent that handed it the work what it
 already said, so that is not said again. A run and its delegates say ten
-things at most before the answer. A schedule's or a watcher's run has no
-`reply`: nobody is waiting, and its answer is its one message.
+things at most before the answer, and one more for each message of yours
+they read while working, room for its answer. A schedule's or a watcher's
+run has no `reply`: nobody is waiting, and its answer is its one message.
 
 A run your message starts opens with a line saying what it is about to do,
 as "Tagging v0.4.0 now, then the docs." does above. Its system prompt asks
@@ -526,13 +542,14 @@ A run busy in one long step, such as waiting on a delegate, reaches no next
 step until it returns. When you write to it then, and the step has run for
 at least ten seconds, it answers you beside the step instead: one short
 answer, from your task and the latest of what it and its delegates have
-done, sent as `reply` sends one. The step goes on, and when it returns the
-run reads your message marked as already answered, so it does not answer
-twice; if the run reads your message first, it answers it itself and the
-side answer is dropped. A run makes five side requests at most each time it
-works, answered or not, and only while its token budget has room for one
-beside its own answer; each is counted in the budget and among the ten
-things it says.
+done, sent as `reply` sends one. That holds when your message went to a
+delegate too. The step goes on, and the run or delegate that then reads
+your message reads it marked as already answered, so it does not answer
+twice; if it reads your message first, it answers it itself and the side
+answer is dropped. A run makes five side requests at most, answered or
+not, across all the times it works, and only while its token budget has
+room for one beside its own answer; each is counted in the budget and among
+the ten things it says.
 
 ### Asking you something
 

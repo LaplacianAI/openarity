@@ -283,8 +283,13 @@ read into `Drawn`, an approval without its code and time left), so a
 provider that replaces the tapped message redraws it from that and not from
 the words the platform hands back. An approval's is the prompt the tapped
 message showed, which a provider names by `Answer.Message`, in the form its
-`Posted` reads; one that names none redraws nothing stored, and a provider
-that ignores `Drawn` (Telegram, WhatsApp) loses nothing by it.
+`Posted` reads; one that names none redraws nothing stored. The notice also
+says where each request of that prompt stands (`ReplyNotice.Standing`, read
+in the tap's transaction), so a tap settles its own request and not the
+others: Slack redraws each request's line as its outcome, or as asked with
+its buttons while it waits (`Drawn.Prompt` asks those alone), and Telegram
+keeps the keyboard rows of those waiting. WhatsApp, a poll a request,
+ignores `Drawn` and loses nothing by it.
 
 A `StatusEditor` (Slack, Telegram) shows a run's steps and what it said as
 one **status message**, posted once and edited, rather than a message each.

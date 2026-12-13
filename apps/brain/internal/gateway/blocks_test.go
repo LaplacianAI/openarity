@@ -205,6 +205,71 @@ func TestASettledNoticeReadsItsOriginal(t *testing.T) {
 	}
 }
 
+// A notice that says where each request of its prompt stands draws each
+// line as that: an outcome for one over, the line it was asked with for one
+// still waiting, which alone is still asked, so its buttons are drawn.
+func TestASettledPromptKeepsWhatStillWaits(t *testing.T) {
+	t.Parallel()
+
+	first, second := bashRequest(true), bashRequest(true)
+	second.ID, second.Code, second.Tool, second.Summary = "a2", "M3BB", "Read", ""
+	p := approval.Prompt{Said: "May I?", Requests: []approval.PromptRequest{first, second}}
+	prompt, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawn := func(standing map[string]string) *Outbound {
+		t.Helper()
+		n, err := json.Marshal(ReplyNotice{Settled: true, Standing: standing, Original: &Settled{Kind: "approval", Text: "May I?", Detail: prompt}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := Outbound{Kind: "notice", Text: "Approved: Bash."}
+		if err := withDetail(&out, n, blocksNow); err != nil || out.Notice.Drawn == nil {
+			t.Fatalf("%v, drawn %+v", err, out.Notice)
+		}
+		return out.Notice.Drawn
+	}
+	asked := func(d *Outbound) []string {
+		var ids []string
+		for _, r := range d.Prompt.Requests {
+			if r.Ask {
+				ids = append(ids, r.ID)
+			}
+		}
+		return ids
+	}
+
+	d := drawn(map[string]string{"a1": "Approved: Bash."})
+	want := []surface.Block{
+		{Kind: surface.BlockHeader, Text: "2 calls wait for approval"},
+		{Kind: surface.BlockText, Text: "May I?"},
+		{Kind: surface.BlockContext, Text: "Approved: Bash."},
+		{Kind: surface.BlockFields, Fields: []surface.Field{{Label: "command", Value: "253 characters"}, {Label: "timeout_seconds", Value: "60"}}},
+		{Kind: surface.BlockContext, Text: approval.RequestLine(second, blocksNow)},
+	}
+	if !reflect.DeepEqual(d.Blocks, want) {
+		t.Errorf("one over =\n%+v\nwant\n%+v", d.Blocks, want)
+	}
+	if got := asked(d); !reflect.DeepEqual(got, []string{"a2"}) {
+		t.Errorf("one over asks %v, want a2 alone", got)
+	}
+	if got := asked(drawn(map[string]string{"a1": "Approved: Bash.", "a2": "Declined: Read."})); got != nil {
+		t.Errorf("both over asks %v, want none", got)
+	}
+	// Written before it was kept: the whole prompt is over, as before.
+	d = drawn(nil)
+	if got := asked(d); got != nil {
+		t.Errorf("no standing asks %v, want none", got)
+	}
+	if d.Blocks[2].Text != "Bash" || d.Blocks[4].Text != "Read" {
+		t.Errorf("no standing draws %+v, want each request by its tool alone", d.Blocks)
+	}
+	if !p.Requests[0].Ask {
+		t.Error("the stored prompt was changed")
+	}
+}
+
 // A tap that settles a request redraws the prompt the tapped message showed,
 // found by where it was posted in this channel. An answer typed, or a tap on
 // a platform that names no message, asks nothing of the store; a message that

@@ -97,8 +97,9 @@ WITH taken AS (
         WHERE r.id = $1::uuid
           AND p.asks AND p.consumed_by IS NULL
           AND ($2::uuid IS NULL OR p.id = $2::uuid)
+          AND ($3::timestamptz IS NULL OR p.received_at <= $3::timestamptz)
         ORDER BY p.session_seq
-        LIMIT CASE WHEN $3::bool THEN 1 END)
+        LIMIT CASE WHEN $4::bool THEN 1 END)
     RETURNING m.id, m.session_seq
 )
 INSERT INTO run_events (run_id, seq, kind, payload)
@@ -113,14 +114,21 @@ HAVING count(*) > 0
 type ConsumeMessagesParams struct {
 	RunID     uuid.UUID
 	Only      *uuid.UUID
+	UpTo      *time.Time
 	FirstOnly bool
 }
 
 // A run taking pending messages of its session, oldest first, and saying so
 // in its events: the one given, the oldest one when first_only, or all of
-// them. Taking none writes nothing.
+// them; with up_to, only those received by then (NULL leaves none out).
+// Taking none writes nothing.
 func (q *Queries) ConsumeMessages(ctx context.Context, arg ConsumeMessagesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, consumeMessages, arg.RunID, arg.Only, arg.FirstOnly)
+	result, err := q.db.Exec(ctx, consumeMessages,
+		arg.RunID,
+		arg.Only,
+		arg.UpTo,
+		arg.FirstOnly,
+	)
 	if err != nil {
 		return 0, err
 	}
