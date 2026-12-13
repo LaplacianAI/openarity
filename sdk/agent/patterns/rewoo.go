@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -231,44 +230,86 @@ func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string
 	)
 	b.WriteString("Evidence gathered by the plan:\n")
 
-	for i, s := range plan {
-		id := "#E" + strconv.Itoa(i+1)
+	// Steps run in batches, as a turn's calls do: Concurrent steps next to
+	// each other together, unless a step reads the evidence of one in its
+	// own batch, which has not run yet; any other step alone, in its place.
+	for first := 0; first < len(plan); {
+		last := stepBatchEnd(byName, plan, first)
+		batch := plan[first:last]
 
-		args, err := substitute(s.Args, evidence)
-		if err != nil {
-			out := err.Error()
-			evidence = append(evidence, out)
-			record(&b, id, s.Tool, s.Args, out)
-			continue
+		var calls []agent.ToolCall
+		unmade := make([]string, len(batch))
+		used := make([]json.RawMessage, len(batch))
+		for k, s := range batch {
+			id := "#E" + strconv.Itoa(first+k+1)
+			args, err := substitute(s.Args, evidence)
+			if err != nil {
+				unmade[k], used[k] = err.Error(), s.Args
+				continue
+			}
+			used[k] = args
+			calls = append(calls, agent.ToolCall{ID: id, Name: s.Tool, Arguments: args})
 		}
+		outcomes := makeBatch(ctx, in, byName, calls)
 
-		call := agent.ToolCall{ID: id, Name: s.Tool, Arguments: args}
-		in.Emit(ctx, agent.ToolCallEvent{ID: id, Name: s.Tool, Arguments: args})
-
-		started := time.Now()
-		out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
-		if len(attach) > 0 {
-			files.byCall[id] = attach
-			files.order = append(files.order, agent.ToolCall{ID: id, Name: s.Tool})
+		var suspended error
+		for k, s := range batch {
+			id := "#E" + strconv.Itoa(first+k+1)
+			if unmade[k] != "" {
+				evidence = append(evidence, unmade[k])
+				record(&b, id, s.Tool, used[k], unmade[k])
+				continue
+			}
+			m := outcomes[0]
+			outcomes = outcomes[1:]
+			if len(m.attach) > 0 {
+				files.byCall[id] = m.attach
+				files.order = append(files.order, agent.ToolCall{ID: id, Name: s.Tool})
+			}
+			if m.suspended != nil && suspended == nil {
+				suspended = fmt.Errorf("%w: step %s, %s: %s", ErrCannotWait, id, s.Tool, m.suspended.Error())
+			}
+			evidence = append(evidence, m.out)
+			record(&b, id, s.Tool, used[k], m.out)
 		}
-
 		if ctx.Err() != nil {
 			return "", files, ctx.Err()
 		}
 		if suspended != nil {
-			return "", files, fmt.Errorf("%w: step %s, %s: %s", ErrCannotWait, id, s.Tool, suspended.Error())
+			return "", files, suspended
 		}
-
-		in.Emit(ctx, agent.ToolResultEvent{
-			ID: id, Name: s.Tool, Output: out,
-			Err: failure, Duration: time.Since(started),
-		})
-
-		evidence = append(evidence, out)
-		record(&b, id, s.Tool, args, out)
+		first = last
 	}
 
 	return b.String(), files, nil
+}
+
+// stepBatchEnd is where the batch of steps that starts at plan[first] ends:
+// past the Concurrent steps next to it that read no evidence of a step in
+// the batch, or past it alone.
+func stepBatchEnd(byName map[string]agent.Tool, plan []step, first int) int {
+	last := first + 1
+	if !byName[plan[first].Tool].RunsConcurrently(plan[first].Args) {
+		return last
+	}
+	for last < len(plan) && byName[plan[last].Tool].RunsConcurrently(plan[last].Args) && !readsStep(plan[last].Args, first+1, last) {
+		last++
+	}
+	return last
+}
+
+// evidenceRef is a step's reference to another's evidence, #E and its number.
+var evidenceRef = regexp.MustCompile(`#E([0-9]+)`)
+
+// readsStep is whether args refer to the evidence of a step numbered from
+// lo to hi.
+func readsStep(args json.RawMessage, lo, hi int) bool {
+	for _, m := range evidenceRef.FindAllSubmatch(args, -1) {
+		if n, err := strconv.Atoi(string(m[1])); err == nil && n >= lo && n <= hi {
+			return true
+		}
+	}
+	return false
 }
 
 func record(b *strings.Builder, id, name string, args json.RawMessage, out string) {

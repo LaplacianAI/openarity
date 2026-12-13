@@ -16,6 +16,26 @@ type Tool struct {
 	// Preview is how a large result of this tool is shown on a compacting
 	// run; zero fields take Spec.Compaction's.
 	Preview Preview
+	// Concurrent lets a call run at the same time as the model's other
+	// Concurrent calls next to it in one turn: they start together, four at
+	// most, and their results come back in the order they were asked for.
+	// Any other call runs alone, in its place in the turn, after the calls
+	// before it are done. False, the default, is one call at a time. Mark
+	// only a tool that is safe to run beside itself.
+	Concurrent bool
+
+	// concurrentFor answers Concurrent for one call, for a tool that runs
+	// another named in its arguments: discovery's call_tool.
+	concurrentFor func(args json.RawMessage) bool
+}
+
+// RunsConcurrently is whether a call of t with args may run beside the turn's
+// other such calls: Concurrent, or, for call_tool, the found tool's.
+func (t Tool) RunsConcurrently(args json.RawMessage) bool {
+	if t.concurrentFor != nil {
+		return t.concurrentFor(args)
+	}
+	return t.Concurrent
 }
 
 type InvokeFunc func(ctx context.Context, args json.RawMessage) (string, error)

@@ -407,6 +407,15 @@ var callSchema = json.RawMessage(`{
 
 func (c catalogue) callTool() Tool {
 	return Tool{
+		// A found tool runs beside others as it would called directly.
+		concurrentFor: func(raw json.RawMessage) bool {
+			name, args, err := parseCall(raw)
+			if err != nil {
+				return false
+			}
+			d, ok := c.tools[name]
+			return ok && d.tool.RunsConcurrently(args)
+		},
 		Name: CallToolName,
 		Description: "Run a tool found with " + c.search + ", by its name and arguments. " +
 			DescribeToolsName + " shows the arguments a tool takes.",
