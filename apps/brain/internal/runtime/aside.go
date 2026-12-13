@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -86,7 +87,9 @@ type AsideStore interface {
 // a loop that took a message meanwhile answers it itself, and the side
 // answer is dropped. Left open: a loop that takes the marked message just
 // before a send that then fails reads it as answered, and the person is
-// not.
+// not; and after a resume, a message whose mark an earlier execution failed
+// to undo is taken as answered (answeredBefore), and is not answered beside
+// again.
 type aside struct {
 	store  AsideStore
 	client agent.ModelClient
@@ -204,11 +207,28 @@ func (a *aside) waiting(read []db.UnreadSteersRow) []db.UnreadSteersRow {
 func answeredBefore(read []db.UnreadSteersRow) []int64 {
 	var ids []int64
 	for _, st := range read {
-		if strings.Contains(st.Text, asideMark) {
+		if markedAnswered(st.Text) {
 			ids = append(ids, st.ID)
 		}
 	}
 	return ids
+}
+
+// markedAnswered is whether text ends with asideAnswered's mark: the marker,
+// a quoted answer, and its bracket. Only the end is read, so a person who
+// quotes the marker mid-message is still answered. A column for the mark
+// would be exact; the text is what the loop reads, so it is kept there.
+func markedAnswered(text string) bool {
+	i := strings.LastIndex(text, asideMark)
+	if i < 0 {
+		return false
+	}
+	quoted, closed := strings.CutSuffix(text[i+len(asideMark):], "]")
+	if !closed {
+		return false
+	}
+	_, err := strconv.Unquote(quoted)
+	return err == nil
 }
 
 // longInACall is whether a run has been in one call, or the root in its
@@ -226,8 +246,8 @@ func (a *aside) longInACall(run uuid.UUID) bool {
 // handle notes ids as answered or given up, never asked again, and moves
 // after past every steer read up to the first still waiting: the rest are
 // kept in handled until it does. read is in id order, as UnreadSteers
-// returns it; an id the loop has taken since is no longer read, and is
-// forgotten once after passes it.
+// returns it, and holds every steer after it not yet taken: a handled id it
+// lacks was taken by its loop, and is forgotten.
 func (a *aside) handle(read []db.UnreadSteersRow, ids []int64) {
 	if a.handled == nil {
 		a.handled = map[int64]bool{}
@@ -241,8 +261,12 @@ func (a *aside) handle(read []db.UnreadSteersRow, ids []int64) {
 		}
 		a.after = st.ID
 	}
+	unread := make(map[int64]bool, len(read))
+	for _, st := range read {
+		unread[st.ID] = true
+	}
 	for id := range a.handled {
-		if id <= a.after {
+		if id <= a.after || !unread[id] {
 			delete(a.handled, id)
 		}
 	}

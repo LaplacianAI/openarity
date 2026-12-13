@@ -737,8 +737,9 @@ func TestHeldWorkIsBusyUntilReleased(t *testing.T) {
 	// Two held at once: each release ends its own.
 	first, second := b.hold(), b.hold()
 	first()
+	first()
 	if _, busy := b.oldest(); !busy {
-		t.Error("the second hold ended with the first")
+		t.Error("the second hold ended with the first, released twice")
 	}
 	second()
 	if _, busy := b.oldest(); busy {

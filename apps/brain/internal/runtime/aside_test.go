@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -409,6 +410,51 @@ func TestAMessageAnsweredBeforeAResumeIsNotAnsweredAgain(t *testing.T) {
 	}
 }
 
+// The handled ids past after are kept only while they are still read: one
+// its loop took is forgotten, and after moves past the rest once each is.
+func TestHandledIdsAreForgottenOnceTakenOrPassed(t *testing.T) {
+	t.Parallel()
+	rows := func(ids ...int64) []db.UnreadSteersRow {
+		out := make([]db.UnreadSteersRow, len(ids))
+		for i, id := range ids {
+			out[i] = db.UnreadSteersRow{ID: id}
+		}
+		return out
+	}
+	a := &aside{}
+	a.handle(rows(7, 8, 9), []int64{9})
+	if a.after != 0 || !maps.Equal(a.handled, map[int64]bool{9: true}) {
+		t.Fatalf("after %d, handled %v; want 9 kept, after not moved", a.after, a.handled)
+	}
+	// The loop took 9.
+	a.handle(rows(7, 8), nil)
+	if len(a.handled) != 0 {
+		t.Errorf("handled %v; want 9 forgotten once taken", a.handled)
+	}
+	a.handle(rows(7, 8), []int64{7, 8})
+	if a.after != 8 || len(a.handled) != 0 {
+		t.Errorf("after %d, handled %v; want past both", a.after, a.handled)
+	}
+}
+
+// Only a message ending in a side answer's mark is taken as answered: one
+// quoting the marker mid-text, or a mark cut off, is not.
+func TestOnlyTheMarkAtTheEndSaysAMessageWasAnswered(t *testing.T) {
+	t.Parallel()
+	marked := "Asha: status?" + fmt.Sprintf(asideAnswered, `billing is "on it".`)
+	for text, want := range map[string]bool{
+		marked:                                    true,
+		marked + " and the refund?":               false,
+		"Asha: status?" + asideMark + "x":         false,
+		"Asha: what does " + asideMark + " mean?": false,
+		"Asha: status?":                           false,
+	} {
+		if got := markedAnswered(text); got != want {
+			t.Errorf("markedAnswered(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
 // A tick that cannot read the messages says so, and answers nothing.
 func TestASideAnswerThatCannotReadTheMessagesAnswersNothing(t *testing.T) {
 	t.Parallel()
@@ -615,20 +661,33 @@ func (f *execFixture) onAChannel(t *testing.T, side *scripted) {
 
 // writesInACall sends the person's message to the tree, as a channel does,
 // once a run beneath the root is in a call: past the step that would read it.
-func (f *execFixture) writesInACall(t *testing.T, text string) {
+// The returned channel is closed once it is written. It ends with the test.
+func (f *execFixture) writesInACall(t *testing.T, text string) <-chan struct{} {
 	t.Helper()
+	written, done := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { <-done })
 	go func() {
+		defer close(done)
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
 		for range 400 {
 			var n int
 			_ = f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events e JOIN runs r ON r.id = e.run_id
 				WHERE r.parent_run_id = $1 AND e.kind = 'tool_call'`, f.run).Scan(&n)
 			if n > 0 {
-				_, _ = f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text})
+				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err == nil {
+					close(written)
+				}
 				return
 			}
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
 		}
 	}()
+	return written
 }
 
 // sideAnswered is the root's one said event, which must be a side answer.
@@ -712,23 +771,43 @@ func TestAMessageDuringAResumesCatchUpIsAnsweredBesideIt(t *testing.T) {
 	}
 }
 
-// A catch-up shorter than asideAfter is no long call: the delegate reads
-// the message itself, and nothing is answered beside it.
+// A catch-up shorter than asideAfter is no long call: a message written
+// during it is read by the delegate itself, unmarked, and nothing is
+// answered beside it.
 func TestAShortCatchUpAnswersNothingBeside(t *testing.T) {
 	f := newExecFixture(t, nil)
 	billing := f.teamLead(t)
-	f.heldTool(t, "ledger_lookup")()
+	release := f.heldTool(t, "ledger_lookup")
 	f.model = newScripted(callTool("x1", "ledger_lookup", "{}"), answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
 	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
 	f.onAChannel(t, side)
+	f.exec.asideAfter = time.Hour
 	f.resumes(t, []agent.Message{userSaid(runInput), delegated("c1")})
 	f.orphan(t, f.run, billing, "c1", 120, userSaid("Refund the duplicate charge on order 4411."))
+	written := f.writesInACall(t, "Asha: what is the status?")
+	// Held for several of the side answers' ticks, far under asideAfter.
+	go func() {
+		select {
+		case <-written:
+			time.Sleep(6 * f.exec.asideEvery)
+		case <-time.After(10 * time.Second):
+		}
+		release()
+	}()
 
 	f.mustExecute(t)
 
 	wantStatus(t, f.row(t), "succeeded", "")
 	if n := len(side.requests()); n != 0 {
 		t.Errorf("asked for %d side answer(s) during a short catch-up", n)
+	}
+	var said int
+	f.mustScan(t, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &said)
+	reqs := f.model.requests()
+	if said != 0 || len(reqs) != 3 || !strings.Contains(textOf(reqs[1].Messages), "Asha: what is the status?") ||
+		strings.Contains(textOf(reqs[1].Messages), asideMark) {
+		t.Errorf("said %d; billing's request after its call reads %q; want the message, unmarked, and nothing said",
+			said, textOf(reqs[min(1, len(reqs)-1)].Messages))
 	}
 }
 
