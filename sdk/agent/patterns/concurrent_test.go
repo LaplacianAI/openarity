@@ -794,3 +794,27 @@ func TestACancelledBatchStillHandlesGoexitAndPanic(t *testing.T) {
 		_, _ = CallTools(ctx, agent.Input{Spec: spec(boom, fine)}, askedFor("boom", "fine").ToolCalls)
 	})
 }
+
+// ReWOO cancelled between its plan and its steps makes no call, though the
+// first batch is one step.
+func TestACancelledReWOOMakesNoStep(t *testing.T) {
+	t.Parallel()
+
+	var ran atomic.Bool
+	only := agent.Tool{
+		Name: "only", Schema: json.RawMessage(`{"type":"object"}`),
+		Invoke: func(context.Context, json.RawMessage) (string, error) {
+			ran.Store(true)
+			return "ran", nil
+		},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err := rewoo{}.execute(ctx, agent.Input{Spec: rewooSpec(only)}, []step{{Tool: "only", Args: json.RawMessage(`{}`)}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if ran.Load() {
+		t.Error("a step ran on a cancelled context")
+	}
+}

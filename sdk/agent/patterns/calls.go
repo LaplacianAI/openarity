@@ -17,11 +17,14 @@ import (
 // and any other call alone, in its place. It returns a tool message for each
 // call answered, in call order, then one user message with the files they
 // attached, if any. The error is a cancel, or a tool that suspended the run:
-// the calls it left unanswered are the ones a resume makes.
+// the calls it left unanswered are the ones a resume makes. A cancelled
+// turn returns no files message: the files of the calls it answered are
+// attached again by the resume that answers the rest.
 //
 // Events are in call order as calls start, but a batch's results are said as
 // its calls end, so a batch's call and result events interleave. A context
-// already cancelled makes no call. A tool that panics beside others panics
+// already cancelled makes no call; one cancelled as a call takes its slot may
+// still start that one call, on the cancelled context. A tool that panics beside others panics
 // here, once the rest of its batch has ended, with the stack it panicked on:
 // the value raised is an error that says both, and unwraps to the tool's own
 // panic when that was an error. Of several, the earliest call's is raised.
@@ -71,11 +74,6 @@ func dispatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 	var results []agent.Message
 	attached := map[string][]agent.Content{}
 	for start := 0; start < len(calls); {
-		// A batch of one would make its call on a cancelled context, as a
-		// larger one does not.
-		if err := ctx.Err(); err != nil {
-			return results, attached, err
-		}
 		end := batchEnd(start, len(calls), func(i int) bool { return runsConcurrently(byName, calls[i]) })
 		batch := calls[start:end]
 		start = end
@@ -140,8 +138,9 @@ type outcome struct {
 }
 
 // runBatch makes a batch's calls and returns once every one has ended, their
-// outcomes in call order. A batch of one is made here, on the caller's
-// goroutine, exactly as a call made alone. A larger one starts its calls in
+// outcomes in call order. A context already cancelled makes no call. A
+// batch of one is made here, on the caller's goroutine, exactly as a call
+// made alone. A larger one starts its calls in
 // call order, together at most at a time, each once a slot is free; a cancel
 // starts no more, and the calls not started are interrupted. A tool that
 // panics on another goroutine panics here, once the rest have ended; of
@@ -149,6 +148,12 @@ type outcome struct {
 // call it started has ended, so no tool runs on past its turn.
 func runBatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool, batch []agent.ToolCall) []outcome {
 	out := make([]outcome, len(batch))
+	if ctx.Err() != nil {
+		for i := range out {
+			out[i] = outcome{interrupted: true}
+		}
+		return out
+	}
 	if len(batch) == 1 {
 		out[0] = answer(ctx, in, byName, batch[0], announce(ctx, in, batch[0]))
 		return out
@@ -159,7 +164,8 @@ func runBatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 		slots  = make(chan struct{}, together)
 	)
 	// An event that cannot be sent panics in announce, here, with calls
-	// still running: they end before the panic goes on.
+	// still running: they end before the panic goes on, and that panic is
+	// the one raised, not any of theirs.
 	defer wg.Wait()
 	for i, call := range batch {
 		if !takeSlot(ctx, slots) {
@@ -199,7 +205,8 @@ func runBatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 // takeSlot waits for a free slot, and is false, holding none, once ctx is
 // done. It looks at ctx before and after: a select with a free slot and a
 // done ctx picks either at random, and a cancel can land after the first look
-// as a slot frees.
+// as a slot frees. One that lands after the second look still starts the
+// call, on a context its tool finds cancelled: no look closes that window.
 func takeSlot(ctx context.Context, slots chan struct{}) bool {
 	if ctx.Err() != nil {
 		return false
