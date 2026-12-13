@@ -49,6 +49,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   a choice's question and options and a delegate's name are words: every
   Markdown punctuation character is backslash-escaped, and `<` is written as
   `&lt;` (`escapeWords`), so no raw tag reaches Telegram.
+- **The dashboard taps a surface through the send endpoint, named as a
+  channel's is.** A conversation read on its stream posts no reply, so the
+  stream gives each `ui` frame its `surface`, the same `<run id>:<seq>` a
+  channel's reply id is, and a tap is a `choice` on `POST
+  /sessions/{id}/messages` (PR 4a, approved 2026-12-13). It comes alone: the
+  gateway words it, as it does a channel's. `matchChoice` reads the reply that
+  showed it and, with none, the run's `ui` event in the same session, rather
+  than always the event: the channels' lookup stays as it was tested. Nothing
+  is posted to settle a dashboard tap, the first or a later one: a later one
+  is told in the answer's `unanswered`, and the stream shows the surface
+  settled by the message's `choice`. A second ref shape (the tool call id) was
+  rejected: one surface would have two names.
 - **WhatsApp asks a surface's choice by poll, and a vote names its poll by
   message.** A surface's words go as text, then its choice of one as a
   single-choice poll, the part `<run id>:<seq>:poll`. A vote carries only

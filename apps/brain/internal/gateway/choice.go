@@ -16,10 +16,12 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
-// Choices is what a tap on a surface needs: the reply that showed it, and
-// whether a tap has answered it already.
+// Choices is what a tap on a surface needs: the reply that showed it, or in a
+// conversation read on its stream the run's ui event, and whether a tap has
+// answered it already.
 type Choices interface {
 	GetShownReply(ctx context.Context, arg db.GetShownReplyParams) (db.GetShownReplyRow, error)
+	GetShownEvent(ctx context.Context, arg db.GetShownEventParams) ([]byte, error)
 	GetSurfaceChoice(ctx context.Context, arg db.GetSurfaceChoiceParams) (string, error)
 }
 
@@ -38,7 +40,7 @@ type picked struct {
 	// taken is the earlier answer's words, when a tap answered it first.
 	taken string
 	// shown is the reply that showed it, as stored, for the first tap's
-	// notice to redraw.
+	// notice to redraw; nil for a surface no reply posted.
 	shown *Settled
 }
 
@@ -51,14 +53,14 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 	if !ok {
 		return picked{}, false, nil
 	}
-	row, err := q.GetShownReply(ctx, db.GetShownReplyParams{RunID: run, EventSeq: seq, SessionID: s.ID})
+	detail, shown, err := shownSurface(ctx, q, s, run, seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return picked{}, false, nil
 	}
 	if err != nil {
 		return picked{}, false, fmt.Errorf("the surface %s: %w", c.Surface, err)
 	}
-	choice, ok := storedChoice(row.Detail)
+	choice, ok := storedChoice(detail)
 	if !ok {
 		return picked{}, false, nil
 	}
@@ -80,10 +82,7 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 		return picked{}, false, err
 	}
 	said := strings.Join(labels, ", ")
-	p := picked{
-		run: row.RunID, record: record, text: said, settledWords: said,
-		shown: &Settled{Kind: "event", Text: row.Text, Detail: row.Detail},
-	}
+	p := picked{run: run, record: record, text: said, settledWords: said, shown: shown}
 	if choice.Label != "" {
 		p.text = choice.Label + " → " + said
 		p.settledWords = said + " for “" + choice.Label + "”"
@@ -96,6 +95,27 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 		return picked{}, false, fmt.Errorf("the surface %s's answer: %w", c.Surface, err)
 	}
 	return p, true, nil
+}
+
+// shownSurface is the surface a run showed at seq in this conversation, as
+// a reply's detail, and the reply that posted it. A conversation read on its
+// stream, the dashboard's, posts none: there the run's ui event is what
+// showed it, and nothing is posted to redraw. pgx.ErrNoRows is nothing shown
+// here.
+func shownSurface(ctx context.Context, q Queries, s db.Session, run uuid.UUID, seq int32) ([]byte, *Settled, error) {
+	row, err := q.GetShownReply(ctx, db.GetShownReplyParams{RunID: run, EventSeq: seq, SessionID: s.ID})
+	if err == nil {
+		return row.Detail, &Settled{Kind: "event", Text: row.Text, Detail: row.Detail}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, err
+	}
+	spec, err := q.GetShownEvent(ctx, db.GetShownEventParams{RunID: run, Seq: seq, SessionID: s.ID})
+	if err != nil {
+		return nil, nil, err
+	}
+	detail, err := json.Marshal(surface.Detail{Surface: spec})
+	return detail, nil, err
 }
 
 // pollOptionRunes is the most a WhatsApp poll's option holds.

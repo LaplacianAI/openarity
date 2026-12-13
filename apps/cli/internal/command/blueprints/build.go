@@ -101,12 +101,12 @@ func say(cmd *cobra.Command, api *client.ClientWithResponses, team uuid.UUID, se
 	key := uuid.NewString()
 	if session != nil {
 		said, _, err := cli.Started(api.SendSessionMessageWithResponse(cmd.Context(), team, *session,
-			client.SendSessionMessageJSONRequestBody{Text: input, Key: key}))
+			client.SendSessionMessageJSONRequestBody{Text: &input, Key: key}))
 		return said, err
 	}
 	builder := true
 	res, err := api.StartConversationWithResponse(cmd.Context(), team,
-		client.StartConversationJSONRequestBody{Text: input, Key: key, Builder: &builder})
+		client.StartConversationJSONRequestBody{Text: &input, Key: key, Builder: &builder})
 	if err != nil {
 		return nil, err
 	}

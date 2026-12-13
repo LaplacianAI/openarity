@@ -389,6 +389,29 @@ func (q *Queries) GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) 
 	return i, err
 }
 
+const getShownEvent = `-- name: GetShownEvent :one
+SELECT (e.payload->'spec')::jsonb AS spec
+FROM run_events e JOIN runs r ON r.id = e.run_id
+WHERE e.run_id = $1::uuid AND e.seq = $2::integer
+  AND e.kind = 'ui' AND r.session_id = $3::uuid
+`
+
+type GetShownEventParams struct {
+	RunID     uuid.UUID
+	Seq       int32
+	SessionID uuid.UUID
+}
+
+// The surface a run showed in a conversation read on its stream, the
+// dashboard's, which posts no reply: the run's ui event, as GetShownReply
+// finds a channel's by the reply that posted it, in the same session only.
+func (q *Queries) GetShownEvent(ctx context.Context, arg GetShownEventParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getShownEvent, arg.RunID, arg.Seq, arg.SessionID)
+	var spec []byte
+	err := row.Scan(&spec)
+	return spec, err
+}
+
 const getShownReply = `-- name: GetShownReply :one
 SELECT run_id, text, detail FROM replies
 WHERE run_id = $1::uuid AND event_seq = $2::integer

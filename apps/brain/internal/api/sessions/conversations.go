@@ -20,6 +20,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
 // Deliverer is the inbox the webhooks deliver to: what a person types on the
@@ -41,6 +42,9 @@ const (
 	// most a message with files may be in all.
 	maxFiles  = 8
 	maxUpload = maxFiles*objects.MaxAttachment + 1<<20
+	// maxSurfaceRef is the longest surface ref: a run's id, a colon and its
+	// event's number.
+	maxSurfaceRef = 64
 )
 
 // keyPattern is the key a client sends a message under, so a retry of the
@@ -57,6 +61,10 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	req, ok := h.readSay(w, r, teamID)
 	if !ok {
+		return
+	}
+	if req.Choice != nil {
+		http.Error(w, "a choice answers a surface in a conversation already begun", http.StatusBadRequest)
 		return
 	}
 	// Named by the caller and their key, so a retry of the same start finds
@@ -124,6 +132,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 			Author:     gateway.Author{Ref: u.ID.String(), DisplayName: nameOf(u)},
 			Session:    gateway.Session{Ref: ref, Kind: gateway.SessionDirect, Builder: req.Builder},
 			Text:       req.Text,
+			Choice:     choiceOf(req.Choice),
 		},
 		UserID: u.ID,
 		Files:  req.files,
@@ -181,7 +190,9 @@ func (h *handler) readSay(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 	}
 
 	switch {
-	case strings.TrimSpace(req.Text) == "" && len(req.files) == 0:
+	case req.Choice != nil && choiceProblem(req) != "":
+		http.Error(w, choiceProblem(req), http.StatusBadRequest)
+	case req.Choice == nil && strings.TrimSpace(req.Text) == "" && len(req.files) == 0:
 		http.Error(w, "text must say something, or a file be sent", http.StatusBadRequest)
 	case len(req.Text) > maxSaid:
 		http.Error(w, "text must be at most 100 KiB", http.StatusBadRequest)
@@ -193,6 +204,35 @@ func (h *handler) readSay(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 		return req, true
 	}
 	return sayRequest{}, false
+}
+
+// choiceProblem is what is wrong with a choice, or "": it names a surface
+// and between one and as many options as a surface offers, each by its
+// position, and comes alone, since the brain words what was chosen.
+func choiceProblem(req sayRequest) string {
+	c := req.Choice
+	switch {
+	case req.Text != "" || len(req.files) > 0:
+		return "a choice comes alone: no text or files beside it"
+	case c.Surface == "" || len(c.Surface) > maxSurfaceRef:
+		return "choice.surface must name a surface, as its ui event's surface does"
+	case len(c.Options) == 0 || len(c.Options) > surface.MaxOptions:
+		return fmt.Sprintf("choice.options must name 1 to %d options", surface.MaxOptions)
+	}
+	for _, o := range c.Options {
+		if o < 0 || o >= surface.MaxOptions {
+			return "choice.options are positions, counted from 0"
+		}
+	}
+	return ""
+}
+
+// choiceOf is a request's choice as the gateway takes a tap.
+func choiceOf(c *sayChoice) *gateway.Choice {
+	if c == nil {
+		return nil
+	}
+	return &gateway.Choice{Surface: c.Surface, Options: c.Options}
 }
 
 // readUpload reads a message sent with files one part at a time, so no more

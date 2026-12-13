@@ -376,9 +376,13 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, via stri
 	d.Message = messageID
 	c := chat{q: q, ch: ch, s: session, m: m, message: messageID}
 	if p.taken != "" {
-		out, err := settle(ctx, c, p)
-		if err != nil {
-			return Delivered{}, outcome{}, err
+		// The dashboard's tap is told by what it answers and by the stream,
+		// which shows the surface settled; nothing is posted there.
+		var out outcome
+		if via != "dashboard" {
+			if out, err = settle(ctx, c, p); err != nil {
+				return Delivered{}, outcome{}, err
+			}
 		}
 		d.Unanswered = "a choice on a surface already answered"
 		out.unanswered = d.Unanswered

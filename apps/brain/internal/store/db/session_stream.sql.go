@@ -268,11 +268,12 @@ func (q *Queries) ListPostedTriggerAnswers(ctx context.Context, arg ListPostedTr
 }
 
 const listSessionEvents = `-- name: ListSessionEvents :many
-SELECT x.seq, x.at, x.kind, x.run_id, x.payload, x.agent, x.parent_run_id, x.output
+SELECT x.seq, x.at, x.kind, x.run_id, x.payload, x.agent, x.parent_run_id, x.output, x.run_seq
 FROM (
     SELECT m.session_seq AS seq, m.received_at AS at, 'message'::text AS kind,
            NULL::uuid AS run_id,
            jsonb_build_object('id', m.id, 'user_id', m.user_id, 'text', m.text, 'asks', m.asks,
+               'choice', m.choice,
                -- Written in the message's own transaction, so a reader never
                -- sees the message without its files.
                'files', (SELECT coalesce(jsonb_agg(jsonb_build_object(
@@ -280,13 +281,15 @@ FROM (
                                'media_type', a.media_type, 'size', a.size_bytes)
                              ORDER BY a.created_at, a.id), '[]'::jsonb)
                          FROM attachments a WHERE a.message_id = m.id)) AS payload,
-           NULL::text AS agent, NULL::uuid AS parent_run_id, NULL::text AS output
+           NULL::text AS agent, NULL::uuid AS parent_run_id, NULL::text AS output,
+           NULL::integer AS run_seq
     FROM messages m
     WHERE m.session_id = $1::uuid AND m.session_seq > $2::bigint
       AND NOT m.answer
     UNION ALL
     SELECT e.session_seq, e.created_at, e.kind, e.run_id, e.payload,
-           r.agent_name, r.parent_run_id, CASE WHEN e.kind = 'finished' THEN r.output END
+           r.agent_name, r.parent_run_id, CASE WHEN e.kind = 'finished' THEN r.output END,
+           e.seq
     FROM run_events e
     JOIN runs r ON r.id = e.run_id
     WHERE e.session_id = $1::uuid AND e.session_seq > $2::bigint
@@ -313,11 +316,13 @@ type ListSessionEventsRow struct {
 	Agent       *string
 	ParentRunID *uuid.UUID
 	Output      *string
+	RunSeq      *int32
 }
 
 // A session's stream: its messages and the events of every run in it, after
 // a sequence number, in order. A message's user is who said it; a run event
-// carries its run's agent and parent, and a finished one the run's output.
+// carries its run's agent and parent, and a finished one the run's output,
+// and its own number in its run, by which a surface it showed is named.
 func (q *Queries) ListSessionEvents(ctx context.Context, arg ListSessionEventsParams) ([]ListSessionEventsRow, error) {
 	rows, err := q.db.Query(ctx, listSessionEvents, arg.SessionID, arg.After, arg.PageSize)
 	if err != nil {
@@ -336,6 +341,7 @@ func (q *Queries) ListSessionEvents(ctx context.Context, arg ListSessionEventsPa
 			&i.Agent,
 			&i.ParentRunID,
 			&i.Output,
+			&i.RunSeq,
 		); err != nil {
 			return nil, err
 		}

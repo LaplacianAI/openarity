@@ -4899,12 +4899,24 @@ type SayRequest struct {
 	// refused with a 400.
 	Builder *bool `json:"builder,omitempty" yaml:"builder,omitempty"`
 
+	// Choice A tap on a surface a run showed in this conversation, as a tap on
+	// a channel's is: the surface by the `surface` its `ui` frame
+	// carries, and the options chosen by position, counted from 0. It
+	// comes alone, with no `text` or files: the brain writes the
+	// message as the question and the labels chosen. Only in a
+	// conversation already begun; the first choice on a surface
+	// answers it, and a later one is stored and told in `unanswered`.
+	Choice *struct {
+		Options []int  `json:"options" yaml:"options"`
+		Surface string `json:"surface" yaml:"surface"`
+	} `json:"choice,omitempty" yaml:"choice,omitempty"`
+
 	// Key The caller's own name for this send. A retry carries the same key
 	// and is the same send.
 	Key string `json:"key" yaml:"key"`
 
-	// Text What the person says. At most 100 KiB, with no NUL character, and not blank.
-	Text string `json:"text" yaml:"text"`
+	// Text What the person says. At most 100 KiB, with no NUL character, and not blank; absent with a `choice`.
+	Text *string `json:"text,omitempty" yaml:"text,omitempty"`
 }
 
 // SayUpload defines model for SayUpload.

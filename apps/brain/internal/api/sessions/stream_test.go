@@ -154,6 +154,23 @@ func TestEveryRecordedKindBecomesItsEvent(t *testing.T) {
 			eventRow(26, "ui", &run, `{"tool_call_id":"c12","agent":"release","spec":{"version":"1.0"}}`),
 			stream.UI{ToolCallID: "c12", Agent: "release", Spec: json.RawMessage(`{"version":"1.0"}`)},
 		},
+		{
+			// Named by its run and its own number there, as a tap names it.
+			func() db.ListSessionEventsRow {
+				r := eventRow(27, "ui", &run, `{"tool_call_id":"c13","agent":"release","spec":{"version":"1.0"}}`)
+				r.RunSeq = new(int32(9))
+				return r
+			}(),
+			stream.UI{ToolCallID: "c13", Agent: "release", Spec: json.RawMessage(`{"version":"1.0"}`), Surface: run.String() + ":9"},
+		},
+		{
+			// A tap on a surface carries which surface and what was chosen.
+			eventRow(28, "message", nil, `{"id":"`+msg.String()+`","text":"Which? → B","choice":{"surface":"`+run.String()+`:9","values":["b"]}}`),
+			stream.Message{
+				ID: msg.String(), Parts: []stream.Part{{Type: stream.PartText, Text: "Which? → B"}},
+				Choice: &stream.Choice{Surface: run.String() + ":9", Values: []string{"b"}},
+			},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.row.Kind, func(t *testing.T) {

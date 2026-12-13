@@ -366,6 +366,15 @@ SELECT run_id, text, detail FROM replies
 WHERE run_id = sqlc.arg('run_id')::uuid AND event_seq = sqlc.arg('event_seq')::integer
   AND session_id = sqlc.arg('session_id')::uuid AND detail ? 'surface';
 
+-- The surface a run showed in a conversation read on its stream, the
+-- dashboard's, which posts no reply: the run's ui event, as GetShownReply
+-- finds a channel's by the reply that posted it, in the same session only.
+-- name: GetShownEvent :one
+SELECT (e.payload->'spec')::jsonb AS spec
+FROM run_events e JOIN runs r ON r.id = e.run_id
+WHERE e.run_id = sqlc.arg('run_id')::uuid AND e.seq = sqlc.arg('seq')::integer
+  AND e.kind = 'ui' AND r.session_id = sqlc.arg('session_id')::uuid;
+
 -- The prompt a tapped message showed, as it was stored: what a platform
 -- redraws once the request is answered, rather than the words it hands back.
 -- Found by where it was posted, in the tapped channel, so a request a later

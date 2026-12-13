@@ -6766,12 +6766,35 @@ components:
 
     SayRequest:
       type: object
-      required: [text, key]
+      required: [key]
       properties:
         text:
           type: string
           maxLength: 102400
-          description: What the person says. At most 100 KiB, with no NUL character, and not blank.
+          description: What the person says. At most 100 KiB, with no NUL character, and not blank; absent with a `choice`.
+        choice:
+          type: object
+          description: |
+            A tap on a surface a run showed in this conversation, as a tap on
+            a channel's is: the surface by the `surface` its `ui` frame
+            carries, and the options chosen by position, counted from 0. It
+            comes alone, with no `text` or files: the brain writes the
+            message as the question and the labels chosen. Only in a
+            conversation already begun; the first choice on a surface
+            answers it, and a later one is stored and told in `unanswered`.
+          required: [surface, options]
+          properties:
+            surface:
+              type: string
+              maxLength: 64
+            options:
+              type: array
+              minItems: 1
+              maxItems: 12
+              items:
+                type: integer
+                minimum: 0
+                maximum: 11
         key:
           type: string
           pattern: "^[A-Za-z0-9_-]{1,64}$"
@@ -6887,6 +6910,17 @@ components:
         state:
           type: string
           enum: [pending]
+        choice:
+          type: object
+          description: On a message that answered a surface by choosing in it, on a channel or the dashboard, which surface (the `surface` of its `ui` frame) and the values of the options chosen. Its text says the same in words.
+          required: [surface, values]
+          properties:
+            surface:
+              type: string
+            values:
+              type: array
+              items:
+                type: string
     SessionEventMessageConsumed:
       type: object
       description: |
@@ -7210,6 +7244,9 @@ components:
         spec:
           type: object
           additionalProperties: true
+        surface:
+          type: string
+          description: The surface's name, `<run id>:<seq>`, by which a `choice` answers it and a message's `choice` names it.
     SessionEventAsked:
       type: object
       description: |
