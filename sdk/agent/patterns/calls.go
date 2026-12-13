@@ -18,8 +18,8 @@ import (
 // call answered, in call order, then one user message with the files they
 // attached, if any. The error is a cancel, or a tool that suspended the run:
 // the calls it left unanswered are the ones a resume makes. A cancelled
-// turn returns no files message: the files of the calls it answered are
-// attached again by the resume that answers the rest.
+// turn returns no files message: what the calls it answered attached is not
+// kept, and a resume, which makes only the rest, does not bring it back.
 //
 // Events are in call order as calls start, but a batch's results are said as
 // its calls end, so a batch's call and result events interleave. A context
