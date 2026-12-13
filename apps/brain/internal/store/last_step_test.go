@@ -7,9 +7,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// LastStep is the highest step a run recorded, across all its executions,
-// 0 for none: its own steps only, and only those whose step is a whole
-// number, so a malformed event can neither fail a resume nor count.
+// LastStep is the highest step a run recorded across all its executions, not
+// the latest written, 0 for none: its own steps only, and only those written
+// as an integer, so a malformed event can neither fail a resume nor count.
 func TestLastStepIsTheRunsHighestWholeStep(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
@@ -24,7 +24,7 @@ func TestLastStepIsTheRunsHighestWholeStep(t *testing.T) {
 			}
 		}
 	}
-	last := func() int32 {
+	lastStep := func() int32 {
 		t.Helper()
 		n, err := s.LastStep(t.Context(), run.ID)
 		if err != nil {
@@ -33,14 +33,14 @@ func TestLastStepIsTheRunsHighestWholeStep(t *testing.T) {
 		return n
 	}
 
-	if n := last(); n != 0 {
+	if n := lastStep(); n != 0 {
 		t.Errorf("no steps: %d, want 0", n)
 	}
 	// A first execution to 10, then a resume to 18: the second resume reads 18.
 	for i := 1; i <= 10; i++ {
 		insertSteps(run.ID, `{"step": `+strconv.Itoa(i)+`}`)
 	}
-	if n := last(); n != 10 {
+	if n := lastStep(); n != 10 {
 		t.Errorf("after the first execution: %d, want 10", n)
 	}
 	for i := 11; i <= 18; i++ {
@@ -50,8 +50,8 @@ func TestLastStepIsTheRunsHighestWholeStep(t *testing.T) {
 	// down, nor does another run's, nor a step not a whole number.
 	insertSteps(other.ID, `{"step": 40}`)
 	insertSteps(run.ID, `{"step": 3}`, `{"step": -1}`, `{"step": "50"}`, `{"step": "x"}`,
-		`{"step": 1.5}`, `{"step": 99999999999}`, `{}`)
-	if n := last(); n != 18 {
+		`{"step": 1.5}`, `{"step": 50.0}`, `{"step": 99999999999}`, `{}`)
+	if n := lastStep(); n != 18 {
 		t.Errorf("LastStep = %d, want 18: the run's own highest whole step", n)
 	}
 }

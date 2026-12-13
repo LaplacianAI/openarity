@@ -105,8 +105,9 @@ WHERE run_id = $1::uuid AND kind = 'step'
 // The highest step a run's earlier executions recorded, 0 for none: a
 // resumed run numbers its steps on from it, and counts them against its
 // agent's MaxSteps, which the SDK counts per execution. Only a step written
-// as a whole JSON number of up to nine digits counts; any other is skipped,
-// so a malformed event can neither fail the resume nor be counted.
+// as a JSON number in integer form, up to nine digits, counts: not a string,
+// a fraction, 10.0 or a negative. Any other is skipped, so a malformed event
+// can neither fail the resume nor be counted.
 func (q *Queries) LastStep(ctx context.Context, runID uuid.UUID) (int32, error) {
 	row := q.db.QueryRow(ctx, lastStep, runID)
 	var step int32
