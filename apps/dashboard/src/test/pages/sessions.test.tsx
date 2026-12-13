@@ -3342,6 +3342,21 @@ describe("writing in a conversation", () => {
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label"));
 
+  /** Clips that load only once `open` is called, as a large one takes a while. */
+  async function gatedClips(files: Parameters<typeof clips>[0]) {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const shown = await clips(files, async () => {
+      await gate;
+      return { text: "CLIP" };
+    });
+    return { ...shown, open };
+  }
+
+  // The focus is owed to the chip only while it is still lost: a person who
+  // clicked or moved on while the clip loaded keeps what they chose.
   // A clip may be 100 MB: a conversation of them costs nothing to open.
   it("fetches no clip until its play is pressed, and leaves the rest as chips", async () => {
     const mov = { id: "q1", filename: "take.mov", media_type: "video/quicktime", size: 40 };
@@ -3354,6 +3369,10 @@ describe("writing in a conversation", () => {
     ]);
     // A format the page does not play is a file to download, and only that.
     expect(labels(screen.getByRole("list", { name: "Files sent" }))).toEqual(["Download take.mov"]);
+    // Download needs no play first: it fetches the file when pressed.
+    for (const name of ["Download demo.mp4", "Download narration.mp3"]) {
+      expect(within(media).getByRole("button", { name })).toBeEnabled();
+    }
     expect(fetched("v1")).toHaveLength(0);
     expect(fetched("a1")).toHaveLength(0);
   });
@@ -3401,14 +3420,7 @@ describe("writing in a conversation", () => {
   // A clip of 100 MB takes a while: what is said and what may be pressed
   // meanwhile, and the focus is not taken back from where the person put it.
   it("says a clip is loading once, holds download back, and leaves a moved focus", async () => {
-    let open: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      open = resolve;
-    });
-    const { media, fetched } = await clips([MP4], async () => {
-      await gate;
-      return { text: "CLIP" };
-    });
+    const { media, fetched, open } = await gatedClips([MP4]);
     const play = within(media).getByRole("button", { name: "Play demo.mp4" });
     await userEvent.click(play);
     // Named once, as play; the loading is said by the status alone.
@@ -3426,28 +3438,28 @@ describe("writing in a conversation", () => {
     expect(fetched("v1")).toHaveLength(1);
   });
 
-  // While one copy of a file loads, the other's download waits too; and a
-  // click anywhere meanwhile keeps the focus where the person put it.
-  it("holds a twin's download while the bytes come, and keeps the focus off after a click", async () => {
-    let open: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      open = resolve;
-    });
-    const { media, fetched } = await clips([MP4, MP4], async () => {
-      await gate;
-      return { text: "CLIP" };
-    });
+  // While one copy of a file loads, the other's download waits too.
+  it("holds a twin's download while the bytes come", async () => {
+    const { media, fetched, open } = await gatedClips([MP4, MP4]);
     const [first] = within(media).getAllByRole("button", { name: "Play demo.mp4" });
     await userEvent.click(first as HTMLElement);
     for (const download of within(media).getAllByRole("button", { name: "Download demo.mp4" })) {
       expect(download).toBeDisabled();
     }
-    // A click that takes no focus, as a button's does in Safari: the person moved on all the same.
+    open();
+    await within(media).findByLabelText("demo.mp4", { selector: "video" });
+    expect(fetched("v1")).toHaveLength(1);
+  });
+
+  // A click that takes no focus, as a button's does in Safari: the person
+  // moved on all the same, so the player is not given the focus.
+  it("keeps the focus off the player after a click while it loads", async () => {
+    const { media, open } = await gatedClips([MP4]);
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
     fireEvent.pointerDown(document.body);
     open();
     const video = await within(media).findByLabelText("demo.mp4", { selector: "video" });
     expect(video).not.toHaveFocus();
-    expect(fetched("v1")).toHaveLength(1);
   });
 
   // The same file sent twice shares its bytes, and plays only where pressed.
@@ -3473,6 +3485,49 @@ describe("writing in a conversation", () => {
     expect(media.querySelector("video")).toBeNull();
     // The player had the focus; it goes to the chip that downloads, not to the body.
     expect(within(media).getByRole("button", { name: "Download demo.mp4" })).toHaveFocus();
+  });
+
+  it.each(["clicks elsewhere", "focuses the reply"] as const)(
+    "leaves the focus alone when the person %s and the clip then can't be played",
+    async (moveOn) => {
+      const { media, open } = await gatedClips([MP4]);
+      await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
+      const reply = screen.getByRole("textbox", { name: "Reply" });
+      if (moveOn === "clicks elsewhere") fireEvent.pointerDown(document.body);
+      else reply.focus();
+      open();
+      fireEvent.error(await within(media).findByLabelText("demo.mp4", { selector: "video" }));
+      const chip = await within(media).findByRole("button", { name: "Download demo.mp4" });
+      expect(chip).not.toHaveFocus();
+      if (moveOn === "focuses the reply") expect(reply).toHaveFocus();
+    },
+  );
+
+  it("lets both copies of a file download once its bytes are here", async () => {
+    const { media, open } = await gatedClips([MP4, MP4]);
+    const [first] = within(media).getAllByRole("button", { name: "Play demo.mp4" });
+    await userEvent.click(first as HTMLElement);
+    open();
+    await within(media).findByLabelText("demo.mp4", { selector: "video" });
+    const downloads = within(media).getAllByRole("button", { name: "Download demo.mp4" });
+    expect(downloads).toHaveLength(2);
+    for (const download of downloads) expect(download).toBeEnabled();
+  });
+
+  // Bytes that can't be read can't be played in either copy; why is said
+  // only where play was pressed.
+  it("turns both copies of a file into downloads when its bytes can't be read", async () => {
+    const { media } = await clips([MP4, MP4], { status: 404, text: "gone" });
+    const [first] = within(media).getAllByRole("button", { name: "Play demo.mp4" });
+    await userEvent.click(first as HTMLElement);
+    await waitFor(() => expect(labels(media)).toEqual(["Download demo.mp4", "Download demo.mp4"]));
+    for (const download of within(media).getAllByRole("button", { name: "Download demo.mp4" })) {
+      expect(download).toBeEnabled();
+    }
+    const said = within(media)
+      .getAllByRole("status")
+      .map((s) => s.textContent);
+    expect(said).toEqual(["demo.mp4 could not be played. Download it instead.", ""]);
   });
 
   it("names a picture as a file when its bytes can't be read", async () => {

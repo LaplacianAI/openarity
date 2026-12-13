@@ -19,7 +19,7 @@ import {
   Play,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { isPicture, playable, splitName } from "@/lib/attach";
 import { fileSize } from "@/lib/format";
@@ -151,11 +151,14 @@ export function SentChip({
   size,
   mediaType,
   onOpen,
+  ref,
 }: {
   name: string;
   size: number;
   mediaType: string;
   onOpen?: () => void;
+  /** The button that downloads, when there is one. */
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const body = (
     <>
@@ -167,6 +170,7 @@ export function SentChip({
   if (!onOpen) return <span className={cn(chip, "px-2")}>{body}</span>;
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={`Download ${name}`}
       onClick={onOpen}
@@ -292,10 +296,43 @@ function focusIsLost(): boolean {
   return a === null || a === document.body;
 }
 
-/** Hands the focus play lost to `to`, once, unless the person moved it on meanwhile. */
-function handOn(handover: { current: boolean }, to: HTMLElement | null | undefined): void {
-  if (handover.current && focusIsLost()) to?.focus();
-  handover.current = false;
+/**
+ * The focus play had, owed to whatever takes play's place. It is owed from
+ * the press until the person clicks anywhere while `waiting`, even where a
+ * click takes no focus (a button in Safari); a touch that scrolls counts too,
+ * which only leaves the focus where it is. It is paid once, and only if the
+ * focus is still lost: focus the person moved elsewhere stays there.
+ */
+function useFocusHandover(waiting: boolean) {
+  const owed = useRef(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const moved = () => {
+      owed.current = false;
+    };
+    document.addEventListener("pointerdown", moved, true);
+    return () => {
+      document.removeEventListener("pointerdown", moved, true);
+    };
+  }, [waiting]);
+  return useMemo(
+    () => ({
+      /** Play was pressed: its focus is owed. */
+      owe: () => {
+        owed.current = true;
+      },
+      /** `el` is going while it holds the focus it was paid, so that focus is owed again. */
+      oweIfHeldBy: (el: Element | null) => {
+        owed.current ||= el !== null && document.activeElement === el;
+      },
+      /** Pays what is owed to `to`, once. */
+      payTo: (to: HTMLElement | null) => {
+        if (owed.current && focusIsLost()) to?.focus();
+        owed.current = false;
+      },
+    }),
+    [],
+  );
 }
 
 /**
@@ -332,57 +369,40 @@ export function SentMedia({
   const url = useObjectURL(asked ? bytes.data : null, mediaType);
   const failed = bytes.isError || unplayable;
   const loading = asked && !url && !failed;
-  const root = useRef<HTMLSpanElement | null>(null);
+  const fallback = useRef<HTMLButtonElement | null>(null);
   const player = useRef<HTMLMediaElement | null>(null);
-  // Whether the focus play had is still to be handed on: it is, from the
-  // press, until the person clicks anywhere meanwhile, even where a click
-  // takes no focus (a button in Safari); a touch that scrolls counts too,
-  // which only leaves the focus where it is. Focus they moved elsewhere is
-  // kept by focusIsLost.
-  const handover = useRef(false);
-  useEffect(() => {
-    if (!loading) return;
-    const moved = () => {
-      handover.current = false;
-    };
-    document.addEventListener("pointerdown", moved, true);
-    return () => {
-      document.removeEventListener("pointerdown", moved, true);
-    };
-  }, [loading]);
+  const focus = useFocusHandover(loading);
   // Pressed, it plays as soon as it can; a browser that holds autoplay back
   // leaves the player's own button.
   useEffect(() => {
     if (!url) return;
-    handOn(handover, player.current);
+    focus.payTo(player.current);
     Promise.resolve()
       .then(() => player.current?.play())
       .catch(() => {});
-  }, [url]);
+  }, [url, focus]);
   // A failure after play was pressed hands the focus to the chip that
   // downloads instead.
   useEffect(() => {
-    if (failed) handOn(handover, root.current?.querySelector("button"));
-  }, [failed]);
+    if (failed) focus.payTo(fallback.current);
+  }, [failed, focus]);
 
+  let said = "";
+  if (loading) said = `Loading ${name}`;
+  else if (failed && asked) said = `${name} could not be played. Download it instead.`;
   // One status, there from the start, so a change of its text is announced.
-  const status = (
-    <span role="status" className="sr-only">
-      {loading
-        ? `Loading ${name}`
-        : failed && asked
-          ? `${name} could not be played. Download it instead.`
-          : ""}
-    </span>
-  );
-  const own = (body: ReactNode) => (
-    <span ref={root} className="contents">
-      {status}
+  const withStatus = (body: ReactNode) => (
+    <span className="contents">
+      <span role="status" className="sr-only">
+        {said}
+      </span>
       {body}
     </span>
   );
   if (failed)
-    return own(<SentChip name={name} size={size} mediaType={mediaType} onOpen={onOpen} />);
+    return withStatus(
+      <SentChip ref={fallback} name={name} size={size} mediaType={mediaType} onOpen={onOpen} />,
+    );
   const download = (
     <button
       type="button"
@@ -415,19 +435,19 @@ export function SentMedia({
     tabIndex: -1,
     "aria-label": name,
     onError: () => {
-      // The player took the focus play had, which used up the handover; as
-      // it goes, that focus is still owed to the chip that downloads.
-      handover.current ||= document.activeElement === player.current;
+      // The player was paid the focus play had; as it goes, that focus is
+      // owed to the chip that downloads.
+      focus.oweIfHeldBy(player.current);
       setUnplayable(true);
     },
   };
   const play = () => {
-    handover.current = true;
+    focus.owe();
     setAsked(true);
   };
 
   if (kind === "video") {
-    return own(
+    return withStatus(
       <figure className="w-80 max-w-full space-y-1">
         {url ? (
           // No captions track: a tool's clip comes with none to give.
@@ -452,7 +472,7 @@ export function SentMedia({
     );
   }
 
-  return own(
+  return withStatus(
     <div className="flex w-80 max-w-full flex-col gap-1">
       <div className={cn(chip, "h-9 w-full gap-1 pr-0.5 pl-0.5")}>
         {url ? null : (
