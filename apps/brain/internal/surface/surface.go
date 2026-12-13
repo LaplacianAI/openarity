@@ -8,9 +8,10 @@
 // stored message, never from what the model wrote.
 //
 // The catalogue is A2UI's basic catalog restricted to Text, Row, Column,
-// Card, List, Divider, ChoicePicker and TextField, plus Table, which the
-// basic catalog has no component for. A string takes a literal, or
-// {"@path": "/pointer"} into the surface's data model, which must find it.
+// Card, List, Divider, ChoicePicker and TextField, plus Table and Chart,
+// which the basic catalog has no component for. A string takes a literal, or
+// {"@path": "/pointer"} into the surface's data model, which must find it; a
+// Chart's categories and values take a literal list, or a pointer to one.
 package surface
 
 import (
@@ -29,7 +30,9 @@ const (
 	// Version is the A2UI protocol version the messages are written in.
 	Version = "1.0"
 	// CatalogID names the catalogue a surface is written against: the basic
-	// catalog's components this package takes, and Table.
+	// catalog's components this package takes, Table and Chart. Adding a
+	// component keeps the id: a renderer that does not know one shows its
+	// words.
 	CatalogID = "urn:openarity:a2ui:catalog:1"
 
 	// root is the component every surface hangs from, as A2UI names it.
@@ -54,9 +57,14 @@ const (
 	maxInput = 48 << 10
 	// maxValue is a ChoicePicker's or TextField's value, kept as written.
 	maxValue = 1 << 10
+	// A Chart: as many series as the dashboard has colours told apart, and
+	// as many points as a chat's picture can label.
+	maxSeries     = 4
+	maxCategories = 50
+	maxUnit       = 20
 )
 
-// The components, as A2UI names them; Table is ours.
+// The components, as A2UI names them; Table and Chart are ours.
 const (
 	textC         = "Text"
 	rowC          = "Row"
@@ -67,10 +75,18 @@ const (
 	tableC        = "Table"
 	choicePickerC = "ChoicePicker"
 	textFieldC    = "TextField"
+	chartC        = "Chart"
+)
+
+// The kinds of Chart: bars across, for names, and a line, for a series over
+// time. One axis each; no pie, stack or area yet.
+const (
+	barChart  = "bar"
+	lineChart = "line"
 )
 
 // Components are the names the catalogue holds, in the order a run is told.
-var Components = []string{textC, columnC, rowC, cardC, listC, dividerC, tableC, choicePickerC, textFieldC}
+var Components = []string{textC, columnC, rowC, cardC, listC, dividerC, tableC, chartC, choicePickerC, textFieldC}
 
 // str is a string a component takes: a literal, or a pointer into the data
 // model, which A2UI writes as {"@path": "/name"}.
@@ -128,6 +144,78 @@ func (c *cell) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// cells is a Chart's categories: a list of names, which a run may write as
+// text or numbers (years), or a pointer to one in the data model.
+type cells struct {
+	Lit  []cell
+	Path string
+}
+
+func (c *cells) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) > 0 && b[0] == '[' {
+		return json.Unmarshal(b, &c.Lit)
+	}
+	var p str
+	if err := json.Unmarshal(b, &p); err != nil || p.Path == "" {
+		return errors.New(`categories are a list of names, or {"@path": "/pointer"} to one`)
+	}
+	c.Path = p.Path
+	return nil
+}
+
+func (c cells) MarshalJSON() ([]byte, error) {
+	if c.Path != "" {
+		return json.Marshal(str{Path: c.Path})
+	}
+	return json.Marshal(c.Lit)
+}
+
+// numbers is a Chart series' values: a list of numbers, or a pointer to one.
+type numbers struct {
+	Lit  []float64
+	Path string
+}
+
+func (n *numbers) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	bad := errors.New(`values are a list of numbers, or {"@path": "/pointer"} to one`)
+	if len(b) > 0 && b[0] == '[' {
+		var xs []*float64
+		if err := json.Unmarshal(b, &xs); err != nil {
+			return bad
+		}
+		n.Lit = make([]float64, len(xs))
+		for i, x := range xs {
+			if x == nil {
+				return bad
+			}
+			n.Lit[i] = *x
+		}
+		return nil
+	}
+	var p str
+	if err := json.Unmarshal(b, &p); err != nil || p.Path == "" {
+		return bad
+	}
+	n.Path = p.Path
+	return nil
+}
+
+func (n numbers) MarshalJSON() ([]byte, error) {
+	if n.Path != "" {
+		return json.Marshal(str{Path: n.Path})
+	}
+	return json.Marshal(n.Lit)
+}
+
+// series is one Chart line, or one colour of bars: its name and a value for
+// each category.
+type series struct {
+	Name   string   `json:"name"`
+	Values *numbers `json:"values"`
+}
+
 // option is one choice of a ChoicePicker.
 type option struct {
 	Label string `json:"label"`
@@ -148,6 +236,12 @@ type component struct {
 	Rows      [][]cell `json:"rows,omitempty"`
 	Options   []option `json:"options,omitempty"`
 	Value     *value   `json:"value,omitempty"`
+	// A Chart's.
+	Kind       string   `json:"kind,omitempty"`
+	Title      *str     `json:"title,omitempty"`
+	Unit       string   `json:"unit,omitempty"`
+	Categories *cells   `json:"categories,omitempty"`
+	Series     []series `json:"series,omitempty"`
 }
 
 // value is a ChoicePicker's or TextField's value as A2UI writes it: text, a
@@ -219,6 +313,7 @@ var takes = map[string][]string{
 	tableC:        {"columns", "rows"},
 	choicePickerC: {"label", "options", "variant", "value"},
 	textFieldC:    {"label", "variant", "value"},
+	chartC:        {"kind", "title", "unit", "categories", "series"},
 }
 
 // variants is what each type's variant may be; "" is always allowed.
@@ -315,6 +410,20 @@ func (s *Surface) clean(f func(string) string) error {
 		}
 		cleanStr(c.Text)
 		cleanStr(c.Label)
+		cleanStr(c.Title)
+		c.Unit = f(c.Unit)
+		if cs := c.Categories; cs != nil {
+			cs.Path = f(cs.Path)
+			for j := range cs.Lit {
+				cs.Lit[j] = cell(f(string(cs.Lit[j])))
+			}
+		}
+		for j := range c.Series {
+			c.Series[j].Name = f(c.Series[j].Name)
+			if v := c.Series[j].Values; v != nil {
+				v.Path = f(v.Path)
+			}
+		}
 		for j := range c.Columns {
 			c.Columns[j] = f(c.Columns[j])
 		}
@@ -455,6 +564,11 @@ func (c component) set() []string {
 		{"rows", len(c.Rows) > 0},
 		{"options", len(c.Options) > 0},
 		{"value", c.Value != nil},
+		{"kind", c.Kind != ""},
+		{"title", c.Title != nil},
+		{"unit", c.Unit != ""},
+		{"categories", c.Categories != nil},
+		{"series", len(c.Series) > 0},
 	} {
 		if f.on {
 			out = append(out, f.name)
@@ -502,6 +616,8 @@ func (s Surface) checkOne(c component) error {
 		}
 	case tableC:
 		return checkTable(c)
+	case chartC:
+		return s.checkChart(c)
 	case choicePickerC:
 		if n := len(c.Options); n < 2 || n > MaxOptions {
 			return fmt.Errorf("a ChoicePicker has 2 to %d options", MaxOptions)
@@ -553,6 +669,60 @@ func checkTable(c component) error {
 			if runes(string(x)) > maxCell {
 				return fmt.Errorf("a cell is %d characters at most", maxCell)
 			}
+		}
+	}
+	return nil
+}
+
+// checkChart is a Chart's rules: a kind, a short title and unit, 1 to 50
+// categories, 1 to 4 series each named once and holding a number for every
+// category. A pointer must find the list it stands for.
+func (s Surface) checkChart(c component) error {
+	if c.Kind != barChart && c.Kind != lineChart {
+		return fmt.Errorf("a Chart's kind is %s or %s", barChart, lineChart)
+	}
+	if err := s.fit(c.Title, MaxLabel); err != nil {
+		return err
+	}
+	if runes(c.Unit) > maxUnit || strings.ContainsAny(c.Unit, "\n\r") {
+		return fmt.Errorf("a Chart's unit is one line of %d characters at most", maxUnit)
+	}
+	if c.Categories == nil {
+		return errors.New("a Chart takes categories, a name for each bar or point")
+	}
+	names, ok := s.cellsOf(*c.Categories)
+	if !ok {
+		return fmt.Errorf("the path %q finds no list of names in dataModel", c.Categories.Path)
+	}
+	if n := len(names); n == 0 || n > maxCategories {
+		return fmt.Errorf("a Chart has 1 to %d categories", maxCategories)
+	}
+	for _, x := range names {
+		if runes(x) > maxCell {
+			return fmt.Errorf("a category is %d characters at most", maxCell)
+		}
+	}
+	if n := len(c.Series); n == 0 || n > maxSeries {
+		return fmt.Errorf("a Chart has 1 to %d series; show more as another Chart", maxSeries)
+	}
+	named := make(map[string]bool, len(c.Series))
+	for i, sr := range c.Series {
+		if strings.TrimSpace(sr.Name) == "" || runes(sr.Name) > MaxLabel {
+			return fmt.Errorf("series %d needs a name, 1 to %d characters", i+1, MaxLabel)
+		}
+		if named[sr.Name] {
+			return fmt.Errorf("two series are called %q; each is its own", sr.Name)
+		}
+		named[sr.Name] = true
+		if sr.Values == nil {
+			return fmt.Errorf("series %q has no values", sr.Name)
+		}
+		vs, ok := s.numbersOf(*sr.Values)
+		if !ok {
+			return fmt.Errorf("the path %q finds no list of numbers in dataModel", sr.Values.Path)
+		}
+		if len(vs) != len(names) {
+			return fmt.Errorf("series %q has %d values and the Chart %d categories; one value each", sr.Name, len(vs), len(names))
 		}
 	}
 	return nil

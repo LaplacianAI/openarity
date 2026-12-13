@@ -1,6 +1,6 @@
 /**
  * A surface a run showed, as the dashboard draws it: the A2UI 1.0
- * createSurface the brain checked and stored, read into a tree of the nine
+ * createSurface the brain checked and stored, read into a tree of the ten
  * parts its catalogue holds.
  *
  * The brain refuses anything outside the catalogue before storing it, so
@@ -8,6 +8,7 @@
  * binding that finds nothing reads as nothing, and a tree that loops or runs
  * too deep stops rather than hangs. Pure.
  */
+import type { Values } from "@/lib/chart";
 import { type Conversation, compareTimes, type Shown } from "@/lib/session-stream";
 
 export type Option = { label: string; value: string };
@@ -18,6 +19,15 @@ export type Part =
   | { kind: "card"; child: Part | null }
   | { kind: "divider" }
   | { kind: "table"; columns: string[]; rows: string[][] }
+  | {
+      kind: "chart";
+      /** Bars across, for names, or a line, over time. */
+      mark: "bar" | "line";
+      title: string;
+      unit: string;
+      categories: string[];
+      series: { name: string; values: Values }[];
+    }
   | { kind: "choice"; label: string; options: Option[]; multi: boolean }
   | { kind: "field"; label: string }
   | { kind: "unknown"; words: string };
@@ -87,6 +97,20 @@ function parse(spec: object): Surface | null {
           columns: Array.isArray(c.columns) ? c.columns.map(cellText) : [],
           rows: Array.isArray(c.rows)
             ? c.rows.map((r) => (Array.isArray(r) ? r.map(cellText) : []))
+            : [],
+        };
+      case "Chart":
+        return {
+          kind: "chart",
+          mark: c.kind === "line" ? "line" : "bar",
+          title: str(c.title),
+          unit: typeof c.unit === "string" ? c.unit : "",
+          categories: list(c.categories, data).map(cellText),
+          series: Array.isArray(c.series)
+            ? c.series.filter(isObject).map((s) => ({
+                name: typeof s.name === "string" ? s.name : "",
+                values: list(s.values, data).map((v) => (typeof v === "number" ? v : null)),
+              }))
             : [],
         };
       case "ChoicePicker":
@@ -169,6 +193,12 @@ function bound(v: unknown, data: Raw): string {
   if (typeof v === "string") return v;
   if (isObject(v) && typeof v["@path"] === "string") return cellText(pointer(data, v["@path"]));
   return "";
+}
+
+/** A list as a Chart takes it: written out, or `{"@path": "/pointer"}` to one in the data model. */
+function list(v: unknown, data: Raw): unknown[] {
+  const found = isObject(v) && typeof v["@path"] === "string" ? pointer(data, v["@path"]) : v;
+  return Array.isArray(found) ? found : [];
 }
 
 /** RFC 6901: "/a/b" is data.a.b, with ~1 for "/" and ~0 for "~". */

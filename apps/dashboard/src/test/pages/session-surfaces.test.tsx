@@ -661,3 +661,148 @@ describe("what a run shows", () => {
     expect(screen.queryByText("Your next message answers this.")).toBeNull();
   });
 });
+
+/** A surface of one Chart, as the brain stores it. */
+function chartOf(fields: Record<string, unknown>, dataModel?: Record<string, unknown>) {
+  return {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "call-1",
+      catalogId: "urn:openarity:a2ui:catalog:1",
+      components: [{ id: "root", component: "Chart", ...fields }],
+      ...(dataModel ? { dataModel } : {}),
+    },
+  };
+}
+
+const SPEND = chartOf({
+  kind: "bar",
+  title: "Spend by agent",
+  unit: "USD",
+  categories: ["Researcher", "Triage"],
+  series: [{ name: "Spend", values: [1140, 412.3] }],
+});
+
+const TOKENS = chartOf(
+  {
+    kind: "line",
+    title: "Tokens a day",
+    categories: { "@path": "/days" },
+    series: [
+      { name: "Researcher", values: { "@path": "/r" } },
+      { name: "Triage", values: [27000, 31000, 25000] },
+    ],
+  },
+  { days: ["1 Dec", "2 Dec", "3 Dec"], r: [38000, 90000, 61000] },
+);
+
+describe("a chart a run shows", () => {
+  it("draws bars with each value beside its bar, to scale, and no legend for one series", async () => {
+    wide();
+    page({ frames: shown(SPEND, true) });
+    const chart = await screen.findByRole("group", { name: "Spend by agent" });
+    const rows = within(chart).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent)).toEqual(["Researcher1,140", "Triage412.3"]);
+    const bar = (row: HTMLElement) => row.querySelector<HTMLElement>("[aria-hidden] > span");
+    expect(bar(rows[0] as HTMLElement)?.style.width).toBe("100%");
+    expect(Number.parseFloat(bar(rows[1] as HTMLElement)?.style.width ?? "")).toBeCloseTo(36.17, 1);
+    expect(bar(rows[0] as HTMLElement)?.style.background).toBe("var(--series-1)");
+    expect(within(chart).queryByRole("list", { name: "Legend" })).toBeNull();
+    expect(chart).toHaveTextContent("In USD.");
+  });
+
+  it("shows every number as a table, a column a series, and goes back to the chart", async () => {
+    wide();
+    page({ frames: shown(TOKENS, true) });
+    const chart = await screen.findByRole("group", { name: "Tokens a day" });
+    const user = userEvent.setup();
+    await user.click(within(chart).getByRole("button", { name: "Table" }));
+    expect(within(chart).getByRole("button", { name: "Table" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const table = within(chart).getByRole("table");
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["", "Researcher", "Triage"]);
+    expect(within(table).getAllByRole("row")[2]).toHaveTextContent("2 Dec90,00031,000");
+    expect(within(table).getByRole("cell", { name: "90,000" })).toHaveClass("text-right");
+    await user.click(within(chart).getByRole("button", { name: "Chart" }));
+    expect(within(chart).queryByRole("table")).toBeNull();
+    expect(within(chart).getByRole("img")).toBeInTheDocument();
+  });
+
+  it("names two series in a legend, in the series colours in order, and reads a line from the data model", async () => {
+    page({ frames: shown(TOKENS, true) });
+    const chart = await screen.findByRole("group", { name: "Tokens a day" });
+    const legend = within(chart).getByRole("list", { name: "Legend" });
+    const keys = within(legend).getAllByRole("listitem");
+    expect(keys.map((k) => k.textContent)).toEqual(["Researcher", "Triage"]);
+    expect(
+      keys.map((k) => (k.querySelector("[aria-hidden]") as HTMLElement).style.background),
+    ).toEqual(["var(--series-1)", "var(--series-2)"]);
+    const img = within(chart).getByRole("img", {
+      name: "Tokens a day: Researcher, Triage, 1 Dec to 3 Dec. Choose Table for every number.",
+    });
+    const paths = img.querySelectorAll("path");
+    expect(paths).toHaveLength(2);
+    expect(paths[0]).toHaveAttribute("stroke", "var(--series-1)");
+    // Three points: a move and two lines; the peak is the highest point drawn.
+    const ys = (paths[0]?.getAttribute("d") ?? "").split(" ").map((p) => Number(p.split(",")[1]));
+    expect(ys).toHaveLength(3);
+    expect(Math.min(...ys)).toBe(ys[1]);
+  });
+
+  it("names every series' value at the category hovered, and stops when the pointer leaves", async () => {
+    page({ frames: shown(TOKENS, true) });
+    const chart = await screen.findByRole("group", { name: "Tokens a day" });
+    const img = within(chart).getByRole("img");
+    // The plot runs from its left margin to 640 less its right; the last category is at its right end.
+    fireEvent.pointerMove(img, { clientX: 630 });
+    const tip = within(chart).getByRole("tooltip");
+    expect(tip).toHaveTextContent("3 DecResearcher61,000Triage25,000");
+    fireEvent.pointerLeave(img);
+    expect(within(chart).queryByRole("tooltip")).toBeNull();
+  });
+
+  it("folds bars past ten to show all of them", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `Agent ${i + 1}`);
+    page({
+      frames: shown(
+        chartOf({
+          kind: "bar",
+          categories: many,
+          series: [{ name: "Runs", values: many.map((_, i) => i) }],
+        }),
+        true,
+      ),
+    });
+    const chart = await screen.findByRole("group", { name: "Bar chart" });
+    expect(within(chart).getAllByRole("listitem")).toHaveLength(10);
+    await userEvent.setup().click(within(chart).getByRole("button", { name: "Show all 12" }));
+    expect(within(chart).getAllByRole("listitem")).toHaveLength(12);
+  });
+
+  it("draws a bar below zero leftward from the baseline", async () => {
+    page({
+      frames: shown(
+        chartOf({
+          kind: "bar",
+          categories: ["Up", "Down"],
+          series: [{ name: "Change", values: [3, -1] }],
+        }),
+        true,
+      ),
+    });
+    const chart = await screen.findByRole("group", { name: "Bar chart" });
+    const [up, down] = within(chart)
+      .getAllByRole("listitem")
+      .map((r) => r.querySelector<HTMLElement>("[aria-hidden] > span"));
+    expect(up?.style.left).toBe("25%");
+    expect(up?.style.width).toBe("75%");
+    expect(down?.style.left).toBe("0%");
+    expect(down?.style.width).toBe("25%");
+  });
+});

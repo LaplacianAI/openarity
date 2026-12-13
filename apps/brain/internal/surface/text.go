@@ -48,6 +48,8 @@ func (s Surface) plain(byID map[string]component, id string) string {
 		return "———"
 	case tableC:
 		return table(c)
+	case chartC:
+		return s.chart(c)
 	case choicePickerC:
 		return s.choice(c)
 	case textFieldC:
@@ -83,6 +85,37 @@ func table(c component) string {
 			cells[i] = string(x)
 		}
 		lines = append(lines, line(cells))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// chart is a Chart's numbers in words, which a person reads where the
+// chart is not drawn: its title, with the unit, then a line a category.
+// Several series name each value.
+func (s Surface) chart(c component) string {
+	head := oneLine(s.str(c.Title))
+	if u := oneLine(c.Unit); u != "" {
+		head = strings.TrimSpace(head + " (" + u + ")")
+	}
+	names, _ := s.cellsOf(*c.Categories)
+	values := make([][]float64, len(c.Series))
+	for i, sr := range c.Series {
+		values[i], _ = s.numbersOf(*sr.Values)
+	}
+	var lines []string
+	if head != "" {
+		lines = append(lines, head)
+	}
+	for j, name := range names {
+		var parts []string
+		for i, sr := range c.Series {
+			n := strconv.FormatFloat(values[i][j], 'f', -1, 64)
+			if len(c.Series) > 1 {
+				n = oneLine(sr.Name) + " " + n
+			}
+			parts = append(parts, n)
+		}
+		lines = append(lines, oneLine(name)+": "+strings.Join(parts, ", "))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -123,32 +156,62 @@ func (s Surface) str(v *str) string {
 	return out
 }
 
-// lookup follows a JSON pointer (RFC 6901) into the data model to a value a
-// sentence can hold: text, a number or true or false. An array index is
-// digits with no leading zero, and ~ escapes only ~0 and ~1.
-func (s Surface) lookup(path string) (string, bool) {
-	var cur any = s.data
-	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-		part, ok := unescape(part)
-		if !ok {
-			return "", false
+// cellsOf is a Chart's categories: the list written, or the one its pointer
+// finds, each text, a number or true or false.
+func (s Surface) cellsOf(c cells) ([]string, bool) {
+	if c.Path == "" {
+		out := make([]string, len(c.Lit))
+		for i, x := range c.Lit {
+			out[i] = string(x)
 		}
-		switch node := cur.(type) {
-		case map[string]any:
-			if cur, ok = node[part]; !ok {
-				return "", false
-			}
-		case []any:
-			i, ok := index(part)
-			if !ok || i >= len(node) {
-				return "", false
-			}
-			cur = node[i]
-		default:
-			return "", false
+		return out, true
+	}
+	found, ok := s.find(c.Path)
+	list, isList := found.([]any)
+	if !ok || !isList {
+		return nil, false
+	}
+	out := make([]string, len(list))
+	for i, x := range list {
+		if out[i], ok = scalar(x); !ok {
+			return nil, false
 		}
 	}
-	switch x := cur.(type) {
+	return out, true
+}
+
+// numbersOf is a series' values: the list written, or the one its pointer
+// finds, numbers alone.
+func (s Surface) numbersOf(n numbers) ([]float64, bool) {
+	if n.Path == "" {
+		return n.Lit, true
+	}
+	found, ok := s.find(n.Path)
+	list, isList := found.([]any)
+	if !ok || !isList {
+		return nil, false
+	}
+	out := make([]float64, len(list))
+	for i, x := range list {
+		if out[i], ok = x.(float64); !ok {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+// lookup follows a JSON pointer (RFC 6901) into the data model to a value a
+// sentence can hold: text, a number or true or false.
+func (s Surface) lookup(path string) (string, bool) {
+	found, ok := s.find(path)
+	if !ok {
+		return "", false
+	}
+	return scalar(found)
+}
+
+func scalar(v any) (string, bool) {
+	switch x := v.(type) {
 	case string:
 		return x, true
 	case float64:
@@ -157,6 +220,33 @@ func (s Surface) lookup(path string) (string, bool) {
 		return strconv.FormatBool(x), true
 	}
 	return "", false
+}
+
+// find follows a JSON pointer into the data model. An array index is digits
+// with no leading zero, and ~ escapes only ~0 and ~1.
+func (s Surface) find(path string) (any, bool) {
+	var cur any = s.data
+	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		part, ok := unescape(part)
+		if !ok {
+			return nil, false
+		}
+		switch node := cur.(type) {
+		case map[string]any:
+			if cur, ok = node[part]; !ok {
+				return nil, false
+			}
+		case []any:
+			i, ok := index(part)
+			if !ok || i >= len(node) {
+				return nil, false
+			}
+			cur = node[i]
+		default:
+			return nil, false
+		}
+	}
+	return cur, true
 }
 
 func unescape(part string) (string, bool) {
