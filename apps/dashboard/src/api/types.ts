@@ -408,20 +408,28 @@ export type Reply = {
 
 /** POST /teams/{id}/runs. No `agent` asks the team's hub; no `session_id` gives the run a session of its own. */
 /** POST /teams/{id}/sessions and POST …/sessions/{sessionID}/messages: what a person typed on the dashboard. */
-export type SayRequest = {
-  /** What the person says; absent with a `choice`, which the brain words. */
-  text?: string;
+/** Words a person writes on the dashboard. */
+export type SayText = {
+  text: string;
   /** The same for a retry of the same send, so it is one message. */
   key: string;
   /** On a new conversation only: the team's builder answers it, not the hub. */
   builder?: boolean;
-  /**
-   * A tap on a surface a run showed in this conversation: the surface by its
-   * `ui` frame's `surface`, the options chosen by position from 0. It comes
-   * alone, and only in a conversation already begun.
-   */
-  choice?: { surface: string; options: number[] };
 };
+
+/**
+ * A tap on a surface a run showed in this conversation: the surface by its
+ * `ui` frame's `surface`, the options chosen by position from 0. It comes
+ * alone, with no text, and only in a conversation already begun; the brain
+ * words it.
+ */
+export type SayChoice = {
+  key: string;
+  choice: { surface: string; options: number[] };
+};
+
+/** A message sent in a conversation: words, or a choice. */
+export type SayRequest = SayText | SayChoice;
 
 /** What became of a message typed on the dashboard. */
 export type Said = {

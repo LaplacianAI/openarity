@@ -161,8 +161,6 @@ func TestOnAChannelWhatWasShownIsSaidAsText(t *testing.T) {
 	}
 }
 
-// A surface whose text is longer than one message is refused as too long,
-// not as empty, and nothing is stored.
 // longSurface is three texts of 1900 characters: more than one message on
 // a channel holds, and within what a surface may be.
 var longSurface = func() string {
@@ -184,6 +182,20 @@ func TestOnTheDashboardASurfaceLongerThanAMessageIsShown(t *testing.T) {
 	}
 }
 
+// With no chat to answer in, the model is told so before it shows anything,
+// rather than learning it from a refusal; elsewhere it is told how a choice
+// is answered.
+func TestShowSaysWhetherAChoiceCanBeAnswered(t *testing.T) {
+	noChannel := tool(t, newReplyFixture(db.GetReplyReachRow{Answers: true, Streamed: true, NoChannel: true}).build(t), ShowToolName)
+	if !strings.Contains(noChannel.Description, showNoAsks) || strings.Contains(noChannel.Description, "end your turn") {
+		t.Errorf("with no channel, description =\n%s", noChannel.Description)
+	}
+	dashboard := tool(t, newReplyFixture(toDashboard).build(t), ShowToolName)
+	if !strings.Contains(dashboard.Description, showAsks) || strings.Contains(dashboard.Description, showNoAsks) {
+		t.Errorf("on the dashboard, description =\n%s", dashboard.Description)
+	}
+}
+
 // A conversation the API or the CLI began has no chat to tap a choice in: a
 // surface that asks is refused, and one that only shows is shown.
 func TestWithNoChannelASurfaceThatAsksIsRefused(t *testing.T) {
@@ -199,6 +211,8 @@ func TestWithNoChannelASurfaceThatAsksIsRefused(t *testing.T) {
 	}
 }
 
+// A surface whose text is longer than one message is refused as too long,
+// not as empty, and nothing is stored.
 func TestASurfaceLongerThanAMessageIsRefusedAsTooLong(t *testing.T) {
 	f := newReplyFixture(toChannel)
 	_, err := f.show(t, longSurface)

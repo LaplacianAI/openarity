@@ -3754,7 +3754,9 @@ describe("writing in a conversation", () => {
     });
     await open("?tab=messages");
 
-    const told = await screen.findByRole("list", { name: "What hub said while it worked" });
+    const told = await screen.findByRole("list", {
+      name: "What hub said and showed while it worked",
+    });
     const items = within(told).getAllByRole("listitem");
     expect(items.map((i) => i.textContent)).toEqual([
       "Starting the release.",

@@ -58,6 +58,7 @@ import type {
   RunStatus,
   Said,
   SayRequest,
+  SayText,
   Schedule,
   ScheduledNews,
   ScheduleFire,
@@ -377,7 +378,7 @@ export function listTeamRuns(
  */
 export function startConversation(
   teamId: string,
-  say: SayRequest,
+  say: SayText,
   files: File[] = [],
   onProgress?: Progress,
 ): Promise<Said> {
@@ -401,6 +402,14 @@ export function sendSessionMessage(
   });
 }
 
+/** The nil UUID: what `message_id` is when the brain refused a choice and stored nothing. */
+const NOTHING_STORED = "00000000-0000-0000-0000-000000000000";
+
+/** Whether the brain stored what was sent; a refused choice is answered with nothing stored. */
+export function stored(said: Said): boolean {
+  return said.message_id !== NOTHING_STORED;
+}
+
 /** How much of an upload has gone: bytes sent of the body's total. */
 export type Progress = (sent: number, total: number) => void;
 
@@ -414,9 +423,10 @@ function sayBody(
   files: File[],
   onProgress?: Progress,
 ): { body: SayRequest } | { upload: FormData; onProgress?: Progress } {
-  if (files.length === 0) return { body: say };
+  // A choice comes alone: it never carries files.
+  if (files.length === 0 || "choice" in say) return { body: say };
   const form = new FormData();
-  form.append("text", say.text ?? "");
+  form.append("text", say.text);
   form.append("key", say.key);
   if (say.builder) form.append("builder", "true");
   for (const f of files) form.append("files", f, f.name);

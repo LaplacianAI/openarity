@@ -100,7 +100,9 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streame
 
 // Why a tap is refused before it is stored: it names no surface shown in
 // this conversation, or options the surface it names does not offer (one it
-// lacks, or more than one on a choice of one).
+// lacks, or more than one on a choice of one). The dashboard tells them apart
+// by these words (choiceRefusal in apps/dashboard/src/lib/ask.ts); a test on
+// each side holds them, so a change to one fails until the other follows.
 const (
 	notShown   = "a choice on nothing shown in this conversation"
 	notOffered = "a choice of options the surface does not offer"

@@ -66,6 +66,10 @@ export type People = {
 
 /** How the reader may answer what runs show here. */
 export type Surfaces = {
+  /** Who the reader is to the conversation has loaded: until it has, nothing is offered. */
+  known: boolean;
+  /** No run is at work or waiting: a choice starts its run again. */
+  ended: boolean;
   /** The reader is the person this dashboard conversation is with, and may write in it. */
   mine: boolean;
   /** What anyone else reads in place of the controls: who answers, and where. */
@@ -326,9 +330,9 @@ function RunTurnView({
   const asked = requestsOf(c, run);
   const answerStep = [...run.steps].reverse().find((s) => s.text !== "")?.step ?? null;
   // What it told and what it showed, one list by time, as a channel has them.
-  const said: ({ told: Told } | { shown: Shown })[] = [
-    ...toldIn(c, run).map((t) => ({ told: t, at: t.at })),
-    ...shownIn(c, run).map((x) => ({ shown: x, at: x.at })),
+  const said: ({ kind: "told"; told: Told } | { kind: "shown"; shown: Shown })[] = [
+    ...toldIn(c, run).map((t) => ({ kind: "told" as const, told: t, at: t.at })),
+    ...shownIn(c, run).map((x) => ({ kind: "shown" as const, shown: x, at: x.at })),
   ].sort(byTime);
   const questions = questionsIn(c, run);
   return (
@@ -357,9 +361,9 @@ function RunTurnView({
       {said.length > 0 ? (
         // What it said and showed while it worked, before its answer, as a
         // channel sends it: a delegate's under its own name.
-        <ul aria-label={`What ${run.agent} said while it worked`} className="space-y-3">
+        <ul aria-label={`What ${run.agent} said and showed while it worked`} className="space-y-3">
           {said.map((e) =>
-            "told" in e ? (
+            e.kind === "told" ? (
               <li
                 key={`${e.told.runId}:${e.told.toolCallId}`}
                 data-told
@@ -512,17 +516,14 @@ function ShownView({
   const surface = parseSurface(shown.spec) ?? { root: null, asks: null };
   const ref = shown.surface;
   const chosen = ref ? c.choices[ref] : undefined;
-  const ended = !Object.values(c.runs).some(
-    (r) => r.parent === null && (r.status === "running" || r.status === "waiting"),
-  );
   const answering: Answering =
-    surfaces?.mine && ref
+    surfaces?.known && surfaces.mine && ref
       ? {
           kind: "yours",
           choose: (options) => surfaces.choose(ref, options),
           sending: surfaces.sending[ref] ?? null,
           error: surfaces.errors[ref] ?? null,
-          restarts: ended ? run.agent : null,
+          restarts: surfaces.ended ? run.agent : null,
         }
       : { kind: "elsewhere", said: surfaces?.elsewhere ?? "" };
   return (

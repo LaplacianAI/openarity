@@ -12,8 +12,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   what is stored is re-encoded from what was checked, with hidden characters
   removed. It is given to every run that tells a person things: on a
   channel it is also posted as a reply, and the dashboard draws it from the
-  `ui` event on the stream (PR 4b, with the renderer, so no surface reached
-  a dashboard that could not draw it). A schedule's or a watcher's run has
+  `ui` event on the stream (given to dashboard runs only with the renderer,
+  so no surface reaches a dashboard that cannot draw it). A schedule's or a watcher's run has
   nobody to tell and gets none, and nor does the builder, whose page reads
   a run's answer rather than the stream. A ChoicePicker or TextField does not park the run: the tool tells
   the model to end its turn, and the person's next message, which any

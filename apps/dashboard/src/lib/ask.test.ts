@@ -6,6 +6,7 @@ import {
   ASK_LIMIT_BYTES,
   askProblem,
   askRefusal,
+  choiceRefusal,
   NO_MODEL,
   Unanswered,
   unansweredRefusal,
@@ -89,5 +90,37 @@ describe("unansweredRefusal", () => {
       text: NO_MODEL,
       settings: true,
     });
+  });
+});
+
+describe("a refused choice", () => {
+  // The brain's words, as apps/brain/internal/gateway/choice.go has them
+  // (notShown, notOffered), whose own test holds the same words. Change
+  // both together.
+  const NOT_SHOWN = "a choice on nothing shown in this conversation";
+  const NOT_OFFERED = "a choice of options the surface does not offer";
+
+  it("says the question is no longer shown, in the brain's words for it", () => {
+    expect(choiceRefusal({ reason: NOT_SHOWN })).toBe(
+      "Your choice was not sent: this conversation no longer shows that question.",
+    );
+  });
+
+  it("says the question does not offer it, in the brain's words for it", () => {
+    expect(choiceRefusal({ reason: NOT_OFFERED })).toBe(
+      "Your choice was not sent: the question does not offer that.",
+    );
+  });
+
+  it("says why no run answers, for any other reason", () => {
+    expect(choiceRefusal({ reason: "the team has no model set, so its hub cannot run" })).toBe(
+      `Your choice was not sent. ${NO_MODEL}`,
+    );
+  });
+
+  it("names the brain's refusal of a request it could not read", () => {
+    expect(choiceRefusal({ error: new ApiError(400, "options must be numbers") })).toBe(
+      "Your choice was not sent. The brain refused it: options must be numbers.",
+    );
   });
 });
