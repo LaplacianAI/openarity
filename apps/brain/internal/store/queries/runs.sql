@@ -258,10 +258,8 @@ RETURNING *;
 -- session's lock (EnsureSession or LockSession): every path that makes a
 -- top-level run terminal takes that lock first, so what this returns cannot
 -- finish, and no follow-up can appear, before the caller commits. A trigger's
--- firer holds the trigger's row and the team's trigger lock instead: nobody
--- writes in a trigger's conversation, and a run finishing there ends and makes
--- its follow-up in one commit, so the firer sees the one or the other. No
--- run, no row.
+-- firer holds other locks; gate in triggers/trigger.go says why that is
+-- enough. No run, no row.
 -- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')
@@ -453,8 +451,9 @@ WHERE id = sqlc.arg('id')::uuid AND transcript_from IS NULL;
 
 -- What a session's people said since the previous top-level run on this run's
 -- transcript finished, for this one: every message but one read as an answer
--- (a tap, or a typed reply to a request) and this run's own, which is its
--- input. In a group most of them started no run at all. Another agent's run
+-- (a tap, or a typed reply to an approval request) and this run's own, which
+-- is its input. A typed answer to a run's question is not one of those: it
+-- stays. In a group most of them started no run at all. Another agent's run
 -- does not cut it short, since what that one read is in its transcript, not
 -- in this one. Newest first, at most turns; with no previous run, the latest.
 -- name: ListMessagesSinceLastRun :many

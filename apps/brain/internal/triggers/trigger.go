@@ -187,6 +187,12 @@ func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Ti
 	if int(ran) >= l.FiresPerHour {
 		return gate{outcome: skippedCap}, nil
 	}
+	// ActiveSessionRun is read under the session's lock elsewhere; here the
+	// trigger's row and the team's trigger lock are held instead, and they
+	// are enough. Nobody writes in a trigger's conversation, and a run
+	// finishing there ends and makes its follow-up in one commit, so while
+	// one works this always sees a working run: the old one or its
+	// follow-up. runs_one_writer then never refuses the run this starts.
 	if _, err := q.ActiveSessionRun(ctx, session.ID); err == nil {
 		return gate{busy: true, session: session}, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
