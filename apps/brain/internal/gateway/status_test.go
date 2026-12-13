@@ -128,8 +128,7 @@ func TestALaterLineEditsTheOpenStatus(t *testing.T) {
 	s, ed := newEditing(t)
 	rcv := newReceiver(t, http.StatusOK)
 	s.store.due = []db.ClaimDueRepliesRow{statusRow(rcv.URL, 12)}
-	opened := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
-	s.store.open = map[int64]db.OpenStatusRow{12: {Ref: "M1", FirstID: 10, OpenedAt: opened}}
+	s.store.open = map[int64]db.OpenStatusRow{12: {Ref: "M1", FirstID: 10, OpenMs: 90_000}}
 	s.store.lines = map[[2]int64][]db.StatusLinesRow{{12, 10}: {
 		{ID: 10, Text: "I'll look at the disk.", Status: "sent"},
 		{ID: 11, Text: "Using `Bash`…", Status: "sent", Step: true},
@@ -150,8 +149,9 @@ func TestALaterLineEditsTheOpenStatus(t *testing.T) {
 	if len(ed.outs) != 0 {
 		t.Errorf("posted %d messages, want none", len(ed.outs))
 	}
-	if !slices.Equal(ed.ats, []time.Time{opened}) {
-		t.Errorf("edit told the message opened at %v, want %v", ed.ats, opened)
+	// Posted 90 s ago by the store's clock is 90 s before now on this one.
+	if len(ed.ats) != 1 || time.Since(ed.ats[0]) < 90*time.Second || time.Since(ed.ats[0]) > 100*time.Second {
+		t.Errorf("edit told the message opened at %v, want 90 s ago", ed.ats)
 	}
 }
 
@@ -175,13 +175,15 @@ func TestAStatusThatCannotBeEditedStartsAnew(t *testing.T) {
 			t.Parallel()
 			s, ed := newEditing(t)
 			ed.full = tc.full
+			open := db.OpenStatusRow{Ref: "M1", FirstID: 10}
 			if tc.stale {
-				ed.stale = time.Now()
+				// Posted a minute ago: before the editor's line.
+				open.OpenMs, ed.stale = 60_000, time.Now()
 			}
 			rcv := newReceiver(t, http.StatusOK)
 			rcv.answers = tc.answers
 			s.store.due = []db.ClaimDueRepliesRow{statusRow(rcv.URL, 11)}
-			s.store.open = map[int64]db.OpenStatusRow{11: {Ref: "M1", FirstID: 10}}
+			s.store.open = map[int64]db.OpenStatusRow{11: open}
 			s.store.lines = map[[2]int64][]db.StatusLinesRow{
 				{11, 10}: {{ID: 10, Text: "one", Status: "sent"}, {ID: 11, Text: "two", Status: "pending"}},
 				{11, 11}: {{ID: 11, Text: "two", Status: "pending"}},

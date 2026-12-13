@@ -135,9 +135,10 @@ func TestAStatusIsOpenWhileItIsTheNewestMessage(t *testing.T) {
 	}
 }
 
-// A status message opened when its first row was sent, not when its newest
-// was: a platform that takes edits only for a while counts from the post.
-func TestAStatusOpenedWhenItsFirstRowWasSent(t *testing.T) {
+// A status message is as old as its first row's send, not its newest's: a
+// platform that takes edits only for a while counts from the post. The age
+// is the database's own, never a time another clock compares.
+func TestAStatusIsAsOldAsItsFirstRowsSend(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
@@ -148,14 +149,23 @@ func TestAStatusOpenedWhenItsFirstRowWasSent(t *testing.T) {
 	sent(t, s, first, "M1")
 	second := r.step(t, "Using `Bash`…")
 	sent(t, s, second, "M1")
-	posted := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE replies SET sent_at = $2 WHERE id = $1`, first, posted); err != nil {
+		`UPDATE replies SET sent_at = now() - interval '10 minutes' WHERE id = $1`, first); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := openOf(t, s, r.step(t, "Using `read_logs`…"))
-	if !ok || got.FirstID != first || !got.OpenedAt.Equal(posted) {
-		t.Errorf("open = %+v, %v; want from %d, opened at %v", got, ok, first, posted)
+	third := r.step(t, "Using `read_logs`…")
+	got, ok := openOf(t, s, third)
+	tenMinutes := (10 * time.Minute).Milliseconds()
+	if !ok || got.FirstID != first || got.OpenMs < tenMinutes || got.OpenMs > tenMinutes+10_000 {
+		t.Errorf("open = %+v, %v; want from %d, ten minutes old", got, ok, first)
+	}
+	// A send stamped ahead of the database's clock is no younger than new.
+	if _, err := s.pool.Exec(t.Context(),
+		`UPDATE replies SET sent_at = now() + interval '1 minute' WHERE id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := openOf(t, s, third); !ok || got.OpenMs != 0 {
+		t.Errorf("stamped ahead: open = %+v, %v; want 0 ms old", got, ok)
 	}
 }
 

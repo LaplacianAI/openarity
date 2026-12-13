@@ -1,6 +1,8 @@
 package whatsapp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,14 +14,24 @@ import (
 var _ gateway.StatusEditor = provider{}
 
 // editFor is how long after a status message is posted it is still edited.
-// WhatsApp takes an edit for 15 minutes (whatsmeow allows 20); a minute
-// short of that leaves room for an edit's wait in the pace. Past it, the
-// next line starts a new message.
+// WhatsApp takes an edit for 15 minutes (whatsmeow allows 20). An edit
+// built inside it waits at most the 2 s gap in the pace and is sent within
+// its 10 s timeout, so it reaches WhatsApp by 14m12s; one held longer, over
+// a cap or retried, is built, and checked, again. Past it, the next line
+// starts a new message.
 const editFor = 14 * time.Minute
 
-// EditPart ends the id of the part that edits a status message: the row's
-// id and it, the same on every attempt.
-const EditPart = ":edit"
+// EditPart is in the id of the part that edits a status message: the row's
+// id, it, and a hash of the words drawn. A retry drawing the same words is
+// the same part, never sent twice; one drawing lines queued since is a new
+// part and is sent, so no line is marked sent that was never shown.
+const EditPart = ":edit:"
+
+// editID is the id of the part that edits a status message to text.
+func editID(id, text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return id + EditPart + hex.EncodeToString(sum[:8])
+}
 
 // statusText is a run's status as Markdown: each thing it said, a
 // delegate's under its name in italics, then its steps on one italic line.
@@ -47,7 +59,8 @@ func statusMessage(st *gateway.Status) (string, bool) {
 
 // EditStatus draws the run's status into the message posted as open.Ref,
 // as an edit, which the phone marks "Edited" and does not ring for. One
-// posted editFor ago or more is not edited, as WhatsApp would not take it.
+// posted editFor ago or more is not edited, as WhatsApp would not take it,
+// nor one whose age makes no sense, posted after now.
 func (provider) EditStatus(
 	_ gateway.Channel, open gateway.OpenMessage, out gateway.Outbound, _ gateway.Credentials, now time.Time,
 ) (gateway.OutboundRequest, error) {
@@ -61,14 +74,14 @@ func (provider) EditStatus(
 	if open.Ref == "" {
 		return gateway.OutboundRequest{}, errors.New("whatsapp: a status edit names no message")
 	}
-	if now.Sub(open.At) >= editFor {
+	if age := now.Sub(open.At); age < 0 || age >= editFor {
 		return gateway.OutboundRequest{}, gateway.ErrNotEditable
 	}
 	text, ok := statusMessage(out.Status)
 	if !ok {
 		return gateway.OutboundRequest{}, gateway.ErrStatusFull
 	}
-	return request(Part{ID: out.ID + EditPart, To: to, Text: text, Edit: open.Ref})
+	return request(Part{ID: editID(out.ID, text), To: to, Text: text, Edit: open.Ref})
 }
 
 // Landed tells a request where its message went, the id WhatsApp gave it,

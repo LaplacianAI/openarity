@@ -143,9 +143,10 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 		if err != nil {
 			return nil, err
 		}
-		if i == 0 {
+		if i == 0 && out.Status != nil {
 			// Where it landed, so a status line sent as a message of its
-			// own is still a status message the next line edits.
+			// own is still a status message the next line edits. Nothing
+			// else is edited, so nothing else says.
 			req.Posted = posted
 		}
 		reqs = append(reqs, req)

@@ -387,8 +387,9 @@ LIMIT 1;
 -- was sent, and nobody has written since. Anything else posted or written
 -- after it starts a new one, so the status is only ever edited while it is
 -- the newest message. first_id is its first row, where its lines begin, and
--- opened_at when that row was sent, near enough when the message was posted,
--- for a platform that lets a message be edited only for a while.
+-- open_ms how long ago that row was sent, when the message was posted, for a
+-- platform that lets a message be edited only for a while: an age, measured
+-- on the clock that stamped it, so no other clock's skew reaches it.
 -- name: OpenStatus :one
 WITH me AS (
     SELECT r.id, r.session_id, r.channel_id, ru.root_run_id
@@ -403,7 +404,7 @@ WITH me AS (
     LIMIT 1
 )
 SELECT b.posted_ref::text AS ref, f.id::bigint AS first_id,
-       coalesce(f.sent_at, b.sent_at)::timestamptz AS opened_at
+       greatest(0, extract(epoch FROM now() - coalesce(f.sent_at, b.sent_at)) * 1000)::bigint AS open_ms
 FROM before b
 JOIN me ON true
 CROSS JOIN LATERAL (SELECT f.id, f.sent_at FROM replies f

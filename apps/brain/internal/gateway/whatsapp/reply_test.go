@@ -126,6 +126,14 @@ func TestAWordLongerThanAPartIsCutAnyway(t *testing.T) {
 	}
 }
 
+// Only a status says where it landed: nothing else is edited.
+func TestOnlyAStatusReadsWhereItLanded(t *testing.T) {
+	reqs, err := replier(t).Reply(gateway.Channel{}, answer("It waited on the lock."), nil, time.Time{})
+	if err != nil || len(reqs) != 1 || reqs[0].Posted != nil {
+		t.Fatalf("an answer: %+v, %v; want one part reading nothing", reqs, err)
+	}
+}
+
 func TestAStepQuotesNothing(t *testing.T) {
 	out := answer("Using `ledger`…")
 	out.Kind, out.InReplyTo, out.ID = "event", "", "run-1:4"

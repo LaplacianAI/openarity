@@ -84,7 +84,8 @@ type StatusEditor interface {
 
 // OpenMessage is a run's open status message: where it landed, in the form
 // the provider's Posted reads, and when it was posted, for a platform that
-// lets a message be edited only for a while.
+// lets a message be edited only for a while. At is on the clock EditStatus's
+// now is read from: the store says how long ago, never a time of its own.
 type OpenMessage struct {
 	Ref string
 	At  time.Time
@@ -196,7 +197,8 @@ func (s *Sender) editStatus(ctx context.Context, o outgoing, creds Credentials) 
 	if err != nil {
 		return false, err
 	}
-	req, err := st.editor.EditStatus(st.ch, OpenMessage{Ref: open.Ref, At: open.OpenedAt}, out, creds, now)
+	at := now.Add(-time.Duration(open.OpenMs) * time.Millisecond)
+	req, err := st.editor.EditStatus(st.ch, OpenMessage{Ref: open.Ref, At: at}, out, creds, now)
 	switch {
 	case errors.Is(err, ErrStatusFull):
 		return false, nil

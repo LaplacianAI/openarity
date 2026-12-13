@@ -301,8 +301,9 @@ the same tree, sent, landed somewhere, and nobody has written since) and
 edits it to show every line (`EditStatus`, `Outbound.Status`), or, with none
 open, an edit the platform refuses (`ErrNotEditable`) or a status past one
 message (`ErrStatusFull`), posts a new one of the lines from this row on.
-`EditStatus` is told when the open message was posted (`OpenMessage.At`,
-its first row's `sent_at`), so a provider whose platform takes edits only
+`EditStatus` is told when the open message was posted (`OpenMessage.At`:
+the store's age of its first row's send, `OpenStatus`'s `open_ms`, taken
+from the sender's now, so no two clocks are compared), so a provider whose platform takes edits only
 for a while refuses one past it itself: WhatsApp's edits a message for 14
 minutes. WhatsApp's socket tells each request the id the message was given
 (`whatsapp.Landed`, as an HTTP answer's body), which is its `Posted`; an

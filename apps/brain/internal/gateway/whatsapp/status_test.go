@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,8 +77,37 @@ func TestAStatusEditRedrawsTheOpenMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := ReadPart(req)
-	if want := (Part{ID: "run-1:4" + EditPart, To: "919876543210@s.whatsapp.net", Text: drawnStatus, Edit: "3EB0AA"}); err != nil || !reflect.DeepEqual(p, want) {
+	if want := (Part{ID: editID("run-1:4", drawnStatus), To: "919876543210@s.whatsapp.net", Text: drawnStatus, Edit: "3EB0AA"}); err != nil || !reflect.DeepEqual(p, want) {
 		t.Errorf("part = %+v, %v\nwant %+v", p, err, want)
+	}
+	if !strings.HasPrefix(p.ID, "run-1:4:edit:") {
+		t.Errorf("id %q; want the row's id, then :edit:", p.ID)
+	}
+}
+
+// A row's edit drawing the same words is the same part, so a retry never
+// sends it twice; one drawing a line queued since is another part, so it is
+// sent and the line shown.
+func TestAnEditsIDFollowsItsWords(t *testing.T) {
+	open := gateway.OpenMessage{Ref: "3EB0AA", At: posting}
+	idOf := func(st *gateway.Status) string {
+		t.Helper()
+		req, err := editor(t).EditStatus(gateway.Channel{}, open, statusOut(st), nil, posting.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := ReadPart(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+	more := &gateway.Status{Lines: append(slices.Clone(aStatus.Lines), gateway.StatusLine{Text: "Using `df`…", Step: true})}
+	if a, b := idOf(aStatus), idOf(aStatus); a != b {
+		t.Errorf("the same words: %q, then %q; want one id", a, b)
+	}
+	if a, b := idOf(aStatus), idOf(more); a == b {
+		t.Errorf("a line more is still %q; want a new id", a)
 	}
 }
 
@@ -91,6 +121,8 @@ func TestAStatusIsEditedForFourteenMinutes(t *testing.T) {
 		{after: editFor - time.Second},
 		{after: editFor, want: gateway.ErrNotEditable},
 		{after: time.Hour, want: gateway.ErrNotEditable},
+		// Posted after now makes no sense: not edited rather than trusted.
+		{after: -time.Second, want: gateway.ErrNotEditable},
 	} {
 		_, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "3EB0AA", At: posting}, statusOut(aStatus), nil, posting.Add(tc.after))
 		if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
@@ -99,6 +131,10 @@ func TestAStatusIsEditedForFourteenMinutes(t *testing.T) {
 	}
 	if editFor >= 15*time.Minute {
 		t.Errorf("edits for %v; WhatsApp takes them for 15 minutes", editFor)
+	}
+	// A message whose post time was never known is not edited.
+	if _, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "3EB0AA"}, statusOut(aStatus), nil, posting); !errors.Is(err, gateway.ErrNotEditable) {
+		t.Errorf("no post time: %v, want ErrNotEditable", err)
 	}
 }
 

@@ -937,7 +937,23 @@ func TestAPartSaysWhereItLanded(t *testing.T) {
 	if !slices.Equal(landed, []string{"SENT-1", "SENT-1"}) {
 		t.Errorf("landed %q; want SENT-1, sent and then found sent", landed)
 	}
-	if req.Posted == nil || req.Posted([]byte("SENT-1")) != "SENT-1" {
-		t.Error("the first part does not read where it landed")
+}
+
+// A row's edit retried after it went is not sent again; retried once lines
+// were queued since, it draws them and is sent, so they are shown before
+// the outbox marks them sent.
+func TestARetriedEditIsSentWhenItDrawsMore(t *testing.T) {
+	f, ch, cli := connected(t)
+	for _, text := range []string{"Looking.", "Looking.", "Looking. Found it."} {
+		if err := f.a.Post(t.Context(), ch, statusEdit(t, priya.String(), "STATUS-1", text)); err != nil {
+			t.Fatalf("Post: %v", err)
+		}
+	}
+	if len(cli.sent) != 2 {
+		t.Fatalf("sent %d edits; want the first once and the one drawing more", len(cli.sent))
+	}
+	got := cli.sent[1].msg.GetEditedMessage().GetMessage().GetProtocolMessage().GetEditedMessage().GetExtendedTextMessage().GetText()
+	if got != "Looking. Found it." {
+		t.Errorf("the second edit says %q; want the line queued since", got)
 	}
 }

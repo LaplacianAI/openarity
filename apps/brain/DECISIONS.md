@@ -100,9 +100,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   whole. WhatsApp's linked device edits its own messages too (3c, approved
   2026-12-13): it edits a status for 14 minutes from its post, then starts a
   new one. The window was not measured: WhatsApp says 15 minutes and
-  whatsmeow allows 20, so a minute under the shorter needs no probe, and a
-  late edit is never sent, whether WhatsApp would refuse it or drop it
-  unseen. An edit keeps the pause between messages to a chat and the
+  whatsmeow allows 20, so a minute under the shorter needs no probe. The
+  age is the database's, from the stamp of the status's first send, so no
+  clock skew reaches it. An edit built inside 14 minutes waits at most the
+  2 s gap and is sent within its 10 s timeout, reaching WhatsApp by 14m12s;
+  one held longer, over a cap or retried, is built and checked again, so
+  none is sent late, whether WhatsApp would refuse it or drop it unseen.
+  An edit's part id holds a hash of its words, so a retry after an edit
+  went sends nothing twice and a retry drawing newer lines still sends
+  them. An edit keeps the pause between messages to a chat and the
   number's caps, since a linked number editing faster than a person looks
   like a bot, but shows nobody typing, since nothing new appears.
 - **A settled message is redrawn from what was stored, never from what Slack
