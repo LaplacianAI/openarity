@@ -1508,6 +1508,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   every older own image outright. Copying every file in when the room starts
   was turned down: it copies files nobody asked for, and misses those sent
   after.
+- **`put_file` withholds a file's last read until it has ended.** The body
+  is sent with Content-Length set to the size the file's row records. Left
+  to the transport, a longer file is found only after that many bytes have
+  gone, and a room that answered first has kept it cut short, told as put.
+  So the body (`watched`) hands out the recorded size at most, and before
+  the read that would complete it leaves, reads one byte further: a file
+  that goes on fails there, the read is withheld, the body ends short, and
+  the room, which keeps an upload only once it arrives whole, keeps
+  nothing. Any failure of the store's withholds the read that has it, for
+  the same reason: bytes given with an error are still written. `put_file`
+  reads the body's failure before the call's outcome. The cost is one more
+  read of the store a put, for a byte past the recorded size. Rejected: checking after the transport is done,
+  as the room may already have kept the cut file; and sending with no
+  Content-Length, which loses the room's refusal of an oversized file
+  before any of it is sent.
 - **Every object is written as v2, sealed in chunks (F4b).** v1 sealed a
   file as one GCM message, which opens only whole, so every read and write
   held the file. v2 is `"OAo2"`, a 32-byte salt, then 64 KiB chunks under a
@@ -2545,19 +2560,6 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 
   The opening note keys on this execution's first step (`firstStep`), as
   a resumed run opens nothing.
-
-- **put_file stops a file longer than recorded before its last byte.**
-  The body is sent with Content-Length set to the size the file's row
-  records. Left to the transport, a longer file is found only after that
-  many bytes have gone, and a room that answered first has kept it cut
-  short, told as put. So the body (`watched`) hands out the recorded size
-  at most and, before the last of it, reads one byte further: a file that
-  goes on fails there, the body ends short, and the room, which keeps an
-  upload only once it arrives whole, keeps nothing. put_file reads the
-  body's failure before the call's outcome. Rejected: checking after the
-  transport is done, as the room may already have kept the cut file; and
-  sending with no Content-Length, which loses the room's refusal of an
-  oversized file before any of it is sent.
 
 ## Skills, full descriptions
 
