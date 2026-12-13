@@ -166,6 +166,25 @@ describe("parseSurface", () => {
     expect(s?.root).toEqual({ kind: "unknown", words: "Volume\nloud" });
   });
 
+  it("keeps the lists and numbers of a part it does not know, read from the data model too", () => {
+    const s = parseSurface(
+      surface(
+        [
+          {
+            id: "root",
+            component: "Gauge",
+            title: "Spend",
+            stops: [10, 20],
+            series: [{ name: "A", values: { "@path": "/v" } }],
+            nested: { a: { b: { c: { d: { e: "too deep" } } } } },
+          },
+        ],
+        { v: [1, 2.5] },
+      ),
+    );
+    expect(s?.root).toEqual({ kind: "unknown", words: "Spend\n10, 20\nA 1, 2.5" });
+  });
+
   it("draws nothing for a loop, a missing root or a tree too deep, rather than hanging", () => {
     expect(
       parseSurface(

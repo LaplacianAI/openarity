@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { domain, labelled, number, tick, ticks } from "@/lib/chart";
+import { domain, labelled, number, tickLabels, ticks } from "@/lib/chart";
 
 describe("domain", () => {
   it("runs from zero to the largest value", () => {
@@ -27,6 +27,10 @@ describe("ticks", () => {
   });
   it("covers a range below zero", () => {
     expect(ticks(-2, 5)).toEqual([-2, 0, 2, 4, 6]);
+  });
+  it("draws a range no float can step through between its ends", () => {
+    expect(ticks(0, 5e-324)).toEqual([0, 5e-324]);
+    expect(ticks(-1e308, 1e308)).toEqual([-1e308, 1e308]);
   });
   it("writes a fraction without a float's tail", () => {
     expect(ticks(0, 0.3)).toEqual([0, 0.1, 0.2, 0.3]);
@@ -59,9 +63,15 @@ describe("number and tick", () => {
     expect(number(-3)).toBe("-3");
     expect(number(null)).toBe("");
   });
-  it("shortens a value on an axis", () => {
-    expect(tick(25000)).toBe("25K");
-    expect(tick(1500000)).toBe("1.5M");
-    expect(tick(0)).toBe("0");
+  it("never signs a zero", () => {
+    expect(number(-0)).toBe("0");
+  });
+  it("shortens an axis's labels while no two read alike", () => {
+    expect(tickLabels([0, 25000, 50000])).toEqual(["0", "25K", "50K"]);
+    expect(tickLabels([0, 500000, 1000000, 1500000])).toEqual(["0", "500K", "1M", "1.5M"]);
+    expect(tickLabels([0, 0.01, 0.02, 0.03])).toEqual(["0", "0.01", "0.02", "0.03"]);
+    expect(tickLabels([-0, 1])).toEqual(["0", "1"]);
+    expect(tickLabels([0, 0.0002, 0.0004])).toEqual(["0", "0.0002", "0.0004"]);
+    expect(tickLabels([0, 1e-7])).toEqual(["0", "0.0000001"]);
   });
 });

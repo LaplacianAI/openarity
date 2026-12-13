@@ -34,6 +34,16 @@ export function ticks(lo: number, hi: number, count = 4): number[] {
   const mag = 10 ** Math.floor(Math.log10(raw));
   const norm = raw / mag;
   const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  // A range a float cannot step through (the brain takes values of 1e15 at
+  // most, so only a stored value past that) is drawn between its ends.
+  if (
+    !(step > 0) ||
+    !Number.isFinite(step) ||
+    !Number.isFinite(lo / step) ||
+    !Number.isFinite(hi / step)
+  ) {
+    return [lo, hi];
+  }
   const first = Math.floor(lo / step);
   const last = Math.ceil(hi / step);
   const out: number[] = [];
@@ -63,14 +73,34 @@ export function labelled(n: number, room: number): number[] {
 }
 
 const exact = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const short = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
-/** A value as it is read beside a bar or in a table: grouped, two decimals at most. */
+/** A value as it is read beside a bar or in a table: grouped, two decimals at most, zero never signed. */
 export function number(v: number | null): string {
-  return v === null ? "" : exact.format(v);
+  if (v === null) return "";
+  return exact.format(v === 0 ? 0 : v);
 }
 
-/** A value on an axis: 25K, 1.5M. */
-export function tick(v: number): string {
-  return short.format(v);
+/** Compact formats by how many decimals they keep: 25K, then 2.5K, then 2.45K. */
+const compact = [0, 1, 2, 3].map(
+  (digits) =>
+    new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: digits }),
+);
+
+/**
+ * An axis's ticks as labels: short (25K, 1.5M) with the fewest decimals
+ * that round none of them, so 1.5M never reads 2M and a fine step never
+ * prints "0" twice. Six significant digits where three decimals are not
+ * enough.
+ */
+export function tickLabels(marks: number[]): string[] {
+  const at = (f: Intl.NumberFormat) => marks.map((m) => f.format(m === 0 ? 0 : m));
+  const finest = compact.at(-1) as Intl.NumberFormat;
+  const whole = at(finest);
+  for (const f of compact) {
+    const out = at(f);
+    if (out.every((x, i) => x === whole[i]) && new Set(out).size === out.length) return out;
+  }
+  return at(precise);
 }
+
+const precise = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 });

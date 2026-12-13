@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,8 +32,8 @@ const (
 	Version = "1.0"
 	// CatalogID names the catalogue a surface is written against: the basic
 	// catalog's components this package takes, Table and Chart. Adding a
-	// component keeps the id: a renderer that does not know one shows its
-	// words.
+	// component keeps the id: a channel is sent every surface's words, and
+	// the dashboard, built into this binary, knows every component.
 	CatalogID = "urn:openarity:a2ui:catalog:1"
 
 	// root is the component every surface hangs from, as A2UI names it.
@@ -62,6 +63,10 @@ const (
 	maxSeries     = 4
 	maxCategories = 50
 	maxUnit       = 20
+	// maxMagnitude is the largest value a Chart takes, either side of zero:
+	// past it a number reads as digits nobody can take in, and an axis's
+	// arithmetic loses its precision.
+	maxMagnitude = 1e15
 )
 
 // The components, as A2UI names them; Table and Chart are ours.
@@ -144,76 +149,64 @@ func (c *cell) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// cells is a Chart's categories: a list of names, which a run may write as
-// text or numbers (years), or a pointer to one in the data model.
-type cells struct {
-	Lit  []cell
-	Path string
-}
+// number is one value of a Chart series.
+type number float64
 
-func (c *cells) UnmarshalJSON(b []byte) error {
-	b = bytes.TrimSpace(b)
-	if len(b) > 0 && b[0] == '[' {
-		return json.Unmarshal(b, &c.Lit)
+func (n *number) UnmarshalJSON(b []byte) error {
+	var f float64
+	if err := json.Unmarshal(b, &f); err != nil {
+		return errors.New("a Chart's value is a number")
 	}
-	var p str
-	if err := json.Unmarshal(b, &p); err != nil || p.Path == "" {
-		return errors.New(`categories are a list of names, or {"@path": "/pointer"} to one`)
-	}
-	c.Path = p.Path
+	*n = number(f)
 	return nil
 }
 
-func (c cells) MarshalJSON() ([]byte, error) {
-	if c.Path != "" {
-		return json.Marshal(str{Path: c.Path})
-	}
-	return json.Marshal(c.Lit)
-}
-
-// numbers is a Chart series' values: a list of numbers, or a pointer to one.
-type numbers struct {
-	Lit  []float64
+// list is a Chart's categories or a series' values: written out, or
+// {"@path": "/pointer"} to a list in the data model.
+type list[T any] struct {
+	Lit  []T
 	Path string
 }
 
-func (n *numbers) UnmarshalJSON(b []byte) error {
+func (l *list[T]) UnmarshalJSON(b []byte) error {
 	b = bytes.TrimSpace(b)
-	bad := errors.New(`values are a list of numbers, or {"@path": "/pointer"} to one`)
 	if len(b) > 0 && b[0] == '[' {
-		var xs []*float64
+		var xs []*T
 		if err := json.Unmarshal(b, &xs); err != nil {
-			return bad
+			return fmt.Errorf("a list: %w", err)
 		}
-		n.Lit = make([]float64, len(xs))
+		l.Lit = make([]T, len(xs))
 		for i, x := range xs {
 			if x == nil {
-				return bad
+				return fmt.Errorf("item %d of a list is null", i+1)
 			}
-			n.Lit[i] = *x
+			l.Lit[i] = *x
 		}
 		return nil
 	}
 	var p str
-	if err := json.Unmarshal(b, &p); err != nil || p.Path == "" {
-		return bad
+	if err := json.Unmarshal(b, &p); err != nil {
+		return fmt.Errorf(`want a list, or {"@path": "/pointer"} to one: %w`, err)
 	}
-	n.Path = p.Path
+	if p.Path == "" {
+		return errors.New(`want a list, or {"@path": "/pointer"} to one`)
+	}
+	l.Path = p.Path
 	return nil
 }
 
-func (n numbers) MarshalJSON() ([]byte, error) {
-	if n.Path != "" {
-		return json.Marshal(str{Path: n.Path})
+func (l list[T]) MarshalJSON() ([]byte, error) {
+	if l.Path != "" {
+		return json.Marshal(str{Path: l.Path})
 	}
-	return json.Marshal(n.Lit)
+	return json.Marshal(l.Lit)
 }
 
 // series is one Chart line, or one colour of bars: its name and a value for
 // each category.
 type series struct {
-	Name   string   `json:"name"`
-	Values *numbers `json:"values"`
+	Name   string        `json:"name"`
+	Values *list[number] `json:"values"`
 }
 
 // option is one choice of a ChoicePicker.
@@ -237,11 +230,11 @@ type component struct {
 	Options   []option `json:"options,omitempty"`
 	Value     *value   `json:"value,omitempty"`
 	// A Chart's.
-	Kind       string   `json:"kind,omitempty"`
-	Title      *str     `json:"title,omitempty"`
-	Unit       string   `json:"unit,omitempty"`
-	Categories *cells   `json:"categories,omitempty"`
-	Series     []series `json:"series,omitempty"`
+	Kind       string      `json:"kind,omitempty"`
+	Title      *str        `json:"title,omitempty"`
+	Unit       string      `json:"unit,omitempty"`
+	Categories *list[cell] `json:"categories,omitempty"`
+	Series     []series    `json:"series,omitempty"`
 }
 
 // value is a ChoicePicker's or TextField's value as A2UI writes it: text, a
@@ -674,9 +667,8 @@ func checkTable(c component) error {
 	return nil
 }
 
-// checkChart is a Chart's rules: a kind, a short title and unit, 1 to 50
-// categories, 1 to 4 series each named once and holding a number for every
-// category. A pointer must find the list it stands for.
+// checkChart is a Chart's rules: a kind, a short title and unit, then its
+// categories and its series.
 func (s Surface) checkChart(c component) error {
 	if c.Kind != barChart && c.Kind != lineChart {
 		return fmt.Errorf("a Chart's kind is %s or %s", barChart, lineChart)
@@ -687,42 +679,72 @@ func (s Surface) checkChart(c component) error {
 	if runes(c.Unit) > maxUnit || strings.ContainsAny(c.Unit, "\n\r") {
 		return fmt.Errorf("a Chart's unit is one line of %d characters at most", maxUnit)
 	}
-	if c.Categories == nil {
-		return errors.New("a Chart takes categories, a name for each bar or point")
+	n, err := s.checkCategories(c)
+	if err != nil {
+		return err
 	}
-	names, ok := s.cellsOf(*c.Categories)
+	return s.checkSeries(c, n)
+}
+
+// checkCategories is 1 to 50 names, none blank, and how many there are. A
+// pointer must find a list of them.
+func (s Surface) checkCategories(c component) (int, error) {
+	if c.Categories == nil {
+		return 0, errors.New("a Chart takes categories, a name for each bar or point")
+	}
+	names, ok := s.categories(c)
 	if !ok {
-		return fmt.Errorf("the path %q finds no list of names in dataModel", c.Categories.Path)
+		return 0, fmt.Errorf("the path %q finds no list of names in dataModel", c.Categories.Path)
 	}
 	if n := len(names); n == 0 || n > maxCategories {
-		return fmt.Errorf("a Chart has 1 to %d categories", maxCategories)
+		return 0, fmt.Errorf("a Chart has 1 to %d categories", maxCategories)
 	}
 	for _, x := range names {
+		if strings.TrimSpace(x) == "" {
+			return 0, errors.New("a category needs a name; one is blank")
+		}
 		if runes(x) > maxCell {
-			return fmt.Errorf("a category is %d characters at most", maxCell)
+			return 0, fmt.Errorf("a category is %d characters at most", maxCell)
 		}
 	}
-	if n := len(c.Series); n == 0 || n > maxSeries {
+	return len(names), nil
+}
+
+// checkSeries is 1 to 4 series, each named once, in words that cannot pass
+// for another value, with a number of at most 1e15 for each of n categories.
+func (s Surface) checkSeries(c component, n int) error {
+	if k := len(c.Series); k == 0 || k > maxSeries {
 		return fmt.Errorf("a Chart has 1 to %d series; show more as another Chart", maxSeries)
 	}
 	named := make(map[string]bool, len(c.Series))
 	for i, sr := range c.Series {
-		if strings.TrimSpace(sr.Name) == "" || runes(sr.Name) > MaxLabel {
+		name := strings.TrimSpace(sr.Name)
+		if name == "" || runes(sr.Name) > MaxLabel {
 			return fmt.Errorf("series %d needs a name, 1 to %d characters", i+1, MaxLabel)
 		}
-		if named[sr.Name] {
-			return fmt.Errorf("two series are called %q; each is its own", sr.Name)
+		// A chat reads several series as "Mon: Done 3, Failed 0", so a name
+		// holding either would read as another value.
+		if strings.ContainsAny(name, ",:") {
+			return fmt.Errorf("series %q: a name holds no comma or colon, which separate a Chart's values in words", sr.Name)
 		}
-		named[sr.Name] = true
+		if named[name] {
+			return fmt.Errorf("two series are called %q; each is its own", name)
+		}
+		named[name] = true
 		if sr.Values == nil {
 			return fmt.Errorf("series %q has no values", sr.Name)
 		}
-		vs, ok := s.numbersOf(*sr.Values)
+		vs, ok := s.values(sr)
 		if !ok {
 			return fmt.Errorf("the path %q finds no list of numbers in dataModel", sr.Values.Path)
 		}
-		if len(vs) != len(names) {
-			return fmt.Errorf("series %q has %d values and the Chart %d categories; one value each", sr.Name, len(vs), len(names))
+		if len(vs) != n {
+			return fmt.Errorf("series %q has %d values and the Chart %d categories; one value each", sr.Name, len(vs), n)
+		}
+		for _, v := range vs {
+			if math.Abs(v) > maxMagnitude {
+				return fmt.Errorf("series %q has a value past 1e15; a Chart's values are 1e15 at most, either side of zero", sr.Name)
+			}
 		}
 	}
 	return nil

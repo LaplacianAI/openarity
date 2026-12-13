@@ -223,13 +223,34 @@ function cellText(v: unknown): string {
   return "";
 }
 
-/** A part this dashboard does not know, as the words its strings hold. */
+/**
+ * A part this dashboard does not know, as the words and numbers it holds: a
+ * line a field, a list's items after one another, so a newer part's numbers
+ * are not lost on a page left open across an upgrade.
+ */
 function wordsOf(c: Raw, data: Raw): string {
   return Object.entries(c)
     .filter(([k]) => k !== "id" && k !== "component")
-    .map(([, v]) => bound(v, data))
+    .map(([, v]) => said(v, data, 0))
     .filter(Boolean)
     .join("\n");
+}
+
+/** Deeper than this a part's fields are not read further. */
+const WORDS_DEPTH = 4;
+
+function said(v: unknown, data: Raw, depth: number): string {
+  if (depth > WORDS_DEPTH) return "";
+  if (isObject(v) && typeof v["@path"] === "string") {
+    const found = pointer(data, v["@path"]);
+    return Array.isArray(found) ? said(found, data, depth + 1) : cellText(found);
+  }
+  const parts = Array.isArray(v) ? v : isObject(v) ? Object.values(v) : null;
+  if (!parts) return cellText(v);
+  return parts
+    .map((x) => said(x, data, depth + 1))
+    .filter(Boolean)
+    .join(Array.isArray(v) ? ", " : " ");
 }
 
 function isObject(v: unknown): v is Raw {

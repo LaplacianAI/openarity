@@ -15,7 +15,7 @@ import (
 )
 
 // ShowToolName shows the person something that reads better as a layout than
-// as prose: a table, a list, a choice, a field to fill in.
+// as prose: a table, a chart, a list, a choice, a field to fill in.
 const ShowToolName = "show"
 
 const (

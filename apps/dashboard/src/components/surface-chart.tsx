@@ -1,14 +1,16 @@
 /**
  * A chart a run showed: bars across, one row a category, or a line over
  * time, in the four series colours and never a status one. A legend names
- * two series or more, and Table shows every number, so nothing is told by
- * colour alone.
+ * two series or more, each line has its own dash as well as its colour, and
+ * Table shows every number, so nothing is told by colour alone.
  */
-import { useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
 
-import { SurfaceTable, TABLE_FOLD } from "@/components/surface-table";
+import { useFold } from "@/components/fold";
+import { useResized } from "@/components/resized";
+import { SurfaceTable } from "@/components/surface-table";
 import { Button } from "@/components/ui/button";
-import { domain, labelled, number, tick, ticks } from "@/lib/chart";
+import { domain, labelled, number, tickLabels, ticks } from "@/lib/chart";
 import type { Part } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
@@ -16,21 +18,32 @@ type Chart = Extract<Part, { kind: "chart" }>;
 
 /** The series colours in order: the first series the first colour, always. */
 const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)"];
+/** Each line's dash, in the same order, so two lines differ without colour. */
+const DASH = [undefined, "6 3", "1.5 3", "8 3 1.5 3"];
+
+/** The table's first column: what each row is one of. */
+const CATEGORY = "Category";
 
 export function SurfaceChart({ chart }: { chart: Chart }) {
   const [table, setTable] = useState(false);
   const name = chart.title || (chart.mark === "line" ? "Line chart" : "Bar chart");
-  const several = chart.series.length > 1;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset groups form controls; this is a chart and its view
     <div role="group" aria-label={name} className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
         {chart.title ? <p className="m-0 font-medium">{chart.title}</p> : null}
-        {several ? <Legend chart={chart} /> : null}
+        {chart.series.length > 1 ? <Legend chart={chart} /> : null}
         <View table={table} onTable={setTable} />
       </div>
       {table ? (
-        <SurfaceTable columns={columnsOf(chart)} rows={rowsOf(chart)} />
+        <SurfaceTable
+          columns={[CATEGORY, ...chart.series.map((s) => s.name)]}
+          rows={chart.categories.map((c, j) => [
+            c,
+            ...chart.series.map((s) => number(s.values[j] ?? null)),
+          ])}
+          name={`${name}, as a table`}
+        />
       ) : chart.mark === "line" ? (
         <Lines chart={chart} name={name} />
       ) : (
@@ -67,7 +80,7 @@ function View({ table, onTable }: { table: boolean; onTable: (t: boolean) => voi
   );
 }
 
-/** Each series' name beside its colour: a short bar for bars, a stroke for a line. */
+/** Each series' name beside its mark: a short bar for bars, a line in its dash for a line. */
 function Legend({ chart }: { chart: Chart }) {
   return (
     <ul
@@ -76,11 +89,25 @@ function Legend({ chart }: { chart: Chart }) {
     >
       {chart.series.map((s, i) => (
         <li key={s.name} className="flex items-center gap-1.5">
-          <span
-            aria-hidden
-            className={cn("block w-3", chart.mark === "line" ? "h-0.5" : "h-2 rounded-[2px]")}
-            style={{ background: SERIES[i] }}
-          />
+          {chart.mark === "line" ? (
+            <svg aria-hidden width={16} height={6} className="block">
+              <line
+                x1={0}
+                x2={16}
+                y1={3}
+                y2={3}
+                stroke={SERIES[i]}
+                strokeWidth={2}
+                strokeDasharray={DASH[i]}
+              />
+            </svg>
+          ) : (
+            <span
+              aria-hidden
+              className="block h-2 w-3 rounded-[2px]"
+              style={{ background: SERIES[i] }}
+            />
+          )}
           {s.name}
         </li>
       ))}
@@ -93,60 +120,46 @@ function Legend({ chart }: { chart: Chart }) {
  * each value beside its bar, so a reader never has to hover for a number.
  */
 function Bars({ chart }: { chart: Chart }) {
-  const [all, setAll] = useState(false);
   const [lo, hi] = domain(chart.series.map((s) => s.values));
   const span = hi - lo;
   const several = chart.series.length > 1;
-  const shown = all ? chart.categories : chart.categories.slice(0, TABLE_FOLD);
+  const { shown, folded, open, body } = useFold(chart.categories);
   return (
     <div className="flex flex-col gap-2">
-      <ul className="m-0 flex list-none flex-col gap-1.5 border-y border-rule p-0 py-3">
-        {shown.map((cat, j) => (
-          <li
-            // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
-            key={j}
-            className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-center gap-3 max-sm:grid-cols-1 max-sm:gap-1"
-          >
-            <span className="truncate" title={cat}>
-              {cat}
-            </span>
-            <span className="flex flex-col gap-0.5">
-              {chart.series.map((s, i) => {
-                const v = s.values[j] ?? null;
-                const size = v === null ? 0 : (Math.abs(v) / span) * 100;
-                const from = v === null ? 0 : ((Math.min(v, 0) - lo) / span) * 100;
-                return (
-                  <span
+      <div
+        ref={body}
+        tabIndex={-1}
+        className="rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <ul className="m-0 flex list-none flex-col gap-1.5 border-y border-rule p-0 py-3">
+          {shown.map((cat, j) => (
+            <li
+              // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
+              key={j}
+              className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-center gap-3 max-sm:grid-cols-1 max-sm:gap-1"
+            >
+              <span className="truncate" title={cat}>
+                {cat}
+              </span>
+              <span className="flex flex-col gap-0.5">
+                {chart.series.map((s, i) => (
+                  <Bar
                     key={s.name}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
-                  >
-                    <span aria-hidden className={cn("relative block", several ? "h-2.5" : "h-4")}>
-                      <span
-                        className={cn(
-                          "absolute inset-y-0 block",
-                          v !== null && v < 0 ? "rounded-l-[4px]" : "rounded-r-[4px]",
-                        )}
-                        style={{ left: `${from}%`, width: `${size}%`, background: SERIES[i] }}
-                      />
-                    </span>
-                    <span className="min-w-[4ch] text-right text-xs tabular-nums">
-                      {several ? <span className="sr-only">{s.name} </span> : null}
-                      {number(v)}
-                    </span>
-                  </span>
-                );
-              })}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {chart.categories.length > TABLE_FOLD && !all ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start max-sm:h-11"
-          onClick={() => setAll(true)}
-        >
+                    v={s.values[j] ?? null}
+                    lo={lo}
+                    span={span}
+                    color={SERIES[i]}
+                    thin={several}
+                    label={several ? s.name : null}
+                  />
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {folded ? (
+        <Button variant="ghost" size="sm" className="self-start max-sm:h-11" onClick={open}>
           Show all {chart.categories.length}
         </Button>
       ) : null}
@@ -154,49 +167,91 @@ function Bars({ chart }: { chart: Chart }) {
   );
 }
 
-/** The plot's height and its margins, in CSS pixels; its width is the pane's. */
-const HEIGHT = 220;
-const TOP = 12;
-const BOTTOM = 28;
-const RIGHT = 12;
-/** Room an axis label takes, to decide how many fit along the bottom. */
-const LABEL_ROOM = 88;
-/** Markers on every point while the points are few enough to tell apart. */
-const MARKED = 16;
+/** One bar from the baseline, leftward for a value below zero, and its value beside it. */
+function Bar(p: {
+  v: number | null;
+  lo: number;
+  span: number;
+  color: string | undefined;
+  thin: boolean;
+  label: string | null;
+}) {
+  const size = p.v === null ? 0 : (Math.abs(p.v) / p.span) * 100;
+  const from = p.v === null ? 0 : ((Math.min(p.v, 0) - p.lo) / p.span) * 100;
+  return (
+    <span className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+      <span aria-hidden className={cn("relative block", p.thin ? "h-2.5" : "h-4")}>
+        <span
+          className={cn(
+            "absolute inset-y-0 block",
+            p.v !== null && p.v < 0 ? "rounded-l-[4px]" : "rounded-r-[4px]",
+          )}
+          style={{ left: `${from}%`, width: `${size}%`, background: p.color }}
+        />
+      </span>
+      <span className="min-w-[4ch] text-right text-xs tabular-nums">
+        {p.label ? <span className="sr-only">{p.label} </span> : null}
+        {number(p.v)}
+      </span>
+    </span>
+  );
+}
+
+/** The plot's size and margins in CSS pixels; its width is the pane's, 640 until measured. */
+const PLOT = {
+  width: 640,
+  height: 220,
+  top: 12,
+  bottom: 28,
+  right: 12,
+  /** Between an axis label and the plot. */
+  gap: 8,
+  /** An 11px label's character, wide enough for digits and capitals. */
+  char: 7,
+  /** Room an axis label takes, to decide how many fit along the bottom. */
+  label: 88,
+  /** Markers on every point while the points are few enough to tell apart. */
+  marked: 16,
+};
+
+/** The most of a category an axis label shows; the rest is in its title and the table. */
+const LABEL_CHARS = Math.floor(PLOT.label / PLOT.char) - 1;
+
+function clipped(s: string): string {
+  const cs = [...s];
+  return cs.length <= LABEL_CHARS ? s : `${cs.slice(0, LABEL_CHARS - 1).join("")}…`;
+}
+
+/** Where a category's label is anchored: the first from its start, the last from its end. */
+function anchor(j: number, n: number): "start" | "middle" | "end" {
+  if (n > 1 && j === 0) return "start";
+  if (n > 1 && j === n - 1) return "end";
+  return "middle";
+}
 
 /**
  * Lines over the categories, drawn at the pane's own width so text stays its
- * size on a phone. Hovering a category draws a guide and names every
- * series' value there.
+ * size on a phone. Hovering a category, or moving to it with the arrow keys,
+ * draws a guide and names every series' value there.
  */
 function Lines({ chart, name }: { chart: Chart; name: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(640);
+  const [width, setWidth] = useState(PLOT.width);
   const [at, setAt] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const measure = () => {
-      // jsdom lays nothing out: keep the width it was given.
-      if (el.clientWidth > 0) setWidth(el.clientWidth);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(measure);
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
+  // jsdom lays nothing out: keep the width it was given.
+  useResized(box, (el) => el.clientWidth > 0 && setWidth(el.clientWidth));
 
   const [lo0, hi0] = domain(chart.series.map((s) => s.values));
   const marks = ticks(lo0, hi0);
+  const labels = tickLabels(marks);
   const lo = marks[0] ?? lo0;
   const hi = marks.at(-1) ?? hi0;
-  const left = 8 + Math.max(...marks.map((m) => tick(m).length)) * 7;
-  const plotW = Math.max(1, width - left - RIGHT);
-  const plotH = HEIGHT - TOP - BOTTOM;
+  const left = PLOT.gap * 2 + Math.max(...labels.map((l) => l.length)) * PLOT.char;
+  const plotW = Math.max(1, width - left - PLOT.right);
+  const plotH = PLOT.height - PLOT.top - PLOT.bottom;
   const n = chart.categories.length;
   const x = (j: number) => left + (n === 1 ? plotW / 2 : (j * plotW) / (n - 1));
-  const y = (v: number) => TOP + ((hi - v) / (hi - lo)) * plotH;
+  const y = (v: number) => PLOT.top + ((hi - v) / (hi - lo)) * plotH;
 
   const path = (vs: (number | null)[]) => {
     let d = "";
@@ -212,10 +267,22 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
     return d.trim();
   };
 
-  const named = labelled(n, Math.max(1, Math.floor(plotW / LABEL_ROOM)));
-  const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
+  const named = labelled(n, Math.max(1, Math.floor(plotW / PLOT.label)));
+  const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
     const j = n === 1 ? 0 : Math.round(((px - left) / plotW) * (n - 1));
+    setAt(Math.min(n - 1, Math.max(0, j)));
+  };
+  const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
+    const to: Record<string, number> = {
+      ArrowLeft: (at ?? n) - 1,
+      ArrowRight: (at ?? -1) + 1,
+      Home: 0,
+      End: n - 1,
+    };
+    const j = to[e.key];
+    if (j === undefined) return;
+    e.preventDefault();
     setAt(Math.min(n - 1, Math.max(0, j)));
   };
 
@@ -223,14 +290,19 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
     <div ref={box} className="relative">
       <svg
         width={width}
-        height={HEIGHT}
+        height={PLOT.height}
         role="img"
-        aria-label={`${name}: ${chart.series.map((s) => s.name).join(", ")}, ${chart.categories[0] ?? ""} to ${chart.categories.at(-1) ?? ""}. Choose Table for every number.`}
-        className="block touch-pan-y"
+        // A stop for the keyboard: the arrow keys move along the categories.
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the arrow keys read each point
+        tabIndex={0}
+        aria-label={`${name}: ${chart.series.map((s) => s.name).join(", ")}, ${chart.categories[0] ?? ""} to ${chart.categories.at(-1) ?? ""}. Arrow keys read each point; Table shows every number.`}
+        className="block touch-pan-y rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onPointerMove={onMove}
         onPointerLeave={() => setAt(null)}
+        onKeyDown={onKey}
+        onBlur={() => setAt(null)}
       >
-        {marks.map((m) => (
+        {marks.map((m, k) => (
           <g key={m}>
             <line
               x1={left}
@@ -241,28 +313,32 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
               strokeWidth={1}
             />
             <text
-              x={left - 8}
+              x={left - PLOT.gap}
               y={y(m) + 4}
               textAnchor="end"
               fontSize={11}
               fill="var(--muted-foreground)"
             >
-              {tick(m)}
+              {labels[k]}
             </text>
           </g>
         ))}
-        {named.map((j) => (
-          <text
-            key={j}
-            x={x(j)}
-            y={HEIGHT - 8}
-            fontSize={11}
-            fill="var(--muted-foreground)"
-            textAnchor={n > 1 && j === 0 ? "start" : n > 1 && j === n - 1 ? "end" : "middle"}
-          >
-            {chart.categories[j]}
-          </text>
-        ))}
+        {named.map((j) => {
+          const cat = chart.categories[j] ?? "";
+          return (
+            <text
+              key={j}
+              x={x(j)}
+              y={PLOT.height - 8}
+              fontSize={11}
+              fill="var(--muted-foreground)"
+              textAnchor={anchor(j, n)}
+            >
+              {cat === clipped(cat) ? null : <title>{cat}</title>}
+              {clipped(cat)}
+            </text>
+          );
+        })}
         {chart.series.map((s, i) => (
           <g key={s.name}>
             <path
@@ -270,11 +346,12 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
               fill="none"
               stroke={SERIES[i]}
               strokeWidth={2}
+              strokeDasharray={DASH[i]}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
             {s.values.map((v, j) =>
-              v !== null && (n <= MARKED || j === n - 1 || s.values[j - 1] == null) ? (
+              v !== null && (n <= PLOT.marked || j === n - 1 || s.values[j - 1] == null) ? (
                 <circle
                   // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
                   key={j}
@@ -294,8 +371,8 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
             <line
               x1={x(at)}
               x2={x(at)}
-              y1={TOP}
-              y2={TOP + plotH}
+              y1={PLOT.top}
+              y2={PLOT.top + plotH}
               stroke="var(--muted-foreground)"
               strokeWidth={1}
               strokeDasharray="2 3"
@@ -318,17 +395,28 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
         ) : null}
       </svg>
       {at !== null ? <Tip chart={chart} at={at} x={x(at)} width={width} /> : null}
+      {/* What the tip shows, said: the tip itself is drawn for the eye. */}
+      <p role="status" className="sr-only">
+        {at === null ? "" : pointText(chart, at)}
+      </p>
     </div>
   );
 }
 
-/** What hovering a category says: its name and every series' value there. */
+/** A category's values in words: "3 Dec: Researcher 61,000, Triage 25,000". */
+function pointText(chart: Chart, at: number): string {
+  const vs = chart.series.map((s) => `${s.name} ${number(s.values[at] ?? null) || "none"}`);
+  return `${chart.categories[at] ?? ""}: ${vs.join(", ")}`;
+}
+
+/** What a hovered category shows: its name and every series' value there. */
 function Tip({ chart, at, x, width }: { chart: Chart; at: number; x: number; width: number }) {
   // Beside the guide, on whichever side has room.
   const right = x > width / 2;
   return (
     <div
-      role="tooltip"
+      aria-hidden
+      data-tip
       className="pointer-events-none absolute top-2 rounded-lg bg-foreground px-2.5 py-2 text-xs text-background"
       style={right ? { right: width - x + 10 } : { left: x + 10 }}
     >
@@ -346,15 +434,4 @@ function Tip({ chart, at, x, width }: { chart: Chart; at: number; x: number; wid
       ))}
     </div>
   );
-}
-
-function columnsOf(chart: Chart): string[] {
-  return ["", ...chart.series.map((s) => s.name)];
-}
-
-function rowsOf(chart: Chart): string[][] {
-  return chart.categories.map((c, j) => [
-    c,
-    ...chart.series.map((s) => number(s.values[j] ?? null)),
-  ]);
 }

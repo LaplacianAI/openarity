@@ -330,3 +330,66 @@ func TestAFieldWithAnInvisibleLabelIsRefused(t *testing.T) {
 		t.Errorf("show = %v", err)
 	}
 }
+
+// bigChart is a Chart at its caps, 50 long categories by four series: within
+// what a surface may be, and more as words than one message holds.
+var bigChart = func() string {
+	cats := make([]string, 50)
+	vals := make([]string, 50)
+	for i := range cats {
+		cats[i] = fmt.Sprintf(`"%s %02d"`, strings.Repeat("c", 60), i)
+		vals[i] = "123456.78"
+	}
+	var series []string
+	for i := range 4 {
+		series = append(series, fmt.Sprintf(`{"name":"Series %d","values":[%s]}`, i+1, strings.Join(vals, ",")))
+	}
+	return `{"components":[{"id":"root","component":"Chart","kind":"line","categories":[` + strings.Join(cats, ",") +
+		`],"series":[` + strings.Join(series, ",") + `]}]}`
+}()
+
+const smallChart = `{"components":[{"id":"root","component":"Chart","kind":"bar","title":"Spend","unit":"USD",` +
+	`"categories":["Triage","Digest"],"series":[{"name":"Spend","values":[12,41.5]}]}]}`
+
+// A chart reaches a channel as its numbers in words, a line a category, and
+// the dashboard as the Chart itself; it asks nothing, so the turn goes on.
+func TestOnAChannelAChartIsSaidAsItsNumbers(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	got, err := f.show(t, smallChart)
+	if err != nil || got != shownDone {
+		t.Fatalf("show = %q, %v", got, err)
+	}
+	if len(f.store.replies) != 1 || f.store.replies[0].Text != "Spend (USD)\nTriage: 12\nDigest: 41.5" {
+		t.Fatalf("replies = %+v", f.store.replies)
+	}
+	ev, ok := f.notes[0].payload.(stream.UI)
+	if !ok || !strings.Contains(string(ev.Spec), `"component":"Chart","kind":"bar"`) {
+		t.Errorf("the event is %+v", f.notes[0].payload)
+	}
+}
+
+// A chart whose words are more than one message holds is refused on a
+// channel, as too long, and drawn whole on the dashboard.
+func TestAChartLongerThanAMessageIsRefusedOnAChannelAndShownOnTheDashboard(t *testing.T) {
+	f := newReplyFixture(toChannel)
+	if _, err := f.show(t, bigChart); err == nil || !strings.Contains(err.Error(), "as text it is") {
+		t.Errorf("show on a channel = %v, want it refused as too long", err)
+	}
+	if len(f.notes) != 0 || len(f.store.replies) != 0 {
+		t.Errorf("notes %v, replies %v; a refused chart leaves nothing", f.notes, f.store.replies)
+	}
+	d := newReplyFixture(toDashboard)
+	if _, err := d.show(t, bigChart); err != nil || len(d.notes) != 1 {
+		t.Errorf("show on the dashboard = %v, notes %+v; want it shown", err, d.notes)
+	}
+}
+
+// The model is told a Chart's shape and its caps, as the catalogue checks them.
+func TestShowDescribesAChart(t *testing.T) {
+	d := tool(t, newReplyFixture(toDashboard).build(t), ShowToolName).Description
+	for _, want := range []string{"Chart {kind: bar", "series: [{name, values:", "at most 4 series and 50 categories"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("description lacks %q:\n%s", want, d)
+		}
+	}
+}

@@ -97,10 +97,10 @@ func (s Surface) chart(c component) string {
 	if u := oneLine(c.Unit); u != "" {
 		head = strings.TrimSpace(head + " (" + u + ")")
 	}
-	names, _ := s.cellsOf(*c.Categories)
+	names, _ := s.categories(c)
 	values := make([][]float64, len(c.Series))
 	for i, sr := range c.Series {
-		values[i], _ = s.numbersOf(*sr.Values)
+		values[i], _ = s.values(sr)
 	}
 	var lines []string
 	if head != "" {
@@ -109,7 +109,7 @@ func (s Surface) chart(c component) string {
 	for j, name := range names {
 		var parts []string
 		for i, sr := range c.Series {
-			n := strconv.FormatFloat(values[i][j], 'f', -1, 64)
+			n := figure(values[i][j])
 			if len(c.Series) > 1 {
 				n = oneLine(sr.Name) + " " + n
 			}
@@ -118,6 +118,15 @@ func (s Surface) chart(c component) string {
 		lines = append(lines, oneLine(name)+": "+strings.Join(parts, ", "))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// figure is a Chart's value in words: every digit (1e15 at most), and a
+// zero never signed.
+func figure(v float64) string {
+	if v == 0 {
+		v = 0
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 // choice asks a question with numbered options, answered by number: the
@@ -156,44 +165,41 @@ func (s Surface) str(v *str) string {
 	return out
 }
 
-// cellsOf is a Chart's categories: the list written, or the one its pointer
+// categories is a Chart's names: the list written, or the one its pointer
 // finds, each text, a number or true or false.
-func (s Surface) cellsOf(c cells) ([]string, bool) {
-	if c.Path == "" {
-		out := make([]string, len(c.Lit))
-		for i, x := range c.Lit {
-			out[i] = string(x)
+func (s Surface) categories(c component) ([]string, bool) {
+	return resolve(s, *c.Categories, scalar,
+		func(x cell) string { return string(x) })
+}
+
+// values is a series' numbers: the list written, or the one its pointer
+// finds, numbers alone.
+func (s Surface) values(sr series) ([]float64, bool) {
+	return resolve(s, *sr.Values, func(x any) (float64, bool) {
+		f, ok := x.(float64)
+		return f, ok
+	}, func(x number) float64 { return float64(x) })
+}
+
+// resolve is a list as a Chart reads it: the one written, each item as
+// written, or the one its pointer finds in the data model, each item as
+// found, refused if one is not what the list holds.
+func resolve[T, U any](s Surface, l list[T], found func(any) (U, bool), written func(T) U) ([]U, bool) {
+	if l.Path == "" {
+		out := make([]U, len(l.Lit))
+		for i, x := range l.Lit {
+			out[i] = written(x)
 		}
 		return out, true
 	}
-	found, ok := s.find(c.Path)
-	list, isList := found.([]any)
+	at, ok := s.find(l.Path)
+	items, isList := at.([]any)
 	if !ok || !isList {
 		return nil, false
 	}
-	out := make([]string, len(list))
-	for i, x := range list {
-		if out[i], ok = scalar(x); !ok {
-			return nil, false
-		}
-	}
-	return out, true
-}
-
-// numbersOf is a series' values: the list written, or the one its pointer
-// finds, numbers alone.
-func (s Surface) numbersOf(n numbers) ([]float64, bool) {
-	if n.Path == "" {
-		return n.Lit, true
-	}
-	found, ok := s.find(n.Path)
-	list, isList := found.([]any)
-	if !ok || !isList {
-		return nil, false
-	}
-	out := make([]float64, len(list))
-	for i, x := range list {
-		if out[i], ok = x.(float64); !ok {
+	out := make([]U, len(items))
+	for i, x := range items {
+		if out[i], ok = found(x); !ok {
 			return nil, false
 		}
 	}

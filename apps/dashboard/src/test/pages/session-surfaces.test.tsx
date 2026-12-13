@@ -726,7 +726,8 @@ describe("a chart a run shows", () => {
       within(table)
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
-    ).toEqual(["", "Researcher", "Triage"]);
+    ).toEqual(["Category", "Researcher", "Triage"]);
+    expect(table).toHaveAccessibleName("Tokens a day, as a table");
     expect(within(table).getAllByRole("row")[2]).toHaveTextContent("2 Dec90,00031,000");
     expect(within(table).getByRole("cell", { name: "90,000" })).toHaveClass("text-right");
     await user.click(within(chart).getByRole("button", { name: "Chart" }));
@@ -740,15 +741,21 @@ describe("a chart a run shows", () => {
     const legend = within(chart).getByRole("list", { name: "Legend" });
     const keys = within(legend).getAllByRole("listitem");
     expect(keys.map((k) => k.textContent)).toEqual(["Researcher", "Triage"]);
-    expect(
-      keys.map((k) => (k.querySelector("[aria-hidden]") as HTMLElement).style.background),
-    ).toEqual(["var(--series-1)", "var(--series-2)"]);
+    // Each key is drawn as its line is, colour and dash, so two lines differ without colour.
+    const swatch = (k: HTMLElement) => k.querySelector("line") as SVGLineElement;
+    expect(keys.map((k) => swatch(k).getAttribute("stroke"))).toEqual([
+      "var(--series-1)",
+      "var(--series-2)",
+    ]);
+    expect(keys.map((k) => swatch(k).getAttribute("stroke-dasharray"))).toEqual([null, "6 3"]);
     const img = within(chart).getByRole("img", {
-      name: "Tokens a day: Researcher, Triage, 1 Dec to 3 Dec. Choose Table for every number.",
+      name: "Tokens a day: Researcher, Triage, 1 Dec to 3 Dec. Arrow keys read each point; Table shows every number.",
     });
     const paths = img.querySelectorAll("path");
     expect(paths).toHaveLength(2);
     expect(paths[0]).toHaveAttribute("stroke", "var(--series-1)");
+    expect(paths[0]).not.toHaveAttribute("stroke-dasharray");
+    expect(paths[1]).toHaveAttribute("stroke-dasharray", "6 3");
     // Three points: a move and two lines; the peak is the highest point drawn.
     const ys = (paths[0]?.getAttribute("d") ?? "").split(" ").map((p) => Number(p.split(",")[1]));
     expect(ys).toHaveLength(3);
@@ -761,10 +768,74 @@ describe("a chart a run shows", () => {
     const img = within(chart).getByRole("img");
     // The plot runs from its left margin to 640 less its right; the last category is at its right end.
     fireEvent.pointerMove(img, { clientX: 630 });
-    const tip = within(chart).getByRole("tooltip");
+    const tip = chart.querySelector("[data-tip]");
     expect(tip).toHaveTextContent("3 DecResearcher61,000Triage25,000");
+    expect(tip).toHaveAttribute("aria-hidden");
+    expect(within(chart).getByRole("status")).toHaveTextContent(
+      "3 Dec: Researcher 61,000, Triage 25,000",
+    );
     fireEvent.pointerLeave(img);
-    expect(within(chart).queryByRole("tooltip")).toBeNull();
+    expect(chart.querySelector("[data-tip]")).toBeNull();
+    expect(within(chart).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("reads each point with the arrow keys, and stops when focus leaves", async () => {
+    page({ frames: shown(TOKENS, true) });
+    const chart = await screen.findByRole("group", { name: "Tokens a day" });
+    const user = userEvent.setup();
+    // Past the view's two buttons, the chart is the next stop.
+    await user.click(within(chart).getByRole("button", { name: "Chart" }));
+    await user.tab();
+    await user.tab();
+    const img = within(chart).getByRole("img");
+    expect(img).toHaveFocus();
+    const said = within(chart).getByRole("status");
+    expect(said).toBeEmptyDOMElement();
+    await user.keyboard("{ArrowRight}");
+    expect(said).toHaveTextContent("1 Dec: Researcher 38,000, Triage 27,000");
+    await user.keyboard("{ArrowRight}");
+    expect(said).toHaveTextContent("2 Dec: Researcher 90,000, Triage 31,000");
+    await user.keyboard("{End}");
+    expect(said).toHaveTextContent("3 Dec:");
+    await user.keyboard("{ArrowRight}");
+    expect(said).toHaveTextContent("3 Dec:");
+    await user.keyboard("{Home}");
+    expect(said).toHaveTextContent("1 Dec:");
+    await user.keyboard("{ArrowLeft}");
+    expect(said).toHaveTextContent("1 Dec:");
+    expect(chart.querySelector("[data-guide]")).not.toBeNull();
+    await user.tab();
+    expect(said).toBeEmptyDOMElement();
+    expect(chart.querySelector("[data-guide]")).toBeNull();
+  });
+
+  it("starts from the last point when the first key pressed is the left arrow", async () => {
+    page({ frames: shown(TOKENS, true) });
+    const chart = await screen.findByRole("group", { name: "Tokens a day" });
+    const img = within(chart).getByRole("img");
+    fireEvent.keyDown(img, { key: "ArrowLeft" });
+    expect(within(chart).getByRole("status")).toHaveTextContent("3 Dec:");
+  });
+
+  it("clips a long category on the axis, keeping it whole in its title", async () => {
+    const long = "A category name far too long for an axis";
+    page({
+      frames: shown(
+        chartOf({
+          kind: "line",
+          categories: ["Mon", long],
+          series: [{ name: "Runs", values: [1, 2] }],
+        }),
+        true,
+      ),
+    });
+    const chart = await screen.findByRole("group", { name: "Line chart" });
+    const labels = [...chart.querySelectorAll("svg text")].map((t) => t.textContent ?? "");
+    const clippedLabel = labels.find((l) => l.startsWith("A category"));
+    expect(clippedLabel).toBe(`${long}A category…`);
+    const title = chart.querySelector("svg text title");
+    expect(title).toHaveTextContent(long);
+    expect(labels).toContain("Mon");
   });
 
   it("folds bars past ten to show all of them", async () => {
@@ -783,6 +854,9 @@ describe("a chart a run shows", () => {
     expect(within(chart).getAllByRole("listitem")).toHaveLength(10);
     await userEvent.setup().click(within(chart).getByRole("button", { name: "Show all 12" }));
     expect(within(chart).getAllByRole("listitem")).toHaveLength(12);
+    // The button is gone, so focus moves to the bars rather than the page.
+    expect(within(chart).queryByRole("button", { name: /Show all/ })).toBeNull();
+    expect(within(chart).getAllByRole("listitem")[0]?.closest("[tabindex]")).toHaveFocus();
   });
 
   it("draws a bar below zero leftward from the baseline", async () => {

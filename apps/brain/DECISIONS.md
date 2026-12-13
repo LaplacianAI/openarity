@@ -11,8 +11,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Chart is bars or a line, four series and 50 categories at most, one axis:
   our own rather than a Vega-Lite spec, because it is checked like every
   other part and its words (a line a category) are exact for any chat. Adding
-  a component keeps the catalog's id, since a renderer that does not know one
-  shows its words.
+  a component keeps the catalog's id: a channel is always sent the surface's
+  words, every number of a Chart included, and the dashboard ships in the
+  brain's binary, so it knows every component the brain takes. A dashboard
+  page left open across an upgrade shows a part it does not know as the
+  strings and numbers it holds, with "Reload to update".
   Unknown components and fields are refused, every binding must resolve, and
   what is stored is re-encoded from what was checked, with hidden characters
   removed. It is given to every run that tells a person things: on a
