@@ -135,8 +135,14 @@ type handle interface {
 type softLines struct {
 	budget int64
 	maxOut int64
-	// steps is the run's MaxSteps, set before it starts; zero asks nothing.
+	// steps is the agent's whole MaxSteps, set before the run starts; zero
+	// asks nothing. The wrap-up is asked against it, by the run's overall
+	// step.
 	steps int
+	// stepsBefore is the steps the run took in its earlier executions, set
+	// before it starts: its steps are numbered on from them (numbered), and
+	// this execution's first step is the one after them (firstStep).
+	stepsBefore int
 	// wrote is the most one of the run's calls has written: what an answer
 	// is measured by, rather than the model's max_tokens, which is often far
 	// more than any answer and would wrap a run up with much of its budget
@@ -212,6 +218,29 @@ func (l *softLines) spent(spent int64, e agent.UsageEvent) *wrapUpPayload {
 	return &wrapUpPayload{Reason: "budget", Left: left}
 }
 
+// numbered is e with its step counted from the run's first execution, not
+// this one's: the SDK numbers each execution's steps from 1.
+func (l *softLines) numbered(e agent.Event) agent.Event {
+	if l == nil || l.stepsBefore == 0 {
+		return e
+	}
+	switch e := e.(type) {
+	case agent.StepEvent:
+		e.Step += l.stepsBefore
+		return e
+	case agent.SkippedEvent:
+		e.Step += l.stepsBefore
+		return e
+	}
+	return e
+}
+
+// firstStep is whether the latest step is this execution's first: a
+// resumed run's is the one after its earlier executions'.
+func (l *softLines) firstStep() bool {
+	return l.step-l.stepsBefore == 1
+}
+
 // stepped is called as each step starts. It returns the wrap-up to record
 // when this step is stepsLeft from the run's last. A run of so few steps that
 // the ask would refuse its tools almost at once is never asked.
@@ -246,7 +275,7 @@ func (l *softLines) nudge(ctx context.Context) {
 	// which leaves the book: nothing to restore. A note carried is kept in
 	// the transcript; compaction may later fold it into a summary, long
 	// after the model has read it.
-	if l.step == 1 && l.nudger.claimOpening() {
+	if l.firstStep() && l.nudger.claimOpening() {
 		_ = run.Note(openingNote)
 		return
 	}

@@ -10,9 +10,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   catalog lacks (so the catalog is ours, `urn:openarity:a2ui:catalog:1`).
   Unknown components and fields are refused, every binding must resolve, and
   what is stored is re-encoded from what was checked, with hidden characters
-  removed. It is given only to runs that answer a channel: the dashboard
-  draws no surface yet and is sent no text, so a surface there would reach
-  nobody. A ChoicePicker or TextField does not park the run: the tool tells
+  removed. It is given to every run that tells a person things: on a
+  channel it is also posted as a reply, and the dashboard draws it from the
+  `ui` event on the stream (PR 4b, with the renderer, so no surface reached
+  a dashboard that could not draw it). A schedule's or a watcher's run has
+  nobody to tell and gets none, and nor does the builder, whose page reads
+  a run's answer rather than the stream. A ChoicePicker or TextField does not park the run: the tool tells
   the model to end its turn, and the person's next message, which any
   message in that chat can be, answers it; parking waits for tappable
   answers, and a surface asks one thing at most. It shares reply's limit of ten things a
@@ -2509,6 +2512,39 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the catch-up as well, and the catch-up writes the root's events through
   it: an event's seq is the run's last plus one, so a side answer writing
   beside a second writer could collide with it.
+
+- **A resumed run's steps go on from its last.** The SDK numbers each
+  execution's steps from 1 and counts `MaxSteps` per execution, so a
+  resumed run showed step 1 again and got its agent's whole limit again.
+  On every resume (a restart, an approval, an answer, a wait for room or
+  for a delegate) the brain reads the last recorded step (`LastStep`),
+  adds it to every step and skipped event the recorder writes
+  (`softLines.numbered`), and gives the SDK what is left
+  (`remainingSteps`). The limit so counts across all of a run's
+  executions: a run resumed at 18 of 20 has two.
+
+  What is left is never less than the run's pattern starts with
+  (`leastSteps`): one for ReAct and ReWOO, two for Plan, three for
+  `Reflection(1)`, which refuse fewer. That floor is a small grace: a
+  step can read "21 of 20", and each resume past the limit grants that
+  many more. The wrap-up is asked when the overall step reaches the limit
+  less `stepsLeft`, so a run resumed at 18 of 20 is first asked at 19,
+  one step later than a run never stopped. Rejected: more grace than the
+  floor; a person raises the agent's limit.
+
+  The cost falls on small limits: every wait spends steps, and a limit of
+  3 or less is never asked to wrap up (`stepped` skips it), so it may end
+  at `ErrMaxSteps`. ReWOO refuses a plan longer than what is left as
+  `ErrMaxSteps`, which it answers as no plan: a skipped event, then an
+  answer with no evidence.
+
+  Left as they were: runs recorded before this keep their per-execution
+  numbering, so `LastStep` undercounts them; and within one execution, a
+  turn a message continues (`SteerContinuations`) runs the pattern again,
+  numbered from 1 and with its whole `MaxSteps` again.
+
+  The opening note keys on this execution's first step (`firstStep`), as
+  a resumed run opens nothing.
 
 ## Skills, full descriptions
 

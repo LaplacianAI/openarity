@@ -273,11 +273,14 @@ ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 -- whose owner is asked in the chat it posts to; but not one in its own
 -- conversation on the dashboard (triggers names it 'trigger:<id>'), where
 -- nobody writes and no chat of theirs is, so nothing could answer it.
+-- no_channel is a conversation the API or the CLI began: read on its stream,
+-- with no chat to tap a choice in.
 -- name: GetReplyReach :one
 SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL
         AND (s.channel_id IS NULL OR ch.provider = 'dashboard'
              OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))))::bool AS answers,
        (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,
+       (s.channel_id IS NULL)::bool AS no_channel,
        ((s.channel_id IS NULL OR ch.provider = 'dashboard'
          OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)))
         AND s.provider_ref IS DISTINCT FROM 'trigger:' || coalesce(s.schedule_id, s.watcher_id)::text)::bool AS asks
@@ -337,16 +340,18 @@ SELECT greatest(0,
 -- stream (GetReplyReach's streamed), where the event is the delivery, every
 -- one. One whose post failed was put in the
 -- delegate's answer instead, so the parent passes it on. What it showed
--- (show) is told on a channel only, as the text its reply carries, without
--- the agent's name the post puts before it.
+-- (show) on a channel is the text its reply carries, without the agent's
+-- name the post puts before it; on a stream, which posts no reply, it is the
+-- surface itself (spec), which the caller puts into words.
 -- name: ListRunSaid :many
-SELECT (CASE
+SELECT coalesce(CASE
           WHEN e.kind = 'ui' AND r.parent_run_id IS NOT NULL
                AND left(rp.text, length(r.agent_name) + 2) = r.agent_name || ': '
             THEN substr(rp.text, length(r.agent_name) + 3)
           WHEN e.kind = 'ui' THEN rp.text
           ELSE e.payload->>'text'
-        END)::text AS text
+        END, '')::text AS text,
+       (CASE WHEN e.kind = 'ui' AND rp.id IS NULL THEN e.payload->'spec' END)::jsonb AS spec
 FROM run_events e
 JOIN runs r ON r.id = e.run_id
 JOIN runs root ON root.id = r.root_run_id
@@ -354,8 +359,7 @@ JOIN sessions s ON s.id = root.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
 LEFT JOIN replies rp ON rp.run_id = e.run_id AND rp.event_seq = e.seq
 WHERE e.run_id = sqlc.arg('run_id')::uuid AND e.kind IN ('said', 'ui')
-  AND (rp.id IS NOT NULL
-       OR (e.kind = 'said' AND (s.channel_id IS NULL OR ch.provider = 'dashboard')))
+  AND (rp.id IS NOT NULL OR s.channel_id IS NULL OR ch.provider = 'dashboard')
 ORDER BY e.seq;
 
 -- The surface a run showed in a conversation, named as its reply is

@@ -9,6 +9,7 @@ import type {
   ApprovalClass,
   ApprovalScope,
   ApprovalStatus,
+  SessionChoice,
   SessionEnvelope,
   SessionEventFile,
 } from "@/api/types";
@@ -46,6 +47,8 @@ export type Said = {
   pending: boolean;
   /** The run that took it. */
   readBy: string | null;
+  /** The surface it answered by choosing, and the values chosen; null for words typed. */
+  choice: SessionChoice | null;
 };
 
 /** One tool call, and what it returned once it has. */
@@ -91,7 +94,23 @@ export type RunTurn = {
   told: Told[];
   /** What it asked the person and waits on, in the order asked, each once. */
   questions: Question[];
+  /** What it showed the person beyond words, in the order shown, each once. */
+  shown: Shown[];
 };
+
+/** A surface a run showed: the stored A2UI message, and the name a choice answers it by. */
+export type Shown = {
+  runId: string;
+  toolCallId: string;
+  agent: string;
+  /** `<run id>:<seq>`; null where the brain takes no answer to it. */
+  surface: string | null;
+  spec: unknown;
+  at: string;
+};
+
+/** How a surface was answered: the first message that chose in it. */
+export type Chosen = { messageId: string; userId: string; values: string[]; at: string };
 
 /** A question a run asked the person, and how far it has got. */
 export type Question = {
@@ -118,6 +137,8 @@ export type Conversation = {
   runs: Record<string, RunTurn>;
   /** Every request shown, by id. */
   requests: Record<string, Request>;
+  /** Each surface answered by choosing, by its ref: the first answer, which the brain keeps. */
+  choices: Record<string, Chosen>;
   /** Oldest first. A run handed work by another is in its parent, not here. */
   order: Entry[];
 };
@@ -127,6 +148,7 @@ export const empty: Conversation = {
   said: {},
   runs: {},
   requests: {},
+  choices: {},
   order: [],
 };
 
@@ -141,8 +163,17 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
         .map((p) => p.text ?? "")
         .join("");
       const known = c.said[d.id];
+      const ref = d.choice?.surface;
+      const choices =
+        d.choice && ref && !c.choices[ref]
+          ? {
+              ...c.choices,
+              [ref]: { messageId: d.id, userId: d.user_id, values: d.choice.values, at: d.at },
+            }
+          : c.choices;
       return {
         ...next,
+        choices,
         said: {
           ...c.said,
           [d.id]: {
@@ -153,6 +184,7 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
             at: d.at,
             pending: d.state === "pending",
             readBy: known?.readBy ?? null,
+            choice: d.choice ?? null,
           },
         },
         order: known ? c.order : [...c.order, { kind: "said", id: d.id }],
@@ -197,6 +229,7 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
         files: [],
         told: [],
         questions: [],
+        shown: [],
       };
       const runs = { ...c.runs, [run.id]: run };
       if (parent) {
@@ -341,6 +374,27 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
             },
       );
     }
+    case "ui": {
+      const d = env.data;
+      return withRun(next, d.run_id, (r) =>
+        r.shown.some((x) => x.toolCallId === d.tool_call_id)
+          ? r
+          : {
+              ...r,
+              shown: [
+                ...r.shown,
+                {
+                  runId: d.run_id,
+                  toolCallId: d.tool_call_id,
+                  agent: d.agent,
+                  surface: d.surface ?? null,
+                  spec: d.spec,
+                  at: d.at,
+                },
+              ],
+            },
+      );
+    }
     case "asked": {
       const d = env.data;
       return withRun(next, d.run_id, (r) =>
@@ -457,19 +511,37 @@ export function saying(r: RunTurn): string {
  * worked, oldest first: a delegate speaks into the conversation it works for.
  */
 export function toldIn(c: Conversation, run: RunTurn): Told[] {
-  const all: Told[] = [];
+  return inTree(c, run, (r) => r.told);
+}
+
+/**
+ * What a run and the runs it handed work to showed the person, oldest first:
+ * a delegate shows through the conversation it works for.
+ */
+export function shownIn(c: Conversation, run: RunTurn): Shown[] {
+  return inTree(c, run, (r) => r.shown);
+}
+
+/** What a run and the runs it handed work to hold, by f, oldest first. */
+function inTree<T extends { at: string }>(
+  c: Conversation,
+  run: RunTurn,
+  f: (r: RunTurn) => T[],
+): T[] {
+  const all: T[] = [];
   const seen = new Set<string>();
   const walk = (r: RunTurn) => {
     if (seen.has(r.id)) return;
     seen.add(r.id);
-    all.push(...r.told);
+    all.push(...f(r));
     for (const id of r.children) {
       const child = c.runs[id];
       if (child) walk(child);
     }
   };
   walk(run);
-  return all.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  // Stable: what happened in the same instant keeps the order it was walked in.
+  return all.sort(byTime);
 }
 
 /**
@@ -477,17 +549,18 @@ export function toldIn(c: Conversation, run: RunTurn): Told[] {
  * a delegate asks through the conversation it works for.
  */
 export function questionsIn(c: Conversation, run: RunTurn): Question[] {
-  const all: Question[] = [];
-  const seen = new Set<string>();
-  const walk = (r: RunTurn) => {
-    if (seen.has(r.id)) return;
-    seen.add(r.id);
-    all.push(...r.questions);
-    for (const id of r.children) {
-      const child = c.runs[id];
-      if (child) walk(child);
-    }
-  };
-  walk(run);
-  return all.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return inTree(c, run, (r) => r.questions);
 }
+
+/**
+ * A stream time as milliseconds, 0 when it does not read. Never compare the
+ * strings: the brain trims a fraction's trailing zeros, so "…:05Z" sorts
+ * after "…:05.5Z" as text though it came first.
+ */
+export function atMs(at: string): number {
+  const t = Date.parse(at);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/** Oldest first, by when each happened. */
+export const byTime = (a: { at: string }, b: { at: string }): number => atMs(a.at) - atMs(b.at);

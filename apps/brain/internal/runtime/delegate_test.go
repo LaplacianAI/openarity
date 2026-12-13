@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
@@ -28,7 +29,9 @@ type fakeDelegateStore struct {
 	usageRoots []uuid.UUID
 	// said is what any run told its person, as a child's id is not known
 	// before it starts; saidErr fails reading it.
-	said    []string
+	said []string
+	// shown is the surfaces it showed on a stream, as their stored specs.
+	shown   [][]byte
 	saidErr error
 	saidBy  []uuid.UUID
 }
@@ -68,11 +71,18 @@ func (f *fakeDelegateStore) TreeUsage(_ context.Context, rootID uuid.UUID) (db.T
 	return f.usage, nil
 }
 
-func (f *fakeDelegateStore) ListRunSaid(_ context.Context, runID uuid.UUID) ([]string, error) {
+func (f *fakeDelegateStore) ListRunSaid(_ context.Context, runID uuid.UUID) ([]db.ListRunSaidRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.saidBy = append(f.saidBy, runID)
-	return f.said, f.saidErr
+	rows := make([]db.ListRunSaidRow, 0, len(f.said)+len(f.shown))
+	for _, t := range f.said {
+		rows = append(rows, db.ListRunSaidRow{Text: t})
+	}
+	for _, spec := range f.shown {
+		rows = append(rows, db.ListRunSaidRow{Spec: spec})
+	}
+	return rows, f.saidErr
 }
 
 type fakeDelegator struct {
@@ -489,6 +499,34 @@ func TestAChildStartsOnItsOwnBudget(t *testing.T) {
 				t.Errorf("budget = %d, want %d", got, c.want)
 			}
 		})
+	}
+}
+
+// What a delegate showed on a stream, which posted no reply, reaches its
+// parent's report in the words a channel would have been sent; one that no
+// longer reads is left out rather than guessed at.
+func TestADelegatesReportSaysWhatItShowedOnAStream(t *testing.T) {
+	f := newDelegateFixture()
+	surf, err := surface.Parse([]byte(`{"components":[{"id":"root","component":"Table",`+
+		`"columns":["Agent","Spent"],"rows":[["Triage",12]]}]}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := surf.Message("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.store.shown = [][]byte{msg, []byte(`{"not":"a surface"}`)}
+
+	out, err := f.invoke(t, toBilling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "so do not tell them again:\n- Agent | Spent Triage | 12]") {
+		t.Errorf("result =\n%s\nwant the table in words", out)
+	}
+	if strings.Contains(out, "not") && strings.Contains(out, "a surface") {
+		t.Errorf("result =\n%s\nwant the unreadable one left out", out)
 	}
 }
 

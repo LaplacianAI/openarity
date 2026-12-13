@@ -409,16 +409,24 @@ export type Reply = {
 /** POST /teams/{id}/runs. No `agent` asks the team's hub; no `session_id` gives the run a session of its own. */
 /** POST /teams/{id}/sessions and POST …/sessions/{sessionID}/messages: what a person typed on the dashboard. */
 export type SayRequest = {
-  text: string;
+  /** What the person says; absent with a `choice`, which the brain words. */
+  text?: string;
   /** The same for a retry of the same send, so it is one message. */
   key: string;
   /** On a new conversation only: the team's builder answers it, not the hub. */
   builder?: boolean;
+  /**
+   * A tap on a surface a run showed in this conversation: the surface by its
+   * `ui` frame's `surface`, the options chosen by position from 0. It comes
+   * alone, and only in a conversation already begun.
+   */
+  choice?: { surface: string; options: number[] };
 };
 
 /** What became of a message typed on the dashboard. */
 export type Said = {
   session_id: string;
+  /** The message stored; the nil UUID for a choice refused before it was stored. */
   message_id: string;
   /** The run answering it: a new one, or the one already working when steered. */
   run_id?: string;
@@ -427,6 +435,9 @@ export type Said = {
   /** Why no run took it, when none did. */
   unanswered?: string;
 };
+
+/** A surface answered by choosing: the surface by its ref, the values of the options chosen. */
+export type SessionChoice = { surface: string; values: string[] };
 
 /** One part of a message on the session stream. */
 /** A part of a message: its text, or a file sent with it. */
@@ -451,6 +462,8 @@ export type SessionEvent =
         user_id: string;
         parts: SessionEventPart[];
         state?: "pending";
+        /** On a message that answered a surface by choosing: which, and the values chosen. */
+        choice?: SessionChoice;
       };
     }
   | { kind: "message_consumed"; data: { at: string; run_id: string; message_ids: string[] } }
@@ -538,6 +551,19 @@ export type SessionEvent =
   | {
       kind: "said";
       data: { at: string; run_id: string; tool_call_id: string; agent: string; text: string };
+    }
+  | {
+      kind: "ui";
+      data: {
+        at: string;
+        run_id: string;
+        tool_call_id: string;
+        agent: string;
+        /** One A2UI 1.0 message, a createSurface the brain checked before storing it. */
+        spec: unknown;
+        /** The surface's name, `<run id>:<seq>`, which a choice answers it by. */
+        surface?: string;
+      };
     }
   | {
       kind: "asked";

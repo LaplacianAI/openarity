@@ -220,6 +220,7 @@ func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, l
 					continue
 				}
 				r.flush()
+				e = lines.numbered(e)
 				calls.track(e)
 				if s, isStep := e.(agent.StepEvent); isStep {
 					r.step = s.Step

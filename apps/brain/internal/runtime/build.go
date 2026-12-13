@@ -203,14 +203,33 @@ func (b Built) Close() {
 }
 
 func Patterns() []agent.Pattern {
-	return []agent.Pattern{patterns.ReAct(), patterns.Plan(), patterns.ReWOO(), patterns.Reflection(1)}
+	return []agent.Pattern{patterns.ReAct(), patterns.Plan(), patterns.ReWOO(), patterns.Reflection(reflectionCycles)}
 }
 
 // StreamingPatterns are Patterns streaming the model's text as it writes,
 // for the runs a person is waiting on.
 func StreamingPatterns() []agent.Pattern {
 	return []agent.Pattern{
-		patterns.ReActStreaming(), patterns.PlanStreaming(), patterns.ReWOOStreaming(), patterns.ReflectionStreaming(1),
+		patterns.ReActStreaming(), patterns.PlanStreaming(), patterns.ReWOOStreaming(), patterns.ReflectionStreaming(reflectionCycles),
+	}
+}
+
+// reflectionCycles is how many times the Reflection pattern critiques and
+// rewrites its answer.
+const reflectionCycles = 1
+
+// leastSteps is the fewest steps a pattern of Patterns starts with: one to
+// act; Plan's two, to plan and to act; Reflection's one to answer and two a
+// cycle, to critique and rewrite. The SDK refuses fewer; a test runs each
+// pattern to hold this to it.
+func leastSteps(p agent.PatternName) int {
+	switch p { //nolint:exhaustive // every other pattern acts in one step
+	case agent.PatternPlan:
+		return 2
+	case agent.PatternReflection:
+		return 1 + 2*reflectionCycles
+	default:
+		return 1
 	}
 }
 
