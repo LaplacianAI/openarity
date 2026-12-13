@@ -641,13 +641,13 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   and no query of its own. The `compacted` event is the trace's, not state.
 - **Each agent keeps one transcript in a conversation.** Every top-level run
   of an agent in a session continues that agent's transcript there
-  (`runs.transcript`, `session:<id>:agent:<agent>`, chosen by the SQL
-  function `agent_transcript`), so a follow-up sees what the agent's last run
-  read and did, as Claude Code and OpenCode carry a conversation; compaction
-  keeps it bounded. A delegate keeps its own. Conversations from before kept
-  one shared `session:<id>`: the agent of its newest top-level run keeps it,
-  and no stored transcript moves. A hub changed in a conversation starts the
-  new agent's own transcript; it reads what it missed through `history`. A
+  (`runs.transcript`, `session:<id>:agent:<agent>`, chosen by the SQL function
+  `agent_transcript`), so a follow-up sees what the agent's last run read and
+  did, as Claude Code and OpenCode carry a conversation; compaction keeps it
+  bounded. A delegate keeps its own. Conversations from before kept one shared
+  `session:<id>`: the agent of its newest top-level run keeps it, and no
+  stored transcript moves. A hub changed in a conversation starts the new
+  agent's own transcript; it reads what it missed through `history`. A
   transcript has one writer, held by the unique index `runs_one_writer`, so
   one top-level run of an agent works in a session at a time. `POST /runs`
   steers the agent it names when that agent is working there (200 with that
@@ -655,14 +655,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   watcher still steers whatever run works in its conversation, so those have
   one at a time. A message that arrives after a run's last model call starts
   the next run when it finishes, of the same kind. A channel's session takes
-  runs only from its chat, so every answer reaches it. A run writes its place, `transcript_from`, before its
-  first message, so a crash between the two writes it once. A channel's run
-  is told, as text, only what was said since the last run: a group's
-  chatter, which reached no run. Further back it reads with `history`
-  (`runtime/history.go`): the session's messages and its top-level runs'
-  answers, by `session_seq`, bound to the session when the run is built and
-  to the top-level run alone. A message keeps its sender's cleaned display
-  name (`messages.sender_name`), so a group read back has speakers.
+  runs only from its chat, so every answer reaches it. A run writes its place,
+  `transcript_from`, before its first message, so a crash between the two
+  writes it once. A channel's run is told, as text, only what was said since
+  its transcript's last run: a group's chatter, which reached no run. Further
+  back it reads with `history` (`runtime/history.go`): the session's messages
+  and its top-level runs' answers, by `session_seq`, bound to the session when
+  the run is built and to the top-level run alone. A message keeps its
+  sender's cleaned display name (`messages.sender_name`), so a group read back
+  has speakers.
 
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an

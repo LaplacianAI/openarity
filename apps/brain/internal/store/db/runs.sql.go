@@ -19,7 +19,8 @@ WHERE r.session_id = $1::uuid AND r.parent_run_id IS NULL
   AND r.transcript = agent_transcript($1::uuid,
         coalesce($2::uuid,
                  (SELECT a.id FROM team_settings s
-                  JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
+                  JOIN agents a
+                    ON a.id = s.hub_agent_id AND a.team_id = s.team_id
                   WHERE s.team_id = $3::uuid)),
         $2::uuid IS NULL, false)
 ORDER BY r.created_at DESC, r.id DESC

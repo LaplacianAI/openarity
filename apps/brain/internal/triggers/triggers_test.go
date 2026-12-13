@@ -1203,3 +1203,28 @@ func TestTroubleThatNeverPassesCountsAfterAnHour(t *testing.T) {
 		t.Error("a paused schedule still waits on a retry or a next fire")
 	}
 }
+
+// A schedule that names its agent runs it under that agent's own transcript
+// in the schedule's conversation, not the hub's.
+func TestAScheduleOfAnAgentRunsUnderThatAgentsTranscript(t *testing.T) {
+	w := newWorld(t)
+	var agent uuid.UUID
+	w.scan(t, &agent, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'triage', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
+	in := hourly("by triage")
+	in.AgentID = &agent
+	v := w.make(t, in)
+	w.clock = *v.NextFireAt
+
+	if fired, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil || fired != 1 {
+		t.Fatalf("FireDue = %d, %v; want 1", fired, err)
+	}
+	var hub bool
+	var transcript string
+	run := w.onlyRun(t, v.ID)
+	w.scan(t, &hub, `SELECT hub FROM runs WHERE id = $1`, run)
+	w.scan(t, &transcript, `SELECT transcript FROM runs WHERE id = $1`, run)
+	if want := "session:" + v.SessionID.String() + ":agent:" + agent.String(); hub || transcript != want {
+		t.Errorf("hub=%v transcript=%q; want the agent's own, %q", hub, transcript, want)
+	}
+}

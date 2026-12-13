@@ -276,7 +276,8 @@ WHERE r.session_id = sqlc.arg('session_id')::uuid AND r.parent_run_id IS NULL
   AND r.transcript = agent_transcript(sqlc.arg('session_id')::uuid,
         coalesce(sqlc.narg('agent_id')::uuid,
                  (SELECT a.id FROM team_settings s
-                  JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
+                  JOIN agents a
+                    ON a.id = s.hub_agent_id AND a.team_id = s.team_id
                   WHERE s.team_id = sqlc.arg('team_id')::uuid)),
         sqlc.narg('agent_id')::uuid IS NULL, false)
 ORDER BY r.created_at DESC, r.id DESC

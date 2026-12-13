@@ -335,7 +335,8 @@ compacted: older turns are folded into a summary, and recent ones are kept
 word for word.
 
 If the team changes its hub agent, the new one starts a transcript of its own
-in the conversation, and is shown what was said there before it.
+in the conversation. Its first run there is shown only the latest messages,
+at most 20 as below, and reads further back with its `history` tool.
 
 In a group, most messages are not addressed to the bot and start no run. The
 next run is shown those that came since its agent's last run there finished,

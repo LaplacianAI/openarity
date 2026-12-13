@@ -12,8 +12,10 @@ const (
 
 // The one-writer index is built only on data that keeps the rule: two working
 // runs on one transcript stop the migration, named, and leave no index; once
-// one of them finishes it goes on, and an INVALID index left by a failed build
-// is replaced rather than taken as done.
+// one of them finishes it goes on. An INVALID index a failed build left, of
+// either index the migration makes, is replaced rather than taken as done.
+// The failed builds are real ones, so no role beyond the migration's own is
+// needed.
 func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 	s := migrationStore(t)
 	p, err := s.provider()
@@ -30,11 +32,11 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 		t.Fatalf("transcripts %v and %v; want one, to clash", deref(first.Transcript), deref(second.Transcript))
 	}
 
-	index := func() (exists, valid, unique bool) {
+	index := func(name string) (exists, valid, unique bool) {
 		t.Helper()
 		err := s.pool.QueryRow(t.Context(), `
 			SELECT count(*) > 0, coalesce(bool_and(indisvalid), false), coalesce(bool_and(indisunique), false)
-			FROM pg_index WHERE indexrelid = to_regclass('runs_one_writer')`).Scan(&exists, &valid, &unique)
+			FROM pg_index WHERE indexrelid = to_regclass($1)`, name).Scan(&exists, &valid, &unique)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,23 +47,35 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), *first.Transcript) {
 		t.Fatalf("UpTo with two working runs on %s: %v; want it refused, naming the transcript", *first.Transcript, err)
 	}
-	if exists, _, _ := index(); exists {
+	if exists, _, _ := index("runs_one_writer"); exists {
 		t.Fatal("a refused migration left runs_one_writer behind")
 	}
 
-	// A build that failed part way leaves an INVALID index of the same name.
-	if _, err := s.pool.Exec(t.Context(), `CREATE INDEX runs_one_writer ON runs (transcript)`); err != nil {
-		t.Fatal(err)
+	// Builds that failed part way, as a crash or a clash leaves them: the
+	// unique one on the duplicates themselves, the other on a row its
+	// expression cannot index. Both stay behind, INVALID.
+	if _, err := s.pool.Exec(t.Context(), `CREATE UNIQUE INDEX CONCURRENTLY runs_one_writer ON runs (transcript)
+		WHERE parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')`); err == nil {
+		t.Fatal("a unique build over the duplicates succeeded")
 	}
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'runs_one_writer'::regclass`); err != nil {
-		t.Fatal(err)
+	if _, err := s.pool.Exec(t.Context(), `CREATE INDEX CONCURRENTLY runs_transcript_newest
+		ON runs ((1 / (length(transcript) - length(transcript))))`); err == nil {
+		t.Fatal("a build dividing by zero succeeded")
 	}
+	for _, name := range []string{"runs_one_writer", "runs_transcript_newest"} {
+		if exists, valid, _ := index(name); !exists || valid {
+			t.Fatalf("%s exists=%v valid=%v after a failed build; want an INVALID one left", name, exists, valid)
+		}
+	}
+
 	settle(t, s, second.ID)
 	if _, err := p.UpTo(t.Context(), oneWriterPerTranscript); err != nil {
 		t.Fatalf("UpTo once one run finished: %v", err)
 	}
-	if exists, valid, unique := index(); !exists || !valid || !unique {
+	if exists, valid, unique := index("runs_one_writer"); !exists || !valid || !unique {
 		t.Errorf("runs_one_writer exists=%v valid=%v unique=%v; want a valid unique index", exists, valid, unique)
+	}
+	if exists, valid, _ := index("runs_transcript_newest"); !exists || !valid {
+		t.Errorf("runs_transcript_newest exists=%v valid=%v; want a valid index", exists, valid)
 	}
 }
