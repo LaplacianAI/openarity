@@ -58,7 +58,8 @@ tell() {
 }
 # A step that failed while the deploy went on, which the caller sees as well
 # as the log. Over SSH the caller's log is public: fixed text only, never what
-# compose, curl or the brain printed.
+# compose, curl or the brain printed. CI's deploy step reads each warning: line
+# as an annotation for the run's summary.
 warn() {
 	say "warning: $*" >&2
 	if [ "$quiet" = 1 ]; then say "warning: $*" >&4; fi
