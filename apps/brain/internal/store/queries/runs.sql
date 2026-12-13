@@ -224,9 +224,9 @@ RETURNING id;
 -- be in the run's session: a message from another conversation inserts nothing
 -- and the caller gets pgx.ErrNoRows. A run started for steers that arrived too
 -- late for the run they were meant for has no message, and passes null.
--- Callers ask ActiveSessionRun first, under the session's lock, and start
--- this only when no run works in the conversation, so runs_one_writer never
--- refuses it.
+-- runs_one_writer never refuses it: a message's run starts only when
+-- ActiveSessionRun, asked under the session's lock, finds none working, and a
+-- follow-up is made in the transaction that finishes the run before it.
 -- name: CreateChannelRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, message_id, reply_to_channel, transcript)
@@ -254,10 +254,14 @@ RETURNING *;
 -- The top-level run working in this conversation now, of any kind and any
 -- agent's. The paths that start runs for a channel's or a trigger's
 -- conversation ask this, not ActiveAgentRun, so those conversations have one
--- working at a time; POST /runs asks per agent. Read it only while holding the session's lock (EnsureSession or LockSession):
--- every path that makes a top-level run terminal takes that lock first, so
--- what this returns cannot finish, and no follow-up can appear, before the
--- caller commits. No run, no row.
+-- working at a time; POST /runs asks per agent. Read it while holding the
+-- session's lock (EnsureSession or LockSession): every path that makes a
+-- top-level run terminal takes that lock first, so what this returns cannot
+-- finish, and no follow-up can appear, before the caller commits. A trigger's
+-- firer holds the trigger's row and the team's trigger lock instead: nobody
+-- writes in a trigger's conversation, and a run finishing there ends and makes
+-- its follow-up in one commit, so the firer sees the one or the other. No
+-- run, no row.
 -- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')
@@ -448,11 +452,11 @@ UPDATE runs SET transcript_from = sqlc.arg('position')::int
 WHERE id = sqlc.arg('id')::uuid AND transcript_from IS NULL;
 
 -- What a session's people said since the previous top-level run on this run's
--- transcript finished, for this one: every message but a tap's answer and
--- this run's own, which is its input. In a group most of them started no run
--- at all. Another agent's run does not cut it short, since what that one read
--- is in its transcript, not in this one. Newest first, at most turns; with no
--- previous run, the latest.
+-- transcript finished, for this one: every message but one read as an answer
+-- (a tap, or a typed reply to a request) and this run's own, which is its
+-- input. In a group most of them started no run at all. Another agent's run
+-- does not cut it short, since what that one read is in its transcript, not
+-- in this one. Newest first, at most turns; with no previous run, the latest.
 -- name: ListMessagesSinceLastRun :many
 SELECT m.text, m.received_at AS at,
        coalesce(nullif(m.sender_name, ''), u.email, '')::text AS author,
