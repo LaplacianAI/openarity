@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -106,6 +107,110 @@ func TestAnAnswerIsAPostAndASilentOneIsNot(t *testing.T) {
 	finished := scalar[int64](t, s, `SELECT session_seq FROM run_events WHERE run_id = $1 AND kind = 'finished'`, answers.ID)
 	if posts[0].SessionSeq != finished {
 		t.Errorf("the answer is at %d; want %d, its finished event's place", posts[0].SessionSeq, finished)
+	}
+}
+
+// A run that ends cancelled keeps no answer, even with words in its output:
+// it was stopped on purpose and answers nothing. What it was sent before the
+// cancel is ended as read by it, and that comes before its finished event.
+func TestACancelledRunKeepsNoAnswer(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "cancelled-answer")
+	root := c.working(t, s, "m1")
+	sent := c.says(t, s, "m2", "stop that")
+	if err := s.MarkMessageAsks(t.Context(), sent); err != nil {
+		t.Fatal(err)
+	}
+	steerTree(t, s, root, "stop that")
+
+	half := "B is cheaper, but"
+	n, followUp, err := s.FinishRunWithEvent(t.Context(),
+		db.FinishRunParams{ID: root.ID, Worker: "w-1", Status: "cancelled", Output: &half},
+		db.AppendRunEventParams{RunID: root.ID, Kind: "finished", Payload: []byte(`{"status":"cancelled"}`), Worker: "w-1"})
+	if err != nil || n != 1 || followUp != uuid.Nil {
+		t.Fatalf("FinishRunWithEvent = %d, %v, follow-up %v; want the run ended and nothing carried on", n, err, followUp)
+	}
+	if got := scalar[int](t, s, `SELECT count(*) FROM posts WHERE run_id = $1`, root.ID); got != 0 {
+		t.Errorf("a cancelled run kept %d posts; want none", got)
+	}
+	kinds := eventKinds(t, s, root.ID)
+	if len(kinds) < 2 || kinds[len(kinds)-2] != "consumed" || kinds[len(kinds)-1] != "finished" {
+		t.Errorf("the run's last events are %q, want consumed then finished", kinds)
+	}
+}
+
+// A run that succeeds with a delegate's message still unread keeps its
+// answer at its finished event and carries on: the follow-up answers the
+// message, after the answer in the conversation.
+func TestAnAnswerIsKeptWhenTheRunCarriesOn(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	root := createRun(t, s, f.runFixture)
+	claim(t, s, root.ID, "w1")
+	child := mustStartChild(t, s, root, f.agent, "c1")
+	addSteer(t, s, child.ID, "and the refund?")
+
+	answer := "B is cheaper"
+	n, followUp, err := s.FinishRunWithEvent(t.Context(),
+		db.FinishRunParams{ID: root.ID, Worker: "w1", Status: "succeeded", Output: &answer},
+		db.AppendRunEventParams{RunID: root.ID, Kind: "finished", Payload: []byte(`{"status":"succeeded"}`), Worker: "w1"})
+	if err != nil || n != 1 {
+		t.Fatalf("FinishRunWithEvent = %d, %v", n, err)
+	}
+	if followUp == uuid.Nil {
+		t.Fatal("no follow-up run for the delegate's unread message")
+	}
+	posts, err := s.ListSessionPosts(t.Context(), f.session)
+	if err != nil {
+		t.Fatalf("ListSessionPosts: %v", err)
+	}
+	if len(posts) != 1 || posts[0].RunID != root.ID || posts[0].Kind != db.PostAnswer || posts[0].Text != answer {
+		t.Fatalf("posts = %+v; want the run's answer", posts)
+	}
+	finished := scalar[int64](t, s, `SELECT session_seq FROM run_events WHERE run_id = $1 AND kind = 'finished'`, root.ID)
+	if posts[0].SessionSeq != finished {
+		t.Errorf("the answer is at %d; want %d, its finished event's place", posts[0].SessionSeq, finished)
+	}
+	if r := statusOf(t, s, followUp); !strings.Contains(r.Input, "and the refund?") {
+		t.Errorf("the follow-up's input is %q, want the message", r.Input)
+	}
+}
+
+// What agents do in a conversation does not move it up the list: a post, an
+// answer, the follow-up it carries on with, and a run started into it later
+// all leave last_message_at where a person last put it.
+func TestAgentsLeaveASessionWhereItWas(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.say(t, s, "is the export late?", false)
+	var before time.Time
+	if err := s.pool.QueryRow(t.Context(),
+		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`,
+		f.session).Scan(&before); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+
+	root := createRun(t, s, f.runFixture)
+	claim(t, s, root.ID, "w1")
+	child := mustStartChild(t, s, root, f.agent, "c1")
+	addSteer(t, s, child.ID, "and the refund?")
+	posted(t, s, root, "w1", db.PostSaid, "looking into it")
+	f.ended(t, s, root, "w1", "succeeded", "B is cheaper")
+	later := createRun(t, s, f.runFixture)
+	claim(t, s, later.ID, "w2")
+	posted(t, s, later, "w2", db.PostSaid, "and again")
+
+	if got := scalar[time.Time](t, s, `SELECT last_message_at FROM sessions WHERE id = $1`, f.session); !got.Equal(before) {
+		t.Errorf("last_message_at = %v; want %v, unmoved by what agents did", got, before)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE session_id = $1 AND parent_run_id IS NULL`, f.session); n != 3 {
+		t.Errorf("%d top-level runs; want 3, the follow-up among them", n)
 	}
 }
 

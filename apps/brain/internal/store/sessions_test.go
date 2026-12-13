@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -50,15 +51,18 @@ func TestEnsureSessionTouchesTheSession(t *testing.T) {
 	ch, teamID := sessionFixture(t, s, "support")
 
 	first := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1`,
-		first.ID); err != nil {
+	var backdated time.Time
+	if err := s.pool.QueryRow(t.Context(),
+		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`,
+		first.ID).Scan(&backdated); err != nil {
 		t.Fatalf("backdate: %v", err)
 	}
 
+	// Moved to now, not left a day back: anything short of an hour off the
+	// backdated time is a session left where it was.
 	second := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
-	if !second.LastMessageAt.After(first.LastMessageAt.Add(-25 * 60 * 60 * 1e9)) {
-		t.Errorf("last_message_at was not moved forward: %v", second.LastMessageAt)
+	if !second.LastMessageAt.After(backdated.Add(23 * time.Hour)) {
+		t.Errorf("last_message_at = %v; want it moved forward from %v", second.LastMessageAt, backdated)
 	}
 }
 
