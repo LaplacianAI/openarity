@@ -71,6 +71,26 @@ func newFakeRoom(t *testing.T) *fakeRoom {
 	return r
 }
 
+// bodies is each body sent to route, as the room got it.
+func (r *fakeRoom) bodies(route string) [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var got [][]byte
+	for _, s := range r.raw {
+		if s.path == route {
+			got = append(got, s.body)
+		}
+	}
+	return got
+}
+
+// bodiesOnceDone is bodies once every request the room took has been
+// answered: the server is closed, which waits for them, and takes no more.
+func (r *fakeRoom) bodiesOnceDone(route string) [][]byte {
+	r.srv.Close()
+	return r.bodies(route)
+}
+
 func (r *fakeRoom) answer(route string, status int, body string) {
 	r.mu.Lock()
 	r.replies[route] = reply{status: status, body: body}
