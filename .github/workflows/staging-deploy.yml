@@ -125,9 +125,30 @@ jobs:
           chmod 600 ~/.ssh/staging
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           # The server's forced command reads these four words and nothing else.
+          # What it answers is a few short lines, shown once it is done.
+          status=0
           ssh -i ~/.ssh/staging -p "${PORT:-22}" \
             -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 \
-            "$TARGET" deploy "$SLOT" "$TAG" "$DIGEST"
+            "$TARGET" deploy "$SLOT" "$TAG" "$DIGEST" \
+            >"$RUNNER_TEMP/deploy.out" 2>"$RUNNER_TEMP/deploy.err" || status=$?
+          # Shown with the runner's commands stopped, so nothing the server says
+          # runs as one, whatever it looks like. The token is made after the
+          # server has answered, so it cannot end the stop. Both streams go to
+          # stdout, the stream the stop is read from, in order; each ends its
+          # last line, so the resume is a line of its own.
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          for f in deploy.out deploy.err; do
+            tr -d '\r' <"$RUNNER_TEMP/$f" | sed '$a\'
+          done
+          echo "::$token::"
+          # deploy.sh's warn() says warning: <fixed text> for a step the deploy
+          # went on past: shown on the run's summary as well, ten at most, with
+          # % escaped as the runner reads it and ##[ broken up.
+          tr -d '\r' <"$RUNNER_TEMP/deploy.err" |
+            awk 'n < 10 && sub(/^warning: /, "") && $0 != "" { n++; print substr($0, 1, 300) }' |
+            sed -e 's/%/%25/g' -e 's/##\[/# #[/g' -e 's/^/::warning title=Staging deploy::/'
+          exit "$status"
 
       - name: Say so on the pull request
         if: steps.what.outputs.skip != 'true' && steps.what.outputs.pr != ''

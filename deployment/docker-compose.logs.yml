@@ -85,8 +85,13 @@ services:
       - -c
       - |
         while :; do
-          used=$$(df -P /loki | awk 'NR == 2 { print $$5 + 0 }')
-          echo "{\"msg\":\"disk usage\",\"path\":\"/loki\",\"used_pct\":$$used}"
+          used=$$(df -P /loki | awk 'NR == 2 && $$5 ~ /^[0-9]+%$$/ { print $$5 + 0 }')
+          # If df gives no percentage, print nothing: an empty used_pct is
+          # invalid JSON, a made-up 0 looks healthy, and no data is what the
+          # rule alerts on.
+          if [ -n "$$used" ]; then
+            echo "{\"msg\":\"disk usage\",\"path\":\"/loki\",\"used_pct\":$$used}"
+          fi
           sleep 300
         done
     volumes:
