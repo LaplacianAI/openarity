@@ -128,8 +128,8 @@ type Executor struct {
 	// the brain's own events on, so they are written in order with the agent's.
 	notes sync.Map
 	// busy holds, for each run executing here, its open calls, so a root's
-	// side answers can tell whether the run at work, often a delegate, is
-	// busy.
+	// side answers can tell whether the run that reads a message, often a
+	// delegate, is busy.
 	busy sync.Map
 
 	// asides makes the client a side answer asks with (aside.go). Nil, and
@@ -514,8 +514,9 @@ type recording struct {
 	events chan agent.Event
 	lines  *softLines
 	calls  *busyCalls
-	// end stops the side answers, then the recorder, which they note
-	// through, waits for both, and forgets the run; once.
+	// end stops the side answers and waits for them, then closes the
+	// recorder, which they write through, waits for it, and takes the run
+	// out of the executor's registries. Calls after the first do nothing.
 	end func()
 }
 

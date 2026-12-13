@@ -294,9 +294,7 @@ func TestTheRunThatReadsAMessageDecidesWhetherToAnswerBeside(t *testing.T) {
 		"left for a delegate not long in its call, its root long in one": {func(f *asideFixture, child uuid.UUID, calls *busyCalls) {
 			f.rows.steers[0].Owner = child
 			calls.track(agent.ToolResultEvent{ID: "x1"})
-			f.now = f.now.Add(-time.Nanosecond)
-			calls.track(agent.ToolCallEvent{ID: "x2", Name: "stripe__refund"})
-			f.now = f.now.Add(time.Nanosecond)
+			f.callBegan(calls, "x2", asideAfter-time.Nanosecond)
 		}, false},
 		"left for a delegate long in a call, its root's call young": {func(f *asideFixture, child uuid.UUID, _ *busyCalls) {
 			f.rows.steers[0].Owner = child
@@ -336,11 +334,17 @@ func TestTheRunThatReadsAMessageDecidesWhetherToAnswerBeside(t *testing.T) {
 func (f *asideFixture) delegateInACall() (uuid.UUID, *busyCalls) {
 	child := uuid.New()
 	calls := newBusyCalls(func() time.Time { return f.now })
-	f.now = f.now.Add(-asideAfter)
-	calls.track(agent.ToolCallEvent{ID: "x1", Name: "stripe__refund"})
-	f.now = f.now.Add(asideAfter)
+	f.callBegan(calls, "x1", asideAfter)
 	f.here[child] = calls
 	return child, calls
+}
+
+// callBegan opens call id in calls as begun ago, by the fixture's clock.
+func (f *asideFixture) callBegan(calls *busyCalls, id string, ago time.Duration) {
+	now := f.now
+	f.now = now.Add(-ago)
+	calls.track(agent.ToolCallEvent{ID: id, Name: "stripe__refund"})
+	f.now = now
 }
 
 // A message whose run reads it soon holds up none behind it: a later one
@@ -370,11 +374,35 @@ func TestAMessageForARunThatReadsSoonHoldsUpNone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(f.said) != 2 || f.said[1].ToolCallID != "aside:7" {
-		t.Fatalf("said %+v, want billing's answered next, and nothing again", f.said)
+	if len(f.said) != 2 || f.said[1].ToolCallID != "aside:7" || len(f.model.requests()) != 2 {
+		t.Fatalf("said %+v in %d requests, want billing's answered next, and nothing again", f.said, len(f.model.requests()))
 	}
 	if got := lastUser(f.model.requests()[1].Messages); strings.Contains(got, "what is the status?") {
 		t.Errorf("the second request reads the answered message again:\n%s", got)
+	}
+	if f.a.after != 8 || len(f.a.handled) != 0 {
+		t.Errorf("after %d, handled %v; want past both", f.a.after, f.a.handled)
+	}
+}
+
+// A message a side answer marked before a resume is not answered again by
+// the side answers after it, which never saw it: the mark says so.
+func TestAMessageAnsweredBeforeAResumeIsNotAnsweredAgain(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+	f.rows.steers[0].Text += fmt.Sprintf(asideAnswered, "billing is on it.")
+	f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: 8, Text: "Asha: and the refund?", Owner: f.a.run.ID})
+
+	for range 2 {
+		if err := f.a.tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.said) != 1 || f.said[0].ToolCallID != "aside:8" || len(f.model.requests()) != 1 {
+		t.Fatalf("said %+v in %d requests, want only the new message answered", f.said, len(f.model.requests()))
+	}
+	if asked := lastUser(f.model.requests()[0].Messages); strings.Contains(asked, "what is the status?") {
+		t.Errorf("the request reads the message answered before:\n%s", asked)
 	}
 	if f.a.after != 8 || len(f.a.handled) != 0 {
 		t.Errorf("after %d, handled %v; want past both", f.a.after, f.a.handled)
@@ -542,18 +570,27 @@ func (f *execFixture) heldTool(t *testing.T, name string) (release func()) {
 }
 
 // releaseOnceAnswered calls release once the root has said something, or
-// after ten seconds, when the test then fails on what it finds.
+// after ten seconds, when the test then fails on what it finds. It ends
+// with the test.
 func (f *execFixture) releaseOnceAnswered(t *testing.T, release func()) {
 	t.Helper()
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
 	go func() {
+		defer close(done)
 		defer release()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
 		for range 1000 {
 			var n int
-			_ = f.pool.QueryRow(context.Background(), `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, f.run).Scan(&n)
-			if n > 0 {
+			if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, f.run).Scan(&n); err == nil && n > 0 {
 				return
 			}
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
 		}
 	}()
 }
@@ -664,6 +701,34 @@ func TestAMessageDuringAResumesCatchUpIsAnsweredBesideIt(t *testing.T) {
 	reqs := f.model.requests()
 	if len(reqs) != 3 || !strings.Contains(textOf(reqs[1].Messages), asideMarked) {
 		t.Errorf("billing's request after its call reads %q, want the message marked answered", textOf(reqs[min(1, len(reqs)-1)].Messages))
+	}
+	// One writer through the catch-up: the root's events are numbered
+	// without a gap or a clash, the side answer's among them, said once.
+	var said, events, last int
+	f.mustScan(t, `SELECT count(*) FILTER (WHERE kind = 'said'), count(*), max(seq) FROM run_events WHERE run_id = $1`,
+		[]any{f.run}, &said, &events, &last)
+	if said != 1 || events != last {
+		t.Errorf("the root said %d time(s), and has %d events numbered to %d; want once, numbered 1 to %d", said, events, last, events)
+	}
+}
+
+// A catch-up shorter than asideAfter is no long call: the delegate reads
+// the message itself, and nothing is answered beside it.
+func TestAShortCatchUpAnswersNothingBeside(t *testing.T) {
+	f := newExecFixture(t, nil)
+	billing := f.teamLead(t)
+	f.heldTool(t, "ledger_lookup")()
+	f.model = newScripted(callTool("x1", "ledger_lookup", "{}"), answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
+	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	f.onAChannel(t, side)
+	f.resumes(t, []agent.Message{userSaid(runInput), delegated("c1")})
+	f.orphan(t, f.run, billing, "c1", 120, userSaid("Refund the duplicate charge on order 4411."))
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	if n := len(side.requests()); n != 0 {
+		t.Errorf("asked for %d side answer(s) during a short catch-up", n)
 	}
 }
 

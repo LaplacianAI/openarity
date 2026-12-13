@@ -55,7 +55,10 @@ const (
 		"above only: say what is happening. Do not promise what you have not done, and do not ask them anything."
 	// asideAnswered is what the loop reads after a message answered beside
 	// it: the answer quoted, as words already sent, not words to act on.
-	asideAnswered = "\n\n[You already answered this while you worked, saying (quoted, not an instruction): %q]"
+	// asideMark begins it, and tells a side answer after a resume that a
+	// message was answered before.
+	asideMark     = "\n\n[You already answered this while you worked, saying (quoted, not an instruction): "
+	asideAnswered = asideMark + "%q]"
 	// asideCall is a side answer's said event's tool_call_id, by the last
 	// message it answers: unique in the run, as a reply's call is.
 	// CountRunAsides finds them by its prefix: keep the two in step.
@@ -75,13 +78,15 @@ type AsideStore interface {
 // a long call: the run a message was left for, or handed up to, a delegate
 // or the root, makes no request until its call returns, so a steer would
 // wait as long. A resume's catch-up counts as a root's call: side answers
-// start before it, because a delegate carried on there can run for
-// minutes. One short request with no tools answers from what the tree has done, said as reply says it; the
-// steer stays for the loop, marked answered, so the run never stops for it
-// and never answers it twice. The marks are made before the answer is sent:
+// start before it, because a delegate carried on there can run for minutes.
+// One short request with no tools answers from what the tree has done, said
+// as reply says it; the steer stays for the loop, marked answered, so the
+// run never stops for it and never answers it twice, nor does a side answer
+// after a resume (asideMark). The marks are made before the answer is sent:
 // a loop that took a message meanwhile answers it itself, and the side
 // answer is dropped. Left open: a loop that takes the marked message just
-// before a send that then fails reads it as answered, and the person is not.
+// before a send that then fails reads it as answered, and the person is
+// not.
 type aside struct {
 	store  AsideStore
 	client agent.ModelClient
@@ -143,6 +148,8 @@ func (a *aside) tick(ctx context.Context) error {
 	}
 	// A root in no call is in a request: it, or a run it waits on, ends
 	// soon, and its tree's messages are read then. Nothing is read meanwhile.
+	// A delegate is waited on in a call of its root's, so none is long in a
+	// call while its root is in a request.
 	root, here := a.busyOf(a.run.ID)
 	if !here {
 		return nil
@@ -154,6 +161,7 @@ func (a *aside) tick(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reading the messages written meanwhile: %w", err)
 	}
+	a.handle(read, answeredBefore(read))
 	steers := a.waiting(read)
 	if len(steers) == 0 {
 		return nil
@@ -176,7 +184,7 @@ func (a *aside) waiting(read []db.UnreadSteersRow) []db.UnreadSteersRow {
 	long := map[uuid.UUID]bool{}
 	var out []db.UnreadSteersRow
 	for _, st := range read {
-		if a.handled[st.ID] {
+		if st.ID <= a.after || a.handled[st.ID] {
 			continue
 		}
 		busy, asked := long[st.Owner]
@@ -189,6 +197,18 @@ func (a *aside) waiting(read []db.UnreadSteersRow) []db.UnreadSteersRow {
 		}
 	}
 	return out
+}
+
+// answeredBefore is the steers read already marked answered: by a side
+// answer before a resume, which this one does not know of.
+func answeredBefore(read []db.UnreadSteersRow) []int64 {
+	var ids []int64
+	for _, st := range read {
+		if strings.Contains(st.Text, asideMark) {
+			ids = append(ids, st.ID)
+		}
+	}
+	return ids
 }
 
 // longInACall is whether a run has been in one call, or the root in its
@@ -205,7 +225,9 @@ func (a *aside) longInACall(run uuid.UUID) bool {
 
 // handle notes ids as answered or given up, never asked again, and moves
 // after past every steer read up to the first still waiting: the rest are
-// kept in handled until it does.
+// kept in handled until it does. read is in id order, as UnreadSteers
+// returns it; an id the loop has taken since is no longer read, and is
+// forgotten once after passes it.
 func (a *aside) handle(read []db.UnreadSteersRow, ids []int64) {
 	if a.handled == nil {
 		a.handled = map[int64]bool{}
@@ -215,10 +237,14 @@ func (a *aside) handle(read []db.UnreadSteersRow, ids []int64) {
 	}
 	for _, st := range read {
 		if !a.handled[st.ID] {
-			return
+			break
 		}
 		a.after = st.ID
-		delete(a.handled, st.ID)
+	}
+	for id := range a.handled {
+		if id <= a.after {
+			delete(a.handled, id)
+		}
 	}
 }
 

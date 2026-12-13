@@ -711,8 +711,8 @@ func TestAScriptsCallsAreStoredWithTheirParent(t *testing.T) {
 }
 
 // Work held outside the loop's calls, as a resume's catch-up is, counts as
-// an open call until released, apart from any call of the same name: the
-// oldest of both is when the run became busy.
+// an open call until released, kept apart from the loop's calls whatever
+// their ids: the oldest of all is when the run became busy.
 func TestHeldWorkIsBusyUntilReleased(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
@@ -732,5 +732,16 @@ func TestHeldWorkIsBusyUntilReleased(t *testing.T) {
 	b.track(agent.ToolResultEvent{ID: "catch-up"})
 	if _, busy := b.oldest(); busy {
 		t.Error("busy with nothing open")
+	}
+
+	// Two held at once: each release ends its own.
+	first, second := b.hold(), b.hold()
+	first()
+	if _, busy := b.oldest(); !busy {
+		t.Error("the second hold ended with the first")
+	}
+	second()
+	if _, busy := b.oldest(); busy {
+		t.Error("busy with both released")
 	}
 }
