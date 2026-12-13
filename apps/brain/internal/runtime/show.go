@@ -38,7 +38,7 @@ func (s showing) tool() agent.Tool {
 			"\"rows\":[[\"Triage\",12]]}]. Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. "+
 			"Table {columns, rows}. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
 			"multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into dataModel. Their chat "+
-			"draws it where it can and sends it as text where it cannot, %d characters at most. At most one "+
+			"draws it where it can and sends it as text where it cannot, %d characters at most on a chat channel. At most one "+
 			"ChoicePicker or TextField: their next message, typed or tapped, answers it, so after showing one, end "+
 			"your turn. It counts with reply toward the most you tell them in a task.", maxReply),
 		Schema: json.RawMessage(`{"type":"object","properties":{` +
@@ -58,12 +58,18 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", fmt.Errorf("nothing was shown: %w", err)
 	}
+	if s.noChannel && surf.Asks() {
+		return "", errors.New("nothing was shown: this conversation has no chat to choose or fill in from, " +
+			"so show it without the ChoicePicker or TextField and ask in words")
+	}
 	plain := surf.Plain()
 	text, err := replyText(plain, s.prefix())
 	switch {
 	case errors.Is(err, errNoWords):
 		return "", fmt.Errorf("nothing was shown, as it comes to no words they can read: %w", err)
-	case err != nil:
+	case err != nil && s.toChannel:
+		// A channel is sent the surface as text too, which one message must
+		// hold; the dashboard draws the event whole, within Parse's limits.
 		return "", fmt.Errorf("nothing was shown: as text it is %d characters, and one message holds %d; show less",
 			utf8.RuneCountInString(plain), maxReply-utf8.RuneCountInString(s.prefix()))
 	}

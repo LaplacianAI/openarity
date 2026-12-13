@@ -8,7 +8,7 @@
  * what says it was chosen.
  */
 import { Check, Loader2, X } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { absoluteTime } from "@/lib/format";
@@ -62,7 +62,7 @@ export function SurfaceView({
       aria-label={`Shown by ${agent}`}
       className="m-0 flex max-w-[75ch] flex-col gap-2 text-sm"
     >
-      {surface.root ? <PartView part={surface.root} ctx={ctx} /> : <Unknown words="" />}
+      {surface.root ? <PartView part={surface.root} ctx={ctx} /> : <Unreadable />}
     </figure>
   );
 }
@@ -136,11 +136,25 @@ function PartView({ part, ctx }: { part: Part; ctx: Ctx }): ReactNode {
 function Table({ columns, rows }: { columns: string[]; rows: string[][] }) {
   const [all, setAll] = useState(false);
   const wide = useMediaQuery("(min-width: 40rem)");
+  // The button that showed the rest goes with them: focus moves to the rows.
+  const body = useRef<HTMLElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (all && opened.current) body.current?.focus();
+  }, [all]);
   const shown = all ? rows : rows.slice(0, TABLE_FOLD);
   const right = columns.map((_, i) => numeric(rows, i));
   const more =
     rows.length > TABLE_FOLD && !all ? (
-      <Button variant="ghost" size="sm" className="self-start" onClick={() => setAll(true)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="self-start"
+        onClick={() => {
+          opened.current = true;
+          setAll(true);
+        }}
+      >
         Show all {rows.length} rows
       </Button>
     ) : null;
@@ -149,30 +163,43 @@ function Table({ columns, rows }: { columns: string[]; rows: string[][] }) {
     // On a phone each row is a card of its labels and values.
     return (
       <div className="flex flex-col gap-2">
-        <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {shown.map((r, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
-            <li key={i} className="rounded-lg bg-card px-4 py-3">
-              <dl className="m-0 grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-1">
-                {columns.map((col, j) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: columns may repeat a name
-                  <div key={j} className="contents">
-                    <dt className="text-xs text-muted-foreground">{col}</dt>
-                    <dd className="m-0 break-words tabular-nums">{r[j] ?? ""}</dd>
-                  </div>
-                ))}
-              </dl>
-            </li>
-          ))}
-        </ul>
+        <section
+          ref={body}
+          tabIndex={-1}
+          className="rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {shown.map((r, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
+              <li key={i} className="rounded-lg bg-card px-4 py-3">
+                <dl className="m-0 grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-1">
+                  {columns.map((col, j) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: columns may repeat a name
+                    <div key={j} className="contents">
+                      <dt className="text-xs text-muted-foreground">{col}</dt>
+                      <dd className="m-0 break-words tabular-nums">{r[j] ?? ""}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </section>
         {more}
       </div>
     );
   }
   return (
     <div className="flex flex-col gap-2">
-      {/* Wider than the pane, it scrolls in its own box, the one place a surface may. */}
-      <div className="relative overflow-x-auto rounded-lg shadow-[inset_0_0_0_1px_var(--rule)]">
+      {/* Wider than the pane, it scrolls in its own box, the one place a surface
+          may; focusable, so a keyboard scrolls it too. */}
+      <section
+        ref={body}
+        aria-label={`Table of ${columns.join(", ")}`}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls must be reachable by keyboard
+        tabIndex={0}
+        className="relative overflow-x-auto rounded-lg shadow-[inset_0_0_0_1px_var(--rule)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
         <table className="w-full border-collapse text-sm tabular-nums">
           <thead>
             <tr className="text-left text-xs text-muted-foreground">
@@ -208,13 +235,45 @@ function Table({ columns, rows }: { columns: string[]; rows: string[][] }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </section>
       {more}
     </div>
   );
 }
 
 function Choice({ choice, ctx }: { choice: Extract<Asks, { kind: "choice" }>; ctx: Ctx }) {
+  // Whether focus was in the choice, so it can follow the controls when
+  // they settle into a line rather than drop to the page.
+  const within = useRef(false);
+  const line = useRef<HTMLParagraphElement>(null);
+  const isSettled = ctx.settled !== null;
+  useEffect(() => {
+    if (isSettled && within.current) line.current?.focus();
+  }, [isSettled]);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only notes where focus is; nothing acts on it
+    <div
+      onFocus={() => {
+        within.current = true;
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) within.current = false;
+      }}
+    >
+      <ChoiceBody choice={choice} ctx={ctx} line={line} />
+    </div>
+  );
+}
+
+function ChoiceBody({
+  choice,
+  ctx,
+  line,
+}: {
+  choice: Extract<Asks, { kind: "choice" }>;
+  ctx: Ctx;
+  line: React.RefObject<HTMLParagraphElement | null>;
+}) {
   const { answering: a, settled } = ctx;
   if (settled) {
     const chosen = new Set(settled.values);
@@ -242,7 +301,12 @@ function Choice({ choice, ctx }: { choice: Extract<Asks, { kind: "choice" }>; ct
             </div>
           ),
         )}
-        <p className="m-0 text-xs text-muted-foreground">
+        <p
+          ref={line}
+          tabIndex={-1}
+          role="status"
+          className="m-0 rounded text-xs text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
           {settled.by} chose {labels.join(", ")}
           {settled.where} · <time dateTime={settled.at}>{absoluteTime(settled.at)}</time>
         </p>
@@ -288,11 +352,14 @@ function One({ choice, a }: { choice: Extract<Asks, { kind: "choice" }>; a: Your
             // biome-ignore lint/suspicious/noArrayIndexKey: options may repeat a label
             key={i}
             type="button"
-            disabled={busy}
+            // Held, not disabled: the tapped one keeps its focus while it sends.
+            aria-disabled={busy || undefined}
             aria-busy={tapped || undefined}
-            onClick={() => a.choose([i])}
+            onClick={() => {
+              if (!busy) a.choose([i]);
+            }}
             className={cn(
-              "flex min-h-10 w-full items-center gap-2 rounded-lg border border-border-strong bg-background px-3 py-2 text-left text-foreground outline-none transition-[scale,border-color] duration-(--dur-press) ease-(--ease-out) hover:border-foreground/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] disabled:cursor-not-allowed max-sm:min-h-11 max-sm:text-base motion-reduce:active:scale-100",
+              "flex min-h-10 w-full items-center gap-2 rounded-lg border border-border-strong bg-background px-3 py-2 text-left text-foreground outline-none transition-[scale,border-color] duration-(--dur-press) ease-(--ease-out) hover:border-foreground/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] aria-disabled:cursor-not-allowed aria-disabled:active:scale-100 max-sm:min-h-11 max-sm:text-base motion-reduce:active:scale-100",
               busy && !tapped && "opacity-60",
               tapped && "border-primary",
             )}
@@ -351,10 +418,15 @@ function Several({ choice, a }: { choice: Extract<Asks, { kind: "choice" }>; a: 
           variant="outline"
           size="sm"
           disabled={n === 0}
-          loading={busy}
-          onClick={() => a.choose(picked)}
-          className="active:scale-[0.97] motion-reduce:active:scale-100"
+          // Held, not disabled, while it sends: it keeps its focus.
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
+          onClick={() => {
+            if (!busy) a.choose(picked);
+          }}
+          className="active:scale-[0.97] max-sm:h-11 max-sm:text-base motion-reduce:active:scale-100"
         >
+          {busy ? <Loader2 aria-hidden className="size-3.5 animate-spin text-running" /> : null}
           {n === 0 ? "Send choices" : n === 1 ? "Send 1 choice" : `Send ${n} choices`}
         </Button>
         <Hint a={a} open="Pick any. Or write your answer below." inline />
@@ -376,7 +448,7 @@ function Hint({ a, open, inline = false }: { a: Yours; open: string; inline?: bo
     );
   }
   return (
-    <p className={cn("m-0 text-xs text-muted-foreground", inline && "flex-1")}>
+    <p role="status" className={cn("m-0 text-xs text-muted-foreground", inline && "flex-1")}>
       {a.sending !== null
         ? "Sending your choice."
         : a.restarts
@@ -406,6 +478,18 @@ function Field({ field, ctx }: { field: Extract<Asks, { kind: "field" }>; ctx: C
 
 function Legend({ children }: { children: ReactNode }) {
   return <legend className="mb-2 p-0 font-medium break-words">{children}</legend>;
+}
+
+/** A surface that could not be read at all: nothing a reload would change. */
+function Unreadable() {
+  return (
+    <p
+      data-part="unreadable"
+      className="m-0 rounded-lg border border-dashed border-border-strong px-3 py-2 text-xs text-muted-foreground"
+    >
+      What was shown here could not be read, so it is not drawn.
+    </p>
+  );
 }
 
 /** A part this dashboard does not know yet: its words, and how to see it drawn. */

@@ -8,7 +8,7 @@
  * binding that finds nothing reads as nothing, and a tree that loops or runs
  * too deep stops rather than hangs. Pure.
  */
-import type { Conversation, Shown } from "@/lib/session-stream";
+import { atMs, type Conversation, type Shown } from "@/lib/session-stream";
 
 export type Option = { label: string; value: string };
 
@@ -194,16 +194,25 @@ function isObject(v: unknown): v is Raw {
 export function openField(c: Conversation): string | null {
   let newest: Shown | null = null;
   for (const r of Object.values(c.runs)) {
-    for (const s of r.shown) if (!newest || s.at > newest.at) newest = s;
+    for (const s of r.shown) if (!newest || atMs(s.at) > atMs(newest.at)) newest = s;
   }
   if (!newest || writtenSince(c, newest.at)) return null;
   const asks = parseSurface(newest.spec)?.asks;
-  return asks?.kind === "field" ? asks.label || "the question above" : null;
+  return asks?.kind === "field" ? clip(asks.label) || "the question above" : null;
+}
+
+/** The most of a field's question the composer names: a label, not the question whole. */
+const FIELD_LABEL = 120;
+
+function clip(s: string): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > FIELD_LABEL ? `${t.slice(0, FIELD_LABEL - 1).trimEnd()}…` : t;
 }
 
 /** Whether anyone has written in the conversation after `at`. */
 export function writtenSince(c: Conversation, at: string): boolean {
-  return Object.values(c.said).some((m) => m.at > at);
+  const t = atMs(at);
+  return Object.values(c.said).some((m) => atMs(m.at) > t);
 }
 
 /** The key a choice on a surface is sent under: one a surface, so a double tap is one message. */

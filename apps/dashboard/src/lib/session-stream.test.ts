@@ -504,4 +504,15 @@ describe("fold: surfaces", () => {
     );
     expect(shownIn(c, c.runs.r1 as RunTurn).map((x) => x.toolCallId)).toEqual(["c1", "c2"]);
   });
+
+  it("orders by time, not by the text of the time", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        ui("r1", "late", "2026-11-13T10:00:05.5Z"),
+        ui("r1", "early", "2026-11-13T10:00:05Z"),
+      ),
+    );
+    expect(shownIn(c, c.runs.r1 as RunTurn).map((x) => x.toolCallId)).toEqual(["early", "late"]);
+  });
 });

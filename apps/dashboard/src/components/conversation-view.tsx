@@ -34,6 +34,7 @@ import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
 import {
+  byTime,
   type Conversation,
   type Question,
   questionsIn,
@@ -328,7 +329,7 @@ function RunTurnView({
   const said: ({ told: Told } | { shown: Shown })[] = [
     ...toldIn(c, run).map((t) => ({ told: t, at: t.at })),
     ...shownIn(c, run).map((x) => ({ shown: x, at: x.at })),
-  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  ].sort(byTime);
   const questions = questionsIn(c, run);
   return (
     <li data-turn={run.id} data-status={run.status} className="space-y-2">

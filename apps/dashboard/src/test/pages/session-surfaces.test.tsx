@@ -225,7 +225,10 @@ describe("what a run shows", () => {
       "aria-busy",
       "true",
     );
-    expect(within(choice).getByRole("button", { name: "Northwind" })).toBeDisabled();
+    expect(within(choice).getByRole("button", { name: "Northwind" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     push(tapped());
     expect(await screen.findByText(/You chose Fabrikam/)).toBeInTheDocument();
@@ -263,7 +266,7 @@ describe("what a run shows", () => {
     });
     await userEvent.click(await option("Fabrikam"));
     expect(await within(await question()).findByRole("alert")).toHaveTextContent(
-      "Your choice was not sent: the brain did not answer. Tap again.",
+      "Your choice may not have been sent: the brain did not answer. Tap again; it is sent once.",
     );
     await userEvent.click(await option("Fabrikam"));
     await waitFor(() => expect(posts).toBe(2));
@@ -275,6 +278,80 @@ describe("what a run shows", () => {
     page({ frames: shown(QUOTES, true) });
     expect(
       await screen.findByText("Choosing now starts researcher again with your answer."),
+    ).toBeInTheDocument();
+  });
+
+  it("lets a keyboard reach a wide table's scroll box, and moves focus to the rows it opens", async () => {
+    wide();
+    const rows = Array.from({ length: 12 }, (_, i) => [`#${i + 1}`, String(i)]);
+    const long = {
+      createSurface: {
+        components: [{ id: "root", component: "Table", columns: ["Run", "Tokens"], rows }],
+      },
+    };
+    page({ frames: shown(long) });
+    const box = await screen.findByRole("region", { name: "Table of Run, Tokens" });
+    expect(box).toHaveAttribute("tabindex", "0");
+    expect(within(box).getAllByRole("row")).toHaveLength(11);
+    await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
+    expect(within(box).getAllByRole("row")).toHaveLength(13);
+    expect(box).toHaveFocus();
+  });
+
+  it("sends a choice of several as the positions ticked, in order", async () => {
+    const extras = {
+      createSurface: {
+        components: [
+          {
+            id: "root",
+            component: "ChoicePicker",
+            label: "Which supplier?",
+            variant: "multipleSelection",
+            options: [
+              { label: "Armrests", value: "a" },
+              { label: "Headrests", value: "h" },
+              { label: "Assembly", value: "s" },
+            ],
+          },
+        ],
+      },
+    };
+    const { seen } = page({
+      frames: shown(extras),
+      send: { status: 202, body: { session_id: SID, message_id: "m-tap" } },
+    });
+    const box = (name: string) =>
+      waitFor(() =>
+        within(screen.getByRole("group", { name: "Which supplier?" })).getByRole("checkbox", {
+          name,
+        }),
+      );
+    await userEvent.click(await box("Assembly"));
+    await userEvent.click(await box("Armrests"));
+    await userEvent.click(screen.getByRole("button", { name: "Send 2 choices" }));
+    await waitFor(() => expect(sends(seen)).toHaveLength(1));
+    expect(sends(seen)[0]?.choice).toEqual({ surface: REF, options: [0, 2] });
+  });
+
+  it("announces the settled choice, and moves focus to it from the option tapped", async () => {
+    const { push } = page({
+      frames: shown(QUOTES),
+      send: { status: 202, body: { session_id: SID, message_id: "m-tap" } },
+    });
+    const fabrikam = await option("Fabrikam");
+    await userEvent.click(fabrikam);
+    // Held while it sends, not disabled: the tapped option keeps its focus.
+    expect(fabrikam).toHaveAttribute("aria-disabled", "true");
+    expect(fabrikam).toHaveFocus();
+    push(tapped());
+    await waitFor(() => expect(screen.getByText(/You chose Fabrikam/)).toHaveFocus());
+    expect(screen.getByText(/You chose Fabrikam/)).toHaveAttribute("role", "status");
+  });
+
+  it("says a surface it cannot read is not drawn, rather than asking for a reload", async () => {
+    page({ frames: shown({ createSurface: { components: [{ id: "x", component: "Divider" }] } }) });
+    expect(
+      await screen.findByText("What was shown here could not be read, so it is not drawn."),
     ).toBeInTheDocument();
   });
 

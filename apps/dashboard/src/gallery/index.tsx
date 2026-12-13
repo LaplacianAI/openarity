@@ -830,7 +830,10 @@ function SurfaceDemo() {
       <State label="Did not go">
         {draw(
           QUOTES,
-          yours({ error: "Your choice was not sent: the brain did not answer. Tap again." }),
+          yours({
+            error:
+              "Your choice may not have been sent: the brain did not answer. Tap again; it is sent once.",
+          }),
         )}
       </State>
       <State label="Sent">

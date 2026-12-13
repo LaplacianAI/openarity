@@ -163,12 +163,45 @@ func TestOnAChannelWhatWasShownIsSaidAsText(t *testing.T) {
 
 // A surface whose text is longer than one message is refused as too long,
 // not as empty, and nothing is stored.
+// longSurface is three texts of 1900 characters: more than one message on
+// a channel holds, and within what a surface may be.
+var longSurface = func() string {
+	long := strings.Repeat("x", 1900)
+	return `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},` +
+		`{"id":"a","component":"Text","text":"` + long + `"},{"id":"b","component":"Text","text":"` + long + `"},` +
+		`{"id":"c","component":"Text","text":"` + long + `"}]}`
+}()
+
+// The dashboard draws the event whole, so the message limit a channel has
+// does not hold there.
+func TestOnTheDashboardASurfaceLongerThanAMessageIsShown(t *testing.T) {
+	f := newReplyFixture(toDashboard)
+	if _, err := f.show(t, longSurface); err != nil {
+		t.Fatalf("show = %v", err)
+	}
+	if len(f.notes) != 1 || f.notes[0].kind != "ui" {
+		t.Errorf("notes = %+v, want the ui event", f.notes)
+	}
+}
+
+// A conversation the API or the CLI began has no chat to tap a choice in: a
+// surface that asks is refused, and one that only shows is shown.
+func TestWithNoChannelASurfaceThatAsksIsRefused(t *testing.T) {
+	f := newReplyFixture(db.GetReplyReachRow{Answers: true, Streamed: true, NoChannel: true})
+	if _, err := f.show(t, showTable); err == nil || !strings.Contains(err.Error(), "ask in words") {
+		t.Errorf("show with a choice = %v, want it refused", err)
+	}
+	if len(f.notes) != 0 {
+		t.Errorf("notes = %+v, want nothing written", f.notes)
+	}
+	if _, err := f.show(t, showText); err != nil || len(f.notes) != 1 {
+		t.Errorf("show of words = %v, notes %+v; want it shown", err, f.notes)
+	}
+}
+
 func TestASurfaceLongerThanAMessageIsRefusedAsTooLong(t *testing.T) {
 	f := newReplyFixture(toChannel)
-	long := strings.Repeat("x", 1900)
-	_, err := f.show(t, `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},`+
-		`{"id":"a","component":"Text","text":"`+long+`"},{"id":"b","component":"Text","text":"`+long+`"},`+
-		`{"id":"c","component":"Text","text":"`+long+`"}]}`)
+	_, err := f.show(t, longSurface)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("one message holds %d", maxReply)) || strings.Contains(err.Error(), "no words") {
 		t.Errorf("show = %v", err)
 	}

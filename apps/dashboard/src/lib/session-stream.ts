@@ -540,7 +540,8 @@ function inTree<T extends { at: string }>(
     }
   };
   walk(run);
-  return all.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  // Stable: what happened in the same instant keeps the order it was walked in.
+  return all.sort(byTime);
 }
 
 /**
@@ -550,3 +551,16 @@ function inTree<T extends { at: string }>(
 export function questionsIn(c: Conversation, run: RunTurn): Question[] {
   return inTree(c, run, (r) => r.questions);
 }
+
+/**
+ * A stream time as milliseconds, 0 when it does not read. Never compare the
+ * strings: the brain trims a fraction's trailing zeros, so "…:05Z" sorts
+ * after "…:05.5Z" as text though it came first.
+ */
+export function atMs(at: string): number {
+  const t = Date.parse(at);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/** Oldest first, by when each happened. */
+export const byTime = (a: { at: string }, b: { at: string }): number => atMs(a.at) - atMs(b.at);

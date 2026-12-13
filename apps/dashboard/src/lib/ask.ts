@@ -94,5 +94,7 @@ export function choiceRefusal(why: { reason: string } | { error: unknown }): str
   if (err instanceof ApiError && err.status < 500) {
     return `Your choice was not sent. ${askRefusal(err).text}`;
   }
-  return "Your choice was not sent: the brain did not answer. Tap again.";
+  // It may have been stored before the answer was lost; the same key makes a
+  // second tap the same message, so tapping again is safe either way.
+  return "Your choice may not have been sent: the brain did not answer. Tap again; it is sent once.";
 }

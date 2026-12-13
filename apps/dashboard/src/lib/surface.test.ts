@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { type Conversation, empty } from "./session-stream";
-import { choiceKey, labelsOf, numeric, openField, parseSurface, words } from "./surface";
+import {
+  choiceKey,
+  labelsOf,
+  numeric,
+  openField,
+  parseSurface,
+  words,
+  writtenSince,
+} from "./surface";
 
 const surface = (components: unknown[], dataModel?: unknown) => ({
   version: "1.0",
@@ -162,5 +170,45 @@ describe("the helpers", () => {
       choice: null,
     };
     expect(openField({ ...c, said: { m1: later } })).toBeNull();
+  });
+
+  it("clips a long question to a label the composer can carry", () => {
+    const long = `${"Which of these ".repeat(20)}dates?`;
+    const run = {
+      id: "r1",
+      shown: [
+        {
+          runId: "r1",
+          toolCallId: "c1",
+          agent: "hub",
+          surface: "r1:3",
+          spec: surface([{ id: "root", component: "TextField", label: long }]),
+          at: "2026-12-13T10:00:00Z",
+        },
+      ],
+    } as unknown as Conversation["runs"][string];
+    const label = openField({ ...empty, runs: { r1: run } }) ?? "";
+    expect(label.length).toBe(120);
+    expect(label.endsWith("…")).toBe(true);
+  });
+});
+
+describe("time", () => {
+  // The brain trims a fraction's trailing zeros: "…:05Z" comes before
+  // "…:05.5Z", though it sorts after it as text.
+  it("reads a message half a second after a field as written since it", () => {
+    const said = {
+      id: "m1",
+      userId: "u",
+      text: "Friday",
+      files: [],
+      at: "2026-12-13T10:00:05.5Z",
+      pending: false,
+      readBy: null,
+      choice: null,
+    };
+    const c: Conversation = { ...empty, said: { m1: said } };
+    expect(writtenSince(c, "2026-12-13T10:00:05Z")).toBe(true);
+    expect(writtenSince(c, "2026-12-13T10:00:06Z")).toBe(false);
   });
 });
