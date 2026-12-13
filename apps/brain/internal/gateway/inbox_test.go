@@ -56,7 +56,10 @@ type inboxStore struct {
 
 	// shown is each surface a run showed, by "<run>:<seq>/<session>";
 	// notices, each notice queued.
-	shown   map[string]db.GetShownReplyRow
+	shown map[string]db.GetShownReplyRow
+	// events are the surfaces runs showed by their ui event alone, as a
+	// conversation read on its stream has them: ref/session to spec.
+	events  map[string][]byte
 	notices []db.InsertNoticeParams
 	// pending is the requests waiting in every conversation.
 	pending []db.Approval

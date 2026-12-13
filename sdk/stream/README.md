@@ -64,7 +64,7 @@ with the envelope's `at` and `run_id` beside the event's own fields.
 
 | Kind | What it is |
 | --- | --- |
-| `message` | something a person said, in text and file parts; `pending` while it waits for a run |
+| `message` | something a person said, in text and file parts; `pending` while it waits for a run; a `choice` when it answered a surface by choosing |
 | `message_consumed` | a run taking messages: the one it started from, or ones sent while it worked |
 | `run_started` | a run beginning, with its parent when another run handed it the work |
 | `step_started` | a run making its next model call |
@@ -82,7 +82,7 @@ with the envelope's `at` and `run_id` beside the event's own fields.
 | `said` | a run telling the person something while it works (`reply`), with the agent that said it |
 | `asked` | a run asking the person something and waiting (`ask`); their next message is the answer |
 | `answered` | how a question ended: `answered`, `expired` or `cancelled` |
-| `ui` | a run showing the person something beyond words (`show`): one A2UI 1.0 message in `spec`, for a client to draw as it can, with the agent that showed it |
+| `ui` | a run showing the person something beyond words (`show`): one A2UI 1.0 message in `spec`, for a client to draw as it can, with the agent that showed it, and the `surface` ref a client answers it by |
 | `custom` | a server's own event, named |
 
 The names follow [AG-UI](https://docs.ag-ui.com/concepts/events)'s, so an

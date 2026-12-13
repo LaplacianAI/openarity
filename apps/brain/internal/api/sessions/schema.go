@@ -82,8 +82,18 @@ type sayRequest struct {
 	// Builder starts the conversation as the builder's. Only a start may say
 	// it: who answers a conversation is decided when it begins.
 	Builder bool `json:"builder"`
+	// Choice answers a surface a run showed in this conversation by choosing
+	// in it, as a tap on a channel does; the brain words it, so Text is empty.
+	Choice *sayChoice `json:"choice"`
 	// files arrive in a multipart body only, stored as they are read.
 	files []gateway.Stored
+}
+
+// sayChoice is a surface by the ref its ui event carries, and the options
+// chosen by position, counted from 0.
+type sayChoice struct {
+	Surface string `json:"surface"`
+	Options []int  `json:"options"`
 }
 
 // said is what became of it: the conversation, the message, and the run that

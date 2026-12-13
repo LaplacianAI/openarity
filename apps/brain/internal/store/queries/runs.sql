@@ -353,9 +353,17 @@ SELECT text FROM gone ORDER BY id;
 -- ends first (HandSteersUp), staying in the tree and so marked or unmarked
 -- wherever it went meanwhile. None once the root has been asked to cancel:
 -- what is sent then is answered by the run after it, so a side answer would
--- answer it twice.
+-- answer it twice. Each comes with its owner, the run that reads it, which a
+-- side answer asks is busy.
 -- name: UnreadSteers :many
-SELECT st.id, st.text FROM agent_steers st
+SELECT st.id, st.text,
+       -- The run that reads it: the one its key is, by depth first, as a
+       -- root's key is the session's and its delegates' their own ids.
+       (SELECT r.id FROM runs r
+        WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND coalesce(r.transcript, r.id::text) = st.session
+        ORDER BY r.depth, r.created_at, r.id
+        LIMIT 1)::uuid AS owner
+FROM agent_steers st
 WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND st.id > sqlc.arg('after')::bigint
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL)

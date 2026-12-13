@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ type asideRows struct {
 	given     int64 // side answers the run gave in earlier executions
 	postErr   error
 	posted    []db.InsertSaidReplyParams
+	readErr   error
 }
 
 func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
@@ -41,6 +43,9 @@ func (s *asideRows) UnreadSteers(_ context.Context, arg db.UnreadSteersParams) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.afters = append(s.afters, arg.After)
+	if s.readErr != nil {
+		return nil, s.readErr
+	}
 	var out []db.UnreadSteersRow
 	for _, st := range s.steers {
 		if st.ID > arg.After {
@@ -106,6 +111,8 @@ type asideFixture struct {
 	rows  *asideRows
 	model *scripted
 	calls *busyCalls
+	// here is the open calls of the tree's other runs executing here.
+	here  map[uuid.UUID]*busyCalls
 	now   time.Time
 	a     *aside
 	said  []stream.Said
@@ -119,6 +126,7 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 	f := &asideFixture{
 		rows:  &asideRows{steers: []db.UnreadSteersRow{{ID: 7, Text: "Asha: what is the status?"}}},
 		model: model,
+		here:  map[uuid.UUID]*busyCalls{},
 		now:   time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC),
 	}
 	f.calls = newBusyCalls(func() time.Time { return f.now })
@@ -126,6 +134,8 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 	f.now = f.now.Add(asideAfter)
 	run := db.Run{ID: uuid.New(), AgentName: "hub", Input: "Refund the duplicate charge on order 4411."}
 	run.RootRunID = run.ID
+	f.here[run.ID] = f.calls
+	f.rows.steers[0].Owner = run.ID
 	saying := &replying{
 		store: f.rows, run: run, toChannel: true,
 		note: func(_ context.Context, kind string, p any) (int32, error) {
@@ -137,7 +147,8 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 	}
 	f.a = &aside{
 		store: f.rows, client: model, model: agent.ModelRef{Name: "test/model", MaxTokens: 4096}, run: run,
-		saying: saying, calls: f.calls, lines: newSoftLines(maxTokens, 0, 0),
+		saying: saying, lines: newSoftLines(maxTokens, 0, 0),
+		busyOf: func(id uuid.UUID) (*busyCalls, bool) { c, ok := f.here[id]; return c, ok },
 		spend:  func(_ context.Context, u agent.UsageEvent) error { f.spent = append(f.spent, u); return nil },
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), now: func() time.Time { return f.now },
 		busyFor: asideAfter,
@@ -210,7 +221,7 @@ func TestSeveralMessagesAreAnsweredTogether(t *testing.T) {
 	f := newAside(t, newScripted(answer("first five.", 1, 1), answer("the sixth.", 1, 1)))
 	f.rows.steers = nil
 	for id := int64(1); id <= asideSteers+1; id++ {
-		f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: id, Text: strings.Repeat("ab", asideSteerMax)})
+		f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: id, Text: strings.Repeat("ab", asideSteerMax), Owner: f.a.run.ID})
 	}
 	for range 2 {
 		if err := f.a.tick(t.Context()); err != nil {
@@ -263,6 +274,217 @@ func TestNoSideAnswerWhenTheRunIsNotLongBusy(t *testing.T) {
 	}
 }
 
+// Each message is answered beside only when the run that reads it, the one
+// it was left for or handed up to, has been in one call long enough: the
+// root long in its call to a delegate in quick steps still has its own
+// message answered; a delegate between steps, or not long in a call, reads
+// its own soon; a run not executing here has no loop to wait on.
+func TestTheRunThatReadsAMessageDecidesWhetherToAnswerBeside(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		set    func(f *asideFixture, child uuid.UUID, calls *busyCalls)
+		answer bool
+	}{
+		"left for the root, its delegate in quick steps": {func(f *asideFixture, _ uuid.UUID, calls *busyCalls) {
+			calls.track(agent.ToolResultEvent{ID: "x1"})
+		}, true},
+		"left for a delegate between steps": {func(f *asideFixture, child uuid.UUID, calls *busyCalls) {
+			f.rows.steers[0].Owner = child
+			calls.track(agent.ToolResultEvent{ID: "x1"})
+		}, false},
+		"left for a delegate not long in its call, its root long in one": {func(f *asideFixture, child uuid.UUID, calls *busyCalls) {
+			f.rows.steers[0].Owner = child
+			calls.track(agent.ToolResultEvent{ID: "x1"})
+			f.callBegan(calls, "x2", asideAfter-time.Nanosecond)
+		}, false},
+		"left for a delegate long in a call, its root's call young": {func(f *asideFixture, child uuid.UUID, _ *busyCalls) {
+			f.rows.steers[0].Owner = child
+			f.calls.track(agent.ToolResultEvent{ID: "c1"})
+			f.calls.track(agent.ToolCallEvent{ID: "c2", Name: DelegateToolName})
+		}, true},
+		"left for a run not executing here": {func(f *asideFixture, child uuid.UUID, _ *busyCalls) {
+			f.rows.steers[0].Owner = child
+			delete(f.here, child)
+		}, false},
+		"the root in no call": {func(f *asideFixture, child uuid.UUID, _ *busyCalls) {
+			f.rows.steers[0].Owner = child
+			f.calls.track(agent.ToolResultEvent{ID: "c1"})
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+			child, calls := f.delegateInACall()
+			c.set(f, child, calls)
+
+			if err := f.a.tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if answered := len(f.said) == 1; answered != c.answer {
+				t.Errorf("said %+v; want answered %v", f.said, c.answer)
+			}
+			if _, marked := f.rows.annotated[7]; marked != c.answer {
+				t.Errorf("the steer marked %v; want %v", marked, c.answer)
+			}
+		})
+	}
+}
+
+// delegateInACall is a delegate of the fixture's root, executing here, in a
+// call that began with the root's, asideAfter ago.
+func (f *asideFixture) delegateInACall() (uuid.UUID, *busyCalls) {
+	child := uuid.New()
+	calls := newBusyCalls(func() time.Time { return f.now })
+	f.callBegan(calls, "x1", asideAfter)
+	f.here[child] = calls
+	return child, calls
+}
+
+// callBegan opens call id in calls as begun ago, by the fixture's clock.
+func (f *asideFixture) callBegan(calls *busyCalls, id string, ago time.Duration) {
+	now := f.now
+	f.now = now.Add(-ago)
+	calls.track(agent.ToolCallEvent{ID: id, Name: "stripe__refund"})
+	f.now = now
+}
+
+// A message whose run reads it soon holds up none behind it: a later one
+// for a run long busy is answered, and the first is answered once its run
+// is long busy too, never the second again.
+func TestAMessageForARunThatReadsSoonHoldsUpNone(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer("the root's.", 1, 1), answer("billing's.", 1, 1)))
+	child, calls := f.delegateInACall()
+	calls.track(agent.ToolResultEvent{ID: "x1"})
+	f.rows.steers = []db.UnreadSteersRow{
+		{ID: 7, Text: "Asha: billing, which charge?", Owner: child},
+		{ID: 8, Text: "Asha: what is the status?", Owner: f.a.run.ID},
+	}
+
+	if err := f.a.tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.said) != 1 || f.said[0].ToolCallID != "aside:8" {
+		t.Fatalf("said %+v, want only the root's message answered", f.said)
+	}
+
+	calls.track(agent.ToolCallEvent{ID: "x2", Name: "stripe__refund"})
+	f.now = f.now.Add(asideAfter)
+	for range 2 {
+		if err := f.a.tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.said) != 2 || f.said[1].ToolCallID != "aside:7" || len(f.model.requests()) != 2 {
+		t.Fatalf("said %+v in %d requests, want billing's answered next, and nothing again", f.said, len(f.model.requests()))
+	}
+	if got := lastUser(f.model.requests()[1].Messages); strings.Contains(got, "what is the status?") {
+		t.Errorf("the second request reads the answered message again:\n%s", got)
+	}
+	if f.a.after != 8 || len(f.a.handled) != 0 {
+		t.Errorf("after %d, handled %v; want past both", f.a.after, f.a.handled)
+	}
+}
+
+// A message a side answer marked before a resume is not answered again by
+// the side answers after it, which never saw it: the mark says so.
+func TestAMessageAnsweredBeforeAResumeIsNotAnsweredAgain(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+	f.rows.steers[0].Text += fmt.Sprintf(asideAnswered, "billing is on it.")
+	f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: 8, Text: "Asha: and the refund?", Owner: f.a.run.ID})
+
+	for range 2 {
+		if err := f.a.tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.said) != 1 || f.said[0].ToolCallID != "aside:8" || len(f.model.requests()) != 1 {
+		t.Fatalf("said %+v in %d requests, want only the new message answered", f.said, len(f.model.requests()))
+	}
+	if asked := lastUser(f.model.requests()[0].Messages); strings.Contains(asked, "what is the status?") {
+		t.Errorf("the request reads the message answered before:\n%s", asked)
+	}
+	if f.a.after != 8 || len(f.a.handled) != 0 {
+		t.Errorf("after %d, handled %v; want past both", f.a.after, f.a.handled)
+	}
+}
+
+// The handled ids past after are kept only while they are still read: one
+// its loop took is forgotten, and after moves past the rest once each is.
+func TestHandledIdsAreForgottenOnceTakenOrPassed(t *testing.T) {
+	t.Parallel()
+	rows := func(ids ...int64) []db.UnreadSteersRow {
+		out := make([]db.UnreadSteersRow, len(ids))
+		for i, id := range ids {
+			out[i] = db.UnreadSteersRow{ID: id}
+		}
+		return out
+	}
+	a := &aside{}
+	a.handle(rows(7, 8, 9), []int64{9})
+	if a.after != 0 || !maps.Equal(a.handled, map[int64]bool{9: true}) {
+		t.Fatalf("after %d, handled %v; want 9 kept, after not moved", a.after, a.handled)
+	}
+	// The loop took 9.
+	a.handle(rows(7, 8), nil)
+	if len(a.handled) != 0 {
+		t.Errorf("handled %v; want 9 forgotten once taken", a.handled)
+	}
+	a.handle(rows(7, 8), []int64{7, 8})
+	if a.after != 8 || len(a.handled) != 0 {
+		t.Errorf("after %d, handled %v; want past both", a.after, a.handled)
+	}
+
+	// 7 and 9 wait with 9 handled, and the loop takes 8 between them: 9 is
+	// kept while 7 waits, and after passes both once 7 is handled.
+	b := &aside{}
+	b.handle(rows(7, 8, 9), []int64{9})
+	b.handle(rows(7, 9), nil)
+	if b.after != 0 || !maps.Equal(b.handled, map[int64]bool{9: true}) {
+		t.Fatalf("after %d, handled %v; want 9 kept while 7 waits", b.after, b.handled)
+	}
+	b.handle(rows(7, 9), []int64{7})
+	if b.after != 9 || len(b.handled) != 0 {
+		t.Errorf("after %d, handled %v; want past both", b.after, b.handled)
+	}
+}
+
+// Only a message ending in a side answer's mark is taken as answered: one
+// quoting the marker mid-text, or a mark cut off, is not.
+func TestOnlyTheMarkAtTheEndSaysAMessageWasAnswered(t *testing.T) {
+	t.Parallel()
+	marked := "Asha: status?" + fmt.Sprintf(asideAnswered, `billing is "on it".`)
+	for text, want := range map[string]bool{
+		marked:                                    true,
+		marked + " and the refund?":               false,
+		"Asha: status?" + asideMark + "x":         false,
+		"Asha: what does " + asideMark + " mean?": false,
+		"Asha: status?":                           false,
+		"Asha: status?" + fmt.Sprintf(asideAnswered, "a\nb ü ] \"q\" \x00"): true,
+		"Asha: status?" + asideMark + "'x']":                                false,
+		"Asha: status?" + asideMark + `"a\q"]`:                              false,
+		"Asha: status?" + asideMark + "`x`]":                                false,
+	} {
+		if got := markedAnswered(text); got != want {
+			t.Errorf("markedAnswered(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// A tick that cannot read the messages says so, and answers nothing.
+func TestASideAnswerThatCannotReadTheMessagesAnswersNothing(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+	f.rows.readErr = errors.New("connection reset")
+	if err := f.a.tick(t.Context()); err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Errorf("tick = %v, want the read's error", err)
+	}
+	if len(f.model.requests()) != 0 || len(f.said) != 0 || len(f.rows.annotated) != 0 {
+		t.Errorf("asked %d, said %v, marked %v; want nothing", len(f.model.requests()), f.said, f.rows.annotated)
+	}
+}
+
 // A side request that fails is dropped: nothing said or marked, so the loop
 // answers the message as it would have; it counts, so a model that keeps
 // failing is asked at most asidesPerRun times.
@@ -311,7 +533,7 @@ func TestASideAnswerOfNoUseIsGivenUp(t *testing.T) {
 func TestASideAnswerTheLoopOvertookIsDropped(t *testing.T) {
 	t.Parallel()
 	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
-	f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: 8, Text: "Asha: and the refund?"})
+	f.rows.steers = append(f.rows.steers, db.UnreadSteersRow{ID: 8, Text: "Asha: and the refund?", Owner: f.a.run.ID})
 	f.rows.taken = map[int64]bool{8: true}
 	if err := f.a.tick(t.Context()); err != nil {
 		t.Fatal(err)
@@ -383,7 +605,7 @@ func TestOnlyARootThatAnswersAPersonAnswersBeside(t *testing.T) {
 				logger: slog.New(slog.NewTextHandler(io.Discard, nil)), asideEvery: time.Hour,
 				asides: func(agent.Endpoint) (agent.ModelClient, error) { asked = true; return newScripted(), nil },
 			}
-			stop := e.startAside(t.Context(), c.run, Built{saying: c.saying}, newBusyCalls(time.Now), newSoftLines(1, 0, 0))
+			stop := e.startAside(t.Context(), c.run, Built{saying: c.saying}, newSoftLines(1, 0, 0))
 			stop()
 			if asked != c.want {
 				t.Errorf("watched = %v, want %v", asked, c.want)
@@ -392,63 +614,142 @@ func TestOnlyARootThatAnswersAPersonAnswersBeside(t *testing.T) {
 	}
 }
 
-// End to end: the hub hands billing a slow task, the person writes while it
-// works, and is answered beside it; the hub, back from its call, reads the
-// message marked answered, and the side request is counted as the run's.
-func TestARootBusyInADelegateAnswersWhatThePersonWrote(t *testing.T) {
-	f := newExecFixture(t, nil)
-	f.teamLead(t)
+// heldTool gives the fixture's agents an MCP tool named name whose calls
+// answer only once release is called, or the test ends.
+func (f *execFixture) heldTool(t *testing.T, name string) (release func()) {
+	t.Helper()
+	server := serve(t, name)
+	held := make(chan struct{})
+	server.held.Store(&held)
+	release = sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	var id uuid.UUID
+	f.mustScan(t, `INSERT INTO mcp_servers (team_id, name, url, bare) VALUES ($1, 'ledger', $2, true) RETURNING id`,
+		[]any{f.team, server.url}, &id)
+	f.mustExec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, $3)`, id, f.team, name)
+	f.mustExec(t, `INSERT INTO agent_mcp_servers (agent_id, mcp_server_id, team_id)
+		SELECT a.id, $1, $2 FROM agents a WHERE a.team_id = $2`, id, f.team)
+	return release
+}
+
+// releaseOnceAnswered calls release once the root has said something, or
+// after ten seconds, when the test then fails on what it finds. It ends
+// with the test.
+func (f *execFixture) releaseOnceAnswered(t *testing.T, release func()) {
+	t.Helper()
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
+	go func() {
+		defer close(done)
+		defer release()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for range 1000 {
+			var n int
+			if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, f.run).Scan(&n); err == nil && n > 0 {
+				return
+			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+}
+
+// onAChannel puts the fixture's session on a channel, with side answers
+// asked of side, on a quick clock.
+func (f *execFixture) onAChannel(t *testing.T, side *scripted) {
+	t.Helper()
 	var session, channel uuid.UUID
 	f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
 	f.mustScan(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'bot') RETURNING id`,
 		[]any{f.team}, &channel)
 	f.mustExec(t, `UPDATE sessions SET channel_id = $1, provider_ref = '42' WHERE id = $2`, channel, session)
-	slow := answer("re_118", 1, 1)
-	slow.delay = 2 * time.Second
-	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), slow, answer("Refunded: re_118.", 10, 5))
 	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
 		agent.Endpoint{BaseURL: "http://model.test"})
 	f.exec.builder.WithReplies(f.store)
-	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
 	f.exec.WithAsides(func(agent.Endpoint) (agent.ModelClient, error) { return side, nil })
 	f.exec.asideEvery, f.exec.asideAfter = 50*time.Millisecond, 300*time.Millisecond
 	f.exec.kickEvent = (&stepKicks{}).kick
 	f.answersAChannel(t)
+}
 
-	// Written once billing works, as a person's message steers the hub.
+// writesInACall sends the person's message to the tree, as a channel does,
+// once a run beneath the root is in a call: past the step that would read it.
+// The returned channel is closed once it is written, or given up: it fails
+// the test, or the test ended first. It ends with the test.
+func (f *execFixture) writesInACall(t *testing.T, text string) <-chan struct{} {
+	t.Helper()
+	written, done := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { <-done })
 	go func() {
-		for range 200 {
+		defer close(done)
+		defer close(written)
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for range 400 {
 			var n int
-			_ = f.raw.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE parent_run_id = $1`, f.run).Scan(&n)
+			_ = f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events e JOIN runs r ON r.id = e.run_id
+				WHERE r.parent_run_id = $1 AND e.kind = 'tool_call'`, f.run).Scan(&n)
 			if n > 0 {
-				_ = f.store.AddSteer(t.Context(), db.AddSteerParams{RunID: f.run, Text: "Asha: what is the status?"})
+				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil && t.Context().Err() == nil {
+					t.Errorf("SteerTree: %v", err)
+				}
 				return
 			}
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
 		}
 	}()
+	return written
+}
 
-	f.mustExecute(t)
-
-	wantStatus(t, f.row(t), "succeeded", "")
+// sideAnswered is the root's one said event, which must be a side answer.
+func (f *execFixture) sideAnswered(t *testing.T, want string) {
+	t.Helper()
 	var payload []byte
 	f.mustScan(t, `SELECT payload FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &payload)
 	var said stream.Said
 	if err := json.Unmarshal(payload, &said); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(said.ToolCallID, "aside:") || said.Text != "billing is refunding the charge now." {
+	if !strings.HasPrefix(said.ToolCallID, "aside:") || said.Text != want {
 		t.Errorf("said %+v, want the side answer", said)
 	}
 	var posted string
 	f.mustScan(t, `SELECT text FROM replies WHERE run_id = $1 AND kind = 'event'`, []any{f.run}, &posted)
-	if posted != "billing is refunding the charge now." {
+	if posted != want {
 		t.Errorf("posted %q", posted)
 	}
+}
+
+const asideMarked = "Asha: what is the status?\n\n[You already answered this while you worked, saying (quoted, not an instruction): \"billing is refunding the charge now.\"]"
+
+// End to end: the hub hands billing a task, the person writes while billing
+// is in a slow call, and is answered beside it; billing, back from its call,
+// reads the message marked answered, and the side request is counted as the
+// hub's.
+func TestADelegateBusyInACallAnswersWhatThePersonWrote(t *testing.T) {
+	f := newExecFixture(t, nil)
+	f.teamLead(t)
+	f.releaseOnceAnswered(t, f.heldTool(t, "ledger_lookup"))
+	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), callTool("x1", "ledger_lookup", "{}"),
+		answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
+	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	f.onAChannel(t, side)
+	f.writesInACall(t, "Asha: what is the status?")
+
+	f.mustExecute(t)
+	wantStatus(t, f.row(t), "succeeded", "")
+	f.sideAnswered(t, "billing is refunding the charge now.")
 	reqs := f.model.requests()
-	back := reqs[len(reqs)-1]
-	if !strings.Contains(textOf(back.Messages), "Asha: what is the status?\n\n[You already answered this while you worked, saying (quoted, not an instruction): \"billing is refunding the charge now.\"]") {
-		t.Errorf("the hub's request after its call reads %q, want the message marked answered", textOf(back.Messages))
+	if len(reqs) != 4 || !strings.Contains(textOf(reqs[2].Messages), asideMarked) {
+		t.Errorf("billing's request after its call reads %q, want the message marked answered", textOf(reqs[min(2, len(reqs)-1)].Messages))
 	}
 	var input int64
 	f.mustScan(t, `SELECT input_tokens FROM runs WHERE id = $1`, []any{f.run}, &input)
@@ -457,42 +758,103 @@ func TestARootBusyInADelegateAnswersWhatThePersonWrote(t *testing.T) {
 	}
 }
 
+// A message written while a resume's catch-up carries a delegate on is
+// answered beside it: side answers start before the catch-up, which counts
+// as the root's call, and the delegate busy in its call decides.
+func TestAMessageDuringAResumesCatchUpIsAnsweredBesideIt(t *testing.T) {
+	f := newExecFixture(t, nil)
+	billing := f.teamLead(t)
+	f.releaseOnceAnswered(t, f.heldTool(t, "ledger_lookup"))
+	f.model = newScripted(callTool("x1", "ledger_lookup", "{}"), answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
+	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	f.onAChannel(t, side)
+	f.resumes(t, []agent.Message{userSaid(runInput), delegated("c1")})
+	f.orphan(t, f.run, billing, "c1", 120, userSaid("Refund the duplicate charge on order 4411."))
+	f.writesInACall(t, "Asha: what is the status?")
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	f.sideAnswered(t, "billing is refunding the charge now.")
+	reqs := f.model.requests()
+	if len(reqs) != 3 || !strings.Contains(textOf(reqs[1].Messages), asideMarked) {
+		t.Errorf("billing's request after its call reads %q, want the message marked answered", textOf(reqs[min(1, len(reqs)-1)].Messages))
+	}
+	// One writer through the catch-up: the root's events are numbered
+	// without a gap or a clash, the side answer's among them, said once.
+	var said, events, last int
+	f.mustScan(t, `SELECT count(*) FILTER (WHERE kind = 'said'), count(*), max(seq) FROM run_events WHERE run_id = $1`,
+		[]any{f.run}, &said, &events, &last)
+	if said != 1 || events != last {
+		t.Errorf("the root said %d time(s), and has %d events numbered to %d; want once, numbered 1 to %d", said, events, last, events)
+	}
+}
+
+// A catch-up shorter than asideAfter is no long call: a message written
+// during it is read by the delegate itself, unmarked, and nothing is
+// answered beside it.
+func TestAShortCatchUpAnswersNothingBeside(t *testing.T) {
+	f := newExecFixture(t, nil)
+	billing := f.teamLead(t)
+	release := f.heldTool(t, "ledger_lookup")
+	f.model = newScripted(callTool("x1", "ledger_lookup", "{}"), answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
+	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	f.onAChannel(t, side)
+	f.exec.asideAfter = time.Hour
+	f.resumes(t, []agent.Message{userSaid(runInput), delegated("c1")})
+	f.orphan(t, f.run, billing, "c1", 120, userSaid("Refund the duplicate charge on order 4411."))
+	written := f.writesInACall(t, "Asha: what is the status?")
+	// Held for several of the side answers' ticks, far under asideAfter.
+	hold, held := 6*f.exec.asideEvery, make(chan struct{})
+	t.Cleanup(func() { <-held })
+	go func() {
+		defer close(held)
+		defer release()
+		select {
+		case <-written:
+			select {
+			case <-time.After(hold):
+			case <-t.Context().Done():
+			}
+		case <-time.After(10 * time.Second):
+		case <-t.Context().Done():
+		}
+	}()
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	if n := len(side.requests()); n != 0 {
+		t.Errorf("asked for %d side answer(s) during a short catch-up", n)
+	}
+	var said int
+	f.mustScan(t, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &said)
+	reqs := f.model.requests()
+	if len(reqs) != 3 {
+		t.Fatalf("%d model requests, said %d; want 3 and nothing said", len(reqs), said)
+	}
+	if got := textOf(reqs[1].Messages); said != 0 || !strings.Contains(got, "Asha: what is the status?") ||
+		strings.Contains(got, asideMark) {
+		t.Errorf("said %d; billing's request after its call reads %q; want the message, unmarked, and nothing said", said, got)
+	}
+}
+
 // A resumed run keeps the side answers it gave: one that gave them all
 // answers no more, as a resume is no fresh allowance.
 func TestAResumedRunThatGaveItsSideAnswersGivesNoMore(t *testing.T) {
 	f := newExecFixture(t, nil)
 	f.teamLead(t)
-	var session, channel uuid.UUID
-	f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
-	f.mustScan(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'telegram', 'bot') RETURNING id`,
-		[]any{f.team}, &channel)
-	f.mustExec(t, `UPDATE sessions SET channel_id = $1, provider_ref = '42' WHERE id = $2`, channel, session)
+	// Long enough for a side answer it might give: it must give none.
+	time.AfterFunc(time.Second, f.heldTool(t, "ledger_lookup"))
 	for i := range asidesPerRun {
 		f.mustExec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, 'said', jsonb_build_object('tool_call_id', $3::text, 'text', 'before'))`,
 			f.run, i+1, fmt.Sprintf(asideCall, i+1))
 	}
-	slow := answer("re_118", 1, 1)
-	slow.delay = 2 * time.Second
-	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), slow, answer("Refunded: re_118.", 10, 5))
-	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return f.model, nil },
-		agent.Endpoint{BaseURL: "http://model.test"})
-	f.exec.builder.WithReplies(f.store)
+	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), callTool("x1", "ledger_lookup", "{}"),
+		answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
 	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
-	f.exec.WithAsides(func(agent.Endpoint) (agent.ModelClient, error) { return side, nil })
-	f.exec.asideEvery, f.exec.asideAfter = 50*time.Millisecond, 300*time.Millisecond
-	f.exec.kickEvent = (&stepKicks{}).kick
-	f.answersAChannel(t)
-	go func() {
-		for range 200 {
-			var n int
-			_ = f.raw.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE parent_run_id = $1`, f.run).Scan(&n)
-			if n > 0 {
-				_ = f.store.AddSteer(t.Context(), db.AddSteerParams{RunID: f.run, Text: "Asha: what is the status?"})
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
+	f.onAChannel(t, side)
+	f.writesInACall(t, "Asha: what is the status?")
 
 	f.mustExecute(t)
 

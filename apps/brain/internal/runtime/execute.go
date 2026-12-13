@@ -127,6 +127,10 @@ type Executor struct {
 	// notes holds, for each run executing here, the channel its recorder takes
 	// the brain's own events on, so they are written in order with the agent's.
 	notes sync.Map
+	// busy holds, for each run executing here, its open calls, so a root's
+	// side answers can tell whether the run that reads a message, often a
+	// delegate, is busy.
+	busy sync.Map
 
 	// asides makes the client a side answer asks with (aside.go). Nil, and
 	// a busy run answers nothing until its call returns.
@@ -450,93 +454,130 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if nudger.opens() && !resuming {
 		e.quiet.opening(row.RootRunID)
 	}
-	if resuming {
-		if err = appendEvent(ctx, e.store, row.ID, l.Worker, "resumed", resumedPayload{Messages: len(msgs)}); err != nil {
-			return "", "", err
-		}
-		// While it waited: each child carries on, and each answer is acted
-		// on, then told to the model as its next message. First, so a child
-		// carried on below that waits is not taken up twice.
-		c, err := e.catchUp(ctx, row, built, l)
-		if err != nil {
-			return "", "", err
-		}
-		// What ran beneath the run when its worker stopped carries on, its
-		// report its call's result, or a part of the catch-up when its call
-		// was answered already; what is left running is cut off.
-		var reports []string
-		if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
-			return "", "", err
-		}
-		if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
-			msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
-			// Kept before the reap and the marks: a child carried on to its
-			// end is never listed again, and an answer marked told is never
-			// read again, so a telling held only in memory would be lost
-			// with the worker.
-			if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
-				return "", "", fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
-			}
-		}
-		if err := e.marked(ctx, row, c); err != nil {
-			return "", "", err
-		}
-		if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
-			return "", "", fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
-		}
-	} else {
-		err = appendEvent(ctx, e.store, row.ID, l.Worker, "started", startedOf(built.Agent, built.Spec))
-	}
-	if err != nil {
-		return "", "", err
-	}
 
-	for _, u := range built.Unavailable {
-		if err := appendEvent(ctx, e.store, row.ID, l.Worker, "tool_unavailable",
-			unavailablePayload(u)); err != nil {
-			return "", "", err
-		}
-	}
-
-	// Unbuffered, so a tool runs only once the recorder holds its call, and a
-	// note written from inside the tool lands after it.
-	events := make(chan agent.Event)
-	notes := make(chan note)
-	e.notes.Store(row.ID, notes)
-	defer e.notes.Delete(row.ID)
 	runner, streams := e.runner, false
 	if e.streamer != nil && streamsText(row) {
 		runner, streams = e.streamer, true
 	}
-	lines := linesFor(row, int64(built.Spec.Model.MaxTokens))
-	lines.steps = built.Spec.MaxSteps
-	lines.nudger = nudger
-	calls := newBusyCalls(time.Now)
-	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
-		streams, tell, events, notes, stop, calls)
+	rec := e.startRecording(ctx, row, l, built, nudger, tell, stop, streams)
+	defer rec.end()
+
+	if resuming {
+		if err := e.note(ctx, row.ID, l.Worker, "resumed", resumedPayload{Messages: len(msgs)}); err != nil {
+			return "", "", err
+		}
+		release := rec.calls.hold()
+		msgs, err = e.resume(ctx, row, built, l, msgs)
+		release()
+		if err != nil {
+			return "", "", err
+		}
+	} else if err := e.note(ctx, row.ID, l.Worker, "started", startedOf(built.Agent, built.Spec)); err != nil {
+		return "", "", err
+	}
+
+	for _, u := range built.Unavailable {
+		if err := e.note(ctx, row.ID, l.Worker, "tool_unavailable", unavailablePayload(u)); err != nil {
+			return "", "", err
+		}
+	}
+
 	// The model client reads the conversation's files for each request.
 	// A script's calls are kept, so a resume after the worker stops during
 	// one tells the model what it did.
 	runCtx := agent.WithCallJournal(withSession(ctx, row.SessionID), journal{store: e.store, run: row.ID})
-	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, events)
-	lines.hold(run)
-	// Stopped, and waited for, before the recorder is: it notes through it.
-	stopAside := e.startAside(withSession(ctx, row.SessionID), row, built, calls, lines)
+	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, rec.events)
+	rec.lines.hold(run)
 	if until, ok := ctx.Deadline(); ok {
 		clock := time.AfterFunc(time.Until(until)-timeWrapBefore, func() {
-			if lines.wrap(timeWrapUp) {
+			if rec.lines.wrap(timeWrapUp) {
 				_ = e.note(ctx, row.ID, l.Worker, "wrap_up", wrapUpPayload{Reason: "time"})
 			}
 		})
 		defer clock.Stop()
 	}
 	result, err := run.Wait()
-	stopAside()
-	close(events)
-	<-recorded
-	lines.ended()
+	rec.end()
+	rec.lines.ended()
 
 	return result.Output, run.Summary(), err
+}
+
+// recording is a run's recorder, its one writer of events, and the side
+// answers that write beside its loop: started together before a resume's
+// catch-up, which can carry a delegate on for minutes and writes through
+// the recorder beside them, as an event's seq is the run's last plus one.
+type recording struct {
+	// events is the loop's. Unbuffered, so a tool runs only once the
+	// recorder holds its call, and a note written from inside the tool
+	// lands after it.
+	events chan agent.Event
+	lines  *softLines
+	calls  *busyCalls
+	// end stops the side answers and waits for them, then closes the
+	// recorder, which they write through, waits for it, and takes the run
+	// out of the executor's registries. Calls after the first do nothing.
+	end func()
+}
+
+func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, built Built, nudger *nudging,
+	tell func(seq int32, text string), stop context.CancelCauseFunc, streams bool,
+) *recording {
+	events := make(chan agent.Event)
+	notes := make(chan note)
+	e.notes.Store(row.ID, notes)
+	lines := linesFor(row, int64(built.Spec.Model.MaxTokens))
+	lines.steps = built.Spec.MaxSteps
+	lines.nudger = nudger
+	calls := newBusyCalls(time.Now)
+	e.busy.Store(row.ID, calls)
+	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
+		streams, tell, events, notes, stop, calls)
+	stopAside := e.startAside(withSession(ctx, row.SessionID), row, built, lines)
+	return &recording{events: events, lines: lines, calls: calls, end: sync.OnceFunc(func() {
+		stopAside()
+		close(events)
+		<-recorded
+		e.busy.Delete(row.ID)
+		e.notes.Delete(row.ID)
+	})}
+}
+
+// resume is a resumed run's catch-up: what happened while it waited told,
+// its children carried on, and what is left cut off. It returns the
+// messages the loop goes on from.
+func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineage, msgs []agent.Message) ([]agent.Message, error) {
+	// While it waited: each child carries on, and each answer is acted
+	// on, then told to the model as its next message. First, so a child
+	// carried on below that waits is not taken up twice.
+	c, err := e.catchUp(ctx, row, built, l)
+	if err != nil {
+		return nil, err
+	}
+	// What ran beneath the run when its worker stopped carries on, its
+	// report its call's result, or a part of the catch-up when its call
+	// was answered already; what is left running is cut off.
+	var reports []string
+	if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
+		return nil, err
+	}
+	if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
+		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
+		// Kept before the reap and the marks: a child carried on to its
+		// end is never listed again, and an answer marked told is never
+		// read again, so a telling held only in memory would be lost
+		// with the worker.
+		if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
+			return nil, fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
+		}
+	}
+	if err := e.marked(ctx, row, c); err != nil {
+		return nil, err
+	}
+	if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
+		return nil, fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
+	}
+	return msgs, nil
 }
 
 // nudgerFor is the run's nudge, and what leaves its tree's book once the run
@@ -616,9 +657,19 @@ func send(ctx context.Context, notes chan note, n note) (noteWritten, error) {
 	return <-n.done, nil
 }
 
+// busyOf is the open calls of a run executing here.
+func (e *Executor) busyOf(runID uuid.UUID) (*busyCalls, bool) {
+	calls, ok := e.busy.Load(runID)
+	if !ok {
+		return nil, false
+	}
+	busy, ok := calls.(*busyCalls)
+	return busy, ok
+}
+
 // startAside starts a root's side answers, when it answers a person and
 // there is a client to ask with, and returns what stops them and waits.
-func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, calls *busyCalls, lines *softLines) func() {
+func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, lines *softLines) func() {
 	if e.asides == nil || built.saying == nil || row.ParentRunID != nil {
 		return func() {}
 	}
@@ -629,7 +680,7 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, call
 	}
 	a := &aside{
 		store: e.store, client: client, model: built.Spec.Model, run: row, saying: built.saying,
-		calls: calls, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
+		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
 		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, row.ID, u) },
 	}
 	watching, stop := context.WithCancel(ctx)

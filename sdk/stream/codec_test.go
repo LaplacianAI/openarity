@@ -16,7 +16,7 @@ func samples() []Event {
 		Message{ID: "m1", UserID: "u1", Parts: []Part{
 			{Type: PartText, Text: "hi"},
 			{Type: PartFile, File: &File{ID: "a1", Filename: "screen.png", MediaType: "image/png", Size: 307200}},
-		}, State: StatePending},
+		}, State: StatePending, Choice: &Choice{Surface: "r1:7", Values: []string{"b", "c"}}},
 		MessageConsumed{MessageIDs: []string{"m1", "m2"}},
 		RunStarted{ParentRunID: "r0", Agent: "billing"},
 		StepStarted{Step: 2},
@@ -37,7 +37,7 @@ func samples() []Event {
 		Said{ToolCallID: "c3", Agent: "release", Text: "v0.4.0 is tagged"},
 		Asked{ToolCallID: "c4", QuestionID: "q1", Agent: "release", Question: "Tag v1.0.0 or v0.4.0?"},
 		Answered{QuestionID: "q1", ToolCallID: "c4", Status: "answered"},
-		UI{ToolCallID: "c5", Agent: "release", Spec: json.RawMessage(`{"version":"1.0","createSurface":{"surfaceId":"c5","components":[]}}`)},
+		UI{ToolCallID: "c5", Agent: "release", Spec: json.RawMessage(`{"version":"1.0","createSurface":{"surfaceId":"c5","components":[]}}`), Surface: "r1:7"},
 		Custom{Name: "wrap_up", Value: json.RawMessage(`{"left":40}`)},
 	}
 }
