@@ -936,7 +936,7 @@ func history(t *testing.T, s *Store, session uuid.UUID, before int64, n int32) [
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		who := r.Who
-		if r.Ours {
+		if r.Agent != "" {
 			who = "BOT"
 		}
 		out[i] = fmt.Sprintf("%d %s: %s", r.Seq, who, r.Text)

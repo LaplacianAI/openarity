@@ -50,15 +50,12 @@ func TestEnsureSessionTouchesTheSession(t *testing.T) {
 	ch, teamID := sessionFixture(t, s, "support")
 
 	first := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1`,
-		first.ID); err != nil {
-		t.Fatalf("backdate: %v", err)
-	}
+	backdated := backdateSession(t, s, first.ID, aDay)
 
+	// Moved to now, about a day after the backdated time.
 	second := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
-	if !second.LastMessageAt.After(first.LastMessageAt.Add(-25 * 60 * 60 * 1e9)) {
-		t.Errorf("last_message_at was not moved forward: %v", second.LastMessageAt)
+	if !second.LastMessageAt.After(backdated.Add(nearlyADay)) {
+		t.Errorf("last_message_at = %v; want it moved forward from %v", second.LastMessageAt, backdated)
 	}
 }
 
@@ -186,11 +183,7 @@ func TestSessionsComeBackMostRecentFirst(t *testing.T) {
 	ch, teamID := sessionFixture(t, s, "support")
 
 	quiet := mustEnsureSession(t, s, teamID, ch.ID, "quiet", "direct")
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1`,
-		quiet.ID); err != nil {
-		t.Fatalf("backdate: %v", err)
-	}
+	backdateSession(t, s, quiet.ID, aDay)
 	busy := mustEnsureSession(t, s, teamID, ch.ID, "busy", "direct")
 
 	// Moderator, because this is about ordering: without it the two direct
@@ -508,13 +501,6 @@ func ranIn(t *testing.T, s *Store, teamID, session, agent uuid.UUID, status stri
 	id := mustInsertRun(t, s, inState(run{id: uuid.New(), team: teamID, session: session, agent: &agent}, status))
 	age(t, s, id, "created_at", secondsAgo)
 	return id
-}
-
-func deref(p *string) string {
-	if p == nil {
-		return "<nil>"
-	}
-	return *p
 }
 
 // A group session is shown by its channel, whoever spoke last, what they

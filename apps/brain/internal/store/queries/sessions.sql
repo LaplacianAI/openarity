@@ -83,6 +83,9 @@ SELECT sqlc.embed(s),
        pu.email   AS participant_email,
        pu.subject AS participant_subject,
        m.text     AS last_message,
+       m.session_seq AS last_message_seq,
+       coalesce(left(lp.text, 141), '')::text AS last_post,
+       lp.session_seq AS last_post_seq,
        lr.status  AS latest_run_status,
        fr.input   AS first_asked
 FROM sessions s
@@ -91,6 +94,11 @@ LEFT JOIN messages m ON m.id = (
     SELECT id FROM messages
     WHERE session_id = s.id AND NOT answer
     ORDER BY received_at DESC, id DESC
+    LIMIT 1)
+LEFT JOIN posts lp ON lp.id = (
+    SELECT id FROM posts
+    WHERE session_id = s.id
+    ORDER BY session_seq DESC
     LIMIT 1)
 LEFT JOIN runs lr ON lr.id = (
     SELECT id FROM runs
@@ -130,6 +138,9 @@ SELECT sqlc.embed(s),
        pu.email   AS participant_email,
        pu.subject AS participant_subject,
        m.text     AS last_message,
+       m.session_seq AS last_message_seq,
+       coalesce(left(lp.text, 141), '')::text AS last_post,
+       lp.session_seq AS last_post_seq,
        lr.status  AS latest_run_status,
        fr.input   AS first_asked
 FROM sessions s
@@ -138,6 +149,11 @@ LEFT JOIN messages m ON m.id = (
     SELECT id FROM messages
     WHERE session_id = s.id AND NOT answer
     ORDER BY received_at DESC, id DESC
+    LIMIT 1)
+LEFT JOIN posts lp ON lp.id = (
+    SELECT id FROM posts
+    WHERE session_id = s.id
+    ORDER BY session_seq DESC
     LIMIT 1)
 LEFT JOIN runs lr ON lr.id = (
     SELECT id FROM runs

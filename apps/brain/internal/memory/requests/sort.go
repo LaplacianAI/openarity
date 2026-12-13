@@ -222,14 +222,7 @@ func (a ask) conversation() string {
 	var lines []string
 	for i := len(a.messages) - 1; i >= 0; i-- {
 		m := a.messages[i]
-		who := m.Who
-		if m.Ours {
-			who = "agent"
-		}
-		if who == "" {
-			who = "someone"
-		}
-		lines = append(lines, who+": "+oneLine(m.Text))
+		lines = append(lines, oneLine(m.Speaker(uuid.Nil))+": "+oneLine(m.Text))
 	}
 	if a.input != "" {
 		lines = append(lines, "the task the agent was given: "+oneLine(a.input))

@@ -214,6 +214,9 @@ SELECT s.id, s.team_id, s.channel_id, s.provider_ref, s.kind, s.status, s.starte
        pu.email   AS participant_email,
        pu.subject AS participant_subject,
        m.text     AS last_message,
+       m.session_seq AS last_message_seq,
+       coalesce(left(lp.text, 141), '')::text AS last_post,
+       lp.session_seq AS last_post_seq,
        lr.status  AS latest_run_status,
        fr.input   AS first_asked
 FROM sessions s
@@ -222,6 +225,11 @@ LEFT JOIN messages m ON m.id = (
     SELECT id FROM messages
     WHERE session_id = s.id AND NOT answer
     ORDER BY received_at DESC, id DESC
+    LIMIT 1)
+LEFT JOIN posts lp ON lp.id = (
+    SELECT id FROM posts
+    WHERE session_id = s.id
+    ORDER BY session_seq DESC
     LIMIT 1)
 LEFT JOIN runs lr ON lr.id = (
     SELECT id FROM runs
@@ -260,6 +268,9 @@ type ListSessionsByChannelRow struct {
 	ParticipantEmail   *string
 	ParticipantSubject *string
 	LastMessage        *string
+	LastMessageSeq     *int64
+	LastPost           string
+	LastPostSeq        *int64
 	LatestRunStatus    *string
 	FirstAsked         *string
 }
@@ -312,6 +323,9 @@ func (q *Queries) ListSessionsByChannel(ctx context.Context, arg ListSessionsByC
 			&i.ParticipantEmail,
 			&i.ParticipantSubject,
 			&i.LastMessage,
+			&i.LastMessageSeq,
+			&i.LastPost,
+			&i.LastPostSeq,
 			&i.LatestRunStatus,
 			&i.FirstAsked,
 		); err != nil {
@@ -331,6 +345,9 @@ SELECT s.id, s.team_id, s.channel_id, s.provider_ref, s.kind, s.status, s.starte
        pu.email   AS participant_email,
        pu.subject AS participant_subject,
        m.text     AS last_message,
+       m.session_seq AS last_message_seq,
+       coalesce(left(lp.text, 141), '')::text AS last_post,
+       lp.session_seq AS last_post_seq,
        lr.status  AS latest_run_status,
        fr.input   AS first_asked
 FROM sessions s
@@ -339,6 +356,11 @@ LEFT JOIN messages m ON m.id = (
     SELECT id FROM messages
     WHERE session_id = s.id AND NOT answer
     ORDER BY received_at DESC, id DESC
+    LIMIT 1)
+LEFT JOIN posts lp ON lp.id = (
+    SELECT id FROM posts
+    WHERE session_id = s.id
+    ORDER BY session_seq DESC
     LIMIT 1)
 LEFT JOIN runs lr ON lr.id = (
     SELECT id FROM runs
@@ -385,6 +407,9 @@ type ListSessionsByTeamRow struct {
 	ParticipantEmail   *string
 	ParticipantSubject *string
 	LastMessage        *string
+	LastMessageSeq     *int64
+	LastPost           string
+	LastPostSeq        *int64
 	LatestRunStatus    *string
 	FirstAsked         *string
 }
@@ -439,6 +464,9 @@ func (q *Queries) ListSessionsByTeam(ctx context.Context, arg ListSessionsByTeam
 			&i.ParticipantEmail,
 			&i.ParticipantSubject,
 			&i.LastMessage,
+			&i.LastMessageSeq,
+			&i.LastPost,
+			&i.LastPostSeq,
 			&i.LatestRunStatus,
 			&i.FirstAsked,
 		); err != nil {
