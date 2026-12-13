@@ -739,7 +739,7 @@ const asideMarked = "Asha: what is the status?\n\n[You already answered this whi
 func TestADelegateBusyInACallAnswersWhatThePersonWrote(t *testing.T) {
 	f := newExecFixture(t, nil)
 	f.teamLead(t)
-	f.releaseOnceSaid(t, "aside:", f.heldTool(t, "ledger_lookup"))
+	f.releaseOnceSaid(t, asidePrefix, f.heldTool(t, "ledger_lookup"))
 	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), callTool("x1", "ledger_lookup", "{}"),
 		answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
 	// The opening first, as the hub starts; then the side answer.
@@ -767,7 +767,7 @@ func TestADelegateBusyInACallAnswersWhatThePersonWrote(t *testing.T) {
 func TestAMessageDuringAResumesCatchUpIsAnsweredBesideIt(t *testing.T) {
 	f := newExecFixture(t, nil)
 	billing := f.teamLead(t)
-	f.releaseOnceSaid(t, "aside:", f.heldTool(t, "ledger_lookup"))
+	f.releaseOnceSaid(t, asidePrefix, f.heldTool(t, "ledger_lookup"))
 	f.model = newScripted(callTool("x1", "ledger_lookup", "{}"), answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
 	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
 	f.onAChannel(t, side)

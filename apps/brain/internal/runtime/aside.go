@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -48,7 +47,11 @@ const (
 	// asideCost is the most one side request spends, as the budget counts it:
 	// what it reads at three bytes a token, the system, and what it writes. A
 	// run with less than this left after its answer's reserve asks nothing.
-	asideCost = asideMaxTokens + 200 + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/3
+	asideCost = asideMaxTokens + requestTokens + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/bytesPerToken
+	// bytesPerToken is how a side request's input is counted before it is
+	// sent, and requestTokens what its system and framing add.
+	bytesPerToken = 3
+	requestTokens = 200
 
 	asideSystem = "You are %s, an agent in the middle of a task. You cannot stop, and you have no tools now: " +
 		"you can only answer the person, briefly and truthfully, from the record of your work below."
@@ -62,8 +65,9 @@ const (
 	asideAnswered = asideMark + "%q]"
 	// asideCall is a side answer's said event's tool_call_id, by the last
 	// message it answers: unique in the run, as a reply's call is.
-	// CountRunAsides finds them by its prefix: keep the two in step.
-	asideCall = "aside:%d"
+	// CountRunAsides finds them by asidePrefix: keep the two in step.
+	asidePrefix = "aside:"
+	asideCall   = asidePrefix + "%d"
 )
 
 // AsideStore is what a side answer reads and marks.
@@ -279,35 +283,20 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 	if err != nil {
 		return fmt.Errorf("reading what the tree did: %w", err)
 	}
-	model := a.model
-	model.MaxTokens = asideMaxTokens
-	asking, cancel := context.WithTimeout(ctx, asideTimeout)
-	defer cancel()
-	resp, err := a.client.Complete(asking, agent.Request{
-		Model:    model,
-		System:   []agent.Content{{Type: agent.ContentText, Text: fmt.Sprintf(asideSystem, a.run.AgentName)}},
-		Messages: []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: asidePrompt(a.run.Input, work, steers)}}}},
-	})
-	if err != nil {
-		return fmt.Errorf("asking the model: %w", err)
-	}
-	// Answered or given up from here, never asked again: a request that
-	// came back is paid for, whatever it says.
 	ids := make([]int64, len(steers))
 	for i, st := range steers {
 		ids[i] = st.ID
 	}
 	last := ids[len(ids)-1]
-	a.handle(read, ids)
-	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
-		return fmt.Errorf("counting the side answer's tokens: %w", err)
+	text, back, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
+		asideMaxTokens, asideTimeout, "side answer")
+	if back {
+		// Answered or given up from here, never asked again: a request that
+		// came back is paid for, whatever it says.
+		a.handle(read, ids)
 	}
-	if resp.Finish == agent.FinishLength {
-		return errors.New("the side answer was cut off at its length")
-	}
-	text, err := replyText(resp.Message.Text(), "")
 	if err != nil {
-		return fmt.Errorf("the side answer: %w", err)
+		return err
 	}
 
 	suffix := fmt.Sprintf(asideAnswered, text)
@@ -321,16 +310,42 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 		a.unmark(ctx, ids, suffix)
 		return nil
 	}
-	seq, err := a.saying.say(ctx, fmt.Sprintf(asideCall, last), text)
-	if err != nil {
+	if err := a.saying.send(ctx, fmt.Sprintf(asideCall, last), text); err != nil {
 		a.unmark(ctx, ids, suffix)
-		return fmt.Errorf("saying the side answer: %w", err)
-	}
-	if err := a.saying.told(ctx, seq, text, nil); err != nil {
-		a.unmark(ctx, ids, suffix)
-		return fmt.Errorf("posting the side answer: %w", err)
+		return fmt.Errorf("sending the side answer: %w", err)
 	}
 	return nil
+}
+
+// ask is one request beside the run's loop, with no tools: its answer as
+// reply would send it, counted as the run's spend. back is whether the
+// request came back, paid for, whatever it says; what names it in errors.
+func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, timeout time.Duration,
+	what string,
+) (text string, back bool, err error) {
+	model := a.model
+	model.MaxTokens = maxTokens
+	asking, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := a.client.Complete(asking, agent.Request{
+		Model:    model,
+		System:   []agent.Content{{Type: agent.ContentText, Text: system}},
+		Messages: []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: prompt}}}},
+	})
+	if err != nil {
+		return "", false, fmt.Errorf("asking the model for the %s: %w", what, err)
+	}
+	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
+		return "", true, fmt.Errorf("counting the %s's tokens: %w", what, err)
+	}
+	if resp.Finish == agent.FinishLength {
+		return "", true, fmt.Errorf("the %s was cut off at its length", what)
+	}
+	text, err = replyText(resp.Message.Text(), "")
+	if err != nil {
+		return "", true, fmt.Errorf("the %s: %w", what, err)
+	}
+	return text, true, nil
 }
 
 // unmark takes the marks back off messages still waiting, for an answer

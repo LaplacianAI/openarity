@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -72,6 +73,17 @@ type replying struct {
 	// heard marks the tree's person as told something (nudge.go); nil
 	// where nothing is nudged.
 	heard func()
+	// opened is the brain's opening line, once posted (opening.go), until
+	// the model's next reply meets it.
+	opened atomic.Pointer[openedLine]
+}
+
+// openedLine is an opening the model has not yet been told of: its first
+// step runs beside the opening, and reads the note only at its second.
+// Past that step the model knows, and a reply is its own.
+type openedLine struct {
+	text string
+	past func() bool
 }
 
 func (r *replying) tool() agent.Tool {
@@ -110,14 +122,26 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", fmt.Errorf("nothing was sent: %w", err)
 	}
-	seq, err := r.say(ctx, call, text)
-	if err != nil {
-		return "", err
+	// The model opening as its system prompt asks, after the brain opened
+	// for it: not sent, and not counted. Once only, so a second reply,
+	// something new, is sent.
+	if o := r.opened.Swap(nil); o != nil && !o.past() {
+		return fmt.Sprintf(openNotSent, o.text), nil
 	}
-	if err := r.told(ctx, seq, text, nil); err != nil {
+	if err := r.send(ctx, call, text); err != nil {
 		return "", err
 	}
 	return "Sent. Carry on; your answer still comes at the end, without repeating this.", nil
+}
+
+// send says text under call and delivers it: what reply, a side answer and
+// the opening each send.
+func (r *replying) send(ctx context.Context, call, text string) error {
+	seq, err := r.say(ctx, call, text)
+	if err != nil {
+		return err
+	}
+	return r.told(ctx, seq, text, nil)
 }
 
 // say writes the said event when the tree has room for one: the count and

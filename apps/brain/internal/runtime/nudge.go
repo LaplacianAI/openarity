@@ -21,10 +21,10 @@ const (
 	countWithin = 2 * time.Second
 )
 
-// openingLine is the system prompt's line for a root that holds reply, so a
-// model opens on its own when the brain's opening (opening.go) does not
-// reach its person: a model asked only this one may keep working instead,
-// so the brain sends the line itself.
+// openingLine is the system prompt's line for a root that holds reply. A
+// prompt can only ask, and a model may keep working instead, so the brain
+// sends the opening itself (opening.go); this line is for when that request
+// fails.
 const openingLine = "When a task takes more than one step, your first call is reply: one line telling your " +
 	"person what you are about to do. Then do the work."
 
@@ -108,8 +108,9 @@ type nudging struct {
 // with no nudge does not.
 func (n *nudging) opens() bool { return n != nil && n.isRoot }
 
-// withOpeningLine is spec told to open, when n is the root that is noted to:
-// not a delegate, and not a run whose channel shows its person every step.
+// withOpeningLine is spec told to open, when n is the root that opens: not a
+// delegate, and not a run whose channel shows its person every step. It is
+// the fallback for when the brain's own opening (opening.go) is not sent.
 // Static, so a cached prefix before it still matches; not a breakpoint of
 // its own, as instructions, skills, discovery and memory take all four.
 // spec's own System is never written to.

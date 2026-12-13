@@ -2421,7 +2421,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   open one in the same transaction (a partial unique index keeps one open);
   one statement cannot do both, since its insert is checked against the row
   before the update. Proposals follow their session's visibility.
-- **A run opens with a line before its work.** #335 asked for an opening line
+- **A run opens with a line before its work.** (Its step-1 note was removed
+  by "The brain sends the opening line itself", below.) #335 asked for an opening line
   only in reply's tool description, and on staging 3 of 148 multi-step runs
   in a week called reply at all: a person heard nothing until the answer or
   the 3-minute nudge. Two pieces now. The system prompt of a root that holds
@@ -2445,26 +2446,34 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Sending the model's own text written beside its first tool call was turned
   down: models often write none, and when they do it is as often a note to
   themselves.
-- **The brain sends the opening line itself.** The step-1 note above
-  reached a staging run on 11 Dec after its first tool calls, and the model
-  called `remember` and `run_code`, delegated, and never said a line: a
-  prompt line and a note can only ask. Now a root a person's message started
-  makes one request of its own beside its loop once the loop has started
-  (`aside.open`, `opening.go`): no tools, 120 tokens, 15 s, from the task and
-  the conversation's last six messages, asking for one line worded as a plan
-  ("I'll start by…"), as the loop may then change it. It is said and posted
-  as reply says it, under the call `opening`, and is the tree's first reply,
-  so the quiet stretch starts from it; side answers' own count
-  (`CountRunAsides`) leaves it out. The loop is then noted the line as
-  already sent, so the model does not say it again. None is sent for a tree
-  that has said anything, in the store or in this execution (the quiet
-  book's `heard`), checked before the request and again before the post; a
-  model that replies between that check and the post opens twice. The
-  step-1 note is gone; the system line stays, for when the request fails.
-  Same scope as before: a root a message started, on a conversation whose
-  person is not shown every step, with side answers on. Forcing the first
-  call to be reply was turned down: the API's tool choice is refused while
-  a model thinks.
+- **The brain sends the opening line itself.**
+  - *Why.* The step-1 note above reached a staging run on 11 Dec after its
+    first tool calls; the model called `remember` and `run_code`, delegated,
+    and never said a line. A prompt line and a note can only ask.
+  - *What.* A root a person's message started makes one request of its own
+    beside its loop once the loop has started (`aside.open`, `opening.go`):
+    no tools, a side answer's 300 tokens (a model that reasons spends some
+    before it writes), 15 s, from the task and the conversation's last six
+    messages, asking for one line worded as a plan ("I'll start by…"), as
+    the loop may change it. The line is clipped to one line of 300 bytes,
+    said and posted as reply says it under the call `opening`, and is the
+    tree's first reply, so the quiet stretch starts from it; side answers'
+    count (`CountRunAsides`) leaves it out. The loop is noted the line as
+    sent, and reply answers the model's first reply before its second step
+    with "not sent" (`openNotSent`), uncounted, as step 1 runs beside the
+    opening and its system prompt still asks it to open. The step-1 note is
+    gone; the system line stays, for when the request fails.
+  - *When none.* A tree that has said anything, in the store (read before
+    the request and again before the post) or in this execution (the quiet
+    book's `heard`); a run wrapping up or short of budget; a failed, cut or
+    empty answer. Scope is the nudge's, plus side answers on, which
+    `cmd/brain` always wires (`WithAsides`).
+  - *Cost.* One short request for every run a message starts, "hi" too: the
+    brain cannot know a task's length before it starts, and a one-step
+    answer reaches its person a few seconds after the line.
+  - *Left open.* A model that replies between the last look and the post
+    opens twice. Forcing the first call to be reply was turned down: the
+    API's tool choice is refused while a model thinks.
 
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer
