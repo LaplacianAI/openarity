@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -127,5 +128,63 @@ func TestTwoTapsAtOnceOneIsStored(t *testing.T) {
 	}
 	if ok != 1 || lost != 1 {
 		t.Errorf("%d stored and %d lost, want one each", ok, lost)
+	}
+}
+
+// A conversation read on its stream posts no reply for what show drew: the
+// run's ui event is found by the same name, a run and a sequence, only in
+// the conversation it was shown in and only when it is a surface.
+func TestAStreamedSurfaceIsFoundByItsEventOnlyWhereItWasShown(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	c := newConversation(t, s, "streamed")
+	other := newConversation(t, s, "streamed-elsewhere")
+	r := newStatusRun(t, s, c)
+
+	for seq, e := range map[int]struct{ kind, payload string }{
+		4: {"ui", `{"tool_call_id":"call-1","agent":"billing","spec":{"version":"1.0"}}`},
+		5: {"said", `{"tool_call_id":"call-2","agent":"billing","text":"words"}`},
+	} {
+		if _, err := s.pool.Exec(t.Context(),
+			`INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, $4)`, r.run, seq, e.kind, e.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	spec, err := s.GetShownEvent(t.Context(), db.GetShownEventParams{RunID: r.run, Seq: 4, SessionID: c.session.ID})
+	var got struct {
+		Version string `json:"version"`
+	}
+	if err != nil || json.Unmarshal(spec, &got) != nil || got.Version != "1.0" {
+		t.Fatalf("GetShownEvent = %s, %v; want the spec", spec, err)
+	}
+	for name, arg := range map[string]db.GetShownEventParams{
+		"another conversation": {RunID: r.run, Seq: 4, SessionID: other.session.ID},
+		"words":                {RunID: r.run, Seq: 5, SessionID: c.session.ID},
+		"no such sequence":     {RunID: r.run, Seq: 6, SessionID: c.session.ID},
+	} {
+		if _, err := s.GetShownEvent(t.Context(), arg); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: %v, want no row", name, err)
+		}
+	}
+
+	// The stream names the surface by the same sequence, and a tap's
+	// message carries its choice.
+	m := message(c.channel, c.session, c.user, "tap-1", "Pause Digest? → Yes")
+	m.Choice = []byte(`{"surface":"` + r.run.String() + `:4","values":["y"]}`)
+	if _, err := s.InsertMessage(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	var ui, tap bool
+	for _, row := range sessionEvents(t, s, c.session.ID, 0) {
+		switch {
+		case row.Kind == "ui":
+			ui = row.RunSeq != nil && *row.RunSeq == 4
+		case row.Kind == "message" && strings.Contains(string(row.Payload), `"values": ["y"]`):
+			tap = strings.Contains(string(row.Payload), r.run.String()+`:4`)
+		}
+	}
+	if !ui || !tap {
+		t.Errorf("the stream: ui numbered %v, the tap's choice carried %v; want both", ui, tap)
 	}
 }

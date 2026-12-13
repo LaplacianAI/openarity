@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,6 +145,58 @@ func TestSendingInYourOwnDashboardConversation(t *testing.T) {
 	}
 }
 
+// aSurface names a surface as its ui event's surface does.
+const aSurface = "0b1c2d3e-0000-4000-8000-000000000001:9"
+
+func ownConversation(f *fixture) { f.dashboardSession() }
+
+// A choice in your own conversation is a tap: delivered as the gateway takes
+// one from a channel, with no words of its own, which the brain writes.
+func TestAChoiceInYourOwnConversationIsATap(t *testing.T) {
+	f := newFixture(t)
+	ref := f.dashboardSession()
+	f.inbox.out = gateway.Delivered{Session: f.sessionID, Message: uuid.New(), Run: uuid.New()}
+
+	rec := f.do(t, http.MethodPost, f.sessionMessages(), sayRequest{Key: "choice-1", Choice: &sayChoice{Surface: aSurface, Options: []int{1, 2}}})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	m := f.inbox.got[0]
+	if m.Session.Ref != ref || m.Text != "" || m.Choice == nil || m.Choice.Surface != aSurface || !slices.Equal(m.Choice.Options, []int{1, 2}) {
+		t.Fatalf("delivered %+v with choice %+v; want the tap alone", m.Inbound, m.Choice)
+	}
+}
+
+// A choice the gateway refuses before storing it, naming nothing shown here
+// or an option the surface lacks, is answered with why: 202, no message.
+func TestARefusedChoiceSaysWhy(t *testing.T) {
+	f := newFixture(t)
+	f.dashboardSession()
+	f.inbox.out = gateway.Delivered{Session: f.sessionID, Unanswered: "a choice on nothing shown in this conversation"}
+
+	rec := f.do(t, http.MethodPost, f.sessionMessages(), sayRequest{Key: "choice-1", Choice: &sayChoice{Surface: aSurface, Options: []int{0}}})
+	got := decodeSaid(t, rec)
+	if rec.Code != http.StatusAccepted || got.MessageID != uuid.Nil || got.Unanswered != "a choice on nothing shown in this conversation" {
+		t.Fatalf("status %d, answered %+v; want 202 with why and no message", rec.Code, got)
+	}
+}
+
+// A retry of a choice stored before is the send it repeats, even when the
+// inbox now refuses it (its sender may no longer start runs): 200, what was
+// stored.
+func TestARetriedChoiceAnswersWhatWasStoredThoughNowRefused(t *testing.T) {
+	f := newFixture(t)
+	f.dashboardSession()
+	first := db.Message{ID: uuid.New(), ChannelID: f.dashboardID, SessionID: f.sessionID, ExternalID: f.caller.ID.String() + ":choice-1"}
+	f.store.messages = append(f.store.messages, first)
+	f.inbox.out = gateway.Delivered{Session: f.sessionID, Unanswered: "you may not start runs in this team"}
+
+	rec := f.do(t, http.MethodPost, f.sessionMessages(), sayRequest{Key: "choice-1", Choice: &sayChoice{Surface: aSurface, Options: []int{0}}})
+	if got := decodeSaid(t, rec); rec.Code != http.StatusOK || got.MessageID != first.ID {
+		t.Fatalf("status %d, answered %+v; want 200 with the message stored first", rec.Code, got)
+	}
+}
+
 func TestAMessageThatGetsNoAnswerSaysWhy(t *testing.T) {
 	f := newFixture(t)
 	f.dashboardSession()
@@ -209,6 +262,56 @@ func TestSendingIsRefused(t *testing.T) {
 			http.StatusBadRequest,
 		},
 		{"a body that is not JSON", func(f *fixture) {}, (*fixture).teamSessions, "{", http.StatusBadRequest},
+		{
+			"a choice that begins a conversation", func(f *fixture) {}, (*fixture).teamSessions,
+			sayRequest{Key: "k", Choice: &sayChoice{Surface: aSurface, Options: []int{0}}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice with words beside it", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Text: "B", Key: "k", Choice: &sayChoice{Surface: aSurface, Options: []int{0}}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice of no option", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Key: "k", Choice: &sayChoice{Surface: aSurface}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice of more options than a surface has", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Key: "k", Choice: &sayChoice{Surface: aSurface, Options: make([]int, 13)}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice by a negative position", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Key: "k", Choice: &sayChoice{Surface: aSurface, Options: []int{-1}}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice naming an option twice", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Key: "k", Choice: &sayChoice{Surface: aSurface, Options: []int{1, 1}}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice past the last position", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Key: "k", Choice: &sayChoice{Surface: aSurface, Options: []int{12}}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice naming no surface", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Key: "k", Choice: &sayChoice{Options: []int{0}}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice naming a surface too long", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Key: "k", Choice: &sayChoice{Surface: strings.Repeat("a", 65), Options: []int{0}}},
+			http.StatusBadRequest,
+		},
+		{
+			"a choice with no key", ownConversation, (*fixture).sessionMessages,
+			sayRequest{Choice: &sayChoice{Surface: aSurface, Options: []int{0}}},
+			http.StatusBadRequest,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -16,10 +16,12 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
-// Choices is what a tap on a surface needs: the reply that showed it, and
-// whether a tap has answered it already.
+// Choices is what a tap on a surface needs: the reply that showed it, or in a
+// conversation read on its stream the run's ui event, and whether a tap has
+// answered it already.
 type Choices interface {
 	GetShownReply(ctx context.Context, arg db.GetShownReplyParams) (db.GetShownReplyRow, error)
+	GetShownEvent(ctx context.Context, arg db.GetShownEventParams) ([]byte, error)
 	GetSurfaceChoice(ctx context.Context, arg db.GetSurfaceChoiceParams) (string, error)
 }
 
@@ -38,29 +40,30 @@ type picked struct {
 	// taken is the earlier answer's words, when a tap answered it first.
 	taken string
 	// shown is the reply that showed it, as stored, for the first tap's
-	// notice to redraw.
+	// notice to redraw; nil for a surface no reply posted.
 	shown *Settled
 }
 
 // matchChoice reads a tap on a surface in this conversation: the reply that
-// showed it, and the options it names. ok is false for a tap naming
-// no surface shown here, or an option the surface does not have: nothing a
-// person could have tapped, so it is refused before it is stored.
-func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked, bool, error) {
+// showed it or, for a streamed conversation's tap, the run's ui event, and
+// the options it names. why is set for a tap naming no surface shown here,
+// or options the surface does not offer: nothing a person could have tapped,
+// so it is refused before it is stored.
+func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streamed bool) (picked, string, error) {
 	run, seq, ok := surfaceRef(c.Surface)
 	if !ok {
-		return picked{}, false, nil
+		return picked{}, notShown, nil
 	}
-	row, err := q.GetShownReply(ctx, db.GetShownReplyParams{RunID: run, EventSeq: seq, SessionID: s.ID})
+	detail, shown, err := shownSurface(ctx, q, s, run, seq, streamed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return picked{}, false, nil
+		return picked{}, notShown, nil
 	}
 	if err != nil {
-		return picked{}, false, fmt.Errorf("the surface %s: %w", c.Surface, err)
+		return picked{}, "", fmt.Errorf("the surface %s: %w", c.Surface, err)
 	}
-	choice, ok := storedChoice(row.Detail)
+	choice, ok := storedChoice(detail)
 	if !ok {
-		return picked{}, false, nil
+		return picked{}, notShown, nil
 	}
 	at := c.Options
 	if len(c.Hashes) > 0 {
@@ -68,7 +71,7 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 	}
 	chosen, ok := choice.Pick(at)
 	if !ok {
-		return picked{}, false, nil
+		return picked{}, notOffered, nil
 	}
 	labels := make([]string, len(chosen))
 	values := make([]string, len(chosen))
@@ -77,13 +80,10 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 	}
 	record, err := json.Marshal(map[string]any{"surface": c.Surface, "values": values})
 	if err != nil {
-		return picked{}, false, err
+		return picked{}, "", err
 	}
 	said := strings.Join(labels, ", ")
-	p := picked{
-		run: row.RunID, record: record, text: said, settledWords: said,
-		shown: &Settled{Kind: "event", Text: row.Text, Detail: row.Detail},
-	}
+	p := picked{run: run, record: record, text: said, settledWords: said, shown: shown}
 	if choice.Label != "" {
 		p.text = choice.Label + " → " + said
 		p.settledWords = said + " for “" + choice.Label + "”"
@@ -93,9 +93,38 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 	case err == nil:
 		p.taken = taken
 	case !errors.Is(err, pgx.ErrNoRows):
-		return picked{}, false, fmt.Errorf("the surface %s's answer: %w", c.Surface, err)
+		return picked{}, "", fmt.Errorf("the surface %s's answer: %w", c.Surface, err)
 	}
-	return p, true, nil
+	return p, "", nil
+}
+
+// Why a tap is refused before it is stored: it names no surface shown in
+// this conversation, or options the surface it names does not offer (one it
+// lacks, or more than one on a choice of one).
+const (
+	notShown   = "a choice on nothing shown in this conversation"
+	notOffered = "a choice of options the surface does not offer"
+)
+
+// shownSurface is the surface a run showed at seq in this conversation, as
+// a reply's detail, and the reply that posted it. A tap read on a stream,
+// the dashboard's, may name a surface no reply posted: there the run's ui
+// event is what showed it, and nothing is posted to redraw. A channel's tap
+// names a reply, as it always has. pgx.ErrNoRows is nothing shown here.
+func shownSurface(ctx context.Context, q Queries, s db.Session, run uuid.UUID, seq int32, streamed bool) ([]byte, *Settled, error) {
+	row, err := q.GetShownReply(ctx, db.GetShownReplyParams{RunID: run, EventSeq: seq, SessionID: s.ID})
+	if err == nil {
+		return row.Detail, &Settled{Kind: "event", Text: row.Text, Detail: row.Detail}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) || !streamed {
+		return nil, nil, err
+	}
+	spec, err := q.GetShownEvent(ctx, db.GetShownEventParams{RunID: run, Seq: seq, SessionID: s.ID})
+	if err != nil {
+		return nil, nil, err
+	}
+	detail, err := json.Marshal(surface.Detail{Surface: spec})
+	return detail, nil, err
 }
 
 // pollOptionRunes is the most a WhatsApp poll's option holds.
@@ -168,17 +197,19 @@ func storedChoice(detail []byte) (surface.Choice, bool) {
 // the channel no longer answers in this chat, or nothing could answer it
 // now (no run is working and none can start), so the surface stays open
 // rather than spent on a tap nobody reads. A later tap on an answered
-// surface is accepted wherever it is, to be told what was chosen.
-func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (picked, string, error) {
+// surface is accepted wherever it is, to be told what was chosen. streamed
+// is a tap from the dashboard, which may answer a surface only its stream
+// showed.
+func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, streamed bool) (picked, string, error) {
 	if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 		return picked{}, why, err
 	}
-	p, ok, err := matchChoice(ctx, q, s, *m.Choice)
+	p, why, err := matchChoice(ctx, q, s, *m.Choice, streamed)
 	switch {
 	case err != nil:
 		return picked{}, "", err
-	case !ok:
-		return picked{}, "a choice on nothing shown in this conversation", nil
+	case why != "":
+		return picked{}, why, nil
 	case p.taken != "":
 		return p, "", nil
 	case !answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound):

@@ -4732,6 +4732,7 @@ type RunStatus string
 
 // Said defines model for Said.
 type Said struct {
+	// MessageID The message stored; the nil UUID when a refused choice stored nothing.
 	MessageID openapi_types.UUID `json:"message_id" yaml:"message_id"`
 
 	// RunID The run that answers it, absent when none does.
@@ -4741,7 +4742,7 @@ type Said struct {
 	// Steered The run was already working, and the message was sent to it.
 	Steered *bool `json:"steered,omitempty" yaml:"steered,omitempty"`
 
-	// Unanswered Why no run answers the message, which is stored all the same.
+	// Unanswered Why no run answers the message, which is stored all the same, or why a choice was refused and not stored.
 	Unanswered *string `json:"unanswered,omitempty" yaml:"unanswered,omitempty"`
 }
 
@@ -4890,7 +4891,8 @@ type SandboxTemplateBuild struct {
 // SandboxTemplateBuildStatus defines model for SandboxTemplateBuild.Status.
 type SandboxTemplateBuildStatus string
 
-// SayRequest defines model for SayRequest.
+// SayRequest Text, or a `choice` alone; one with neither, or with text beside a
+// choice, is refused with a 400.
 type SayRequest struct {
 	// Builder On a new conversation only: the team's builder answers it rather
 	// than the hub. It reads the team and proposes blueprints, writes
@@ -4899,12 +4901,24 @@ type SayRequest struct {
 	// refused with a 400.
 	Builder *bool `json:"builder,omitempty" yaml:"builder,omitempty"`
 
+	// Choice A tap on a surface a run showed in this conversation, as a tap on
+	// a channel's is: the surface by the `surface` its `ui` frame
+	// carries, and the options chosen by position, counted from 0. It
+	// comes alone, with no `text` or files: the brain writes the
+	// message as the question and the labels chosen. Only in a
+	// conversation already begun; the first choice on a surface
+	// answers it, and a later one is stored and told in `unanswered`.
+	Choice *struct {
+		Options []int  `json:"options" yaml:"options"`
+		Surface string `json:"surface" yaml:"surface"`
+	} `json:"choice,omitempty" yaml:"choice,omitempty"`
+
 	// Key The caller's own name for this send. A retry carries the same key
 	// and is the same send.
 	Key string `json:"key" yaml:"key"`
 
-	// Text What the person says. At most 100 KiB, with no NUL character, and not blank.
-	Text string `json:"text" yaml:"text"`
+	// Text What the person says. At most 100 KiB, with no NUL character, and not blank; absent with a `choice`.
+	Text *string `json:"text,omitempty" yaml:"text,omitempty"`
 }
 
 // SayUpload defines model for SayUpload.
@@ -8780,8 +8794,10 @@ type ClientInterface interface {
 	// `file` part of the message, and the hub reads them with its tools.
 	//
 	// A message the hub cannot answer, because the team has no model set or
-	// the caller may not start runs, is still stored, and `unanswered` says
-	// why.
+	// the caller is not a member granted `run:write` (a super admin outside
+	// the team, whom the route lets through), is still stored, and
+	// `unanswered` says why. A member without `run:write` is refused with a
+	// 403.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8808,8 +8824,10 @@ type ClientInterface interface {
 	// `file` part of the message, and the hub reads them with its tools.
 	//
 	// A message the hub cannot answer, because the team has no model set or
-	// the caller may not start runs, is still stored, and `unanswered` says
-	// why.
+	// the caller is not a member granted `run:write` (a super admin outside
+	// the team, whom the route lets through), is still stored, and
+	// `unanswered` says why. A member without `run:write` is refused with a
+	// 403.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8964,6 +8982,17 @@ type ClientInterface interface {
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
 	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, no run able
+	// to answer it, or a sender who is not a member granted `run:write`, as
+	// a super admin outside the team is) stores nothing and is answered 202
+	// with `unanswered` saying why and the nil UUID as `message_id`. So a
+	// 202 is either: a stored message, which may also carry `unanswered`, or
+	// a refused choice; the nil `message_id` is what tells them apart. A
+	// member without `run:write` is refused with a 403 before anything is
+	// read.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -8983,6 +9012,17 @@ type ClientInterface interface {
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
+	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, no run able
+	// to answer it, or a sender who is not a member granted `run:write`, as
+	// a super admin outside the team is) stores nothing and is answered 202
+	// with `unanswered` saying why and the nil UUID as `message_id`. So a
+	// 202 is either: a stored message, which may also carry `unanswered`, or
+	// a refused choice; the nil `message_id` is what tells them apart. A
+	// member without `run:write` is refused with a 403 before anything is
+	// read.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12692,8 +12732,10 @@ func (c *Client) ListSessions(ctx context.Context, id TeamID, params *ListSessio
 // `file` part of the message, and the hub reads them with its tools.
 //
 // A message the hub cannot answer, because the team has no model set or
-// the caller may not start runs, is still stored, and `unanswered` says
-// why.
+// the caller is not a member granted `run:write` (a super admin outside
+// the team, whom the route lets through), is still stored, and
+// `unanswered` says why. A member without `run:write` is refused with a
+// 403.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12730,8 +12772,10 @@ func (c *Client) StartConversationWithBody(ctx context.Context, id TeamID, conte
 // `file` part of the message, and the hub reads them with its tools.
 //
 // A message the hub cannot answer, because the team has no model set or
-// the caller may not start runs, is still stored, and `unanswered` says
-// why.
+// the caller is not a member granted `run:write` (a super admin outside
+// the team, whom the route lets through), is still stored, and
+// `unanswered` says why. A member without `run:write` is refused with a
+// 403.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12956,6 +13000,17 @@ func (c *Client) ListSessionMessages(ctx context.Context, id TeamID, sessionID o
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
 //
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, no run able
+// to answer it, or a sender who is not a member granted `run:write`, as
+// a super admin outside the team is) stores nothing and is answered 202
+// with `unanswered` saying why and the nil UUID as `message_id`. So a
+// 202 is either: a stored message, which may also carry `unanswered`, or
+// a refused choice; the nil `message_id` is what tells them apart. A
+// member without `run:write` is refused with a 403 before anything is
+// read.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -12985,6 +13040,17 @@ func (c *Client) SendSessionMessageWithBody(ctx context.Context, id TeamID, sess
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
+//
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, no run able
+// to answer it, or a sender who is not a member granted `run:write`, as
+// a super admin outside the team is) stores nothing and is answered 202
+// with `unanswered` saying why and the nil UUID as `message_id`. So a
+// 202 is either: a stored message, which may also carry `unanswered`, or
+// a refused choice; the nil `message_id` is what tells them apart. A
+// member without `run:write` is refused with a 403 before anything is
+// read.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -22960,8 +23026,10 @@ type ClientWithResponsesInterface interface {
 	// `file` part of the message, and the hub reads them with its tools.
 	//
 	// A message the hub cannot answer, because the team has no model set or
-	// the caller may not start runs, is still stored, and `unanswered` says
-	// why.
+	// the caller is not a member granted `run:write` (a super admin outside
+	// the team, whom the route lets through), is still stored, and
+	// `unanswered` says why. A member without `run:write` is refused with a
+	// 403.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22988,8 +23056,10 @@ type ClientWithResponsesInterface interface {
 	// `file` part of the message, and the hub reads them with its tools.
 	//
 	// A message the hub cannot answer, because the team has no model set or
-	// the caller may not start runs, is still stored, and `unanswered` says
-	// why.
+	// the caller is not a member granted `run:write` (a super admin outside
+	// the team, whom the route lets through), is still stored, and
+	// `unanswered` says why. A member without `run:write` is refused with a
+	// 403.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -23156,6 +23226,17 @@ type ClientWithResponsesInterface interface {
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
 	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, no run able
+	// to answer it, or a sender who is not a member granted `run:write`, as
+	// a super admin outside the team is) stores nothing and is answered 202
+	// with `unanswered` saying why and the nil UUID as `message_id`. So a
+	// 202 is either: a stored message, which may also carry `unanswered`, or
+	// a refused choice; the nil `message_id` is what tells them apart. A
+	// member without `run:write` is refused with a 403 before anything is
+	// read.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -23175,6 +23256,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
+	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, no run able
+	// to answer it, or a sender who is not a member granted `run:write`, as
+	// a super admin outside the team is) stores nothing and is answered 202
+	// with `unanswered` saying why and the nil UUID as `message_id`. So a
+	// 202 is either: a stored message, which may also carry `unanswered`, or
+	// a refused choice; the nil `message_id` is what tells them apart. A
+	// member without `run:write` is refused with a 403 before anything is
+	// read.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -32779,8 +32871,10 @@ func (c *ClientWithResponses) ListSessionsWithResponse(ctx context.Context, id T
 // `file` part of the message, and the hub reads them with its tools.
 //
 // A message the hub cannot answer, because the team has no model set or
-// the caller may not start runs, is still stored, and `unanswered` says
-// why.
+// the caller is not a member granted `run:write` (a super admin outside
+// the team, whom the route lets through), is still stored, and
+// `unanswered` says why. A member without `run:write` is refused with a
+// 403.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -32813,8 +32907,10 @@ func (c *ClientWithResponses) StartConversationWithBodyWithResponse(ctx context.
 // `file` part of the message, and the hub reads them with its tools.
 //
 // A message the hub cannot answer, because the team has no model set or
-// the caller may not start runs, is still stored, and `unanswered` says
-// why.
+// the caller is not a member granted `run:write` (a super admin outside
+// the team, whom the route lets through), is still stored, and
+// `unanswered` says why. A member without `run:write` is refused with a
+// 403.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33023,6 +33119,17 @@ func (c *ClientWithResponses) ListSessionMessagesWithResponse(ctx context.Contex
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
 //
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, no run able
+// to answer it, or a sender who is not a member granted `run:write`, as
+// a super admin outside the team is) stores nothing and is answered 202
+// with `unanswered` saying why and the nil UUID as `message_id`. So a
+// 202 is either: a stored message, which may also carry `unanswered`, or
+// a refused choice; the nil `message_id` is what tells them apart. A
+// member without `run:write` is refused with a 403 before anything is
+// read.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -33048,6 +33155,17 @@ func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
+//
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, no run able
+// to answer it, or a sender who is not a member granted `run:write`, as
+// a super admin outside the team is) stores nothing and is answered 202
+// with `unanswered` saying why and the nil UUID as `message_id`. So a
+// 202 is either: a stored message, which may also carry `unanswered`, or
+// a refused choice; the nil `message_id` is what tells them apart. A
+// member without `run:write` is refused with a 403 before anything is
+// read.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

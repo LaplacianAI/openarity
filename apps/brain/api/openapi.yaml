@@ -1235,8 +1235,10 @@ paths:
         `file` part of the message, and the hub reads them with its tools.
 
         A message the hub cannot answer, because the team has no model set or
-        the caller may not start runs, is still stored, and `unanswered` says
-        why.
+        the caller is not a member granted `run:write` (a super admin outside
+        the team, whom the route lets through), is still stored, and
+        `unanswered` says why. A member without `run:write` is refused with a
+        403.
       requestBody:
         required: true
         content:
@@ -1378,6 +1380,17 @@ paths:
 
         `key` makes a retry the same send, and files are sent as
         `multipart/form-data`, both as for `startConversation`.
+
+        A message carries text, files, or a `choice` alone. A choice the brain
+        refuses (a surface not shown in this conversation, an option the
+        surface does not have, more than one on a single choice, no run able
+        to answer it, or a sender who is not a member granted `run:write`, as
+        a super admin outside the team is) stores nothing and is answered 202
+        with `unanswered` saying why and the nil UUID as `message_id`. So a
+        202 is either: a stored message, which may also carry `unanswered`, or
+        a refused choice; the nil `message_id` is what tells them apart. A
+        member without `run:write` is refused with a 403 before anything is
+        read.
       requestBody:
         required: true
         content:
@@ -1392,7 +1405,7 @@ paths:
                 contentType: application/octet-stream
       responses:
         "202":
-          description: Stored, and started or sent to a run, or `unanswered`
+          description: Stored, and started or sent to a run, or `unanswered`; a refused choice is not stored
           content:
             application/json:
               schema:
@@ -1414,7 +1427,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          description: The conversation is someone else's, or the caller may not start runs
+          description: The conversation is someone else's, or the caller lacks `run:write`
           content:
             text/plain:
               schema:
@@ -6766,12 +6779,39 @@ components:
 
     SayRequest:
       type: object
-      required: [text, key]
+      description: |
+        Text, or a `choice` alone; one with neither, or with text beside a
+        choice, is refused with a 400.
+      required: [key]
       properties:
         text:
           type: string
           maxLength: 102400
-          description: What the person says. At most 100 KiB, with no NUL character, and not blank.
+          description: What the person says. At most 100 KiB, with no NUL character, and not blank; absent with a `choice`.
+        choice:
+          type: object
+          description: |
+            A tap on a surface a run showed in this conversation, as a tap on
+            a channel's is: the surface by the `surface` its `ui` frame
+            carries, and the options chosen by position, counted from 0. It
+            comes alone, with no `text` or files: the brain writes the
+            message as the question and the labels chosen. Only in a
+            conversation already begun; the first choice on a surface
+            answers it, and a later one is stored and told in `unanswered`.
+          required: [surface, options]
+          properties:
+            surface:
+              type: string
+              maxLength: 64
+            options:
+              type: array
+              minItems: 1
+              maxItems: 12
+              uniqueItems: true
+              items:
+                type: integer
+                minimum: 0
+                maximum: 11
         key:
           type: string
           pattern: "^[A-Za-z0-9_-]{1,64}$"
@@ -6823,6 +6863,7 @@ components:
         message_id:
           type: string
           format: uuid
+          description: The message stored; the nil UUID when a refused choice stored nothing.
         run_id:
           type: string
           format: uuid
@@ -6832,7 +6873,7 @@ components:
           description: The run was already working, and the message was sent to it.
         unanswered:
           type: string
-          description: Why no run answers the message, which is stored all the same.
+          description: Why no run answers the message, which is stored all the same, or why a choice was refused and not stored.
 
     SessionEventPart:
       type: object
@@ -6887,6 +6928,17 @@ components:
         state:
           type: string
           enum: [pending]
+        choice:
+          type: object
+          description: On a message that answered a surface by choosing in it, on a channel or the dashboard, which surface (the `surface` of its `ui` frame) and the values of the options chosen. Its text says the same in words.
+          required: [surface, values]
+          properties:
+            surface:
+              type: string
+            values:
+              type: array
+              items:
+                type: string
     SessionEventMessageConsumed:
       type: object
       description: |
@@ -7210,6 +7262,9 @@ components:
         spec:
           type: object
           additionalProperties: true
+        surface:
+          type: string
+          description: The surface's name, `<run id>:<seq>`, by which a `choice` answers it and a message's `choice` names it.
     SessionEventAsked:
       type: object
       description: |
