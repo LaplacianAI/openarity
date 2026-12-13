@@ -31,6 +31,9 @@ const (
 	lookupTool  = "tracker__lookup"
 	lookupText  = "3 open issues"
 	finalAnswer = "Three issues need you."
+	// openingLine is the answer to a request with no tools: the brain's own
+	// ask for a run's opening.
+	openingLine = "I'll start by reading the triage skill."
 )
 
 // scriptedLLM speaks /chat/completions. What it answers depends only on how
@@ -69,10 +72,15 @@ func (m *scriptedLLM) serve(w http.ResponseWriter, r *http.Request) {
 		Messages []struct {
 			Role string `json:"role"`
 		} `json:"messages"`
-		Stream bool `json:"stream"`
+		Stream bool  `json:"stream"`
+		Tools  []any `json:"tools"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 		http.Error(w, "not a chat completion", http.StatusBadRequest)
+		return
+	}
+	if len(req.Tools) == 0 {
+		writeCompletion(w, req.Stream, openingLine, "", "")
 		return
 	}
 	results := 0
@@ -532,8 +540,13 @@ func TestARunStartedThroughTheAPIIsExecutedAndStreamed(t *testing.T) {
 	if got.Status != "succeeded" || got.Output == nil || *got.Output != finalAnswer {
 		t.Errorf("run = %+v, want succeeded with the model's answer", got)
 	}
-	if got.InputTokens != 300 || got.OutputTokens != 60 {
-		t.Errorf("tokens = %d in, %d out; want three turns of 100 and 20", got.InputTokens, got.OutputTokens)
+	// The opening is asked for beside the loop, and a run that ends first
+	// stops it unsaid: counted only when it was said.
+	opened := b.count(t, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'
+		AND payload->>'tool_call_id' = 'opening' AND payload->>'text' = $2`, r.ID, openingLine)
+	if turns := int64(3 + opened); opened > 1 || got.InputTokens != 100*turns || got.OutputTokens != 20*turns {
+		t.Errorf("tokens = %d in, %d out, opened %d times; want three turns of 100 and 20, and the opening's if said",
+			got.InputTokens, got.OutputTokens, opened)
 	}
 	if !b.llm.saw(skillBody) || !b.llm.saw(lookupText) {
 		t.Error("the model was never shown the skill's body and the tool's answer")
