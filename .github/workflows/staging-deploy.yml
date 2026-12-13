@@ -125,13 +125,19 @@ jobs:
           chmod 600 ~/.ssh/staging
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           # The server's forced command reads these four words and nothing else.
+          # What it answers is a line or two, shown once it is done. A line
+          # starting :: is indented, so nothing the server says is run as a
+          # workflow command.
           status=0
           ssh -i ~/.ssh/staging -p "${PORT:-22}" \
             -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 \
-            "$TARGET" deploy "$SLOT" "$TAG" "$DIGEST" 2>"$RUNNER_TEMP/deploy.err" || status=$?
-          cat "$RUNNER_TEMP/deploy.err" >&2
+            "$TARGET" deploy "$SLOT" "$TAG" "$DIGEST" \
+            >"$RUNNER_TEMP/deploy.out" 2>"$RUNNER_TEMP/deploy.err" || status=$?
+          sed 's/^::/ ::/' "$RUNNER_TEMP/deploy.out"
+          sed 's/^::/ ::/' "$RUNNER_TEMP/deploy.err" >&2
           # A step the deploy went on past, on the run's summary as well as its log.
-          sed -n 's/^warning: \(.*\)$/::warning title=Staging deploy::\1/p' "$RUNNER_TEMP/deploy.err"
+          tr -d '\r' <"$RUNNER_TEMP/deploy.err" |
+            sed -n 's/^warning: \(..*\)$/::warning title=Staging deploy::\1/p'
           exit "$status"
 
       - name: Say so on the pull request

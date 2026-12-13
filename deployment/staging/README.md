@@ -50,10 +50,11 @@ request can change the workflow files themselves.
   nothing.
 - **The server's output stays on the server.** Actions logs on a public
   repository are public. Over SSH, `deploy.sh` writes what compose, curl and
-  the brain print to `~/.openarity-staging/deploy.log` and answers CI with one
-  line: what was deployed, or why not. A step it went on past, such as the
-  logs stack not starting, adds a fixed `warning:` line. Secrets are masked in logs, but an
-  address printed by a tool is not a secret, so nothing would mask it.
+  the brain print to `~/.openarity-staging/deploy.log` and answers CI with
+  fixed text: one line for the outcome, what was deployed or why not, and a
+  `warning:` line for each step it went on past, such as the logs stack not
+  starting. Secrets are masked in logs, but an address printed by a tool is
+  not a secret, so nothing would mask it.
 - **Assume a deployed pull request is hostile.** Once it runs, its code can read
   everything the brain's environment holds. Give staging its own credentials:
   a model key with a spending cap, its own authentik, and nothing that reaches
