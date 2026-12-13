@@ -182,16 +182,17 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 	if replies := repliesOf(t, s, root.ID); replies != 0 {
 		t.Errorf("the cancelled run wrote %d replies, want none", replies)
 	}
-	for _, k := range []string{key, *root.Transcript} {
-		if got := steersAt(t, s, k); len(got) != 0 {
-			t.Errorf("%s still holds %q", k, got)
-		}
+	// The run has no delegate, so the message waited under its own key.
+	if got := steersAt(t, s, key); len(got) != 0 {
+		t.Errorf("%s still holds %q", key, got)
 	}
 }
 
 // Outside a channel the same holds: a run cancelled with a delegate's later
 // message unread carries on in a follow-up of its own kind, and neither keeps
-// an answer.
+// an answer. Its delegate ends first, as a cancel ends a tree, and hands the
+// message up. Outside a channel a cancelled run carries on as any ended run
+// does, so this pins what comes of it, not which way it went.
 func TestACancelledRunThatCarriesOnOutsideAChannelKeepsNoAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -205,6 +206,9 @@ func TestACancelledRunThatCarriesOnOutsideAChannelKeepsNoAnswer(t *testing.T) {
 	}
 	backdateCancel(t, s, root.ID, cancelledAgo)
 	addSteer(t, s, child.ID, "do the summary instead")
+	if followUp := endRun(t, s, child.ID, "cancelled"); followUp != uuid.Nil {
+		t.Fatalf("the delegate started follow-up %s; a delegate hands its messages up", followUp)
+	}
 
 	half := "B is cheaper, but"
 	n, followUp, err := s.FinishRunWithEvent(t.Context(),
@@ -218,8 +222,8 @@ func TestACancelledRunThatCarriesOnOutsideAChannelKeepsNoAnswer(t *testing.T) {
 	}
 	r := statusOf(t, s, followUp)
 	if r.Input != "do the summary instead" || r.ReplyToChannel || r.Transcript == nil || *r.Transcript != *root.Transcript {
-		t.Errorf("the follow-up is %q (channel %v, transcript %v), want the later message, in the same transcript",
-			r.Input, r.ReplyToChannel, r.Transcript)
+		t.Errorf("the follow-up is %q (channel %v, transcript %s), want the later message, in the same transcript",
+			r.Input, r.ReplyToChannel, deref(r.Transcript))
 	}
 	for _, k := range []string{child.ID.String(), *root.Transcript} {
 		if got := steersAt(t, s, k); len(got) != 0 {
