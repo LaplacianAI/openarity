@@ -216,15 +216,17 @@ func answeredBefore(read []db.UnreadSteersRow) []int64 {
 
 // markedAnswered is whether text ends with asideAnswered's mark: the marker,
 // a quoted answer, and its bracket. Only the end is read, so a person who
-// quotes the marker mid-message is still answered. A column for the mark
-// would be exact; the text is what the loop reads, so it is kept there.
+// quotes the marker mid-message is still answered. One who writes a whole
+// mark at the end of a message loses only their own side answer: the loop
+// still reads it. A column for the mark would be exact; the text is what
+// the loop reads, so it is kept there.
 func markedAnswered(text string) bool {
 	i := strings.LastIndex(text, asideMark)
 	if i < 0 {
 		return false
 	}
 	quoted, closed := strings.CutSuffix(text[i+len(asideMark):], "]")
-	if !closed {
+	if !closed || !strings.HasPrefix(quoted, `"`) {
 		return false
 	}
 	_, err := strconv.Unquote(quoted)

@@ -435,6 +435,19 @@ func TestHandledIdsAreForgottenOnceTakenOrPassed(t *testing.T) {
 	if a.after != 8 || len(a.handled) != 0 {
 		t.Errorf("after %d, handled %v; want past both", a.after, a.handled)
 	}
+
+	// 7 and 9 wait with 9 handled, and the loop takes 8 between them: 9 is
+	// kept while 7 waits, and after passes both once 7 is handled.
+	b := &aside{}
+	b.handle(rows(7, 8, 9), []int64{9})
+	b.handle(rows(7, 9), nil)
+	if b.after != 0 || !maps.Equal(b.handled, map[int64]bool{9: true}) {
+		t.Fatalf("after %d, handled %v; want 9 kept while 7 waits", b.after, b.handled)
+	}
+	b.handle(rows(7, 9), []int64{7})
+	if b.after != 9 || len(b.handled) != 0 {
+		t.Errorf("after %d, handled %v; want past both", b.after, b.handled)
+	}
 }
 
 // Only a message ending in a side answer's mark is taken as answered: one
@@ -448,6 +461,9 @@ func TestOnlyTheMarkAtTheEndSaysAMessageWasAnswered(t *testing.T) {
 		"Asha: status?" + asideMark + "x":         false,
 		"Asha: what does " + asideMark + " mean?": false,
 		"Asha: status?":                           false,
+		"Asha: status?" + fmt.Sprintf(asideAnswered, "a\nb ü ] \"q\" \x00"): true,
+		"Asha: status?" + asideMark + "'x']":                                false,
+		"Asha: status?" + asideMark + "`x`]":                                false,
 	} {
 		if got := markedAnswered(text); got != want {
 			t.Errorf("markedAnswered(%q) = %v, want %v", text, got, want)
@@ -675,9 +691,11 @@ func (f *execFixture) writesInACall(t *testing.T, text string) <-chan struct{} {
 			_ = f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events e JOIN runs r ON r.id = e.run_id
 				WHERE r.parent_run_id = $1 AND e.kind = 'tool_call'`, f.run).Scan(&n)
 			if n > 0 {
-				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err == nil {
-					close(written)
+				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil {
+					t.Errorf("SteerTree: %v", err)
+					return
 				}
+				close(written)
 				return
 			}
 			select {
@@ -786,13 +804,20 @@ func TestAShortCatchUpAnswersNothingBeside(t *testing.T) {
 	f.orphan(t, f.run, billing, "c1", 120, userSaid("Refund the duplicate charge on order 4411."))
 	written := f.writesInACall(t, "Asha: what is the status?")
 	// Held for several of the side answers' ticks, far under asideAfter.
+	hold, held := 6*f.exec.asideEvery, make(chan struct{})
+	t.Cleanup(func() { <-held })
 	go func() {
+		defer close(held)
+		defer release()
 		select {
 		case <-written:
-			time.Sleep(6 * f.exec.asideEvery)
+			select {
+			case <-time.After(hold):
+			case <-t.Context().Done():
+			}
 		case <-time.After(10 * time.Second):
+		case <-t.Context().Done():
 		}
-		release()
 	}()
 
 	f.mustExecute(t)
@@ -804,10 +829,12 @@ func TestAShortCatchUpAnswersNothingBeside(t *testing.T) {
 	var said int
 	f.mustScan(t, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &said)
 	reqs := f.model.requests()
-	if said != 0 || len(reqs) != 3 || !strings.Contains(textOf(reqs[1].Messages), "Asha: what is the status?") ||
-		strings.Contains(textOf(reqs[1].Messages), asideMark) {
-		t.Errorf("said %d; billing's request after its call reads %q; want the message, unmarked, and nothing said",
-			said, textOf(reqs[min(1, len(reqs)-1)].Messages))
+	if len(reqs) != 3 {
+		t.Fatalf("%d model requests, said %d; want 3 and nothing said", len(reqs), said)
+	}
+	if got := textOf(reqs[1].Messages); said != 0 || !strings.Contains(got, "Asha: what is the status?") ||
+		strings.Contains(got, asideMark) {
+		t.Errorf("said %d; billing's request after its call reads %q; want the message, unmarked, and nothing said", said, got)
 	}
 }
 
