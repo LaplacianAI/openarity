@@ -86,7 +86,11 @@ services:
       - |
         while :; do
           used=$$(df -P /loki | awk 'NR == 2 { print $$5 + 0 }')
-          echo "{\"msg\":\"disk usage\",\"path\":\"/loki\",\"used_pct\":$$used}"
+          # No reading is no line, never a line the rule cannot read: the
+          # rule's no-data state is what says the reading stopped.
+          if [ -n "$$used" ]; then
+            echo "{\"msg\":\"disk usage\",\"path\":\"/loki\",\"used_pct\":$$used}"
+          fi
           sleep 300
         done
     volumes:

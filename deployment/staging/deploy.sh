@@ -56,6 +56,11 @@ tell() {
 	say "$*"
 	if [ "$quiet" = 1 ]; then say "$*" >&3; fi
 }
+# A step that failed while the deploy went on, which the caller sees as well as the log.
+warn() {
+	say "deploy: $*" >&2
+	if [ "$quiet" = 1 ]; then say "deploy: $*" >&4; fi
+}
 refuse() {
 	say "refused: $*" >&2
 	if [ "$quiet" = 1 ]; then say "refused: $*; deploy.log on the server has the output" >&4; fi
@@ -225,7 +230,7 @@ switch() {
 	# the brain is still deployed.
 	if [ "$grafana" = 1 ]; then
 		if ! compose up -d --no-deps socket-proxy loki alloy grafana disk-usage; then
-			echo "deploy: the logs stack did not start; the brain goes on" >&2
+			warn "the logs stack did not start; the brain goes on"
 		fi
 	fi
 	compose up -d --no-deps --force-recreate "${brains[@]}"
@@ -238,7 +243,7 @@ switch() {
 	# is pulled again when next used. sandboxd's rootless Docker is not
 	# reached. The deploy has succeeded, so a failed prune is only said.
 	if ! docker image prune -af --filter until=72h >/dev/null; then
-		echo "deploy: pruning old images failed; the deploy stands" >&2
+		warn "pruning old images failed; the deploy stands"
 	fi
 	tell "deployed $slot $digest"
 }
