@@ -192,6 +192,8 @@ describe("ownImageLength", () => {
     expect(ownImageLength("  ghcr.io/acme/room:1 ")).toBe(19);
     // Two bytes each in UTF-8, one character each to the person typing.
     expect(ownImageLength("é".repeat(201))).toBe(201);
+    // One character, though two UTF-16 units and four bytes.
+    expect(ownImageLength("😀")).toBe(1);
     expect(ownImageLength("   ")).toBe(0);
   });
 });

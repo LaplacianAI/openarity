@@ -3355,8 +3355,6 @@ describe("writing in a conversation", () => {
     return { ...shown, open };
   }
 
-  // The focus is owed to the chip only while it is still lost: a person who
-  // clicked or moved on while the clip loaded keeps what they chose.
   // A clip may be 100 MB: a conversation of them costs nothing to open.
   it("fetches no clip until its play is pressed, and leaves the rest as chips", async () => {
     const mov = { id: "q1", filename: "take.mov", media_type: "video/quicktime", size: 40 };
@@ -3369,12 +3367,17 @@ describe("writing in a conversation", () => {
     ]);
     // A format the page does not play is a file to download, and only that.
     expect(labels(screen.getByRole("list", { name: "Files sent" }))).toEqual(["Download take.mov"]);
-    // Download needs no play first: it fetches the file when pressed.
-    for (const name of ["Download demo.mp4", "Download narration.mp3"]) {
-      expect(within(media).getByRole("button", { name })).toBeEnabled();
-    }
     expect(fetched("v1")).toHaveLength(0);
     expect(fetched("a1")).toHaveLength(0);
+  });
+
+  // Download needs no play first: pressed, it fetches the file itself.
+  it("lets a clip download before its play is pressed", async () => {
+    const { media, fetched } = await clips([MP4]);
+    const download = within(media).getByRole("button", { name: "Download demo.mp4" });
+    expect(download).toBeEnabled();
+    await userEvent.click(download);
+    await waitFor(() => expect(fetched("v1")).toHaveLength(1));
   });
 
   it("plays a video once pressed, from memory, with the focus on its player", async () => {
@@ -3487,21 +3490,60 @@ describe("writing in a conversation", () => {
     expect(within(media).getByRole("button", { name: "Download demo.mp4" })).toHaveFocus();
   });
 
-  it.each(["clicks elsewhere", "focuses the reply"] as const)(
-    "leaves the focus alone when the person %s and the clip then can't be played",
-    async (moveOn) => {
-      const { media, open } = await gatedClips([MP4]);
-      await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
-      const reply = screen.getByRole("textbox", { name: "Reply" });
-      if (moveOn === "clicks elsewhere") fireEvent.pointerDown(document.body);
-      else reply.focus();
-      open();
-      fireEvent.error(await within(media).findByLabelText("demo.mp4", { selector: "video" }));
-      const chip = await within(media).findByRole("button", { name: "Download demo.mp4" });
-      expect(chip).not.toHaveFocus();
-      if (moveOn === "focuses the reply") expect(reply).toHaveFocus();
-    },
-  );
+  // The focus is owed to the chip only while it is still lost: a person who
+  // clicked or moved on while the clip loaded keeps what they chose, whether
+  // the player then fails or the bytes never come.
+  it("leaves the focus on the page after a click elsewhere, when the player then fails", async () => {
+    const { media, open } = await gatedClips([MP4]);
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
+    fireEvent.pointerDown(document.body);
+    open();
+    fireEvent.error(await within(media).findByLabelText("demo.mp4", { selector: "video" }));
+    await within(media).findByRole("button", { name: "Download demo.mp4" });
+    expect(document.body).toHaveFocus();
+  });
+
+  it("leaves the focus on the reply it was moved to, when the player then fails", async () => {
+    const { media, open } = await gatedClips([MP4]);
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
+    const reply = screen.getByRole("textbox", { name: "Reply" });
+    reply.focus();
+    open();
+    fireEvent.error(await within(media).findByLabelText("demo.mp4", { selector: "video" }));
+    await within(media).findByRole("button", { name: "Download demo.mp4" });
+    expect(reply).toHaveFocus();
+  });
+
+  it("leaves the focus on the reply it was moved to, when the bytes then can't be read", async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { media } = await clips([MP4], async () => {
+      await gate;
+      return { status: 404, text: "gone" };
+    });
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
+    const reply = screen.getByRole("textbox", { name: "Reply" });
+    reply.focus();
+    open();
+    await waitFor(() => expect(labels(media)).toEqual(["Download demo.mp4"]));
+    expect(reply).toHaveFocus();
+  });
+
+  // The player was given the focus, and lost it: when it then fails, the
+  // focus it no longer holds is owed to nothing, though nothing holds it now.
+  it("gives the chip no focus when a player that had it lost it before failing", async () => {
+    const { media } = await clips([MP4]);
+    await userEvent.click(within(media).getByRole("button", { name: "Play demo.mp4" }));
+    const video = await within(media).findByLabelText("demo.mp4", { selector: "video" });
+    await waitFor(() => expect(video).toHaveFocus());
+    video.blur();
+    fireEvent.error(video);
+    const chip = await within(media).findByRole("button", { name: "Download demo.mp4" });
+    expect(chip).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
 
   it("lets both copies of a file download once its bytes are here", async () => {
     const { media, open } = await gatedClips([MP4, MP4]);

@@ -37,7 +37,8 @@ export const OWN_IMAGE_COUNT_FROM = 200;
 /**
  * An image reference as the brain takes one, kept in step with its
  * ownImageRef: an optional registry host and port, a lowercase path, then a
- * tag, a digest, or both.
+ * tag, a digest, or both. It must stay ASCII-only: ownImageProblem counts
+ * characters against the brain's limit in bytes, which agree only for ASCII.
  */
 const OWN_IMAGE_REF = new RegExp(
   "^" +

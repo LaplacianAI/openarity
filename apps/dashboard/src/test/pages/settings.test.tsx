@@ -1339,34 +1339,50 @@ describe("a team's room image", () => {
     });
   });
 
-  // The counter shows from 201 characters, counted as the person sees them,
-  // whatever else is wrong with the reference.
-  it("counts an own image's reference from past 200 characters, beside what is wrong", async () => {
+  /** The own image's field on the Sandbox settings, and its counter. */
+  async function ownImageField() {
     brain({ ...team(["team:settings"]), "GET /teams/{id}/settings": { body: SANDBOXD } });
     at("tools");
     const sandbox = await screen.findByRole("region", { name: "Sandbox" });
     const image = within(sandbox).getByRole("radiogroup", { name: "Room image" });
     await userEvent.click(within(image).getByRole("radio", { name: "Own" }));
     const field = within(sandbox).getByLabelText("Image reference");
-    const typeIn = async (ref: string) => {
+    const enter = async (ref: string) => {
       await userEvent.clear(field);
       await userEvent.click(field);
       await userEvent.paste(ref);
     };
     const counter = () => within(sandbox).queryByText(/of 255 characters$/);
+    return { field, enter, counter };
+  }
 
-    await typeIn(`r/${"a".repeat(198)}`);
+  it("counts an own image's reference from past 200 characters", async () => {
+    const { field, enter, counter } = await ownImageField();
+    await enter(`r/${"a".repeat(198)}`);
     expect(counter()).toBeNull();
     await userEvent.type(field, "a");
     expect(counter()).toHaveTextContent("201 of 255 characters");
     expect(field).not.toHaveAttribute("aria-invalid", "true");
+  });
 
-    await typeIn("é".repeat(130));
-    expect(counter()).toBeNull();
-    expect(field).toHaveAccessibleDescription(/not an image reference/);
+  it("keeps an own image's reference of 255 characters, and refuses 256", async () => {
+    const { field, enter, counter } = await ownImageField();
+    await enter(`r/${"a".repeat(253)}`);
+    expect(counter()).toHaveTextContent("255 of 255 characters");
+    expect(field).not.toHaveAttribute("aria-invalid", "true");
+    await userEvent.type(field, "a");
+    expect(counter()).toHaveTextContent("256 of 255 characters");
+    expect(field).toHaveAccessibleDescription(/at most 255 characters/);
+  });
 
-    await typeIn("é".repeat(201));
-    expect(counter()).toHaveTextContent("201 of 255 characters");
+  // Letters outside ASCII are never a reference, and each counts as one.
+  it.each([
+    [130, null],
+    [201, "201 of 255 characters"],
+  ])("counts %i letters outside ASCII as characters, beside what is wrong", async (n, shown) => {
+    const { field, enter, counter } = await ownImageField();
+    await enter("é".repeat(n));
+    expect(counter()?.textContent ?? null).toBe(shown);
     expect(field).toHaveAccessibleDescription(/not an image reference/);
   });
 

@@ -19,7 +19,7 @@ import {
   Play,
   X,
 } from "lucide-react";
-import { type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import { isPicture, playable, splitName } from "@/lib/attach";
 import { fileSize } from "@/lib/format";
@@ -315,24 +315,24 @@ function useFocusHandover(waiting: boolean) {
       document.removeEventListener("pointerdown", moved, true);
     };
   }, [waiting]);
-  return useMemo(
-    () => ({
-      /** Play was pressed: its focus is owed. */
-      owe: () => {
-        owed.current = true;
-      },
-      /** `el` is going while it holds the focus it was paid, so that focus is owed again. */
-      oweIfHeldBy: (el: Element | null) => {
-        owed.current ||= el !== null && document.activeElement === el;
-      },
-      /** Pays what is owed to `to`, once. */
-      payTo: (to: HTMLElement | null) => {
-        if (owed.current && focusIsLost()) to?.focus();
-        owed.current = false;
-      },
-    }),
-    [],
-  );
+  // Made once and kept, as state is: the effects that pay it name it, and
+  // a new one would run them again.
+  const [handover] = useState(() => ({
+    /** Play was pressed: its focus is owed. */
+    owe: () => {
+      owed.current = true;
+    },
+    /** Call before `el` goes: if it has the focus, that focus is owed to what comes next. */
+    oweIfHeldBy: (el: Element | null) => {
+      owed.current ||= el !== null && document.activeElement === el;
+    },
+    /** Pays what is owed to `to`, once. */
+    payTo: (to: HTMLElement | null) => {
+      if (owed.current && focusIsLost()) to?.focus();
+      owed.current = false;
+    },
+  }));
+  return handover;
 }
 
 /**
@@ -435,8 +435,6 @@ export function SentMedia({
     tabIndex: -1,
     "aria-label": name,
     onError: () => {
-      // The player was paid the focus play had; as it goes, that focus is
-      // owed to the chip that downloads.
       focus.oweIfHeldBy(player.current);
       setUnplayable(true);
     },
