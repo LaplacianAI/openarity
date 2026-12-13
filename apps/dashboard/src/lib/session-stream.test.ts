@@ -7,7 +7,9 @@ import {
   empty,
   fold,
   questionsIn,
+  type RunTurn,
   saying,
+  shownIn,
   stepOf,
   toldIn,
   worked,
@@ -445,5 +447,72 @@ describe("fold: approvals", () => {
   it("ends a waiting run that is cancelled", () => {
     const c = all(frames(started("r1"), waits("r1"), finished("r1", "", "cancelled" as never)));
     expect(c.runs.r1).toMatchObject({ status: "cancelled", waiting: null });
+  });
+});
+
+describe("fold: surfaces", () => {
+  const ui = (run: string, call: string, when = at, agent = "hub"): SessionEvent => ({
+    kind: "ui",
+    data: {
+      at: when,
+      run_id: run,
+      tool_call_id: call,
+      agent,
+      spec: { createSurface: { components: [] } },
+      surface: `${run}:7`,
+    },
+  });
+  const tap = (id: string, ref: string, values: string[], user = "u1"): SessionEvent => ({
+    kind: "message",
+    data: {
+      at,
+      id,
+      user_id: user,
+      parts: [{ type: "text", text: "Pick? → Yes" }],
+      choice: { surface: ref, values },
+    },
+  });
+
+  it("puts what a run showed in its run, once a call", () => {
+    const c = all(frames(started("r1"), ui("r1", "c1"), ui("r1", "c1")));
+    expect(c.runs.r1?.shown).toEqual([
+      expect.objectContaining({ runId: "r1", toolCallId: "c1", agent: "hub", surface: "r1:7" }),
+    ]);
+  });
+
+  it("keeps the first choice on a surface, which the brain keeps", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        ui("r1", "c1"),
+        tap("m1", "r1:7", ["y"]),
+        tap("m2", "r1:7", ["n"], "u2"),
+      ),
+    );
+    expect(c.choices["r1:7"]).toEqual({ messageId: "m1", userId: "u1", values: ["y"], at });
+    expect(c.said.m2?.choice).toEqual({ surface: "r1:7", values: ["n"] });
+  });
+
+  it("finds what a delegate showed under the run it works for, oldest first", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        started("r2", "billing", "r1"),
+        ui("r2", "c2", "2026-11-13T10:00:05Z", "billing"),
+        ui("r1", "c1", "2026-11-13T10:00:01Z"),
+      ),
+    );
+    expect(shownIn(c, c.runs.r1 as RunTurn).map((x) => x.toolCallId)).toEqual(["c1", "c2"]);
+  });
+
+  it("orders by time, not by the text of the time", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        ui("r1", "late", "2026-11-13T10:00:05.5Z"),
+        ui("r1", "early", "2026-11-13T10:00:05Z"),
+      ),
+    );
+    expect(shownIn(c, c.runs.r1 as RunTurn).map((x) => x.toolCallId)).toEqual(["early", "late"]);
   });
 });

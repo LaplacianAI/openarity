@@ -26,15 +26,16 @@ func (f *replyFixture) show(t *testing.T, args string) (string, error) {
 	return tool(t, f.build(t), ShowToolName).Invoke(ctx, json.RawMessage(args))
 }
 
-// A run is given show where it tells a channel's person things; not on the
-// dashboard, which draws no surface yet and is sent no text.
-func TestShowIsGivenWhereReplyReachesAChannel(t *testing.T) {
+// A run is given show where it tells its person things: on a channel, and on
+// the dashboard, which draws the surface from its event. A schedule's or a
+// watcher's run has nobody to tell.
+func TestShowIsGivenWhereReplyReachesAPerson(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reach  db.GetReplyReachRow
 		mutate func(*replyFixture)
 		want   bool
 	}{
-		"the dashboard":               {toDashboard, nil, false},
+		"the dashboard":               {toDashboard, nil, true},
 		"a channel":                   {toChannel, nil, true},
 		"a delegate of a channel run": {toChannel, func(f *replyFixture) { f.run.ParentRunID = new(uuid.New()) }, true},
 		"a schedule's or a watcher's": {db.GetReplyReachRow{}, nil, false},
@@ -50,6 +51,33 @@ func TestShowIsGivenWhereReplyReachesAChannel(t *testing.T) {
 				t.Errorf("show given = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The builder's page reads a run's answer, not the stream: it shows nothing.
+func TestTheBuilderIsNotGivenShow(t *testing.T) {
+	b := &Builder{}
+	if _, ok := b.showFor(db.Run{Builder: true}, &replying{}); ok {
+		t.Error("the builder was given show")
+	}
+	if _, ok := b.showFor(db.Run{}, &replying{}); !ok {
+		t.Error("a run that tells its person things was not given show")
+	}
+}
+
+// On the dashboard what was shown is its ui event alone: the stream draws it,
+// and nothing is posted as a reply.
+func TestOnTheDashboardWhatWasShownIsItsEventAlone(t *testing.T) {
+	f := newReplyFixture(toDashboard)
+	got, err := f.show(t, showTable)
+	if err != nil || got != shownAsks {
+		t.Fatalf("show = %q, %v; a surface with a choice ends the turn", got, err)
+	}
+	if len(f.notes) != 1 || f.notes[0].kind != "ui" {
+		t.Errorf("notes = %+v, want the ui event", f.notes)
+	}
+	if len(f.store.replies) != 0 || len(f.kicked) != 0 {
+		t.Errorf("replies %+v, kicks %v; want nothing posted on the dashboard", f.store.replies, f.kicked)
 	}
 }
 
@@ -135,12 +163,45 @@ func TestOnAChannelWhatWasShownIsSaidAsText(t *testing.T) {
 
 // A surface whose text is longer than one message is refused as too long,
 // not as empty, and nothing is stored.
+// longSurface is three texts of 1900 characters: more than one message on
+// a channel holds, and within what a surface may be.
+var longSurface = func() string {
+	long := strings.Repeat("x", 1900)
+	return `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},` +
+		`{"id":"a","component":"Text","text":"` + long + `"},{"id":"b","component":"Text","text":"` + long + `"},` +
+		`{"id":"c","component":"Text","text":"` + long + `"}]}`
+}()
+
+// The dashboard draws the event whole, so the message limit a channel has
+// does not hold there.
+func TestOnTheDashboardASurfaceLongerThanAMessageIsShown(t *testing.T) {
+	f := newReplyFixture(toDashboard)
+	if _, err := f.show(t, longSurface); err != nil {
+		t.Fatalf("show = %v", err)
+	}
+	if len(f.notes) != 1 || f.notes[0].kind != "ui" {
+		t.Errorf("notes = %+v, want the ui event", f.notes)
+	}
+}
+
+// A conversation the API or the CLI began has no chat to tap a choice in: a
+// surface that asks is refused, and one that only shows is shown.
+func TestWithNoChannelASurfaceThatAsksIsRefused(t *testing.T) {
+	f := newReplyFixture(db.GetReplyReachRow{Answers: true, Streamed: true, NoChannel: true})
+	if _, err := f.show(t, showTable); err == nil || !strings.Contains(err.Error(), "ask in words") {
+		t.Errorf("show with a choice = %v, want it refused", err)
+	}
+	if len(f.notes) != 0 {
+		t.Errorf("notes = %+v, want nothing written", f.notes)
+	}
+	if _, err := f.show(t, showText); err != nil || len(f.notes) != 1 {
+		t.Errorf("show of words = %v, notes %+v; want it shown", err, f.notes)
+	}
+}
+
 func TestASurfaceLongerThanAMessageIsRefusedAsTooLong(t *testing.T) {
 	f := newReplyFixture(toChannel)
-	long := strings.Repeat("x", 1900)
-	_, err := f.show(t, `{"components":[{"id":"root","component":"Column","children":["a","b","c"]},`+
-		`{"id":"a","component":"Text","text":"`+long+`"},{"id":"b","component":"Text","text":"`+long+`"},`+
-		`{"id":"c","component":"Text","text":"`+long+`"}]}`)
+	_, err := f.show(t, longSurface)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("one message holds %d", maxReply)) || strings.Contains(err.Error(), "no words") {
 		t.Errorf("show = %v", err)
 	}
