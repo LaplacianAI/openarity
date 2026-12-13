@@ -20,6 +20,7 @@ import { AskStrip } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
 import { ErrorState, ForbiddenState } from "@/components/states";
 import { Count, LiveBadge, StatusPill } from "@/components/status";
+import { type Answering, SurfaceView } from "@/components/surface-view";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -52,6 +53,7 @@ import {
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
 import { empty, fold } from "@/lib/session-stream";
+import { parseSurface } from "@/lib/surface";
 import { useTheme } from "@/lib/theme";
 
 const VARIANTS = ["default", "outline", "ghost", "destructive"] as const;
@@ -711,6 +713,157 @@ const MEMORY_STATES: { label: string; item: MemoryDemo }[] = [
   },
 ];
 
+/** A surface a run showed: quotes side by side, then a choice of one supplier. */
+const QUOTES = {
+  createSurface: {
+    components: [
+      { id: "root", component: "Column", children: ["t", "tab", "note", "pick"] },
+      { id: "t", component: "Text", text: "Chair quotes, 40 chairs" },
+      {
+        id: "tab",
+        component: "Table",
+        columns: ["Supplier", "Total", "Delivery", "Warranty"],
+        rows: [
+          ["Northwind", "$11,960", "3 weeks", "5 years"],
+          ["Fabrikam", "$10,400", "6 weeks", "2 years"],
+          ["Contoso", "$12,880", "2 weeks", "10 years"],
+        ],
+      },
+      {
+        id: "note",
+        component: "Text",
+        text: "Prices include delivery and tax.",
+        variant: "caption",
+      },
+      {
+        id: "pick",
+        component: "ChoicePicker",
+        label: "Which supplier should I draft the order for?",
+        options: [
+          { label: "Northwind", value: "nw" },
+          { label: "Fabrikam", value: "fb" },
+          { label: "Contoso", value: "co" },
+        ],
+      },
+    ],
+  },
+};
+
+const EXTRAS = {
+  createSurface: {
+    components: [
+      {
+        id: "root",
+        component: "ChoicePicker",
+        label: "Which extras should the order include?",
+        variant: "multipleSelection",
+        options: [
+          { label: "Armrests", value: "a" },
+          { label: "Headrests", value: "h" },
+          { label: "Assembly on site", value: "s" },
+        ],
+      },
+    ],
+  },
+};
+
+const DATE = {
+  createSurface: {
+    components: [{ id: "root", component: "TextField", label: "Which delivery date suits you?" }],
+  },
+};
+
+const LONG_TABLE = {
+  createSurface: {
+    components: [
+      {
+        id: "root",
+        component: "Table",
+        columns: ["Run", "Agent", "Tokens"],
+        rows: Array.from({ length: 14 }, (_, i) => [
+          `#${101 + i}`,
+          i % 2 ? "billing" : "triage",
+          String(1200 + i * 37),
+        ]),
+      },
+    ],
+  },
+};
+
+const UNKNOWN = {
+  createSurface: {
+    components: [{ id: "root", component: "Slider", label: "Volume, from 0 to 10" }],
+  },
+};
+
+function SurfaceDemo() {
+  const yours = (extra: Partial<Extract<Answering, { kind: "yours" }>> = {}): Answering => ({
+    kind: "yours",
+    choose: () => {},
+    sending: null,
+    error: null,
+    restarts: null,
+    ...extra,
+  });
+  const at = "2026-12-13T10:04:00Z";
+  const draw = (
+    spec: unknown,
+    answering: Answering,
+    settled: Parameters<typeof SurfaceView>[0]["settled"] = null,
+    fieldOpen = true,
+  ) => {
+    const surface = parseSurface(spec);
+    return surface ? (
+      <SurfaceView
+        surface={surface}
+        agent="researcher"
+        answering={answering}
+        settled={settled}
+        fieldOpen={fieldOpen}
+      />
+    ) : null;
+  };
+  return (
+    <Grid>
+      <State label="Open, yours">{draw(QUOTES, yours())}</State>
+      <State label="Sending">{draw(QUOTES, yours({ sending: [1] }))}</State>
+      <State label="Did not go">
+        {draw(
+          QUOTES,
+          yours({ error: "Your choice was not sent: the brain did not answer. Tap again." }),
+        )}
+      </State>
+      <State label="Sent">
+        {draw(QUOTES, yours(), { values: ["fb"], by: "You", at, where: "" })}
+      </State>
+      <State label="Chosen elsewhere first">
+        {draw(
+          QUOTES,
+          { kind: "elsewhere", said: "" },
+          { values: ["nw"], by: "priya@acme.test", at, where: " in Slack" },
+        )}
+      </State>
+      <State label="Run ended">{draw(QUOTES, yours({ restarts: "researcher" }))}</State>
+      <State label="A channel's conversation">
+        {draw(QUOTES, {
+          kind: "elsewhere",
+          said: "Waiting for an answer in Telegram. It can be answered only there.",
+        })}
+      </State>
+      <State label="Another member's">
+        {draw(QUOTES, {
+          kind: "elsewhere",
+          said: "Waiting for meera@acme.test. It can be answered only in their conversation.",
+        })}
+      </State>
+      <State label="Choice of several">{draw(EXTRAS, yours())}</State>
+      <State label="A field">{draw(DATE, yours())}</State>
+      <State label="A long table">{draw(LONG_TABLE, yours())}</State>
+      <State label="A part this dashboard does not know">{draw(UNKNOWN, yours())}</State>
+    </Grid>
+  );
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -1153,6 +1306,10 @@ export default function Gallery() {
 
       <Section title="Conversation">
         <ConversationDemo />
+      </Section>
+
+      <Section title="Surface">
+        <SurfaceDemo />
       </Section>
 
       <Section title="Memory proposals">

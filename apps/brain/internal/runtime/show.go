@@ -92,16 +92,18 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	return shownDone, nil
 }
 
-// showFor is the tool for a run that tells a channel's person things, which
-// says holds: nil where it has nobody to tell. A conversation read on its
-// stream, the dashboard's, has no client yet that draws a surface, and no
-// text is sent there, so it has no show. A replay holds a stand-in, as it
-// does for reply: called, it says so and shows nothing.
+// showFor is the tool for a run that tells its person things, which says
+// holds: nil where it has nobody to tell (a schedule's or a watcher's run).
+// On a channel the surface is also posted as a reply; a conversation read on
+// its stream, the dashboard's, draws it from the ui event alone. The builder
+// has none: its page reads a run's answer, not the stream, so a surface
+// there would reach nobody. A replay holds a stand-in, as it does for reply:
+// called, it says so and shows nothing.
 func (b *Builder) showFor(run db.Run, says *replying) (agent.Tool, bool) {
 	if b.replay {
 		return showing{&replying{run: run}}.tool(), true
 	}
-	if says == nil || !says.toChannel {
+	if says == nil || run.Builder {
 		return agent.Tool{}, false
 	}
 	return showing{says}.tool(), true

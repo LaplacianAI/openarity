@@ -146,7 +146,7 @@ apps/brain/
     keep.go            a tool's file kept as its conversation's attachment: reserved, sealed, its call recorded
     sendfile.go        send_file(id, caption): a conversation's file handed to its person, a file_sent event and, on a channel, a reply
     reply.go           reply(text): telling the person something mid-run, a said event and, on a channel, a step; a delegate's too, under its name
-    show.go            show(components, dataModel?): a table, list, choice or field shown to the person, a ui event (A2UI 1.0) and, on a channel, a reply carrying its text and the surface a provider may draw; counted with reply
+    show.go            show(components, dataModel?): a table, list, choice or field shown to the person, a ui event (A2UI 1.0), which the dashboard draws, and, on a channel, a reply carrying its text and the surface a provider may draw; counted with reply
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
     aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one short request of its own
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one

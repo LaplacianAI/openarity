@@ -26,6 +26,7 @@ import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
 import { LiveBadge, StatusPill } from "@/components/status";
+import { type Answering, SurfaceView } from "@/components/surface-view";
 import { Mono } from "@/components/ui-bits";
 import { fromStream } from "@/lib/approvals";
 import { isPicture, playable } from "@/lib/attach";
@@ -38,12 +39,16 @@ import {
   questionsIn,
   type RunTurn,
   type Said,
+  type Shown,
   type Step,
   saying,
+  shownIn,
+  type Told,
   type ToolLine,
   toldIn,
   worked,
 } from "@/lib/session-stream";
+import { parseSurface, writtenSince } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
 /** Longer than this, an answer is cut here and read whole in its run. */
@@ -58,6 +63,22 @@ export type People = {
   me: string | null;
 };
 
+/** How the reader may answer what runs show here. */
+export type Surfaces = {
+  /** The reader is the person this dashboard conversation is with, and may write in it. */
+  mine: boolean;
+  /** What anyone else reads in place of the controls: who answers, and where. */
+  elsewhere: string;
+  /** Where a choice made here was made, for its settled line: "" on the dashboard, " in Telegram". */
+  where: string;
+  /** Sends a choice on the surface named. */
+  choose: (ref: string, options: number[]) => void;
+  /** The positions being sent, by surface. */
+  sending: Record<string, number[]>;
+  /** Why a choice was not sent, by surface. */
+  errors: Record<string, string>;
+};
+
 export function ConversationView({
   teamId,
   conversation: c,
@@ -66,6 +87,7 @@ export function ConversationView({
   people,
   files,
   afterRun,
+  surfaces,
 }: {
   /** The team, for answering the requests its runs make; without it they are shown, not answered. */
   teamId?: string;
@@ -81,6 +103,8 @@ export function ConversationView({
   files?: SentFiles;
   /** What the page shows under a run besides its answer: the builder's proposal, on Build. */
   afterRun?: (runId: string) => ReactNode;
+  /** How what runs show is answered here; without it, surfaces are drawn and not answered. */
+  surfaces?: Surfaces;
 }) {
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
   return (
@@ -106,6 +130,7 @@ export function ConversationView({
             now={now}
             files={files}
             after={afterRun?.(e.id)}
+            surfaces={surfaces}
           />
         ),
       )}
@@ -280,6 +305,7 @@ function RunTurnView({
   now,
   files,
   after,
+  surfaces,
 }: {
   run: RunTurn;
   teamId: string | undefined;
@@ -290,6 +316,7 @@ function RunTurnView({
   now: number;
   files?: SentFiles;
   after?: ReactNode;
+  surfaces?: Surfaces;
 }) {
   const running = run.status === "running";
   const w = worked(c, run, now);
@@ -297,7 +324,11 @@ function RunTurnView({
   // The step whose text is the answer is shown as the answer, not again in the working.
   const asked = requestsOf(c, run);
   const answerStep = [...run.steps].reverse().find((s) => s.text !== "")?.step ?? null;
-  const told = toldIn(c, run);
+  // What it told and what it showed, one list by time, as a channel has them.
+  const said: ({ told: Told } | { shown: Shown })[] = [
+    ...toldIn(c, run).map((t) => ({ told: t, at: t.at })),
+    ...shownIn(c, run).map((x) => ({ shown: x, at: x.at })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const questions = questionsIn(c, run);
   return (
     <li data-turn={run.id} data-status={run.status} className="space-y-2">
@@ -322,18 +353,39 @@ function RunTurnView({
         />
       ) : null}
 
-      {told.length > 0 ? (
-        // What it said while it worked, before its answer, as a channel sends
-        // it: a delegate's under its own name.
-        <ul aria-label={`What ${run.agent} said while it worked`} className="space-y-2">
-          {told.map((t) => (
-            <li key={`${t.runId}:${t.toolCallId}`} data-told className="max-w-[75ch] text-sm">
-              {t.agent !== run.agent ? (
-                <span className="mb-0.5 block text-xs text-muted-foreground">{t.agent}</span>
-              ) : null}
-              <Markdown>{t.text}</Markdown>
-            </li>
-          ))}
+      {said.length > 0 ? (
+        // What it said and showed while it worked, before its answer, as a
+        // channel sends it: a delegate's under its own name.
+        <ul aria-label={`What ${run.agent} said while it worked`} className="space-y-3">
+          {said.map((e) =>
+            "told" in e ? (
+              <li
+                key={`${e.told.runId}:${e.told.toolCallId}`}
+                data-told
+                className="max-w-[75ch] text-sm"
+              >
+                {e.told.agent !== run.agent ? (
+                  <span className="mb-0.5 block text-xs text-muted-foreground">{e.told.agent}</span>
+                ) : null}
+                <Markdown>{e.told.text}</Markdown>
+              </li>
+            ) : (
+              <li key={`${e.shown.runId}:${e.shown.toolCallId}`} data-shown>
+                {e.shown.agent !== run.agent ? (
+                  <span className="mb-0.5 block text-xs text-muted-foreground">
+                    {e.shown.agent}
+                  </span>
+                ) : null}
+                <ShownView
+                  shown={e.shown}
+                  run={run}
+                  conversation={c}
+                  people={people}
+                  surfaces={surfaces}
+                />
+              </li>
+            ),
+          )}
         </ul>
       ) : null}
 
@@ -439,6 +491,59 @@ function RunTurnView({
         <ArrowRight aria-hidden className="size-3" />
       </Link>
     </li>
+  );
+}
+
+/** A surface a run showed, answered by whoever may answer it here. */
+function ShownView({
+  shown,
+  run,
+  conversation: c,
+  people,
+  surfaces,
+}: {
+  shown: Shown;
+  run: RunTurn;
+  conversation: Conversation;
+  people: People;
+  surfaces?: Surfaces;
+}) {
+  const surface = parseSurface(shown.spec) ?? { root: null, asks: null };
+  const ref = shown.surface;
+  const chosen = ref ? c.choices[ref] : undefined;
+  const ended = !Object.values(c.runs).some(
+    (r) => r.parent === null && (r.status === "running" || r.status === "waiting"),
+  );
+  const answering: Answering =
+    surfaces?.mine && ref
+      ? {
+          kind: "yours",
+          choose: (options) => surfaces.choose(ref, options),
+          sending: surfaces.sending[ref] ?? null,
+          error: surfaces.errors[ref] ?? null,
+          restarts: ended ? run.agent : null,
+        }
+      : { kind: "elsewhere", said: surfaces?.elsewhere ?? "" };
+  return (
+    <SurfaceView
+      surface={surface}
+      agent={shown.agent}
+      answering={answering}
+      settled={
+        chosen
+          ? {
+              values: chosen.values,
+              by:
+                people.me !== null && chosen.userId === people.me
+                  ? "You"
+                  : (people.nameOf(chosen.userId) ?? "Someone"),
+              at: chosen.at,
+              where: surfaces?.where ?? "",
+            }
+          : null
+      }
+      fieldOpen={!writtenSince(c, shown.at)}
+    />
   );
 }
 

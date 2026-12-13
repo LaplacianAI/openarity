@@ -73,3 +73,26 @@ export function askRefusal(err: unknown): AskRefusal {
     settings: false,
   };
 }
+
+/** The nil UUID: what `message_id` is when the brain refused a choice and stored nothing. */
+export const NOTHING_STORED = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * Why a tap on a surface was not sent, in the dashboard's words: a reason
+ * the brain gave as it refused it, or the error the send failed with.
+ */
+export function choiceRefusal(why: { reason: string } | { error: unknown }): string {
+  if ("reason" in why) {
+    const r = why.reason;
+    if (/nothing shown/i.test(r))
+      return "Your choice was not sent: this conversation no longer shows that question.";
+    if (/does not offer/i.test(r))
+      return "Your choice was not sent: the question does not offer that.";
+    return `Your choice was not sent. ${unansweredRefusal(r).text}`;
+  }
+  const err = why.error;
+  if (err instanceof ApiError && err.status < 500) {
+    return `Your choice was not sent. ${askRefusal(err).text}`;
+  }
+  return "Your choice was not sent: the brain did not answer. Tap again.";
+}

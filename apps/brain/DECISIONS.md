@@ -10,9 +10,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   catalog lacks (so the catalog is ours, `urn:openarity:a2ui:catalog:1`).
   Unknown components and fields are refused, every binding must resolve, and
   what is stored is re-encoded from what was checked, with hidden characters
-  removed. It is given only to runs that answer a channel: the dashboard
-  draws no surface yet and is sent no text, so a surface there would reach
-  nobody. A ChoicePicker or TextField does not park the run: the tool tells
+  removed. It is given to every run that tells a person things: on a
+  channel it is also posted as a reply, and the dashboard draws it from the
+  `ui` event on the stream (PR 4b, with the renderer, so no surface reached
+  a dashboard that could not draw it). A schedule's or a watcher's run has
+  nobody to tell and gets none, and nor does the builder, whose page reads
+  a run's answer rather than the stream. A ChoicePicker or TextField does not park the run: the tool tells
   the model to end its turn, and the person's next message, which any
   message in that chat can be, answers it; parking waits for tappable
   answers, and a surface asks one thing at most. It shares reply's limit of ten things a

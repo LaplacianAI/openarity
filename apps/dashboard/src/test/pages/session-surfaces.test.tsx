@@ -1,0 +1,331 @@
+/**
+ * What a run shows in a conversation, drawn on the session's page: a table
+ * and a choice, tapped in your own dashboard conversation and settled when
+ * the message streams back; read-only anywhere else.
+ */
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { setToken } from "@/api/token";
+import { brain, feed, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
+
+const { Route } = await import("@/routes/ui.sessions.$sessionId");
+await pageOf(Route);
+
+const real = window.matchMedia;
+/** A screen at least 640px wide, where a table is a table. */
+function wide() {
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("40rem"),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+}
+
+afterEach(() => {
+  window.matchMedia = real;
+  vi.unstubAllGlobals();
+  window.sessionStorage.clear();
+  setToken(null);
+});
+
+const SID = "5e55a0b1-0000-4000-8000-000000000002";
+const RUN = "a1b2c3d4-0000-4000-8000-000000000009";
+const REF = `${RUN}:7`;
+const ME = "user-me";
+const NIL = "00000000-0000-0000-0000-000000000000";
+const SEND = "POST /teams/{id}/sessions/{sid}/messages";
+
+const mine = {
+  id: SID,
+  channel_id: "dash",
+  provider_ref: `${ME}:first`,
+  kind: "direct",
+  status: "active",
+  started_at: STAMP,
+  last_message_at: STAMP,
+  user_id: ME,
+  first_asked: "Chairs for the new floor",
+};
+
+const QUOTES = {
+  version: "1.0",
+  createSurface: {
+    surfaceId: "call-1",
+    catalogId: "urn:openarity:a2ui:catalog:1",
+    components: [
+      { id: "root", component: "Column", children: ["t", "pick"] },
+      {
+        id: "t",
+        component: "Table",
+        columns: ["Supplier", "Total"],
+        rows: [
+          ["Northwind", "11960"],
+          ["Fabrikam", "10400"],
+        ],
+      },
+      {
+        id: "pick",
+        component: "ChoicePicker",
+        label: { "@path": "/question" },
+        variant: "mutuallyExclusive",
+        options: [
+          { label: "Northwind", value: "nw" },
+          { label: "Fabrikam", value: "fb" },
+        ],
+      },
+    ],
+    dataModel: { question: "Which supplier?" },
+  },
+};
+
+const FIELD = {
+  version: "1.0",
+  createSurface: {
+    surfaceId: "call-2",
+    catalogId: "urn:openarity:a2ui:catalog:1",
+    components: [{ id: "root", component: "TextField", label: "Which date suits you?" }],
+  },
+};
+
+let seqs = 0;
+function sf(kind: string, data: Record<string, unknown>, at = STAMP): string {
+  seqs += 1;
+  return `id: ${seqs}\nevent: ${kind}\ndata: ${JSON.stringify({ at, ...data })}\n\n`;
+}
+
+/** A run that showed spec, still waiting on its person unless ended. */
+function shown(spec: unknown, ended = false): string[] {
+  return [
+    sf("run_started", { run_id: RUN, agent: "researcher" }),
+    sf(
+      "ui",
+      { run_id: RUN, tool_call_id: "call-1", agent: "researcher", spec, surface: REF },
+      "2026-12-13T10:02:00Z",
+    ),
+    ...(ended ? [sf("run_finished", { run_id: RUN, status: "succeeded", output: "Shown." })] : []),
+  ];
+}
+
+/** The tap's message as the stream brings it back. */
+function tapped(by = ME, values = ["fb"]): string {
+  return sf(
+    "message",
+    {
+      id: "m-tap",
+      user_id: by,
+      parts: [{ type: "text", text: "Which supplier? → Fabrikam" }],
+      choice: { surface: REF, values },
+    },
+    "2026-12-13T10:04:00Z",
+  );
+}
+
+function page(opts: {
+  session?: Record<string, unknown>;
+  frames: string[];
+  send?: Parameters<typeof brain>[0][string];
+  can?: string[];
+}) {
+  const f = feed();
+  for (const x of opts.frames) f.push(x);
+  const seen = brain({
+    ...team(opts.can ?? ["run:write"]),
+    "GET /whoami": { body: { id: ME, subject: "me" } },
+    "GET /teams/{id}/channels": {
+      body: {
+        items: [
+          { id: "tg", name: "support", provider: "telegram" },
+          { id: "dash", name: "Dashboard", provider: "dashboard" },
+        ],
+      },
+    },
+    "GET /teams/{id}/members": {
+      body: {
+        items: [
+          { user_id: "user-meera", subject: "meera", email: "meera@team.test", role: "member" },
+        ],
+      },
+    },
+    "GET /teams/{id}/sessions/{sid}": { body: opts.session ?? mine },
+    "GET /teams/{id}/sessions/{sid}/events": { stream: f.stream },
+    "GET /teams/{id}/sessions/{sid}/attachments": { body: { items: [] } },
+    "GET /teams/{id}/sessions/{sid}/runs": { body: { items: [] } },
+    ...(opts.send ? { [SEND]: opts.send } : {}),
+  });
+  showAt(`/ui/sessions/${SID}?tab=messages`, [["/ui/sessions/$sessionId", Route]]);
+  return { seen, push: f.push };
+}
+
+const sends = (seen: Seen[]) =>
+  seen
+    .filter((x) => x.method === "POST" && x.path === `/teams/${TEAM}/sessions/${SID}/messages`)
+    .map((x) => JSON.parse(String(x.body)) as Record<string, unknown>);
+
+async function question() {
+  return screen.findByRole("group", { name: "Which supplier?" });
+}
+
+/** An option of the open choice, once the page knows the reader may answer. */
+async function option(name: string | RegExp) {
+  // The choice is drawn again once the page knows who may answer, so it is found afresh.
+  return waitFor(() =>
+    within(screen.getByRole("group", { name: "Which supplier?" })).getByRole("button", { name }),
+  );
+}
+
+describe("what a run shows", () => {
+  it("draws its table and its choice, the choice's words read from the data model", async () => {
+    wide();
+    page({ frames: shown(QUOTES) });
+    const figure = await screen.findByRole("figure", { name: "Shown by researcher" });
+    const table = within(figure).getByRole("table");
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Supplier", "Total"]);
+    expect(within(table).getByRole("cell", { name: "10400" })).toHaveClass("text-right");
+    await option("Fabrikam");
+    const choice = await question();
+    expect(
+      within(choice)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Northwind", "Fabrikam"]);
+    expect(choice).toHaveTextContent("Tap one, or write your answer below.");
+  });
+
+  it("draws each row of a table as a card of its labels and values on a phone", async () => {
+    page({ frames: shown(QUOTES) });
+    const figure = await screen.findByRole("figure", { name: "Shown by researcher" });
+    expect(within(figure).queryByRole("table")).toBeNull();
+    const rows = within(figure).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toHaveTextContent("SupplierFabrikamTotal10400");
+  });
+
+  it("sends a tap as the choice alone under the surface's key, and settles only when it streams back", async () => {
+    const { seen, push } = page({
+      frames: shown(QUOTES),
+      send: { status: 202, body: { session_id: SID, message_id: "m-tap", run_id: RUN } },
+    });
+    await userEvent.click(await option("Fabrikam"));
+
+    await waitFor(() => expect(sends(seen)).toHaveLength(1));
+    expect(sends(seen)[0]).toEqual({
+      key: `choice-${RUN}-7`,
+      choice: { surface: REF, options: [1] },
+    });
+    // Sent, not yet seen on the stream: still sending, nothing settled on a guess.
+    const choice = await question();
+    expect(within(choice).getByRole("button", { name: /Fabrikam/ })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(within(choice).getByRole("button", { name: "Northwind" })).toBeDisabled();
+
+    push(tapped());
+    expect(await screen.findByText(/You chose Fabrikam/)).toBeInTheDocument();
+    expect(within(await question()).queryByRole("button")).toBeNull();
+  });
+
+  it("says why a refused tap was not sent, and offers the options again", async () => {
+    page({
+      frames: shown(QUOTES),
+      send: {
+        status: 202,
+        body: {
+          session_id: SID,
+          message_id: NIL,
+          unanswered: "a choice of options the surface does not offer",
+        },
+      },
+    });
+    await userEvent.click(await option("Northwind"));
+    const alert = await within(await question()).findByRole("alert");
+    expect(alert).toHaveTextContent("Your choice was not sent: the question does not offer that.");
+    expect(within(await question()).getByRole("button", { name: "Northwind" })).toBeEnabled();
+  });
+
+  it("says a send that failed was not sent, and a tap again sends under the same key", async () => {
+    let posts = 0;
+    const { seen } = page({
+      frames: shown(QUOTES),
+      send: () => {
+        posts += 1;
+        return posts === 1
+          ? { status: 503, text: "the database is busy" }
+          : { status: 202, body: { session_id: SID, message_id: "m-tap" } };
+      },
+    });
+    await userEvent.click(await option("Fabrikam"));
+    expect(await within(await question()).findByRole("alert")).toHaveTextContent(
+      "Your choice was not sent: the brain did not answer. Tap again.",
+    );
+    await userEvent.click(await option("Fabrikam"));
+    await waitFor(() => expect(posts).toBe(2));
+    const [first, again] = sends(seen);
+    expect(again?.key).toBe(first?.key);
+  });
+
+  it("says a choice starts the run again once it has ended", async () => {
+    page({ frames: shown(QUOTES, true) });
+    expect(
+      await screen.findByText("Choosing now starts researcher again with your answer."),
+    ).toBeInTheDocument();
+  });
+
+  it("is read-only in a channel's conversation, and says where it is answered", async () => {
+    const { seen } = page({
+      session: { ...mine, channel_id: "tg", user_id: null, provider_ref: "chat-1" },
+      frames: shown(QUOTES),
+    });
+    await screen.findByText("Waiting for an answer in Telegram. It can be answered only there.");
+    expect(within(await question()).queryByRole("button")).toBeNull();
+    expect(sends(seen)).toHaveLength(0);
+  });
+
+  it("settles a choice made on the channel with who chose it and where", async () => {
+    page({
+      session: { ...mine, channel_id: "tg", user_id: null, provider_ref: "chat-1" },
+      frames: [...shown(QUOTES), tapped("user-meera", ["nw"])],
+    });
+    expect(
+      await screen.findByText(/meera@team.test chose Northwind in Telegram/),
+    ).toBeInTheDocument();
+  });
+
+  it("is read-only in another member's conversation, and names whose it is", async () => {
+    page({ session: { ...mine, user_id: "user-meera" }, frames: shown(QUOTES) });
+    await screen.findByText(
+      "Waiting for meera@team.test. It can be answered only in their conversation.",
+    );
+    expect(within(await question()).queryByRole("button")).toBeNull();
+  });
+
+  it("names the composer for a field, which the next message answers", async () => {
+    page({ frames: shown(FIELD) });
+    expect(await screen.findByText("Your next message answers this.")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("textbox", { name: "Answer: Which date suits you?" }),
+    ).toHaveAttribute("placeholder", "Answer: Which date suits you?");
+  });
+
+  it("lets the composer go back to a reply once someone has written since the field", async () => {
+    page({
+      frames: [
+        ...shown(FIELD),
+        sf(
+          "message",
+          { id: "m2", user_id: ME, parts: [{ type: "text", text: "Friday" }] },
+          "2026-12-13T10:05:00Z",
+        ),
+      ],
+    });
+    expect(await screen.findByRole("textbox", { name: "Reply" })).toBeInTheDocument();
+    expect(screen.queryByText("Your next message answers this.")).toBeNull();
+  });
+});
