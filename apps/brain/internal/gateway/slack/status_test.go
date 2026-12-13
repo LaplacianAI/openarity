@@ -84,7 +84,7 @@ func TestAStatusTooLongIsPostedAsItsLine(t *testing.T) {
 
 // An edit draws the whole status into the message at ref with chat.update.
 func TestAStatusIsEditedInPlace(t *testing.T) {
-	req, err := editor(t).EditStatus(gateway.Channel{}, "C2147483705:1763544800.000700", statusOut(aStatus), creds(), receivedAt)
+	req, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "C2147483705:1763544800.000700"}, statusOut(aStatus), creds(), receivedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestAStatusIsEditedInPlace(t *testing.T) {
 // A message chat.update will never edit is ErrNotEditable; anything else it
 // says is read as a post's answer is.
 func TestAnEditsRefusalsAreRead(t *testing.T) {
-	req, err := editor(t).EditStatus(gateway.Channel{}, "C2147483705:1763544800.000700", statusOut(aStatus), creds(), receivedAt)
+	req, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "C2147483705:1763544800.000700"}, statusOut(aStatus), creds(), receivedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +131,14 @@ func TestAnEditsRefusalsAreRead(t *testing.T) {
 
 // A ref that names no message, or a status past one message, is not edited.
 func TestAStatusEditIsRefusedBeforeItIsSent(t *testing.T) {
-	if _, err := editor(t).EditStatus(gateway.Channel{}, "nowhere", statusOut(aStatus), creds(), receivedAt); err == nil {
+	if _, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "nowhere"}, statusOut(aStatus), creds(), receivedAt); err == nil {
 		t.Error("an edit of nowhere was built")
 	}
 	var lines []gateway.StatusLine
 	for range 60 {
 		lines = append(lines, gateway.StatusLine{Text: "words"})
 	}
-	_, err := editor(t).EditStatus(gateway.Channel{}, "C2147483705:1763544800.000700", statusOut(&gateway.Status{Lines: lines}), creds(), receivedAt)
+	_, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "C2147483705:1763544800.000700"}, statusOut(&gateway.Status{Lines: lines}), creds(), receivedAt)
 	if !errors.Is(err, gateway.ErrStatusFull) {
 		t.Errorf("a status of 60 words: %v, want ErrStatusFull", err)
 	}

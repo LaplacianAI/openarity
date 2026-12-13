@@ -17,9 +17,11 @@ import (
 )
 
 // Post sends one part through the channel's connection, at a person's pace:
-// a pause after the last message to that chat, then typing, then the words.
-// A part sent before, whose answer was lost, is not sent again. Over a cap,
-// or not connected, is an error the outbox retries.
+// a pause after the last message to that chat, then typing, then the words;
+// an edit of a status message has the pause and no typing, as nothing new
+// appears. A part sent before, whose answer was lost, is not sent again.
+// Either way the request is told the id the message has (gwa.Landed). Over
+// a cap, or not connected, is an error the outbox retries.
 func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.OutboundRequest) error {
 	p, err := gwa.ReadPart(req)
 	if err != nil {
@@ -36,10 +38,10 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 		return errors.New("this role no longer holds the channel")
 	}
 
-	_, err = a.store.WhatsAppPartSent(ctx, db.WhatsAppPartSentParams{ChannelID: channel, PartID: p.ID})
+	sent, err := a.store.WhatsAppPartSent(ctx, db.WhatsAppPartSentParams{ChannelID: channel, PartID: p.ID})
 	switch {
 	case err == nil:
-		return nil
+		return gwa.Landed(req, sent)
 	case !errors.Is(err, pgx.ErrNoRows):
 		return fmt.Errorf("reading whether the part was sent: %w", err)
 	}
@@ -55,9 +57,11 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 	if err := a.sleep(ctx, wait); err != nil {
 		return err
 	}
-	_ = cli.SendChatPresence(ctx, to, types.ChatPresenceComposing, types.ChatPresenceMediaText)
-	if err := a.sleep(ctx, typing(spoken(p), a.jitter())); err != nil {
-		return err
+	if p.Edit == "" {
+		_ = cli.SendChatPresence(ctx, to, types.ChatPresenceComposing, types.ChatPresenceMediaText)
+		if err := a.sleep(ctx, typing(spoken(p), a.jitter())); err != nil {
+			return err
+		}
 	}
 	// A group's handles are tagged before the send's deadline starts, under
 	// the read's own (groupReadFor): a read that hangs must not spend the time
@@ -71,10 +75,15 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 	if err != nil {
 		return err
 	}
+	if p.Edit != "" {
+		msg = cli.BuildEdit(to, p.Edit, msg)
+	}
 	id := cli.GenerateMessageID()
 	c.sending(id)
 	resp, err := cli.SendMessage(sendCtx, to, msg, whatsmeow.SendRequestExtra{ID: id})
-	_ = cli.SendChatPresence(ctx, to, types.ChatPresencePaused, types.ChatPresenceMediaText)
+	if p.Edit == "" {
+		_ = cli.SendChatPresence(ctx, to, types.ChatPresencePaused, types.ChatPresenceMediaText)
+	}
 	if err != nil {
 		return fmt.Errorf("sending: %w", err)
 	}
@@ -86,13 +95,14 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 		a.logger.Error("whatsapp: recording a part sent; a retry may repeat it, and a vote on a poll is not matched",
 			"channel_id", channel, "part_id", p.ID, "sent_message_id", resp.ID, "error", err)
 	}
-	return nil
+	return gwa.Landed(req, resp.ID)
 }
 
 // message is a part as WhatsApp sends it: a poll, a document, or extended
 // text with the people it mentions (tagged already, tags) and the message
 // it quotes when this connection still remembers it. A quote it cannot
-// draw is left out rather than shown empty.
+// draw is left out rather than shown empty. An edit's text quotes nothing:
+// the message it edits keeps the quote it was posted with.
 func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part, file *gateway.Stream) (*waE2E.Message, error) {
 	switch {
 	case p.Poll != nil:

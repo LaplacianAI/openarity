@@ -80,7 +80,7 @@ func TestAStatusTooLongIsPostedAsItsLine(t *testing.T) {
 func TestAStatusIsEditedInPlace(t *testing.T) {
 	t.Parallel()
 
-	req, err := editor(t).EditStatus(gateway.Channel{}, "4242:17", statusOut(aStatus), creds(), receivedAt)
+	req, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "4242:17"}, statusOut(aStatus), creds(), receivedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestAStatusIsEditedInPlace(t *testing.T) {
 func TestAnEditsRefusalsAreRead(t *testing.T) {
 	t.Parallel()
 
-	req, err := editor(t).EditStatus(gateway.Channel{}, "4242:17", statusOut(aStatus), creds(), receivedAt)
+	req, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "4242:17"}, statusOut(aStatus), creds(), receivedAt)
 	if err != nil || req.Refused == nil {
 		t.Fatalf("%v, Refused set %v", err, req.Refused != nil)
 	}
@@ -139,12 +139,12 @@ func TestAStatusEditIsRefusedBeforeItIsSent(t *testing.T) {
 	t.Parallel()
 
 	for _, ref := range []string{"4242", "x:17", "4242:x", ""} {
-		if _, err := editor(t).EditStatus(gateway.Channel{}, ref, statusOut(aStatus), creds(), receivedAt); err == nil {
+		if _, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: ref}, statusOut(aStatus), creds(), receivedAt); err == nil {
 			t.Errorf("an edit of %q was built", ref)
 		}
 	}
 	long := &gateway.Status{Lines: []gateway.StatusLine{{Text: strings.Repeat("words ", 6000)}}}
-	if _, err := editor(t).EditStatus(gateway.Channel{}, "4242:17", statusOut(long), creds(), receivedAt); !errors.Is(err, gateway.ErrStatusFull) {
+	if _, err := editor(t).EditStatus(gateway.Channel{}, gateway.OpenMessage{Ref: "4242:17"}, statusOut(long), creds(), receivedAt); !errors.Is(err, gateway.ErrStatusFull) {
 		t.Errorf("a status past one message: %v, want ErrStatusFull", err)
 	}
 }

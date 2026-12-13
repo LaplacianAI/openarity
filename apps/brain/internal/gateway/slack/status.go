@@ -59,8 +59,9 @@ type chatUpdate struct {
 // EditStatus draws the run's status into the message posted as ref, with
 // chat.update, which notifies nobody.
 func (provider) EditStatus(
-	_ gateway.Channel, ref string, out gateway.Outbound, creds gateway.Credentials, _ time.Time,
+	_ gateway.Channel, open gateway.OpenMessage, out gateway.Outbound, creds gateway.Credentials, _ time.Time,
 ) (gateway.OutboundRequest, error) {
+	ref := open.Ref
 	token := creds.Get(KeyBotToken)
 	if token == "" {
 		return gateway.OutboundRequest{}, errors.New("slack: no bot token")

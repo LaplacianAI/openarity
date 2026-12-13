@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -131,6 +132,40 @@ func TestAStatusIsOpenWhileItIsTheNewestMessage(t *testing.T) {
 	}
 	if got, ok := openOf(t, s, r.step(t, "Using `Bash`…")); !ok || got.Ref != "M1" {
 		t.Errorf("past a failed line: open = %+v, %v; want M1", got, ok)
+	}
+}
+
+// A status message is as old as its first row's send, not its newest's: a
+// platform that takes edits only for a while counts from the post. The age
+// is the database's own, never a time another clock compares.
+func TestAStatusIsAsOldAsItsFirstRowsSend(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "status-opened")
+	r := newStatusRun(t, s, c)
+
+	first := r.said(t, "I'll look at the disk.", "")
+	sent(t, s, first, "M1")
+	second := r.step(t, "Using `Bash`…")
+	sent(t, s, second, "M1")
+	if _, err := s.pool.Exec(t.Context(),
+		`UPDATE replies SET sent_at = now() - interval '10 minutes' WHERE id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	third := r.step(t, "Using `read_logs`…")
+	got, ok := openOf(t, s, third)
+	tenMinutes := (10 * time.Minute).Milliseconds()
+	if !ok || got.FirstID != first || got.OpenMs < tenMinutes || got.OpenMs > tenMinutes+10_000 {
+		t.Errorf("open = %+v, %v; want from %d, ten minutes old", got, ok, first)
+	}
+	// A send stamped ahead of the database's clock is no younger than new.
+	if _, err := s.pool.Exec(t.Context(),
+		`UPDATE replies SET sent_at = now() + interval '1 minute' WHERE id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := openOf(t, s, third); !ok || got.OpenMs != 0 {
+		t.Errorf("stamped ahead: open = %+v, %v; want 0 ms old", got, ok)
 	}
 }
 

@@ -172,6 +172,11 @@ func (f *fakeClient) SendChatPresence(_ context.Context, _ types.JID, state type
 	return nil
 }
 
+// BuildEdit is whatsmeow's own: it needs no connection.
+func (f *fakeClient) BuildEdit(chat types.JID, id types.MessageID, content *waE2E.Message) *waE2E.Message {
+	return (&whatsmeow.Client{}).BuildEdit(chat, id, content)
+}
+
 // BuildPollCreation is whatsmeow's own: it needs no connection.
 func (f *fakeClient) BuildPollCreation(name string, options []string, selectable int) *waE2E.Message {
 	return (&whatsmeow.Client{}).BuildPollCreation(name, options, selectable)

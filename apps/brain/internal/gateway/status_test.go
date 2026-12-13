@@ -15,11 +15,14 @@ import (
 // editor is a relay that edits a run's status: a status posted is "post:"
 // and its lines, landed as "M1"; an edit is "edit <ref>:" and its lines,
 // refused as not editable when the receiver answers 409. full makes a status
-// of more lines than that too long for one message.
+// of more lines than that too long for one message; a message opened before
+// stale is past its time, refused by EditStatus itself.
 type editor struct {
 	*relay
 	full  int
+	stale time.Time
 	edits []string
+	ats   []time.Time
 }
 
 func (*editor) Name() string { return "relay" }
@@ -50,13 +53,17 @@ func (e *editor) Reply(ch Channel, out Outbound, creds Credentials, now time.Tim
 	return reqs, err
 }
 
-func (e *editor) EditStatus(ch Channel, ref string, out Outbound, _ Credentials, _ time.Time) (OutboundRequest, error) {
+func (e *editor) EditStatus(ch Channel, open OpenMessage, out Outbound, _ Credentials, _ time.Time) (OutboundRequest, error) {
+	e.ats = append(e.ats, open.At)
+	if open.At.Before(e.stale) {
+		return OutboundRequest{}, ErrNotEditable
+	}
 	if e.full > 0 && len(out.Status.Lines) > e.full {
 		return OutboundRequest{}, ErrStatusFull
 	}
-	e.edits = append(e.edits, ref)
+	e.edits = append(e.edits, open.Ref)
 	return OutboundRequest{
-		URL: ch.ReplyURL, Body: []byte("edit " + ref + ":" + linesOf(out.Status)),
+		URL: ch.ReplyURL, Body: []byte("edit " + open.Ref + ":" + linesOf(out.Status)),
 		Refused: func(status int, _ []byte) error {
 			if status == http.StatusConflict {
 				return ErrNotEditable
@@ -121,7 +128,7 @@ func TestALaterLineEditsTheOpenStatus(t *testing.T) {
 	s, ed := newEditing(t)
 	rcv := newReceiver(t, http.StatusOK)
 	s.store.due = []db.ClaimDueRepliesRow{statusRow(rcv.URL, 12)}
-	s.store.open = map[int64]db.OpenStatusRow{12: {Ref: "M1", FirstID: 10}}
+	s.store.open = map[int64]db.OpenStatusRow{12: {Ref: "M1", FirstID: 10, OpenMs: 90_000}}
 	s.store.lines = map[[2]int64][]db.StatusLinesRow{{12, 10}: {
 		{ID: 10, Text: "I'll look at the disk.", Status: "sent"},
 		{ID: 11, Text: "Using `Bash`…", Status: "sent", Step: true},
@@ -142,29 +149,41 @@ func TestALaterLineEditsTheOpenStatus(t *testing.T) {
 	if len(ed.outs) != 0 {
 		t.Errorf("posted %d messages, want none", len(ed.outs))
 	}
+	// Posted 90 s ago by the store's clock is 90 s before now on this one.
+	if len(ed.ats) != 1 || time.Since(ed.ats[0]) < 90*time.Second || time.Since(ed.ats[0]) > 100*time.Second {
+		t.Errorf("edit told the message opened at %v, want 90 s ago", ed.ats)
+	}
 }
 
-// An edit the platform refuses, the message gone or past editing, or a
-// status past one message, posts a new message of the lines from this row.
+// An edit the platform refuses, the message gone or past editing, one the
+// provider knows is past its time, or a status past one message, posts a new
+// message of the lines from this row.
 func TestAStatusThatCannotBeEditedStartsAnew(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
 		answers []int
 		full    int
+		stale   bool
 		want    []string
 	}{
-		"refused": {answers: []int{http.StatusConflict}, want: []string{"edit M1:one|two", "post:two"}},
-		"full":    {full: 1, want: []string{"post:two"}},
+		"refused":       {answers: []int{http.StatusConflict}, want: []string{"edit M1:one|two", "post:two"}},
+		"full":          {full: 1, want: []string{"post:two"}},
+		"past its time": {stale: true, want: []string{"post:two"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, ed := newEditing(t)
 			ed.full = tc.full
+			open := db.OpenStatusRow{Ref: "M1", FirstID: 10}
+			if tc.stale {
+				// Posted a minute ago: before the editor's line.
+				open.OpenMs, ed.stale = 60_000, time.Now()
+			}
 			rcv := newReceiver(t, http.StatusOK)
 			rcv.answers = tc.answers
 			s.store.due = []db.ClaimDueRepliesRow{statusRow(rcv.URL, 11)}
-			s.store.open = map[int64]db.OpenStatusRow{11: {Ref: "M1", FirstID: 10}}
+			s.store.open = map[int64]db.OpenStatusRow{11: open}
 			s.store.lines = map[[2]int64][]db.StatusLinesRow{
 				{11, 10}: {{ID: 10, Text: "one", Status: "sent"}, {ID: 11, Text: "two", Status: "pending"}},
 				{11, 11}: {{ID: 11, Text: "two", Status: "pending"}},
