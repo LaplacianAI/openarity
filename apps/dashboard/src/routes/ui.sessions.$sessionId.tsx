@@ -42,9 +42,9 @@ import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
-import { atRest } from "@/lib/session-stream";
+import { atMs, atRest, type Conversation as Folded } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
-import { openField } from "@/lib/surface";
+import { elsewhereText, type OpenField, openField } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
 type Tab = "messages" | "runs";
@@ -306,7 +306,7 @@ function Conversation({
     return m ? m.email || m.subject : null;
   };
   const me = useMe();
-  const surfaces = useSurfaces(teamId, sessionId, session, me, nameOf, atRest(c));
+  const surfaces = useSurfaces({ teamId, sessionId, session, me, nameOf, conversation: c });
 
   const [failed, setFailed] = useState<string | null>(null);
   const download = async (f: Pick<Attachment, "id" | "filename">) => {
@@ -461,19 +461,27 @@ function Writing({
   onJump: () => void;
   /** Under its own pane, outside what scrolls, so it need not stick. */
   pane?: boolean;
-  /** The question a field shown last asks, which the next reply answers. */
-  field?: string | null;
+  /** The field shown last, which the next reply answers. */
+  field?: OpenField | null;
 }) {
   const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
   const [starting, setStarting] = useState(false);
   const replying = mine && canWrite;
   // A field that opens asks for the next message: the composer takes focus,
-  // unless the reader is already somewhere else on the page.
+  // unless the reader is already somewhere else on the page. Once a field,
+  // and only one that opened just now: a field already open when the page
+  // was opened is read first, and on a phone focus would raise the keyboard
+  // over it.
+  const focusedFor = useRef<string | null>(null);
+  const fieldId = field?.id ?? null;
+  const fieldAt = field?.at ?? null;
   useEffect(() => {
-    if (!replying || !field) return;
+    if (!replying || fieldId === null || fieldAt === null || focusedFor.current === fieldId) return;
+    focusedFor.current = fieldId;
+    if (Date.now() - atMs(fieldAt) > JUST_NOW_MS) return;
     const at = document.activeElement;
     if (at === null || at === document.body) document.getElementById(COMPOSER)?.focus();
-  }, [replying, field]);
+  }, [replying, fieldId, fieldAt]);
   // Nothing until it is known whose conversation this is and what the
   // reader may do: a line that is wrong for a moment reads as true.
   if (!session || !channel || me === null || !known) return null;
@@ -499,8 +507,8 @@ function Writing({
           id={COMPOSER}
           teamId={teamId}
           writes={{ kind: "reply", sessionId }}
-          label={field ? `Answer: ${field}` : "Reply"}
-          placeholder={field ? `Answer: ${field}` : "Write a reply…"}
+          label={field ? `Answer: ${field.label}` : "Reply"}
+          placeholder={field ? `Answer: ${field.label}` : "Write a reply…"}
         />
       ) : starting ? (
         <Composer
@@ -535,6 +543,13 @@ const DASHBOARD = "dashboard";
 
 /** The reply box's id, which a field that opens moves focus to. */
 const COMPOSER = "conversation-reply";
+
+/**
+ * How recently a field must have been shown for its opening to move focus:
+ * one shown longer ago was already open when the page was. Generous, as the
+ * brain's clock and the browser's differ.
+ */
+const JUST_NOW_MS = 30_000;
 
 /**
  * Who the reader is to this conversation: its channel, whether it is held on
@@ -576,40 +591,53 @@ const PLATFORMS: Record<string, string> = {
  * their own dashboard conversation, with a tap; anyone else reads who
  * answers it, and where.
  */
-function useSurfaces(
-  teamId: string,
-  sessionId: string,
-  session: Session | null,
-  me: string | null,
-  nameOf: (userId: string) => string | null,
-  ended: boolean,
-): Surfaces {
+function useSurfaces({
+  teamId,
+  sessionId,
+  session,
+  me,
+  nameOf,
+  conversation,
+}: {
+  teamId: string;
+  sessionId: string;
+  session: Session | null;
+  me: string | null;
+  nameOf: (userId: string) => string | null;
+  conversation: Folded;
+}): Surfaces {
   const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
-  const choosing = useChoose(teamId, sessionId);
-  const place = channel ? (PLATFORMS[channel.provider] ?? channel.name) : "";
-  const owner = session?.user_id ? nameOf(session.user_id) : null;
+  const choosing = useChoose(teamId, sessionId, conversation.choices);
+  const ended = atRest(conversation);
   return {
     ...choosing,
     known,
     ended,
     mine: mine && canWrite,
-    where: channel && !onDashboard ? ` in ${place}` : "",
-    elsewhere: !known
-      ? ""
-      : !session?.channel_id
-        ? "This conversation has no chat to answer in."
-        : !channel
-          ? ""
-          : !onDashboard
-            ? ended
-              ? `Not answered yet. It can be answered only in ${place}.`
-              : `Waiting for an answer in ${place}. It can be answered only there.`
-            : mine
-              ? `Answering takes ${RUN_WRITE}.`
-              : ended
-                ? `Not answered yet. Only ${owner ?? "the person this conversation is with"} can answer, in their conversation.`
-                : `Waiting for ${owner ?? "the person this conversation is with"}. It can be answered only in their conversation.`,
+    where: channel && !onDashboard ? ` in ${placeOf(channel)}` : "",
+    elsewhere: elsewhereText(
+      {
+        known,
+        held: !session?.channel_id
+          ? "nowhere"
+          : !channel
+            ? "unknown"
+            : onDashboard
+              ? "dashboard"
+              : "channel",
+        place: channel ? placeOf(channel) : "",
+        mine,
+        ended,
+        owner: session?.user_id ? nameOf(session.user_id) : null,
+      },
+      RUN_WRITE,
+    ),
   };
+}
+
+/** A channel as a person knows it: by its platform, where its name alone would not say. */
+function placeOf(channel: { provider: string; name: string }): string {
+  return PLATFORMS[channel.provider] ?? channel.name;
 }
 
 /* ------------------------------------------------------------------- runs */

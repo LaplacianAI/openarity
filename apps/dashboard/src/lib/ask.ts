@@ -82,7 +82,8 @@ export function choiceRefusal(why: { reason: string } | { error: unknown }): str
   if ("reason" in why) {
     const r = why.reason;
     // The brain's words for a tap it refused: notShown and notOffered in
-    // apps/brain/internal/gateway/choice.go. Change both together.
+    // apps/brain/internal/gateway/choice.go. Each side has a test holding
+    // the words, so a change to one fails until the other follows.
     if (/nothing shown/i.test(r))
       return "Your choice was not sent: this conversation no longer shows that question.";
     if (/does not offer/i.test(r))
@@ -96,8 +97,9 @@ export function choiceRefusal(why: { reason: string } | { error: unknown }): str
     if (err.status === 403) {
       return "Your choice was not sent: only the person this conversation is with answers it, with run:write.";
     }
+    // A channel's conversation, or a schedule's or a watcher's, which nobody writes in.
     if (err.status === 409) {
-      return "Your choice was not sent: this conversation is answered where it is held, not here.";
+      return "Your choice was not sent: this conversation can't be answered from the dashboard.";
     }
     if (err.status < 500) return `Your choice was not sent. ${askRefusal(err).text}`;
   }

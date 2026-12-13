@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { type Conversation, empty, type RunTurn, type Shown } from "./session-stream";
-import { choiceKey, labelsOf, numeric, openField, parseSurface, writtenSince } from "./surface";
+import {
+  choiceKey,
+  elsewhereText,
+  labelsOf,
+  numeric,
+  openField,
+  parseSurface,
+  type Reader,
+  writtenSince,
+} from "./surface";
 
 const surface = (components: unknown[], dataModel?: unknown) => ({
   version: "1.0",
@@ -209,7 +218,20 @@ describe("the helpers", () => {
     for (const n of ["12", "-3.5", "1,234", "$1,234.50", "€ 12", "12%", "(40)", "−7", "2.5M"]) {
       expect(one(n), n).toBe(true);
     }
-    for (const t of ["555 1234", "10 20", "1.2.3", "12,34", "3 weeks", "v2", "1-2"]) {
+    for (const t of [
+      "555 1234",
+      "10 20",
+      "1.2.3",
+      "12,34",
+      "1,2,3",
+      "1.234,5",
+      "3 weeks",
+      "v2",
+      "1-2",
+      "(40",
+      "40)",
+      "-(40)",
+    ]) {
       expect(one(t), t).toBe(false);
     }
   });
@@ -220,7 +242,7 @@ describe("the helpers", () => {
 
   it("names the composer for the newest field until someone writes", () => {
     const c: Conversation = { ...empty, runs: { r1: runWith([fieldShown("When?")]) } };
-    expect(openField(c)).toBe("When?");
+    expect(openField(c)).toEqual({ label: "When?", id: "r1:c1", at: "2026-12-13T10:00:00Z" });
     const later = {
       id: "m1",
       userId: "u",
@@ -236,7 +258,7 @@ describe("the helpers", () => {
 
   it("clips a long question to a label the composer can carry", () => {
     const long = `${"Which of these ".repeat(20)}dates?`;
-    const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } }) ?? "";
+    const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } })?.label ?? "";
     expect(label.length).toBe(120);
     expect(label.endsWith("…")).toBe(true);
   });
@@ -244,10 +266,18 @@ describe("the helpers", () => {
   it("never clips an emoji in half", () => {
     // 118 letters, then an emoji of two UTF-16 units where the cut falls.
     const long = `${"a".repeat(118)}🙂${"b".repeat(10)}`;
-    const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } }) ?? "";
+    const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } })?.label ?? "";
     expect(label).toBe(`${"a".repeat(118)}🙂…`);
     // No lone half of a pair: every high surrogate is followed by a low one.
     expect(label).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it("never clips a flag or a family joined by ZWJ in half", () => {
+    for (const whole of ["🇮🇳", "👩‍👩‍👧"]) {
+      const long = `${"a".repeat(118)}${whole}${"b".repeat(10)}`;
+      const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } })?.label ?? "";
+      expect(label, whole).toBe(`${"a".repeat(118)}${whole}…`);
+    }
   });
 });
 
@@ -268,5 +298,50 @@ describe("time", () => {
     const c: Conversation = { ...empty, said: { m1: said } };
     expect(writtenSince(c, "2026-12-13T10:00:05Z")).toBe(true);
     expect(writtenSince(c, "2026-12-13T10:00:06Z")).toBe(false);
+  });
+});
+
+describe("what someone who cannot answer reads", () => {
+  const reader = (r: Partial<Reader>): Reader => ({
+    known: true,
+    held: "dashboard",
+    place: "",
+    mine: false,
+    ended: false,
+    owner: "meera@team.test",
+    ...r,
+  });
+  it.each<[string, Partial<Reader>, string]>([
+    ["nothing until it is known", { known: false, held: "nowhere" }, ""],
+    ["nothing for a channel not found", { held: "unknown" }, ""],
+    ["that no chat holds it", { held: "nowhere" }, "This conversation has no chat to answer in."],
+    [
+      "where a channel's is answered",
+      { held: "channel", place: "Slack" },
+      "Waiting for an answer in Slack. It can be answered only there.",
+    ],
+    [
+      "that a channel's was not answered, once the run ended",
+      { held: "channel", place: "Slack", ended: true },
+      "Not answered yet. It can be answered only in Slack.",
+    ],
+    ["what it takes, in their own", { mine: true }, "Answering takes run:write."],
+    [
+      "whose it is, in another member's",
+      {},
+      "Waiting for meera@team.test. It can be answered only in their conversation.",
+    ],
+    [
+      "that another member's was not answered, once the run ended",
+      { ended: true },
+      "Not answered yet. Only meera@team.test can answer, in their conversation.",
+    ],
+    [
+      "the person, when their name is not known",
+      { owner: null },
+      "Waiting for the person this conversation is with. It can be answered only in their conversation.",
+    ],
+  ])("says %s", (_, r, want) => {
+    expect(elsewhereText(reader(r), "run:write")).toBe(want);
   });
 });

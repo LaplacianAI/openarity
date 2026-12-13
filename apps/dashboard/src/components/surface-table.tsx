@@ -3,7 +3,7 @@
  * in its own box when it is wider than the pane. Either way the first rows,
  * and a way to see the rest.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useMediaQuery } from "@/lib/media";
@@ -17,7 +17,7 @@ export function SurfaceTable({ columns, rows }: { columns: string[]; rows: strin
   const [all, setAll] = useState(false);
   const wide = useMediaQuery("(min-width: 40rem)");
   // The button that showed the rest goes with them: focus moves to the rows.
-  const body = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const opened = useRef(false);
   useEffect(() => {
     if (all && opened.current) body.current?.focus();
@@ -48,7 +48,7 @@ export function SurfaceTable({ columns, rows }: { columns: string[]; rows: strin
   );
 }
 
-type Body = React.RefObject<HTMLElement | null>;
+type Body = RefObject<HTMLDivElement | null>;
 
 /** On a phone each row is a card of its labels and values. */
 function TableCards({
@@ -63,8 +63,11 @@ function TableCards({
   body: Body;
 }) {
   return (
-    <section
+    // A group, not a landmark: a conversation may hold many tables.
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset groups controls, and these are rows
+    <div
       ref={body}
+      role="group"
       aria-label={name}
       tabIndex={-1}
       className="rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -85,7 +88,7 @@ function TableCards({
           </li>
         ))}
       </ul>
-    </section>
+    </div>
   );
 }
 
@@ -105,26 +108,34 @@ function TableRows({
   const right = columns.map((_, i) => numeric(rows, i));
   // Wider than the pane, it scrolls in its own box, the one place a surface
   // may, and only then is the box a stop for the keyboard to scroll it.
+  // Measured again when the box or the table in it changes size, and when
+  // "Show all" adds rows, which may be wider than those shown.
   const [scrolls, setScrolls] = useState(false);
+  const count = shown.length;
   useLayoutEffect(() => {
     const box = body.current;
-    if (!box) return;
+    if (!box || count < 0) return;
     const measure = () => setScrolls(box.scrollWidth > box.clientWidth);
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(measure);
     watch.observe(box);
+    if (box.firstElementChild) watch.observe(box.firstElementChild);
     return () => watch.disconnect();
-  }, [body]);
+  }, [body, count]);
   return (
-    <section
+    // A group, not a landmark: a conversation may hold many tables.
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset groups controls, and this scrolls a table
+    <div
       ref={body}
+      role="group"
       aria-label={name}
       // A box that scrolls must be reachable by keyboard.
       tabIndex={scrolls ? 0 : -1}
       className="relative overflow-x-auto rounded-lg shadow-[inset_0_0_0_1px_var(--rule)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <table className="w-full border-collapse text-sm tabular-nums">
+        <caption className="sr-only">{name}</caption>
         <thead>
           <tr className="text-left text-xs text-muted-foreground">
             {columns.map((col, j) => (
@@ -159,6 +170,6 @@ function TableRows({
           ))}
         </tbody>
       </table>
-    </section>
+    </div>
   );
 }

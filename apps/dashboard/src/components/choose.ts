@@ -31,8 +31,15 @@ export const STALLED = "Your choice was sent but has not shown here yet. Reload 
  * message back, which is what settles it, or until STALLED_MS, when it says
  * so. A refusal or a failed send says why and offers the options again.
  * Nothing is retried by itself.
+ *
+ * `settled` is the surfaces answered so far, by ref: once one is, nothing
+ * here is kept for it.
  */
-export function useChoose(teamId: string, sessionId: string): Choosing {
+export function useChoose(
+  teamId: string,
+  sessionId: string,
+  settled: Record<string, unknown>,
+): Choosing {
   const qc = useQueryClient();
   const [sending, setSending] = useState<Record<string, number[]>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -43,6 +50,19 @@ export function useChoose(teamId: string, sessionId: string): Choosing {
       for (const t of all.values()) clearTimeout(t);
     };
   }, []);
+  // Read when the send comes back: the stream may have settled it first.
+  const settledNow = useRef(settled);
+  settledNow.current = settled;
+  useEffect(() => {
+    for (const [ref, t] of timers.current) {
+      if (Object.hasOwn(settled, ref)) {
+        clearTimeout(t);
+        timers.current.delete(ref);
+      }
+    }
+    setSending((s) => without(s, settled));
+    setErrors((e) => without(e, settled));
+  }, [settled]);
   const fail = useCallback((ref: string, why: string) => {
     setSending(({ [ref]: _, ...rest }) => rest);
     setErrors((e) => ({ ...e, [ref]: why }));
@@ -61,11 +81,15 @@ export function useChoose(teamId: string, sessionId: string): Choosing {
             fail(ref, choiceRefusal({ reason: said.unanswered ?? "" }));
             return;
           }
-          // Once settled, the surface no longer reads this.
-          timers.current.set(
-            ref,
-            setTimeout(() => fail(ref, STALLED), STALLED_MS),
-          );
+          if (!Object.hasOwn(settledNow.current, ref)) {
+            timers.current.set(
+              ref,
+              setTimeout(() => {
+                timers.current.delete(ref);
+                fail(ref, STALLED);
+              }, STALLED_MS),
+            );
+          }
           void qc.invalidateQueries({ queryKey: ["sessions", teamId] });
           void qc.invalidateQueries({ queryKey: ["runs", teamId] });
         },
@@ -75,4 +99,10 @@ export function useChoose(teamId: string, sessionId: string): Choosing {
     [qc, teamId, sessionId, fail],
   );
   return { choose, sending, errors };
+}
+
+/** The entries not yet settled; the same object when there are none to drop. */
+function without<T>(byRef: Record<string, T>, settled: Record<string, unknown>): Record<string, T> {
+  if (!Object.keys(byRef).some((ref) => Object.hasOwn(settled, ref))) return byRef;
+  return Object.fromEntries(Object.entries(byRef).filter(([ref]) => !Object.hasOwn(settled, ref)));
 }

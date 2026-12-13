@@ -137,23 +137,30 @@ function Choice({ choice, ctx }: { choice: Extract<Asks, { kind: "choice" }>; ct
   // Whether the reader was in the choice, so focus can follow the controls
   // when they settle into a line rather than drop to the page. Focus alone
   // does not say it: Safari does not focus a button it clicks, and the
-  // tapped button is gone by the time the choice settles. So a tap counts
-  // too, as long as focus has gone nowhere else since.
+  // tapped button is gone by the time the choice settles. So a send counts
+  // too, as long as focus has gone nowhere else since, until it fails: then
+  // the choice that settles later is someone else's.
   const within = useRef(false);
-  const tapped = useRef(false);
+  const sent = useRef(false);
   const line = useRef<HTMLParagraphElement>(null);
   const isSettled = ctx.settled !== null;
+  const failed = ctx.answering.kind === "yours" ? ctx.answering.error : null;
+  useEffect(() => {
+    if (failed !== null) sent.current = false;
+  }, [failed]);
   useEffect(() => {
     if (!isSettled) return;
     const at = document.activeElement;
     const nowhere = at === null || at === document.body;
-    if (within.current || (tapped.current && nowhere)) line.current?.focus();
+    if (within.current || (sent.current && nowhere)) line.current?.focus();
+    sent.current = false;
   }, [isSettled]);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it only notes where the reader is; nothing acts on it
     <div
-      onClickCapture={() => {
-        tapped.current = true;
+      onClickCapture={(e) => {
+        // An option, or "Send": what sends. Not a checkbox, the legend or the space between.
+        if (e.target instanceof Element && e.target.closest("button")) sent.current = true;
       }}
       onFocus={() => {
         within.current = true;

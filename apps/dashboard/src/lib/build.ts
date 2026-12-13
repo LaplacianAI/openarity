@@ -11,7 +11,7 @@ import type {
   Run,
   RunEvent,
 } from "@/api/types";
-import { atMs } from "@/lib/session-stream";
+import { compareTimes } from "@/lib/session-stream";
 
 /** One exchange: what the person asked, the builder's run, and what it proposed. */
 export type Turn = { run: Run; proposal: Proposal | null };
@@ -30,15 +30,14 @@ export function turnsOf(runs: Run[], proposals: Proposal[]): Turn[] {
   const byRun = new Map<string, Proposal>();
   for (const p of proposals) {
     const seen = byRun.get(p.run_id);
-    if (!seen || atMs(p.created_at) > atMs(seen.created_at)) byRun.set(p.run_id, p);
+    if (!seen || compareTimes(p.created_at, seen.created_at) > 0) byRun.set(p.run_id, p);
   }
   return (
     runs
       .filter((r) => r.builder)
       .slice()
-      // As times: the brain trims a fraction's trailing zeros, so as text
-      // "…:05Z" sorts after "…:05.5Z".
-      .sort((a, b) => atMs(a.created_at) - atMs(b.created_at))
+      // As times, to the microsecond the brain writes.
+      .sort((a, b) => compareTimes(a.created_at, b.created_at))
       .map((run) => ({ run, proposal: byRun.get(run.id) ?? null }))
   );
 }

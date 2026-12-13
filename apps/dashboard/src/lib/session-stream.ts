@@ -569,5 +569,23 @@ export function atMs(at: string): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
+/**
+ * Which of two times is first: negative when a is. A millisecond first, then
+ * what the brain sends below one (it writes microseconds), so two in the same
+ * millisecond still keep their order. Not as text: the brain trims a
+ * fraction's trailing zeros, so "…05Z" sorts after "…05.5Z" as text.
+ */
+export function compareTimes(a: string, b: string): number {
+  const x = belowMs(a);
+  const y = belowMs(b);
+  return atMs(a) - atMs(b) || (x < y ? -1 : x > y ? 1 : 0);
+}
+
+/** The digits of a fraction past the millisecond, padded so equal times compare equal as text. */
+function belowMs(at: string): string {
+  const fraction = /\.(\d+)/.exec(at)?.[1] ?? "";
+  return fraction.slice(3).padEnd(6, "0");
+}
+
 /** Oldest first, by when each happened. */
-export const byTime = (a: { at: string }, b: { at: string }): number => atMs(a.at) - atMs(b.at);
+export const byTime = (a: { at: string }, b: { at: string }): number => compareTimes(a.at, b.at);

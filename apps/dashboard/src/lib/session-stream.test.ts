@@ -4,6 +4,7 @@ import type { SessionEnvelope, SessionEvent } from "@/api/types";
 
 import {
   type Conversation,
+  compareTimes,
   empty,
   fold,
   questionsIn,
@@ -514,5 +515,16 @@ describe("fold: surfaces", () => {
       ),
     );
     expect(shownIn(c, c.runs.r1 as RunTurn).map((x) => x.toolCallId)).toEqual(["early", "late"]);
+  });
+});
+
+describe("compareTimes", () => {
+  it("orders by the microsecond, and holds a time equal however its fraction is written", () => {
+    expect(compareTimes("2026-12-13T10:00:05.1234Z", "2026-12-13T10:00:05.12341Z")).toBeLessThan(0);
+    expect(compareTimes("2026-12-13T10:00:05.12345Z", "2026-12-13T10:00:05.1234Z")).toBeGreaterThan(
+      0,
+    );
+    expect(compareTimes("2026-12-13T10:00:05.1234Z", "2026-12-13T10:00:05.12340Z")).toBe(0);
+    expect(compareTimes("2026-12-13T10:00:05Z", "2026-12-13T10:00:05.000Z")).toBe(0);
   });
 });

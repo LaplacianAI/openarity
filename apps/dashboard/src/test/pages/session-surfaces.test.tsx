@@ -105,15 +105,11 @@ function sf(kind: string, data: Record<string, unknown>, at = STAMP): string {
   return `id: ${seqs}\nevent: ${kind}\ndata: ${JSON.stringify({ at, ...data })}\n\n`;
 }
 
-/** A run that showed spec, still waiting on its person unless ended. */
-function shown(spec: unknown, ended = false): string[] {
+/** A run that showed spec, still waiting on its person unless ended; long ago unless `at` says when. */
+function shown(spec: unknown, ended = false, at = "2026-12-13T10:02:00Z"): string[] {
   return [
     sf("run_started", { run_id: RUN, agent: "researcher" }),
-    sf(
-      "ui",
-      { run_id: RUN, tool_call_id: "call-1", agent: "researcher", spec, surface: REF },
-      "2026-12-13T10:02:00Z",
-    ),
+    sf("ui", { run_id: RUN, tool_call_id: "call-1", agent: "researcher", spec, surface: REF }, at),
     ...(ended ? [sf("run_finished", { run_id: RUN, status: "succeeded", output: "Shown." })] : []),
   ];
 }
@@ -269,7 +265,7 @@ describe("what a run shows", () => {
 
   it.each([
     [403, "only the person this conversation is with answers it, with run:write."],
-    [409, "this conversation is answered where it is held, not here."],
+    [409, "this conversation can't be answered from the dashboard."],
     [401, "sign in again, then tap it again."],
   ])("says what a %i refusal means for a choice", async (status, words) => {
     page({ frames: shown(QUOTES), send: { status, text: "refused" } });
@@ -339,7 +335,7 @@ describe("what a run shows", () => {
     };
     overflowing();
     page({ frames: shown(long) });
-    const box = await screen.findByRole("region", { name: "Table of Run, Tokens" });
+    const box = await screen.findByRole("group", { name: "Table of Run, Tokens" });
     expect(box).toHaveAttribute("tabindex", "0");
     expect(within(box).getAllByRole("row")).toHaveLength(11);
     await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
@@ -347,10 +343,32 @@ describe("what a run shows", () => {
     expect(box).toHaveFocus();
   });
 
+  it("makes a table a keyboard stop once the rows it opens are wider than the pane", async () => {
+    wide();
+    // Wider than the pane only with all its rows, as a long row further down makes it.
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.querySelectorAll("tr").length > 11 ? 900 : 600;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    const rows = Array.from({ length: 12 }, (_, i) => [`#${i + 1}`, String(i)]);
+    const long = {
+      createSurface: {
+        components: [{ id: "root", component: "Table", columns: ["Run", "Tokens"], rows }],
+      },
+    };
+    page({ frames: shown(long) });
+    const box = await screen.findByRole("group", { name: "Table of Run, Tokens" });
+    expect(box).toHaveAttribute("tabindex", "-1");
+    await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
+    await waitFor(() => expect(box).toHaveAttribute("tabindex", "0"));
+  });
+
   it("keeps a table that fits out of the keyboard's way", async () => {
     wide();
     page({ frames: shown(QUOTES) });
-    const box = await screen.findByRole("region", { name: "Table of Supplier, Total" });
+    const box = await screen.findByRole("group", { name: "Table of Supplier, Total" });
     expect(box).toHaveAttribute("tabindex", "-1");
   });
 
@@ -362,7 +380,7 @@ describe("what a run shows", () => {
       },
     };
     page({ frames: shown(long) });
-    const cards = await screen.findByRole("region", { name: "Table of Run, Tokens" });
+    const cards = await screen.findByRole("group", { name: "Table of Run, Tokens" });
     expect(within(cards).getAllByRole("listitem")).toHaveLength(10);
     await userEvent.click(screen.getByRole("button", { name: "Show all 12 rows" }));
     expect(within(cards).getAllByRole("listitem")).toHaveLength(12);
@@ -434,6 +452,56 @@ describe("what a run shows", () => {
     expect(document.body).toHaveFocus();
     push(tapped());
     await waitFor(() => expect(screen.getByText(/You chose Fabrikam/)).toHaveFocus());
+  });
+
+  // A refused tap, then someone else's choice settles it: focus stays put.
+  it("leaves focus alone when a choice settles after the reader's own tap failed", async () => {
+    let posts = 0;
+    const { push } = page({
+      frames: shown(QUOTES),
+      send: () => {
+        posts += 1;
+        return { status: 503, text: "the database is busy" };
+      },
+    });
+    const fabrikam = await option("Fabrikam");
+    await userEvent.click(fabrikam);
+    await within(await question()).findByRole("alert");
+    fabrikam.blur();
+    push(tapped("user-meera"));
+    await screen.findByText(/meera@team.test chose Fabrikam/);
+    expect(posts).toBe(1);
+    expect(document.body).toHaveFocus();
+  });
+
+  it("does not take a tick of a box, or a click on the question, for a send", async () => {
+    const extras = {
+      createSurface: {
+        components: [
+          {
+            id: "root",
+            component: "ChoicePicker",
+            label: "Which supplier?",
+            variant: "multipleSelection",
+            options: [
+              { label: "Armrests", value: "a" },
+              { label: "Headrests", value: "h" },
+            ],
+          },
+        ],
+      },
+    };
+    const { push } = page({ frames: shown(extras) });
+    const box = await waitFor(() =>
+      within(screen.getByRole("group", { name: "Which supplier?" })).getByRole("checkbox", {
+        name: "Armrests",
+      }),
+    );
+    await userEvent.click(box);
+    box.blur();
+    push(tapped("user-meera", ["h"]));
+    await screen.findByText(/meera@team.test chose Headrests/);
+    expect(document.body).toHaveFocus();
   });
 
   it("leaves focus where the reader went after a tap", async () => {
@@ -521,7 +589,7 @@ describe("what a run shows", () => {
   });
 
   it("names the composer for a field, which the next message answers, and moves focus to it", async () => {
-    page({ frames: shown(FIELD) });
+    page({ frames: shown(FIELD, false, new Date().toISOString()) });
     expect(await screen.findByText("Your next message answers this.")).toBeInTheDocument();
     const answer = await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
     expect(answer).toHaveAttribute("placeholder", "Answer: Which date suits you?");
@@ -533,10 +601,18 @@ describe("what a run shows", () => {
     const reply = await screen.findByRole("textbox", { name: "Reply" });
     const elsewhere = screen.getByRole("button", { name: "Attach files" });
     elsewhere.focus();
-    for (const f of shown(FIELD).slice(1)) push(f);
+    for (const f of shown(FIELD, false, new Date().toISOString()).slice(1)) push(f);
     await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
     expect(elsewhere).toHaveFocus();
     expect(reply).not.toHaveFocus();
+  });
+
+  // On a phone focus would raise the keyboard over a conversation being read.
+  it("leaves focus alone for a field already open when the page was opened", async () => {
+    page({ frames: shown(FIELD) });
+    const answer = await screen.findByRole("textbox", { name: "Answer: Which date suits you?" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(answer).not.toHaveFocus();
   });
 
   it("lets the composer go back to a reply once someone has written since the field", async () => {

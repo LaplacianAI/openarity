@@ -155,11 +155,14 @@ export function numeric(rows: string[][], col: number): boolean {
 }
 
 /**
- * One number: a sign or bracket, a currency, digits grouped by commas in
- * threes, a fraction, then a percent or a k/M/B. Not two numbers with a space
- * between, which is a phone number or a range, and not "1.2.3", a version.
+ * One number: a currency, digits grouped by commas in threes, a fraction,
+ * then a percent or a k/M/B, signed, or in brackets as accounts write a
+ * negative. Not two numbers with a space between, which is a phone number or
+ * a range, not "1.2.3", a version, and not a number grouped as some
+ * languages do, "1.234,5" or "1 234", which is set as words are.
  */
-const NUMBER = /^[-+−(]?[$€£¥₹]?\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?\)?[kKmMbB]?$/;
+const AMOUNT = String.raw`[$€£¥₹]?\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?[kKmMbB]?`;
+const NUMBER = new RegExp(String.raw`^(?:\(${AMOUNT}\)|[-+−]?${AMOUNT})$`);
 
 /** A string as a part takes it: a literal, or `{"@path": "/pointer"}` into the data model. */
 function bound(v: unknown, data: Raw): string {
@@ -203,32 +206,44 @@ function isObject(v: unknown): v is Raw {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** A field the composer answers: its question, which surface asked it, and when. */
+export type OpenField = { label: string; id: string; at: string };
+
 /**
- * The field the composer answers now: the label of the newest surface shown,
- * when it asks with a field and nobody has written since. Null otherwise.
+ * The field the composer answers now: the newest surface shown, when it asks
+ * with a field and nobody has written since. Null otherwise.
  */
-export function openField(c: Conversation): string | null {
+export function openField(c: Conversation): OpenField | null {
   let newest: Shown | null = null;
   for (const r of Object.values(c.runs)) {
     for (const s of r.shown) if (!newest || atMs(s.at) > atMs(newest.at)) newest = s;
   }
   if (!newest || writtenSince(c, newest.at)) return null;
   const asks = parseSurface(newest.spec)?.asks;
-  return asks?.kind === "field" ? clip(asks.label) || "the question above" : null;
+  if (asks?.kind !== "field") return null;
+  return {
+    label: clip(asks.label) || "the question above",
+    id: `${newest.runId}:${newest.toolCallId}`,
+    at: newest.at,
+  };
 }
 
 /** The most of a field's question the composer names: a label, not the question whole. */
 const FIELD_LABEL = 120;
 
-/** Counted in characters as a person sees them, so an emoji is never cut in half. */
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * Counted in characters as a person sees them, graphemes, so an emoji, a
+ * flag or a family joined by ZWJ is never cut in half.
+ */
 function clip(s: string): string {
-  const t = [...s.replace(/\s+/g, " ").trim()];
-  return t.length > FIELD_LABEL
-    ? `${t
-        .slice(0, FIELD_LABEL - 1)
-        .join("")
-        .trimEnd()}…`
-    : t.join("");
+  const t = Array.from(graphemes.segment(s.replace(/\s+/g, " ").trim()), (g) => g.segment);
+  if (t.length <= FIELD_LABEL) return t.join("");
+  return `${t
+    .slice(0, FIELD_LABEL - 1)
+    .join("")
+    .trimEnd()}…`;
 }
 
 /** Whether anyone has written in the conversation after `at`. */
@@ -240,4 +255,39 @@ export function writtenSince(c: Conversation, at: string): boolean {
 /** The key a choice on a surface is sent under: one a surface, so a double tap is one message. */
 export function choiceKey(ref: string): string {
   return `choice-${ref.replaceAll(":", "-")}`;
+}
+
+/** Who the reader is to a conversation, for what they read where they cannot answer. */
+export type Reader = {
+  /** Whose the conversation is and what the reader may do has loaded. */
+  known: boolean;
+  /** Where it is held: on no channel, the dashboard, another channel, or a channel not found. */
+  held: "nowhere" | "dashboard" | "channel" | "unknown";
+  /** The channel's platform or name, for "in Telegram". */
+  place: string;
+  /** The conversation is the reader's own. */
+  mine: boolean;
+  /** No run is at work or waiting on it. */
+  ended: boolean;
+  /** Whose conversation it is, by email or subject, when known. */
+  owner: string | null;
+};
+
+/**
+ * What someone who cannot answer a surface reads in place of its controls:
+ * who answers it and where, or why nobody can. Nothing until it is known.
+ */
+export function elsewhereText(r: Reader, permission: string): string {
+  if (!r.known || r.held === "unknown") return "";
+  if (r.held === "nowhere") return "This conversation has no chat to answer in.";
+  if (r.held === "channel") {
+    return r.ended
+      ? `Not answered yet. It can be answered only in ${r.place}.`
+      : `Waiting for an answer in ${r.place}. It can be answered only there.`;
+  }
+  if (r.mine) return `Answering takes ${permission}.`;
+  const owner = r.owner ?? "the person this conversation is with";
+  return r.ended
+    ? `Not answered yet. Only ${owner} can answer, in their conversation.`
+    : `Waiting for ${owner}. It can be answered only in their conversation.`;
 }

@@ -786,3 +786,15 @@ func choiceSession(t *testing.T, a *answering) string {
 	t.Fatal("nothing shown")
 	return ""
 }
+
+// The dashboard tells a refused tap's causes apart by these words
+// (choiceRefusal in apps/dashboard/src/lib/ask.ts, whose own test holds the
+// same words): a change here fails this until the dashboard follows.
+func TestARefusedTapIsWordedAsTheDashboardReadsIt(t *testing.T) {
+	if notShown != "a choice on nothing shown in this conversation" {
+		t.Errorf("notShown = %q; change the dashboard's choiceRefusal with it", notShown)
+	}
+	if notOffered != "a choice of options the surface does not offer" {
+		t.Errorf("notOffered = %q; change the dashboard's choiceRefusal with it", notOffered)
+	}
+}
