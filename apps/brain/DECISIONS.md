@@ -55,8 +55,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   channel's reply id is, and a tap is a `choice` on `POST
   /sessions/{id}/messages` (PR 4a, approved 2026-12-13). It comes alone: the
   gateway words it, as it does a channel's. `matchChoice` reads the reply that
-  showed it and, with none, the run's `ui` event in the same session, rather
-  than always the event: the channels' lookup stays as it was tested. Nothing
+  showed it and, for a dashboard tap with none, the run's `ui` event in the
+  same session, rather than always the event: the channels' lookup stays as
+  it was tested, and a channel's tap never matches a surface only a stream
+  showed. Nothing
   is posted to settle a dashboard tap, the first or a later one: a later one
   is told in the answer's `unanswered`, and the stream shows the surface
   settled by the message's `choice`. A second ref shape (the tool call id) was

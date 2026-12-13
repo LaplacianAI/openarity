@@ -276,7 +276,9 @@ tap on a choice is `Inbound.Choice`: the surface by its reply's id,
 dashboard posts no reply: its tap comes through the send endpoint's
 `choice`, naming the surface by the `surface` of its `ui` frame (the same
 `<run id>:<seq>`), and is matched by the run's `ui` event (`GetShownEvent`);
-nothing is posted to settle it.
+nothing is posted to settle it. Only a dashboard tap falls back to the event:
+a channel's names a reply, and one naming none is refused. One refused
+before it is stored is answered 202 with `unanswered` and no message.
 
 `Outbound.Blocks` is the brain's own message laid out: an approval (a
 header, the agent's words, each request's line and its arguments as fields)

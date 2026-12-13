@@ -4732,6 +4732,7 @@ type RunStatus string
 
 // Said defines model for Said.
 type Said struct {
+	// MessageID The message stored; the nil UUID when a refused choice stored nothing.
 	MessageID openapi_types.UUID `json:"message_id" yaml:"message_id"`
 
 	// RunID The run that answers it, absent when none does.
@@ -4741,7 +4742,7 @@ type Said struct {
 	// Steered The run was already working, and the message was sent to it.
 	Steered *bool `json:"steered,omitempty" yaml:"steered,omitempty"`
 
-	// Unanswered Why no run answers the message, which is stored all the same.
+	// Unanswered Why no run answers the message, which is stored all the same, or why a choice was refused and not stored.
 	Unanswered *string `json:"unanswered,omitempty" yaml:"unanswered,omitempty"`
 }
 
@@ -4890,7 +4891,8 @@ type SandboxTemplateBuild struct {
 // SandboxTemplateBuildStatus defines model for SandboxTemplateBuild.Status.
 type SandboxTemplateBuildStatus string
 
-// SayRequest defines model for SayRequest.
+// SayRequest Text, or a `choice` alone; one with neither, or with text beside a
+// choice, is refused with a 400.
 type SayRequest struct {
 	// Builder On a new conversation only: the team's builder answers it rather
 	// than the hub. It reads the team and proposes blueprints, writes
@@ -8976,6 +8978,12 @@ type ClientInterface interface {
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
 	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, or a caller
+	// who may not start runs) stores nothing and is answered 202 with
+	// `unanswered` saying why and a nil `message_id`.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -8995,6 +9003,12 @@ type ClientInterface interface {
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
+	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, or a caller
+	// who may not start runs) stores nothing and is answered 202 with
+	// `unanswered` saying why and a nil `message_id`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12968,6 +12982,12 @@ func (c *Client) ListSessionMessages(ctx context.Context, id TeamID, sessionID o
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
 //
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, or a caller
+// who may not start runs) stores nothing and is answered 202 with
+// `unanswered` saying why and a nil `message_id`.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -12997,6 +13017,12 @@ func (c *Client) SendSessionMessageWithBody(ctx context.Context, id TeamID, sess
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
+//
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, or a caller
+// who may not start runs) stores nothing and is answered 202 with
+// `unanswered` saying why and a nil `message_id`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -23168,6 +23194,12 @@ type ClientWithResponsesInterface interface {
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
 	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, or a caller
+	// who may not start runs) stores nothing and is answered 202 with
+	// `unanswered` saying why and a nil `message_id`.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -23187,6 +23219,12 @@ type ClientWithResponsesInterface interface {
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
+	//
+	// A message carries text, files, or a `choice` alone. A choice the brain
+	// refuses (a surface not shown in this conversation, an option the
+	// surface does not have, more than one on a single choice, or a caller
+	// who may not start runs) stores nothing and is answered 202 with
+	// `unanswered` saying why and a nil `message_id`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -33035,6 +33073,12 @@ func (c *ClientWithResponses) ListSessionMessagesWithResponse(ctx context.Contex
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
 //
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, or a caller
+// who may not start runs) stores nothing and is answered 202 with
+// `unanswered` saying why and a nil `message_id`.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /teams/{id}/sessions/{sessionID}/messages (the `SendSessionMessage` operationId).
@@ -33060,6 +33104,12 @@ func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
+//
+// A message carries text, files, or a `choice` alone. A choice the brain
+// refuses (a surface not shown in this conversation, an option the
+// surface does not have, more than one on a single choice, or a caller
+// who may not start runs) stores nothing and is answered 202 with
+// `unanswered` saying why and a nil `message_id`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

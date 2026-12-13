@@ -45,15 +45,16 @@ type picked struct {
 }
 
 // matchChoice reads a tap on a surface in this conversation: the reply that
-// showed it, and the options it names. ok is false for a tap naming
+// showed it or, for a streamed conversation's tap, the run's ui event, and
+// the options it names. ok is false for a tap naming
 // no surface shown here, or an option the surface does not have: nothing a
 // person could have tapped, so it is refused before it is stored.
-func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked, bool, error) {
+func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streamed bool) (picked, bool, error) {
 	run, seq, ok := surfaceRef(c.Surface)
 	if !ok {
 		return picked{}, false, nil
 	}
-	detail, shown, err := shownSurface(ctx, q, s, run, seq)
+	detail, shown, err := shownSurface(ctx, q, s, run, seq, streamed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return picked{}, false, nil
 	}
@@ -98,16 +99,16 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice) (picked
 }
 
 // shownSurface is the surface a run showed at seq in this conversation, as
-// a reply's detail, and the reply that posted it. A conversation read on its
-// stream, the dashboard's, posts none: there the run's ui event is what
-// showed it, and nothing is posted to redraw. pgx.ErrNoRows is nothing shown
-// here.
-func shownSurface(ctx context.Context, q Queries, s db.Session, run uuid.UUID, seq int32) ([]byte, *Settled, error) {
+// a reply's detail, and the reply that posted it. A tap read on a stream,
+// the dashboard's, may name a surface no reply posted: there the run's ui
+// event is what showed it, and nothing is posted to redraw. A channel's tap
+// names a reply, as it always has. pgx.ErrNoRows is nothing shown here.
+func shownSurface(ctx context.Context, q Queries, s db.Session, run uuid.UUID, seq int32, streamed bool) ([]byte, *Settled, error) {
 	row, err := q.GetShownReply(ctx, db.GetShownReplyParams{RunID: run, EventSeq: seq, SessionID: s.ID})
 	if err == nil {
 		return row.Detail, &Settled{Kind: "event", Text: row.Text, Detail: row.Detail}, nil
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if !errors.Is(err, pgx.ErrNoRows) || !streamed {
 		return nil, nil, err
 	}
 	spec, err := q.GetShownEvent(ctx, db.GetShownEventParams{RunID: run, Seq: seq, SessionID: s.ID})
@@ -188,12 +189,14 @@ func storedChoice(detail []byte) (surface.Choice, bool) {
 // the channel no longer answers in this chat, or nothing could answer it
 // now (no run is working and none can start), so the surface stays open
 // rather than spent on a tap nobody reads. A later tap on an answered
-// surface is accepted wherever it is, to be told what was chosen.
-func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (picked, string, error) {
+// surface is accepted wherever it is, to be told what was chosen. streamed
+// is a tap from the dashboard, which may answer a surface only its stream
+// showed.
+func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, streamed bool) (picked, string, error) {
 	if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 		return picked{}, why, err
 	}
-	p, ok, err := matchChoice(ctx, q, s, *m.Choice)
+	p, ok, err := matchChoice(ctx, q, s, *m.Choice, streamed)
 	switch {
 	case err != nil:
 		return picked{}, "", err

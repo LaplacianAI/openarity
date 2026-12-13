@@ -152,16 +152,24 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 		return
 	}
 	if d.Message == uuid.Nil {
-		h.alreadySaid(w, r, u, ch.ID, external)
+		h.alreadySaid(w, r, u, ch.ID, external, d)
 		return
 	}
 	api.WriteJSON(w, h.logger, created, saidView(d))
 }
 
-func (h *handler) alreadySaid(w http.ResponseWriter, r *http.Request, u *auth.User, channelID uuid.UUID, external string) {
+// alreadySaid answers a send the inbox stored nothing for: a retry of one
+// stored before, 200 with what was stored, or a choice refused before it was
+// stored, 202 with why. The key is read first, so a retry of a stored send
+// whose sender may no longer start runs is still the send it repeats.
+func (h *handler) alreadySaid(w http.ResponseWriter, r *http.Request, u *auth.User, channelID uuid.UUID, external string, d gateway.Delivered) {
 	m, err := h.store.GetMessageByExternalID(r.Context(), db.GetMessageByExternalIDParams{
 		ChannelID: channelID, ExternalID: external,
 	})
+	if errors.Is(err, pgx.ErrNoRows) && d.Unanswered != "" {
+		api.WriteJSON(w, h.logger, http.StatusAccepted, saidView(d))
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Stored and gone between the two reads: the conversation was deleted.
 		http.Error(w, "not found", http.StatusNotFound)
@@ -189,9 +197,13 @@ func (h *handler) readSay(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 		return sayRequest{}, false
 	}
 
+	problem := ""
+	if req.Choice != nil {
+		problem = choiceProblem(req)
+	}
 	switch {
-	case req.Choice != nil && choiceProblem(req) != "":
-		http.Error(w, choiceProblem(req), http.StatusBadRequest)
+	case problem != "":
+		http.Error(w, problem, http.StatusBadRequest)
 	case req.Choice == nil && strings.TrimSpace(req.Text) == "" && len(req.files) == 0:
 		http.Error(w, "text must say something, or a file be sent", http.StatusBadRequest)
 	case len(req.Text) > maxSaid:
@@ -219,10 +231,15 @@ func choiceProblem(req sayRequest) string {
 	case len(c.Options) == 0 || len(c.Options) > surface.MaxOptions:
 		return fmt.Sprintf("choice.options must name 1 to %d options", surface.MaxOptions)
 	}
+	seen := make(map[int]bool, len(c.Options))
 	for _, o := range c.Options {
 		if o < 0 || o >= surface.MaxOptions {
 			return "choice.options are positions, counted from 0"
 		}
+		if seen[o] {
+			return "choice.options must name each option once"
+		}
+		seen[o] = true
 	}
 	return ""
 }

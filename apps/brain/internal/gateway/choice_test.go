@@ -181,6 +181,32 @@ func TestATapOnAnotherConversationsStreamedSurfaceIsRefused(t *testing.T) {
 	}
 }
 
+// A channel's tap names a surface its reply posted: one only the stream
+// showed is nothing shown on the channel, refused before it is stored, while
+// the dashboard's tap on the same surface still answers it.
+func TestAChannelTapOnASurfaceOnlyTheStreamShowedIsRefused(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("tap-1", "")
+	_, ref := a.showStreamed(t, d)
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.store.stored[a.ch.ID.String()+"/tap-1"]; ok {
+		t.Error("the channel's tap was stored")
+	}
+	if len(a.store.created) != 0 || len(a.store.notices) != 0 {
+		t.Errorf("created %d runs and %d notices; want none", len(a.store.created), len(a.store.notices))
+	}
+
+	d2 := delivery("dash-1", "")
+	d2.UserID = d.UserID
+	if got := a.deliverOne(t, tapOn(d2, ref, "", 1)); got.Run == uuid.Nil {
+		t.Errorf("the dashboard's tap: %+v; want a run started", got)
+	}
+}
+
 func tapOn(d Delivery, ref, handle string, at ...int) Delivery {
 	d.Text = "whatever the platform says was pressed"
 	d.Choice = &Choice{Surface: ref, Options: at}
