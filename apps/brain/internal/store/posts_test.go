@@ -111,8 +111,9 @@ func TestAnAnswerIsAPostAndASilentOneIsNot(t *testing.T) {
 }
 
 // A run that ends cancelled keeps no answer, even with words in its output:
-// it was stopped on purpose and answers nothing. What it was sent before the
-// cancel is ended as read by it, and that comes before its finished event.
+// it was stopped on purpose and answers nothing. With no cancel asked for
+// first, everything it was sent is dropped and ended as read by it, and that
+// comes before its finished event.
 func TestACancelledRunKeepsNoAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -135,15 +136,51 @@ func TestACancelledRunKeepsNoAnswer(t *testing.T) {
 	if got := scalar[int](t, s, `SELECT count(*) FROM posts WHERE run_id = $1`, root.ID); got != 0 {
 		t.Errorf("a cancelled run kept %d posts; want none", got)
 	}
+	if by := readerOf(t, s, sent); by == nil || *by != root.ID {
+		t.Errorf("the message is read by %v, want the cancelled run", by)
+	}
 	kinds := eventKinds(t, s, root.ID)
 	if len(kinds) < 2 || kinds[len(kinds)-2] != "consumed" || kinds[len(kinds)-1] != "finished" {
 		t.Errorf("the run's last events are %q, want consumed then finished", kinds)
 	}
 }
 
+// A message sent after the cancel was asked for goes to a follow-up, and the
+// cancelled run still keeps no answer: the follow-up answers in its place.
+func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "cancelled-carry-on")
+	root := c.working(t, s, "m1")
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	backdateCancel(t, s, root.ID, cancelledAgo)
+	after := c.says(t, s, "m2", "do the summary instead")
+	if err := s.MarkMessageAsks(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	steerTree(t, s, root, "do the summary instead")
+
+	half := "B is cheaper, but"
+	n, followUp, err := s.FinishRunWithEvent(t.Context(),
+		db.FinishRunParams{ID: root.ID, Worker: "w-1", Status: "cancelled", Output: &half},
+		db.AppendRunEventParams{RunID: root.ID, Kind: "finished", Payload: []byte(`{"status":"cancelled"}`), Worker: "w-1"})
+	if err != nil || n != 1 || followUp == uuid.Nil {
+		t.Fatalf("FinishRunWithEvent = %d, %v, follow-up %v; want the run ended and a follow-up", n, err, followUp)
+	}
+	if got := scalar[int](t, s, `SELECT count(*) FROM posts WHERE session_id = $1`, root.SessionID); got != 0 {
+		t.Errorf("the conversation holds %d posts; want none, from the cancelled run or its follow-up yet", got)
+	}
+	if by := readerOf(t, s, after); by == nil || *by != followUp {
+		t.Errorf("the later message is read by %v, want the follow-up", by)
+	}
+}
+
 // A run that succeeds with a delegate's message still unread keeps its
-// answer at its finished event and carries on: the follow-up answers the
-// message, after the answer in the conversation.
+// answer at its finished event and carries on: a follow-up answers the
+// message.
 func TestAnAnswerIsKeptWhenTheRunCarriesOn(t *testing.T) {
 	t.Parallel()
 
@@ -189,12 +226,7 @@ func TestAgentsLeaveASessionWhereItWas(t *testing.T) {
 	s := queryStore(t)
 	f := newStreamFixture(t, s)
 	f.say(t, s, "is the export late?", false)
-	var before time.Time
-	if err := s.pool.QueryRow(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`,
-		f.session).Scan(&before); err != nil {
-		t.Fatalf("backdate: %v", err)
-	}
+	before := backdateSession(t, s, f.session)
 
 	root := createRun(t, s, f.runFixture)
 	claim(t, s, root.ID, "w1")
@@ -206,11 +238,11 @@ func TestAgentsLeaveASessionWhereItWas(t *testing.T) {
 	claim(t, s, later.ID, "w2")
 	posted(t, s, later, "w2", db.PostSaid, "and again")
 
+	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE session_id = $1 AND parent_run_id IS NULL`, f.session); n != 3 {
+		t.Fatalf("%d top-level runs; want 3, the follow-up among them", n)
+	}
 	if got := scalar[time.Time](t, s, `SELECT last_message_at FROM sessions WHERE id = $1`, f.session); !got.Equal(before) {
 		t.Errorf("last_message_at = %v; want %v, unmoved by what agents did", got, before)
-	}
-	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE session_id = $1 AND parent_run_id IS NULL`, f.session); n != 3 {
-		t.Errorf("%d top-level runs; want 3, the follow-up among them", n)
 	}
 }
 

@@ -51,20 +51,26 @@ func TestEnsureSessionTouchesTheSession(t *testing.T) {
 	ch, teamID := sessionFixture(t, s, "support")
 
 	first := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
-	var backdated time.Time
-	if err := s.pool.QueryRow(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`,
-		first.ID).Scan(&backdated); err != nil {
-		t.Fatalf("backdate: %v", err)
-	}
+	backdated := backdateSession(t, s, first.ID)
 
-	// Moved to now, not left a day back: anything short of an hour off the
-	// backdated time is a session left where it was.
+	// Moved to now, about a day after the backdated time.
 	second := mustEnsureSession(t, s, teamID, ch.ID, "D01ABC", "direct")
-	if !second.LastMessageAt.After(backdated.Add(23 * time.Hour)) {
+	if !second.LastMessageAt.After(backdated.Add(nearlyADay)) {
 		t.Errorf("last_message_at = %v; want it moved forward from %v", second.LastMessageAt, backdated)
 	}
 }
+
+// backdateSession moves a session's last_message_at a day back and returns
+// it as the database holds it, so a test compares on one clock.
+func backdateSession(t *testing.T, s *Store, id uuid.UUID) time.Time {
+	t.Helper()
+	return scalar[time.Time](t, s,
+		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1 RETURNING last_message_at`, id)
+}
+
+// nearlyADay is how far forward a backdated session must move to count as
+// moved to now, with an hour to spare.
+const nearlyADay = 23 * time.Hour
 
 // The kind is what the adapter saw when the conversation started. A later
 // message arriving differently does not turn a direct message into a thread.
@@ -190,11 +196,7 @@ func TestSessionsComeBackMostRecentFirst(t *testing.T) {
 	ch, teamID := sessionFixture(t, s, "support")
 
 	quiet := mustEnsureSession(t, s, teamID, ch.ID, "quiet", "direct")
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE sessions SET last_message_at = now() - interval '1 day' WHERE id = $1`,
-		quiet.ID); err != nil {
-		t.Fatalf("backdate: %v", err)
-	}
+	backdateSession(t, s, quiet.ID)
 	busy := mustEnsureSession(t, s, teamID, ch.ID, "busy", "direct")
 
 	// Moderator, because this is about ordering: without it the two direct
