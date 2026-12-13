@@ -181,6 +181,29 @@ func TestATapOnAnotherConversationsStreamedSurfaceIsRefused(t *testing.T) {
 	}
 }
 
+// A tap on a surface that is shown, naming options it does not offer, is
+// told so, not that nothing was shown: one it lacks, or two on a choice of
+// one. Nothing is stored, so the surface stays open.
+func TestATapOnOptionsTheSurfaceDoesNotOfferSaysSo(t *testing.T) {
+	t.Parallel()
+
+	for name, at := range map[string][]int{"an option it lacks": {5}, "two on a choice of one": {0, 1}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			d := delivery("dash-1", "")
+			_, ref := a.showStreamed(t, d)
+			got := a.deliverOne(t, tapOn(d, ref, "", at...))
+			if got.Unanswered != notOffered || got.Message != uuid.Nil {
+				t.Errorf("delivered %+v; want it refused as %q", got, notOffered)
+			}
+			if _, ok := a.store.stored[a.ch.ID.String()+"/dash-1"]; ok {
+				t.Error("the tap was stored")
+			}
+		})
+	}
+}
+
 // A channel's tap names a surface its reply posted: one only the stream
 // showed is nothing shown on the channel, refused before it is stored, while
 // the dashboard's tap on the same surface still answers it.

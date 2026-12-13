@@ -46,24 +46,24 @@ type picked struct {
 
 // matchChoice reads a tap on a surface in this conversation: the reply that
 // showed it or, for a streamed conversation's tap, the run's ui event, and
-// the options it names. ok is false for a tap naming
-// no surface shown here, or an option the surface does not have: nothing a
-// person could have tapped, so it is refused before it is stored.
-func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streamed bool) (picked, bool, error) {
+// the options it names. why is set for a tap naming no surface shown here,
+// or options the surface does not offer: nothing a person could have tapped,
+// so it is refused before it is stored.
+func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streamed bool) (picked, string, error) {
 	run, seq, ok := surfaceRef(c.Surface)
 	if !ok {
-		return picked{}, false, nil
+		return picked{}, notShown, nil
 	}
 	detail, shown, err := shownSurface(ctx, q, s, run, seq, streamed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return picked{}, false, nil
+		return picked{}, notShown, nil
 	}
 	if err != nil {
-		return picked{}, false, fmt.Errorf("the surface %s: %w", c.Surface, err)
+		return picked{}, "", fmt.Errorf("the surface %s: %w", c.Surface, err)
 	}
 	choice, ok := storedChoice(detail)
 	if !ok {
-		return picked{}, false, nil
+		return picked{}, notShown, nil
 	}
 	at := c.Options
 	if len(c.Hashes) > 0 {
@@ -71,7 +71,7 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streame
 	}
 	chosen, ok := choice.Pick(at)
 	if !ok {
-		return picked{}, false, nil
+		return picked{}, notOffered, nil
 	}
 	labels := make([]string, len(chosen))
 	values := make([]string, len(chosen))
@@ -80,7 +80,7 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streame
 	}
 	record, err := json.Marshal(map[string]any{"surface": c.Surface, "values": values})
 	if err != nil {
-		return picked{}, false, err
+		return picked{}, "", err
 	}
 	said := strings.Join(labels, ", ")
 	p := picked{run: run, record: record, text: said, settledWords: said, shown: shown}
@@ -93,10 +93,18 @@ func matchChoice(ctx context.Context, q Queries, s db.Session, c Choice, streame
 	case err == nil:
 		p.taken = taken
 	case !errors.Is(err, pgx.ErrNoRows):
-		return picked{}, false, fmt.Errorf("the surface %s's answer: %w", c.Surface, err)
+		return picked{}, "", fmt.Errorf("the surface %s's answer: %w", c.Surface, err)
 	}
-	return p, true, nil
+	return p, "", nil
 }
+
+// Why a tap is refused before it is stored: it names no surface shown in
+// this conversation, or options the surface it names does not offer (one it
+// lacks, or more than one on a choice of one).
+const (
+	notShown   = "a choice on nothing shown in this conversation"
+	notOffered = "a choice of options the surface does not offer"
+)
 
 // shownSurface is the surface a run showed at seq in this conversation, as
 // a reply's detail, and the reply that posted it. A tap read on a stream,
@@ -196,12 +204,12 @@ func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m De
 	if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 		return picked{}, why, err
 	}
-	p, ok, err := matchChoice(ctx, q, s, *m.Choice, streamed)
+	p, why, err := matchChoice(ctx, q, s, *m.Choice, streamed)
 	switch {
 	case err != nil:
 		return picked{}, "", err
-	case !ok:
-		return picked{}, "a choice on nothing shown in this conversation", nil
+	case why != "":
+		return picked{}, why, nil
 	case p.taken != "":
 		return p, "", nil
 	case !answersHere(ch.answering(), SessionKind(s.Kind), m.Inbound):

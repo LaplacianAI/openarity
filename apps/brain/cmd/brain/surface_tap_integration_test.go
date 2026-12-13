@@ -15,7 +15,7 @@ const pickOne = `{"components":[{"id":"root","component":"Column","children":["p
   {"id":"pick","component":"ChoicePicker","label":"Pause Digest?","variant":"mutuallyExclusive",
    "options":[{"label":"Yes","value":"y"},{"label":"No","value":"n"}]}]}`
 
-type saidView struct {
+type sayReply struct {
 	SessionID  uuid.UUID `json:"session_id"`
 	MessageID  uuid.UUID `json:"message_id"`
 	Unanswered string    `json:"unanswered"`
@@ -32,17 +32,17 @@ func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("start: %d %s", status, raw)
 	}
-	var started saidView
+	var started sayReply
 	if err := json.Unmarshal(raw, &started); err != nil {
 		t.Fatal(err)
 	}
 
 	// The run working in the conversation shows a choice, as its ui event.
-	run := uuid.New()
+	runID := uuid.New()
 	if _, err := b.raw.Exec(t.Context(), `
 		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, status)
 		VALUES ($1, $2, $3, $1, 'hub', 'what needs me?', true, 'queued')`,
-		run, b.team, started.SessionID); err != nil {
+		runID, b.team, started.SessionID); err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
 	s, err := surface.Parse([]byte(pickOne), nil)
@@ -58,17 +58,17 @@ func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := b.raw.Exec(t.Context(),
-		`INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 7, 'ui', $2)`, run, payload); err != nil {
+		`INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 7, 'ui', $2)`, runID, payload); err != nil {
 		t.Fatalf("insert ui event: %v", err)
 	}
-	shown := run.String() + ":7"
+	shown := runID.String() + ":7"
 
 	path := "/teams/" + b.team.String() + "/sessions/" + started.SessionID.String() + "/messages"
-	tap := func(surface string, options ...int) (int, saidView) {
+	tap := func(ref string, options ...int) (int, sayReply) {
 		t.Helper()
 		status, raw := b.call(t, http.MethodPost, path,
-			map[string]any{"key": "choice-1", "choice": map[string]any{"surface": surface, "options": options}})
-		var out saidView
+			map[string]any{"key": "choice-1", "choice": map[string]any{"surface": ref, "options": options}})
+		var out sayReply
 		if status == http.StatusOK || status == http.StatusAccepted {
 			if err := json.Unmarshal(raw, &out); err != nil {
 				t.Fatalf("decode %s: %v", raw, err)
@@ -84,14 +84,14 @@ func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 
 	for _, refused := range []struct {
 		name    string
-		surface string
+		ref     string
 		options []int
 		why     string
 	}{
-		{"a surface not shown here", run.String() + ":99", []int{0}, "a choice on nothing shown in this conversation"},
-		{"two on a choice of one", shown, []int{0, 1}, "a choice on nothing shown in this conversation"},
+		{"a surface not shown here", runID.String() + ":99", []int{0}, "a choice on nothing shown in this conversation"},
+		{"two on a choice of one", shown, []int{0, 1}, "a choice of options the surface does not offer"},
 	} {
-		status, got := tap(refused.surface, refused.options...)
+		status, got := tap(refused.ref, refused.options...)
 		if status != http.StatusAccepted || got.MessageID != uuid.Nil || got.Unanswered != refused.why {
 			t.Errorf("%s: %d %+v; want 202, no message, %q", refused.name, status, got, refused.why)
 		}

@@ -1235,8 +1235,10 @@ paths:
         `file` part of the message, and the hub reads them with its tools.
 
         A message the hub cannot answer, because the team has no model set or
-        the caller may not start runs, is still stored, and `unanswered` says
-        why.
+        the caller is not a member granted `run:write` (a super admin outside
+        the team, whom the route lets through), is still stored, and
+        `unanswered` says why. A member without `run:write` is refused with a
+        403.
       requestBody:
         required: true
         content:
@@ -1381,12 +1383,13 @@ paths:
 
         A message carries text, files, or a `choice` alone. A choice the brain
         refuses (a surface not shown in this conversation, an option the
-        surface does not have, more than one on a single choice, or no run
-        able to answer it) stores nothing and is answered 202 with
-        `unanswered` saying why and the nil UUID as `message_id`. So a 202 is
-        either: a stored message, which may also carry `unanswered`, or a
-        refused choice; the nil `message_id` is what tells them apart. A
-        caller without `run:write` is refused with a 403 before anything is
+        surface does not have, more than one on a single choice, no run able
+        to answer it, or a sender who is not a member granted `run:write`, as
+        a super admin outside the team is) stores nothing and is answered 202
+        with `unanswered` saying why and the nil UUID as `message_id`. So a
+        202 is either: a stored message, which may also carry `unanswered`, or
+        a refused choice; the nil `message_id` is what tells them apart. A
+        member without `run:write` is refused with a 403 before anything is
         read.
       requestBody:
         required: true
