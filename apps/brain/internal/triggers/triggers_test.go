@@ -1205,12 +1205,16 @@ func TestTroubleThatNeverPassesCountsAfterAnHour(t *testing.T) {
 }
 
 // A schedule that names its agent runs it under that agent's own transcript
-// in the schedule's conversation, not the hub's.
+// in the schedule's conversation, even where the team's hub is another agent.
 func TestAScheduleOfAnAgentRunsUnderThatAgentsTranscript(t *testing.T) {
 	w := newWorld(t)
-	var agent uuid.UUID
+	var agent, lead uuid.UUID
 	w.scan(t, &agent, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
 		VALUES ($1, 'triage', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
+	w.scan(t, &lead, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'lead', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
+	w.exec(t, `INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)
+		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`, w.team, lead)
 	in := hourly("by triage")
 	in.AgentID = &agent
 	v := w.make(t, in)
@@ -1219,12 +1223,17 @@ func TestAScheduleOfAnAgentRunsUnderThatAgentsTranscript(t *testing.T) {
 	if fired, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil || fired != 1 {
 		t.Fatalf("FireDue = %d, %v; want 1", fired, err)
 	}
+	var ran *uuid.UUID
 	var hub bool
 	var transcript string
-	run := w.onlyRun(t, v.ID)
-	w.scan(t, &hub, `SELECT hub FROM runs WHERE id = $1`, run)
-	w.scan(t, &transcript, `SELECT transcript FROM runs WHERE id = $1`, run)
-	if want := "session:" + v.SessionID.String() + ":agent:" + agent.String(); hub || transcript != want {
-		t.Errorf("hub=%v transcript=%q; want the agent's own, %q", hub, transcript, want)
+	if err := w.raw.QueryRow(t.Context(), `SELECT agent_id, hub, transcript FROM runs WHERE id = $1`,
+		w.onlyRun(t, v.ID)).Scan(&ran, &hub, &transcript); err != nil {
+		t.Fatal(err)
+	}
+	if ran == nil || *ran != agent || hub {
+		t.Fatalf("run by %v hub=%v; want the schedule's agent %s", ran, hub, agent)
+	}
+	if strings.Contains(transcript, lead.String()) || !strings.Contains(transcript, agent.String()) {
+		t.Errorf("transcript = %q; want the schedule's agent's, not the hub's", transcript)
 	}
 }

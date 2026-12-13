@@ -438,6 +438,9 @@ type CreateChannelRunParams struct {
 // be in the run's session: a message from another conversation inserts nothing
 // and the caller gets pgx.ErrNoRows. A run started for steers that arrived too
 // late for the run they were meant for has no message, and passes null.
+// Callers ask ActiveSessionRun first, under the session's lock, and start
+// this only when no run works in the conversation, so runs_one_writer never
+// refuses it.
 func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createChannelRun,
 		arg.ID,
@@ -506,7 +509,9 @@ type CreateFollowUpRunParams struct {
 
 // A run started for steers that arrived too late for a run that was not a
 // channel's: the same kind of run, the same agent and budget, in the same
-// transcript. A channel's has CreateChannelRun, which also answers.
+// transcript. A channel's has CreateChannelRun, which also answers. It is
+// made as the run before it finishes, in that transaction, so the transcript
+// has no other working run for runs_one_writer to refuse it over.
 func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createFollowUpRun, arg.ID, arg.Input, arg.After)
 	var i Run
@@ -998,11 +1003,11 @@ type ListMessagesSinceLastRunRow struct {
 }
 
 // What a session's people said since the previous top-level run on this run's
-// transcript finished, for this one: messages that started no run of their
-// own, as a group's are. Another agent's run does not cut it short, since
-// what that one read is in its transcript, not in this one. Newest first, at
-// most turns; with no previous run, the latest. A run's own message is its
-// input, not part of this.
+// transcript finished, for this one: every message but a tap's answer and
+// this run's own, which is its input. In a group most of them started no run
+// at all. Another agent's run does not cut it short, since what that one read
+// is in its transcript, not in this one. Newest first, at most turns; with no
+// previous run, the latest.
 func (q *Queries) ListMessagesSinceLastRun(ctx context.Context, arg ListMessagesSinceLastRunParams) ([]ListMessagesSinceLastRunRow, error) {
 	rows, err := q.db.Query(ctx, listMessagesSinceLastRun,
 		arg.SessionID,

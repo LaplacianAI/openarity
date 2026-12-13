@@ -406,7 +406,10 @@ type CreateTriggeredRunParams struct {
 // A run a schedule or a watcher starts: in its own conversation, as its maker,
 // by its agent or the hub. Nothing is asked of it by a message, so it names
 // none. A session that is no trigger's, or an agent that is not the team's,
-// inserts nothing.
+// inserts nothing. The firer asks ActiveSessionRun first, holding the
+// trigger, and fires only when no run works there. Nothing else starts a run
+// in a trigger's conversation but a follow-up of one working there, which
+// that check sees, so runs_one_writer never refuses this.
 func (q *Queries) CreateTriggeredRun(ctx context.Context, arg CreateTriggeredRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createTriggeredRun,
 		arg.ID,
