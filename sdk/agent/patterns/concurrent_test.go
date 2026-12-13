@@ -663,3 +663,134 @@ func TestInCallOrderPutsAStrangerLast(t *testing.T) {
 		t.Errorf("order = %q, want %q", ids, want)
 	}
 }
+
+// A turn on a context already cancelled makes no call, though its batch is
+// one call, as a larger batch makes none.
+func TestACancelledTurnMakesNoCallOfABatchOfOne(t *testing.T) {
+	t.Parallel()
+
+	var ran atomic.Bool
+	only := concurrent("only", func(context.Context) (string, error) {
+		ran.Store(true)
+		return "ran", nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := CallTools(ctx, agent.Input{Spec: spec(only)}, askedFor("only").ToolCalls); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if ran.Load() {
+		t.Error("the call ran on a cancelled context")
+	}
+}
+
+// An event that cannot be sent as a call starts panics in the caller only
+// once the calls already running have ended. The fifth call waits for the
+// first's slot, which the first frees only after closing the events, so the
+// close comes before the send.
+func TestAPanicSayingACallStartedWaitsForTheRunningCalls(t *testing.T) {
+	t.Parallel()
+
+	events := make(chan agent.Event, 8)
+	started := make(chan struct{}, 3)
+	closed := make(chan struct{})
+	var ended atomic.Int32
+	closer := concurrent("closer", func(context.Context) (string, error) {
+		for range 3 {
+			<-started
+		}
+		close(events)
+		close(closed)
+		return "closed", nil
+	})
+	running := func(context.Context) (string, error) {
+		started <- struct{}{}
+		<-closed
+		time.Sleep(50 * time.Millisecond)
+		ended.Add(1)
+		return "ran", nil
+	}
+	s := spec(closer, concurrent("r1", running), concurrent("r2", running), concurrent("r3", running),
+		concurrent("fifth", func(context.Context) (string, error) { return "fifth", nil }))
+
+	defer func() {
+		if recover() == nil {
+			t.Error("no panic; want the send on a closed channel")
+		}
+		if n := ended.Load(); n != 3 {
+			t.Errorf("the panic reached the caller with %d of 3 running calls ended", n)
+		}
+	}()
+	_, _ = CallTools(t.Context(), agent.Input{Spec: s, Events: events}, askedFor("closer", "r1", "r2", "r3", "fifth").ToolCalls)
+}
+
+// Of two tools in a batch that panic, the earlier call's panic is raised,
+// whichever panicked first.
+func TestTheEarliestCallsPanicIsRaised(t *testing.T) {
+	t.Parallel()
+
+	secondDone := make(chan struct{})
+	first := concurrent("first", func(context.Context) (string, error) {
+		<-secondDone
+		panic("first")
+	})
+	second := concurrent("second", func(context.Context) (string, error) {
+		defer close(secondDone)
+		panic("second")
+	})
+	defer func() {
+		p, _ := recover().(toolPanic)
+		if p.value != "first" {
+			t.Errorf("raised %v, want the first call's panic", p.value)
+		}
+	}()
+	_, _ = CallTools(t.Context(), agent.Input{Spec: spec(first, second)}, askedFor("first", "second").ToolCalls)
+}
+
+// A tool that cancels the turn and then ends its goroutine or panics: the
+// first is interrupted with no result, the second still panics.
+func TestACancelledBatchStillHandlesGoexitAndPanic(t *testing.T) {
+	t.Parallel()
+
+	t.Run("goexit", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		quits := concurrent("quits", func(context.Context) (string, error) {
+			cancel()
+			runtime.Goexit()
+			return "", nil
+		})
+		fine := concurrent("fine", func(context.Context) (string, error) { return "fine", nil })
+		events := make(chan agent.Event, 16)
+		got, err := CallTools(ctx, agent.Input{Spec: spec(quits, fine), Events: events}, askedFor("quits", "fine").ToolCalls)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		for _, r := range toolResults(got) {
+			if strings.HasPrefix(r, "c1=") {
+				t.Errorf("the interrupted call has a result: %q", r)
+			}
+		}
+		close(events)
+		for e := range events {
+			if r, ok := e.(agent.ToolResultEvent); ok && r.ID == "c1" {
+				t.Errorf("the interrupted call was said to end: %+v", r)
+			}
+		}
+	})
+	t.Run("panic", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		boom := concurrent("boom", func(context.Context) (string, error) {
+			cancel()
+			panic("boom")
+		})
+		fine := concurrent("fine", func(context.Context) (string, error) { return "fine", nil })
+		defer func() {
+			if p, _ := recover().(toolPanic); p.value != "boom" {
+				t.Errorf("raised %v, want the tool's panic", p.value)
+			}
+		}()
+		_, _ = CallTools(ctx, agent.Input{Spec: spec(boom, fine)}, askedFor("boom", "fine").ToolCalls)
+	})
+}

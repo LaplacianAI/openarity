@@ -643,7 +643,8 @@ channel's conversation or another member's, it is read-only and says who
 answers it and where. A conversation the API or the CLI began has no chat to
 choose in, so a run there shows a surface that asks nothing, and asks in
 words. A schedule's or a watcher's run, and the builder's, have no `show`.
-On the session's stream a surface is a `ui` event holding the A2UI message; `oa runs events` prints a line saying a surface was shown. An MCP
+On the session's stream a surface is a `ui` event holding the A2UI message;
+`oa runs events` prints a line saying a surface was shown. An MCP
 server's tool named `show` is unavailable to a run that holds this one, as
 with `reply` and `ask`.
 

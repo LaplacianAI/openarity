@@ -10,14 +10,14 @@
 import { Check, Loader2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { SurfaceTable } from "@/components/surface-table";
 import { Button } from "@/components/ui/button";
 import { absoluteTime } from "@/lib/format";
-import { useMediaQuery } from "@/lib/media";
-import { type Asks, labelsOf, numeric, type Part, type Surface } from "@/lib/surface";
+import { type Asks, labelsOf, type Part, type Surface } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
-/** A table longer than this shows its first rows and a way to see the rest. */
-export const TABLE_FOLD = 10;
+/** The edge that marks what still waits on someone: an open choice, an open field. */
+const WAITING_EDGE = "border-l-2 border-waiting pl-3";
 
 /** Who may answer what a surface asks, and how. */
 export type Answering =
@@ -123,7 +123,7 @@ function PartView({ part, ctx }: { part: Part; ctx: Ctx }): ReactNode {
     case "divider":
       return <hr className="my-1 border-0 border-t border-rule" />;
     case "table":
-      return <Table columns={part.columns} rows={part.rows} />;
+      return <SurfaceTable columns={part.columns} rows={part.rows} />;
     case "choice":
       return <Choice choice={part} ctx={ctx} />;
     case "field":
@@ -133,126 +133,35 @@ function PartView({ part, ctx }: { part: Part; ctx: Ctx }): ReactNode {
   }
 }
 
-function Table({ columns, rows }: { columns: string[]; rows: string[][] }) {
-  const [all, setAll] = useState(false);
-  const wide = useMediaQuery("(min-width: 40rem)");
-  // The button that showed the rest goes with them: focus moves to the rows.
-  const body = useRef<HTMLElement>(null);
-  const opened = useRef(false);
-  useEffect(() => {
-    if (all && opened.current) body.current?.focus();
-  }, [all]);
-  const shown = all ? rows : rows.slice(0, TABLE_FOLD);
-  const right = columns.map((_, i) => numeric(rows, i));
-  const more =
-    rows.length > TABLE_FOLD && !all ? (
-      <Button
-        variant="ghost"
-        size="sm"
-        className="self-start"
-        onClick={() => {
-          opened.current = true;
-          setAll(true);
-        }}
-      >
-        Show all {rows.length} rows
-      </Button>
-    ) : null;
-
-  if (!wide) {
-    // On a phone each row is a card of its labels and values.
-    return (
-      <div className="flex flex-col gap-2">
-        <section
-          ref={body}
-          tabIndex={-1}
-          className="rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {shown.map((r, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
-              <li key={i} className="rounded-lg bg-card px-4 py-3">
-                <dl className="m-0 grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-1">
-                  {columns.map((col, j) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: columns may repeat a name
-                    <div key={j} className="contents">
-                      <dt className="text-xs text-muted-foreground">{col}</dt>
-                      <dd className="m-0 break-words tabular-nums">{r[j] ?? ""}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </li>
-            ))}
-          </ul>
-        </section>
-        {more}
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      {/* Wider than the pane, it scrolls in its own box, the one place a surface
-          may; focusable, so a keyboard scrolls it too. */}
-      <section
-        ref={body}
-        aria-label={`Table of ${columns.join(", ")}`}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls must be reachable by keyboard
-        tabIndex={0}
-        className="relative overflow-x-auto rounded-lg shadow-[inset_0_0_0_1px_var(--rule)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-      >
-        <table className="w-full border-collapse text-sm tabular-nums">
-          <thead>
-            <tr className="text-left text-xs text-muted-foreground">
-              {columns.map((col, j) => (
-                <th
-                  // biome-ignore lint/suspicious/noArrayIndexKey: columns may repeat a name
-                  key={j}
-                  scope="col"
-                  className={cn(
-                    "border-b border-rule px-3 py-2 font-normal",
-                    right[j] && "text-right",
-                  )}
-                >
-                  {col}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((r, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
-              <tr key={i} className="border-b border-rule last:border-b-0">
-                {columns.map((_, j) => (
-                  <td
-                    // biome-ignore lint/suspicious/noArrayIndexKey: cells have no identity of their own
-                    key={j}
-                    className={cn("px-3 py-2.5 align-top break-words", right[j] && "text-right")}
-                  >
-                    {r[j] ?? ""}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-      {more}
-    </div>
-  );
-}
-
 function Choice({ choice, ctx }: { choice: Extract<Asks, { kind: "choice" }>; ctx: Ctx }) {
-  // Whether focus was in the choice, so it can follow the controls when
-  // they settle into a line rather than drop to the page.
+  // Whether the reader was in the choice, so focus can follow the controls
+  // when they settle into a line rather than drop to the page. Focus alone
+  // does not say it: Safari does not focus a button it clicks, and the
+  // tapped button is gone by the time the choice settles. So a send counts
+  // too, as long as focus has gone nowhere else since, until it fails: then
+  // the choice that settles later is someone else's.
   const within = useRef(false);
+  const sent = useRef(false);
   const line = useRef<HTMLParagraphElement>(null);
   const isSettled = ctx.settled !== null;
+  const failed = ctx.answering.kind === "yours" ? ctx.answering.error : null;
   useEffect(() => {
-    if (isSettled && within.current) line.current?.focus();
+    if (failed !== null) sent.current = false;
+  }, [failed]);
+  useEffect(() => {
+    if (!isSettled) return;
+    const at = document.activeElement;
+    const nowhere = at === null || at === document.body;
+    if (within.current || (sent.current && nowhere)) line.current?.focus();
+    sent.current = false;
   }, [isSettled]);
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: it only notes where focus is; nothing acts on it
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only notes where the reader is; nothing acts on it
     <div
+      onClickCapture={(e) => {
+        // An option, or "Send": what sends. Not a checkbox, the legend or the space between.
+        if (e.target instanceof Element && e.target.closest("button")) sent.current = true;
+      }}
       onFocus={() => {
         within.current = true;
       }}
@@ -318,7 +227,7 @@ function ChoiceBody({
       <fieldset
         disabled
         data-choice="elsewhere"
-        className="m-0 flex flex-col gap-0.5 border-0 border-l-2 border-waiting p-0 pl-3"
+        className={cn("m-0 flex flex-col gap-0.5 border-0 p-0", WAITING_EDGE)}
       >
         <Legend>{choice.label}</Legend>
         {choice.options.map((o, i) => (
@@ -327,7 +236,7 @@ function ChoiceBody({
             {o.label}
           </div>
         ))}
-        <p className="m-0 mt-1.5 text-xs text-muted-foreground">{a.said}</p>
+        {a.said ? <p className="m-0 mt-1.5 text-xs text-muted-foreground">{a.said}</p> : null}
       </fieldset>
     );
   }
@@ -342,7 +251,7 @@ function One({ choice, a }: { choice: Extract<Asks, { kind: "choice" }>; a: Your
   return (
     <fieldset
       data-choice="open"
-      className="m-0 flex flex-col gap-1.5 border-0 border-l-2 border-waiting p-0 pl-3"
+      className={cn("m-0 flex flex-col gap-1.5 border-0 p-0", WAITING_EDGE)}
     >
       <Legend>{choice.label}</Legend>
       {choice.options.map((o, i) => {
@@ -387,7 +296,7 @@ function Several({ choice, a }: { choice: Extract<Asks, { kind: "choice" }>; a: 
   return (
     <fieldset
       data-choice="open"
-      className="m-0 flex flex-col gap-1.5 border-0 border-l-2 border-waiting p-0 pl-3"
+      className={cn("m-0 flex flex-col gap-1.5 border-0 p-0", WAITING_EDGE)}
     >
       <Legend>{choice.label}</Legend>
       {choice.options.map((o, i) => (
@@ -424,7 +333,7 @@ function Several({ choice, a }: { choice: Extract<Asks, { kind: "choice" }>; a: 
           onClick={() => {
             if (!busy) a.choose(picked);
           }}
-          className="active:scale-[0.97] max-sm:h-11 max-sm:text-base motion-reduce:active:scale-100"
+          className="active:scale-[0.97] aria-disabled:cursor-not-allowed aria-disabled:active:scale-100 max-sm:h-11 max-sm:text-base motion-reduce:active:scale-100"
         >
           {busy ? <Loader2 aria-hidden className="size-3.5 animate-spin text-running" /> : null}
           {n === 0 ? "Send choices" : n === 1 ? "Send 1 choice" : `Send ${n} choices`}
@@ -464,10 +373,10 @@ function Field({ field, ctx }: { field: Extract<Asks, { kind: "field" }>; ctx: C
   return (
     <div
       data-field={ctx.fieldOpen ? "open" : "answered"}
-      className={cn("flex flex-col gap-1", ctx.fieldOpen && "border-l-2 border-waiting pl-3")}
+      className={cn("flex flex-col gap-1", ctx.fieldOpen && WAITING_EDGE)}
     >
       <p className="m-0 font-medium break-words">{field.label}</p>
-      {ctx.fieldOpen ? (
+      {ctx.fieldOpen && (a.kind === "yours" || a.said) ? (
         <p className="m-0 text-xs text-muted-foreground">
           {a.kind === "yours" ? "Your next message answers this." : a.said}
         </p>

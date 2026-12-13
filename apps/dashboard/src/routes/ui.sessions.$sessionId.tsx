@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowDown, ChevronRight, Loader2, Paperclip } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   downloadAttachment,
@@ -22,7 +22,8 @@ import { ApiError, nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
-import { Composer, useChoose } from "@/components/composer";
+import { useChoose } from "@/components/choose";
+import { Composer } from "@/components/composer";
 import { ConversationView, type Surfaces } from "@/components/conversation-view";
 import { Time } from "@/components/facts";
 import { saveDownload } from "@/components/file-chip";
@@ -41,8 +42,9 @@ import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
+import { atRest, type Conversation as Folded } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
-import { openField } from "@/lib/surface";
+import { elsewhereText, type OpenField, openField } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
 type Tab = "messages" | "runs";
@@ -108,6 +110,9 @@ function SessionPage() {
   const navigate = Route.useNavigate();
   const { teamId } = useCurrentTeam();
   const session = useSession(teamId, sessionId);
+  // Kept by the page, not the conversation, which is drawn again when the
+  // layout or the tab changes: a field takes focus once, however often.
+  const fieldsSeen = useRef(new Set<string>());
 
   const runs = useInfiniteQuery({
     queryKey: ["sessions", teamId, sessionId, "runs"],
@@ -216,7 +221,14 @@ function SessionPage() {
             <h2 id="conversation" className="text-base font-medium">
               Conversation
             </h2>
-            <Conversation teamId={teamId} sessionId={sessionId} session={s} runs={runs} pane />
+            <Conversation
+              teamId={teamId}
+              sessionId={sessionId}
+              session={s}
+              runs={runs}
+              fieldsSeen={fieldsSeen.current}
+              pane
+            />
           </section>
           <section aria-labelledby="runs" className="flex min-h-0 flex-col gap-3">
             <h2 id="runs" className="flex items-center gap-2 text-base font-medium">
@@ -250,7 +262,13 @@ function SessionPage() {
             </TabsTrigger>
           </TabsList>
           <TabsContent value="messages">
-            <Conversation teamId={teamId} sessionId={sessionId} session={s} runs={runs} />
+            <Conversation
+              teamId={teamId}
+              sessionId={sessionId}
+              session={s}
+              runs={runs}
+              fieldsSeen={fieldsSeen.current}
+            />
           </TabsContent>
           <TabsContent value="runs">{runsPanel}</TabsContent>
         </Tabs>
@@ -275,17 +293,21 @@ function Conversation({
   sessionId,
   session,
   runs,
+  fieldsSeen,
   pane = false,
 }: {
   teamId: string;
   sessionId: string;
   session: Session | null;
   runs: RunsQuery;
+  /** The fields this page has seen open, by id: each moves focus once at most. */
+  fieldsSeen: Set<string>;
   /** A pane of its own, which scrolls by itself with the composer under it. */
   pane?: boolean;
 }) {
   const stream = useSessionStream(teamId, sessionId);
   const c = stream.conversation;
+  const field = openField(c);
   const attachments = useInfiniteQuery({
     queryKey: ["sessions", teamId, sessionId, "attachments"],
     queryFn: ({ pageParam }) => listAttachments(teamId, sessionId, pageParam),
@@ -304,7 +326,28 @@ function Conversation({
     return m ? m.email || m.subject : null;
   };
   const me = useMe();
-  const surfaces = useSurfaces(teamId, sessionId, session, me, nameOf);
+  // A field that opens asks for the next message: the composer takes focus,
+  // unless the reader is already somewhere else on the page. Only a field
+  // that opens while its run is at work, which is one that opened just now:
+  // one already open when the page was opened was shown by a run that has
+  // since ended its turn, and on a phone focus would raise the keyboard over
+  // a conversation being read. No clock decides it: the brain's and the
+  // browser's differ.
+  const fieldId = field?.id ?? null;
+  const fieldLive = field !== null && isAtWork(c.runs[field.runId]?.status);
+  // Seen once the reader may reply, so a field that arrives before their
+  // access has loaded is still focused when the composer comes.
+  const access = useAccess(teamId, session, me);
+  const replying = access.known && access.mine && access.canWrite;
+  useEffect(() => {
+    if (fieldId === null || fieldsSeen.has(fieldId)) return;
+    if (fieldLive && !replying) return;
+    fieldsSeen.add(fieldId);
+    if (!fieldLive) return;
+    const at = document.activeElement;
+    if (at === null || at === document.body) document.getElementById(COMPOSER)?.focus();
+  }, [fieldId, fieldLive, replying, fieldsSeen]);
+  const surfaces = useSurfaces({ teamId, sessionId, session, me, nameOf, conversation: c });
 
   const [failed, setFailed] = useState<string | null>(null);
   const download = async (f: Pick<Attachment, "id" | "filename">) => {
@@ -331,7 +374,7 @@ function Conversation({
       behind={follow.behind}
       onJump={follow.jump}
       pane={pane}
-      field={openField(c)}
+      field={field}
     />
   );
 
@@ -459,20 +502,15 @@ function Writing({
   onJump: () => void;
   /** Under its own pane, outside what scrolls, so it need not stick. */
   pane?: boolean;
-  /** The question a field shown last asks, which the next reply answers. */
-  field?: string | null;
+  /** The field shown last, which the next reply answers. */
+  field?: OpenField | null;
 }) {
-  const canWrite = usePermissions(teamId).can(RUN_WRITE);
-  const channels = useQuery({
-    queryKey: ["channels", teamId, "all"],
-    queryFn: () => listChannels(teamId),
-    enabled: Boolean(session?.channel_id),
-  });
+  const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
   const [starting, setStarting] = useState(false);
-  const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
-  if (!session || !channel || me === null) return null;
-  const onDashboard = channel.provider === DASHBOARD;
-  const mine = onDashboard && session.user_id === me;
+  const replying = mine && canWrite;
+  // Nothing until it is known whose conversation this is and what the
+  // reader may do: a line that is wrong for a moment reads as true.
+  if (!session || !channel || me === null || !known) return null;
 
   return (
     <div
@@ -490,12 +528,13 @@ function Writing({
           </Button>
         </div>
       ) : null}
-      {mine && canWrite ? (
+      {replying ? (
         <Composer
+          id={COMPOSER}
           teamId={teamId}
           writes={{ kind: "reply", sessionId }}
-          label={field ? `Answer: ${field}` : "Reply"}
-          placeholder={field ? `Answer: ${field}` : "Write a reply…"}
+          label={field ? `Answer: ${field.label}` : "Reply"}
+          placeholder={field ? `Answer: ${field.label}` : "Write a reply…"}
         />
       ) : starting ? (
         <Composer
@@ -528,6 +567,42 @@ function Writing({
 /** The dashboard's own channel: every team has one, made with the team. */
 const DASHBOARD = "dashboard";
 
+/** The reply box's id, which a field that opens moves focus to. */
+const COMPOSER = "conversation-reply";
+
+/** A run still at work or waiting on a person: what it shows now, it showed just now. */
+function isAtWork(status: string | undefined): boolean {
+  return status === "running" || status === "waiting";
+}
+
+/**
+ * Who the reader is to this conversation: its channel, whether it is held on
+ * the dashboard and is the reader's own, and whether they may write. Known
+ * once the session, the reader, the channel and the permissions have all
+ * loaded; until then nothing is offered and nothing is said about it.
+ */
+function useAccess(teamId: string, session: Session | null, me: string | null) {
+  const permissions = usePermissions(teamId);
+  const channels = useQuery({
+    queryKey: ["channels", teamId, "all"],
+    queryFn: () => listChannels(teamId),
+    enabled: Boolean(session?.channel_id),
+  });
+  const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
+  const onDashboard = channel?.provider === DASHBOARD;
+  return {
+    channel,
+    onDashboard,
+    mine: onDashboard && me !== null && session?.user_id === me,
+    canWrite: permissions.can(RUN_WRITE),
+    known:
+      session !== null &&
+      me !== null &&
+      !permissions.isPending &&
+      (!session.channel_id || !channels.isPending),
+  };
+}
+
 /** The platforms a person knows a channel by, where its name alone would not say. */
 const PLATFORMS: Record<string, string> = {
   slack: "Slack",
@@ -540,37 +615,53 @@ const PLATFORMS: Record<string, string> = {
  * their own dashboard conversation, with a tap; anyone else reads who
  * answers it, and where.
  */
-function useSurfaces(
-  teamId: string,
-  sessionId: string,
-  session: Session | null,
-  me: string | null,
-  nameOf: (userId: string) => string | null,
-): Surfaces {
-  const canWrite = usePermissions(teamId).can(RUN_WRITE);
-  const channels = useQuery({
-    queryKey: ["channels", teamId, "all"],
-    queryFn: () => listChannels(teamId),
-    enabled: Boolean(session?.channel_id),
-  });
-  const choosing = useChoose(teamId, sessionId);
-  const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
-  const onDashboard = channel?.provider === DASHBOARD;
-  const theirs = onDashboard && me !== null && session?.user_id === me;
-  const place = channel ? (PLATFORMS[channel.provider] ?? channel.name) : "";
-  const owner = session?.user_id ? nameOf(session.user_id) : null;
+function useSurfaces({
+  teamId,
+  sessionId,
+  session,
+  me,
+  nameOf,
+  conversation,
+}: {
+  teamId: string;
+  sessionId: string;
+  session: Session | null;
+  me: string | null;
+  nameOf: (userId: string) => string | null;
+  conversation: Folded;
+}): Surfaces {
+  const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
+  const choosing = useChoose(teamId, sessionId, conversation.choices);
+  const ended = atRest(conversation);
   return {
     ...choosing,
-    mine: theirs && canWrite,
-    where: channel && !onDashboard ? ` in ${place}` : "",
-    elsewhere: !channel
-      ? ""
-      : !onDashboard
-        ? `Waiting for an answer in ${place}. It can be answered only there.`
-        : theirs
-          ? `Answering takes ${RUN_WRITE}.`
-          : `Waiting for ${owner ?? "the person this conversation is with"}. It can be answered only in their conversation.`,
+    known,
+    ended,
+    mine: mine && canWrite,
+    where: channel && !onDashboard ? ` in ${placeOf(channel)}` : "",
+    elsewhere: elsewhereText(
+      {
+        known,
+        held: !session?.channel_id
+          ? "nowhere"
+          : !channel
+            ? "unknown"
+            : onDashboard
+              ? "dashboard"
+              : "channel",
+        place: channel ? placeOf(channel) : "",
+        mine,
+        ended,
+        owner: session?.user_id ? nameOf(session.user_id) : null,
+      },
+      RUN_WRITE,
+    ),
   };
+}
+
+/** A channel as a person knows it: by its platform, where its name alone would not say. */
+function placeOf(channel: { provider: string; name: string }): string {
+  return PLATFORMS[channel.provider] ?? channel.name;
 }
 
 /* ------------------------------------------------------------------- runs */

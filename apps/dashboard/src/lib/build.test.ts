@@ -26,11 +26,47 @@ describe("a conversation's turns", () => {
         run("hub", "2026-01-03", { builder: false }),
         run("a", "2026-01-01"),
       ],
-      [proposal("p1", "b", "2026-01-02T01"), proposal("p2", "b", "2026-01-02T02")],
+      [proposal("p1", "b", "2026-01-02T01:00:00Z"), proposal("p2", "b", "2026-01-02T02:00:00Z")],
     );
     expect(turns.map((t) => [t.run.id, t.proposal?.id ?? null])).toEqual([
       ["a", null],
       ["b", "p2"],
+    ]);
+  });
+
+  // The brain trims a fraction's trailing zeros: as text "…:05Z" sorts
+  // after "…:05.5Z", which is half a second later.
+  it("orders two in the same millisecond by the microseconds the brain sends", () => {
+    // As text "…05.12345Z" sorts before "…05.1234Z", though it is later.
+    const turns = turnsOf(
+      [run("later", "2026-01-01T00:00:05.12345Z"), run("earlier", "2026-01-01T00:00:05.1234Z")],
+      [
+        proposal("newer", "later", "2026-01-01T00:00:06.000002Z"),
+        proposal("older", "later", "2026-01-01T00:00:06.000001Z"),
+      ],
+    );
+    expect(turns.map((t) => [t.run.id, t.proposal?.id ?? null])).toEqual([
+      ["earlier", null],
+      ["later", "newer"],
+    ]);
+  });
+
+  it("puts a time it cannot read first, rather than anywhere", () => {
+    const turns = turnsOf([run("b", "2026-01-01T00:00:05Z"), run("a", "not a time")], []);
+    expect(turns.map((t) => t.run.id)).toEqual(["a", "b"]);
+  });
+
+  it("orders by time, not by the text of the time", () => {
+    const turns = turnsOf(
+      [run("late", "2026-01-01T00:00:05.5Z"), run("early", "2026-01-01T00:00:05Z")],
+      [
+        proposal("newer", "late", "2026-01-01T00:00:06.5Z"),
+        proposal("older", "late", "2026-01-01T00:00:06Z"),
+      ],
+    );
+    expect(turns.map((t) => [t.run.id, t.proposal?.id ?? null])).toEqual([
+      ["early", null],
+      ["late", "newer"],
     ]);
   });
 

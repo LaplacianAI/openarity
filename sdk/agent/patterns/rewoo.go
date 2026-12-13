@@ -249,6 +249,8 @@ func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string
 				files.order = append(files.order, agent.ToolCall{ID: s.id, Name: s.tool})
 			}
 			if o.suspended != nil && suspended == nil {
+				// The suspension is told, not wrapped: ErrCannotWait must not
+				// match agent.ErrSuspended, or a caller would park the run.
 				suspended = fmt.Errorf("%w: step %s, %s: %s", ErrCannotWait, s.id, s.tool, o.suspended.Error())
 			}
 			evidence = append(evidence, o.out)
@@ -293,8 +295,8 @@ func prepare(steps []step, first int, evidence []string) []prepared {
 }
 
 // runSteps runs a batch's steps as one batch of calls and gives each step its
-// outcome, by its index: a step that could not be filled in runs nothing,
-// and the reason is its output.
+// outcome, by its index: a step that could not be filled in runs nothing and
+// says nothing, as no call was made, and the reason is its output.
 func runSteps(ctx context.Context, in agent.Input, byName map[string]agent.Tool, steps []prepared) []outcome {
 	out := make([]outcome, len(steps))
 	var (

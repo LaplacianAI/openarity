@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
 	"github.com/google/uuid"
 
@@ -24,8 +26,10 @@ type opener struct {
 	mu   sync.Mutex
 	data map[string]string
 	err  error
-	// readErr fails the file's read after its first bytes.
-	readErr error
+	// readErr fails the file's read after its first readErrAt bytes, 2
+	// unless set, or all of them if fewer.
+	readErr   error
+	readErrAt int
 	// onOpen is called as the file is opened, if set.
 	onOpen func()
 	opened []string
@@ -42,7 +46,8 @@ func (o *opener) Open(_ context.Context, team uuid.UUID, key string) (io.ReadClo
 		o.onOpen()
 	}
 	if o.readErr != nil {
-		return io.NopCloser(io.MultiReader(strings.NewReader(o.data[key][:2]), errReader{o.readErr})), nil
+		at := min(cmp.Or(o.readErrAt, 2), len(o.data[key]))
+		return io.NopCloser(io.MultiReader(strings.NewReader(o.data[key][:at]), errReader{o.readErr})), nil
 	}
 	return io.NopCloser(strings.NewReader(o.data[key])), nil
 }
@@ -225,22 +230,35 @@ func TestABrainSideFailureIsToldPlainlyAndLogged(t *testing.T) {
 		setup func(p *putFixture)
 		want  string
 		log   string
+		// reachesRoom is a failure found once the room was asked; one found
+		// before sends the room nothing.
+		reachesRoom bool
 	}{
 		{
 			"lookup fails", func(p *putFixture) { p.store.attachedErr = errors.New("pq: conn 10.0.0.5 reset") },
-			"could not be looked up; nothing was put", "conn 10.0.0.5 reset",
+			"could not be looked up; nothing was put", "conn 10.0.0.5 reset", false,
 		},
 		{
 			"store breaks partway", func(p *putFixture) { p.open.readErr = errors.New("s3: bucket oa-prod gone") },
-			"could not be read whole", "bucket oa-prod gone",
+			"could not be read whole", "bucket oa-prod gone", true,
 		},
 		{
 			"shorter than recorded", func(p *putFixture) { p.store.attached[0].SizeBytes = int64(len(logoBytes)) + 5 },
-			"is not the size recorded for it", "not the size recorded",
+			"is not the size recorded for it", "not the size recorded", true,
+		},
+		{
+			"store breaks at its last byte", func(p *putFixture) {
+				p.open.readErr, p.open.readErrAt = errors.New("s3: bucket oa-prod gone"), len(logoBytes)
+			},
+			"could not be read whole", "bucket oa-prod gone", true,
 		},
 		{
 			"longer than recorded", func(p *putFixture) { p.store.attached[0].SizeBytes = 3 },
-			"is not the size recorded for it", "not the size recorded",
+			"is not the size recorded for it", "not the size recorded", true,
+		},
+		{
+			"negative size recorded", func(p *putFixture) { p.store.attached[0].SizeBytes = -1 },
+			"has a negative size recorded for it", "recorded size is negative", false,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,6 +270,20 @@ func TestABrainSideFailureIsToldPlainlyAndLogged(t *testing.T) {
 			}
 			if !strings.Contains(p.log.String(), tc.log) {
 				t.Errorf("log %q, want %q", p.log.String(), tc.log)
+			}
+			// Whatever the room was sent was cut short of the size it was
+			// told: never a whole body it could keep. The room records a
+			// body once its read ends, which can be after put_file returns;
+			// a transport that gave up before sending sent it nothing.
+			size := p.store.attached[0].SizeBytes
+			bodies := p.ws.room.bodiesOnceDone("/file")
+			if !tc.reachesRoom && len(bodies) > 0 {
+				t.Errorf("the room was sent %d bodies, want none", len(bodies))
+			}
+			for _, body := range bodies {
+				if len(bodies) > 1 || int64(len(body)) >= size {
+					t.Errorf("the room got %d bodies, one %d bytes of %d: want at most one, cut short", len(bodies), len(body), size)
+				}
 			}
 		})
 	}
@@ -308,3 +340,74 @@ func TestAStoppedPutIsNotTheStoresFailure(t *testing.T) {
 		t.Errorf("logged as the store's: %s", p.log.String())
 	}
 }
+
+// The reader hands out a stored file up to its recorded size, and finds one
+// that goes on, or a store that fails, before the last of it leaves: the
+// body then ends short of its Content-Length, and the room keeps nothing.
+// One of exactly its size reads to its end; one that ends early is short;
+// whether the store reads at once, a byte at a time, or gives its end with
+// its last bytes.
+func TestTheBodyWithholdsItsLastReadUntilTheFileHasEnded(t *testing.T) {
+	t.Parallel()
+	errBoom := errors.New("boom")
+	for _, c := range []struct {
+		name   string
+		data   string
+		size   int64
+		after  error // the store's error once data is spent, instead of io.EOF
+		failed error
+	}{
+		{"its size", "abcd", 4, nil, nil},
+		{"empty", "", 0, nil, nil},
+		{"longer", "abcde", 4, nil, errNotRecordedSize},
+		{"longer, empty recorded", "a", 0, nil, errNotRecordedSize},
+		{"shorter", "abc", 4, nil, errNotRecordedSize},
+		{"store fails right after its size", "abcd", 4, errBoom, errBoom},
+		{"store fails before its size", "ab", 4, errBoom, errBoom},
+		{"store stalls right after its size", "abcd", 4, errStall, io.ErrNoProgress},
+		{"store stalls before its size", "ab", 4, errStall, io.ErrNoProgress},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			for mode, wrap := range map[string]func(io.Reader) io.Reader{
+				"at once":               func(r io.Reader) io.Reader { return r },
+				"a byte at a time":      iotest.OneByteReader,
+				"its end with its last": iotest.DataErrReader,
+			} {
+				t.Run(mode, func(t *testing.T) {
+					if errors.Is(c.after, errStall) && mode == "its end with its last" {
+						t.Skip("DataErrReader reads on until it gets something, so a stalled store never returns")
+					}
+					var r io.Reader = strings.NewReader(c.data)
+					switch {
+					case errors.Is(c.after, errStall):
+						r = io.MultiReader(r, stalled{})
+					case c.after != nil:
+						r = io.MultiReader(r, iotest.ErrReader(c.after))
+					}
+					w := &watched{r: io.NopCloser(wrap(r)), size: c.size}
+					got, err := io.ReadAll(w)
+					_, failed := w.result()
+					if !errors.Is(failed, c.failed) || !errors.Is(err, c.failed) {
+						t.Errorf("failed %v, read error %v; want %v", failed, err, c.failed)
+					}
+					switch {
+					case c.failed == nil && string(got) != c.data:
+						t.Errorf("handed out %q, want %q", got, c.data)
+					case c.failed != nil && (!strings.HasPrefix(c.data, string(got)) || int64(len(got)) >= max(c.size, 1)):
+						// Never the whole recorded size: the body ends short.
+						t.Errorf("handed out %q of %q, size %d: want a part short of it", got, c.data, c.size)
+					}
+				})
+			}
+		})
+	}
+}
+
+// errStall marks a store that stops giving anything, without an error.
+var errStall = errors.New("stalls")
+
+// stalled is a store that returns nothing and no error, for ever.
+type stalled struct{}
+
+func (stalled) Read([]byte) (int, error) { return 0, nil }

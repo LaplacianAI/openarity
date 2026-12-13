@@ -57,7 +57,9 @@ func openTurn(msgs []agent.Message) (open, bool) {
 
 // finishTurn makes an open turn's remaining calls, in order, and keeps the
 // turn in the shape a provider takes: every result, in the order of the
-// calls, then one message with everything the turn's tools attached.
+// calls, then one message with everything the turn's tools attached. That
+// message is the files attached before the suspension, then those after it,
+// each named by its call; a provider takes them in any order.
 func finishTurn(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 	msgs []agent.Message, o open,
 ) ([]agent.Message, error) {
