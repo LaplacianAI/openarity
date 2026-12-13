@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -385,6 +386,16 @@ func TestADelegateWaitsForRoomAndCarriesOnWithItsParent(t *testing.T) {
 	}
 	if n := ws.room.calls("/exec"); n != 1 {
 		t.Errorf("the refund ran %d times", n)
+	}
+	// Billing's steps go on across its wait: 1 and 2 before it, then 3 and 4.
+	var steps []int
+	for _, e := range f.eventsOf(t, child.ID) {
+		if e.Kind == "step" {
+			steps = append(steps, payload[stepPayload](t, e).Step)
+		}
+	}
+	if !slices.Equal(steps, []int{1, 2, 3, 4}) {
+		t.Errorf("billing's steps %v, want 1 to 4 across its wait", steps)
 	}
 }
 

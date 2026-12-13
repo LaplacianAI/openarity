@@ -2522,8 +2522,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Left as they were: runs recorded before this keep their per-execution
   numbering, so `LastStep` undercounts them; and within one execution, a
   turn a message continues (`SteerContinuations`) runs the pattern again,
-  numbered from 1 and with its whole `MaxSteps` again. The opening note keys on this execution's first step
-  (`firstStep`), as a resumed run opens nothing.
+  numbered from 1 and with its whole `MaxSteps` again.
+
+  The opening note keys on this execution's first step (`firstStep`), as
+  a resumed run opens nothing.
 
 ## Skills, full descriptions
 

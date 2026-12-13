@@ -98,12 +98,15 @@ func (q *Queries) AppendRunEvent(ctx context.Context, arg AppendRunEventParams) 
 
 const lastStep = `-- name: LastStep :one
 SELECT coalesce(max((payload->>'step')::int), 0)::int AS step FROM run_events
-WHERE run_id = $1::uuid AND kind = 'step' AND (payload->>'step') ~ '^[0-9]{1,9}$'
+WHERE run_id = $1::uuid AND kind = 'step'
+  AND jsonb_typeof(payload->'step') = 'number' AND (payload->>'step') ~ '^[0-9]{1,9}$'
 `
 
 // The highest step a run's earlier executions recorded, 0 for none: a
 // resumed run numbers its steps on from it, and counts them against its
-// agent's MaxSteps, which the SDK counts per execution.
+// agent's MaxSteps, which the SDK counts per execution. Only a step written
+// as a whole JSON number of up to nine digits counts; any other is skipped,
+// so a malformed event can neither fail the resume nor be counted.
 func (q *Queries) LastStep(ctx context.Context, runID uuid.UUID) (int32, error) {
 	row := q.db.QueryRow(ctx, lastStep, runID)
 	var step int32
