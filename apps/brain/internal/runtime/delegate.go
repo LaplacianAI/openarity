@@ -199,6 +199,9 @@ func checkDelegation(ctx context.Context, s DelegateStore, caller db.Agent, run 
 		return db.Agent{}, fmt.Errorf("%q is already working on this, above you", target.Name)
 	}
 
+	// Counted again where the child starts, under the session's lock, which
+	// is what holds the limit; this early look spares a full tree the
+	// child's lookups and says why at once.
 	used, err := s.TreeUsage(ctx, run.RootRunID)
 	if err != nil {
 		return db.Agent{}, fmt.Errorf("reading what the task has used: %w", err)

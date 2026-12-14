@@ -34,7 +34,7 @@ type Store interface {
 	ListMessagesSinceLastRun(ctx context.Context, arg db.ListMessagesSinceLastRunParams) ([]db.ListMessagesSinceLastRunRow, error)
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
-	StartChild(ctx context.Context, arg db.StartChildRunParams, most int64) (db.Run, bool, error)
+	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
 	TakeSteersUnlessCancelled(ctx context.Context, arg db.TakeSteersUnlessCancelledParams) ([]string, error)
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
@@ -290,7 +290,7 @@ func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
 		ID: id, ParentID: d.Parent.ID, AgentID: d.Agent.ID, TeamID: d.Parent.TeamID,
 		ParentToolCall: d.CallID + "#" + id.String(), Input: d.Brief, Worker: d.Lineage.Worker,
 		TokenBudget: d.Budget,
-	}, maxTreeRuns)
+	}, d.Parent.RootRunID, maxTreeRuns)
 	if err != nil {
 		return db.Run{}, fmt.Errorf("starting %s under run %s: %w", d.Agent.Name, d.Parent.ID, err)
 	}

@@ -19,11 +19,14 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
-// desk is an ApprovalStore in memory: the requests, by call. pause holds a
-// look for a pending request after it has looked, as a slow query would.
+// desk is an ApprovalStore in memory: the requests, by call. With lookers
+// set, a look for a pending request, once it has looked, waits for that many
+// looks to have looked, or for 200ms: looks that can overlap always do.
 type desk struct {
 	mu       sync.Mutex
-	pause    time.Duration
+	lookers  int
+	looked   int
+	allSeen  chan struct{}
 	byCall   map[string]db.Approval
 	runScope *db.Approval
 	// scoped is what the run-scoped approval was last looked up by.
@@ -62,7 +65,19 @@ func (d *desk) InsertApproval(_ context.Context, a db.InsertApprovalParams) (db.
 
 func (d *desk) FindPendingRequest(_ context.Context, a db.FindPendingRequestParams) (db.Approval, error) {
 	row, err := d.findPending(a)
-	time.Sleep(d.pause)
+	if d.lookers > 0 {
+		d.mu.Lock()
+		if d.looked++; d.looked == d.lookers {
+			close(d.allSeen)
+		}
+		d.mu.Unlock()
+		t := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-d.allSeen:
+		case <-t.C:
+		}
+		t.Stop()
+	}
 	return row, err
 }
 
@@ -303,7 +318,7 @@ func TestATeamWithApprovalsOffReadsNoRules(t *testing.T) {
 func TestIdenticalCallsAtOnceAskOnce(t *testing.T) {
 	t.Parallel()
 
-	d := &desk{byCall: map[string]db.Approval{}, pause: 20 * time.Millisecond}
+	d := &desk{byCall: map[string]db.Approval{}, lookers: 2, allSeen: make(chan struct{})}
 	var made int
 	gated, refused := gatedBy(d, approval.Writes, approval.Actor{CanSelf: true}).gate(sending(&made), mailTarget)
 	if refused != nil {

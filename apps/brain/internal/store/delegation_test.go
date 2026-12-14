@@ -655,7 +655,7 @@ func TestDelegationsAtOnceNeverPassTheTreesRuns(t *testing.T) {
 			c, full, err := s.StartChild(t.Context(), db.StartChildRunParams{
 				ID: uuid.New(), ParentID: root.ID, AgentID: f.agent, TeamID: root.TeamID,
 				ParentToolCall: fmt.Sprintf("now%d", i), Input: "reconcile", Worker: "w1", TokenBudget: 1_000_000,
-			}, 50)
+			}, root.RootRunID, 50)
 			outcomes <- outcome{started: c.ID != uuid.Nil, full: full, err: err}
 		}()
 	}

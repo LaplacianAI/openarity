@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -612,46 +613,6 @@ func TestACarriedOnReportSaysWhatTheChildToldThePerson(t *testing.T) {
 	}
 }
 
-// meeting holds each request whose messages hold one of want until a request
-// for every one of them has arrived, or two seconds pass: met counts those
-// that met the rest.
-type meeting struct {
-	inner *scripted
-	want  []string
-	left  atomic.Int32
-	all   chan struct{}
-	met   atomic.Int32
-}
-
-func newMeeting(inner *scripted, want ...string) *meeting {
-	m := &meeting{inner: inner, want: want, all: make(chan struct{})}
-	m.left.Store(int32(len(want)))
-	return m
-}
-
-func (m *meeting) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
-	text := textOf(req.Messages)
-	for _, w := range m.want {
-		if !strings.Contains(text, w) {
-			continue
-		}
-		if m.left.Add(-1) == 0 {
-			close(m.all)
-		}
-		select {
-		case <-m.all:
-			m.met.Add(1)
-		case <-time.After(2 * time.Second):
-		}
-		break
-	}
-	return m.inner.Complete(ctx, req)
-}
-
-func (m *meeting) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
-	return m.inner.Stream(ctx, req)
-}
-
 // A resumed parent takes its waiting children back together, as a turn's
 // delegate calls run, and reads their reports in the order they started.
 func TestWaitingChildrenAreTakenBackTogether(t *testing.T) {
@@ -677,5 +638,73 @@ func TestWaitingChildrenAreTakenBackTogether(t *testing.T) {
 	first, second := strings.Index(catchUp, one.ID.String()), strings.Index(catchUp, two.ID.String())
 	if first < 0 || second < 0 || first > second {
 		t.Errorf("the catch-up reads %q; want %s's report before %s's", catchUp, one.ID, two.ID)
+	}
+}
+
+// refusingHandover is a store that fails to hand one child to its parent's
+// worker, as a store that errors would.
+type refusingHandover struct {
+	Store
+	child uuid.UUID
+}
+
+func (r refusingHandover) AdoptChild(ctx context.Context, arg db.AdoptChildParams) (db.Run, error) {
+	if arg.ID == r.child {
+		return db.Run{}, errors.New("the store failed")
+	}
+	return r.Store.AdoptChild(ctx, arg)
+}
+
+func (r refusingHandover) AdoptOrphan(ctx context.Context, arg db.AdoptOrphanParams) (db.Run, error) {
+	if arg.ID == r.child {
+		return db.Run{}, errors.New("the store failed")
+	}
+	return r.Store.AdoptOrphan(ctx, arg)
+}
+
+// A resume whose store fails to hand back the first of five delegates takes
+// back no more: the fifth, which waits for a slot, is never taken back, and
+// the run fails with the store's error. carryOn holds its
+// orphans the same way.
+func TestAFailedHandoverTakesBackNoMoreDelegates(t *testing.T) {
+	for _, waiting := range []bool{true, false} {
+		name := map[bool]string{true: "waiting children", false: "orphans"}[waiting]
+		t.Run(name, func(t *testing.T) {
+			f := newExecFixture(t, newScripted(answer("a report", 1, 1), answer("a report", 1, 1), answer("a report", 1, 1)))
+			f.resumes(t, wokenFromAWait())
+			var kids []db.Run
+			for i := range 5 {
+				kids = append(kids, f.orphan(t, f.run, f.agent, fmt.Sprintf("call_%d", i+1), 120, userSaid(fmt.Sprintf("child %d", i+1))))
+			}
+			if waiting {
+				for _, c := range kids {
+					f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, c.ID)
+				}
+			}
+			// The others' requests are slow, so the failure comes before any
+			// frees its slot for the fifth.
+			slowed := slowFor{inner: f.model, when: "child", by: 300 * time.Millisecond}
+			f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return slowed, nil },
+				agent.Endpoint{BaseURL: "http://model.test"})
+			f.exec.store = refusingHandover{Store: f.exec.store, child: kids[0].ID}
+
+			if err := f.execute(t, t.Context()); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			wantStatus(t, f.row(t), "failed", "the store failed")
+			// The parent's failure ends its children too, so what each was
+			// given shows in what reached the model.
+			asked := map[string]bool{}
+			for _, r := range f.model.requests() {
+				for i := range 5 {
+					if strings.Contains(textOf(r.Messages), fmt.Sprintf("child %d", i+1)) {
+						asked[fmt.Sprintf("child %d", i+1)] = true
+					}
+				}
+			}
+			if asked["child 5"] || asked["child 1"] {
+				t.Errorf("worked: %v; want neither the failed child nor the fifth taken back", asked)
+			}
+		})
 	}
 }

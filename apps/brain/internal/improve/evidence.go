@@ -220,8 +220,10 @@ func traceOf(ctx context.Context, r Reads, run db.ListTreeRunsRow) ([]string, he
 		case "tool_result":
 			var p toolResultPayload
 			if json.Unmarshal(e.Payload, &p) == nil {
+				// Taken once: an id a later turn reuses is another call.
 				if a, ok := handedTo[p.ID]; ok && p.ID != "" {
 					p.Name += " to " + a
+					delete(handedTo, p.ID)
 				}
 				lines = append(lines, resultLine(p))
 			}
@@ -234,7 +236,9 @@ func traceOf(ctx context.Context, r Reads, run db.ListTreeRunsRow) ([]string, he
 			var p delegatedPayload
 			if json.Unmarshal(e.Payload, &p) == nil {
 				lines = append(lines, fmt.Sprintf("  %s handed work to %s", who, p.Agent))
-				handedTo[p.CallID] = p.Agent
+				if p.CallID != "" {
+					handedTo[p.CallID] = p.Agent
+				}
 			}
 		}
 	}
