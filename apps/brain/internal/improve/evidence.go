@@ -79,6 +79,7 @@ type toolCallPayload struct {
 }
 
 type toolResultPayload struct {
+	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Output    string `json:"output"`
 	Error     string `json:"error"`
@@ -96,8 +97,9 @@ type namedReason struct {
 }
 
 type delegatedPayload struct {
-	Agent string    `json:"agent"`
-	RunID uuid.UUID `json:"run_id"`
+	CallID string    `json:"call_id"`
+	Agent  string    `json:"agent"`
+	RunID  uuid.UUID `json:"run_id"`
 }
 
 // gather reads one run tree. full is a digest's read: every delegate's
@@ -193,6 +195,9 @@ func traceOf(ctx context.Context, r Reads, run db.ListTreeRunsRow) ([]string, he
 		lines = append(lines, fmt.Sprintf("[%s was handed: %s]", who, clip(run.Input, childChars)))
 	}
 	var h held
+	// A delegate's result names the agent its call went to: delegates a turn
+	// asked for at once report in the order they end, not the order called.
+	handedTo := map[string]string{}
 	for _, e := range events {
 		switch e.Kind {
 		case "started":
@@ -215,6 +220,9 @@ func traceOf(ctx context.Context, r Reads, run db.ListTreeRunsRow) ([]string, he
 		case "tool_result":
 			var p toolResultPayload
 			if json.Unmarshal(e.Payload, &p) == nil {
+				if a, ok := handedTo[p.ID]; ok && p.ID != "" {
+					p.Name += " to " + a
+				}
 				lines = append(lines, resultLine(p))
 			}
 		case "tool_unavailable", "skipped":
@@ -226,6 +234,7 @@ func traceOf(ctx context.Context, r Reads, run db.ListTreeRunsRow) ([]string, he
 			var p delegatedPayload
 			if json.Unmarshal(e.Payload, &p) == nil {
 				lines = append(lines, fmt.Sprintf("  %s handed work to %s", who, p.Agent))
+				handedTo[p.CallID] = p.Agent
 			}
 		}
 	}

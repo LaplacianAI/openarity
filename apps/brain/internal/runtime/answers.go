@@ -25,9 +25,13 @@ const maxAnswered = 32 << 10
 // whileYouWaited opens the catch-up message a resumed run's model reads first.
 const whileYouWaited = "While you waited:\n\n"
 
+// delegatesAtOnce is how many of a run's delegates it takes back at once on
+// a resume: as many as a turn runs together, the SDK's batch of four.
+const delegatesAtOnce = 4
+
 // carryOn takes up each child that was running when the run's worker
 // stopped, as the run resumes. Each carries on from its own transcript,
-// together as a pattern that runs a turn's calls together ran them. A child
+// together as a turn's delegate calls run, delegatesAtOnce at a time. A child
 // whose call in the run's last turn was closed as ended reports as that
 // call's result, so the run's model reads what it asked for rather than
 // asking again; those reports are saved at once, as a child carried on to
@@ -49,6 +53,7 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 		mu      sync.Mutex
 		written []int
 	)
+	g.SetLimit(delegatesAtOnce)
 	reports := make([]string, len(orphans)) // by orphan, not by which ends first
 	for i, c := range orphans {
 		at, inCall := open[startingCall(c)]
@@ -149,7 +154,8 @@ func startingCall(child db.Run) string {
 
 // catchUp is what happened while a run waited, for its model to read before
 // anything else: each child that waited carries on, to its report or to
-// waiting again; each of the run's own requests that was answered is acted
+// waiting again, together as a turn's delegate calls run, its report in the
+// order the children were started; each of the run's own requests that was answered is acted
 // on, an approved call made then, with exactly the arguments that were
 // approved; each of its waits for sandbox room that ended is told; and each
 // question it asked is told with its answer, or that none came.
@@ -162,13 +168,23 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 	if err != nil {
 		return caught{}, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
 	}
-	for _, c := range children {
-		got, err := e.adopt(ctx, c, l)
-		if err != nil {
-			return caught{}, err
-		}
-		told.parts = append(told.parts, reportOf(ctx, e.store, got))
+	var g errgroup.Group
+	g.SetLimit(delegatesAtOnce)
+	reports := make([]string, len(children)) // by child, not by which ends first
+	for i, c := range children {
+		g.Go(func() error {
+			got, err := e.adopt(ctx, c, l)
+			if err != nil {
+				return err
+			}
+			reports[i] = reportOf(ctx, e.store, got)
+			return nil
+		})
 	}
+	if err := g.Wait(); err != nil {
+		return caught{}, err
+	}
+	told.parts = append(told.parts, reports...)
 
 	untold, err := e.store.ListUntoldApprovals(ctx, row.ID)
 	if err != nil {

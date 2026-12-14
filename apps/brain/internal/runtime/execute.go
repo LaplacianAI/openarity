@@ -34,7 +34,7 @@ type Store interface {
 	ListMessagesSinceLastRun(ctx context.Context, arg db.ListMessagesSinceLastRunParams) ([]db.ListMessagesSinceLastRunRow, error)
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
-	StartChildRun(ctx context.Context, arg db.StartChildRunParams) (db.Run, error)
+	StartChild(ctx context.Context, arg db.StartChildRunParams, most int64) (db.Run, bool, error)
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
 	TakeSteersUnlessCancelled(ctx context.Context, arg db.TakeSteersUnlessCancelledParams) ([]string, error)
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
@@ -283,13 +283,19 @@ func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
 	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID)}
 
 	id := uuid.New()
-	child, err := e.store.StartChildRun(ctx, db.StartChildRunParams{
+	// The tree's runs are counted where the child is started, under its
+	// session's lock: delegates asked for in one turn start at once, and an
+	// earlier count lets them all pass the limit.
+	child, full, err := e.store.StartChild(ctx, db.StartChildRunParams{
 		ID: id, ParentID: d.Parent.ID, AgentID: d.Agent.ID, TeamID: d.Parent.TeamID,
 		ParentToolCall: d.CallID + "#" + id.String(), Input: d.Brief, Worker: d.Lineage.Worker,
 		TokenBudget: d.Budget,
-	})
+	}, maxTreeRuns)
 	if err != nil {
 		return db.Run{}, fmt.Errorf("starting %s under run %s: %w", d.Agent.Name, d.Parent.ID, err)
+	}
+	if full {
+		return db.Run{}, errTreeFull
 	}
 
 	err = e.note(ctx, d.Parent.ID, d.Lineage.Worker, "delegated", delegatedPayload{

@@ -159,10 +159,11 @@ func treeOf(t *testing.T, s *Store, team string) (root, child, grandchild db.Run
 	return root, child, grandchild
 }
 
-// A message goes to the deepest running run of the tree, the newest of
-// those at one depth; with none running, to the root. No root, no steer.
-// The cases run in order on one tree, each changing it for the next.
-func TestAMessageGoesToTheDeepestRunningRun(t *testing.T) {
+// A message goes down the tree while a run has one running child: to the
+// deepest delegate at work, or to the parent of delegates running side by
+// side; with none running, to the root. No root, no steer. The cases run in
+// order on one tree, each changing it for the next.
+func TestAMessageGoesToTheRunDoingTheWork(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
@@ -184,19 +185,26 @@ func TestAMessageGoesToTheDeepestRunningRun(t *testing.T) {
 		}
 		endRun(t, s, grandchild.ID, "succeeded")
 	})
-	t.Run("the newest at the deepest depth", func(t *testing.T) {
+	t.Run("delegates side by side: their parent", func(t *testing.T) {
 		sibling = mustStartChild(t, s, root, clerk, "c3")
-		if key := steerTree(t, s, root, "newest"); key != sibling.ID.String() {
-			t.Errorf("the steer went to %q, want the newest delegate", key)
+		if key := steerTree(t, s, root, "siblings"); key != *root.Transcript {
+			t.Errorf("the steer went to %q, want the root, their parent", key)
+		}
+	})
+	t.Run("siblings below one delegate: that delegate", func(t *testing.T) {
+		makeWaiting(t, s, sibling.ID)
+		mustStartChild(t, s, child, f.agent, "c4")
+		mustStartChild(t, s, child, f.agent, "c5")
+		if key := steerTree(t, s, root, "below"); key != child.ID.String() {
+			t.Errorf("the steer went to %q, want the delegate whose children run side by side", key)
 		}
 	})
 	t.Run("every delegate waiting: the root", func(t *testing.T) {
 		makeWaiting(t, s, child.ID)
-		makeWaiting(t, s, sibling.ID)
 		if key := steerTree(t, s, root, "waiting"); key != *root.Transcript {
 			t.Errorf("the steer went to %q, want the root", key)
 		}
-		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"alone", "waiting"}) {
+		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"alone", "siblings", "waiting"}) {
 			t.Errorf("the root holds %q", got)
 		}
 	})

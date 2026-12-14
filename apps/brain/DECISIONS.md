@@ -2449,10 +2449,13 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer
   went to the root's transcript, and the root makes no request while it is
-  inside a delegate call. The `SteerTree` query now leaves it for the
-  tree's deepest running run, the newest at that depth, or the root when
-  none runs; one statement, so the channel inbox and the API take the same
-  choice. Delegates holding reply are told in their system prompt how such
+  inside a delegate call. The `SteerTree` query now leaves it for the run
+  found going down from the root while a run has exactly one running
+  child: the deepest delegate at work, or the parent of delegates running
+  side by side, which reads it once they have all reported (the newest of
+  them got it until delegates ran together, which made that one a random
+  pick); the root when none runs. One statement, so the channel inbox and
+  the API take the same choice. Delegates holding reply are told in their system prompt how such
   a message reaches them and that one meant for their parent goes in their
   report. By default a delegate does not continue for a steer that arrives
   after its last request (`SteerContinuations` is 0 unless the agent sets
@@ -2560,6 +2563,27 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 
   The opening note keys on this execution's first step (`firstStep`), as
   a resumed run opens nothing.
+
+- **Delegates a turn asks for at once run together.** On staging, 59% of
+  the turns that delegated asked for two to four delegates at once, and
+  they ran one by one: parents spent two thirds of their time waiting. The
+  `delegate` tool is marked `Concurrent` (`sdk/agent` v0.10.3), so such
+  calls run at the same time, four at most, their results in call order.
+  The model decides what depends on what: the tool tells it to ask for a
+  delegate that needs another's result in a later turn, and never to give
+  two the same files or branch, as they share the session's workspace.
+  What changed to allow it: the tree's 50 runs are counted where a child
+  is started, under the session's lock (`Store.StartChild`), since counts
+  taken before starting let siblings pass the limit together; a person's
+  message goes to the parent of siblings at work (`SteerTree`); a resumed
+  run takes its waiting children back together, as it already carried on
+  orphans, both four at a time; the approval gate looks for a pending
+  request and makes one as one step, so identical calls at once ask once,
+  though `delegate` itself is never gated; and the improver's trace names
+  the agent each delegate result came from. Rejected: running delegates
+  in the background, the parent working on, which is a feature of its own;
+  and async calls in code mode, as scripts calling delegates are rare and
+  a script stops at five minutes.
 
 ## Skills, full descriptions
 

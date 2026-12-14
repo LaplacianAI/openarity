@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -93,6 +94,10 @@ type policy struct {
 	ttl     time.Duration
 	pattern agent.PatternName
 	now     func() time.Time
+	// asking makes looking for a pending request and making one a single
+	// step: two identical calls of a Concurrent tool reach ask together, and
+	// would each find none and each ask a person.
+	asking sync.Mutex
 }
 
 func (b *Builder) policyFor(ctx context.Context, run db.Run, s db.TeamSetting, pattern agent.PatternName, l Lineage) (*policy, error) {
@@ -301,6 +306,8 @@ func (p *policy) ask(ctx context.Context, at target, requireOther bool, args jso
 		return agent.ToolResult{}, fmt.Errorf("reading whether %s is approved for this run: %w", at.name, err)
 	}
 
+	p.asking.Lock()
+	defer p.asking.Unlock()
 	if _, err := p.store.FindPendingRequest(ctx, db.FindPendingRequestParams{
 		RunID: p.run.ID, Tool: at.name, Arguments: args,
 	}); err == nil {

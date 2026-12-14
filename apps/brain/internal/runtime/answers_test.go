@@ -611,3 +611,71 @@ func TestACarriedOnReportSaysWhatTheChildToldThePerson(t *testing.T) {
 		t.Errorf("the parent's call_1 reads %q; want what the child said in its report", said)
 	}
 }
+
+// meeting holds each request whose messages hold one of want until a request
+// for every one of them has arrived, or two seconds pass: met counts those
+// that met the rest.
+type meeting struct {
+	inner *scripted
+	want  []string
+	left  atomic.Int32
+	all   chan struct{}
+	met   atomic.Int32
+}
+
+func newMeeting(inner *scripted, want ...string) *meeting {
+	m := &meeting{inner: inner, want: want, all: make(chan struct{})}
+	m.left.Store(int32(len(want)))
+	return m
+}
+
+func (m *meeting) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
+	text := textOf(req.Messages)
+	for _, w := range m.want {
+		if !strings.Contains(text, w) {
+			continue
+		}
+		if m.left.Add(-1) == 0 {
+			close(m.all)
+		}
+		select {
+		case <-m.all:
+			m.met.Add(1)
+		case <-time.After(2 * time.Second):
+		}
+		break
+	}
+	return m.inner.Complete(ctx, req)
+}
+
+func (m *meeting) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
+	return m.inner.Stream(ctx, req)
+}
+
+// A resumed parent takes its waiting children back together, as a turn's
+// delegate calls run, and reads their reports in the order they started.
+func TestWaitingChildrenAreTakenBackTogether(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("a report", 1, 1), answer("a report", 1, 1), answer("caught up", 1, 1)))
+	met := newMeeting(f.model, "the first child", "the second child")
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return met, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+	f.resumes(t, wokenFromAWait())
+	one := f.orphan(t, f.run, f.agent, "call_1", 0, userSaid("the first child"))
+	two := f.orphan(t, f.run, f.agent, "call_2", 0, userSaid("the second child"))
+	for _, c := range []uuid.UUID{one.ID, two.ID} {
+		f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, c)
+	}
+
+	f.mustExecute(t)
+
+	if n := met.met.Load(); n != 2 {
+		t.Errorf("%d of 2 waiting children worked while the other did, want both", n)
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	catchUp := last[len(last)-1].Text()
+	first, second := strings.Index(catchUp, one.ID.String()), strings.Index(catchUp, two.ID.String())
+	if first < 0 || second < 0 || first > second {
+		t.Errorf("the catch-up reads %q; want %s's report before %s's", catchUp, one.ID, two.ID)
+	}
+}

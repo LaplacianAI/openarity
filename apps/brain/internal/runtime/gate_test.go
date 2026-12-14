@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,8 +19,11 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
-// desk is an ApprovalStore in memory: the requests, by call.
+// desk is an ApprovalStore in memory: the requests, by call. pause holds a
+// look for a pending request after it has looked, as a slow query would.
 type desk struct {
+	mu       sync.Mutex
+	pause    time.Duration
 	byCall   map[string]db.Approval
 	runScope *db.Approval
 	// scoped is what the run-scoped approval was last looked up by.
@@ -37,6 +42,8 @@ func (*desk) FindTeamMember(context.Context, db.FindTeamMemberParams) (string, e
 func (*desk) ListRolePermissions(context.Context, string) ([]string, error) { return nil, nil }
 
 func (d *desk) InsertApproval(_ context.Context, a db.InsertApprovalParams) (db.Approval, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.clashes > 0 {
 		d.clashes--
 		return db.Approval{}, &pgconn.PgError{Code: "23505", ConstraintName: "approvals_pending_code_key"}
@@ -54,6 +61,14 @@ func (d *desk) InsertApproval(_ context.Context, a db.InsertApprovalParams) (db.
 }
 
 func (d *desk) FindPendingRequest(_ context.Context, a db.FindPendingRequestParams) (db.Approval, error) {
+	row, err := d.findPending(a)
+	time.Sleep(d.pause)
+	return row, err
+}
+
+func (d *desk) findPending(a db.FindPendingRequestParams) (db.Approval, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for _, row := range d.byCall {
 		if row.Tool == a.Tool && row.Status == "pending" && string(row.Arguments) == string(a.Arguments) {
 			return row, nil
@@ -63,6 +78,8 @@ func (d *desk) FindPendingRequest(_ context.Context, a db.FindPendingRequestPara
 }
 
 func (d *desk) FindRunScopedApproval(_ context.Context, a db.FindRunScopedApprovalParams) (db.Approval, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.scoped = a
 	if d.runScope == nil {
 		return db.Approval{}, pgx.ErrNoRows
@@ -83,6 +100,8 @@ func gatedBy(d *desk, mode approval.Mode, actor approval.Actor) *policy {
 		store: d, run: db.Run{ID: uuid.New(), RootRunID: uuid.New()}, mode: mode, actor: actor,
 		ttl: time.Hour, pattern: agent.PatternReAct, now: time.Now,
 		note: func(_ context.Context, _ uuid.UUID, _, kind string, _ any) error {
+			d.mu.Lock()
+			defer d.mu.Unlock()
 			d.noted = append(d.noted, kind)
 			return nil
 		},
@@ -276,5 +295,44 @@ func TestATeamWithApprovalsOffReadsNoRules(t *testing.T) {
 	}
 	if _, err := b.policyFor(t.Context(), db.Run{}, db.TeamSetting{ApprovalMode: "writes"}, agent.PatternReAct, Lineage{}); err == nil {
 		t.Error("with approvals on, a failure to read the rules was not reported")
+	}
+}
+
+// Two identical calls of a gated tool made at once, as calls of a Concurrent
+// tool are, ask a person once: the second finds the first's request.
+func TestIdenticalCallsAtOnceAskOnce(t *testing.T) {
+	t.Parallel()
+
+	d := &desk{byCall: map[string]db.Approval{}, pause: 20 * time.Millisecond}
+	var made int
+	gated, refused := gatedBy(d, approval.Writes, approval.Actor{CanSelf: true}).gate(sending(&made), mailTarget)
+	if refused != nil {
+		t.Fatalf("refused: %+v", refused)
+	}
+	errs := make(chan error, 2)
+	for _, call := range []string{"c1", "c2"} {
+		go func() {
+			_, err := callAs(t, gated, call, `{"to":"a@example.com"}`)
+			errs <- err
+		}()
+	}
+	var said []string
+	for range 2 {
+		err := <-errs
+		if err == nil {
+			t.Fatal("a call was made; want both to ask")
+		}
+		said = append(said, err.Error())
+	}
+	slices.Sort(said)
+	want := []string{askedAgain, askedTop}
+	slices.Sort(want)
+	if !slices.Equal(said, want) {
+		t.Errorf("the calls were told %q, want one asked and one told it was asked already", said)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if made != 0 || len(d.byCall) != 1 || len(d.noted) != 1 {
+		t.Errorf("made %d, requests %d, noted %v; want 0, 1 and one", made, len(d.byCall), d.noted)
 	}
 }
