@@ -25,8 +25,9 @@ VALUES (
 )
 RETURNING *;
 
--- Serialises a team's creates and fires, so two cannot both slip under a
--- limit counted before either wrote. Held to the end of the transaction.
+-- The team's trigger lock: serialises a team's creates and fires, so two
+-- cannot both slip under a limit counted before either wrote. Held to the end
+-- of the transaction.
 -- name: LockTeamTriggers :exec
 SELECT pg_advisory_xact_lock(hashtextextended('triggers:' || sqlc.arg('team_id')::uuid::text, 0));
 

@@ -1032,10 +1032,10 @@ func TestAReplyQuotesTheNewestMessageItsRunRead(t *testing.T) {
 	}
 }
 
-// A session's transcript has no foreign key: it goes when the last run that
-// continues it goes, and not before, so deleting one run keeps the
-// conversation the others still read.
-func TestASessionsTranscriptGoesWithItsLastRun(t *testing.T) {
+// An agent's transcript in a session has no foreign key: it goes when the
+// last run that continues it goes, and not before, so deleting one run keeps
+// the conversation the others still read.
+func TestATranscriptGoesWithItsLastRun(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)

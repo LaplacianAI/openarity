@@ -946,8 +946,9 @@ const lockTeamTriggers = `-- name: LockTeamTriggers :exec
 SELECT pg_advisory_xact_lock(hashtextextended('triggers:' || $1::uuid::text, 0))
 `
 
-// Serialises a team's creates and fires, so two cannot both slip under a
-// limit counted before either wrote. Held to the end of the transaction.
+// The team's trigger lock: serialises a team's creates and fires, so two
+// cannot both slip under a limit counted before either wrote. Held to the end
+// of the transaction.
 func (q *Queries) LockTeamTriggers(ctx context.Context, teamID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockTeamTriggers, teamID)
 	return err

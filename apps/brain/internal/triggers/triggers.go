@@ -210,10 +210,11 @@ func (s *Service) limits(ctx context.Context, team uuid.UUID) (Limits, error) {
 }
 
 // underLimits counts the team's and the maker's live schedules and watchers,
-// holding the team's lock so a second create waits for this one's count.
+// holding the team's trigger lock so a second create waits for this one's
+// count.
 func underLimits(ctx context.Context, q *db.Queries, team, maker uuid.UUID, l Limits) error {
 	if err := q.LockTeamTriggers(ctx, team); err != nil {
-		return fmt.Errorf("lock the team's schedules: %w", err)
+		return fmt.Errorf("take the team's trigger lock: %w", err)
 	}
 	n, err := q.CountLiveTriggers(ctx, db.CountLiveTriggersParams{TeamID: team, Maker: maker})
 	if err != nil {
