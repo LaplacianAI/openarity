@@ -688,3 +688,45 @@ func TestDelegationsAtOnceNeverPassTheTreesRuns(t *testing.T) {
 		t.Errorf("the tree has %d runs, want 50", runs)
 	}
 }
+
+// StartChild starts a child under its limit; with no such parent, or an
+// agent of another team, it starts nothing and says there is no row; the
+// tree's count is the same after.
+func TestStartChildStartsOnlyWhatItMay(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newRunFixture(t, s, "platform")
+	root := createRun(t, s, f)
+	claim(t, s, root.ID, "w1")
+	outsider := newRunFixture(t, s, "elsewhere")
+	start := func(parent, agentID uuid.UUID) (db.Run, bool, error) {
+		return s.StartChild(t.Context(), db.StartChildRunParams{
+			ID: uuid.New(), ParentID: parent, AgentID: agentID, TeamID: root.TeamID,
+			ParentToolCall: "c1", Input: "reconcile", Worker: "w1", TokenBudget: 1_000_000,
+		}, root.RootRunID, 50)
+	}
+	treeRuns := func() int {
+		var n int
+		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE root_run_id = $1`, root.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	child, full, err := start(root.ID, f.agent)
+	if err != nil || full || child.ParentRunID == nil || *child.ParentRunID != root.ID || child.Depth != 1 {
+		t.Fatalf("under the limit: child %+v, full %v, err %v; want a child of the root", child, full, err)
+	}
+	for name, parentAndAgent := range map[string][2]uuid.UUID{
+		"no such parent":       {uuid.New(), f.agent},
+		"another team's agent": {root.ID, outsider.agent},
+	} {
+		_, full, err := start(parentAndAgent[0], parentAndAgent[1])
+		if full || !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: full %v, err %v; want no row", name, full, err)
+		}
+	}
+	if n := treeRuns(); n != 2 {
+		t.Errorf("the tree has %d runs, want the root and its one child", n)
+	}
+}

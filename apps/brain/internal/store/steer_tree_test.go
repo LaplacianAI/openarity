@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -199,12 +200,29 @@ func TestAMessageGoesToTheRunDoingTheWork(t *testing.T) {
 			t.Errorf("the steer went to %q, want the delegate whose children run side by side", key)
 		}
 	})
+	t.Run("four at once: their parent", func(t *testing.T) {
+		makeWaiting(t, s, child.ID)
+		var four []db.Run
+		for i := range 4 {
+			four = append(four, mustStartChild(t, s, root, clerk, fmt.Sprintf("q%d", i)))
+		}
+		if key := steerTree(t, s, root, "four"); key != *root.Transcript {
+			t.Errorf("the steer went to %q, want the root", key)
+		}
+		for _, r := range four[1:] {
+			makeWaiting(t, s, r.ID)
+		}
+		if key := steerTree(t, s, root, "one left"); key != four[0].ID.String() {
+			t.Errorf("the steer went to %q, want the one still running beside those waiting", key)
+		}
+		makeWaiting(t, s, four[0].ID)
+	})
 	t.Run("every delegate waiting: the root", func(t *testing.T) {
 		makeWaiting(t, s, child.ID)
 		if key := steerTree(t, s, root, "waiting"); key != *root.Transcript {
 			t.Errorf("the steer went to %q, want the root", key)
 		}
-		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"alone", "siblings", "waiting"}) {
+		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"alone", "siblings", "four", "waiting"}) {
 			t.Errorf("the root holds %q", got)
 		}
 	})

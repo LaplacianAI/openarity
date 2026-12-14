@@ -67,13 +67,17 @@ func (d *desk) FindPendingRequest(_ context.Context, a db.FindPendingRequestPara
 	row, err := d.findPending(a)
 	if d.lookers > 0 {
 		d.mu.Lock()
+		if d.allSeen == nil {
+			d.allSeen = make(chan struct{})
+		}
+		all := d.allSeen
 		if d.looked++; d.looked == d.lookers {
-			close(d.allSeen)
+			close(all)
 		}
 		d.mu.Unlock()
 		t := time.NewTimer(200 * time.Millisecond)
 		select {
-		case <-d.allSeen:
+		case <-all:
 		case <-t.C:
 		}
 		t.Stop()
@@ -318,7 +322,7 @@ func TestATeamWithApprovalsOffReadsNoRules(t *testing.T) {
 func TestIdenticalCallsAtOnceAskOnce(t *testing.T) {
 	t.Parallel()
 
-	d := &desk{byCall: map[string]db.Approval{}, lookers: 2, allSeen: make(chan struct{})}
+	d := &desk{byCall: map[string]db.Approval{}, lookers: 2}
 	var made int
 	gated, refused := gatedBy(d, approval.Writes, approval.Actor{CanSelf: true}).gate(sending(&made), mailTarget)
 	if refused != nil {

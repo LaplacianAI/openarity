@@ -16,8 +16,9 @@ const meetWithin = 10 * time.Second
 
 // meeting holds a run's request, one whose messages hold one of want, until
 // a request for every one of them has arrived, or meetWithin passes. Each of
-// want counts once, however many requests carry it; met counts the requests
-// that met the rest.
+// want counts once, however many requests carry it. met counts requests, not
+// runs: a run whose first request met the rest counts once more for each
+// later request, which by then meets at once.
 type meeting struct {
 	inner *scripted
 	want  []string
@@ -33,11 +34,7 @@ func newMeeting(inner *scripted, want ...string) *meeting {
 }
 
 func (m *meeting) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
-	text := textOf(req.Messages)
-	for _, w := range m.want {
-		if !strings.Contains(text, w) {
-			continue
-		}
+	if w, ok := m.wanted(textOf(req.Messages)); ok {
 		m.arrive(w)
 		t := time.NewTimer(meetWithin)
 		select {
@@ -47,9 +44,18 @@ func (m *meeting) Complete(ctx context.Context, req agent.Request) (agent.Respon
 		case <-ctx.Done():
 		}
 		t.Stop()
-		break
 	}
 	return m.inner.Complete(ctx, req)
+}
+
+// wanted is the first of want that text holds.
+func (m *meeting) wanted(text string) (string, bool) {
+	for _, w := range m.want {
+		if strings.Contains(text, w) {
+			return w, true
+		}
+	}
+	return "", false
 }
 
 func (m *meeting) arrive(w string) {

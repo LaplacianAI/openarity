@@ -1333,7 +1333,9 @@ WHERE parent_run_id = $1::uuid AND status = 'waiting'
 ORDER BY created_at, id
 `
 
-// A run's children that wait for a person, in the order they were started.
+// A run's children that wait for a person, in the order of their rows: when
+// each was inserted, then its id, not always the order the model called them
+// in, as siblings start at once.
 func (q *Queries) ListWaitingChildren(ctx context.Context, parentID uuid.UUID) ([]Run, error) {
 	rows, err := q.db.Query(ctx, listWaitingChildren, parentID)
 	if err != nil {

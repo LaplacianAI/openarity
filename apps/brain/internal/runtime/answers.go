@@ -30,6 +30,16 @@ const whileYouWaited = "While you waited:\n\n"
 // patterns (together), which is unexported there; keep the two equal.
 const delegatesAtOnce = 4
 
+// siblingFailed is whether a group's sibling failed, so it starts no more.
+func siblingFailed(gctx context.Context) bool {
+	select {
+	case <-gctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 // carryOn takes up each child that was running when the run's worker
 // stopped, as the run resumes. Each carries on from its own transcript,
 // together as a turn's delegate calls run, delegatesAtOnce at a time. A child
@@ -63,16 +73,14 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 	g.SetLimit(delegatesAtOnce)
 	reports := make([]string, len(orphans)) // by orphan, not by which ends first
 	for i, c := range orphans {
-		if gctx.Err() != nil {
+		if siblingFailed(gctx) {
 			break
 		}
 		at, inCall := open[startingCall(c)]
 		delete(open, startingCall(c)) // one child per call
 		g.Go(func() error {
-			select {
-			case <-gctx.Done(): // a slot freed as a sibling failed
+			if siblingFailed(gctx) { // a slot freed as a sibling failed
 				return nil
-			default:
 			}
 			said, ok, err := e.carry(ctx, row, c, l)
 			if err != nil || !ok {
@@ -177,12 +185,14 @@ func startingCall(child db.Run) string {
 // anything else: each child that waited carries on, to its report or to
 // waiting again, together as a turn's delegate calls run, its report in the
 // order of their rows; one that cannot be taken back takes back no more, and
-// ends the run once those taken back have stopped; each of the run's own requests that was answered is acted
-// on, an approved call made then, with exactly the arguments that were
-// approved; each of its waits for sandbox room that ended is told; and each
-// question it asked is told with its answer, or that none came.
-// Empty when nothing happened, as on a resume after a crash. caughtUp makes
-// the message of it, and marked records it told once that is kept.
+// ends the run once those taken back have stopped, their reports unread, as
+// the run fails (carryOn keeps its, written into calls); each of the run's
+// own requests that was answered is acted on, an approved call made then,
+// with exactly the arguments that were approved; each of its waits for
+// sandbox room that ended is told; and each question it asked is told with
+// its answer, or that none came. Empty when nothing happened, as on a resume
+// after a crash. caughtUp makes the message of it, and marked records it told
+// once that is kept.
 func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) (caught, error) {
 	var told caught
 
@@ -195,14 +205,12 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 	g.SetLimit(delegatesAtOnce)
 	reports := make([]string, len(children)) // by child, not by which ends first
 	for i, c := range children {
-		if gctx.Err() != nil {
+		if siblingFailed(gctx) {
 			break
 		}
 		g.Go(func() error {
-			select {
-			case <-gctx.Done(): // a slot freed as a sibling failed
+			if siblingFailed(gctx) { // a slot freed as a sibling failed
 				return nil
-			default:
 			}
 			got, err := e.adopt(ctx, c, l)
 			if err != nil {

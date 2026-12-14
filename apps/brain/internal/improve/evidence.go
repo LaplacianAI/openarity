@@ -221,7 +221,7 @@ func traceOf(ctx context.Context, r Reads, run db.ListTreeRunsRow) ([]string, he
 			var p toolResultPayload
 			if json.Unmarshal(e.Payload, &p) == nil {
 				// Taken once: an id a later turn reuses is another call.
-				if a, ok := handedTo[p.ID]; ok && p.ID != "" {
+				if a, ok := handedTo[p.ID]; ok {
 					p.Name += " to " + a
 					delete(handedTo, p.ID)
 				}

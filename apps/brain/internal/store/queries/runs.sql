@@ -516,7 +516,9 @@ WHERE id = sqlc.arg('id')::uuid AND status = 'running' AND parent_run_id = sqlc.
   AND heartbeat_at < now() - make_interval(secs => sqlc.arg('stale_seconds')::float8)
 RETURNING *;
 
--- A run's children that wait for a person, in the order they were started.
+-- A run's children that wait for a person, in the order of their rows: when
+-- each was inserted, then its id, not always the order the model called them
+-- in, as siblings start at once.
 -- name: ListWaitingChildren :many
 SELECT * FROM runs
 WHERE parent_run_id = sqlc.arg('parent_id')::uuid AND status = 'waiting'
