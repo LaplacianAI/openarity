@@ -91,8 +91,10 @@ func TestACatchUpSaysWhoIsHere(t *testing.T) {
 	t.Parallel()
 
 	who := []db.ParticipantsRow{
-		{Kind: "person", Name: "Priya", Total: 23}, {Kind: "person", Name: "Raj", Total: 23},
-		{Kind: "agent", Name: "researcher", Total: 2}, {Kind: "agent", Name: "writer", Mine: true, Total: 2},
+		{Kind: "person", Name: "Priya", Total: 23},
+		{Kind: "person", Name: "Raj", Total: 23},
+		{Kind: "agent", Name: "researcher", Total: 2},
+		{Kind: "agent", Name: "writer", Mine: true, Total: 2},
 	}
 	got := catchUpText(withTotal([]db.CatchUpRow{line(1, "Priya", "", "hi", false)}, 1), who)
 	want := "[In this conversation: Priya, Raj and 21 more (people); researcher, writer (you) (agents).]\n"
