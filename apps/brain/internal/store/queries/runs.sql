@@ -258,8 +258,8 @@ RETURNING *;
 -- session's lock (EnsureSession or LockSession): every path that makes a
 -- top-level run terminal takes that lock first, so what this returns cannot
 -- finish, and no follow-up can appear, before the caller commits. A trigger's
--- firer holds other locks; gate in triggers/trigger.go says why that is
--- enough. No run, no row.
+-- firer holds the trigger's row and the team's trigger lock instead; gateOf
+-- in triggers/trigger.go says why that is enough. No run, no row.
 -- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')

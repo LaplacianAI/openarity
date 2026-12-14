@@ -62,8 +62,8 @@ LIMIT 1
 // session's lock (EnsureSession or LockSession): every path that makes a
 // top-level run terminal takes that lock first, so what this returns cannot
 // finish, and no follow-up can appear, before the caller commits. A trigger's
-// firer holds other locks; gate in triggers/trigger.go says why that is
-// enough. No run, no row.
+// firer holds the trigger's row and the team's trigger lock instead; gateOf
+// in triggers/trigger.go says why that is enough. No run, no row.
 func (q *Queries) ActiveSessionRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, activeSessionRun, sessionID)
 	var id uuid.UUID
