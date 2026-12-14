@@ -15,7 +15,7 @@ import (
 )
 
 // ShowToolName shows the person something that reads better as a layout than
-// as prose: a table, a list, a choice, a field to fill in.
+// as prose: a table, a chart, a list, a choice, a field to fill in.
 const ShowToolName = "show"
 
 const (
@@ -29,18 +29,30 @@ const (
 // same limit, the same channel, with a ui event where reply writes a said one.
 type showing struct{ *replying }
 
+// Where a choice or a field can be answered, and where nobody could answer
+// one: a conversation the API or the CLI began has no chat to tap or type in,
+// and the model is told so up front rather than by a refusal.
+const (
+	showAsks   = "At most one ChoicePicker or TextField: their next message, typed or tapped, answers it, so after showing one, end your turn."
+	showNoAsks = "This conversation has no chat to choose or fill in from: show no ChoicePicker or TextField, and ask in words."
+)
+
 func (s showing) tool() agent.Tool {
+	asks := showAsks
+	if s.noChannel {
+		asks = showNoAsks
+	}
 	return agent.Tool{
 		Name: ShowToolName,
-		Description: fmt.Sprintf("Show the person a table, list, choice or form where that reads better than prose; "+
+		Description: fmt.Sprintf("Show the person a table, chart, list, choice or form where that reads better than prose; "+
 			"say the rest in words. Send a flat list of components, each {id, component, ...}, hung from the one "+
 			"with the id \"root\", e.g. [{\"id\":\"root\",\"component\":\"Table\",\"columns\":[\"Agent\",\"Spent\"],"+
 			"\"rows\":[[\"Triage\",12]]}]. Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. "+
-			"Table {columns, rows}. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
+			"Table {columns, rows}. Chart {kind: bar (across, for names) or line (over time), title, unit, categories: "+
+			"[names], series: [{name, values: [a number per category]}]}, at most 4 series and 50 categories. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
 			"multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into dataModel. Their chat "+
-			"draws it where it can and sends it as text where it cannot, %d characters at most on a chat channel. At most one "+
-			"ChoicePicker or TextField: their next message, typed or tapped, answers it, so after showing one, end "+
-			"your turn. It counts with reply toward the most you tell them in a task.", maxReply),
+			"draws it where it can and sends it as text where it cannot, %d characters at most on a chat channel. %s "+
+			"It counts with reply toward the most you tell them in a task.", maxReply, asks),
 		Schema: json.RawMessage(`{"type":"object","properties":{` +
 			`"components":{"type":"array","minItems":1,"items":{"type":"object",` +
 			`"properties":{"id":{"type":"string"},"component":{"type":"string","enum":["` +

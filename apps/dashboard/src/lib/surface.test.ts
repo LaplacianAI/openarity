@@ -1,19 +1,49 @@
 import { describe, expect, it } from "vitest";
 
-import { type Conversation, empty } from "./session-stream";
+import { type Conversation, empty, type RunTurn, type Shown } from "./session-stream";
 import {
   choiceKey,
+  elsewhereText,
   labelsOf,
   numeric,
   openField,
   parseSurface,
-  words,
+  type Reader,
   writtenSince,
 } from "./surface";
 
 const surface = (components: unknown[], dataModel?: unknown) => ({
   version: "1.0",
   createSurface: { surfaceId: "c1", components, ...(dataModel ? { dataModel } : {}) },
+});
+
+/** A finished run that showed these surfaces and did nothing else. */
+const runWith = (shown: Shown[]): RunTurn => ({
+  id: "r1",
+  agent: "hub",
+  parent: null,
+  status: "succeeded",
+  startedAt: "2026-12-13T09:59:00Z",
+  endedAt: "2026-12-13T10:02:00Z",
+  steps: [],
+  children: [],
+  output: "",
+  error: "",
+  waiting: null,
+  requests: [],
+  files: [],
+  told: [],
+  questions: [],
+  shown,
+});
+
+const fieldShown = (label: string): Shown => ({
+  runId: "r1",
+  toolCallId: "c1",
+  agent: "hub",
+  surface: "r1:3",
+  spec: surface([{ id: "root", component: "TextField", label }]),
+  at: "2026-12-13T10:00:00Z",
 });
 
 describe("parseSurface", () => {
@@ -79,7 +109,47 @@ describe("parseSurface", () => {
         { who: { name: "Asha" }, "a/b": 3 },
       ),
     );
-    expect(words(s?.root ?? null)).toBe("Asha\n3");
+    expect(s?.root).toEqual({
+      kind: "column",
+      children: [
+        { kind: "text", text: "Asha", caption: false },
+        { kind: "text", text: "3", caption: false },
+        { kind: "text", text: "", caption: false },
+      ],
+    });
+  });
+
+  it("indexes an array only as RFC 6901 writes an index", () => {
+    const text = (path: string) => {
+      const s = parseSurface(
+        surface([{ id: "root", component: "Text", text: { "@path": path } }], {
+          xs: ["zero", "one"],
+        }),
+      );
+      return s?.root?.kind === "text" ? s.root.text : null;
+    };
+    expect(text("/xs/0")).toBe("zero");
+    expect(text("/xs/1")).toBe("one");
+    for (const odd of ["/xs/", "/xs/ 1", "/xs/1e0", "/xs/01", "/xs/-1", "/xs/+1"]) {
+      expect(text(odd), odd).toBe("");
+    }
+  });
+
+  it("reads a stored message once, however often it is drawn", () => {
+    const spec = surface([{ id: "root", component: "Divider" }]);
+    expect(parseSurface(spec)).toBe(parseSurface(spec));
+  });
+
+  it("asks with the first choice or field in the order drawn", () => {
+    const s = parseSurface(
+      surface([
+        { id: "root", component: "Column", children: ["card", "f"] },
+        { id: "card", component: "Card", child: "pick" },
+        { id: "pick", component: "ChoicePicker", label: "Pick", options: [] },
+        { id: "f", component: "TextField", label: "Why?" },
+      ]),
+    );
+    expect(s?.asks).toMatchObject({ kind: "choice", label: "Pick" });
   });
 
   it("asks with a field", () => {
@@ -94,6 +164,25 @@ describe("parseSurface", () => {
       }),
     );
     expect(s?.root).toEqual({ kind: "unknown", words: "Volume\nloud" });
+  });
+
+  it("keeps the lists and numbers of a part it does not know, read from the data model too", () => {
+    const s = parseSurface(
+      surface(
+        [
+          {
+            id: "root",
+            component: "Gauge",
+            title: "Spend",
+            stops: [10, 20],
+            series: [{ name: "A", values: { "@path": "/v" } }],
+            nested: { a: { b: { c: { d: { e: "too deep" } } } } },
+          },
+        ],
+        { v: [1, 2.5] },
+      ),
+    );
+    expect(s?.root).toEqual({ kind: "unknown", words: "Spend\n10, 20\nA 1, 2.5" });
   });
 
   it("draws nothing for a loop, a missing root or a tree too deep, rather than hanging", () => {
@@ -143,22 +232,41 @@ describe("the helpers", () => {
     expect([0, 1, 2].map((i) => numeric(rows, i))).toEqual([false, true, false]);
   });
 
+  it("sets numbers right in every usual form, and nothing that only holds digits", () => {
+    const one = (v: string) => numeric([[v]], 0);
+    for (const n of ["12", "-3.5", "1,234", "$1,234.50", "€ 12", "12%", "(40)", "−7", "2.5M"]) {
+      expect(one(n), n).toBe(true);
+    }
+    for (const t of [
+      "555 1234",
+      "10 20",
+      "1.2.3",
+      "12,34",
+      "1,2,3",
+      "1.234,5",
+      "3 weeks",
+      "v2",
+      "1-2",
+      "(40",
+      "40)",
+      "-(40)",
+    ]) {
+      expect(one(t), t).toBe(false);
+    }
+  });
+
   it("keys a choice by its surface, with no colon", () => {
     expect(choiceKey("r1:7")).toBe("choice-r1-7");
   });
 
   it("names the composer for the newest field until someone writes", () => {
-    const field = {
+    const c: Conversation = { ...empty, runs: { r1: runWith([fieldShown("When?")]) } };
+    expect(openField(c)).toEqual({
+      label: "When?",
+      id: "r1:c1",
       runId: "r1",
-      toolCallId: "c1",
-      agent: "hub",
-      surface: "r1:3",
-      spec: surface([{ id: "root", component: "TextField", label: "When?" }]),
       at: "2026-12-13T10:00:00Z",
-    };
-    const run = { id: "r1", shown: [field] } as unknown as Conversation["runs"][string];
-    const c: Conversation = { ...empty, runs: { r1: run } };
-    expect(openField(c)).toBe("When?");
+    });
     const later = {
       id: "m1",
       userId: "u",
@@ -174,22 +282,55 @@ describe("the helpers", () => {
 
   it("clips a long question to a label the composer can carry", () => {
     const long = `${"Which of these ".repeat(20)}dates?`;
-    const run = {
-      id: "r1",
-      shown: [
-        {
-          runId: "r1",
-          toolCallId: "c1",
-          agent: "hub",
-          surface: "r1:3",
-          spec: surface([{ id: "root", component: "TextField", label: long }]),
-          at: "2026-12-13T10:00:00Z",
-        },
-      ],
-    } as unknown as Conversation["runs"][string];
-    const label = openField({ ...empty, runs: { r1: run } }) ?? "";
+    const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } })?.label ?? "";
     expect(label.length).toBe(120);
     expect(label.endsWith("…")).toBe(true);
+  });
+
+  it("never clips an emoji in half", () => {
+    // 118 letters, then an emoji of two UTF-16 units where the cut falls.
+    const long = `${"a".repeat(118)}🙂${"b".repeat(10)}`;
+    const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } })?.label ?? "";
+    expect(label).toBe(`${"a".repeat(118)}🙂…`);
+    // No lone half of a pair: every high surrogate is followed by a low one.
+    expect(label).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it("answers the newer of two fields shown in the same millisecond", () => {
+    const at = (field: Shown, when: string, call: string): Shown => ({
+      ...field,
+      toolCallId: call,
+      at: when,
+    });
+    const c: Conversation = {
+      ...empty,
+      runs: {
+        r1: runWith([
+          at(fieldShown("Earlier?"), "2026-12-13T10:00:00.1234Z", "c1"),
+          at(fieldShown("Later?"), "2026-12-13T10:00:00.12345Z", "c2"),
+        ]),
+      },
+    };
+    expect(openField(c)?.label).toBe("Later?");
+    const said = {
+      id: "m1",
+      userId: "u",
+      text: "Friday",
+      files: [],
+      at: "2026-12-13T10:00:00.123451Z",
+      pending: false,
+      readBy: null,
+      choice: null,
+    };
+    expect(writtenSince({ ...c, said: { m1: said } }, "2026-12-13T10:00:00.12345Z")).toBe(true);
+  });
+
+  it("never clips a flag or a family joined by ZWJ in half", () => {
+    for (const whole of ["🇮🇳", "👩‍👩‍👧"]) {
+      const long = `${"a".repeat(118)}${whole}${"b".repeat(10)}`;
+      const label = openField({ ...empty, runs: { r1: runWith([fieldShown(long)]) } })?.label ?? "";
+      expect(label, whole).toBe(`${"a".repeat(118)}${whole}…`);
+    }
   });
 });
 
@@ -210,5 +351,50 @@ describe("time", () => {
     const c: Conversation = { ...empty, said: { m1: said } };
     expect(writtenSince(c, "2026-12-13T10:00:05Z")).toBe(true);
     expect(writtenSince(c, "2026-12-13T10:00:06Z")).toBe(false);
+  });
+});
+
+describe("what someone who cannot answer reads", () => {
+  const reader = (r: Partial<Reader>): Reader => ({
+    known: true,
+    held: "dashboard",
+    place: "",
+    mine: false,
+    ended: false,
+    owner: "meera@team.test",
+    ...r,
+  });
+  it.each<[string, Partial<Reader>, string]>([
+    ["nothing until it is known", { known: false, held: "nowhere" }, ""],
+    ["nothing for a channel not found", { held: "unknown" }, ""],
+    ["that no chat holds it", { held: "nowhere" }, "This conversation has no chat to answer in."],
+    [
+      "where a channel's is answered",
+      { held: "channel", place: "Slack" },
+      "Waiting for an answer in Slack. It can be answered only there.",
+    ],
+    [
+      "that a channel's was not answered, once the run ended",
+      { held: "channel", place: "Slack", ended: true },
+      "Not answered yet. It can be answered only in Slack.",
+    ],
+    ["what it takes, in their own", { mine: true }, "Answering takes run:write."],
+    [
+      "whose it is, in another member's",
+      {},
+      "Waiting for meera@team.test. It can be answered only in their conversation.",
+    ],
+    [
+      "that another member's was not answered, once the run ended",
+      { ended: true },
+      "Not answered yet. Only meera@team.test can answer, in their conversation.",
+    ],
+    [
+      "the person, when their name is not known",
+      { owner: null },
+      "Waiting for the person this conversation is with. It can be answered only in their conversation.",
+    ],
+  ])("says %s", (_, r, want) => {
+    expect(elsewhereText(reader(r), "run:write")).toBe(want);
   });
 });

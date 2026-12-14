@@ -411,6 +411,15 @@ func (c catalogue) callTool() Tool {
 		Description: "Run a tool found with " + c.search + ", by its name and arguments. " +
 			DescribeToolsName + " shows the arguments a tool takes.",
 		Schema: callSchema,
+		// A found tool runs beside others as it would called directly.
+		concurrentFor: func(raw json.RawMessage) bool {
+			name, args, err := parseCall(raw)
+			if err != nil {
+				return false
+			}
+			d, ok := c.tools[name]
+			return ok && d.tool.RunsConcurrently(args)
+		},
 		Result: func(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
 			name, args, err := parseCall(raw)
 			if err != nil {

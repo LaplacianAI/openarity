@@ -688,3 +688,32 @@ func TestFoundBySearchSaysWhatARunIsSent(t *testing.T) {
 		}
 	}
 }
+
+// A tool found by search runs beside others as it would called directly:
+// call_tool answers for the tool it is about to run, and for no other.
+func TestCallToolRunsConcurrentlyAsTheFoundToolWould(t *testing.T) {
+	t.Parallel()
+
+	d := large(&recorder{})
+	d.Tools[1].Concurrent = true
+	spec := found(t, Spec{Tools: []Tool{search()}, Discovery: d})
+	callTool := toolNamed(t, spec.Tools, CallToolName)
+
+	for _, c := range []struct {
+		args string
+		want bool
+	}{
+		{`{"name":"github__list_issues","arguments":{}}`, true},
+		{`{"name":"github__list_issues","arguments":"{}"}`, true},
+		{`{"name":"github__close_issue","arguments":{"n":1}}`, false},
+		{`{"name":"no_such_tool"}`, false},
+		{`not json`, false},
+	} {
+		if got := callTool.RunsConcurrently(json.RawMessage(c.args)); got != c.want {
+			t.Errorf("RunsConcurrently(%s) = %v, want %v", c.args, got, c.want)
+		}
+	}
+	if callTool.Concurrent {
+		t.Error("call_tool is marked Concurrent itself; it must answer per call")
+	}
+}

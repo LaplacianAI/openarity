@@ -285,3 +285,142 @@ func TestAListValueIsCleaned(t *testing.T) {
 		t.Errorf("message %s (%v), want the list cleaned", raw, err)
 	}
 }
+
+// chart is a Chart with these fields after its id and component.
+func chart(fields string) string {
+	return `{"components":[{"id":"root","component":"Chart",` + fields + `}]}`
+}
+
+func TestAChartBreakingARuleIsRefused(t *testing.T) {
+	five := strings.TrimSuffix(strings.Repeat(`{"name":"s%d","values":[1]},`, 5), ",")
+	five = fmt.Sprintf(five, 1, 2, 3, 4, 5)
+	cases := []struct{ name, in, want string }{
+		{"no kind", chart(`"categories":["a"],"series":[{"name":"s","values":[1]}]`), "kind is bar or line"},
+		{"a pie", chart(`"kind":"pie","categories":["a"],"series":[{"name":"s","values":[1]}]`), "kind is bar or line"},
+		{"no categories", chart(`"kind":"bar","series":[{"name":"s","values":[1]}]`), "takes categories"},
+		{"no series", chart(`"kind":"bar","categories":["a"]`), "1 to 4 series"},
+		{"a fifth series", chart(`"kind":"line","categories":["a"],"series":[` + five + `]`), "1 to 4 series"},
+		{"51 categories", chart(`"kind":"bar","categories":[` + strings.TrimSuffix(strings.Repeat(`"a",`, 51), ",") + `],"series":[{"name":"s","values":[1]}]`), "1 to 50 categories"},
+		{"a value that is text", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":["1"]}]`), "a Chart's value is a number"},
+		{"a value that is null", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[null]}]`), "item 1 of a list is null"},
+		{"values that are neither a list nor a pointer", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":5}]`), `want a list, or {"@path"`},
+		{"categories that are one string", chart(`"kind":"bar","categories":"a","series":[{"name":"s","values":[1]}]`), `want a list, or {"@path"`},
+		{"a value past 1e15", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1e16]}]`), "1e15 at most"},
+		{"a value far below zero", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[-1e308]}]`), "1e15 at most"},
+		{"a value past 1e15 from the data model", `{"components":[{"id":"root","component":"Chart","kind":"bar","categories":["a"],"series":[{"name":"s","values":{"@path":"/v"}}]}],"dataModel":{"v":[2e15]}}`, "1e15 at most"},
+		{"a blank category", chart(`"kind":"bar","categories":["a","  "],"series":[{"name":"s","values":[1,2]}]`), "one is blank"},
+		{"an empty category", chart(`"kind":"bar","categories":[""],"series":[{"name":"s","values":[1]}]`), "one is blank"},
+		{"two series one space apart", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1]},{"name":"s ","values":[2]}]`), "two series are called"},
+		{"a series name that forges a value", chart(`"kind":"bar","categories":["a"],"series":[{"name":"A 1, B","values":[1]},{"name":"A","values":[3]}]`), "no comma or colon"},
+		{"a series name with a colon", chart(`"kind":"bar","categories":["a"],"series":[{"name":"Mon: 5","values":[1]}]`), "no comma or colon"},
+		{"more values than categories", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1,2]}]`), "one value each"},
+		{"fewer values than categories", chart(`"kind":"bar","categories":["a","b"],"series":[{"name":"s","values":[1]}]`), "one value each"},
+		{"a series with no values", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s"}]`), "has no values"},
+		{"a series with no name", chart(`"kind":"bar","categories":["a"],"series":[{"values":[1]}]`), "needs a name"},
+		{"a name of hidden characters only", chart(`"kind":"bar","categories":["a"],"series":[{"name":"\u202e","values":[1]}]`), "needs a name"},
+		{"two series of one name", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1]},{"name":"s","values":[2]}]`), "two series are called"},
+		{"a series field it does not take", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1],"color":"red"}]`), "color"},
+		{"a unit of two lines", chart(`"kind":"bar","unit":"a\nb","categories":["a"],"series":[{"name":"s","values":[1]}]`), "unit is one line"},
+		{"a unit too long", chart(`"kind":"bar","unit":"` + strings.Repeat("u", 21) + `","categories":["a"],"series":[{"name":"s","values":[1]}]`), "unit is one line"},
+		{"a title too long", chart(`"kind":"bar","title":"` + strings.Repeat("t", 201) + `","categories":["a"],"series":[{"name":"s","values":[1]}]`), "200 at most"},
+		{"a category too long", chart(`"kind":"bar","categories":["` + strings.Repeat("c", 201) + `"],"series":[{"name":"s","values":[1]}]`), "a category is 200"},
+		{"categories of objects", chart(`"kind":"bar","categories":[{"x":1}],"series":[{"name":"s","values":[1]}]`), "table cell"},
+		{"a categories path to nothing", chart(`"kind":"bar","categories":{"@path":"/c"},"series":[{"name":"s","values":[1]}]`), "no list of names"},
+		{"a categories path to a string", `{"components":[{"id":"root","component":"Chart","kind":"bar","categories":{"@path":"/c"},"series":[{"name":"s","values":[1]}]}],"dataModel":{"c":"a"}}`, "no list of names"},
+		{"a categories path to a list of objects", `{"components":[{"id":"root","component":"Chart","kind":"bar","categories":{"@path":"/c"},"series":[{"name":"s","values":[1]}]}],"dataModel":{"c":[{"x":1}]}}`, "no list of names"},
+		{"a values path to text", `{"components":[{"id":"root","component":"Chart","kind":"bar","categories":["a"],"series":[{"name":"s","values":{"@path":"/v"}}]}],"dataModel":{"v":["1"]}}`, "no list of numbers"},
+		{"a Chart field on a Table", `{"components":[{"id":"root","component":"Table","columns":["a"],"rows":[["x"]],"kind":"bar"}]}`, "does not take kind"},
+		{"a variant on a Chart", chart(`"kind":"bar","variant":"stacked","categories":["a"],"series":[{"name":"s","values":[1]}]`), "does not take variant"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := Parse([]byte(c.in), dropHidden)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("Parse = %v, want an error containing %q", err, c.want)
+			}
+			if s.components != nil {
+				t.Error("a refused surface must come back empty")
+			}
+		})
+	}
+}
+
+func TestAChartAtEveryCapIsTaken(t *testing.T) {
+	cats := strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("é", 200)+`",`, 50), ",")
+	vals := strings.TrimSuffix(strings.Repeat(`-1.5e3,`, 50), ",")
+	var ss []string
+	for i := range 4 {
+		ss = append(ss, fmt.Sprintf(`{"name":"%s%d","values":[%s]}`, strings.Repeat("n", 199), i, vals))
+	}
+	in := chart(`"kind":"line","title":"` + strings.Repeat("t", 200) + `","unit":"` + strings.Repeat("u", 20) +
+		`","categories":[` + cats + `],"series":[` + strings.Join(ss, ",") + `]`)
+	if _, err := Parse([]byte(in), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAChartIsSaidAsItsNumbers(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{
+			"one series, a unit", chart(`"kind":"bar","title":"Spend by agent","unit":"USD","categories":["Researcher","Triage"],"series":[{"name":"Spend","values":[1140,412.5]}]`),
+			"Spend by agent (USD)\nResearcher: 1140\nTriage: 412.5",
+		},
+		{
+			"several series name each value", chart(`"kind":"line","title":"Runs","categories":[2025,2026],"series":[{"name":"Done","values":[3,4]},{"name":"Failed","values":[0,-1]}]`),
+			"Runs\n2025: Done 3, Failed 0\n2026: Done 4, Failed -1",
+		},
+		{
+			"a unit with no title", chart(`"kind":"bar","unit":"ms","categories":["p50"],"series":[{"name":"t","values":[12]}]`),
+			"(ms)\np50: 12",
+		},
+		{
+			"no title, no unit, and the largest value taken", chart(`"kind":"bar","categories":["a"],"series":[{"name":"t","values":[1e15]}]`),
+			"a: 1000000000000000",
+		},
+		{
+			"a zero is never signed", chart(`"kind":"bar","categories":["a","b"],"series":[{"name":"t","values":[-0,-1e15]}]`),
+			"a: 0\nb: -1000000000000000",
+		},
+		{
+			"a category cannot forge a line", chart(`"kind":"bar","categories":["a\nb: 99"],"series":[{"name":"t","values":[1]}]`),
+			"a b: 99: 1",
+		},
+		{
+			"from the data model", `{"components":[{"id":"root","component":"Chart","kind":"bar","title":{"@path":"/t"},"categories":{"@path":"/c"},"series":[{"name":"n","values":{"@path":"/v"}}]}],"dataModel":{"t":"Week","c":["Mon",true],"v":[1,2]}}`,
+			"Week\nMon: 1\ntrue: 2",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := mustParse(t, c.in).Plain(); got != c.want {
+				t.Errorf("Plain = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAChartComesBackInTheMessageAsWritten(t *testing.T) {
+	in := `{"components":[{"id":"root","component":"Chart","kind":"bar","title":"T","unit":"USD","categories":{"@path":"/c"},"series":[{"name":"a\u202e","values":[1.5,2]},{"name":"b","values":{"@path":"/v"}}]}],"dataModel":{"c":["x","y"],"v":[3,4]}}`
+	s, err := Parse([]byte(in), dropHidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := s.Message("call-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"components":[{"id":"root","component":"Chart","kind":"bar","title":"T","unit":"USD","categories":{"@path":"/c"},"series":[{"name":"a","values":[1.5,2]},{"name":"b","values":{"@path":"/v"}}]}]`
+	if !strings.Contains(string(raw), want) {
+		t.Errorf("message = %s\nwant it to hold %s", raw, want)
+	}
+	back, _, err := FromMessage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Plain() != s.Plain() {
+		t.Errorf("read back = %q, want %q", back.Plain(), s.Plain())
+	}
+	if got := back.Blocks(); len(got) != 1 || got[0].Kind != BlockText || got[0].Text != s.Plain() {
+		t.Errorf("Blocks = %+v, want one text block of its numbers", got)
+	}
+}

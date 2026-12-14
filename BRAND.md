@@ -196,6 +196,22 @@ Every role clears AA (4.5:1) everywhere it is used. Nothing here relies on
 AA-large, because a 3:1 colour used for a label rather than a heading is a
 failure nobody notices until someone reports it.
 
+### Chart series
+
+A chart's series take these four, in this order and never cycled: a fifth is
+another chart. They are not the palette's roles, because a chart that painted
+a series `ok` green would say it succeeded. Validated as adjacent pairs, for
+colour-blind and normal vision, against `bg` in each mode (the sheet a chart
+is drawn on); a series is never told by colour alone, so the dashboard names
+it in a legend and in a table.
+
+|Series|Dark|Light|
+|---|---|---|
+|`series-1`|`#4F8FD8`|`#2F6FB3`|
+|`series-2`|`#D9773C`|`#C8622A`|
+|`series-3`|`#1FAA92`|`#00917C`|
+|`series-4`|`#9D7BDD`|`#8A5CC2`|
+
 ### Terminals
 
 Colours are written as hex and degraded by the renderer — a 256-colour

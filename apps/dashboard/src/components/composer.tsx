@@ -6,7 +6,7 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useId, useState } from "react";
+import { useId, useState } from "react";
 
 import { type Progress, sendSessionMessage, startConversation } from "@/api";
 import type { Said } from "@/api/types";
@@ -22,17 +22,9 @@ import {
 import { useSendKeys } from "@/components/send-key";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
-import {
-  askProblem,
-  askRefusal,
-  choiceRefusal,
-  NOTHING_STORED,
-  Unanswered,
-  unansweredRefusal,
-} from "@/lib/ask";
+import { askProblem, askRefusal, Unanswered, unansweredRefusal } from "@/lib/ask";
 import { MAX_FILES, sendContent } from "@/lib/attach";
 import { fileSize } from "@/lib/format";
-import { choiceKey } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
 /** Where a message goes: a reply in a conversation, or the first of a new one, the builder's or the hub's. */
@@ -76,51 +68,6 @@ export function useSay(teamId: string, writes: Writes, onProgress?: Progress) {
     },
   });
   return mutation;
-}
-
-/** Taps on what runs show in a conversation: what is being sent, and what failed, by surface. */
-export type Choosing = {
-  choose: (ref: string, options: number[]) => void;
-  sending: Record<string, number[]>;
-  errors: Record<string, string>;
-};
-
-/**
- * Sends a tap on a surface as a message with its choice, under one key a
- * surface. It stays sending until the stream brings the message back, which
- * is what settles it; a refusal or a failed send says why and offers the
- * options again. Nothing is retried by itself.
- */
-export function useChoose(teamId: string, sessionId: string): Choosing {
-  const qc = useQueryClient();
-  const [sending, setSending] = useState<Record<string, number[]>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const fail = useCallback((ref: string, why: string) => {
-    setSending(({ [ref]: _, ...rest }) => rest);
-    setErrors((e) => ({ ...e, [ref]: why }));
-  }, []);
-  const choose = useCallback(
-    (ref: string, options: number[]) => {
-      setErrors(({ [ref]: _, ...rest }) => rest);
-      setSending((s) => ({ ...s, [ref]: options }));
-      sendSessionMessage(teamId, sessionId, {
-        key: choiceKey(ref),
-        choice: { surface: ref, options },
-      }).then(
-        (said) => {
-          if (said.message_id === NOTHING_STORED) {
-            fail(ref, choiceRefusal({ reason: said.unanswered ?? "" }));
-            return;
-          }
-          void qc.invalidateQueries({ queryKey: ["sessions", teamId] });
-          void qc.invalidateQueries({ queryKey: ["runs", teamId] });
-        },
-        (error: unknown) => fail(ref, choiceRefusal({ error })),
-      );
-    },
-    [qc, teamId, sessionId, fail],
-  );
-  return { choose, sending, errors };
 }
 
 export function Composer({

@@ -74,9 +74,6 @@ export function askRefusal(err: unknown): AskRefusal {
   };
 }
 
-/** The nil UUID: what `message_id` is when the brain refused a choice and stored nothing. */
-export const NOTHING_STORED = "00000000-0000-0000-0000-000000000000";
-
 /**
  * Why a tap on a surface was not sent, in the dashboard's words: a reason
  * the brain gave as it refused it, or the error the send failed with.
@@ -84,6 +81,9 @@ export const NOTHING_STORED = "00000000-0000-0000-0000-000000000000";
 export function choiceRefusal(why: { reason: string } | { error: unknown }): string {
   if ("reason" in why) {
     const r = why.reason;
+    // The brain's words for a tap it refused: notShown and notOffered in
+    // apps/brain/internal/gateway/choice.go. Each side has a test holding
+    // the words, so a change to one fails until the other follows.
     if (/nothing shown/i.test(r))
       return "Your choice was not sent: this conversation no longer shows that question.";
     if (/does not offer/i.test(r))
@@ -91,10 +91,20 @@ export function choiceRefusal(why: { reason: string } | { error: unknown }): str
     return `Your choice was not sent. ${unansweredRefusal(r).text}`;
   }
   const err = why.error;
-  if (err instanceof ApiError && err.status < 500) {
-    return `Your choice was not sent. ${askRefusal(err).text}`;
+  if (err instanceof ApiError) {
+    // What the brain's conversation route answers a write it refuses.
+    if (err.unauthenticated) return "Your choice was not sent: sign in again, then tap it again.";
+    if (err.status === 403) {
+      return "Your choice was not sent: only the person this conversation is with answers it, with run:write.";
+    }
+    // A channel's conversation, or a schedule's or a watcher's, which nobody writes in.
+    if (err.status === 409) {
+      return "Your choice was not sent: this conversation can't be answered from the dashboard.";
+    }
+    if (err.status < 500) return `Your choice was not sent. ${askRefusal(err).text}`;
   }
-  // It may have been stored before the answer was lost; the same key makes a
-  // second tap the same message, so tapping again is safe either way.
-  return "Your choice may not have been sent: the brain did not answer. Tap again; it is sent once.";
+  // It may have been stored before the answer was lost. The key is one a
+  // surface, so a second tap is the same message: if the first was stored,
+  // it stands, whichever option the second names.
+  return "Your choice may not have been sent: the brain did not answer. Tap it again; if the first went through, that one stands.";
 }

@@ -796,6 +796,48 @@ const UNKNOWN = {
   },
 };
 
+const chart = (fields: Record<string, unknown>) => ({
+  createSurface: { components: [{ id: "root", component: "Chart", ...fields }] },
+});
+
+const BARS = chart({
+  kind: "bar",
+  title: "Spend by agent, 1–14 December",
+  unit: "US dollars",
+  categories: ["Researcher", "Triage", "Digest", "Builder", "Watcher"],
+  series: [{ name: "Spend", values: [1140, 412.3, 286, 96, 58] }],
+});
+
+const GROUPED = chart({
+  kind: "bar",
+  title: "Runs this week, by outcome",
+  categories: ["Researcher", "Triage", "Digest"],
+  series: [
+    { name: "Succeeded", values: [42, 118, 14] },
+    { name: "Failed", values: [3, 9, 0] },
+  ],
+});
+
+const LINES = chart({
+  kind: "line",
+  title: "Tokens a day, by agent",
+  categories: Array.from({ length: 14 }, (_, i) => `${i + 1} Dec`),
+  series: [
+    {
+      name: "Researcher",
+      values: [38, 42, 35, 61, 72, 68, 40, 44, 81, 90, 77, 52, 64, 70].map((v) => v * 1000),
+    },
+    {
+      name: "Triage",
+      values: [22, 25, 24, 27, 26, 30, 28, 24, 29, 31, 30, 27, 26, 28].map((v) => v * 1000),
+    },
+    {
+      name: "Digest",
+      values: [12, 11, 14, 12, 13, 11, 12, 15, 13, 12, 14, 13, 12, 11].map((v) => v * 1000),
+    },
+  ],
+});
+
 function SurfaceDemo() {
   const yours = (extra: Partial<Extract<Answering, { kind: "yours" }>> = {}): Answering => ({
     kind: "yours",
@@ -863,6 +905,9 @@ function SurfaceDemo() {
       <State label="A field">{draw(DATE, yours())}</State>
       <State label="A long table">{draw(LONG_TABLE, yours())}</State>
       <State label="A part this dashboard does not know">{draw(UNKNOWN, yours())}</State>
+      <State label="A bar chart">{draw(BARS, yours())}</State>
+      <State label="Bars, two series">{draw(GROUPED, yours())}</State>
+      <State label="A line chart">{draw(LINES, yours())}</State>
     </Grid>
   );
 }

@@ -349,7 +349,10 @@ request for naming one is asked once more without it.
 
 `Pattern` is an interface, so you can register your own — or wrap a shipped one
 in your own policy — without changing the library. See
-[`examples/custom`](examples/custom) for one enforcing a token ceiling.
+[`examples/custom`](examples/custom) for one enforcing a token ceiling. A
+pattern with a loop of its own makes each turn's calls with
+`patterns.CallTools`, as the shipped ones do, so a tool marked `Concurrent`
+runs the same way in it.
 
 ## Tools and skills
 
@@ -463,6 +466,30 @@ rather than being made twice on a resume, so a gated tool parks the run from a
 script only when there is one; name it in `Direct` otherwise. The JavaScript that defines `tools`
 is the SDK's, the same for every engine; `codetest.Runtime` runs Go in its
 place, so the prelude itself is tested by a JavaScript engine's own tests.
+
+### Tools that run together
+
+A model often asks for several calls in one turn. They run one at a time,
+in order, unless their tools are marked `Concurrent`: calls next to each other
+whose tools are all marked start together, four at most, and their results
+come back in the order they were asked for. Any other call waits for the
+calls before it and keeps its place, so a tool with side effects never runs
+beside one that may depend on them. The model decides what depends on what:
+it asks for a call that needs another's result in a later turn. Mark only a
+tool that is safe to run beside itself, such as one that hands a task to
+another agent. The four are per turn: an agent whose tool runs another agent
+can have four running, each with four of its own.
+
+Every pattern makes its calls this way, and a resume puts a turn's results back
+in call order. Calls are said to start in call order, and each result is said
+as its call ends, so a batch's call and result events interleave. A tool that
+panics beside others panics in the pattern once the rest of its batch has
+ended, with the stack it panicked on. ReWOO runs its planned steps by the same
+rule, except that a step reading `#E` of a step in its own batch waits for that
+step; a step that suspends ends the run with `ErrCannotWait` after the rest of
+its batch has run, so running the plan again makes those steps again. A tool
+found by search keeps its mark when it is called through `call_tool`, and its
+events name it rather than `call_tool`.
 
 ### Tools that return files
 

@@ -525,8 +525,40 @@ func TestADelegatesReportSaysWhatItShowedOnAStream(t *testing.T) {
 	if !strings.Contains(out, "so do not tell them again:\n- Agent | Spent Triage | 12]") {
 		t.Errorf("result =\n%s\nwant the table in words", out)
 	}
-	if strings.Contains(out, "not") && strings.Contains(out, "a surface") {
-		t.Errorf("result =\n%s\nwant the unreadable one left out", out)
+	if got := toldLines(out); len(got) != 1 {
+		t.Errorf("told = %q, want the table alone: the unreadable one left out", got)
+	}
+}
+
+// toldLines is the report's list of what the person was told, one a line.
+func toldLines(out string) []string {
+	_, list, ok := strings.Cut(out, "so do not tell them again:\n")
+	if !ok {
+		return nil
+	}
+	var lines []string
+	for line := range strings.SplitSeq(list, "\n") {
+		if !strings.HasPrefix(line, "- ") {
+			break
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// A said event with no words, or a ui event with no spec, said nothing: the
+// report has no empty line for it.
+func TestADelegatesReportLeavesOutWhatSaidNothing(t *testing.T) {
+	f := newDelegateFixture()
+	f.store.said = []string{"", "the refund is issued", "  "}
+
+	out, err := f.invoke(t, toBilling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The report closes its bracket on the last line.
+	if got := toldLines(out); len(got) != 1 || got[0] != "- the refund is issued]" {
+		t.Errorf("told = %q, want the one thing said", got)
 	}
 }
 

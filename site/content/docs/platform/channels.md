@@ -594,8 +594,8 @@ has nowhere to send a question, so its runs never ask.
 
 ### Showing you a table or a choice
 
-Where a layout reads better than prose (a table, a list, a choice, a field to
-fill in) a run answering a channel or the dashboard shows it with its `show`
+Where a layout reads better than prose (a table, a chart, a list, a choice, a
+field to fill in) a run answering a channel or the dashboard shows it with its `show`
 tool. What it
 shows is checked before anything is sent: a small set of components in the
 [A2UI](https://a2ui.org) 1.0 format, with no HTML, script or address a client
@@ -607,7 +607,8 @@ several stays numbered, as Telegram has no checkboxes. WhatsApp sends its
 words as text and a choice of one as a poll; a choice of several stays
 numbered, since WhatsApp counts every tick as a vote. Tapping or voting is the
 same as typing the answer. A `custom` channel is sent the A2UI message to draw
-itself.
+itself. A chart, bars or a line, is drawn on the dashboard; a chat gets its
+numbers in words, a line a category.
 Every other channel, and a surface too big for one Slack message, gets it as
 text: one message of 4,000 characters at most (a channel's limit; the
 dashboard draws the surface whole), a delegate's under its agent's
@@ -648,7 +649,8 @@ channel's conversation or another member's, it is read-only and says who
 answers it and where. A conversation the API or the CLI began has no chat to
 choose in, so a run there shows a surface that asks nothing, and asks in
 words. A schedule's or a watcher's run, and the builder's, have no `show`.
-On the session's stream a surface is a `ui` event holding the A2UI message; `oa runs events` prints a line saying a surface was shown. An MCP
+On the session's stream a surface is a `ui` event holding the A2UI message;
+`oa runs events` prints a line saying a surface was shown. An MCP
 server's tool named `show` is unavailable to a run that holds this one, as
 with `reply` and `ask`.
 

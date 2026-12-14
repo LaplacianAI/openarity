@@ -1,6 +1,6 @@
 /**
  * A surface a run showed, as the dashboard draws it: the A2UI 1.0
- * createSurface the brain checked and stored, read into a tree of the nine
+ * createSurface the brain checked and stored, read into a tree of the ten
  * parts its catalogue holds.
  *
  * The brain refuses anything outside the catalogue before storing it, so
@@ -8,7 +8,8 @@
  * binding that finds nothing reads as nothing, and a tree that loops or runs
  * too deep stops rather than hangs. Pure.
  */
-import { atMs, type Conversation, type Shown } from "@/lib/session-stream";
+import type { Values } from "@/lib/chart";
+import { type Conversation, compareTimes, type Shown } from "@/lib/session-stream";
 
 export type Option = { label: string; value: string };
 
@@ -18,6 +19,15 @@ export type Part =
   | { kind: "card"; child: Part | null }
   | { kind: "divider" }
   | { kind: "table"; columns: string[]; rows: string[][] }
+  | {
+      kind: "chart";
+      /** Bars across, for names, or a line, over time. */
+      mark: "bar" | "line";
+      title: string;
+      unit: string;
+      categories: string[];
+      series: { name: string; values: Values }[];
+    }
   | { kind: "choice"; label: string; options: Option[]; multi: boolean }
   | { kind: "field"; label: string }
   | { kind: "unknown"; words: string };
@@ -35,8 +45,23 @@ const MAX_DEPTH = 8;
 
 type Raw = Record<string, unknown>;
 
+/**
+ * Surfaces already read, by the stored message: the stream redraws a
+ * conversation every frame, and a message once stored never changes.
+ */
+const read = new WeakMap<object, Surface | null>();
+
 /** Reads a stored createSurface message; null for anything that is not one. */
 export function parseSurface(spec: unknown): Surface | null {
+  if (typeof spec !== "object" || spec === null) return null;
+  const known = read.get(spec);
+  if (known !== undefined) return known;
+  const surface = parse(spec);
+  read.set(spec, surface);
+  return surface;
+}
+
+function parse(spec: object): Surface | null {
   const create = isObject(spec) ? spec.createSurface : undefined;
   if (!isObject(create) || !Array.isArray(create.components)) return null;
   const byId = new Map<string, Raw>();
@@ -44,15 +69,14 @@ export function parseSurface(spec: unknown): Surface | null {
     if (isObject(c) && typeof c.id === "string" && !byId.has(c.id)) byId.set(c.id, c);
   }
   const data = isObject(create.dataModel) ? create.dataModel : {};
-  let asks: Asks | null = null;
 
-  const read = (id: unknown, above: Set<string>): Part | null => {
+  const part = (id: unknown, above: Set<string>): Part | null => {
     if (typeof id !== "string" || above.has(id) || above.size >= MAX_DEPTH) return null;
     const c = byId.get(id);
     if (!c) return null;
     const under = new Set(above).add(id);
     const kids = (ids: unknown) =>
-      Array.isArray(ids) ? ids.map((k) => read(k, under)).filter((p): p is Part => p !== null) : [];
+      Array.isArray(ids) ? ids.map((k) => part(k, under)).filter((p): p is Part => p !== null) : [];
     const str = (v: unknown) => bound(v, data);
     switch (c.component) {
       case "Text":
@@ -64,7 +88,7 @@ export function parseSurface(spec: unknown): Surface | null {
       case "List":
         return { kind: "list", children: kids(c.children) };
       case "Card":
-        return { kind: "card", child: read(c.child, under) };
+        return { kind: "card", child: part(c.child, under) };
       case "Divider":
         return { kind: "divider" };
       case "Table":
@@ -75,8 +99,22 @@ export function parseSurface(spec: unknown): Surface | null {
             ? c.rows.map((r) => (Array.isArray(r) ? r.map(cellText) : []))
             : [],
         };
-      case "ChoicePicker": {
-        const part: Asks = {
+      case "Chart":
+        return {
+          kind: "chart",
+          mark: c.kind === "line" ? "line" : "bar",
+          title: str(c.title),
+          unit: typeof c.unit === "string" ? c.unit : "",
+          categories: list(c.categories, data).map(cellText),
+          series: Array.isArray(c.series)
+            ? c.series.filter(isObject).map((s) => ({
+                name: typeof s.name === "string" ? s.name : "",
+                values: list(s.values, data).map((v) => (typeof v === "number" ? v : null)),
+              }))
+            : [],
+        };
+      case "ChoicePicker":
+        return {
           kind: "choice",
           label: str(c.label),
           options: Array.isArray(c.options)
@@ -87,45 +125,39 @@ export function parseSurface(spec: unknown): Surface | null {
             : [],
           multi: c.variant === "multipleSelection",
         };
-        asks ??= part;
-        return part;
-      }
-      case "TextField": {
-        const part: Asks = { kind: "field", label: str(c.label) };
-        asks ??= part;
-        return part;
-      }
+      case "TextField":
+        return { kind: "field", label: str(c.label) };
       default:
         return { kind: "unknown", words: wordsOf(c, data) };
     }
   };
 
-  const root = read("root", new Set());
-  return { root, asks };
+  const root = part("root", new Set());
+  return { root, asks: firstAsk(root) };
 }
 
-/** Everything a part says, in order: for a reader, a label, or a part drawn as words. */
-export function words(p: Part | null): string {
-  if (!p) return "";
+/**
+ * The first choice or field in the tree, in the order it is drawn: what the
+ * person's next message answers. The brain allows one a surface.
+ */
+function firstAsk(p: Part | null): Asks | null {
+  if (!p) return null;
   switch (p.kind) {
-    case "text":
-      return p.text;
+    case "choice":
+    case "field":
+      return p;
     case "column":
     case "row":
     case "list":
-      return p.children.map(words).filter(Boolean).join("\n");
+      for (const c of p.children) {
+        const a = firstAsk(c);
+        if (a) return a;
+      }
+      return null;
     case "card":
-      return words(p.child);
-    case "divider":
-      return "";
-    case "table":
-      return [p.columns, ...p.rows].map((r) => r.join(" | ")).join("\n");
-    case "choice":
-      return [p.label, ...p.options.map((o) => o.label)].filter(Boolean).join("\n");
-    case "field":
-      return p.label;
-    case "unknown":
-      return p.words;
+      return firstAsk(p.child);
+    default:
+      return null;
   }
 }
 
@@ -146,7 +178,15 @@ export function numeric(rows: string[][], col: number): boolean {
   return any;
 }
 
-const NUMBER = /^[-+−(]?[$€£¥₹]?\s?\d[\d,.\s]*[%)]?[kKmMbB]?$/;
+/**
+ * One number: a currency, digits grouped by commas in threes, a fraction,
+ * then a percent or a k/M/B, signed, or in brackets as accounts write a
+ * negative. Not two numbers with a space between, which is a phone number or
+ * a range, not "1.2.3", a version, and not a number grouped as some
+ * languages do, "1.234,5" or "1 234", which is set as words are.
+ */
+const AMOUNT = String.raw`[$€£¥₹]?\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?[kKmMbB]?`;
+const NUMBER = new RegExp(String.raw`^(?:\(${AMOUNT}\)|[-+−]?${AMOUNT})$`);
 
 /** A string as a part takes it: a literal, or `{"@path": "/pointer"}` into the data model. */
 function bound(v: unknown, data: Raw): string {
@@ -155,18 +195,27 @@ function bound(v: unknown, data: Raw): string {
   return "";
 }
 
+/** A list as a Chart takes it: written out, or `{"@path": "/pointer"}` to one in the data model. */
+function list(v: unknown, data: Raw): unknown[] {
+  const found = isObject(v) && typeof v["@path"] === "string" ? pointer(data, v["@path"]) : v;
+  return Array.isArray(found) ? found : [];
+}
+
 /** RFC 6901: "/a/b" is data.a.b, with ~1 for "/" and ~0 for "~". */
 function pointer(data: unknown, path: string): unknown {
   if (!path.startsWith("/")) return undefined;
   let at: unknown = data;
   for (const raw of path.slice(1).split("/")) {
     const key = raw.replaceAll("~1", "/").replaceAll("~0", "~");
-    if (Array.isArray(at)) at = at[Number(key)];
+    if (Array.isArray(at)) at = INDEX.test(key) ? at[Number(key)] : undefined;
     else if (isObject(at)) at = Object.hasOwn(at, key) ? at[key] : undefined;
     else return undefined;
   }
   return at;
 }
+
+/** An array index as RFC 6901 writes it: no sign, no space, no leading zero. */
+const INDEX = /^(?:0|[1-9]\d*)$/;
 
 function cellText(v: unknown): string {
   if (typeof v === "string") return v;
@@ -174,48 +223,134 @@ function cellText(v: unknown): string {
   return "";
 }
 
-/** A part this dashboard does not know, as the words its strings hold. */
+/**
+ * A part this dashboard does not know, as the words and numbers it holds: a
+ * line a field, a list's items after one another, so a newer part's numbers
+ * are not lost on a page left open across an upgrade.
+ */
 function wordsOf(c: Raw, data: Raw): string {
   return Object.entries(c)
     .filter(([k]) => k !== "id" && k !== "component")
-    .map(([, v]) => bound(v, data))
+    .map(([, v]) => said(v, data, 0))
     .filter(Boolean)
     .join("\n");
+}
+
+/** Deeper than this a part's fields are not read further. */
+const WORDS_DEPTH = 4;
+
+function said(v: unknown, data: Raw, depth: number): string {
+  if (depth > WORDS_DEPTH) return "";
+  if (isObject(v) && typeof v["@path"] === "string") {
+    const found = pointer(data, v["@path"]);
+    return Array.isArray(found) ? said(found, data, depth + 1) : cellText(found);
+  }
+  const parts = Array.isArray(v) ? v : isObject(v) ? Object.values(v) : null;
+  if (!parts) return cellText(v);
+  return parts
+    .map((x) => said(x, data, depth + 1))
+    .filter(Boolean)
+    .join(Array.isArray(v) ? ", " : " ");
 }
 
 function isObject(v: unknown): v is Raw {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** A field the composer answers: its question, which surface asked it, and when. */
+export type OpenField = { label: string; id: string; runId: string; at: string };
+
 /**
- * The field the composer answers now: the label of the newest surface shown,
- * when it asks with a field and nobody has written since. Null otherwise.
+ * The field the composer answers now: the newest surface shown, when it asks
+ * with a field and nobody has written since. Null otherwise.
  */
-export function openField(c: Conversation): string | null {
+export function openField(c: Conversation): OpenField | null {
   let newest: Shown | null = null;
   for (const r of Object.values(c.runs)) {
-    for (const s of r.shown) if (!newest || atMs(s.at) > atMs(newest.at)) newest = s;
+    for (const s of r.shown) if (!newest || compareTimes(s.at, newest.at) > 0) newest = s;
   }
   if (!newest || writtenSince(c, newest.at)) return null;
   const asks = parseSurface(newest.spec)?.asks;
-  return asks?.kind === "field" ? clip(asks.label) || "the question above" : null;
+  if (asks?.kind !== "field") return null;
+  return {
+    label: clip(asks.label) || "the question above",
+    id: `${newest.runId}:${newest.toolCallId}`,
+    runId: newest.runId,
+    at: newest.at,
+  };
 }
 
 /** The most of a field's question the composer names: a label, not the question whole. */
 const FIELD_LABEL = 120;
 
+/** Made when first needed: a browser without Intl.Segmenter still loads the page. */
+let graphemes: Intl.Segmenter | null | undefined;
+
+function characters(s: string): string[] {
+  if (graphemes === undefined) {
+    graphemes =
+      typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+        : null;
+  }
+  // Without it, code points: an emoji whole, though a flag may be cut.
+  return graphemes ? Array.from(graphemes.segment(s), (g) => g.segment) : [...s];
+}
+
+/**
+ * Counted in characters as a person sees them, graphemes, so an emoji, a
+ * flag or a family joined by ZWJ is never cut in half.
+ */
 function clip(s: string): string {
-  const t = s.replace(/\s+/g, " ").trim();
-  return t.length > FIELD_LABEL ? `${t.slice(0, FIELD_LABEL - 1).trimEnd()}…` : t;
+  const t = characters(s.replace(/\s+/g, " ").trim());
+  if (t.length <= FIELD_LABEL) return t.join("");
+  return `${t
+    .slice(0, FIELD_LABEL - 1)
+    .join("")
+    .trimEnd()}…`;
 }
 
 /** Whether anyone has written in the conversation after `at`. */
 export function writtenSince(c: Conversation, at: string): boolean {
-  const t = atMs(at);
-  return Object.values(c.said).some((m) => atMs(m.at) > t);
+  return Object.values(c.said).some((m) => compareTimes(m.at, at) > 0);
 }
 
 /** The key a choice on a surface is sent under: one a surface, so a double tap is one message. */
 export function choiceKey(ref: string): string {
   return `choice-${ref.replaceAll(":", "-")}`;
+}
+
+/** Who the reader is to a conversation, for what they read where they cannot answer. */
+export type Reader = {
+  /** Whose the conversation is and what the reader may do has loaded. */
+  known: boolean;
+  /** Where it is held: on no channel, the dashboard, another channel, or a channel not found. */
+  held: "nowhere" | "dashboard" | "channel" | "unknown";
+  /** The channel's platform or name, for "in Telegram". */
+  place: string;
+  /** The conversation is the reader's own. */
+  mine: boolean;
+  /** No run is at work or waiting on it. */
+  ended: boolean;
+  /** Whose conversation it is, by email or subject, when known. */
+  owner: string | null;
+};
+
+/**
+ * What someone who cannot answer a surface reads in place of its controls:
+ * who answers it and where, or why nobody can. Nothing until it is known.
+ */
+export function elsewhereText(r: Reader, permission: string): string {
+  if (!r.known || r.held === "unknown") return "";
+  if (r.held === "nowhere") return "This conversation has no chat to answer in.";
+  if (r.held === "channel") {
+    return r.ended
+      ? `Not answered yet. It can be answered only in ${r.place}.`
+      : `Waiting for an answer in ${r.place}. It can be answered only there.`;
+  }
+  if (r.mine) return `Answering takes ${permission}.`;
+  const owner = r.owner ?? "the person this conversation is with";
+  return r.ended
+    ? `Not answered yet. Only ${owner} can answer, in their conversation.`
+    : `Waiting for ${owner}. It can be answered only in their conversation.`;
 }

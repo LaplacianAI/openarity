@@ -96,8 +96,8 @@ What the dashboard does today, and must keep doing through any redesign:
   said, and each run's thinking, tool calls, handed work and answer) and its
   attachments, read the session's runs, follow a run's event stream, cancel a
   run. Write in your own conversation on the dashboard; start a new one from
-  any conversation. What a run shows beyond words (a table, a list, a choice,
-  a field) is drawn in the conversation; in your own, a tap answers a choice
+  any conversation. What a run shows beyond words (a table, a chart, a list,
+  a choice, a field) is drawn in the conversation; in your own, a tap answers a choice
   and your next message a field, and elsewhere it says who answers and where.
 - **Agents:** define, replace (a whole PUT), delete; grant MCP servers and
   skills from the same team.

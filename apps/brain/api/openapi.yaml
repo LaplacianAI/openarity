@@ -1492,7 +1492,7 @@ paths:
         them while it works is `said`. A run that asks them something it
         cannot go on without says so in `asked`, waits in `run_waiting`, its
         `reason` `question`, and hears how it ended in `answered`. Something
-        it shows them beyond words, a table, a list, a choice or a field, is
+        it shows them beyond words, a table, a chart, a list, a choice or a field, is
         `ui`: one A2UI 1.0 message.
         Events the catalog has no kind for are `custom`, named by the kind
         the run recorded. The stream does not end: it follows the
@@ -7263,7 +7263,7 @@ components:
     SessionEventUi:
       type: object
       description: |
-        The data of a `ui` frame on a session's stream. A run showing the person something beyond words with `show`: `spec` is one A2UI 1.0 message, a `createSurface` whose `catalogId` is `urn:openarity:a2ui:catalog:1` (the basic catalog's Text, Row, Column, Card, List, Divider, ChoicePicker and TextField, and Table), checked by the brain before it is stored. `agent` is the agent of the run that showed it, which for a delegate is not the one answering. The dashboard draws it, and on a channel it is also posted: Slack, Telegram and WhatsApp draw it, a custom channel's reply carries it as `surface`, and other channels are sent it as text. A schedule's or a watcher's run shows none. A choice or a field, one at most, is answered by the person's next message, or by a tap or a vote on the choice where the channel draws one.
+        The data of a `ui` frame on a session's stream. A run showing the person something beyond words with `show`: `spec` is one A2UI 1.0 message, a `createSurface` whose `catalogId` is `urn:openarity:a2ui:catalog:1` (the basic catalog's Text, Row, Column, Card, List, Divider, ChoicePicker and TextField, and Table and Chart, a bar or line chart of at most 4 series and 50 categories), checked by the brain before it is stored. A channel that draws no chart is sent its numbers in words, a line a category. `agent` is the agent of the run that showed it, which for a delegate is not the one answering. The dashboard draws it, and on a channel it is also posted: Slack, Telegram and WhatsApp draw it, a custom channel's reply carries it as `surface`, and other channels are sent it as text. A schedule's or a watcher's run shows none, and in a session with no channel, which the API or the CLI began, a run shows nothing that asks: nobody there could tap or fill it in. A choice or a field, one at most, is answered by the person's next message, or by a tap or a vote on the choice where the channel draws one.
       required: [tool_call_id, agent, spec]
       properties:
         at:
