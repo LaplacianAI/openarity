@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -352,6 +353,16 @@ func TestTheSpecDescribesTheStreamCatalog(t *testing.T) {
 		sort.Strings(wantReq)
 		if !slices.Equal(gotReq, wantReq) {
 			t.Errorf("%s requires %v, the catalog's %s requires %v", specName, gotReq, kind, wantReq)
+		}
+		// A field's values are held to the same enum and pattern on both
+		// sides, so a client validating by either takes the same frames.
+		for field, w := range want.Properties {
+			g := got.Properties[field]
+			for _, rule := range []string{"enum", "pattern"} {
+				if fmt.Sprint(g[rule]) != fmt.Sprint(w[rule]) {
+					t.Errorf("%s.%s has %s %v, the catalog's has %v", specName, field, rule, g[rule], w[rule])
+				}
+			}
 		}
 	}
 	for _, k := range stream.Kinds() {

@@ -23,11 +23,26 @@ func told() tool {
 	}}
 }
 
+// extensionsTold is the extensions a client said it supports when it
+// connected to a server with told, as JSON: "" for none.
+func extensionsTold(t *testing.T, s *Session) string {
+	t.Helper()
+	got, err := find(t, s, "s__told")(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var caps struct {
+		Extensions json.RawMessage `json:"extensions"`
+	}
+	if err := json.Unmarshal([]byte(got), &caps); err != nil {
+		t.Fatal(err)
+	}
+	return string(caps.Extensions)
+}
+
 // A client says which extensions it supports when it connects, so a server
 // offers what one adds, such as a tool's screen, only to a client that can
-// show it. Naming some drops the SDK's default that roots say when they
-// change, as this client lists none and the protocol deprecates them;
-// naming none says the SDK's default alone.
+// show it; naming none says none.
 func TestTheExtensionsNamedAreSaidAtConnect(t *testing.T) {
 	url := serve(t, told())
 	for name, tc := range map[string]struct {
@@ -36,50 +51,57 @@ func TestTheExtensionsNamedAreSaidAtConnect(t *testing.T) {
 	}{
 		"one": {
 			map[string]map[string]any{uiExtension: {"mimeTypes": []string{"text/html;profile=mcp-app"}}},
-			`{"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}},"roots":{}}`,
+			`{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}`,
 		},
-		"one with no settings": {
-			map[string]map[string]any{uiExtension: nil},
-			`{"extensions":{"io.modelcontextprotocol/ui":{}},"roots":{}}`,
-		},
-		"none": {nil, `{"roots":{"listChanged":true}}`},
+		"one with no settings": {map[string]map[string]any{uiExtension: nil}, `{"io.modelcontextprotocol/ui":{}}`},
+		"none":                 {nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := find(t, connect(t, Server{Name: "s", URL: url, Extensions: tc.extensions}), "s__told")(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != tc.want {
-				t.Errorf("the server was told\n%s\nwant\n%s", got, tc.want)
+			if got := extensionsTold(t, connect(t, Server{Name: "s", URL: url, Extensions: tc.extensions})); got != tc.want {
+				t.Errorf("the server was told %s, want %s", got, tc.want)
 			}
 		})
 	}
 }
 
-// The settings are copied as Connect reads them: a caller changing its map
-// afterwards changes nothing the session holds or said.
-func TestTheExtensionsSettingsAreCopied(t *testing.T) {
-	settings := map[string]any{"mimeTypes": []string{"text/html;profile=mcp-app"}}
+// The settings are copied whole as Connect reads them: a caller changing
+// its map afterwards, at any depth, changes nothing sent.
+func TestTheExtensionsSettingsAreCopiedWhole(t *testing.T) {
+	types := []any{"text/html;profile=mcp-app"}
+	settings := map[string]any{"mimeTypes": types}
 	s := connect(t, Server{Name: "s", URL: serve(t, told()), Extensions: map[string]map[string]any{uiExtension: settings}})
-	settings["mimeTypes"] = []string{"text/plain"}
-	got, err := find(t, s, "s__told")(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(got, "text/html;profile=mcp-app") {
+	types[0] = "text/plain"
+	settings["added"] = true
+	if got := extensionsTold(t, s); got != `{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}` {
 		t.Errorf("the server was told %s", got)
 	}
 }
 
-// viewAnswer is a tool answering with text, structured content and _meta, as
-// a tool with a screen does for its view; pad makes its text that long.
-func viewAnswer(isError bool, pad int) sdk.ToolHandler {
+// Settings that cannot be sent, as they do not encode as JSON, are refused
+// at Connect, naming the extension.
+func TestSettingsThatCannotBeSentAreRefused(t *testing.T) {
+	_, err := Connect(t.Context(), Server{Name: "s", URL: serve(t, told()), Extensions: map[string]map[string]any{uiExtension: {"f": func() {}}}})
+	if err == nil || !strings.Contains(err.Error(), uiExtension) {
+		t.Errorf("Connect = %v, want refused naming the extension", err)
+	}
+}
+
+// answerOf is what viewAnswer answers: its tool's own error, and how much
+// longer its text is.
+type answerOf struct {
+	isError bool
+	pad     int
+}
+
+// viewAnswer is a tool answering with text, structured content and _meta,
+// as a tool with a screen does for its view.
+func viewAnswer(a answerOf) sdk.ToolHandler {
 	return func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{
-			Content:           []sdk.Content{&sdk.TextContent{Text: "3 open" + strings.Repeat(" ", pad)}},
+			Content:           []sdk.Content{&sdk.TextContent{Text: "3 open" + strings.Repeat(" ", a.pad)}},
 			StructuredContent: map[string]any{"open": 3},
 			Meta:              sdk.Meta{"trace": "t1"},
-			IsError:           isError,
+			IsError:           a.isError,
 		}, nil
 	}
 }
@@ -97,7 +119,7 @@ type sentAnswer struct {
 func TestCallToolAnswersAsARunReadsItAndAsSent(t *testing.T) {
 	for name, bare := range map[string]bool{"prefixed": false, "bare": true} {
 		t.Run(name, func(t *testing.T) {
-			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(false, 0)}), Bare: bare})
+			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(answerOf{})}), Bare: bare})
 			c, err := s.CallTool(t.Context(), "count", json.RawMessage(`{}`))
 			if err != nil {
 				t.Fatal(err)
@@ -125,13 +147,16 @@ func TestCallToolAnswersAsARunReadsItAndAsSent(t *testing.T) {
 // A tool's own error is an error, as for a run, and the server's answer is
 // still handed back whole, so a view can show it.
 func TestCallToolHandsBackAToolsOwnError(t *testing.T) {
-	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(true, 0)})})
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(answerOf{isError: true})})})
 	c, err := s.CallTool(t.Context(), "count", nil)
 	if err == nil || err.Error() != "3 open" {
 		t.Errorf("err = %v, want the tool's text", err)
 	}
 	var got sentAnswer
-	if json.Unmarshal(c.Raw, &got) != nil || !got.IsError {
+	if err := json.Unmarshal(c.Raw, &got); err != nil {
+		t.Fatalf("Raw = %s: %v", c.Raw, err)
+	}
+	if !got.IsError {
 		t.Errorf("Raw = %s, want the error as sent", c.Raw)
 	}
 	if c.Result.Output != "" {
@@ -143,7 +168,7 @@ func TestCallToolHandsBackAToolsOwnError(t *testing.T) {
 // server does not offer (a name given prefixed is one), arguments that are
 // not an object, a call whose context has ended.
 func TestCallToolRefusesWhatCannotBeCalled(t *testing.T) {
-	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(false, 0)})})
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(answerOf{})})})
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	for name, tc := range map[string]struct {
@@ -175,20 +200,41 @@ func TestAnAnswerTooLargeIsNotHandedBack(t *testing.T) {
 	for name, isError := range map[string]bool{"a success": false, "an error": true} {
 		t.Run(name, func(t *testing.T) {
 			k := &fakeKeeper{}
-			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(isError, MaxRawBytes)}), Keep: k})
+			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(answerOf{isError: isError, pad: MaxRawBytes})}), Keep: k})
 			c, err := s.CallTool(t.Context(), "big", nil)
 			if !errors.Is(err, ErrRawTooLarge) {
 				t.Errorf("err = %v, want ErrRawTooLarge", err)
 			}
-			if c.Raw != nil || c.Result.Output != "" || len(k.files) != 0 {
-				t.Errorf("handed back %d bytes, %q, kept %d", len(c.Raw), c.Result.Output, len(k.files))
+			if c.Raw != nil || c.Result.Output != "" {
+				t.Errorf("handed back %d bytes and %q", len(c.Raw), c.Result.Output)
+			}
+			if len(k.files) != 0 {
+				t.Errorf("kept %d files", len(k.files))
 			}
 		})
 	}
-	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(false, MaxRawBytes)})})
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(answerOf{pad: MaxRawBytes})})})
 	got, err := find(t, s, "s__big")(t.Context(), nil)
 	if err != nil || !strings.HasPrefix(got, "3 open") {
 		t.Errorf("a run's call = %d bytes, %v", len(got), err)
+	}
+}
+
+// A file a run's call passes on is handed back whole to CallTool too: the
+// cap is above the most a run's call passes on, once base64 has grown it.
+func TestWhatARunsCallPassesOnIsHandedBackWhole(t *testing.T) {
+	big := make([]byte, MaxImageBytes)
+	copy(big, pngBytes)
+	image := func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.ImageContent{Data: big, MIMEType: "image/png"}}}, nil
+	}
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "snap", handler: image})})
+	c, err := s.CallTool(t.Context(), "snap", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Result.Attach) != 1 || len(c.Raw) < MaxImageBytes {
+		t.Errorf("attached %d, Raw %d bytes", len(c.Result.Attach), len(c.Raw))
 	}
 }
 
@@ -255,16 +301,44 @@ func TestAResourceIsReadWithItsMeta(t *testing.T) {
 	}
 }
 
-// A resource the server does not have is an error naming it; one past
-// MaxResourceBytes is refused.
-func TestAResourceNotReadIsAnError(t *testing.T) {
+// A content the server sends as null is skipped, not read as an empty one.
+func TestANullContentIsSkipped(t *testing.T) {
+	got, err := connect(t, raw(t, "plain")).ReadResource(t.Context(), "ui://a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Text != "x" {
+		t.Errorf("ReadResource = %+v, want the one content", got)
+	}
+}
+
+// A resource the server does not have is an error naming it.
+func TestAResourceThatIsNotThereIsAnError(t *testing.T) {
 	url := serveResource(t, "ui://a", &sdk.ResourceContents{URI: "ui://a", Text: "x"})
 	if _, err := connect(t, Server{Name: "s", URL: url}).ReadResource(t.Context(), "ui://b"); err == nil || !strings.Contains(err.Error(), "ui://b") {
 		t.Errorf("err = %v, want one naming ui://b", err)
 	}
-	half := strings.Repeat("x", MaxResourceBytes/2+1)
-	url = serveResource(t, "ui://big", &sdk.ResourceContents{URI: "ui://big", Text: half}, &sdk.ResourceContents{URI: "ui://big", Text: half})
-	if got, err := connect(t, Server{Name: "s", URL: url}).ReadResource(t.Context(), "ui://big"); !errors.Is(err, ErrResourceTooLarge) || got != nil {
-		t.Errorf("ReadResource = %d contents, %v; want ErrResourceTooLarge", len(got), err)
+}
+
+// MaxResourceBytes counts every content's text, bytes and _meta together:
+// a resource of exactly that many is read, and one byte more of any of
+// them is refused.
+func TestAResourceIsReadToItsCap(t *testing.T) {
+	const meta = `{"k":"v"}`
+	contents := func(extra int) []*sdk.ResourceContents {
+		blob := 1 << 20
+		text := MaxResourceBytes - blob - len(meta) + extra
+		return []*sdk.ResourceContents{
+			{URI: "ui://big", Text: strings.Repeat("x", text)},
+			{URI: "ui://big#b", Blob: make([]byte, blob), Meta: sdk.Meta{"k": "v"}},
+		}
+	}
+	got, err := connect(t, Server{Name: "s", URL: serveResource(t, "ui://big", contents(0)...)}).ReadResource(t.Context(), "ui://big")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("at the cap: %d contents, %v", len(got), err)
+	}
+	got, err = connect(t, Server{Name: "s", URL: serveResource(t, "ui://big", contents(1)...)}).ReadResource(t.Context(), "ui://big")
+	if !errors.Is(err, ErrResourceTooLarge) || got != nil {
+		t.Errorf("a byte past it: %d contents, %v; want ErrResourceTooLarge", len(got), err)
 	}
 }

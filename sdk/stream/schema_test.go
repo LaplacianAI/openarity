@@ -169,6 +169,8 @@ func TestTheSchemaChecksRefuseWhatTheSchemaDoes(t *testing.T) {
 		"a status not in the enum": {"app_called", "status", "maybe"},
 		"a page not a SHA-256":     {"app", "page", "abc"},
 		"an object for a string":   {"app", "tool", map[string]any{}},
+		"a null for a string":      {"app", "tool", nil},
+		"a string for an object":   {"app", "csp", "connect-src *"},
 	} {
 		var p property
 		if err := json.Unmarshal(all[tc.kind].Properties[tc.field], &p); err != nil {
