@@ -456,12 +456,6 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	if err != nil {
 		return "", "", err
 	}
-	// A run a person's message started opens with a line; one resumed by an
-	// answer, an approval or a restart has been heard from already.
-	if nudger.opens() && !resuming {
-		e.quiet.opening(row.RootRunID)
-	}
-
 	runner, streams := e.runner, false
 	if e.streamer != nil && streamsText(row) {
 		runner, streams = e.streamer, true
@@ -508,8 +502,21 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	// A script's calls are kept, so a resume after the worker stops during
 	// one tells the model what it did.
 	runCtx := agent.WithCallJournal(withSession(ctx, row.SessionID), journal{store: e.store, run: row.ID})
+	// A run a person's message started opens with a line, sent by the brain
+	// beside the loop once there is a loop to tell; one resumed by an
+	// answer, an approval or a restart has been heard from already. Its
+	// prompt is read before the loop has msgs. For a run that is not
+	// resuming, begin ends msgs with the task's own message (firstMessage),
+	// which the prompt takes from row.Input instead.
+	opening := ""
+	if rec.beside != nil && nudger.opens() && !resuming && len(msgs) > 0 {
+		opening = openPrompt(row.Input, msgs[:len(msgs)-1])
+	}
 	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, rec.events)
 	rec.lines.hold(run)
+	if opening != "" {
+		rec.beside.open(opening, nudger.heard)
+	}
 	if until, ok := ctx.Deadline(); ok {
 		clock := time.AfterFunc(time.Until(until)-timeWrapBefore, func() {
 			if rec.lines.wrap(timeWrapUp) {
@@ -548,6 +555,8 @@ type recording struct {
 	events chan agent.Event
 	lines  *softLines
 	calls  *busyCalls
+	// beside is the root's requests beside its loop, nil for a run with none.
+	beside *beside
 	// end stops the side answers and waits for them, then closes the
 	// recorder, which they write through, waits for it, and takes the run
 	// out of the executor's registries. Calls after the first do nothing.
@@ -568,9 +577,9 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	e.busy.Store(row.ID, calls)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
 		streams, tell, events, notes, stop, calls)
-	stopAside := e.startAside(withSession(ctx, row.SessionID), row, built, lines)
-	return &recording{events: events, lines: lines, calls: calls, end: sync.OnceFunc(func() {
-		stopAside()
+	side := e.startAside(withSession(ctx, row.SessionID), row, built, lines)
+	return &recording{events: events, lines: lines, calls: calls, beside: side, end: sync.OnceFunc(func() {
+		side.end()
 		close(events)
 		<-recorded
 		e.busy.Delete(row.ID)
@@ -702,32 +711,60 @@ func (e *Executor) busyOf(runID uuid.UUID) (*busyCalls, bool) {
 	return busy, ok
 }
 
+// beside is a root's requests beside its loop: its side answers, watching
+// from the start, and its opening, sent once the loop has started. It owns
+// their context, which end cancels before it waits for them, as they write
+// through the recorder that closes after. A run with none has a nil beside,
+// which does nothing.
+type beside struct {
+	aside *aside
+	ctx   context.Context
+	stop  context.CancelFunc
+	wg    sync.WaitGroup
+}
+
 // startAside starts a root's side answers, when it answers a person and
-// there is a client to ask with, and returns what stops them and waits.
-func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, lines *softLines) func() {
+// there is a client to ask with.
+func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, lines *softLines) *beside {
 	if e.asides == nil || built.saying == nil || row.ParentRunID != nil {
-		return func() {}
+		return nil
 	}
 	client, err := e.asides(e.endpoint)
 	if err != nil {
 		e.logger.WarnContext(ctx, "Side answers off for the run", "run", row.ID, "error", err)
-		return func() {}
+		return nil
 	}
-	a := &aside{
+	s := &beside{aside: &aside{
 		store: e.store, client: client, model: built.Spec.Model, run: row, saying: built.saying,
 		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
 		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, row.ID, u) },
+	}}
+	s.ctx, s.stop = context.WithCancel(ctx)
+	s.wg.Go(func() { s.aside.watch(s.ctx, e.asideEvery) })
+	return s
+}
+
+// open sends the root's opening beside its loop (opening.go), asked with
+// prompt. A line that fails is logged and dropped: the system prompt still
+// asks the model to open.
+func (s *beside) open(prompt string, heard func() bool) {
+	if s == nil {
+		return
 	}
-	watching, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		a.watch(watching, e.asideEvery)
-	}()
-	return func() {
-		stop()
-		<-done
+	s.wg.Go(func() {
+		if err := s.aside.open(s.ctx, prompt, heard); err != nil && s.ctx.Err() == nil {
+			s.aside.logger.WarnContext(s.ctx, "Opening line not sent", "run", s.aside.run.ID, "error", err)
+		}
+	})
+}
+
+// end stops what runs beside the loop and waits for it.
+func (s *beside) end() {
+	if s == nil {
+		return
 	}
+	s.stop()
+	s.wg.Wait()
 }
 
 // linesFor is the run's soft lines. A resumed run has spent what it spent

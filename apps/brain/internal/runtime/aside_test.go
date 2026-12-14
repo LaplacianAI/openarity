@@ -35,6 +35,7 @@ type asideRows struct {
 	postErr   error
 	posted    []db.InsertSaidReplyParams
 	readErr   error
+	countErr  error
 }
 
 func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
@@ -104,7 +105,7 @@ func (s *asideRows) InsertSaidReply(_ context.Context, arg db.InsertSaidReplyPar
 func (s *asideRows) CountSaidInTree(context.Context, uuid.UUID) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.said, nil
+	return s.said, s.countErr
 }
 
 type asideFixture struct {
@@ -605,8 +606,7 @@ func TestOnlyARootThatAnswersAPersonAnswersBeside(t *testing.T) {
 				logger: slog.New(slog.NewTextHandler(io.Discard, nil)), asideEvery: time.Hour,
 				asides: func(agent.Endpoint) (agent.ModelClient, error) { asked = true; return newScripted(), nil },
 			}
-			stop := e.startAside(t.Context(), c.run, Built{saying: c.saying}, newSoftLines(1, 0, 0))
-			stop()
+			e.startAside(t.Context(), c.run, Built{saying: c.saying}, newSoftLines(1, 0, 0)).end()
 			if asked != c.want {
 				t.Errorf("watched = %v, want %v", asked, c.want)
 			}
@@ -632,10 +632,11 @@ func (f *execFixture) heldTool(t *testing.T, name string) (release func()) {
 	return release
 }
 
-// releaseOnceAnswered calls release once the root has said something, or
+// releaseOnceSaid calls release once the root has said something under a
+// call starting with prefix (asideCall's, or openCall), or
 // after ten seconds, when the test then fails on what it finds. It ends
 // with the test.
-func (f *execFixture) releaseOnceAnswered(t *testing.T, release func()) {
+func (f *execFixture) releaseOnceSaid(t *testing.T, prefix string, release func()) {
 	t.Helper()
 	done := make(chan struct{})
 	t.Cleanup(func() { <-done })
@@ -646,7 +647,8 @@ func (f *execFixture) releaseOnceAnswered(t *testing.T, release func()) {
 		defer tick.Stop()
 		for range 1000 {
 			var n int
-			if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, f.run).Scan(&n); err == nil && n > 0 {
+			if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'
+				AND starts_with(payload->>'tool_call_id', $2)`, f.run, prefix).Scan(&n); err == nil && n > 0 {
 				return
 			}
 			select {
@@ -709,11 +711,12 @@ func (f *execFixture) writesInACall(t *testing.T, text string) <-chan struct{} {
 	return written
 }
 
-// sideAnswered is the root's one said event, which must be a side answer.
+// sideAnswered is the root's one side answer, besides its opening.
 func (f *execFixture) sideAnswered(t *testing.T, want string) {
 	t.Helper()
 	var payload []byte
-	f.mustScan(t, `SELECT payload FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &payload)
+	f.mustScan(t, `SELECT payload FROM run_events WHERE run_id = $1 AND kind = 'said'
+		AND payload->>'tool_call_id' <> $2`, []any{f.run, openCall}, &payload)
 	var said stream.Said
 	if err := json.Unmarshal(payload, &said); err != nil {
 		t.Fatal(err)
@@ -722,7 +725,7 @@ func (f *execFixture) sideAnswered(t *testing.T, want string) {
 		t.Errorf("said %+v, want the side answer", said)
 	}
 	var posted string
-	f.mustScan(t, `SELECT text FROM replies WHERE run_id = $1 AND kind = 'event'`, []any{f.run}, &posted)
+	f.mustScan(t, `SELECT text FROM replies WHERE run_id = $1 AND kind = 'event' AND text <> $2`, []any{f.run, openingText}, &posted)
 	if posted != want {
 		t.Errorf("posted %q", posted)
 	}
@@ -737,10 +740,11 @@ const asideMarked = "Asha: what is the status?\n\n[You already answered this whi
 func TestADelegateBusyInACallAnswersWhatThePersonWrote(t *testing.T) {
 	f := newExecFixture(t, nil)
 	f.teamLead(t)
-	f.releaseOnceAnswered(t, f.heldTool(t, "ledger_lookup"))
+	f.releaseOnceSaid(t, asidePrefix, f.heldTool(t, "ledger_lookup"))
 	f.model = newScripted(callTool("c1", DelegateToolName, delegateArgs), callTool("x1", "ledger_lookup", "{}"),
 		answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
-	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
+	// The opening first, as the hub starts; then the side answer.
+	side := newScripted(answer(openingText, 30, 8), answer("billing is refunding the charge now.", 30, 8))
 	f.onAChannel(t, side)
 	f.writesInACall(t, "Asha: what is the status?")
 
@@ -753,8 +757,8 @@ func TestADelegateBusyInACallAnswersWhatThePersonWrote(t *testing.T) {
 	}
 	var input int64
 	f.mustScan(t, `SELECT input_tokens FROM runs WHERE id = $1`, []any{f.run}, &input)
-	if input != 10+10+30 {
-		t.Errorf("the hub's input tokens = %d, want its two requests and the side one", input)
+	if input != 10+10+30+30 {
+		t.Errorf("the hub's input tokens = %d, want its two requests, its opening and the side answer", input)
 	}
 }
 
@@ -764,7 +768,7 @@ func TestADelegateBusyInACallAnswersWhatThePersonWrote(t *testing.T) {
 func TestAMessageDuringAResumesCatchUpIsAnsweredBesideIt(t *testing.T) {
 	f := newExecFixture(t, nil)
 	billing := f.teamLead(t)
-	f.releaseOnceAnswered(t, f.heldTool(t, "ledger_lookup"))
+	f.releaseOnceSaid(t, asidePrefix, f.heldTool(t, "ledger_lookup"))
 	f.model = newScripted(callTool("x1", "ledger_lookup", "{}"), answer("re_118", 1, 1), answer("Refunded: re_118.", 10, 5))
 	side := newScripted(answer("billing is refunding the charge now.", 30, 8))
 	f.onAChannel(t, side)

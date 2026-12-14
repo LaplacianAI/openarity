@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -72,6 +73,19 @@ type replying struct {
 	// heard marks the tree's person as told something (nudge.go); nil
 	// where nothing is nudged.
 	heard func()
+	// opened is the brain's opening line, from its said event until the
+	// model's next reply meets it (opening.go). Set and read under the
+	// tree's saying lock, with the count and the event's write.
+	opened atomic.Pointer[openedLine]
+}
+
+// openedLine is an opening the model has not yet been told of: the step it
+// was said in had its request out already, and the note that tells the
+// model rides the next one. A reply from a later step is the model's own.
+type openedLine struct {
+	text string
+	step int64
+	now  func() int64
 }
 
 func (r *replying) tool() agent.Tool {
@@ -110,7 +124,22 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", fmt.Errorf("nothing was sent: %w", err)
 	}
-	seq, err := r.say(ctx, call, text)
+	// The model opening as its system prompt asks, after the brain opened
+	// for it and before it read so: not sent, and not counted. Once only,
+	// so a second reply, something new, is sent. Checked with the count,
+	// so the opening and this reply are never both said.
+	var opened *openedLine
+	seq, err := r.recordIf(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text},
+		func(int64) error {
+			if o := r.opened.Swap(nil); o != nil && o.now() <= o.step {
+				opened = o
+				return errOpened
+			}
+			return nil
+		})
+	if errors.Is(err, errOpened) {
+		return fmt.Sprintf(openNotSent, opened.text), nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -118,6 +147,51 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		return "", err
 	}
 	return "Sent. Carry on; your answer still comes at the end, without repeating this.", nil
+}
+
+// errOpened is a reply the opening already said, and errSaidAlready an
+// opening for a tree that has said something: neither is written.
+var (
+	errOpened      = errors.New("the brain opened already")
+	errSaidAlready = errors.New("the tree has said something already")
+)
+
+// send says text under call and delivers it: what a side answer sends. Its
+// errors are the model's to read, as reply returns them.
+func (r *replying) send(ctx context.Context, call, text string) error {
+	seq, err := r.say(ctx, call, text)
+	if err != nil {
+		return err
+	}
+	return r.told(ctx, seq, text, nil)
+}
+
+// open says and delivers the brain's opening, only for a tree that has said
+// nothing yet, checked with the count: false is one that has, and nothing
+// sent. From its said event, the model's next reply in step or before is
+// not sent; a post that fails takes that back. A reply bounced while the
+// post was under way stays bounced: left open, as the post failing is.
+func (r *replying) open(ctx context.Context, text string, step int64, now func() int64) (bool, error) {
+	line := &openedLine{text: text, step: step, now: now}
+	seq, err := r.recordIf(ctx, "said", stream.Said{ToolCallID: openCall, Agent: r.run.AgentName, Text: text},
+		func(said int64) error {
+			if said > 0 {
+				return errSaidAlready
+			}
+			r.opened.Store(line)
+			return nil
+		})
+	if errors.Is(err, errSaidAlready) {
+		return false, nil
+	}
+	if err == nil {
+		err = r.told(ctx, seq, text, nil)
+	}
+	if err != nil {
+		r.opened.CompareAndSwap(line, nil)
+		return false, err
+	}
+	return true, nil
 }
 
 // say writes the said event when the tree has room for one: the count and
@@ -130,12 +204,23 @@ func (r *replying) say(ctx context.Context, call, text string) (int32, error) {
 // record is say for what the tree tells its person in any form: a said event,
 // or a ui event, each counted in the one limit.
 func (r *replying) record(ctx context.Context, kind string, payload any) (int32, error) {
+	return r.recordIf(ctx, kind, payload, nil)
+}
+
+// recordIf is record with gate asked first, under the lock, with what the
+// tree has said: an error from it writes nothing and is returned as it is.
+func (r *replying) recordIf(ctx context.Context, kind string, payload any, gate func(said int64) error) (int32, error) {
 	mu := sayingFor(r.run.RootRunID)
 	mu.Lock()
 	defer mu.Unlock()
 	said, err := r.store.CountSaidInTree(ctx, r.run.RootRunID)
 	if err != nil {
 		return 0, fmt.Errorf("nothing was sent: %w", err)
+	}
+	if gate != nil {
+		if err := gate(said); err != nil {
+			return 0, err
+		}
 	}
 	if said >= repliesPerTree {
 		return 0, fmt.Errorf("the person has been told %d things while this task went on, the most it tells them; "+

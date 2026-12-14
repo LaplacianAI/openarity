@@ -2452,7 +2452,45 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Same scope as the nudge: the dashboard too, not a channel in events mode.
   Sending the model's own text written beside its first tool call was turned
   down: models often write none, and when they do it is as often a note to
-  themselves.
+  themselves. The step-1 note (`openingNote`) was later removed: see the
+  entry below.
+- **The brain sends the opening line itself.**
+  - *Why.* The step-1 note above reached a staging run on 11 Dec after its
+    first tool calls; the model called `remember` and `run_code`, delegated,
+    and never said a line. A prompt line and a note can only ask.
+  - *What.* A root a person's message started makes one request of its own
+    beside its loop once the loop has started (`aside.open`, `opening.go`):
+    no tools, a side answer's 300 tokens (a model that reasons spends some
+    before it writes), 15 s, from the task and the conversation's last six
+    messages, asking for one line worded as a plan ("I'll start by…"), as
+    the loop may change it. The line is clipped to one line of 300 bytes,
+    said and posted as reply says it under the call `opening`, and is the
+    tree's first reply, so the quiet stretch starts from it; side answers'
+    count (`CountRunAsides`) leaves it out. The loop is noted the line as
+    sent, and reply answers the model's first reply from the step the line
+    was posted in with "not sent" (`openNotSent`), uncounted, as that step
+    runs beside the opening and the system prompt still asks it to open.
+    Both checks run under the tree's saying lock, with the count and the
+    said event's write (`recordIf`), not across the post, so a slow post
+    still holds up no other reply: the opening goes only to a tree that has
+    said nothing, and the model's reply is bounced from the opening's said
+    event on, so the two are never both said. The step-1 note is
+    gone; the system line stays, for when the request fails.
+  - *When none.* A tree that has said anything, in the store (read before
+    the request and again under the saying lock) or in this execution (the
+    quiet book's `heard`); a run wrapping up or short of budget; a failed,
+    cut or empty answer; a run that ends first, whose request is cancelled.
+    Scope is the nudge's, plus side answers on, which `cmd/brain` always
+    wires (`WithAsides`); a client factory that fails turns both off.
+  - *Cost.* One short request for every run a message starts, "hi" too: the
+    brain cannot know a task's length before it starts, and a one-step
+    answer reaches its person a few seconds after the line.
+  - *Left open.* A run cancelled between the opening's said event and its
+    post keeps the event, counted, with nothing posted; and a model reply
+    bounced while the opening's post was under way stays bounced if that
+    post then fails, as any failed post leaves its reply unsent. Forcing the first
+    call to be reply was turned down: the API's tool choice is refused while
+    a model thinks.
 
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer
@@ -2568,9 +2606,6 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   numbering, so `LastStep` undercounts them; and within one execution, a
   turn a message continues (`SteerContinuations`) runs the pattern again,
   numbered from 1 and with its whole `MaxSteps` again.
-
-  The opening note keys on this execution's first step (`firstStep`), as
-  a resumed run opens nothing.
 
 - **Delegates a turn asks for at once run together.** On staging, in the 14
   days to 13 Dec 2026, 300 of the 512 turns that delegated (59%) asked for two
