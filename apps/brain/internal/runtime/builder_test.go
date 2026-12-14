@@ -297,7 +297,8 @@ func toolNamesOf(tools []agent.Tool) []string {
 }
 
 // A second message in the session reaches the builder with the first turn:
-// it continues the session's transcript, the earlier ask and answer included.
+// it continues the builder's transcript in the session, the earlier ask and
+// answer included.
 func TestABuilderRunReadsItsEarlierTurns(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("Which model?", 10, 5), answer("Noted.", 10, 5)))
 	session := f.builderRun(t)

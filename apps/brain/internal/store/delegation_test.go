@@ -380,7 +380,7 @@ func TestTreeUsageCountsTheWholeTreeAndNoOther(t *testing.T) {
 	clerk := insertAgent(t, s, f.team, "clerk")
 	child := mustStartChild(t, s, root, clerk, "c1")
 	mustStartChild(t, s, child, f.agent, "c2")
-	createRun(t, s, f) // another tree's root, not counted
+	beside(t, s, f) // another tree's root, not counted
 
 	u, err := s.TreeUsage(t.Context(), root.ID)
 	if err != nil {
@@ -411,7 +411,7 @@ func TestReapFailsTheRunningSubtreeAndNothingElse(t *testing.T) {
 	deeper := mustStartChild(t, s, running, f.agent, "c2")
 	done := mustStartChild(t, s, root, clerk, "c3")
 	finishAs(t, s, done.ID, "succeeded")
-	other := createRun(t, s, f)
+	other := beside(t, s, f)
 	claim(t, s, other.ID, "w1")
 	theirs := mustStartChild(t, s, other, clerk, "c4")
 
@@ -510,7 +510,7 @@ func TestCancellingAQueuedRunCancelsWhatItLeftRunning(t *testing.T) {
 	deeper := mustStartChild(t, s, running, f.agent, "c2")
 	done := mustStartChild(t, s, root, clerk, "c3")
 	finishAs(t, s, done.ID, "succeeded")
-	other := createRun(t, s, f)
+	other := beside(t, s, f)
 	claim(t, s, other.ID, "w1")
 	theirs := mustStartChild(t, s, other, clerk, "c4")
 	age(t, s, root.ID, "heartbeat_at", 3600)
@@ -580,8 +580,8 @@ func TestARunsDelegatesAreItsChildrensAgentsInOrder(t *testing.T) {
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
 	root := createRun(t, s, f)
-	other := createRun(t, s, f)
-	quiet := createRun(t, s, f)
+	other := beside(t, s, f)
+	quiet := beside(t, s, f)
 	billing := insertAgent(t, s, f.team, "billing")
 	clerk := insertAgent(t, s, f.team, "clerk")
 	auditor := insertAgent(t, s, f.team, "auditor")
@@ -612,7 +612,7 @@ func TestOnlyTheRunsAskedAboutAreRead(t *testing.T) {
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
 	asked := createRun(t, s, f)
-	unasked := createRun(t, s, f)
+	unasked := beside(t, s, f)
 	clerk := insertAgent(t, s, f.team, "clerk")
 	mustStartChild(t, s, asked, clerk, "c1")
 	mustStartChild(t, s, unasked, clerk, "c2")

@@ -163,7 +163,7 @@ apps/brain/
     delegate.go        delegate(agent, objective, output, boundaries): the checks, then a child run; one that waits reported as waiting
     events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered
     execute.go         one run: claim, heartbeat, run to the end, finish
-    transcript.go      where a run starts in its session's transcript, or resumes, and its open calls closed, a script's with its record
+    transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
     remembertool.go    remember(text, scope, always?, correction?): who may ask for whose memory, at most 10 a run, queued for the memory job and kicked
     remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached

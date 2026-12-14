@@ -51,7 +51,7 @@ func TestEachRunIsNumberedOnItsOwn(t *testing.T) {
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
 	a := createRun(t, s, f)
-	b := createRun(t, s, f)
+	b := beside(t, s, f)
 	claim(t, s, a.ID, "w1")
 	claim(t, s, b.ID, "w1")
 
@@ -115,7 +115,7 @@ func TestListRunEventsReadsAfterASequenceNumber(t *testing.T) {
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
 	r := createRun(t, s, f)
-	other := createRun(t, s, f)
+	other := beside(t, s, f)
 	claim(t, s, r.ID, "w1")
 	claim(t, s, other.ID, "w1")
 	for range 5 {

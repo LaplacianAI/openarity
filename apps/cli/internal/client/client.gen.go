@@ -8351,12 +8351,14 @@ type ClientInterface interface {
 	// `group` or `thread` session of this team, their own `direct` one, or
 	// any with `session:read_all`.
 	//
-	// A session is one conversation with one transcript: each run in it
-	// continues what the runs before it did, their tool calls and results
-	// included, compacted as it grows. So one run works in a session at a
-	// time. When one is already working there, the input is handed to it as
-	// a message, as a person's in a chat is, and the answer is that run,
-	// with 200 rather than 202. A message that arrives after its last model
+	// Each agent keeps a transcript of its own in a session: a run of it
+	// continues what that agent's runs there did before, their tool calls
+	// and results included, compacted as it grows. So one run of an agent
+	// works in a session at a time, and another agent's may work beside it.
+	// When the agent asked for (the hub when none is named) is already
+	// working there, the input is handed to that run as a message, as a
+	// person's in a chat is, and the answer is that run, with 200 rather
+	// than 202. A message that arrives after its last model
 	// call starts the next run when it finishes. A session that belongs to
 	// a channel takes runs only from its channel.
 	//
@@ -8385,12 +8387,14 @@ type ClientInterface interface {
 	// `group` or `thread` session of this team, their own `direct` one, or
 	// any with `session:read_all`.
 	//
-	// A session is one conversation with one transcript: each run in it
-	// continues what the runs before it did, their tool calls and results
-	// included, compacted as it grows. So one run works in a session at a
-	// time. When one is already working there, the input is handed to it as
-	// a message, as a person's in a chat is, and the answer is that run,
-	// with 200 rather than 202. A message that arrives after its last model
+	// Each agent keeps a transcript of its own in a session: a run of it
+	// continues what that agent's runs there did before, their tool calls
+	// and results included, compacted as it grows. So one run of an agent
+	// works in a session at a time, and another agent's may work beside it.
+	// When the agent asked for (the hub when none is named) is already
+	// working there, the input is handed to that run as a message, as a
+	// person's in a chat is, and the answer is that run, with 200 rather
+	// than 202. A message that arrives after its last model
 	// call starts the next run when it finishes. A session that belongs to
 	// a channel takes runs only from its channel.
 	//
@@ -11994,12 +11998,14 @@ func (c *Client) ListTeamRuns(ctx context.Context, id TeamID, params *ListTeamRu
 // `group` or `thread` session of this team, their own `direct` one, or
 // any with `session:read_all`.
 //
-// A session is one conversation with one transcript: each run in it
-// continues what the runs before it did, their tool calls and results
-// included, compacted as it grows. So one run works in a session at a
-// time. When one is already working there, the input is handed to it as
-// a message, as a person's in a chat is, and the answer is that run,
-// with 200 rather than 202. A message that arrives after its last model
+// Each agent keeps a transcript of its own in a session: a run of it
+// continues what that agent's runs there did before, their tool calls
+// and results included, compacted as it grows. So one run of an agent
+// works in a session at a time, and another agent's may work beside it.
+// When the agent asked for (the hub when none is named) is already
+// working there, the input is handed to that run as a message, as a
+// person's in a chat is, and the answer is that run, with 200 rather
+// than 202. A message that arrives after its last model
 // call starts the next run when it finishes. A session that belongs to
 // a channel takes runs only from its channel.
 //
@@ -12038,12 +12044,14 @@ func (c *Client) StartRunWithBody(ctx context.Context, id TeamID, contentType st
 // `group` or `thread` session of this team, their own `direct` one, or
 // any with `session:read_all`.
 //
-// A session is one conversation with one transcript: each run in it
-// continues what the runs before it did, their tool calls and results
-// included, compacted as it grows. So one run works in a session at a
-// time. When one is already working there, the input is handed to it as
-// a message, as a person's in a chat is, and the answer is that run,
-// with 200 rather than 202. A message that arrives after its last model
+// Each agent keeps a transcript of its own in a session: a run of it
+// continues what that agent's runs there did before, their tool calls
+// and results included, compacted as it grows. So one run of an agent
+// works in a session at a time, and another agent's may work beside it.
+// When the agent asked for (the hub when none is named) is already
+// working there, the input is handed to that run as a message, as a
+// person's in a chat is, and the answer is that run, with 200 rather
+// than 202. A message that arrives after its last model
 // call starts the next run when it finishes. A session that belongs to
 // a channel takes runs only from its channel.
 //
@@ -22563,12 +22571,14 @@ type ClientWithResponsesInterface interface {
 	// `group` or `thread` session of this team, their own `direct` one, or
 	// any with `session:read_all`.
 	//
-	// A session is one conversation with one transcript: each run in it
-	// continues what the runs before it did, their tool calls and results
-	// included, compacted as it grows. So one run works in a session at a
-	// time. When one is already working there, the input is handed to it as
-	// a message, as a person's in a chat is, and the answer is that run,
-	// with 200 rather than 202. A message that arrives after its last model
+	// Each agent keeps a transcript of its own in a session: a run of it
+	// continues what that agent's runs there did before, their tool calls
+	// and results included, compacted as it grows. So one run of an agent
+	// works in a session at a time, and another agent's may work beside it.
+	// When the agent asked for (the hub when none is named) is already
+	// working there, the input is handed to that run as a message, as a
+	// person's in a chat is, and the answer is that run, with 200 rather
+	// than 202. A message that arrives after its last model
 	// call starts the next run when it finishes. A session that belongs to
 	// a channel takes runs only from its channel.
 	//
@@ -22597,12 +22607,14 @@ type ClientWithResponsesInterface interface {
 	// `group` or `thread` session of this team, their own `direct` one, or
 	// any with `session:read_all`.
 	//
-	// A session is one conversation with one transcript: each run in it
-	// continues what the runs before it did, their tool calls and results
-	// included, compacted as it grows. So one run works in a session at a
-	// time. When one is already working there, the input is handed to it as
-	// a message, as a person's in a chat is, and the answer is that run,
-	// with 200 rather than 202. A message that arrives after its last model
+	// Each agent keeps a transcript of its own in a session: a run of it
+	// continues what that agent's runs there did before, their tool calls
+	// and results included, compacted as it grows. So one run of an agent
+	// works in a session at a time, and another agent's may work beside it.
+	// When the agent asked for (the hub when none is named) is already
+	// working there, the input is handed to that run as a message, as a
+	// person's in a chat is, and the answer is that run, with 200 rather
+	// than 202. A message that arrives after its last model
 	// call starts the next run when it finishes. A session that belongs to
 	// a channel takes runs only from its channel.
 	//
@@ -32233,12 +32245,14 @@ func (c *ClientWithResponses) ListTeamRunsWithResponse(ctx context.Context, id T
 // `group` or `thread` session of this team, their own `direct` one, or
 // any with `session:read_all`.
 //
-// A session is one conversation with one transcript: each run in it
-// continues what the runs before it did, their tool calls and results
-// included, compacted as it grows. So one run works in a session at a
-// time. When one is already working there, the input is handed to it as
-// a message, as a person's in a chat is, and the answer is that run,
-// with 200 rather than 202. A message that arrives after its last model
+// Each agent keeps a transcript of its own in a session: a run of it
+// continues what that agent's runs there did before, their tool calls
+// and results included, compacted as it grows. So one run of an agent
+// works in a session at a time, and another agent's may work beside it.
+// When the agent asked for (the hub when none is named) is already
+// working there, the input is handed to that run as a message, as a
+// person's in a chat is, and the answer is that run, with 200 rather
+// than 202. A message that arrives after its last model
 // call starts the next run when it finishes. A session that belongs to
 // a channel takes runs only from its channel.
 //
@@ -32273,12 +32287,14 @@ func (c *ClientWithResponses) StartRunWithBodyWithResponse(ctx context.Context, 
 // `group` or `thread` session of this team, their own `direct` one, or
 // any with `session:read_all`.
 //
-// A session is one conversation with one transcript: each run in it
-// continues what the runs before it did, their tool calls and results
-// included, compacted as it grows. So one run works in a session at a
-// time. When one is already working there, the input is handed to it as
-// a message, as a person's in a chat is, and the answer is that run,
-// with 200 rather than 202. A message that arrives after its last model
+// Each agent keeps a transcript of its own in a session: a run of it
+// continues what that agent's runs there did before, their tool calls
+// and results included, compacted as it grows. So one run of an agent
+// works in a session at a time, and another agent's may work beside it.
+// When the agent asked for (the hub when none is named) is already
+// working there, the input is handed to that run as a message, as a
+// person's in a chat is, and the answer is that run, with 200 rather
+// than 202. A message that arrives after its last model
 // call starts the next run when it finishes. A session that belongs to
 // a channel takes runs only from its channel.
 //
