@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -680,11 +681,7 @@ func TestDelegationsAtOnceNeverPassTheTreesRuns(t *testing.T) {
 	if started != 2 || full != 2 {
 		t.Errorf("started %d and refused %d, want 2 and 2", started, full)
 	}
-	var runs int
-	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE root_run_id = $1`, root.ID).Scan(&runs); err != nil {
-		t.Fatal(err)
-	}
-	if runs != 50 {
+	if runs := treeRuns(t, s, root.ID); runs != 50 {
 		t.Errorf("the tree has %d runs, want 50", runs)
 	}
 }
@@ -705,28 +702,94 @@ func TestStartChildStartsOnlyWhatItMay(t *testing.T) {
 			ParentToolCall: "c1", Input: "reconcile", Worker: "w1", TokenBudget: 1_000_000,
 		}, root.RootRunID, 50)
 	}
-	treeRuns := func() int {
-		var n int
-		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE root_run_id = $1`, root.ID).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
 
 	child, full, err := start(root.ID, f.agent)
 	if err != nil || full || child.ParentRunID == nil || *child.ParentRunID != root.ID || child.Depth != 1 {
 		t.Fatalf("under the limit: child %+v, full %v, err %v; want a child of the root", child, full, err)
 	}
-	for name, parentAndAgent := range map[string][2]uuid.UUID{
-		"no such parent":       {uuid.New(), f.agent},
-		"another team's agent": {root.ID, outsider.agent},
+	for _, c := range []struct {
+		name          string
+		parent, agent uuid.UUID
+	}{
+		{name: "no such parent", parent: uuid.New(), agent: f.agent},
+		{name: "another team's agent", parent: root.ID, agent: outsider.agent},
 	} {
-		_, full, err := start(parentAndAgent[0], parentAndAgent[1])
-		if full || !errors.Is(err, pgx.ErrNoRows) {
-			t.Errorf("%s: full %v, err %v; want no row", name, full, err)
+		t.Run(c.name, func(t *testing.T) {
+			_, full, err := start(c.parent, c.agent)
+			if full || !errors.Is(err, pgx.ErrNoRows) {
+				t.Errorf("full %v, err %v; want no row", full, err)
+			}
+		})
+	}
+	if n := treeRuns(t, s, root.ID); n != 2 {
+		t.Errorf("the tree has %d runs, want the root and its one child", n)
+	}
+}
+
+// treeRuns is how many runs a tree has started, its root among them.
+func treeRuns(t *testing.T, s *Store, root uuid.UUID) int {
+	t.Helper()
+	return count(t, s, `SELECT count(*) FROM runs WHERE root_run_id = $1`, root)
+}
+
+// Two trees each asked for six delegates at once at 48 runs, all twelve
+// starts racing on one pool: each tree starts two and refuses four, and one
+// tree's lock never holds up the other's.
+func TestEachTreeHoldsItsOwnLimitUnderLoad(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	var roots []db.Run
+	agents := map[uuid.UUID]uuid.UUID{}
+	for _, team := range []string{"north", "south"} {
+		f := newRunFixture(t, s, team)
+		root := createRun(t, s, f)
+		claim(t, s, root.ID, "w1")
+		for i := range 47 {
+			mustStartChild(t, s, root, f.agent, fmt.Sprintf("early%d", i))
+		}
+		roots = append(roots, root)
+		agents[root.ID] = f.agent
+	}
+
+	type outcome struct {
+		root uuid.UUID
+		full bool
+		err  error
+	}
+	outcomes := make(chan outcome, 12)
+	var start sync.WaitGroup
+	start.Add(1)
+	for _, root := range roots {
+		for i := range 6 {
+			go func() {
+				start.Wait()
+				_, full, err := s.StartChild(t.Context(), db.StartChildRunParams{
+					ID: uuid.New(), ParentID: root.ID, AgentID: agents[root.ID], TeamID: root.TeamID,
+					ParentToolCall: fmt.Sprintf("now%d", i), Input: "reconcile", Worker: "w1", TokenBudget: 1_000_000,
+				}, root.RootRunID, 50)
+				outcomes <- outcome{root: root.ID, full: full, err: err}
+			}()
 		}
 	}
-	if n := treeRuns(); n != 2 {
-		t.Errorf("the tree has %d runs, want the root and its one child", n)
+	start.Done()
+
+	refused := map[uuid.UUID]int{}
+	for range 12 {
+		select {
+		case o := <-outcomes:
+			if o.err != nil {
+				t.Fatalf("StartChild: %v", o.err)
+			}
+			if o.full {
+				refused[o.root]++
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("starts still waiting after 30s: the trees' locks held each other up")
+		}
+	}
+	for _, root := range roots {
+		if refused[root.ID] != 4 || treeRuns(t, s, root.ID) != 50 {
+			t.Errorf("tree %s: refused %d, %d runs; want 4 refused and 50 runs", root.ID, refused[root.ID], treeRuns(t, s, root.ID))
+		}
 	}
 }

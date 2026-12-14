@@ -32,6 +32,7 @@ type desk struct {
 	// scoped is what the run-scoped approval was last looked up by.
 	scoped  db.FindRunScopedApprovalParams
 	clashes int // how many inserts refuse their code first
+	broken  int // how many inserts fail outright first
 	noted   []string
 }
 
@@ -47,6 +48,10 @@ func (*desk) ListRolePermissions(context.Context, string) ([]string, error) { re
 func (d *desk) InsertApproval(_ context.Context, a db.InsertApprovalParams) (db.Approval, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.broken > 0 {
+		d.broken--
+		return db.Approval{}, errors.New("the store failed")
+	}
 	if d.clashes > 0 {
 		d.clashes--
 		return db.Approval{}, &pgconn.PgError{Code: "23505", ConstraintName: "approvals_pending_code_key"}
@@ -353,5 +358,58 @@ func TestIdenticalCallsAtOnceAskOnce(t *testing.T) {
 	defer d.mu.Unlock()
 	if made != 0 || len(d.byCall) != 1 || len(d.noted) != 1 {
 		t.Errorf("made %d, requests %d, noted %v; want 0, 1 and one", made, len(d.byCall), d.noted)
+	}
+}
+
+// Calls of one gated tool with different arguments, made at once, are
+// different requests: each asks.
+func TestDifferentCallsAtOnceEachAsk(t *testing.T) {
+	t.Parallel()
+
+	d := &desk{byCall: map[string]db.Approval{}, lookers: 2}
+	var made int
+	gated, _ := gatedBy(d, approval.Writes, approval.Actor{CanSelf: true}).gate(sending(&made), mailTarget)
+	errs := make(chan error, 2)
+	for _, c := range [][2]string{{"c1", `{"to":"a@example.com"}`}, {"c2", `{"to":"b@example.com"}`}} {
+		go func() {
+			_, err := callAs(t, gated, c[0], c[1])
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err == nil || err.Error() != askedTop {
+			t.Errorf("err = %v, want each call to ask", err)
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if made != 0 || len(d.byCall) != 2 {
+		t.Errorf("made %d, requests %d; want 0 and 2", made, len(d.byCall))
+	}
+}
+
+// A request that fails to be kept leaves the gate free: the same call made
+// again asks, rather than waiting on the failed one.
+func TestAFailedRequestLeavesTheGateFree(t *testing.T) {
+	t.Parallel()
+
+	d := &desk{byCall: map[string]db.Approval{}, broken: 1}
+	var made int
+	gated, _ := gatedBy(d, approval.Writes, approval.Actor{CanSelf: true}).gate(sending(&made), mailTarget)
+	if _, err := callAs(t, gated, "c1", `{"to":"a@example.com"}`); err == nil || !strings.Contains(err.Error(), "the store failed") {
+		t.Fatalf("first: %v, want the store's failure", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := callAs(t, gated, "c2", `{"to":"a@example.com"}`)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != askedTop {
+			t.Errorf("again: %v, want it to ask", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call made again was still waiting after 5s: the failed request kept the gate")
 	}
 }

@@ -200,21 +200,24 @@ func TestAMessageGoesToTheRunDoingTheWork(t *testing.T) {
 			t.Errorf("the steer went to %q, want the delegate whose children run side by side", key)
 		}
 	})
+	var four []db.Run
 	t.Run("four at once: their parent", func(t *testing.T) {
 		makeWaiting(t, s, child.ID)
-		var four []db.Run
 		for i := range 4 {
 			four = append(four, mustStartChild(t, s, root, clerk, fmt.Sprintf("q%d", i)))
 		}
 		if key := steerTree(t, s, root, "four"); key != *root.Transcript {
 			t.Errorf("the steer went to %q, want the root", key)
 		}
+	})
+	t.Run("one running beside waiting siblings: that one", func(t *testing.T) {
 		for _, r := range four[1:] {
 			makeWaiting(t, s, r.ID)
 		}
 		if key := steerTree(t, s, root, "one left"); key != four[0].ID.String() {
 			t.Errorf("the steer went to %q, want the one still running beside those waiting", key)
 		}
+		// Waiting too, so the next case has none of the tree running.
 		makeWaiting(t, s, four[0].ID)
 	})
 	t.Run("every delegate waiting: the root", func(t *testing.T) {

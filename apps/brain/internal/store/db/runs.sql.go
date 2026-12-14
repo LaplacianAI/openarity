@@ -1887,7 +1887,9 @@ type SteerTreeParams struct {
 // random. The caller holds the session's lock, as a run's finish does, so
 // the run it picks cannot end unseen; one that ends before it reads hands the
 // message up (HandSteersUp). Returns the transcript key it was left under;
-// no row, no such root.
+// no row, no such root. root_id is the root the caller found for a session it
+// holds (ActiveSessionRun, ActiveAgentRun): the query checks neither its team
+// nor that it is a root, and given another run it steers below that run.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
 	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.RootID)
 	var session string
