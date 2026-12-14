@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,21 +115,21 @@ func TestAResumedParentCarriesOnTheChildItsWorkerLeft(t *testing.T) {
 	}
 }
 
-// Five children a turn started together are carried on together, four at a
-// time, each report the result of its own call.
-func TestEachChildCarriedOnAnswersItsOwnCall(t *testing.T) {
-	scripted := []turn{}
+// Five children a turn started together are carried on delegatesAtOnce at a
+// time, and each report is the result of its own call.
+func TestFiveChildrenCarriedOnFourAtATimeEachAnswerTheirOwnCall(t *testing.T) {
+	turns := []turn{}
 	for range 5 {
-		scripted = append(scripted, answer("a report", 1, 1))
+		turns = append(turns, answer("a report", 1, 1))
 	}
-	f := newExecFixture(t, newScripted(append(scripted, answer("carried on", 1, 1))...))
+	f := newExecFixture(t, newScripted(append(turns, answer("carried on", 1, 1))...))
 	calls := []string{"call_1", "call_2", "call_3", "call_4", "call_5"}
 	f.resumes(t, []agent.Message{userSaid(runInput), delegated(calls...)})
 	children := map[string]db.Run{}
 	for i, call := range calls {
 		children[call] = f.orphan(t, f.run, f.agent, call, 120, userSaid(fmt.Sprintf("child %d", i+1)))
 	}
-	peak := &peaking{inner: f.model, when: "child", holdFor: 200 * time.Millisecond}
+	peak := newPeaking(f.model, "child", delegatesAtOnce, 50*time.Millisecond)
 	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return peak, nil },
 		agent.Endpoint{BaseURL: "http://model.test"})
 
@@ -226,9 +227,9 @@ func TestACatchUpIsKeptBeforeTheParentsFirstRequest(t *testing.T) {
 	}
 }
 
-// Children carried on outside a call report in the order they were
-// started, whichever ends first; two on one call: the first started reports
-// in the call, the other in the catch-up.
+// Children carried on outside a call report in the order of their rows,
+// whichever ends first; two on one call: the first row reports in the call,
+// the other in the catch-up.
 func TestReportsOutsideACallComeInTheOrderOfTheirRows(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("a report", 1, 1), answer("a report", 1, 1), answer("a report", 1, 1), answer("a report", 1, 1), answer("carried on", 1, 1)))
 	// The first child started ends last.
@@ -664,12 +665,17 @@ type refusingHandover struct {
 	after <-chan struct{}
 }
 
-// refuse waits for after alone: a test whose order never comes hangs until
-// its watchdog, rather than passing slowly without the order it is about.
+// refuse waits for after, for meetWithin at most: a test whose order never
+// comes fails with an error that is not the store's, rather than hanging to
+// its watchdog or passing without the order it is about.
 func (r refusingHandover) refuse(ctx context.Context) error {
+	t := time.NewTimer(meetWithin)
+	defer t.Stop()
 	select {
 	case <-r.after:
 	case <-ctx.Done():
+	case <-t.C:
+		return errors.New("refused too early: the order the test waits for never came")
 	}
 	return errors.New("the store failed")
 }
@@ -742,16 +748,18 @@ func TestAFailedHandoverTakesBackNoMoreDelegates(t *testing.T) {
 			model := signalling{ModelClient: slowed, when: "child 2", seen: seen, once: &sync.Once{}}
 			f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return model, nil },
 				agent.Endpoint{BaseURL: "http://model.test"})
-			f.exec.store = refusingHandover{Store: f.exec.store, child: kids[0].ID, after: seen}
+			// child is the nth child, counted from 1 as their messages are.
+			child := func(n int) db.Run { return kids[n-1] }
+			f.exec.store = refusingHandover{Store: f.exec.store, child: child(1).ID, after: seen}
 
 			if err := f.execute(t, t.Context()); err != nil {
 				t.Fatalf("Execute: %v", err)
 			}
 			wantStatus(t, f.row(t), "failed", "the store failed")
-			wantStatus(t, f.get(t, kids[1].ID), "succeeded", "")
-			for _, i := range []int{0, 4, 5} {
-				if got := f.get(t, kids[i].ID); got.Status == "succeeded" {
-					t.Errorf("child %d succeeded; want it never taken back", i+1)
+			wantStatus(t, f.get(t, child(2).ID), "succeeded", "")
+			for _, n := range []int{1, 5, 6} {
+				if got := f.get(t, child(n).ID); got.Status == "succeeded" {
+					t.Errorf("child %d succeeded; want it never taken back", n)
 				}
 			}
 			// The parent's failure ends the children it never took back, so
@@ -759,9 +767,9 @@ func TestAFailedHandoverTakesBackNoMoreDelegates(t *testing.T) {
 			// the model.
 			for _, r := range f.model.requests() {
 				text := textOf(r.Messages)
-				for _, i := range []int{1, 5, 6} {
-					if strings.Contains(text, fmt.Sprintf("child %d", i)) {
-						t.Errorf("a request for child %d reached the model; want it never taken back", i)
+				for _, n := range []int{1, 5, 6} {
+					if strings.Contains(text, fmt.Sprintf("child %d", n)) {
+						t.Errorf("a request for child %d reached the model; want it never taken back", n)
 					}
 				}
 			}
@@ -770,7 +778,7 @@ func TestAFailedHandoverTakesBackNoMoreDelegates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			second := `run="` + kids[1].ID.String() + `"`
+			second := `run="` + child(2).ID.String() + `"`
 			if c.waiting {
 				if strings.Contains(textOf(kept), second) {
 					t.Errorf("the second child's report was kept; want it unread, as the catch-up is never made")
@@ -784,46 +792,67 @@ func TestAFailedHandoverTakesBackNoMoreDelegates(t *testing.T) {
 	}
 }
 
-// eachAtOnce on a context already ended starts nothing and says why; one that
-// fails starts no more and says so.
+// errFirst is the failure TestEachAtOnceStopsOnACancelOrAFailure's first
+// call returns.
+var errFirst = errors.New("the first failed")
+
+// eachAtOnce on a context already ended starts nothing and says why; one
+// whose first call fails while three hold their slots starts none of the
+// calls waiting for a slot, and says what failed.
 func TestEachAtOnceStopsOnACancelOrAFailure(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	var ran atomic.Int32
-	if err := eachAtOnce(ctx, 3, func(int) error { ran.Add(1); return nil }); !errors.Is(err, context.Canceled) {
-		t.Errorf("cancelled: err = %v, want context.Canceled", err)
-	}
-	if n := ran.Load(); n != 0 {
-		t.Errorf("cancelled: %d ran, want none", n)
-	}
-
-	// The first fails once the other three of its slots have started, and
-	// while they hold theirs; the two after them, waiting for a slot, never
-	// start.
-	var started sync.WaitGroup
-	started.Add(delegatesAtOnce - 1)
-	var ranIDs sync.Map
-	err := eachAtOnce(t.Context(), delegatesAtOnce+2, func(i int) error {
-		ranIDs.Store(i, true)
-		if i == 0 {
-			started.Wait()
-			return errors.New("the first failed")
+	t.Run("a cancel", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var ran atomic.Int32
+		if err := eachAtOnce(ctx, 3, func(int) error { ran.Add(1); return nil }); !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
 		}
-		started.Done()
-		// Held a while, so the first's failure, not one of these ending,
-		// frees the slot the fifth waits for.
-		time.Sleep(200 * time.Millisecond)
-		return nil
+		if n := ran.Load(); n != 0 {
+			t.Errorf("%d ran, want none", n)
+		}
 	})
-	if err == nil || err.Error() != "the first failed" {
-		t.Errorf("err = %v, want the first's failure", err)
-	}
-	for i := range delegatesAtOnce + 2 {
-		_, did := ranIDs.Load(i)
-		if want := i < delegatesAtOnce; did != want {
-			t.Errorf("each(%d) ran: %v, want %v", i, did, want)
+	t.Run("a failure", func(t *testing.T) {
+		t.Parallel()
+		var (
+			mu      sync.Mutex
+			ran     []int
+			started sync.WaitGroup
+			failed  = make(chan struct{})
+		)
+		started.Add(delegatesAtOnce - 1)
+		err := eachAtOnce(t.Context(), delegatesAtOnce+2, func(i int) error {
+			mu.Lock()
+			ran = append(ran, i)
+			mu.Unlock()
+			if i == 0 {
+				// Fails once the other three of its slots have started.
+				started.Wait()
+				close(failed)
+				return errFirst
+			}
+			started.Done()
+			// Held until the first has failed, so its failure, not one of
+			// these ending, frees the slot the fifth waits for: the group
+			// cancels before it frees the failed call's slot.
+			select {
+			case <-failed:
+				// The first returns its error just after; the group
+				// cancels before it frees the first's slot.
+				time.Sleep(200 * time.Millisecond)
+			case <-time.After(meetWithin):
+				t.Errorf("each(%d): the first never failed", i)
+			}
+			return nil
+		})
+		if !errors.Is(err, errFirst) {
+			t.Errorf("err = %v, want the first's failure", err)
 		}
-	}
+		slices.Sort(ran)
+		if want := []int{0, 1, 2, 3}; !slices.Equal(ran, want) {
+			t.Errorf("ran %v, want only the first %d", ran, delegatesAtOnce)
+		}
+	})
 }

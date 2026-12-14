@@ -16,6 +16,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
+	"github.com/LaplacianAI/openarity/sdk/agent/patterns"
 )
 
 // maxAnswered caps what one approved call's result adds to the model's next
@@ -26,9 +27,8 @@ const maxAnswered = 32 << 10
 const whileYouWaited = "While you waited:\n\n"
 
 // delegatesAtOnce is how many of a run's delegates it takes back at once on
-// a resume: as many as a turn runs together, the batch of four in sdk/agent
-// patterns (together), which is unexported there; keep the two equal.
-const delegatesAtOnce = 4
+// a resume: as many as a turn's calls run together.
+const delegatesAtOnce = patterns.CallsAtOnce
 
 // eachAtOnce runs each for 0 to n-1, delegatesAtOnce at a time, in order as
 // slots free, and returns once every one it started has ended. Once one
@@ -79,13 +79,16 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading which of run %s's delegates its worker left: %w", row.ID, err)
 	}
-	// Which call each orphan answers, if its call is open: one child per
-	// call, the first started.
+	// The message each orphan's report goes in, if its call is open: one
+	// child per call, the first started.
+	type answers struct {
+		at     int
+		inCall bool
+	}
 	open := openCalls(msgs)
-	at := make([]int, len(orphans))
-	inCall := make([]bool, len(orphans))
+	calls := make([]answers, len(orphans))
 	for i, c := range orphans {
-		at[i], inCall[i] = open[startingCall(c)]
+		calls[i].at, calls[i].inCall = open[startingCall(c)]
 		delete(open, startingCall(c))
 	}
 	var (
@@ -100,16 +103,17 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if !inCall[i] {
+		if !calls[i].inCall {
 			reports[i] = said
 			return nil
 		}
 		// Each orphan writes only its own call's message.
-		msgs[at[i]].Content = []agent.Content{{Type: agent.ContentText, Text: said}}
-		written = append(written, at[i])
+		msgs[calls[i].at].Content = []agent.Content{{Type: agent.ContentText, Text: said}}
+		written = append(written, calls[i].at)
 		return nil
 	})
-	if failed != nil {
+	// A child's failure says which it was already; a cancel says nothing.
+	if failed != nil && ctx.Err() != nil {
 		failed = fmt.Errorf("carrying on run %s's delegates: %w", row.ID, failed)
 	}
 	if len(written) > 0 {
@@ -221,8 +225,11 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 		reports[i] = reportOf(ctx, e.store, got)
 		return nil
 	})
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("taking back run %s's delegates: %w", row.ID, err)
+	}
 	if err != nil {
-		return caught{}, fmt.Errorf("taking back run %s's delegates: %w", row.ID, err)
+		return caught{}, err
 	}
 	told.parts = append(told.parts, reports...)
 

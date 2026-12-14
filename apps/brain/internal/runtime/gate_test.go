@@ -370,9 +370,12 @@ func TestDifferentCallsAtOnceEachAsk(t *testing.T) {
 	var made int
 	gated, _ := gatedBy(d, approval.Writes, approval.Actor{CanSelf: true}).gate(sending(&made), mailTarget)
 	errs := make(chan error, 2)
-	for _, c := range [][2]string{{"c1", `{"to":"a@example.com"}`}, {"c2", `{"to":"b@example.com"}`}} {
+	for _, c := range []struct{ id, args string }{
+		{id: "c1", args: `{"to":"a@example.com"}`},
+		{id: "c2", args: `{"to":"b@example.com"}`},
+	} {
 		go func() {
-			_, err := callAs(t, gated, c[0], c[1])
+			_, err := callAs(t, gated, c.id, c.args)
 			errs <- err
 		}()
 	}
@@ -409,7 +412,7 @@ func TestAFailedRequestLeavesTheGateFree(t *testing.T) {
 		if err == nil || err.Error() != askedTop {
 			t.Errorf("again: %v, want it to ask", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the call made again was still waiting after 5s: the failed request kept the gate")
+	case <-time.After(meetWithin):
+		t.Fatalf("the call made again was still waiting after %s: the failed request kept the gate", meetWithin)
 	}
 }

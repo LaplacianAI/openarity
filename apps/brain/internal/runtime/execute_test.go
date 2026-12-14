@@ -2350,33 +2350,53 @@ func TestADelegationIntoAFullTreeStartsNothing(t *testing.T) {
 	}
 }
 
-// peaking counts the requests at work at once whose messages hold when, and
-// holds each a while so those that can overlap do.
+// peaking counts the requests at work at once whose messages hold when. Each
+// waits until together of them have arrived, or meetWithin passes, and then a
+// while longer, so as many as can be at work at once are: most is together
+// when the limit is together, more when it is more, and less, after
+// meetWithin, when it is less.
 type peaking struct {
-	inner   *scripted
-	when    string
-	running atomic.Int32
-	most    atomic.Int32
-	holdFor time.Duration
+	agent.ModelClient
+	when     string
+	together int
+	holdFor  time.Duration
+	running  atomic.Int32
+	most     atomic.Int32
+
+	mu      sync.Mutex
+	arrived int
+	all     chan struct{}
+}
+
+func newPeaking(inner agent.ModelClient, when string, together int, holdFor time.Duration) *peaking {
+	return &peaking{ModelClient: inner, when: when, together: together, holdFor: holdFor, all: make(chan struct{})}
 }
 
 func (p *peaking) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
 	if strings.Contains(textOf(req.Messages), p.when) {
 		n := p.running.Add(1)
+		defer p.running.Add(-1)
 		for {
 			m := p.most.Load()
 			if n <= m || p.most.CompareAndSwap(m, n) {
 				break
 			}
 		}
+		p.mu.Lock()
+		if p.arrived++; p.arrived == p.together {
+			close(p.all)
+		}
+		p.mu.Unlock()
+		t := time.NewTimer(meetWithin)
+		select {
+		case <-p.all:
+		case <-t.C:
+		case <-ctx.Done():
+		}
+		t.Stop()
 		time.Sleep(p.holdFor)
-		defer p.running.Add(-1)
 	}
-	return p.inner.Complete(ctx, req)
-}
-
-func (p *peaking) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
-	return p.inner.Stream(ctx, req)
+	return p.ModelClient.Complete(ctx, req)
 }
 
 // Six delegate calls in one turn run delegatesAtOnce at a time, the SDK's
@@ -2401,7 +2421,7 @@ func TestSixDelegatesInOneTurnRunFourAtATime(t *testing.T) {
 	turns = append(turns, answer("refunded all", 1, 1))
 	f := newExecFixture(t, newScripted(turns...))
 	f.teamLead(t)
-	peak := &peaking{inner: f.model, when: "Refund order", holdFor: 200 * time.Millisecond}
+	peak := newPeaking(f.model, "Refund order", delegatesAtOnce, 50*time.Millisecond)
 	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return peak, nil },
 		agent.Endpoint{BaseURL: "http://model.test"})
 
