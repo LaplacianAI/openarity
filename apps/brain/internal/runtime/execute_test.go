@@ -55,6 +55,9 @@ type scripted struct {
 	turns  []turn
 	calls  []agent.Request
 	called chan struct{}
+	// onCall, when set, runs as each request is taken, before it is
+	// answered.
+	onCall func()
 }
 
 func newScripted(turns ...turn) *scripted {
@@ -64,6 +67,9 @@ func newScripted(turns ...turn) *scripted {
 func (m *scripted) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
 	m.mu.Lock()
 	m.calls = append(m.calls, req)
+	if m.onCall != nil {
+		m.onCall()
+	}
 	if len(m.turns) == 0 {
 		m.mu.Unlock()
 		return agent.Response{}, errors.New("the run asked for more turns than the script has")
