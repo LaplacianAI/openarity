@@ -584,7 +584,7 @@ func TestAnAgentRowBecomesTheSpecItDescribes(t *testing.T) {
 			want: agent.Spec{
 				Model:    agent.ModelRef{Name: "claude-sonnet", MaxTokens: 4096},
 				Pattern:  agent.PatternReAct,
-				System:   agent.System(CatchUpRule),
+				System:   agent.System(catchUpRule),
 				MaxSteps: 20,
 			},
 		},
@@ -594,7 +594,7 @@ func TestAnAgentRowBecomesTheSpecItDescribes(t *testing.T) {
 			want: agent.Spec{
 				Model:       agent.ModelRef{Name: "claude-sonnet", MaxTokens: 4096},
 				Pattern:     agent.PatternReAct,
-				System:      agent.System(CatchUpRule),
+				System:      agent.System(catchUpRule),
 				MaxSteps:    20,
 				ParserModel: agent.ModelRef{Name: "claude-haiku", MaxTokens: 4096},
 			},

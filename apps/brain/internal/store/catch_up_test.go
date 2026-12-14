@@ -2,6 +2,7 @@ package store
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -62,31 +63,180 @@ func TestACatchUpIsWhatWasSaidSinceTheAgentLastWorkedHere(t *testing.T) {
 	}
 }
 
-// A run's own message, and the messages it took as its input, are its input
-// and not its catch-up; a message after the run was made reaches it as a
-// steer, so it is left out too.
-func TestACatchUpLeavesOutTheRunsOwnInput(t *testing.T) {
+// channelRunFor starts a channel run in the fixture's conversation for a
+// message said there.
+func channelRunFor(t *testing.T, s *Store, f streamFixture, message uuid.UUID) db.Run {
+	t.Helper()
+	r, err := s.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
+		ID: uuid.New(), TeamID: f.team, SessionID: f.session, Input: "the question", MessageID: &message,
+	})
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	return r
+}
+
+// A run's own message is its input, not its catch-up.
+func TestACatchUpLeavesOutTheRunsOwnMessage(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
 	f := newStreamFixture(t, s)
 	f.sayAs(t, s, "Priya", "", "earlier")
-	own := f.say(t, s, "the question", true)
-	taken := f.say(t, s, "and this too", true)
-	r, err := s.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
-		ID: uuid.New(), TeamID: f.team, SessionID: f.session, Input: "the question", MessageID: &own,
-	})
-	if err != nil {
-		t.Fatalf("CreateChannelRun: %v", err)
+	r := channelRunFor(t, s, f, f.say(t, s, "the question", true))
+
+	if got, total := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"Priya: earlier"}) || total != 1 {
+		t.Errorf("catch-up = %q (total %d), want only what came before it", got, total)
 	}
+}
+
+// A message the run took as its input is its input; one another agent's run
+// took is not this one's, so it stays.
+func TestACatchUpLeavesOutWhatTheRunTook(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	other := beside(t, s, f.runFixture)
+	theirs := f.say(t, s, "for the other agent", true)
+	if _, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: other.ID, Only: &theirs}); err != nil {
+		t.Fatal(err)
+	}
+	taken := f.say(t, s, "and this too", true)
+	r := channelRunFor(t, s, f, f.say(t, s, "the question", true))
 	if _, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: r.ID, Only: &taken}); err != nil {
 		t.Fatal(err)
 	}
+
+	if got, total := catchUpOf(t, s, r.ID); len(got) != 1 || !strings.HasSuffix(got[0], ": for the other agent") || total != 1 {
+		t.Errorf("catch-up = %q (total %d), want only the message the other agent took", got, total)
+	}
+}
+
+// A message after the run was made reaches it as a steer, so its catch-up
+// leaves it out.
+func TestACatchUpLeavesOutWhatCameAfterTheRunWasMade(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "Priya", "", "before")
+	r := createRun(t, s, f.runFixture)
 	f.sayAs(t, s, "Raj", "", "a steer, later")
 
-	if got, total := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"Priya: earlier"}) || total != 1 {
-		t.Errorf("catch-up = %q (total %d), want only what came before and was not its input", got, total)
+	if got, total := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"Priya: before"}) || total != 1 {
+		t.Errorf("catch-up = %q (total %d), want only what came before it", got, total)
 	}
+}
+
+// What was said while the agent's previous run worked, and never reached it,
+// is in its next catch-up: chatter nobody asked anything of, and another
+// agent's post. What that run took as a steer, and what it posted, are in
+// its transcript and not.
+func TestACatchUpHasWhatThePreviousRunNeverRead(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	first := createRun(t, s, f.runFixture)
+	claim(t, s, first.ID, "w1")
+	f.sayAs(t, s, "Raj", "", "chatter while it worked")
+	steer := f.say(t, s, "a steer it read", true)
+	if _, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: first.ID, Only: &steer}); err != nil {
+		t.Fatal(err)
+	}
+	other := beside(t, s, f.runFixture)
+	claim(t, s, other.ID, "w2")
+	posted(t, s, other, "w2", "said", "another agent meanwhile")
+	posted(t, s, first, "w1", "said", "its own post")
+	f.ended(t, s, first, "w1", "succeeded", "its answer")
+
+	got, total := catchUpOf(t, s, createRun(t, s, f.runFixture).ID)
+	want := []string{other.AgentName + ": another agent meanwhile", "Raj: chatter while it worked"}
+	if !slices.Equal(got, want) || total != 2 {
+		t.Errorf("catch-up = %q (total %d), want %q", got, total, want)
+	}
+}
+
+// A run resumed after a crash is caught up again without what it posted
+// itself before the crash, nor what its delegates did.
+func TestACatchUpLeavesOutTheRunsOwnTree(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "Priya", "", "before")
+	r := createRun(t, s, f.runFixture)
+	claim(t, s, r.ID, "w1")
+	posted(t, s, r, "w1", "said", "on it")
+	child := mustStartChild(t, s, r, insertAgent(t, s, f.team, "pricing"), "c1")
+	posted(t, s, child, "w1", "said", "B by 12%")
+
+	if got, _ := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"Priya: before"}) {
+		t.Errorf("catch-up = %q, want none of the run's own tree", got)
+	}
+}
+
+// A run with no transcript, from before they were kept, is caught up on the
+// whole conversation: it has no run before it on its transcript.
+func TestACatchUpWithNoTranscriptIsTheWholeConversation(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "Priya", "", "first")
+	old := runBefore(t, s, f.runFixture)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL, status = 'succeeded', finished_at = now() WHERE id = $1`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.sayAs(t, s, "Raj", "", "second")
+	r := runBefore(t, s, f.runFixture)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, total := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"Raj: second", "Priya: first"}) || total != 2 {
+		t.Errorf("catch-up = %q (total %d), want the whole conversation", got, total)
+	}
+}
+
+// At most 400 rows come back, the newest, and total says how many there are.
+func TestACatchUpReturnsTheNewest400AndHowManyThereAre(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	user := mustUser(t, s)
+	if _, err := s.pool.Exec(t.Context(), `
+		INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sender_name, received_at)
+		SELECT $1, $2, $3, 'bulk-' || g, 'line ' || g, 'Raj', now() - make_interval(secs => 1000 - g)
+		FROM generate_series(1, 450) g`, f.channel, f.session, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BackfillSession(t.Context(), f.session); err != nil {
+		t.Fatalf("BackfillSession: %v", err)
+	}
+	r := createRun(t, s, f.runFixture)
+
+	got, total := catchUpOf(t, s, r.ID)
+	if len(got) != 400 || total != 450 || got[0] != "Raj: line 450" || got[399] != "Raj: line 51" {
+		t.Errorf("catch-up: %d rows (total %d), newest %q, oldest %q; want 400 of 450, line 450 down to 51",
+			len(got), total, first(got), last(got))
+	}
+}
+
+func first(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[0]
+}
+
+func last(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[len(s)-1]
 }
 
 // What the run's own agent posted, as a delegate in another agent's run, is

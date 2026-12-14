@@ -355,11 +355,11 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	// A delegate that can tell its person things may be written to while it
 	// works: a message to its tree is steered to the run doing the work.
-	if says && run.ParentRunID != nil {
+	if says && !isTopLevel(run) {
 		built.Spec.System = append(slices.Clip(built.Spec.System), agent.Content{Type: agent.ContentText, Text: delegateSteers})
 	}
 	// A top-level run's input opens with its catch-up; this says to read it.
-	if run.ParentRunID == nil {
+	if isTopLevel(run) {
 		built.Spec.System = withCatchUpRule(built.Spec.System)
 	}
 	if err := b.remember(ctx, run, owners, &built); err != nil {
@@ -432,7 +432,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 
 	// The conversation is the top-level run's: a delegated agent is sent a
 	// task. Only when there is more than the run's own message to read.
-	if run.ParentRunID == nil {
+	if isTopLevel(run) {
 		said, err := b.store.ListSessionHistory(ctx, db.ListSessionHistoryParams{
 			SessionID: run.SessionID, Before: math.MaxInt64, PageSize: 2,
 		})

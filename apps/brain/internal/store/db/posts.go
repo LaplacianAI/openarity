@@ -22,21 +22,38 @@ var PostKinds = []string{PostSaid, PostShow, PostAsked, PostFile, PostAnswer}
 
 // Speaker is who said a line of the conversation, as an agent reading it is
 // told: self's own posts as "you", another agent's by its name and
-// "(agent)", a person by name. A person's name is theirs to choose, so one
-// that reads as either of the agents' forms says it is a person's.
-// uuid.Nil as self is a reader that is no agent.
+// "(agent)", a person by PersonName. uuid.Nil as self is a reader that is no
+// agent.
 func (r ListSessionHistoryRow) Speaker(self uuid.UUID) string {
 	switch {
 	case r.Agent != "" && r.AgentID != nil && *r.AgentID == self && self != uuid.Nil:
 		return "you"
 	case r.Agent != "":
-		return r.Agent + " (agent)"
-	case r.Who == "":
+		return OneLine(r.Agent) + " (agent)"
+	}
+	return PersonName(r.Who)
+}
+
+// PersonName is a person's name as an agent reading the conversation is
+// told it: on one line, "someone" when they have none, and marked "(a
+// person)" when it reads as one of the forms an agent is shown as ("you",
+// "... (you)", "... (agent)"). A person's name is theirs to choose, so it
+// must not pass for the agent itself or for another agent.
+func PersonName(who string) string {
+	who = OneLine(who)
+	if who == "" {
 		return "someone"
 	}
-	name := strings.ToLower(strings.TrimSpace(r.Who))
-	if name == "you" || strings.HasSuffix(name, "(agent)") {
-		return r.Who + " (a person)"
+	name := strings.ToLower(who)
+	if name == "you" || strings.HasSuffix(name, "(you)") || strings.HasSuffix(name, "(agent)") {
+		return who + " (a person)"
 	}
-	return r.Who
+	return who
+}
+
+// OneLine is text with every run of whitespace, line breaks included, made
+// one space: a name or a file's name shown in a line the model reads, which
+// must not start a line of its own.
+func OneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }

@@ -23,7 +23,7 @@ const (
 // seen, people's messages and other agents' posts. A delegate gets none: its
 // brief is its input.
 func (e *Executor) conversation(ctx context.Context, row db.Run) (string, error) {
-	if row.ParentRunID != nil {
+	if !isTopLevel(row) {
 		return row.Input, nil
 	}
 	said, err := catchUp(ctx, e.store, row.ID)

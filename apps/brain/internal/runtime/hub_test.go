@@ -104,9 +104,9 @@ func (f *fixture) withTeam(others int64) (*fakeDelegateStore, *fakeDelegator) {
 	return ds, runner
 }
 
-// withRule is a top-level run's system prompt: the prompt, then CatchUpRule.
+// withRule is a top-level run's system prompt: the prompt, then catchUpRule.
 func withRule(prompt string) string {
-	return prompt + "\n\n" + CatchUpRule
+	return prompt + "\n\n" + catchUpRule
 }
 
 func systemOf(built Built) string {

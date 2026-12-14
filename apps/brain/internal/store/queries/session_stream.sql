@@ -211,24 +211,32 @@ ORDER BY r.finished_at DESC
 LIMIT sqlc.arg('page_size');
 
 -- A top-level run's catch-up: what was said in its conversation since its
--- agent last worked there, newest first, at most 400 rows. Since is the last
--- stream event of the previous top-level run on the run's transcript; with
--- none, the start. A message is left out when it is the run's own, or one it
--- took as its input, or one that came after the run was made: a message that
--- late reaches the run as a steer. mine is a post by this run's agent, known
--- by run_agent, so the built-in orchestrator's are its own too. total is how
--- many rows there are since, not only those returned.
+-- agent last worked there, newest first, at most 400 rows; total is how many
+-- there are, not only those returned.
+--
+-- Since is when the previous top-level run on the run's transcript was made:
+-- its own catch-up read what came before. Of what came after, what it read
+-- is in the transcript and left out: messages a run on the transcript took
+-- as its input or a steer, and posts of a tree whose root is on it, this
+-- run's own on a resume included. What it never read stays: chatter in a
+-- group that asked nobody, and other agents' posts while it worked, which a
+-- cursor at its last event would have skipped. No previous run: the start.
+--
+-- The run's own message, and any message after it was made (that reaches it
+-- as a steer), are its input. mine is a post by the run's agent, known by
+-- run_agent, so the built-in orchestrator's are its own too.
 -- name: CatchUp :many
 WITH me AS (
     SELECT r.id, r.session_id, r.transcript, r.created_at, r.message_id,
            run_agent(r.agent_id, r.hub, r.builder) AS agent
     FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid
-), since AS (
-    SELECT coalesce(max(e.session_seq), 0)::bigint AS seq
+), prev AS (
+    SELECT p.created_at
     FROM me
     JOIN runs p ON p.transcript = me.transcript AND p.parent_run_id IS NULL
-               AND p.id <> me.id AND p.created_at <= me.created_at
-    JOIN run_events e ON e.run_id = p.id
+               AND (p.created_at, p.id) < (me.created_at, me.id)
+    ORDER BY p.created_at DESC, p.id DESC
+    LIMIT 1
 )
 SELECT c.session_seq::bigint AS seq, c.at::timestamptz AS at,
        c.agent::text AS agent, c.who::text AS who, c.text::text AS text,
@@ -238,40 +246,54 @@ SELECT c.session_seq::bigint AS seq, c.at::timestamptz AS at,
        (c.run_id IS NOT NULL AND run_agent(pr.agent_id, pr.hub, pr.builder) IS NOT DISTINCT FROM me.agent)::bool AS mine,
        count(*) OVER ()::bigint AS total
 FROM me
-JOIN since ON true
-JOIN conversation c ON c.session_id = me.session_id
+JOIN conversation c
+  -- A value, not the join's column, so the view's indexes on the session
+  -- are used and only this conversation's rows are read.
+  ON c.session_id = (SELECT r.session_id FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
 LEFT JOIN runs pr ON pr.id = c.run_id
+LEFT JOIN runs root ON root.id = pr.root_run_id
 LEFT JOIN messages m ON m.id = c.message_id
-WHERE c.session_seq > since.seq
+LEFT JOIN runs taker ON taker.id = m.consumed_by
+WHERE c.session_seq IS NOT NULL
+  AND c.at >= coalesce((SELECT created_at FROM prev), '-infinity'::timestamptz)
   AND (c.message_id IS NULL OR (
         c.message_id IS DISTINCT FROM me.message_id
-        AND m.consumed_by IS DISTINCT FROM me.id
-        AND c.at < me.created_at))
+        AND c.at < me.created_at
+        AND (taker.id IS NULL OR (taker.id <> me.id AND taker.transcript IS DISTINCT FROM me.transcript))))
+  AND (c.run_id IS NULL OR root.transcript IS DISTINCT FROM me.transcript)
 ORDER BY c.session_seq DESC
 LIMIT 400;
 
--- Who is in a run's conversation: the people who wrote there and the agents
--- that posted, each kind newest first, at most limit of each. An agent is
--- known by run_agent, named as its newest post names it; mine is the run's
--- own agent. total is how many of that kind there are.
+-- Who is in a run's conversation lately: the people who wrote and the agents
+-- that posted within its newest 5,000 stream numbers (sessions.event_seq is
+-- the last given out), each kind newest first, at most per_kind of each.
+-- Bounded by a range the session's indexes read, so a long conversation
+-- costs what a short one does. An agent is known by run_agent, named as its newest post names it;
+-- mine is the run's own agent. total is how many of that kind there are.
 -- name: Participants :many
 WITH me AS (
     SELECT r.session_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
     FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid
+), recent AS (
+    SELECT c.session_seq, c.at, c.agent, c.who, c.run_id
+    FROM conversation c
+    WHERE c.session_id = (SELECT r.session_id FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
+      AND c.session_seq > (SELECT ss.event_seq - 5000 FROM runs r JOIN sessions ss ON ss.id = r.session_id
+                           WHERE r.id = sqlc.arg('run_id')::uuid)
 ), people AS (
-    SELECT 'person'::text AS kind, c.who AS name, false AS mine, max(c.at) AS last
-    FROM me JOIN conversation c ON c.session_id = me.session_id
-    WHERE c.agent = '' AND c.who <> '' AND c.session_seq IS NOT NULL
-    GROUP BY c.who
+    SELECT 'person'::text AS kind, r.who AS name, false AS mine, max(r.at) AS last
+    FROM recent r
+    WHERE r.agent = '' AND r.who <> ''
+    GROUP BY r.who
 ), agents AS (
     SELECT DISTINCT ON (k.agent) 'agent'::text AS kind, k.name, k.mine, k.last
     FROM (
-        SELECT run_agent(pr.agent_id, pr.hub, pr.builder) AS agent, c.agent AS name,
+        SELECT run_agent(pr.agent_id, pr.hub, pr.builder) AS agent, r.agent AS name,
                run_agent(pr.agent_id, pr.hub, pr.builder) IS NOT DISTINCT FROM me.agent AS mine,
-               max(c.at) OVER (PARTITION BY run_agent(pr.agent_id, pr.hub, pr.builder)) AS last, c.at
-        FROM me JOIN conversation c ON c.session_id = me.session_id
-        JOIN runs pr ON pr.id = c.run_id
-        WHERE c.agent <> '' AND c.session_seq IS NOT NULL
+               max(r.at) OVER (PARTITION BY run_agent(pr.agent_id, pr.hub, pr.builder)) AS last, r.at
+        FROM me, recent r
+        JOIN runs pr ON pr.id = r.run_id
+        WHERE r.agent <> ''
     ) k
     WHERE k.agent IS NOT NULL
     ORDER BY k.agent, k.at DESC
