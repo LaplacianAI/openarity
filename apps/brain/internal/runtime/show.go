@@ -49,7 +49,7 @@ func (s showing) tool() agent.Tool {
 			"with the id \"root\", e.g. [{\"id\":\"root\",\"component\":\"Table\",\"columns\":[\"Agent\",\"Spent\"],"+
 			"\"rows\":[[\"Triage\",12]]}]. Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. "+
 			"Table {columns, rows}. Chart {kind: bar (across, for names) or line (over time), title, unit, categories: "+
-			"[names], series: [{name, values: [a number per category]}]}, at most 4 series and 50 categories. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
+			"[names], series: [{name, values: [a number per category]}]}, at most 4 series and 50 categories, each value 0 or 1e-9 to 1e15 either side of zero. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
 			"multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into dataModel. Their chat "+
 			"draws it where it can and sends it as text where it cannot, %d characters at most on a chat channel. %s "+
 			"It counts with reply toward the most you tell them in a task.", maxReply, asks),
