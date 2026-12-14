@@ -171,65 +171,68 @@ func TestAMessageGoesToTheRunDoingTheWork(t *testing.T) {
 	root := createRun(t, s, f)
 	claim(t, s, root.ID, "w1")
 	clerk := insertAgent(t, s, f.team, "clerk")
-	var child, sibling db.Run
 
-	t.Run("no delegate: the root", func(t *testing.T) {
-		if key := steerTree(t, s, root, "alone"); key != *root.Transcript {
-			t.Errorf("the steer went to %q, want the root's %q", key, *root.Transcript)
-		}
-	})
-	t.Run("the deepest running", func(t *testing.T) {
-		child = mustStartChild(t, s, root, clerk, "c1")
-		grandchild := mustStartChild(t, s, child, f.agent, "c2")
-		if key := steerTree(t, s, root, "deep"); key != grandchild.ID.String() {
-			t.Errorf("the steer went to %q, want the grandchild", key)
-		}
-		endRun(t, s, grandchild.ID, "succeeded")
-	})
-	t.Run("delegates side by side: their parent", func(t *testing.T) {
-		sibling = mustStartChild(t, s, root, clerk, "c3")
-		if key := steerTree(t, s, root, "siblings"); key != *root.Transcript {
-			t.Errorf("the steer went to %q, want the root, their parent", key)
-		}
-	})
-	t.Run("siblings below one delegate: that delegate", func(t *testing.T) {
-		makeWaiting(t, s, sibling.ID)
-		mustStartChild(t, s, child, f.agent, "c4")
-		mustStartChild(t, s, child, f.agent, "c5")
-		if key := steerTree(t, s, root, "below"); key != child.ID.String() {
-			t.Errorf("the steer went to %q, want the delegate whose children run side by side", key)
-		}
-	})
-	t.Run("four at once: their parent", func(t *testing.T) {
-		makeWaiting(t, s, child.ID)
-		var four []db.Run
-		for i := range 4 {
-			four = append(four, mustStartChild(t, s, root, clerk, fmt.Sprintf("q%d", i)))
-		}
-		if key := steerTree(t, s, root, "four"); key != *root.Transcript {
-			t.Errorf("the steer went to %q, want the root", key)
-		}
-		for _, r := range four[1:] {
-			makeWaiting(t, s, r.ID)
-		}
-		if key := steerTree(t, s, root, "one left"); key != four[0].ID.String() {
-			t.Errorf("the steer went to %q, want the one still running beside those waiting", key)
-		}
-		makeWaiting(t, s, four[0].ID)
-	})
-	t.Run("every delegate waiting: the root", func(t *testing.T) {
-		makeWaiting(t, s, child.ID)
-		if key := steerTree(t, s, root, "waiting"); key != *root.Transcript {
-			t.Errorf("the steer went to %q, want the root", key)
-		}
-		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"alone", "siblings", "four", "waiting"}) {
-			t.Errorf("the root holds %q", got)
+	// Each case changes the tree for the next, so the tree is changed and
+	// the steers left here, in order; each subtest checks one, and runs
+	// alone as well as with the rest.
+	alone := steerTree(t, s, root, "alone")
+
+	child := mustStartChild(t, s, root, clerk, "c1")
+	grandchild := mustStartChild(t, s, child, f.agent, "c2")
+	deep := steerTree(t, s, root, "deep")
+	endRun(t, s, grandchild.ID, "succeeded")
+
+	sibling := mustStartChild(t, s, root, clerk, "c3")
+	siblings := steerTree(t, s, root, "siblings")
+
+	makeWaiting(t, s, sibling.ID)
+	mustStartChild(t, s, child, f.agent, "c4")
+	mustStartChild(t, s, child, f.agent, "c5")
+	below := steerTree(t, s, root, "below")
+
+	makeWaiting(t, s, child.ID)
+	var four []db.Run
+	for i := range 4 {
+		four = append(four, mustStartChild(t, s, root, clerk, fmt.Sprintf("q%d", i)))
+	}
+	fourAtOnce := steerTree(t, s, root, "four")
+
+	for _, r := range four[1:] {
+		makeWaiting(t, s, r.ID)
+	}
+	oneLeft := steerTree(t, s, root, "one left")
+
+	makeWaiting(t, s, four[0].ID)
+	waiting := steerTree(t, s, root, "waiting")
+	held := steersAt(t, s, *root.Transcript)
+
+	_, noRoot := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: uuid.New(), Text: "nobody"})
+
+	for _, c := range []struct {
+		name, got, want string
+	}{
+		{"no delegate: the root", alone, *root.Transcript},
+		{"the deepest running", deep, grandchild.ID.String()},
+		{"delegates side by side: their parent", siblings, *root.Transcript},
+		{"siblings below one delegate: that delegate", below, child.ID.String()},
+		{"four at once: their parent", fourAtOnce, *root.Transcript},
+		{"one running beside waiting siblings: that one", oneLeft, four[0].ID.String()},
+		{"every delegate waiting: the root", waiting, *root.Transcript},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.got != c.want {
+				t.Errorf("the steer went to %q, want %q", c.got, c.want)
+			}
+		})
+	}
+	t.Run("the root holds what was left for it", func(t *testing.T) {
+		if want := []string{"alone", "siblings", "four", "waiting"}; !slices.Equal(held, want) {
+			t.Errorf("the root holds %q, want %q", held, want)
 		}
 	})
 	t.Run("no such root: no steer", func(t *testing.T) {
-		_, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: uuid.New(), Text: "nobody"})
-		if !errors.Is(err, pgx.ErrNoRows) {
-			t.Errorf("err = %v, want no row", err)
+		if !errors.Is(noRoot, pgx.ErrNoRows) {
+			t.Errorf("err = %v, want no row", noRoot)
 		}
 	})
 }
