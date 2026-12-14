@@ -177,3 +177,52 @@ func TestADelegatesWordsRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// A surface's first Chart, in the order it is drawn, is the one a chat is
+// sent a picture of, as checked: its words one line each, its numbers read
+// from the data model too.
+func TestFirstChartIsTheFirstDrawn(t *testing.T) {
+	s := mustParse(t, `{"components":[{"id":"root","component":"Column","children":["intro","card","second"]},`+
+		`{"id":"intro","component":"Text","text":"Spend"},{"id":"card","component":"Card","child":"first"},`+
+		`{"id":"first","component":"Chart","kind":"line","title":{"@path":"/t"},"unit":"US dollars","categories":{"@path":"/c"},`+
+		`"series":[{"name":"Runs","values":{"@path":"/v"}}]},`+
+		`{"id":"second","component":"Chart","kind":"bar","title":"Other","categories":["x"],"series":[{"name":"s","values":[1]}]}],`+
+		`"dataModel":{"t":"Week\nby day","c":["Mon","Tue"],"v":[1,2.5]}}`)
+	got, ok := s.FirstChart()
+	want := Chart{
+		Kind: "line", Title: "Week by day", Unit: "US dollars", Categories: []string{"Mon", "Tue"},
+		Series: []Series{{Name: "Runs", Values: []float64{1, 2.5}}},
+	}
+	if !ok || !reflect.DeepEqual(got, want) || !got.Line() {
+		t.Errorf("FirstChart = %+v, %v; want %+v", got, ok, want)
+	}
+	if _, ok := mustParse(t, sample).FirstChart(); ok {
+		t.Error("a surface with no Chart has one")
+	}
+}
+
+// A chart whose lists no longer resolve, or whose series has not a value for
+// each category, has no picture and says its title alone, rather than
+// drawing or reading past its end. Parse refuses both; this is the data
+// model changed under a checked surface.
+func TestAChartThatDoesNotResolveIsNotDrawn(t *testing.T) {
+	for name, data := range map[string]map[string]any{
+		"a value short":         {"c": []any{"Mon", "Tue"}, "v": []any{1.0}},
+		"values not numbers":    {"c": []any{"Mon", "Tue"}, "v": []any{"1", "2"}},
+		"categories not a list": {"c": "Mon", "v": []any{1.0, 2.0}},
+		"categories gone":       {"v": []any{1.0, 2.0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := mustParse(t, `{"components":[{"id":"root","component":"Chart","kind":"bar","title":"Spend",`+
+				`"categories":{"@path":"/c"},"series":[{"name":"Runs","values":{"@path":"/v"}}]}],`+
+				`"dataModel":{"c":["Mon","Tue"],"v":[1,2]}}`)
+			s.data = data
+			if got, ok := s.FirstChart(); ok {
+				t.Errorf("FirstChart = %+v, want none", got)
+			}
+			if got := s.Plain(); got != "Spend" {
+				t.Errorf("Plain = %q, want the title alone", got)
+			}
+		})
+	}
+}

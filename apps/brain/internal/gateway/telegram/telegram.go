@@ -353,7 +353,7 @@ func (provider) Reply(
 	case out.Kind == "approval" && out.Prompt != nil:
 		return texts(token, chatID, thread, out, keyboardOf(out.Prompt))
 	case out.Kind == "file":
-		return document(token, chatID, thread, out)
+		return upload(token, chatID, thread, out)
 	case out.Surface != nil:
 		// What a run showed is drawn, its choice on a keyboard, in place of
 		// Text, the same surface in words. It is never empty: show refuses

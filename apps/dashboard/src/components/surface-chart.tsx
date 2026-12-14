@@ -4,7 +4,7 @@
  * two series or more, each line has its own dash as well as its colour, and
  * Table shows every number, so nothing is told by colour alone.
  */
-import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 
 import { useFold } from "@/components/fold";
 import { useResized } from "@/components/resized";
@@ -240,6 +240,15 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
   const [at, setAt] = useState<number | null>(null);
   // jsdom lays nothing out: keep the width it was given.
   useResized(box, (el) => el.clientWidth > 0 && setWidth(el.clientWidth));
+  // A tip shown by hover or by key goes with Escape, wherever focus is.
+  useEffect(() => {
+    if (at === null) return;
+    const close = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setAt(null);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [at]);
 
   const [lo0, hi0] = domain(chart.series.map((s) => s.values));
   const marks = ticks(lo0, hi0);
@@ -273,7 +282,7 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
     const j = n === 1 ? 0 : Math.round(((px - left) / plotW) * (n - 1));
     setAt(Math.min(n - 1, Math.max(0, j)));
   };
-  const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const to: Record<string, number> = {
       ArrowLeft: (at ?? n) - 1,
       ArrowRight: (at ?? -1) + 1,
@@ -288,117 +297,124 @@ function Lines({ chart, name }: { chart: Chart; name: string }) {
 
   return (
     <div ref={box} className="relative">
-      <svg
-        width={width}
-        height={PLOT.height}
-        role="img"
-        // A stop for the keyboard: the arrow keys move along the categories.
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the arrow keys read each point
+      {/* A slider over the categories: a screen reader passes it the arrow
+          keys in browse mode, and reads each point as its value. */}
+      <div
+        role="slider"
         tabIndex={0}
-        aria-label={`${name}: ${chart.series.map((s) => s.name).join(", ")}, ${chart.categories[0] ?? ""} to ${chart.categories.at(-1) ?? ""}. Arrow keys read each point; Table shows every number.`}
-        className="block touch-pan-y rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        onPointerMove={onMove}
-        onPointerLeave={() => setAt(null)}
+        aria-label={`${name}: ${chart.series.map((s) => s.name).join(", ")}, ${chart.categories[0] ?? ""} to ${chart.categories.at(-1) ?? ""}. Table shows every number.`}
+        aria-roledescription="chart"
+        aria-orientation="horizontal"
+        aria-valuemin={0}
+        aria-valuemax={Math.max(0, n - 1)}
+        aria-valuenow={at ?? 0}
+        aria-valuetext={at === null ? "Arrow keys read each point" : pointText(chart, at)}
+        className="w-fit rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onKeyDown={onKey}
         onBlur={() => setAt(null)}
       >
-        {marks.map((m, k) => (
-          <g key={m}>
-            <line
-              x1={left}
-              x2={left + plotW}
-              y1={y(m)}
-              y2={y(m)}
-              stroke="var(--rule)"
-              strokeWidth={1}
-            />
-            <text
-              x={left - PLOT.gap}
-              y={y(m) + 4}
-              textAnchor="end"
-              fontSize={11}
-              fill="var(--muted-foreground)"
-            >
-              {labels[k]}
-            </text>
-          </g>
-        ))}
-        {named.map((j) => {
-          const cat = chart.categories[j] ?? "";
-          return (
-            <text
-              key={j}
-              x={x(j)}
-              y={PLOT.height - 8}
-              fontSize={11}
-              fill="var(--muted-foreground)"
-              textAnchor={anchor(j, n)}
-            >
-              {cat === clipped(cat) ? null : <title>{cat}</title>}
-              {clipped(cat)}
-            </text>
-          );
-        })}
-        {chart.series.map((s, i) => (
-          <g key={s.name}>
-            <path
-              d={path(s.values)}
-              fill="none"
-              stroke={SERIES[i]}
-              strokeWidth={2}
-              strokeDasharray={DASH[i]}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-            {s.values.map((v, j) =>
-              v !== null && (n <= PLOT.marked || j === n - 1 || s.values[j - 1] == null) ? (
-                <circle
-                  // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
-                  key={j}
-                  cx={x(j)}
-                  cy={y(v)}
-                  r={4}
-                  fill={SERIES[i]}
-                  stroke="var(--background)"
-                  strokeWidth={2}
-                />
-              ) : null,
-            )}
-          </g>
-        ))}
-        {at !== null ? (
-          <g data-guide>
-            <line
-              x1={x(at)}
-              x2={x(at)}
-              y1={PLOT.top}
-              y2={PLOT.top + plotH}
-              stroke="var(--muted-foreground)"
-              strokeWidth={1}
-              strokeDasharray="2 3"
-            />
-            {chart.series.map((s, i) => {
-              const v = s.values[at] ?? null;
-              return v === null ? null : (
-                <circle
-                  key={s.name}
-                  cx={x(at)}
-                  cy={y(v)}
-                  r={4}
-                  fill={SERIES[i]}
-                  stroke="var(--background)"
-                  strokeWidth={2}
-                />
-              );
-            })}
-          </g>
-        ) : null}
-      </svg>
+        <svg
+          aria-hidden
+          width={width}
+          height={PLOT.height}
+          className="block touch-pan-y"
+          onPointerMove={onMove}
+          onPointerLeave={() => setAt(null)}
+        >
+          {marks.map((m, k) => (
+            <g key={m}>
+              <line
+                x1={left}
+                x2={left + plotW}
+                y1={y(m)}
+                y2={y(m)}
+                stroke="var(--rule)"
+                strokeWidth={1}
+              />
+              <text
+                x={left - PLOT.gap}
+                y={y(m) + 4}
+                textAnchor="end"
+                fontSize={11}
+                fill="var(--muted-foreground)"
+              >
+                {labels[k]}
+              </text>
+            </g>
+          ))}
+          {named.map((j) => {
+            const cat = chart.categories[j] ?? "";
+            return (
+              <text
+                key={j}
+                x={x(j)}
+                y={PLOT.height - 8}
+                fontSize={11}
+                fill="var(--muted-foreground)"
+                textAnchor={anchor(j, n)}
+              >
+                {cat === clipped(cat) ? null : <title>{cat}</title>}
+                {clipped(cat)}
+              </text>
+            );
+          })}
+          {chart.series.map((s, i) => (
+            <g key={s.name}>
+              <path
+                d={path(s.values)}
+                fill="none"
+                stroke={SERIES[i]}
+                strokeWidth={2}
+                strokeDasharray={DASH[i]}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              {s.values.map((v, j) =>
+                v !== null && (n <= PLOT.marked || j === n - 1 || s.values[j - 1] == null) ? (
+                  <circle
+                    // biome-ignore lint/suspicious/noArrayIndexKey: a stored surface never reorders
+                    key={j}
+                    cx={x(j)}
+                    cy={y(v)}
+                    r={4}
+                    fill={SERIES[i]}
+                    stroke="var(--background)"
+                    strokeWidth={2}
+                  />
+                ) : null,
+              )}
+            </g>
+          ))}
+          {at !== null ? (
+            <g data-guide>
+              <line
+                x1={x(at)}
+                x2={x(at)}
+                y1={PLOT.top}
+                y2={PLOT.top + plotH}
+                stroke="var(--muted-foreground)"
+                strokeWidth={1}
+                strokeDasharray="2 3"
+              />
+              {chart.series.map((s, i) => {
+                const v = s.values[at] ?? null;
+                return v === null ? null : (
+                  <circle
+                    key={s.name}
+                    cx={x(at)}
+                    cy={y(v)}
+                    r={4}
+                    fill={SERIES[i]}
+                    stroke="var(--background)"
+                    strokeWidth={2}
+                  />
+                );
+              })}
+            </g>
+          ) : null}
+        </svg>
+      </div>
       {at !== null ? <Tip chart={chart} at={at} x={x(at)} width={width} /> : null}
-      {/* What the tip shows, said: the tip itself is drawn for the eye. */}
-      <p role="status" className="sr-only">
-        {at === null ? "" : pointText(chart, at)}
-      </p>
     </div>
   );
 }

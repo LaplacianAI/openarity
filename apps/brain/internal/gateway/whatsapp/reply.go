@@ -55,6 +55,9 @@ type File struct {
 	// Size is the file's, whose bytes are the request's Stream: a part
 	// names the file, never holds it.
 	Size int64 `json:"size"`
+	// Picture is a chart's picture, sent as an image to be seen in the
+	// chat rather than a document to keep.
+	Picture bool `json:"picture,omitempty"`
 }
 
 // Poll is a single-choice poll: the question, and the options a vote is
@@ -101,7 +104,7 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 		return nil, err
 	}
 	if out.Kind == "file" {
-		return document(to, out)
+		return filePart(to, out)
 	}
 	if out.Status != nil {
 		// A run's status message, its first post: one past what a message
