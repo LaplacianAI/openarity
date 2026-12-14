@@ -1383,7 +1383,9 @@ WHERE parent_run_id = $1::uuid AND status = 'waiting'
 ORDER BY created_at, id
 `
 
-// A run's children that wait for a person, in the order they were started.
+// A run's children that wait for a person, in the order of their rows: when
+// each was inserted, then its id, not always the order the model called them
+// in, as siblings start at once.
 func (q *Queries) ListWaitingChildren(ctx context.Context, parentID uuid.UUID) ([]Run, error) {
 	rows, err := q.db.Query(ctx, listWaitingChildren, parentID)
 	if err != nil {
@@ -1857,14 +1859,17 @@ func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (R
 }
 
 const steerTree = `-- name: SteerTree :one
+WITH RECURSIVE path AS (
+    SELECT $2::uuid AS id, 0 AS lvl
+  UNION ALL
+    SELECT c.id, path.lvl + 1
+    FROM path
+    JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running'
+    WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
+)
 INSERT INTO agent_steers (session, text)
 SELECT coalesce(r.transcript, r.id::text), $1 FROM runs r
-WHERE r.id = coalesce(
-    (SELECT w.id FROM runs w
-     WHERE w.root_run_id = $2::uuid AND w.status = 'running'
-     ORDER BY w.depth DESC, w.created_at DESC, w.id DESC
-     LIMIT 1),
-    $2::uuid)
+WHERE r.id = (SELECT id FROM path ORDER BY lvl DESC LIMIT 1)
 RETURNING session
 `
 
@@ -1874,13 +1879,15 @@ type SteerTreeParams struct {
 }
 
 // A person's message for a tree at work, left for the run doing the work
-// now: its deepest running run, the newest of those at one depth, so a
+// now: down from the root while a run has exactly one running child, so a
 // delegate at work reads it at its next step rather than its root after the
-// delegate returns; the root, when none of the tree runs. Parallel delegates
-// at one depth: the newest is steered. The caller holds the session's lock,
-// as a run's finish does, so the run it picks cannot end unseen; one that
-// ends before it reads hands the message up (HandSteersUp). Returns the
-// transcript key it was left under; no row, no such root.
+// delegate returns; the root, when none of the tree runs. Delegates a turn
+// asked for at once, two or more running, leave it with their parent, which
+// reads it once they have all reported, rather than with one of them at
+// random. The caller holds the session's lock, as a run's finish does, so
+// the run it picks cannot end unseen; one that ends before it reads hands the
+// message up (HandSteersUp). Returns the transcript key it was left under;
+// no row, no such root.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
 	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.RootID)
 	var session string

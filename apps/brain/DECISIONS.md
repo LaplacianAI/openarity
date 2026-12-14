@@ -2503,19 +2503,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer
   went to the root's transcript, and the root makes no request while it is
-  inside a delegate call. The `SteerTree` query now leaves it for the
-  tree's deepest running run, the newest at that depth, or the root when
-  none runs; one statement, so the channel inbox and the API take the same
-  choice. Delegates holding reply are told in their system prompt how such
-  a message reaches them and that one meant for their parent goes in their
-  report. By default a delegate does not continue for a steer that arrives
-  after its last request (`SteerContinuations` is 0 unless the agent sets
-  it, and is raised only for a channel-answering root), so a steer it
-  never read is handed up (`HandSteersUp`) however it ends: its finish, or
-  its cancel, hands its own and its subtree's to its parent; a root's
-  finish takes its delegates' before its leftovers are carried on; and a
-  reap hands the reaped runs' (only theirs: a waiting child left keeps its
-  own) to the parent, or past it once it has ended.
+  inside a delegate call. The `SteerTree` query now leaves it for the run
+  found going down from the root while a run has exactly one running child:
+  the deepest delegate at work, or the parent of delegates running side by
+  side, which reads it once they have all reported (the newest of them got it
+  until delegates ran together, which made that one a random pick); the root
+  when none runs. One statement, so the channel inbox and the API take the
+  same choice. Delegates holding reply are told in their system prompt how
+  such a message reaches them and that one meant for their parent goes in
+  their report. By default a delegate does not continue for a steer that
+  arrives after its last request (`SteerContinuations` is 0 unless the agent
+  sets it, and is raised only for a channel-answering root), so a steer it
+  never read is handed up (`HandSteersUp`) however it ends: its finish, or its
+  cancel, hands its own and its subtree's to its parent; a root's finish takes
+  its delegates' before its leftovers are carried on; and a reap hands the
+  reaped runs' (only theirs: a waiting child left keeps its own) to the
+  parent, or past it once it has ended.
 
   A cancelled root drops its tree's steers sent up to
   `cancel_requested_at`, its own too, and ends the messages behind them as
@@ -2564,23 +2567,23 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   never answered. A message with no row, as through the API, makes no
   room.
 
-  Whether to answer a message beside is the call of the run that reads
-  it: the run it was left for or handed up to (`UnreadSteers` returns it
-  as `owner`). A side answer waits until that run has been in one call
-  for ten seconds, read from its open calls in memory, since a tree runs
-  on one worker. Before, the root's delegate call decided, so a delegate
-  between quick steps was answered beside although it would read the
-  message within seconds. Rejected: the deepest running run (`SteerTree`'s
-  pick now), as a message left for the root before it delegated waits for
-  the root, however quick its delegate's steps. Each message is judged by
-  its own run, so one whose run reads soon holds up none behind it. A
-  run's request is not counted as busy: a long one is often its last,
-  writing the answer itself. Side answers start before a resume's
-  catch-up, which counts as one of the root's calls, so a message while a
-  restart finishes a delegate is answered too. The recorder starts before
-  the catch-up as well, and the catch-up writes the root's events through
-  it: an event's seq is the run's last plus one, so a side answer writing
-  beside a second writer could collide with it.
+  Whether to answer a message beside is the call of the run that reads it: the
+  run it was left for or handed up to (`UnreadSteers` returns it as `owner`).
+  A side answer waits until that run has been in one call for ten seconds,
+  read from its open calls in memory, since a tree runs on one worker. Before,
+  the root's delegate call decided, so a delegate between quick steps was
+  answered beside although it would read the message within seconds. Rejected:
+  the deepest running run (`SteerTree`'s pick then, before delegates ran
+  together), as a message left for the root before it delegated waits for the
+  root, however quick its delegate's steps. Each message is judged by its own
+  run, so one whose run reads soon holds up none behind it. A run's request is
+  not counted as busy: a long one is often its last, writing the answer
+  itself. Side answers start before a resume's catch-up, which counts as one
+  of the root's calls, so a message while a restart finishes a delegate is
+  answered too. The recorder starts before the catch-up as well, and the
+  catch-up writes the root's events through it: an event's seq is the run's
+  last plus one, so a side answer writing beside a second writer could collide
+  with it.
 
 - **A resumed run's steps go on from its last.** The SDK numbers each
   execution's steps from 1 and counts `MaxSteps` per execution, so a
@@ -2611,6 +2614,31 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   numbering, so `LastStep` undercounts them; and within one execution, a
   turn a message continues (`SteerContinuations`) runs the pattern again,
   numbered from 1 and with its whole `MaxSteps` again.
+
+- **Delegates a turn asks for at once run together.** On staging, in the 14
+  days to 13 Dec 2026, 300 of the 512 turns that delegated (59%) asked for two
+  to four delegates at once, and they ran one by one: the 275 parent runs
+  spent 67% of their time waiting on delegates (counted from `run_events` tool
+  calls and results, by run and turn). The `delegate` tool is marked
+  `Concurrent` (`sdk/agent` v0.10.3), so such calls run at the same time, four
+  at most, their results in call order. The model decides what depends on
+  what: the tool tells it to ask for a delegate that needs another's result in
+  a later turn, and never to give two the same files or branch, as they share
+  the session's workspace. Five things changed to allow it. The tree's 50 runs
+  are counted where a child is started, under the session's lock
+  (`Store.StartChild`): a count taken before starting let siblings pass the
+  limit together. A person's message goes to the parent of siblings at work
+  (`SteerTree`), which reads it once the slowest has reported, so it may wait
+  a whole delegate's run, as it waited behind one delegate before; leaving it
+  with each running sibling is a possible follow-up. A resumed run takes its
+  waiting children back together, as it already carried on orphans, four at a
+  time; one that cannot be handed back starts no more. The approval gate looks
+  for a pending request and makes one as one step, so identical calls at once
+  ask once, though `delegate` itself is never gated. The improver's trace
+  names the agent each delegate result came from. Rejected: running delegates
+  in the background, the parent working on, which is a feature of its own; and
+  async calls in code mode, as scripts calling delegates are rare and a script
+  stops at five minutes.
 
 ## Skills, full descriptions
 
