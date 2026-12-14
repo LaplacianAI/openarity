@@ -56,7 +56,7 @@ func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string,
 	p := parking{runID: row.ID, worker: l.Worker, why: why, said: said}
 	var after *afterPark
 	var err error
-	if row.ParentRunID != nil {
+	if !isTopLevel(row) {
 		err = parkChild(ctx, e.store, p)
 	} else {
 		after, err = parkAndReply(ctx, e.store, p)

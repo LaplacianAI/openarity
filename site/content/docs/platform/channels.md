@@ -336,15 +336,16 @@ summary, and recent ones are kept word for word.
 
 What its transcript does not hold, an agent is caught up on. Every run an
 agent starts in a conversation, from a chat, the dashboard, the API or a
-schedule, begins with who has been active in the conversation lately (up to
-20 people and 20 agents, then how many more) and what was said there since its agent's last run
-began that the run never read: people's messages, in a group the many that
-started no run, and what other agents posted, each numbered and with who said
-it. A message is shown up to 2,000 characters. The newest are kept, about
-80,000 bytes in all (20,000 tokens or so), and the rest are named for the
-`history` tool to read. An agent new to the conversation, such as a hub the
-team has just changed to, is caught up the same way, newest first, from the
-start.
+schedule, begins with who has been active in the conversation lately (in its
+latest 5,000 messages, posts and events; up to 20 people and 20 agents, then
+how many more) and what was said there since its agent's last run began that
+the run never read: people's messages, in a group the many that started no
+run, and what other agents posted, each numbered and with who said it. A
+message is shown up to 2,000 characters. The newest are kept, at most 400
+messages and about 80,000 bytes in all (20,000 tokens or so), and the rest
+are named for the `history` tool to read. An agent new to the conversation,
+such as a hub the team has just changed to, is caught up the same way, newest
+first, from the start.
 
 To go further back, the run reads the conversation with its `history` tool:
 what people wrote and what the bot answered, oldest first, a page at a time

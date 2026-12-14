@@ -44,13 +44,6 @@ type catchUpStore interface {
 	Participants(ctx context.Context, arg db.ParticipantsParams) ([]db.ParticipantsRow, error)
 }
 
-// isTopLevel is whether a run is the root of its tree: one a person, a
-// channel or a trigger started, not a delegate. Only a top-level run is
-// caught up and told to read its catch-up.
-func isTopLevel(run db.Run) bool {
-	return run.ParentRunID == nil
-}
-
 // withCatchUpRule ends a top-level run's cacheable system prompt with
 // catchUpRule, inside its last cacheable block: the same words on every run,
 // so the cached prefix holds, and no block more, so it takes no cache

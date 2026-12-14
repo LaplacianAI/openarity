@@ -111,7 +111,7 @@ func (a *askTool) invoke(ctx context.Context, raw json.RawMessage) (string, erro
 			ToolCallID: call, QuestionID: q.ID.String(), Agent: a.run.AgentName, Question: question,
 		})
 	}
-	if a.run.ParentRunID != nil {
+	if !isTopLevel(a.run) {
 		return "", toModel(questionAskedDeep)
 	}
 	return "", toModel(questionAskedTop)

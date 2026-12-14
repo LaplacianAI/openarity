@@ -152,20 +152,21 @@ type CatchUpRow struct {
 // that started (it has a place, transcript_from) was made: its own catch-up
 // read what came before; one cancelled while queued read nothing. It ends
 // when this run was made: what came after reaches it as steers, or the next
-// run's catch-up. Both ends are times, so a row made in the same instant as a
-// run, by a transaction that commits after the run's catch-up is read, can be
-// missed or shown twice; history reads it either way.
+// run's catch-up. Both ends are times, and a row's time is when its
+// transaction began, not when it committed: a row begun before a run was
+// made, and committed after that run's catch-up was read, is in neither that
+// catch-up nor the next. history still reads it.
 //
 // Of the window, what the previous run read is in the transcript and left
 // out: messages a run on the transcript took as its input or a steer, and
 // posts of a tree whose root is on it, this run's own on a resume included.
 // A message a cancelled run took stays: the cancel ends what was sent to it
 // unread, so no run answers it, and one it read before it stopped is better
-// shown twice than lost. What it never read stays too:
-// chatter in a group that asked nobody, and other agents' posts while it
-// worked, which a cursor at its last event would have skipped. No previous
-// run: the start. A run with no transcript (made before transcripts were
-// kept) is its own transcript, so no other such run's reads count as its.
+// shown twice than lost. What it never read stays too: chatter in a group
+// that asked nobody, and other agents' posts while it worked, which a cursor
+// at its last event would have skipped. No previous run: the start. A run
+// with no transcript (made before transcripts were kept) is its own
+// transcript, so no other such run's reads count as its.
 //
 // The run's own message is its input. mine is a post by the run's agent,
 // known by run_agent, so the built-in orchestrator's are its own too.

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -40,9 +41,8 @@ func worked(t *testing.T, s *Store, id uuid.UUID, worker string) {
 }
 
 // A run is caught up on what was said since its agent last worked in the
-// conversation: other people's messages and other agents' posts after the
-// last event of its agent's previous run there, never what that run already
-// saw. An agent new to the conversation reads it from the start.
+// conversation: other people's messages and other agents' posts since its
+// agent's previous run there was made, never what that run already saw. An agent new to the conversation reads it from the start.
 func TestACatchUpIsWhatWasSaidSinceTheAgentLastWorkedHere(t *testing.T) {
 	t.Parallel()
 
@@ -187,6 +187,19 @@ func TestACatchUpLeavesOutTheRunsOwnTree(t *testing.T) {
 	}
 }
 
+// legacy makes a run one from before transcripts were kept, with none, and
+// ended when it is done.
+func legacy(t *testing.T, s *Store, r db.Run, done bool) {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(), `
+		UPDATE runs SET transcript = NULL,
+		       status = CASE WHEN $2 THEN 'succeeded' ELSE status END,
+		       finished_at = CASE WHEN $2 THEN now() ELSE finished_at END
+		WHERE id = $1`, r.ID, done); err != nil {
+		t.Fatalf("make run %s a legacy one: %v", r.ID, err)
+	}
+}
+
 // A run with no transcript, from before they were kept, is caught up on the
 // whole conversation: it has no run before it on its transcript.
 func TestACatchUpWithNoTranscriptIsTheWholeConversation(t *testing.T) {
@@ -196,14 +209,10 @@ func TestACatchUpWithNoTranscriptIsTheWholeConversation(t *testing.T) {
 	f := newStreamFixture(t, s)
 	f.sayAs(t, s, "Priya", "", "first")
 	old := runBefore(t, s, f.runFixture)
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL, status = 'succeeded', finished_at = now() WHERE id = $1`, old.ID); err != nil {
-		t.Fatal(err)
-	}
+	legacy(t, s, old, true)
 	f.sayAs(t, s, "Raj", "", "second")
 	r := runBefore(t, s, f.runFixture)
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL WHERE id = $1`, r.ID); err != nil {
-		t.Fatal(err)
-	}
+	legacy(t, s, r, false)
 
 	if got, total := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"Raj: second", "Priya: first"}) || total != 2 {
 		t.Errorf("catch-up = %q (total %d), want the whole conversation", got, total)
@@ -224,13 +233,9 @@ func TestACatchUpWithNoTranscriptKeepsWhatOtherSuchRunsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	posted(t, s, old, "w1", "said", "the old run's post")
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL, status = 'succeeded', finished_at = now() WHERE id = $1`, old.ID); err != nil {
-		t.Fatal(err)
-	}
+	legacy(t, s, old, true)
 	r := runBefore(t, s, f.runFixture)
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL WHERE id = $1`, r.ID); err != nil {
-		t.Fatal(err)
-	}
+	legacy(t, s, r, false)
 
 	got, total := catchUpOf(t, s, r.ID)
 	if total != 2 || len(got) != 2 || !strings.HasSuffix(got[0], ": the old run's post") || !strings.HasSuffix(got[1], ": the old run's question") {
@@ -264,6 +269,50 @@ func TestACatchUpHasWhatACancelledRunNeverRead(t *testing.T) {
 	}
 }
 
+// A steer the cancelled run read before it stopped is in its transcript and
+// in the next catch-up too: shown twice rather than lost with the ones it
+// never read.
+func TestACatchUpShowsASteerACancelledRunReadAgain(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	first := createRun(t, s, f.runFixture)
+	worked(t, s, first.ID, "w1")
+	read := f.say(t, s, "a steer it read", true)
+	if _, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: first.ID, Only: &read}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestRunCancel(t.Context(), first.ID); err != nil {
+		t.Fatalf("RequestRunCancel: %v", err)
+	}
+	f.ended(t, s, first, "w1", "cancelled", "")
+
+	got, _ := catchUpOf(t, s, createRun(t, s, f.runFixture).ID)
+	if len(got) != 1 || !strings.HasSuffix(got[0], ": a steer it read") {
+		t.Errorf("catch-up = %q, want the steer the cancelled run read", got)
+	}
+}
+
+// A run that failed started, so it is the previous run: what came before it
+// was its catch-up's.
+func TestACatchUpCountsAFailedRunAsThePreviousOne(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "Raj", "", "before the failed run")
+	first := createRun(t, s, f.runFixture)
+	worked(t, s, first.ID, "w1")
+	f.sayAs(t, s, "Priya", "", "while it worked")
+	f.ended(t, s, first, "w1", "failed", "")
+
+	got, total := catchUpOf(t, s, createRun(t, s, f.runFixture).ID)
+	if !slices.Equal(got, []string{"Priya: while it worked"}) || total != 1 {
+		t.Errorf("catch-up = %q (total %d), want only what came after the failed run was made", got, total)
+	}
+}
+
 // A run cancelled while queued never read anything, so it is no previous
 // run: the next one is caught up since the run before it.
 func TestACatchUpSkipsARunCancelledWhileQueued(t *testing.T) {
@@ -276,8 +325,12 @@ func TestACatchUpSkipsARunCancelledWhileQueued(t *testing.T) {
 	f.ended(t, s, first, "w1", "succeeded", "done")
 	f.sayAs(t, s, "Raj", "", "before the cancelled run")
 	queued := createRun(t, s, f.runFixture)
-	if _, err := s.RequestRunCancel(t.Context(), queued.ID); err != nil {
+	cancelled, err := s.RequestRunCancel(t.Context(), queued.ID)
+	if err != nil {
 		t.Fatalf("RequestRunCancel: %v", err)
+	}
+	if cancelled.Status != "cancelled" || cancelled.TranscriptFrom != nil {
+		t.Fatalf("the queued run is %s with a place %v; want cancelled with none", cancelled.Status, cancelled.TranscriptFrom)
 	}
 	f.sayAs(t, s, "Priya", "", "after it")
 
@@ -405,5 +458,39 @@ func TestParticipantsAreWhoWroteAndPosted(t *testing.T) {
 	want := []string{"person:Raj:3", "person:Priya:3", "agent:orchestrator:2", "agent:orchestrator*:2"}
 	if !slices.Equal(got, want) {
 		t.Errorf("participants = %q, want %q: newest first, two of each, the built-in marked and the namesake not", got, want)
+	}
+}
+
+// Who is here names at most per_kind of each kind and counts them all, and
+// leaves out someone who last wrote before the newest 5,000 stream numbers.
+func TestParticipantsAreCappedAndRecent(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "Long Gone", "", "hello, long ago")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET event_seq = event_seq + 5000 WHERE id = $1`, f.session); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 25 {
+		f.sayAs(t, s, fmt.Sprintf("person %02d", i), "", "hi")
+		other := beside(t, s, f.runFixture)
+		claim(t, s, other.ID, "w")
+		posted(t, s, other, "w", "said", "hi")
+	}
+
+	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: createRun(t, s, f.runFixture).ID, PerKind: 20})
+	if err != nil {
+		t.Fatalf("Participants: %v", err)
+	}
+	kinds := map[string]int{}
+	for _, r := range rows {
+		kinds[r.Kind]++
+		if r.Total != 25 || r.Name == "Long Gone" {
+			t.Errorf("participant %s %q of %d; want one of the 25 recent of each kind", r.Kind, r.Name, r.Total)
+		}
+	}
+	if kinds["person"] != 20 || kinds["agent"] != 20 {
+		t.Errorf("participants = %v, want 20 of each", kinds)
 	}
 }

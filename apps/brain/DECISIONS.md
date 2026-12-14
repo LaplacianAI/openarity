@@ -695,25 +695,25 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   is in its transcript and left out: messages a run on the transcript took,
   and posts of a tree whose root is on it (the run's own on a resume
   included). Chatter that asked nobody, other agents' posts while it worked,
-  and messages a cancelled run took (the cancel ends them unread) stay, which
-  a cursor at its last event would have skipped. The window's ends are times,
-  so a row committed in the same instant a run is made can be missed or shown
-  twice; `history` has it either way. The newest are
-  kept up to 80,000 bytes and the rest named as `history(before=n)`; its own
-  message and any that came after it was made (they reach it as steers) are
-  left out, and a delegate gets none, its brief being its input. Only lines
-  the brain writes start with `#` or `[`: a message's line breaks are
-  indented, and names and file names are kept on one line, a person's marked
-  when it reads as `you`, `(you)` or `(agent)` (`db.PersonName`, past
-  invisible characters and NFKC lookalikes). One fixed sentence, telling it
-  to read the catch-up, ends the last cacheable block of the built system
-  prompt (memory adds its own block after it), so the prompt stays the same
-  bytes. Further
-  back it reads with `history` (`runtime/history.go`): the session's messages
-  and its top-level runs' answers, by `session_seq`, bound to the session when
-  the run is built and to the top-level run alone. A message keeps its
-  sender's cleaned display name (`messages.sender_name`), so a group read back
-  has speakers.
+  and messages a cancelled run took (the cancel ends them unread; one it read
+  before it stopped is shown again) stay, which a cursor at its last event
+  would have skipped. The window's ends are times, and a row's is when its
+  transaction began: one begun before a run was made and committed after its
+  catch-up was read is in no catch-up, only in `history`. The newest are kept
+  up to 400 messages and 80,000 bytes and the rest named as
+  `history(before=n)`; its own message and any that came after it was made
+  (they reach it as steers) are left out, and a delegate gets none, its brief
+  being its input. Only lines the brain writes start with `#` or `[`: a
+  message's line breaks are indented, and names and file names are kept on one
+  line, a person's marked when it reads as `you`, `(you)` or `(agent)`
+  (`db.PersonName`, past invisible characters and NFKC lookalikes). One fixed
+  sentence, telling it to read the catch-up, ends the last cacheable block of
+  the built system prompt (memory adds its own block after it), so the prompt
+  stays the same bytes. Further back it reads with `history`
+  (`runtime/history.go`): the session's messages and its top-level runs'
+  answers, by `session_seq`, bound to the session when the run is built and to
+  the top-level run alone. A message keeps its sender's cleaned display name
+  (`messages.sender_name`), so a group read back has speakers.
 
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an

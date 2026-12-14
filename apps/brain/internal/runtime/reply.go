@@ -251,7 +251,7 @@ func (r *replying) told(ctx context.Context, seq int32, text string, detail []by
 // delegate is whose words they are on a channel, when not the root's: the
 // delegate's agent's name. A root's are nobody's but the conversation's.
 func (r *replying) delegate() string {
-	if r.run.ParentRunID == nil || !r.toChannel {
+	if isTopLevel(r.run) || !r.toChannel {
 		return ""
 	}
 	return r.run.AgentName

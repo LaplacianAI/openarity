@@ -57,7 +57,7 @@ func (b *Builder) remember(ctx context.Context, run db.Run, owners memoryOwners,
 // memory its prompt carries, and what it may ask to remember. Nil for a
 // delegate, the builder, a team with memory off, and a conversation gone.
 func (b *Builder) memorySession(ctx context.Context, run db.Run, settings db.TeamSetting) (*db.GetMemorySessionRow, error) {
-	if run.ParentRunID != nil || run.Builder || !settings.Memory {
+	if !isTopLevel(run) || run.Builder || !settings.Memory {
 		return nil, nil
 	}
 	sess, err := b.store.GetMemorySession(ctx, db.GetMemorySessionParams{TeamID: run.TeamID, ID: run.SessionID})

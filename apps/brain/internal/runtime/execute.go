@@ -952,6 +952,12 @@ func runOf(r db.ClaimRunRow) db.Run {
 	}
 }
 
+// isTopLevel is whether a run is the root of its tree: one a person, a
+// channel or a trigger started, not a delegate.
+func isTopLevel(run db.Run) bool {
+	return run.ParentRunID == nil
+}
+
 // streamsText is whether a run's text and reasoning are recorded as they are
 // written: a run a person is waiting on, the builder or any top-level run. A
 // delegated run's are its parent's to report.
