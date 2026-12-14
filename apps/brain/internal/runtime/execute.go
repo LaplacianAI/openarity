@@ -31,7 +31,7 @@ type Store interface {
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
-	ListMessagesSinceLastRun(ctx context.Context, arg db.ListMessagesSinceLastRunParams) ([]db.ListMessagesSinceLastRunRow, error)
+	CatchUpStore
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChildRun(ctx context.Context, arg db.StartChildRunParams) (db.Run, error)

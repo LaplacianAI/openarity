@@ -104,6 +104,11 @@ func (f *fixture) withTeam(others int64) (*fakeDelegateStore, *fakeDelegator) {
 	return ds, runner
 }
 
+// withRule is a top-level run's system prompt: the prompt, then CatchUpRule.
+func withRule(prompt string) string {
+	return prompt + "\n\n" + CatchUpRule
+}
+
 func systemOf(built Built) string {
 	var b strings.Builder
 	for _, c := range built.Spec.System {
@@ -132,7 +137,7 @@ func TestTheBuiltInHubRunsOnTheTeamsModel(t *testing.T) {
 	if built.Spec.Pattern != "react" || built.Spec.MaxSteps != 24 {
 		t.Errorf("pattern %s, %d steps; want react and 24", built.Spec.Pattern, built.Spec.MaxSteps)
 	}
-	if got := systemOf(built); got != wantHubPrompt {
+	if got := systemOf(built); got != withRule(wantHubPrompt) {
 		t.Errorf("system = %q, want the hub prompt alone", got)
 	}
 	// The orchestrator is no agent row, so it holds no grant of its own.
@@ -187,7 +192,7 @@ func TestAHubRunWhoseAgentWasDeletedResumesAsTheOrchestrator(t *testing.T) {
 
 			built := f.build(t)
 
-			if built.Spec.Model.Name != "gpt-5" || systemOf(built) != wantHubPrompt {
+			if built.Spec.Model.Name != "gpt-5" || systemOf(built) != withRule(wantHubPrompt) {
 				t.Errorf("model %s, system %q; want the orchestrator on the team's model", built.Spec.Model.Name, systemOf(built))
 			}
 		})
@@ -209,7 +214,7 @@ func TestAChosenHubKeepsItsOwnModelAndAddsItsInstructionsAfterThePrompt(t *testi
 	if built.Spec.Model.Name != "claude-sonnet" || built.Spec.MaxSteps != 20 {
 		t.Errorf("model %s, %d steps; want the agent's own claude-sonnet and 20", built.Spec.Model.Name, built.Spec.MaxSteps)
 	}
-	if got, want := systemOf(built), wantHubPrompt+"\n\nAnswer as the platform team."; got != want {
+	if got, want := systemOf(built), withRule(wantHubPrompt+"\n\nAnswer as the platform team."); got != want {
 		t.Errorf("system = %q, want %q", got, want)
 	}
 }
@@ -246,7 +251,8 @@ func TestTheSameAgentAsADelegateIsAPlainAgent(t *testing.T) {
 	f.agent.Delegation, f.agent.Instructions = "none", "Answer as the platform team."
 	f.store.agents[f.agent.ID] = f.agent
 	f.asChosenHub()
-	f.run.Hub, f.run.Depth = false, 1
+	parent := uuid.New()
+	f.run.Hub, f.run.Depth, f.run.ParentRunID = false, 1, &parent
 	f.withTeam(3)
 
 	built := f.build(t)
@@ -276,7 +282,7 @@ func TestAHubWithNoOtherAgentsAnswersAlone(t *testing.T) {
 		if got := delegateTools(built); len(got) != 0 {
 			t.Errorf("delegate tools = %d with no other agents", len(got))
 		}
-		if got, want := systemOf(built), wantHubPrompt+"\n\n"+wantAlone; got != want {
+		if got, want := systemOf(built), withRule(wantHubPrompt+"\n\n"+wantAlone); got != want {
 			t.Errorf("system = %q, want %q", got, want)
 		}
 		want := []db.CountOtherAgentsParams{{TeamID: f.run.TeamID}}
@@ -296,7 +302,7 @@ func TestAHubWithNoOtherAgentsAnswersAlone(t *testing.T) {
 		if got := delegateTools(built); len(got) != 0 {
 			t.Errorf("delegate tools = %d with no other agents", len(got))
 		}
-		if got, want := systemOf(built), wantHubPrompt+"\n\n"+wantAlone+"\n\nAnswer as the platform team."; got != want {
+		if got, want := systemOf(built), withRule(wantHubPrompt+"\n\n"+wantAlone+"\n\nAnswer as the platform team."); got != want {
 			t.Errorf("system = %q, want %q", got, want)
 		}
 		want := []db.CountOtherAgentsParams{{TeamID: f.run.TeamID, Exclude: &f.agent.ID}}
@@ -567,7 +573,7 @@ func TestAHubWithNoGraphAnswersAlone(t *testing.T) {
 	if got := delegateTools(built); len(got) != 0 {
 		t.Errorf("delegate tools = %d with no graph to find anyone through", len(got))
 	}
-	if got, want := systemOf(built), wantHubPrompt+"\n\n"+wantNoGraph; got != want {
+	if got, want := systemOf(built), withRule(wantHubPrompt+"\n\n"+wantNoGraph); got != want {
 		t.Errorf("system = %q, want %q", got, want)
 	}
 }

@@ -449,33 +449,6 @@ RETURNING *;
 UPDATE runs SET transcript_from = sqlc.arg('position')::int
 WHERE id = sqlc.arg('id')::uuid AND transcript_from IS NULL;
 
--- What a session's people said since the previous top-level run on this run's
--- transcript finished, for this one: every message but one read as an answer
--- (a tap, or a typed reply to an approval request) and this run's own, which
--- is its input. A typed answer to a run's question is not one of those: it
--- stays. In a group most of them started no run at all. Another agent's run
--- does not cut it short, since what that one read is in its transcript, not
--- in this one. Newest first, at most turns; with no previous run, the latest.
--- name: ListMessagesSinceLastRun :many
-SELECT m.text, m.received_at AS at,
-       coalesce(nullif(m.sender_name, ''), u.email, '')::text AS author,
-       m.mentions
-FROM messages m
-LEFT JOIN users u ON u.id = m.user_id
-WHERE m.session_id = sqlc.arg('session_id')::uuid
-  AND m.received_at < sqlc.arg('before')::timestamptz
-  AND NOT m.answer
-  AND m.id IS DISTINCT FROM sqlc.narg('own_message')::uuid
-  AND m.received_at > coalesce((
-        SELECT coalesce(p.finished_at, p.created_at) FROM runs p
-        WHERE p.session_id = sqlc.arg('session_id')::uuid AND p.parent_run_id IS NULL
-          AND p.id <> sqlc.arg('run_id')::uuid AND p.created_at < sqlc.arg('before')::timestamptz
-          AND p.transcript IS NOT DISTINCT FROM
-              (SELECT c.transcript FROM runs c WHERE c.id = sqlc.arg('run_id')::uuid)
-        ORDER BY p.created_at DESC LIMIT 1), '-infinity'::timestamptz)
-ORDER BY m.received_at DESC
-LIMIT sqlc.arg('turns')::int;
-
 -- Whether the team's hub can run: a hub agent that still exists, or a model
 -- for the built-in orchestrator. The same rule the runtime fails a run on, so
 -- a channel never starts a run that is bound to fail with ErrNoModel.

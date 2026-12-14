@@ -665,13 +665,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the next run when it finishes, of the same kind. A channel's session takes
   runs only from its chat, so every answer reaches it. A run writes its place,
   `transcript_from`, before its first message, so a crash between the two
-  writes it once. A channel's run is told, as text, only what was said since
-  its transcript's last run: a group's chatter, which reached no run. Further
-  back it reads with `history` (`runtime/history.go`): the session's messages
-  and its top-level runs' answers, by `session_seq`, bound to the session when
-  the run is built and to the top-level run alone. A message keeps its
-  sender's cleaned display name (`messages.sender_name`), so a group read back
-  has speakers.
+  writes it once. Every top-level run starts with a catch-up
+  (`runtime/catchup.go`, the `CatchUp` and `Participants` queries): who is in
+  the conversation, at most 20 people and 20 agents, then what was said there
+  since the last stream event of its agent's previous run on its transcript,
+  read from the `conversation` view, so people's messages and every agent's
+  posts, numbered, its own agent's marked by `run_agent`. The newest are kept
+  up to about 80,000 characters and the rest named as `history(before=n)`; its
+  own message, the messages it took as input and any that came after it was
+  made (they reach it as steers) are left out, and a delegate gets none, its
+  brief being its input. One fixed sentence ends the system prompt, inside its
+  last cacheable block, telling it to read the catch-up, so the prompt stays
+  the same bytes. Further back it reads with `history` (`runtime/history.go`):
+  the session's messages and its top-level runs' answers, by `session_seq`,
+  bound to the session when the run is built and to the top-level run alone. A
+  message keeps its sender's cleaned display name (`messages.sender_name`), so
+  a group read back has speakers.
 
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an

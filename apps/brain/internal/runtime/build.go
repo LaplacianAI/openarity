@@ -358,6 +358,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	if says && run.ParentRunID != nil {
 		built.Spec.System = append(slices.Clip(built.Spec.System), agent.Content{Type: agent.ContentText, Text: delegateSteers})
 	}
+	// A top-level run's input opens with its catch-up; this says to read it.
+	if run.ParentRunID == nil {
+		built.Spec.System = withCatchUpRule(built.Spec.System)
+	}
 	if err := b.remember(ctx, run, owners, &built); err != nil {
 		built.Close()
 		return Built{}, err

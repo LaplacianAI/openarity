@@ -86,7 +86,7 @@ func TestTheBuilderHasOnlyTheToolsThatReadAndPropose(t *testing.T) {
 	if len(built.Spec.Skills) != 0 || f.store.grantsRead != 0 {
 		t.Errorf("skills %d, grants read %d; the builder holds none", len(built.Spec.Skills), f.store.grantsRead)
 	}
-	if got := systemOf(built); got != BuilderPrompt {
+	if got := systemOf(built); got != withRule(BuilderPrompt) {
 		t.Errorf("system = %q, want the builder prompt alone", got)
 	}
 	if built.Agent != BuilderName || built.Spec.Model.Name != "gpt-5" || built.Spec.MaxSteps != builderMaxSteps {

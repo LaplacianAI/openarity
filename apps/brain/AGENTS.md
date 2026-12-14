@@ -153,6 +153,7 @@ apps/brain/
     putfile.go         put_file(id, path?): a file of the conversation, streamed from the store into the workspace (PUT /file)
     capped.go          an MCP client's answers capped at 40 MiB, one large answer read at a time per worker
     history.go         history(before, limit): the conversation read back, its people and the top-level runs' answers
+    catchup.go         the catch-up every top-level run starts with: who is here, what was said since its agent last worked here, newest kept, the rest named for history; the fixed sentence that says to read it
     compaction.go      when a run compacts, and the budget's soft lines (compact, then wrap up)
     gate.go            tool-call approvals: each MCP and built-in tool's verdict when the run is built; a call that asks makes nothing, and the model says so in its own words
     answers.go         a resume's catch-up: waiting children carried on, each answer acted on (an approved call made then) and told to the model; children a stopped worker left carried on, each report its open call's result

@@ -570,7 +570,7 @@ func TestAnAgentRowBecomesTheSpecItDescribes(t *testing.T) {
 			want: agent.Spec{
 				Model:              agent.ModelRef{Name: "claude-sonnet", MaxTokens: 4096, Temperature: &temperature},
 				Pattern:            agent.PatternPlan,
-				System:             agent.System("Answer from the sources."),
+				System:             agent.System(withRule("Answer from the sources.")),
 				MaxSteps:           12,
 				SteerContinuations: 3,
 				OutputSchema:       &agent.OutputSchema{Name: "output", JSON: schema},
@@ -584,6 +584,7 @@ func TestAnAgentRowBecomesTheSpecItDescribes(t *testing.T) {
 			want: agent.Spec{
 				Model:    agent.ModelRef{Name: "claude-sonnet", MaxTokens: 4096},
 				Pattern:  agent.PatternReAct,
+				System:   agent.System(CatchUpRule),
 				MaxSteps: 20,
 			},
 		},
@@ -593,6 +594,7 @@ func TestAnAgentRowBecomesTheSpecItDescribes(t *testing.T) {
 			want: agent.Spec{
 				Model:       agent.ModelRef{Name: "claude-sonnet", MaxTokens: 4096},
 				Pattern:     agent.PatternReAct,
+				System:      agent.System(CatchUpRule),
 				MaxSteps:    20,
 				ParserModel: agent.ModelRef{Name: "claude-haiku", MaxTokens: 4096},
 			},

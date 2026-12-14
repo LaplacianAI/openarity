@@ -743,11 +743,15 @@ func TestAnAnswerTappedOrTypedIsKeptOutOfTheConversation(t *testing.T) {
 		t.Errorf("history = %q, want only what was said", got)
 	}
 
-	since, err := w.store.ListMessagesSinceLastRun(ctx, db.ListMessagesSinceLastRunParams{
-		SessionID: w.session, Before: time.Now().Add(time.Minute), RunID: uuid.New(), Turns: 50,
-	})
+	next := uuid.New()
+	if _, err := w.raw.Exec(ctx, `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, reply_to_channel, user_id)
+		VALUES ($1, $2, $3, $1, 'hub', 'and now?', true, true, $4)`, next, w.team, w.session, w.user); err != nil {
+		t.Fatal(err)
+	}
+	since, err := w.store.CatchUp(ctx, next)
 	if err != nil {
-		t.Fatalf("ListMessagesSinceLastRun: %v", err)
+		t.Fatalf("CatchUp: %v", err)
 	}
 	said = said[:0]
 	for _, m := range since {

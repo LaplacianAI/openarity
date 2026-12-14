@@ -171,7 +171,7 @@ func TestTheAgentsAndTheTeamsMemoryIsOneCacheableBlock(t *testing.T) {
 	if len(b.Spec.System) != 2 {
 		t.Fatalf("system blocks = %d, want the instructions then one memory block", len(b.Spec.System))
 	}
-	if b.Spec.System[0].Text != "You deploy things." {
+	if b.Spec.System[0].Text != withRule("You deploy things.") {
 		t.Errorf("first block = %q, want the instructions", b.Spec.System[0].Text)
 	}
 	c := b.Spec.System[1]

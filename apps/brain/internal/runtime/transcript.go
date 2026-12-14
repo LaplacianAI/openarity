@@ -96,20 +96,17 @@ func (e *Executor) saveFrom(ctx context.Context, session string, from int, msgs 
 	return e.sessions.Save(ctx, session, msgs)
 }
 
-// firstMessage is what a run adds to its transcript: the date, its input,
-// and for a channel's run what was said since the last one.
+// firstMessage is what a run adds to its transcript: the date, then for a
+// top-level run its catch-up, and its input.
 //
 // The date is here, not in the system prompt, so every system block stays
 // cacheable: a block that changes daily would end the cached prefix there,
 // and everything after it, the conversation included, would miss. Each turn
 // keeps the date it was asked on, which is also the truth.
 func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message, error) {
-	input := row.Input
-	if row.ReplyToChannel {
-		var err error
-		if input, err = e.conversation(ctx, row); err != nil {
-			return agent.Message{}, err
-		}
+	input, err := e.conversation(ctx, row)
+	if err != nil {
+		return agent.Message{}, err
 	}
 	// Pinned, so a compaction that folds this turn still shows when it was asked.
 	msg := agent.Message{

@@ -88,6 +88,89 @@ func (q *Queries) BackfillSessionSeq(ctx context.Context, sessionID uuid.UUID) (
 	return i, err
 }
 
+const catchUp = `-- name: CatchUp :many
+WITH me AS (
+    SELECT r.id, r.session_id, r.transcript, r.created_at, r.message_id,
+           run_agent(r.agent_id, r.hub, r.builder) AS agent
+    FROM runs r WHERE r.id = $1::uuid
+), since AS (
+    SELECT coalesce(max(e.session_seq), 0)::bigint AS seq
+    FROM me
+    JOIN runs p ON p.transcript = me.transcript AND p.parent_run_id IS NULL
+               AND p.id <> me.id AND p.created_at <= me.created_at
+    JOIN run_events e ON e.run_id = p.id
+)
+SELECT c.session_seq::bigint AS seq, c.at::timestamptz AS at,
+       c.agent::text AS agent, c.who::text AS who, c.text::text AS text,
+       c.mentions::jsonb AS mentions,
+       (SELECT coalesce(array_agg(a.filename ORDER BY a.created_at, a.id), '{}')
+          FROM attachments a WHERE a.message_id = c.message_id)::text[] AS files,
+       (c.run_id IS NOT NULL AND run_agent(pr.agent_id, pr.hub, pr.builder) IS NOT DISTINCT FROM me.agent)::bool AS mine,
+       count(*) OVER ()::bigint AS total
+FROM me
+JOIN since ON true
+JOIN conversation c ON c.session_id = me.session_id
+LEFT JOIN runs pr ON pr.id = c.run_id
+LEFT JOIN messages m ON m.id = c.message_id
+WHERE c.session_seq > since.seq
+  AND (c.message_id IS NULL OR (
+        c.message_id IS DISTINCT FROM me.message_id
+        AND m.consumed_by IS DISTINCT FROM me.id
+        AND c.at < me.created_at))
+ORDER BY c.session_seq DESC
+LIMIT 400
+`
+
+type CatchUpRow struct {
+	Seq      int64
+	At       time.Time
+	Agent    string
+	Who      string
+	Text     string
+	Mentions []byte
+	Files    []string
+	Mine     bool
+	Total    int64
+}
+
+// A top-level run's catch-up: what was said in its conversation since its
+// agent last worked there, newest first, at most 400 rows. Since is the last
+// stream event of the previous top-level run on the run's transcript; with
+// none, the start. A message is left out when it is the run's own, or one it
+// took as its input, or one that came after the run was made: a message that
+// late reaches the run as a steer. mine is a post by this run's agent, known
+// by run_agent, so the built-in orchestrator's are its own too. total is how
+// many rows there are since, not only those returned.
+func (q *Queries) CatchUp(ctx context.Context, runID uuid.UUID) ([]CatchUpRow, error) {
+	rows, err := q.db.Query(ctx, catchUp, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatchUpRow
+	for rows.Next() {
+		var i CatchUpRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.At,
+			&i.Agent,
+			&i.Who,
+			&i.Text,
+			&i.Mentions,
+			&i.Files,
+			&i.Mine,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const consumeMessages = `-- name: ConsumeMessages :execrows
 WITH taken AS (
     UPDATE messages m SET consumed_by = $1::uuid
@@ -492,4 +575,79 @@ UPDATE messages SET asks = true WHERE id = $1
 func (q *Queries) MarkMessageAsks(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, markMessageAsks, id)
 	return err
+}
+
+const participants = `-- name: Participants :many
+WITH me AS (
+    SELECT r.session_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
+    FROM runs r WHERE r.id = $2::uuid
+), people AS (
+    SELECT 'person'::text AS kind, c.who AS name, false AS mine, max(c.at) AS last
+    FROM me JOIN conversation c ON c.session_id = me.session_id
+    WHERE c.agent = '' AND c.who <> '' AND c.session_seq IS NOT NULL
+    GROUP BY c.who
+), agents AS (
+    SELECT DISTINCT ON (k.agent) 'agent'::text AS kind, k.name, k.mine, k.last
+    FROM (
+        SELECT run_agent(pr.agent_id, pr.hub, pr.builder) AS agent, c.agent AS name,
+               run_agent(pr.agent_id, pr.hub, pr.builder) IS NOT DISTINCT FROM me.agent AS mine,
+               max(c.at) OVER (PARTITION BY run_agent(pr.agent_id, pr.hub, pr.builder)) AS last, c.at
+        FROM me JOIN conversation c ON c.session_id = me.session_id
+        JOIN runs pr ON pr.id = c.run_id
+        WHERE c.agent <> '' AND c.session_seq IS NOT NULL
+    ) k
+    WHERE k.agent IS NOT NULL
+    ORDER BY k.agent, k.at DESC
+), everyone AS (
+    SELECT kind, name, mine, last FROM people UNION ALL SELECT kind, name, mine, last FROM agents
+), ranked AS (
+    SELECT e.kind, e.name, e.mine, e.last, row_number() OVER (PARTITION BY e.kind ORDER BY e.last DESC, e.name) AS n,
+           count(*) OVER (PARTITION BY e.kind) AS total
+    FROM everyone e
+)
+SELECT kind::text AS kind, name::text AS name, mine::bool AS mine, total::bigint AS total
+FROM ranked
+WHERE n <= $1::int
+ORDER BY kind DESC, last DESC, name
+`
+
+type ParticipantsParams struct {
+	PerKind int32
+	RunID   uuid.UUID
+}
+
+type ParticipantsRow struct {
+	Kind  string
+	Name  string
+	Mine  bool
+	Total int64
+}
+
+// Who is in a run's conversation: the people who wrote there and the agents
+// that posted, each kind newest first, at most limit of each. An agent is
+// known by run_agent, named as its newest post names it; mine is the run's
+// own agent. total is how many of that kind there are.
+func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]ParticipantsRow, error) {
+	rows, err := q.db.Query(ctx, participants, arg.PerKind, arg.RunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ParticipantsRow
+	for rows.Next() {
+		var i ParticipantsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Name,
+			&i.Mine,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
