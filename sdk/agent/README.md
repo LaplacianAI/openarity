@@ -469,16 +469,16 @@ place, so the prelude itself is tested by a JavaScript engine's own tests.
 
 ### Tools that run together
 
-A model often asks for several calls in one turn. They run one at a time,
-in order, unless their tools are marked `Concurrent`: calls next to each other
-whose tools are all marked start together, four at most, and their results
-come back in the order they were asked for. Any other call waits for the
-calls before it and keeps its place, so a tool with side effects never runs
-beside one that may depend on them. The model decides what depends on what:
-it asks for a call that needs another's result in a later turn. Mark only a
-tool that is safe to run beside itself, such as one that hands a task to
-another agent. The four are per turn: an agent whose tool runs another agent
-can have four running, each with four of its own.
+A model often asks for several calls in one turn. They run one at a time, in
+order, unless their tools are marked `Concurrent`: calls next to each other
+whose tools are all marked start together, four at most
+(`patterns.CallsAtOnce`), and their results come back in the order they were
+asked for. Any other call waits for the calls before it and keeps its place, so
+a tool with side effects never runs beside one that may depend on them. The
+model decides what depends on what: it asks for a call that needs another's
+result in a later turn. Mark only a tool that is safe to run beside itself,
+such as one that hands a task to another agent. The four are per turn: an agent
+whose tool runs another agent can have four running, each with four of its own.
 
 Every pattern makes its calls this way, and a resume puts a turn's results back
 in call order. Calls are said to start in call order, and each result is said
