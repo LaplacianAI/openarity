@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"strings"
@@ -68,12 +69,40 @@ func TestReaderBeforeAnyEventHasNoLast(t *testing.T) {
 	}
 }
 
+// customLine is a custom event's data line of exactly n bytes, its data a
+// JSON object.
+func customLine(n int) string {
+	const head, tail = `data: {"name":"x","value":"`, `"}`
+	return head + strings.Repeat("x", n-len(head)-len(tail)) + tail
+}
+
+// The longest line a Reader takes is one byte short of MaxFrame; a line of
+// MaxFrame is refused as too long, the event's data a JSON object either
+// way, so it is the length that is refused.
+func TestReaderTakesLinesShorterThanMaxFrame(t *testing.T) {
+	in := "id: 1\nevent: custom\n" + customLine(MaxFrame-1) + "\n\n"
+	env, err := NewReader(strings.NewReader(in)).Next()
+	if err != nil {
+		t.Fatalf("the longest line: %v", err)
+	}
+	c, ok := env.Event.(Custom)
+	if !ok {
+		t.Fatalf("read %T, want the custom event", env.Event)
+	}
+	if want := MaxFrame - 1 - len(`data: {"name":"x","value":}`); len(c.Value) != want {
+		t.Errorf("its value is %d bytes, want %d", len(c.Value), want)
+	}
+	in = "id: 1\nevent: custom\n" + customLine(MaxFrame) + "\n\n"
+	if _, err := NewReader(strings.NewReader(in)).Next(); !errors.Is(err, bufio.ErrTooLong) {
+		t.Errorf("a line of MaxFrame: %v, want bufio.ErrTooLong", err)
+	}
+}
+
 func TestReaderRefuses(t *testing.T) {
 	cases := map[string]string{
 		"an id that is not a number": "id: x\nevent: step_started\ndata: {}\n\n",
 		"no id":                      "event: step_started\ndata: {}\n\n",
 		"data that is not an object": "id: 1\nevent: step_started\ndata: 3\n\n",
-		"a line too long":            "id: 1\nevent: custom\ndata: " + strings.Repeat("x", MaxFrame+1) + "\n\n",
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {

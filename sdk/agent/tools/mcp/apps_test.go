@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -100,8 +99,11 @@ func TestASettingsNumberIsCopiedExactly(t *testing.T) {
 // at Connect, naming the extension.
 func TestSettingsThatCannotBeSentAreRefused(t *testing.T) {
 	_, err := Connect(t.Context(), Server{Name: "s", URL: serve(t, told()), Extensions: map[string]map[string]any{uiExtension: {"f": func() {}}}})
-	if err == nil || !strings.Contains(err.Error(), uiExtension) {
-		t.Errorf("Connect = %v, want refused naming the extension", err)
+	if err == nil {
+		t.Fatal("Connect took settings that cannot be sent")
+	}
+	if !strings.Contains(err.Error(), uiExtension) {
+		t.Errorf("err = %v, want one naming the extension", err)
 	}
 }
 
@@ -168,7 +170,10 @@ func TestCallToolAnswersAsARunReadsItAndAsSent(t *testing.T) {
 func TestCallToolHandsBackAToolsOwnError(t *testing.T) {
 	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(viewOpts{isError: true})})})
 	c, err := s.CallTool(t.Context(), "count", nil)
-	if err == nil || err.Error() != "3 open" {
+	if err == nil {
+		t.Fatal("a tool's own error was no error")
+	}
+	if err.Error() != "3 open" {
 		t.Errorf("err = %v, want the tool's text", err)
 	}
 	var got sentAnswer
@@ -205,8 +210,11 @@ func TestCallToolRefusesWhatCannotBeCalled(t *testing.T) {
 			if err == nil {
 				t.Fatal("called")
 			}
-			if c.Raw != nil || c.Result.Output != "" {
-				t.Errorf("handed back %+v", c)
+			if c.Raw != nil {
+				t.Errorf("handed back %d raw bytes", len(c.Raw))
+			}
+			if c.Result.Output != "" {
+				t.Errorf("handed back %q", c.Result.Output)
 			}
 		})
 	}
@@ -215,16 +223,21 @@ func TestCallToolRefusesWhatCannotBeCalled(t *testing.T) {
 // An answer past MaxRawBytes is not handed back, an error's or a success's,
 // and none of its files is kept.
 func TestAnAnswerTooLargeIsNotHandedBack(t *testing.T) {
+	t.Parallel()
 	for name, isError := range map[string]bool{"a success": false, "an error": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			k := &fakeKeeper{}
 			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(viewOpts{isError: isError, pad: MaxRawBytes})}), Keep: k})
 			c, err := s.CallTool(t.Context(), "big", nil)
 			if !errors.Is(err, ErrRawTooLarge) {
 				t.Errorf("err = %v, want ErrRawTooLarge", err)
 			}
-			if c.Raw != nil || c.Result.Output != "" {
-				t.Errorf("handed back %d bytes and %q", len(c.Raw), c.Result.Output)
+			if c.Raw != nil {
+				t.Errorf("handed back %d raw bytes", len(c.Raw))
+			}
+			if c.Result.Output != "" {
+				t.Errorf("handed back %q", c.Result.Output)
 			}
 			if len(k.files) != 0 {
 				t.Errorf("kept %d files", len(k.files))
@@ -235,6 +248,7 @@ func TestAnAnswerTooLargeIsNotHandedBack(t *testing.T) {
 
 // A run's call hands back no raw answer, so it is not held to MaxRawBytes.
 func TestARunsCallIsNotHeldToTheRawCap(t *testing.T) {
+	t.Parallel()
 	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(viewOpts{pad: MaxRawBytes})})})
 	got, err := find(t, s, "s__big")(t.Context(), nil)
 	if err != nil {
@@ -242,14 +256,6 @@ func TestARunsCallIsNotHeldToTheRawCap(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "3 open") {
 		t.Errorf("a run's call = %d bytes", len(got))
-	}
-}
-
-// The cap is above all a run's call passes on of a tool's files, once
-// base64 has grown them.
-func TestTheRawCapHoldsARunsFiles(t *testing.T) {
-	if n := base64.StdEncoding.EncodedLen(BytesPerCall); n >= MaxRawBytes {
-		t.Errorf("a run's %d bytes of files are %d in base64, MaxRawBytes is %d", BytesPerCall, n, MaxRawBytes)
 	}
 }
 
@@ -286,8 +292,11 @@ func TestCallToolKeepsFilesAsARunsCallDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(k.files) != 1 || k.files[0].Tool != "s__snap" {
-		t.Fatalf("kept %+v", k.files)
+	if len(k.files) != 1 {
+		t.Fatalf("kept %d files, want the image", len(k.files))
+	}
+	if k.files[0].Tool != "s__snap" {
+		t.Errorf("kept under %q, want the run's name s__snap", k.files[0].Tool)
 	}
 	if !strings.Contains(c.Result.Output, "file k1") {
 		t.Errorf("Output = %q, want the file named by its id", c.Result.Output)
@@ -342,15 +351,22 @@ func TestANullContentIsSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Text != "x" {
-		t.Errorf("ReadResource = %+v, want the one content", got)
+	if len(got) != 1 {
+		t.Fatalf("read %d contents, want the one that is not null", len(got))
+	}
+	if got[0].Text != "x" {
+		t.Errorf("read %+v", got[0])
 	}
 }
 
 // A resource the server does not have is an error naming it.
 func TestAResourceThatIsNotThereIsAnError(t *testing.T) {
 	url := serveResource(t, "ui://a", &sdk.ResourceContents{URI: "ui://a", Text: "x"})
-	if _, err := connect(t, Server{Name: "s", URL: url}).ReadResource(t.Context(), "ui://b"); err == nil || !strings.Contains(err.Error(), "ui://b") {
+	_, err := connect(t, Server{Name: "s", URL: url}).ReadResource(t.Context(), "ui://b")
+	if err == nil {
+		t.Fatal("read a resource that is not there")
+	}
+	if !strings.Contains(err.Error(), "ui://b") {
 		t.Errorf("err = %v, want one naming ui://b", err)
 	}
 }
@@ -369,11 +385,17 @@ func TestAResourceIsReadToItsCap(t *testing.T) {
 		}
 	}
 	got, err := connect(t, Server{Name: "s", URL: serveResource(t, "ui://big", contents(0)...)}).ReadResource(t.Context(), "ui://big")
-	if err != nil || len(got) != 2 {
-		t.Fatalf("at the cap: %d contents, %v", len(got), err)
+	if err != nil {
+		t.Fatalf("at the cap: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("at the cap: %d contents, want 2", len(got))
 	}
 	got, err = connect(t, Server{Name: "s", URL: serveResource(t, "ui://big", contents(1)...)}).ReadResource(t.Context(), "ui://big")
-	if !errors.Is(err, ErrResourceTooLarge) || got != nil {
-		t.Errorf("a byte past it: %d contents, %v; want ErrResourceTooLarge", len(got), err)
+	if !errors.Is(err, ErrResourceTooLarge) {
+		t.Errorf("a byte past it: %v, want ErrResourceTooLarge", err)
+	}
+	if got != nil {
+		t.Errorf("a byte past it: handed back %d contents", len(got))
 	}
 }

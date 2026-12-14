@@ -97,7 +97,9 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 }
 
 // deepCopy is settings as JSON reads them back: nothing in it shared with
-// the caller's, and every number exactly as sent, a large integer included.
+// the caller's, and every number exactly as given, a large integer included
+// (as json.Number). A server that reads a number into a float may still
+// round one past 2^53 itself.
 func deepCopy(settings map[string]any) (map[string]any, error) {
 	if settings == nil {
 		return nil, nil
@@ -186,24 +188,25 @@ func schemaOf(t *sdk.Tool) json.RawMessage {
 	return raw
 }
 
-func call(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name string, args json.RawMessage) (agent.ToolResult, error) {
-	res, err := invoke(ctx, live, name, args)
+// call calls remoteName, the server's own name for the tool, for a run that
+// knows it as runName.
+func call(ctx context.Context, live *sdk.ClientSession, keep Keeper, runName, remoteName string, args json.RawMessage) (agent.ToolResult, error) {
+	res, err := invoke(ctx, live, remoteName, args)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	return readAnswer(ctx, keep, tool, res)
+	return readAnswer(ctx, keep, runName, res)
 }
 
 // MaxRawBytes is the most of a server's answer, as JSON, CallTool hands
 // back whole: a view is handed it, and a tool's files are in it, encoded,
 // so it is what a run's call passes on of them (BytesPerCall) once base64
 // has grown them by a third, with room for the rest of the answer.
-// It is about 17 MiB.
 const MaxRawBytes = (BytesPerCall+2)/3*4 + rawRoom
 
-// rawRoom is MaxRawBytes' room past a run's files, in base64: the answer's
-// text, structured content and _meta, and files a run's call names rather
-// than passes on.
+// rawRoom is MaxRawBytes' room past the base64 of a run's files: the
+// answer's text, structured content and _meta, and files a run's call names
+// rather than passes on.
 const rawRoom = 4 << 20
 
 // ErrRawTooLarge is an answer CallTool will not hand back whole.
