@@ -628,7 +628,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	if e.quiet == nil || built.saying == nil {
 		return nil, leave
 	}
-	if row.ParentRunID == nil {
+	if isTopLevel(row) {
 		if stepsShown || !modeKnown {
 			return nil, leave
 		}
@@ -636,7 +636,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
 		return nil, leave
 	}
-	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: row.ParentRunID == nil}, leave
+	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: isTopLevel(row)}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its
@@ -720,7 +720,7 @@ type beside struct {
 // startAside starts a root's side answers, when it answers a person and
 // there is a client to ask with.
 func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, lines *softLines) *beside {
-	if e.asides == nil || built.saying == nil || row.ParentRunID != nil {
+	if e.asides == nil || built.saying == nil || !isTopLevel(row) {
 		return nil
 	}
 	client, err := e.asides(e.endpoint)
@@ -948,5 +948,5 @@ func runOf(r db.ClaimRunRow) db.Run {
 // written: a run a person is waiting on, the builder or any top-level run. A
 // delegated run's are its parent's to report.
 func streamsText(row db.Run) bool {
-	return row.Builder || row.ParentRunID == nil
+	return row.Builder || isTopLevel(row)
 }

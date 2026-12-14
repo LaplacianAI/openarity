@@ -29,6 +29,16 @@ func catchUpOf(t *testing.T, s *Store, run uuid.UUID) ([]string, int64) {
 	return got, total
 }
 
+// worked claims a run and gives it its place in its transcript, as a run
+// that starts work does: only such a run is a previous run to a catch-up.
+func worked(t *testing.T, s *Store, id uuid.UUID, worker string) {
+	t.Helper()
+	claim(t, s, id, worker)
+	if err := s.SetTranscriptFrom(t.Context(), db.SetTranscriptFromParams{ID: id, Position: 0}); err != nil {
+		t.Fatalf("SetTranscriptFrom: %v", err)
+	}
+}
+
 // A run is caught up on what was said since its agent last worked in the
 // conversation: other people's messages and other agents' posts after the
 // last event of its agent's previous run there, never what that run already
@@ -40,12 +50,12 @@ func TestACatchUpIsWhatWasSaidSinceTheAgentLastWorkedHere(t *testing.T) {
 	f := newStreamFixture(t, s)
 	f.sayAs(t, s, "Priya", "", "compare A and B")
 	first := createRun(t, s, f.runFixture)
-	claim(t, s, first.ID, "w1")
+	worked(t, s, first.ID, "w1")
 	posted(t, s, first, "w1", "said", "looking")
 	f.ended(t, s, first, "w1", "succeeded", "A is cheaper")
 	f.sayAs(t, s, "Raj", "", "over a year?")
 	other := beside(t, s, f.runFixture)
-	claim(t, s, other.ID, "w2")
+	worked(t, s, other.ID, "w2")
 	f.ended(t, s, other, "w2", "succeeded", "B over a year")
 	f.sayAs(t, s, "Priya", "", "so which?")
 
@@ -139,14 +149,14 @@ func TestACatchUpHasWhatThePreviousRunNeverRead(t *testing.T) {
 	s := queryStore(t)
 	f := newStreamFixture(t, s)
 	first := createRun(t, s, f.runFixture)
-	claim(t, s, first.ID, "w1")
+	worked(t, s, first.ID, "w1")
 	f.sayAs(t, s, "Raj", "", "chatter while it worked")
 	steer := f.say(t, s, "a steer it read", true)
 	if _, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: first.ID, Only: &steer}); err != nil {
 		t.Fatal(err)
 	}
 	other := beside(t, s, f.runFixture)
-	claim(t, s, other.ID, "w2")
+	worked(t, s, other.ID, "w2")
 	posted(t, s, other, "w2", "said", "another agent meanwhile")
 	posted(t, s, first, "w1", "said", "its own post")
 	f.ended(t, s, first, "w1", "succeeded", "its answer")
@@ -167,7 +177,7 @@ func TestACatchUpLeavesOutTheRunsOwnTree(t *testing.T) {
 	f := newStreamFixture(t, s)
 	f.sayAs(t, s, "Priya", "", "before")
 	r := createRun(t, s, f.runFixture)
-	claim(t, s, r.ID, "w1")
+	worked(t, s, r.ID, "w1")
 	posted(t, s, r, "w1", "said", "on it")
 	child := mustStartChild(t, s, r, insertAgent(t, s, f.team, "pricing"), "c1")
 	posted(t, s, child, "w1", "said", "B by 12%")
@@ -200,6 +210,105 @@ func TestACatchUpWithNoTranscriptIsTheWholeConversation(t *testing.T) {
 	}
 }
 
+// Another run with no transcript is not on this one's: what it took and
+// what it posted stay in the catch-up.
+func TestACatchUpWithNoTranscriptKeepsWhatOtherSuchRunsRead(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	old := runBefore(t, s, f.runFixture)
+	claim(t, s, old.ID, "w1")
+	took := f.say(t, s, "the old run's question", true)
+	if _, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: old.ID, Only: &took}); err != nil {
+		t.Fatal(err)
+	}
+	posted(t, s, old, "w1", "said", "the old run's post")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL, status = 'succeeded', finished_at = now() WHERE id = $1`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := runBefore(t, s, f.runFixture)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	got, total := catchUpOf(t, s, r.ID)
+	if total != 2 || len(got) != 2 || !strings.HasSuffix(got[0], ": the old run's post") || !strings.HasSuffix(got[1], ": the old run's question") {
+		t.Errorf("catch-up = %q (total %d), want the old run's question and post", got, total)
+	}
+}
+
+// What was sent to a run that was cancelled before it read it is ended
+// with the run, so no run answers it; the agent's next run is still caught
+// up on it.
+func TestACatchUpHasWhatACancelledRunNeverRead(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	first := createRun(t, s, f.runFixture)
+	worked(t, s, first.ID, "w1")
+	f.say(t, s, "one more thing", true)
+	if _, err := s.RequestRunCancel(t.Context(), first.ID); err != nil {
+		t.Fatalf("RequestRunCancel: %v", err)
+	}
+	f.ended(t, s, first, "w1", "cancelled", "")
+	var taker *uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `SELECT consumed_by FROM messages WHERE session_id = $1 AND text = 'one more thing'`, f.session).Scan(&taker); err != nil || taker == nil || *taker != first.ID {
+		t.Fatalf("the message's taker = %v (%v), want the cancelled run", taker, err)
+	}
+
+	got, total := catchUpOf(t, s, createRun(t, s, f.runFixture).ID)
+	if len(got) != 1 || !strings.HasSuffix(got[0], ": one more thing") || total != 1 {
+		t.Errorf("catch-up = %q (total %d), want what the cancelled run never read", got, total)
+	}
+}
+
+// A run cancelled while queued never read anything, so it is no previous
+// run: the next one is caught up since the run before it.
+func TestACatchUpSkipsARunCancelledWhileQueued(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	first := createRun(t, s, f.runFixture)
+	worked(t, s, first.ID, "w1")
+	f.ended(t, s, first, "w1", "succeeded", "done")
+	f.sayAs(t, s, "Raj", "", "before the cancelled run")
+	queued := createRun(t, s, f.runFixture)
+	if _, err := s.RequestRunCancel(t.Context(), queued.ID); err != nil {
+		t.Fatalf("RequestRunCancel: %v", err)
+	}
+	f.sayAs(t, s, "Priya", "", "after it")
+
+	got, total := catchUpOf(t, s, createRun(t, s, f.runFixture).ID)
+	if want := []string{"Priya: after it", "Raj: before the cancelled run"}; !slices.Equal(got, want) || total != 2 {
+		t.Errorf("catch-up = %q (total %d), want %q", got, total, want)
+	}
+}
+
+// A post made after a run was made, while it waited, is the next run's to be
+// caught up on, not this one's too.
+func TestACatchUpLeavesOutPostsAfterTheRunWasMade(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	r := createRun(t, s, f.runFixture)
+	other := beside(t, s, f.runFixture)
+	claim(t, s, other.ID, "w2")
+	posted(t, s, other, "w2", "said", "while it waited")
+	if got, total := catchUpOf(t, s, r.ID); len(got) != 0 || total != 0 {
+		t.Errorf("catch-up = %q (total %d), want nothing made after the run", got, total)
+	}
+
+	worked(t, s, r.ID, "w1")
+	f.ended(t, s, r, "w1", "succeeded", "done")
+	if got, _ := catchUpOf(t, s, createRun(t, s, f.runFixture).ID); !slices.Equal(got, []string{other.AgentName + ": while it waited"}) {
+		t.Errorf("next catch-up = %q, want the post", got)
+	}
+}
+
 // At most 400 rows come back, the newest, and total says how many there are.
 func TestACatchUpReturnsTheNewest400AndHowManyThereAre(t *testing.T) {
 	t.Parallel()
@@ -221,18 +330,18 @@ func TestACatchUpReturnsTheNewest400AndHowManyThereAre(t *testing.T) {
 	got, total := catchUpOf(t, s, r.ID)
 	if len(got) != 400 || total != 450 || got[0] != "Raj: line 450" || got[399] != "Raj: line 51" {
 		t.Errorf("catch-up: %d rows (total %d), newest %q, oldest %q; want 400 of 450, line 450 down to 51",
-			len(got), total, first(got), last(got))
+			len(got), total, firstText(got), lastText(got))
 	}
 }
 
-func first(s []string) string {
+func firstText(s []string) string {
 	if len(s) == 0 {
 		return ""
 	}
 	return s[0]
 }
 
-func last(s []string) string {
+func lastText(s []string) string {
 	if len(s) == 0 {
 		return ""
 	}

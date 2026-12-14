@@ -668,21 +668,27 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   writes it once. Every top-level run starts with a catch-up
   (`runtime/catchup.go`, the `CatchUp` and `Participants` queries): who is in
   the conversation, at most 20 people and 20 agents, then what was said there
-  since its agent's previous run on its transcript was made, read from the
+  since its agent's previous run on its transcript that started was made (one
+  cancelled while queued read nothing), until it was made, read from the
   `conversation` view, so people's messages and every agent's posts, numbered,
   its own agent's marked by `run_agent`. Of that, what the previous run read
   is in its transcript and left out: messages a run on the transcript took,
   and posts of a tree whose root is on it (the run's own on a resume
-  included). Chatter that asked nobody and other agents' posts while it worked
-  stay, which a cursor at its last event would have skipped. The newest are
+  included). Chatter that asked nobody, other agents' posts while it worked,
+  and messages a cancelled run took (the cancel ends them unread) stay, which
+  a cursor at its last event would have skipped. The window's ends are times,
+  so a row committed in the same instant a run is made can be missed or shown
+  twice; `history` has it either way. The newest are
   kept up to 80,000 bytes and the rest named as `history(before=n)`; its own
   message and any that came after it was made (they reach it as steers) are
   left out, and a delegate gets none, its brief being its input. Only lines
   the brain writes start with `#` or `[`: a message's line breaks are
   indented, and names and file names are kept on one line, a person's marked
-  when it reads as `you`, `(you)` or `(agent)` (`db.PersonName`). One fixed
-  sentence ends the cacheable system prompt, inside its last cacheable block,
-  telling it to read the catch-up, so the prompt stays the same bytes. Further
+  when it reads as `you`, `(you)` or `(agent)` (`db.PersonName`, past
+  invisible characters and NFKC lookalikes). One fixed sentence, telling it
+  to read the catch-up, ends the last cacheable block of the built system
+  prompt (memory adds its own block after it), so the prompt stays the same
+  bytes. Further
   back it reads with `history` (`runtime/history.go`): the session's messages
   and its top-level runs' answers, by `session_seq`, bound to the session when
   the run is built and to the top-level run alone. A message keeps its

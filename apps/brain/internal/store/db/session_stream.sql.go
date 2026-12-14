@@ -90,13 +90,14 @@ func (q *Queries) BackfillSessionSeq(ctx context.Context, sessionID uuid.UUID) (
 
 const catchUp = `-- name: CatchUp :many
 WITH me AS (
-    SELECT r.id, r.session_id, r.transcript, r.created_at, r.message_id,
-           run_agent(r.agent_id, r.hub, r.builder) AS agent
+    SELECT r.id, r.session_id, r.transcript, coalesce(r.transcript, r.id::text) AS reads,
+           r.created_at, r.message_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
     FROM runs r WHERE r.id = $1::uuid
 ), prev AS (
     SELECT p.created_at
     FROM me
     JOIN runs p ON p.transcript = me.transcript AND p.parent_run_id IS NULL
+               AND p.transcript_from IS NOT NULL
                AND (p.created_at, p.id) < (me.created_at, me.id)
     ORDER BY p.created_at DESC, p.id DESC
     LIMIT 1
@@ -119,11 +120,12 @@ LEFT JOIN messages m ON m.id = c.message_id
 LEFT JOIN runs taker ON taker.id = m.consumed_by
 WHERE c.session_seq IS NOT NULL
   AND c.at >= coalesce((SELECT created_at FROM prev), '-infinity'::timestamptz)
+  AND c.at < me.created_at
   AND (c.message_id IS NULL OR (
         c.message_id IS DISTINCT FROM me.message_id
-        AND c.at < me.created_at
-        AND (taker.id IS NULL OR (taker.id <> me.id AND taker.transcript IS DISTINCT FROM me.transcript))))
-  AND (c.run_id IS NULL OR root.transcript IS DISTINCT FROM me.transcript)
+        AND (taker.id IS NULL OR taker.status = 'cancelled'
+             OR coalesce(taker.transcript, taker.id::text) <> me.reads)))
+  AND (c.run_id IS NULL OR coalesce(root.transcript, root.id::text) IS DISTINCT FROM me.reads)
 ORDER BY c.session_seq DESC
 LIMIT 400
 `
@@ -142,19 +144,31 @@ type CatchUpRow struct {
 
 // A top-level run's catch-up: what was said in its conversation since its
 // agent last worked there, newest first, at most 400 rows; total is how many
-// there are, not only those returned.
+// there are, not only those returned. In short, a row is kept when it is in
+// the window and the previous run did not read it: not taken by a run on the
+// transcript, and not posted by a tree whose root is on it.
 //
-// Since is when the previous top-level run on the run's transcript was made:
-// its own catch-up read what came before. Of what came after, what it read
-// is in the transcript and left out: messages a run on the transcript took
-// as its input or a steer, and posts of a tree whose root is on it, this
-// run's own on a resume included. What it never read stays: chatter in a
-// group that asked nobody, and other agents' posts while it worked, which a
-// cursor at its last event would have skipped. No previous run: the start.
+// The window starts when the previous top-level run on the run's transcript
+// that started (it has a place, transcript_from) was made: its own catch-up
+// read what came before; one cancelled while queued read nothing. It ends
+// when this run was made: what came after reaches it as steers, or the next
+// run's catch-up. Both ends are times, so a row made in the same instant as a
+// run, by a transaction that commits after the run's catch-up is read, can be
+// missed or shown twice; history reads it either way.
 //
-// The run's own message, and any message after it was made (that reaches it
-// as a steer), are its input. mine is a post by the run's agent, known by
-// run_agent, so the built-in orchestrator's are its own too.
+// Of the window, what the previous run read is in the transcript and left
+// out: messages a run on the transcript took as its input or a steer, and
+// posts of a tree whose root is on it, this run's own on a resume included.
+// A message a cancelled run took stays: the cancel ends what was sent to it
+// unread, so no run answers it, and one it read before it stopped is better
+// shown twice than lost. What it never read stays too:
+// chatter in a group that asked nobody, and other agents' posts while it
+// worked, which a cursor at its last event would have skipped. No previous
+// run: the start. A run with no transcript (made before transcripts were
+// kept) is its own transcript, so no other such run's reads count as its.
+//
+// The run's own message is its input. mine is a post by the run's agent,
+// known by run_agent, so the built-in orchestrator's are its own too.
 func (q *Queries) CatchUp(ctx context.Context, runID uuid.UUID) ([]CatchUpRow, error) {
 	rows, err := q.db.Query(ctx, catchUp, runID)
 	if err != nil {
