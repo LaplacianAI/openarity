@@ -29,10 +29,15 @@ type Server struct {
 	// Keep, when set, is handed every file the server's tools return, and
 	// the model is shown each by the Ref it gives, never by its bytes.
 	Keep Keeper
+	// Extensions are the MCP extensions the client says it supports when it
+	// connects, by id, each with its settings: a server may offer what an
+	// extension adds, such as a tool's screen, only to a client that says so.
+	Extensions map[string]map[string]any
 }
 
 type Session struct {
 	name    string
+	server  Server
 	session *sdk.ClientSession
 	tools   []agent.Tool
 }
@@ -46,7 +51,15 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 	}
 
 	transport := transportFor(s)
-	client := sdk.NewClient(&sdk.Implementation{Name: "openarity", Version: "v0.3.0"}, nil)
+	var opts *sdk.ClientOptions
+	if len(s.Extensions) > 0 {
+		caps := &sdk.ClientCapabilities{}
+		for id, settings := range s.Extensions {
+			caps.AddExtension(id, settings)
+		}
+		opts = &sdk.ClientOptions{Capabilities: caps}
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "openarity", Version: "v0.3.0"}, opts)
 	live, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to %s: %w", s.Name, err)
@@ -58,7 +71,7 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 		return nil, err
 	}
 
-	return &Session{name: s.Name, session: live, tools: tools}, nil
+	return &Session{name: s.Name, server: s, session: live, tools: tools}, nil
 }
 
 func transportFor(s Server) sdk.Transport {
@@ -138,16 +151,48 @@ func schemaOf(t *sdk.Tool) json.RawMessage {
 }
 
 func call(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name string, args json.RawMessage) (agent.ToolResult, error) {
+	c, err := callTool(ctx, live, keep, tool, name, args)
+	return c.Result, err
+}
+
+// Called is a tool's answer twice: as a model reads it, and as the server
+// sent it.
+type Called struct {
+	Result agent.ToolResult
+	// Raw is the server's CallToolResult as JSON, its content,
+	// structuredContent and _meta as given, for a host that shows the answer
+	// whole, such as an MCP App's view. Set whenever the server answered,
+	// its own error included.
+	Raw json.RawMessage
+}
+
+// CallTool calls the server's tool by the name the server gives it, not
+// the prefixed one a run knows it by, and answers as a run's call does, with
+// the server's answer as sent beside it. A tool's own error is an error, as
+// for a run, with Raw set.
+func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessage) (Called, error) {
+	tool := name
+	if !s.server.Bare {
+		tool = s.name + "__" + name
+	}
+	return callTool(ctx, s.session, s.server.Keep, tool, name, args)
+}
+
+func callTool(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name string, args json.RawMessage) (Called, error) {
 	arguments := map[string]any{}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {
-			return agent.ToolResult{}, fmt.Errorf("the arguments were not a JSON object: %w", err)
+			return Called{}, fmt.Errorf("the arguments were not a JSON object: %w", err)
 		}
 	}
 
 	res, err := live.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: arguments})
 	if err != nil {
-		return agent.ToolResult{}, fmt.Errorf("calling %s: %w", name, err)
+		return Called{}, fmt.Errorf("calling %s: %w", name, err)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return Called{}, fmt.Errorf("calling %s: its answer: %w", name, err)
 	}
 
 	if res.IsError {
@@ -155,12 +200,45 @@ func call(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name 
 		if text == "" {
 			text = "the tool reported an error and said nothing about it"
 		}
-		return agent.ToolResult{}, errors.New(text)
+		return Called{Raw: raw}, errors.New(text)
 	}
 	// Every file attached is named in the text, so empty text is no answer.
 	out := resultOf(ctx, keep, tool, res)
 	if out.Output == "" {
 		out.Output = "the tool returned no text content"
+	}
+	return Called{Result: out, Raw: raw}, nil
+}
+
+// Resource is one of the contents a server answers resources/read with:
+// its text or its bytes, and its _meta as given.
+type Resource struct {
+	URI      string
+	MIMEType string
+	Text     string
+	Blob     []byte
+	Meta     json.RawMessage
+}
+
+// ReadResource reads a resource of the server by its URI, such as the page
+// a tool names as its screen.
+func (s *Session) ReadResource(ctx context.Context, uri string) ([]Resource, error) {
+	res, err := s.session.ReadResource(ctx, &sdk.ReadResourceParams{URI: uri})
+	if err != nil {
+		return nil, fmt.Errorf("reading %s on %s: %w", uri, s.name, err)
+	}
+	out := make([]Resource, 0, len(res.Contents))
+	for _, c := range res.Contents {
+		if c == nil {
+			continue
+		}
+		r := Resource{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text, Blob: c.Blob}
+		if len(c.Meta) > 0 {
+			if r.Meta, err = json.Marshal(c.Meta); err != nil {
+				return nil, fmt.Errorf("reading %s on %s: its _meta: %w", uri, s.name, err)
+			}
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }

@@ -38,6 +38,13 @@ func samples() []Event {
 		Asked{ToolCallID: "c4", QuestionID: "q1", Agent: "release", Question: "Tag v1.0.0 or v0.4.0?"},
 		Answered{QuestionID: "q1", ToolCallID: "c4", Status: "answered"},
 		UI{ToolCallID: "c5", Agent: "release", Spec: json.RawMessage(`{"version":"1.0","createSurface":{"surfaceId":"c5","components":[]}}`), Surface: "r1:7"},
+		App{
+			ToolCallID: "c6", Agent: "ops", App: "r1:9", Server: "board", Tool: "show_board",
+			Page: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+			CSP:  json.RawMessage(`{"connectDomains":["https://api.example.com"]}`), Input: json.RawMessage(`{"team":"ops"}`),
+			Result: json.RawMessage(`{"content":[{"type":"text","text":"3 open"}],"structuredContent":{"open":3}}`),
+		},
+		AppCalled{App: "r1:9", Tool: "move_card", By: "u1", Outcome: "done"},
 		Custom{Name: "wrap_up", Value: json.RawMessage(`{"left":40}`)},
 	}
 }

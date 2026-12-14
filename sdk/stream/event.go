@@ -43,6 +43,8 @@ const (
 	KindAsked            Kind = "asked"
 	KindAnswered         Kind = "answered"
 	KindUI               Kind = "ui"
+	KindApp              Kind = "app"
+	KindAppCalled        Kind = "app_called"
 	KindCustom           Kind = "custom"
 )
 
@@ -52,7 +54,8 @@ func Kinds() []Kind {
 		KindMessage, KindMessageConsumed, KindRunStarted, KindStepStarted,
 		KindTextMessageChunk, KindReasoningChunk, KindToolCallChunk, KindToolCallResult,
 		KindUsage, KindCompacted, KindRunFinished,
-		KindApprovalRequest, KindApprovalDecided, KindRunWaiting, KindFileSent, KindSaid, KindAsked, KindAnswered, KindUI, KindCustom,
+		KindApprovalRequest, KindApprovalDecided, KindRunWaiting, KindFileSent, KindSaid, KindAsked, KindAnswered, KindUI,
+		KindApp, KindAppCalled, KindCustom,
 	}
 }
 
@@ -302,6 +305,34 @@ type UI struct {
 	Surface string `json:"surface,omitempty"`
 }
 
+// App is a run's call to a tool with a screen of its own (an MCP App): the
+// page its server names, read after the call and kept by its SHA-256 (Page,
+// hex), with the content security policy it declared, for a client to frame;
+// and the call's input and the server's answer as it sent it, which the page
+// is handed. App is the ref a client names it by, to fetch the page and to
+// call the server's tools from it. Server and Tool are the server's names.
+type App struct {
+	ToolCallID string          `json:"tool_call_id"`
+	Agent      string          `json:"agent"`
+	App        string          `json:"app"`
+	Server     string          `json:"server"`
+	Tool       string          `json:"tool"`
+	Page       string          `json:"page"`
+	CSP        json.RawMessage `json:"csp,omitempty"`
+	Input      json.RawMessage `json:"input,omitempty"`
+	Result     json.RawMessage `json:"result,omitempty"`
+}
+
+// AppCalled is a tool an app called on its server, for the conversation's
+// person (By, a user id): done, the server answered, or failed. The call is
+// the person's, not a run's, so it may come after the run has ended.
+type AppCalled struct {
+	App     string `json:"app"`
+	Tool    string `json:"tool"`
+	By      string `json:"by"`
+	Outcome string `json:"outcome"`
+}
+
 // Custom is an event the catalog has no kind for: a server's own, named.
 type Custom struct {
 	Name  string          `json:"name"`
@@ -335,5 +366,7 @@ func (Said) Kind() Kind              { return KindSaid }
 func (Asked) Kind() Kind             { return KindAsked }
 func (Answered) Kind() Kind          { return KindAnswered }
 func (UI) Kind() Kind                { return KindUI }
+func (App) Kind() Kind               { return KindApp }
+func (AppCalled) Kind() Kind         { return KindAppCalled }
 func (Custom) Kind() Kind            { return KindCustom }
 func (u Unknown) Kind() Kind         { return u.Of }

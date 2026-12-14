@@ -261,6 +261,35 @@
         "surface": { "type": "string", "description": "The ref a client names this surface by to answer it, and a message's choice names it by. Absent where the server takes no answer." }
       }
     },
+    "app": {
+      "type": "object",
+      "required": ["tool_call_id", "agent", "app", "server", "tool", "page"],
+      "properties": {
+        "at": { "$ref": "#/$defs/envelope/properties/at" },
+        "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
+        "tool_call_id": { "type": "string", "description": "The run's call to the tool with a screen." },
+        "agent": { "type": "string", "description": "The agent of the run that called it." },
+        "app": { "type": "string", "description": "The ref a client names it by, to fetch its page and call its server's tools." },
+        "server": { "type": "string", "description": "The MCP server, by name." },
+        "tool": { "type": "string", "description": "The tool, by the server's own name." },
+        "page": { "type": "string", "description": "The page's SHA-256, hex." },
+        "csp": { "type": "object", "description": "The content security policy the page declared (MCP Apps' _meta.ui.csp), as declared." },
+        "input": { "type": "object", "description": "The call's arguments." },
+        "result": { "type": "object", "description": "The server's CallToolResult as it sent it." }
+      }
+    },
+    "app_called": {
+      "type": "object",
+      "required": ["app", "tool", "by", "outcome"],
+      "properties": {
+        "at": { "$ref": "#/$defs/envelope/properties/at" },
+        "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
+        "app": { "type": "string", "description": "The app's ref." },
+        "tool": { "type": "string", "description": "The tool it called, by the server's own name." },
+        "by": { "type": "string", "description": "The person it called it for, a user id." },
+        "outcome": { "type": "string", "enum": ["done", "failed"] }
+      }
+    },
     "custom": {
       "type": "object",
       "required": ["name"],
