@@ -309,7 +309,7 @@ func TestATurnIsKeptWhileItsDelegateWorks(t *testing.T) {
 	go func() {
 		defer close(done)
 		for range 2 { // the second call is the child's: the parent's turn is in flight
-			if !f.model.waitForACall() {
+			if !f.model.waitForACall(t.Context()) {
 				return
 			}
 		}

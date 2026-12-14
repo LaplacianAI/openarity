@@ -291,12 +291,7 @@ function SaidTurn({
           <Clock aria-hidden className="size-3.5 shrink-0 text-waiting" />
           <span>
             <span className="text-waiting">Waiting</span>
-            {nextReader?.agent
-              ? ` · ${nextReader.agent} reads it ${
-                  // A waiting run is held up on a person, not mid-step.
-                  nextReader.status === "waiting" ? "when it resumes" : "when its current step ends"
-                }`
-              : null}
+            {nextReader?.agent ? ` · ${nextReader.agent} reads it ${readsWhen(nextReader)}` : null}
           </span>
         </p>
       ) : reader ? (
@@ -859,4 +854,9 @@ function questionState(status: Question["status"]): string {
       return `No longer asked (${unknown}).`;
     }
   }
+}
+
+/** When the run a waiting message is left for reads it: a waiting run is held up on a person, not mid-step. */
+function readsWhen(run: RunTurn): string {
+  return run.status === "waiting" ? "when it resumes" : "when its current step ends";
 }

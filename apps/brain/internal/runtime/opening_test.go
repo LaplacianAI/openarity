@@ -446,14 +446,7 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 				f.resumes(t, []agent.Message{userSaid(runInput)})
 			}
 			side := newScripted(tc.side)
-			// A row that wants an opening waits for it to be asked; one
-			// that wants none waits a while, so one wrongly started is
-			// asked meanwhile and counted, not cut off by the run's end.
-			within := openingGrace
-			if tc.asked > 0 {
-				within = 10 * time.Second
-			}
-			f.model = newScripted(answerOnceAsked(t, side, within))
+			f.model = newScripted(answerOnceAsked(t, side, tc.asked > 0))
 			f.onAChannel(t, side)
 			f.mustExec(t, `UPDATE channels SET reply_mode = $1 WHERE team_id = $2`, tc.mode, f.team)
 			if tc.name == "side answers off" {
@@ -483,10 +476,17 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 const openingGrace = 500 * time.Millisecond
 
 // answerOnceAsked is the main model's answer, held until side is first
-// called or within has passed: the loop and the opening start together, and
-// a run that answered first would end before its opening was asked for.
-func answerOnceAsked(t *testing.T, side *scripted, within time.Duration) turn {
+// called: the loop and the opening start together, and a run that answered
+// first would end before its opening was asked for. A run that wants an
+// opening waits up to callWait for it; one that wants none waits
+// openingGrace, so an opening it wrongly started is asked meanwhile and
+// counted, not cut off by the run's end.
+func answerOnceAsked(t *testing.T, side *scripted, wantOpening bool) turn {
 	t.Helper()
+	within := openingGrace
+	if wantOpening {
+		within = callWait
+	}
 	ans := answer("Done.", 1, 1)
 	sideCalled := make(chan struct{})
 	ans.release = sideCalled
@@ -495,7 +495,9 @@ func answerOnceAsked(t *testing.T, side *scripted, within time.Duration) turn {
 		select {
 		case <-side.called:
 		case <-time.After(within):
-			t.Logf("the side model was not called within %v", within)
+			if wantOpening {
+				t.Logf("the opening was not asked for within %v", within)
+			}
 		case <-t.Context().Done():
 		}
 	}()

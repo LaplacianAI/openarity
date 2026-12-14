@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionEnvelope, SessionEvent } from "@/api/types";
 
 import {
+  atRest,
   type Conversation,
   compareTimes,
   empty,
@@ -450,6 +451,17 @@ describe("readerOf", () => {
       const envs = frames(started("r1", "hub"), ...order.map((id) => started(id, id, "r1")));
       expect(ran(envs)?.id).toBe("rb");
     }
+  });
+});
+
+describe("atRest", () => {
+  it("is at rest only when no top-level run works or waits", () => {
+    expect(atRest(all(frames()))).toBe(true);
+    expect(atRest(all(frames(started("r1"))))).toBe(false);
+    expect(atRest(all(frames(started("r1"), finished("r1", "done"))))).toBe(true);
+  });
+  it("counts a run whose parent was never shown as top-level, as readerOf does", () => {
+    expect(atRest(all(frames(started("r5", "ledger", "gone"))))).toBe(false);
   });
 });
 

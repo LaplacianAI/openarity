@@ -610,8 +610,9 @@ function topOf(c: Conversation, run: RunTurn): { top: RunTurn; depth: number } {
 
 /** Whether no run of the conversation is at work or waiting on a person: what it showed asks nobody now. */
 export function atRest(c: Conversation): boolean {
+  // Top-level as readerOf has it: a run whose parent the stream never showed counts.
   return !Object.values(c.runs).some(
-    (r) => r.parent === null && (r.status === "running" || r.status === "waiting"),
+    (r) => topOf(c, r).depth === 0 && (r.status === "running" || r.status === "waiting"),
   );
 }
 

@@ -1054,11 +1054,14 @@ func (f *execFixture) writesWhileAsking(t *testing.T, text string) {
 	t.Cleanup(func() { <-done })
 	go func() {
 		defer close(done)
-		if !f.model.waitForACall() {
-			t.Error("the root never asked its model")
+		if !f.model.waitForACall(t.Context()) {
+			if t.Context().Err() == nil {
+				t.Error("the root never asked its model")
+			}
 			return
 		}
-		if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil && t.Context().Err() == nil {
+		steer := db.SteerTreeParams{RootID: f.run, Text: text}
+		if _, err := f.store.SteerTree(t.Context(), steer); err != nil && t.Context().Err() == nil {
 			t.Errorf("SteerTree: %v", err)
 		}
 	}()

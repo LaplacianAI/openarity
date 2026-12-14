@@ -260,7 +260,7 @@ func (f *execFixture) killMidRun(t *testing.T) {
 		t.Fatalf("enqueue: %v", err)
 	}
 	for range 2 {
-		if !f.model.waitForACall() {
+		if !f.model.waitForACall(t.Context()) {
 			t.Fatal("the run never reached the model")
 		}
 	}
