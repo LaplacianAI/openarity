@@ -23,10 +23,22 @@ const (
 	// A run still waiting for a slot this long after it was queued says so
 	// (queuedLine), through a check on a queue of its own: the check is
 	// quick, and must not wait behind the runs it reports on.
-	queuedWorkflow  = "openarity.runtime.queued"
-	queuedQueue     = "openarity-queued"
+	QueuedWorkflow = "openarity.runtime.queued"
+	queuedQueue    = "openarity-queued"
+	// queuedPerWorker is as many checks as a worker runs at once: each is
+	// one read of the queue and one insert, so a few keep up with a burst.
 	queuedPerWorker = 4
 	queuedAfter     = 5 * time.Second
+	// queuedRetries is how often a check that failed (the store or DBOS
+	// unreachable for a moment) is tried again before its line is dropped.
+	queuedRetries = 3
+
+	// maxTeamLoad caps what a team's runs going add to a new run's priority.
+	// Priority never ages: without a cap, a run queued behind twenty of its
+	// team's would sit at 21 and lose to every later run of a lighter team.
+	// At the cap a busy team's runs tie and go oldest first. It caps the
+	// rank, not the wait: a steady stream from lighter teams still goes first.
+	maxTeamLoad = 8
 
 	sweepWorkflow  = "openarity.runtime.sweep"
 	sweepSchedule  = "runtime-sweep"
@@ -49,14 +61,14 @@ type SweepStore interface {
 	ListDueRoomWaits(ctx context.Context, arg db.ListDueRoomWaitsParams) ([]db.ListDueRoomWaitsRow, error)
 	PushRoomWait(ctx context.Context, arg db.PushRoomWaitParams) (int64, error)
 	InsertQueuedReply(ctx context.Context, arg db.InsertQueuedReplyParams) (int64, error)
-	TeamLoad
+	Places
 	TxStore
 }
 
-// TeamLoad reads how many root runs a run's team has queued or running
-// besides it: where a new run goes in the run queue (priority).
-type TeamLoad interface {
-	TeamQueueLoad(ctx context.Context, runID uuid.UUID) (int64, error)
+// Places reads where a new run goes in the run queue: its team's root runs
+// queued or running besides it, and whether it may say it is waiting.
+type Places interface {
+	QueuePlace(ctx context.Context, runID uuid.UUID) (db.QueuePlaceRow, error)
 }
 
 type Job struct {
@@ -66,9 +78,14 @@ type Job struct {
 	dbos      dbos.Context
 	restart   func(uuid.UUID, int32) error
 	resume    func(uuid.UUID, int32) error
+	queue     runQueue
 	kick      func(dbos.Client, uuid.UUID) error
 	kickEvent func(dbos.Client, uuid.UUID, int32) error
-	kickFile  func(dbos.Client, uuid.UUID, string) error
+	// kickQueued has a run's queued line sent now. Not kick: that is the
+	// answer's workflow, keyed by the run, and a line sent through it first
+	// would leave the answer's kick a repeat of a finished workflow.
+	kickQueued func(dbos.Client, uuid.UUID) error
+	kickFile   func(dbos.Client, uuid.UUID, string) error
 	// kickMemory has a run's memory request sorted now (RemembersWith).
 	kickMemory func(dbos.Client, uuid.UUID) error
 	// wakeBudget is how long a sweep starts tries for room: roomWakeBudget.
@@ -76,22 +93,24 @@ type Job struct {
 }
 
 func RunJob(e *Executor, s SweepStore, logger *slog.Logger) *Job {
-	j := &Job{executor: e, store: s, logger: logger, wakeBudget: roomWakeBudget}
+	j := &Job{executor: e, store: s, logger: logger, wakeBudget: roomWakeBudget, queue: runQueue{places: s, logger: logger}}
 	j.restart = j.restartRun
-	j.resume = func(id uuid.UUID, attempt int32) error { return enqueue(j.dbos, s, id, attempt) }
+	j.resume = func(id uuid.UUID, attempt int32) error { return j.queue.put(j.dbos, j.dbos, id, attempt) }
 	return j
 }
 
 // SendsReplies has a channel run's reply sent as soon as the run finishes,
 // through kick, each step it tells as soon as it is told, through
-// kickEvent, and each file it sends as it sends it, through kickFile. Without
-// them replies wait for their sweep.
+// kickEvent, each file it sends as it sends it, through kickFile, and its
+// queued line as it is written, through kickQueued. Without them replies
+// wait for their sweep.
 func (j *Job) SendsReplies(
 	kick func(dbos.Client, uuid.UUID) error,
 	kickEvent func(dbos.Client, uuid.UUID, int32) error,
 	kickFile func(dbos.Client, uuid.UUID, string) error,
+	kickQueued func(dbos.Client, uuid.UUID) error,
 ) *Job {
-	j.kick, j.kickEvent, j.kickFile = kick, kickEvent, kickFile
+	j.kick, j.kickEvent, j.kickFile, j.kickQueued = kick, kickEvent, kickFile, kickQueued
 	return j
 }
 
@@ -118,10 +137,10 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 		return nil, fmt.Errorf("registering the queued-line queue: %w", err)
 	}
 	dbos.RegisterWorkflow(d, j.run, dbos.WithWorkflowName(RunWorkflow))
-	dbos.RegisterWorkflow(d, j.queued, dbos.WithWorkflowName(queuedWorkflow))
+	dbos.RegisterWorkflow(d, j.queued, dbos.WithWorkflowName(QueuedWorkflow))
 	dbos.RegisterWorkflow(d, j.sweep, dbos.WithWorkflowName(sweepWorkflow))
 	j.dbos = d
-	j.executor.enqueue = func(id uuid.UUID, attempt int32) error { return enqueue(d, j.store, id, attempt) }
+	j.executor.enqueue = func(id uuid.UUID, attempt int32) error { return j.queue.put(d, d, id, attempt) }
 	if j.kick != nil {
 		j.executor.kickReply = func(id uuid.UUID) error { return j.kick(d, id) }
 	}
@@ -169,7 +188,7 @@ func (j *Job) queued(ctx dbos.Context, runID string) (string, error) {
 	}
 	return dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
 		return runID, j.sayQueued(sctx, j.dbos, id)
-	})
+	}, dbos.WithStepMaxRetries(queuedRetries))
 }
 
 // sayQueued reads the queue and kicks the reply through c.
@@ -182,8 +201,8 @@ func (j *Job) sayQueued(ctx context.Context, c dbos.Client, id uuid.UUID) error 
 	if err != nil {
 		return fmt.Errorf("writing run %s's queued line: %w", id, err)
 	}
-	if n == 1 && j.kick != nil {
-		if err := j.kick(c, id); err != nil {
+	if n == 1 && j.kickQueued != nil {
+		if err := j.kickQueued(c, id); err != nil {
 			j.logger.WarnContext(ctx, "queued line not kicked; the reply sweep will send it", "run", id, "err", err)
 		}
 	}
@@ -192,7 +211,10 @@ func (j *Job) sayQueued(ctx context.Context, c dbos.Client, id uuid.UUID) error 
 
 // aheadOf is how many runs the run queue takes before a run's first attempt,
 // and whether that attempt is still waiting in it: the order DBOS takes them
-// in, the lowest priority first, then the oldest.
+// in, the lowest priority first, then the oldest; one queued in the same
+// instant is not counted. It reads every run waiting in the queue, once per
+// check: runs wait there only while every slot is taken, so the list is the
+// backlog, tens at most on a worker of 4, not the runs there have been.
 func aheadOf(c dbos.Client, id uuid.UUID) (int, bool, error) {
 	queued, err := dbos.ListWorkflows(c,
 		dbos.WithFilterQueueName(RunQueue),
@@ -337,7 +359,7 @@ func (j *Job) expireQuestions(ctx context.Context) []error {
 }
 
 func (j *Job) restartRun(id uuid.UUID, attempt int32) error {
-	if err := enqueue(j.dbos, j.store, id, attempt); err != nil {
+	if err := j.queue.put(j.dbos, j.dbos, id, attempt); err != nil {
 		return err
 	}
 	if _, err := dbos.ResumeWorkflow[string](j.dbos, workflowID(id, attempt), dbos.WithResumeQueue(RunQueue)); err != nil {
@@ -357,68 +379,106 @@ func workflowID(id uuid.UUID, attempt int32) string {
 	return fmt.Sprintf("%s:%d", id, attempt)
 }
 
-// priority is where a run's attempt goes in the run queue: DBOS takes the
-// lowest number first, then the oldest, and every run once had 0. A new run
-// goes behind its team's runs already queued or running, plus one, so a
-// team with nothing going is taken before another team's fifth. A resume,
-// or a run the sweep starts again, has 0: it holds work already started.
-// A load that cannot be read leaves the run at 1, ahead of no resume: its
-// place is a matter of fairness, and the run still runs.
-func priority(ctx context.Context, load TeamLoad, id uuid.UUID, attempt int32) uint {
-	if attempt > 0 {
-		return 0
-	}
-	if load == nil {
-		return 1
-	}
-	n, err := load.TeamQueueLoad(ctx, id)
-	if err != nil || n < 0 {
-		return 1
-	}
-	return uint(n) + 1
+// runQueue puts runs in the run queue, each in its place.
+type runQueue struct {
+	places Places
+	logger *slog.Logger
 }
 
-// enqueue hands a run's attempt to the workers, in its place (priority). A
-// first attempt also queues its queued check, to run after queuedAfter: it
-// waits in the database and holds no slot meanwhile. Both are keyed by the
-// run, so enqueuing again, as the sweep does, queues neither twice.
-func enqueue(c dbos.Client, load TeamLoad, id uuid.UUID, attempt int32) error {
-	_, err := dbos.Enqueue[string](c, RunQueue, RunWorkflow, id.String(),
+// queuePlace is where a run's attempt goes in the run queue, and whether
+// its queued check is worth queuing.
+type queuePlace struct {
+	priority uint
+	check    bool
+}
+
+// place reads where a run's attempt goes. DBOS takes the lowest priority
+// first, then the oldest, and every run once had 0. A new run goes behind
+// its team's runs already queued or running, plus one (at most maxTeamLoad
+// of them), so a team with nothing going is taken before another team's
+// fifth. A resume (attempt > 0) has 0: it holds work already started, and
+// goes first, with no check, as it has been heard from. A run the sweep
+// enqueues again at attempt 0 keeps the place of its first enqueue if DBOS
+// has it: its enqueue is ON CONFLICT and never changes a priority. A place
+// that cannot be read puts the run at 1, behind resumes only, and queues its
+// check, which decides for itself: fairness is not a reason to hold it back.
+func (q runQueue) place(ctx context.Context, id uuid.UUID, attempt int32) queuePlace {
+	if attempt > 0 {
+		return queuePlace{priority: 0}
+	}
+	if q.places == nil {
+		return queuePlace{priority: 1, check: true}
+	}
+	p, err := q.places.QueuePlace(ctx, id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return queuePlace{priority: 1}
+	case err != nil:
+		q.warn(ctx, "run queued at 1: its team's runs could not be counted", id, err)
+		return queuePlace{priority: 1, check: true}
+	}
+	load := uint(0)
+	if p.Load > 0 {
+		load = uint(min(p.Load, maxTeamLoad)) //nolint:gosec // between 1 and maxTeamLoad
+	}
+	return queuePlace{priority: load + 1, check: p.Says}
+}
+
+// put hands a run's attempt to the workers through c, in its place, and
+// queues its queued check to run after queuedAfter: the check waits in the
+// database and holds no slot meanwhile. Both are keyed by the run, so
+// putting it again, as the sweep does, queues neither twice. Only the run's
+// own enqueue can fail the call: a check not queued loses its line, nothing
+// more, and the caller would take it for the run lost.
+func (q runQueue) put(ctx context.Context, c dbos.Client, id uuid.UUID, attempt int32) error {
+	at := q.place(ctx, id, attempt)
+	if _, err := dbos.Enqueue[string](c, RunQueue, RunWorkflow, id.String(),
 		dbos.WithEnqueueWorkflowID(workflowID(id, attempt)),
-		dbos.WithEnqueuePriority(priority(c, load, id, attempt)))
-	if err != nil {
+		dbos.WithEnqueuePriority(at.priority)); err != nil {
 		return fmt.Errorf("enqueuing run %s: %w", id, err)
 	}
-	if attempt > 0 {
+	if !at.check {
 		return nil
 	}
-	if _, err := dbos.Enqueue[string](c, queuedQueue, queuedWorkflow, id.String(),
+	if _, err := dbos.Enqueue[string](c, queuedQueue, QueuedWorkflow, id.String(),
 		dbos.WithEnqueueWorkflowID("queued:"+id.String()),
 		dbos.WithEnqueueDelay(queuedAfter)); err != nil {
-		return fmt.Errorf("queuing run %s's queued line (the run itself is queued): %w", id, err)
+		q.warn(ctx, "queued check not queued; the run is, and will say nothing of its wait", id, err)
 	}
 	return nil
 }
 
+func (q runQueue) warn(ctx context.Context, msg string, id uuid.UUID, err error) {
+	if q.logger != nil {
+		q.logger.WarnContext(ctx, msg, "run", id, "err", err)
+	}
+}
+
 // EnqueueRunWith hands a new run to the workers, as its first attempt, in
 // its team's place: how another job's run (a schedule's) reaches the run
-// queue.
-func EnqueueRunWith(load TeamLoad) func(dbos.Client, uuid.UUID) error {
-	return func(c dbos.Client, id uuid.UUID) error { return enqueue(c, load, id, 0) }
+// queue. places may be nil: the run goes at 1.
+func EnqueueRunWith(places Places, logger *slog.Logger) func(dbos.Client, uuid.UUID) error {
+	q := runQueue{places: places, logger: logger}
+	return func(c dbos.Client, id uuid.UUID) error { return q.put(c, c, id, 0) }
 }
 
+// Enqueuer hands runs to the workers from outside them: the inbox, the API.
 type Enqueuer struct {
 	client dbos.Client
-	load   TeamLoad
+	queue  runQueue
 }
 
-func NewEnqueuer(c dbos.Client, load TeamLoad) *Enqueuer { return &Enqueuer{client: c, load: load} }
+// NewEnqueuer enqueues through c, placing each run by places (nil: every new
+// run at 1) and warning through logger of a place or a check it lost.
+func NewEnqueuer(c dbos.Client, places Places, logger *slog.Logger) *Enqueuer {
+	return &Enqueuer{client: c, queue: runQueue{places: places, logger: logger}}
+}
 
-func (q *Enqueuer) Enqueue(_ context.Context, runID uuid.UUID) error {
-	return enqueue(q.client, q.load, runID, 0)
+func (q *Enqueuer) Enqueue(ctx context.Context, runID uuid.UUID) error {
+	return q.queue.put(ctx, q.client, runID, 0)
 }
 
 // Resume hands a run that waited back to the workers, as its next attempt.
-func (q *Enqueuer) Resume(_ context.Context, runID uuid.UUID, attempt int32) error {
-	return enqueue(q.client, q.load, runID, attempt)
+func (q *Enqueuer) Resume(ctx context.Context, runID uuid.UUID, attempt int32) error {
+	return q.queue.put(ctx, q.client, runID, attempt)
 }

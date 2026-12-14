@@ -10,7 +10,7 @@ import { explainRunError } from "@/lib/run-error";
 export function noAnswer(run: Run): string {
   switch (run.status) {
     case "queued":
-      return "Waiting for a free slot.";
+      return "Waiting to start.";
     case "running":
       return "Working on it…";
     case "waiting":

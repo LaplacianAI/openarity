@@ -32,7 +32,7 @@ describe("noAnswer", () => {
     noAnswer(run("r", 0, { status, ...extra }));
 
   it("says what stands in for an answer, for every status", () => {
-    expect(said("queued")).toBe("Waiting for a free slot.");
+    expect(said("queued")).toBe("Waiting to start.");
     expect(said("running")).toBe("Working on it…");
     expect(said("cancelled")).toBe("Cancelled before it answered.");
     expect(said("succeeded")).toBe("It finished without an answer.");

@@ -1527,6 +1527,33 @@ func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (int64, error)
 	return result.RowsAffected(), nil
 }
 
+const queuePlace = `-- name: QueuePlace :one
+SELECT (SELECT count(*) FROM runs o
+        WHERE o.team_id = r.team_id AND o.id = o.root_run_id AND o.id <> r.id
+          AND o.status IN ('queued', 'running'))::bigint AS load,
+       (r.reply_to_channel AND r.message_id IS NOT NULL)::bool AS says
+FROM runs r
+WHERE r.id = $1::uuid
+`
+
+type QueuePlaceRow struct {
+	Load int64
+	Says bool
+}
+
+// Where a run goes in the run queue (runtime.place): how many root runs its
+// team has queued or running besides it, so a team with nothing going is
+// taken before another team's fifth, and whether it may say it is waiting
+// (a run a person's message started, answering a channel), so its queued
+// check is queued only then. A run waiting on a person holds no slot and is
+// not counted. No row for a run that is not there.
+func (q *Queries) QueuePlace(ctx context.Context, runID uuid.UUID) (QueuePlaceRow, error) {
+	row := q.db.QueryRow(ctx, queuePlace, runID)
+	var i QueuePlaceRow
+	err := row.Scan(&i.Load, &i.Says)
+	return i, err
+}
+
 const reapChildren = `-- name: ReapChildren :many
 WITH RECURSIVE below AS (
     SELECT id FROM runs WHERE parent_run_id = $3::uuid
@@ -2020,24 +2047,6 @@ func (q *Queries) TakeSteersUnlessCancelled(ctx context.Context, arg TakeSteersU
 		return nil, err
 	}
 	return items, nil
-}
-
-const teamQueueLoad = `-- name: TeamQueueLoad :one
-SELECT count(*) FROM runs o
-JOIN runs r ON r.id = $1::uuid
-WHERE o.team_id = r.team_id AND o.id = o.root_run_id AND o.id <> r.id
-  AND o.status IN ('queued', 'running')
-`
-
-// How many root runs a run's team has queued or running besides it: where a
-// new run goes in the run queue (runtime.priority), so a team with nothing
-// going is taken before another team's fifth. A run waiting on a person
-// holds no slot and is not counted. Zero for a run that is not there.
-func (q *Queries) TeamQueueLoad(ctx context.Context, runID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, teamQueueLoad, runID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
 }
 
 const transcriptRunAt = `-- name: TranscriptRunAt :one

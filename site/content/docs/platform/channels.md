@@ -698,6 +698,14 @@ A step is a reply of `kind` `event`, with no `in_reply_to`. Its `id` is the
 run's and the step's, `<run id>:<n>`, so dropping a repeat by `id` drops only
 that step.
 
+A message that starts a run while every slot is taken gets a reply of
+`kind` `queued` if the run is still waiting 5 seconds later: "You're in line
+behind 3 runs. I'll start as soon as a slot frees." It quotes the message
+(`in_reply_to`), comes once, before the run's opening line and answer, and
+its `id` is `<run id>:queued`. Like a step, it is tried twice and then given
+up. Show it as the brain's word, not as the answer; a receiver written before
+this kind existed gets it too.
+
 A step that shows you something (with `show`) also carries `surface`: the
 A2UI 1.0 `createSurface` message, for a receiver that draws it. `text` says
 it in words, for one that does not. To answer its choice with a control,

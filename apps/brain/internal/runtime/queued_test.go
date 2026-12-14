@@ -9,42 +9,76 @@ import (
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// loads is a TeamLoad by run, for placing runs in the queue at will.
-type loads struct {
+// places is a Places by run, for placing runs in the queue at will: a run
+// it does not know says nothing.
+type places struct {
 	n   map[uuid.UUID]int64
 	err error
 }
 
-func (l loads) TeamQueueLoad(_ context.Context, id uuid.UUID) (int64, error) { return l.n[id], l.err }
+func (l places) QueuePlace(_ context.Context, id uuid.UUID) (db.QueuePlaceRow, error) {
+	if l.err != nil {
+		return db.QueuePlaceRow{}, l.err
+	}
+	n, ok := l.n[id]
+	if !ok {
+		return db.QueuePlaceRow{}, pgx.ErrNoRows
+	}
+	return db.QueuePlaceRow{Load: n, Says: true}, nil
+}
 
-// A new run goes behind its team's runs already going; a resume goes ahead
-// of every new run; a load that cannot be read leaves the run ahead of none.
+// A new run goes behind its team's runs already going, at most maxTeamLoad
+// of them; a resume goes ahead of every new run and checks nothing; a place
+// that cannot be read puts the run at 1 and still checks.
 func TestARunsPlaceInTheRunQueue(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
+	going := func(n int64) places { return places{n: map[uuid.UUID]int64{id: n}} }
 	for _, tc := range []struct {
 		name    string
-		load    TeamLoad
+		places  Places
 		attempt int32
-		want    uint
+		want    queuePlace
 	}{
-		{"a team with nothing going", loads{n: map[uuid.UUID]int64{id: 0}}, 0, 1},
-		{"a team with four going", loads{n: map[uuid.UUID]int64{id: 4}}, 0, 5},
-		{"a resume, whatever its team has going", loads{n: map[uuid.UUID]int64{id: 9}}, 2, 0},
-		{"a load that cannot be read", loads{err: errors.New("db down")}, 0, 1},
-		{"no load to read", nil, 0, 1},
+		{"a team with nothing going", going(0), 0, queuePlace{1, true}},
+		{"a team with four going", going(4), 0, queuePlace{5, true}},
+		{"a team at the cap", going(maxTeamLoad), 0, queuePlace{maxTeamLoad + 1, true}},
+		{"a team past the cap", going(maxTeamLoad + 1), 0, queuePlace{maxTeamLoad + 1, true}},
+		{"a team far past it", going(50), 0, queuePlace{maxTeamLoad + 1, true}},
+		{"a resume, whatever its team has going", going(9), 2, queuePlace{0, false}},
+		{"a run that is not there", places{}, 0, queuePlace{1, false}},
+		{"a place that cannot be read", places{err: errors.New("db down")}, 0, queuePlace{1, true}},
+		{"nothing to read places by", nil, 0, queuePlace{1, true}},
 	} {
-		if got := priority(t.Context(), tc.load, id, tc.attempt); got != tc.want {
-			t.Errorf("%s: priority %d, want %d", tc.name, got, tc.want)
+		q := runQueue{places: tc.places, logger: quietLogger()}
+		if got := q.place(t.Context(), id, tc.attempt); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
 }
 
-// On DBOS itself, as priority assumes: a queue takes the lowest priority
+// The line says how many are ahead, in words that fit the number, and never
+// how long.
+func TestAQueuedLineCountsTheRunsAhead(t *testing.T) {
+	t.Parallel()
+	for ahead, want := range map[int]string{
+		0: "You're next in line. I'll start as soon as a slot frees.",
+		1: "You're in line behind 1 run. I'll start as soon as a slot frees.",
+		7: "You're in line behind 7 runs. I'll start as soon as a slot frees.",
+	} {
+		if got := queuedLine(ahead); got != want {
+			t.Errorf("queuedLine(%d) = %q, want %q", ahead, got, want)
+		}
+	}
+}
+
+// On DBOS itself, as runQueue.place assumes: a queue takes the lowest priority
 // first and, at one priority, the oldest; 0, what every run once had, goes
 // before 1.
 func TestTheRunQueueTakesTheLowestPriorityThenTheOldest(t *testing.T) {
@@ -138,29 +172,34 @@ func (f *execFixture) rootRun(t *testing.T, status string) uuid.UUID {
 	return run.ID
 }
 
-// The load is the team's other root runs queued or running: not one that
-// waits on a person, has finished, or is another team's, and not the run
-// itself.
-func TestATeamsLoadCountsItsRunsQueuedOrRunning(t *testing.T) {
-	f := newExecFixture(t, nil)
+// A run's place counts the team's other root runs queued or running: not
+// one that waits on a person, has finished, or is another team's, and not
+// the run itself. It says only for a run a message started on a channel.
+func TestARunsPlaceCountsItsTeamsRunsQueuedOrRunning(t *testing.T) {
+	f := newJobFixture(t, nil)
 	other := newExecFixture(t, nil)
 	for _, s := range []string{"running", "running", "queued", "waiting", "succeeded"} {
 		f.rootRun(t, s)
 	}
 	other.rootRun(t, "running")
 
-	if n, err := f.store.TeamQueueLoad(t.Context(), f.run); err != nil || n != 3 {
-		t.Errorf("load %d (%v), want 3: two running and one queued besides it", n, err)
+	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || p.Load != 3 || p.Says {
+		t.Errorf("place %+v (%v), want 3 (two running and one queued besides it), not saying", p, err)
 	}
-	if n, err := other.store.TeamQueueLoad(t.Context(), other.run); err != nil || n != 1 {
-		t.Errorf("the other team's load %d (%v), want its own 1", n, err)
+	if p, err := other.store.QueuePlace(t.Context(), other.run); err != nil || p.Load != 1 {
+		t.Errorf("the other team's place %+v (%v), want its own 1", p, err)
 	}
-	if n, err := f.store.TeamQueueLoad(t.Context(), uuid.New()); err != nil || n != 0 {
-		t.Errorf("a run that is not there: %d (%v), want 0", n, err)
+	if _, err := f.store.QueuePlace(t.Context(), uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a run that is not there: %v, want no row", err)
 	}
-	if p := priority(t.Context(), f.store, other.run, 0); p >= priority(t.Context(), f.store, f.run, 0) {
-		t.Errorf("a team with 1 going at %d, one with 3 at %d: want the first taken first",
-			p, priority(t.Context(), f.store, f.run, 0))
+	q := runQueue{places: f.store}
+	if a, b := q.place(t.Context(), other.run, 0), q.place(t.Context(), f.run, 0); a.priority >= b.priority {
+		t.Errorf("a team with 1 going at %d, one with 3 at %d: want the first taken first", a.priority, b.priority)
+	}
+
+	_, _, _ = f.queuedOnAChannel(t)
+	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || !p.Says {
+		t.Errorf("a channel run a message started: %+v (%v), want it to say", p, err)
 	}
 }
 
@@ -171,15 +210,21 @@ func TestARunInTheQueueCountsOnlyTheRunsAheadOfIt(t *testing.T) {
 	f := newJobFixture(t, nil)
 	c := f.dbosClient(t)
 	older, busy, newer, resumed := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	l := loads{n: map[uuid.UUID]int64{older: 0, busy: 3, newer: 0}}
+	q := runQueue{places: places{n: map[uuid.UUID]int64{older: 0, busy: 3, newer: 0}}}
 	for _, id := range []uuid.UUID{older, busy, newer} {
-		if err := enqueue(c, l, id, 0); err != nil {
+		if err := q.put(t.Context(), c, id, 0); err != nil {
 			t.Fatalf("enqueue: %v", err)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if err := enqueue(c, l, resumed, 1); err != nil {
+	if err := q.put(t.Context(), c, resumed, 1); err != nil {
 		t.Fatalf("enqueue the resume: %v", err)
+	}
+	// A run with nothing to say (here, unknown to places) is queued with no
+	// check, behind the three at its priority 1 and the resume.
+	silent := uuid.New()
+	if err := q.put(t.Context(), c, silent, 0); err != nil {
+		t.Fatalf("enqueue the silent run: %v", err)
 	}
 
 	for _, tc := range []struct {
@@ -189,7 +234,7 @@ func TestARunInTheQueueCountsOnlyTheRunsAheadOfIt(t *testing.T) {
 	}{
 		{"the oldest new run: the resume", older, 1},
 		{"a newer one at its priority: the resume and the older", newer, 2},
-		{"its busy team's: all three", busy, 3},
+		{"its busy team's: all four, the silent one too", busy, 4},
 	} {
 		ahead, waiting, err := aheadOf(c, tc.id)
 		if err != nil || !waiting || ahead != tc.want {
@@ -208,7 +253,7 @@ func TestARunInTheQueueCountsOnlyTheRunsAheadOfIt(t *testing.T) {
 		t.Fatalf("ListWorkflows: %v", err)
 	}
 	if len(checks) != 3 {
-		t.Fatalf("%d queued checks, want one per new run", len(checks))
+		t.Fatalf("%d queued checks, want one per new run that may say it waits", len(checks))
 	}
 	for _, w := range checks {
 		if w.Status != dbos.WorkflowStatusDelayed {
@@ -232,12 +277,12 @@ func (f *execFixture) queuedOnAChannel(t *testing.T) (*Job, dbos.Client, *kicks)
 	f.mustExec(t, `UPDATE runs SET reply_to_channel = true, message_id = $2 WHERE id = $1`, f.run, message)
 
 	c := f.dbosClient(t)
-	if err := enqueue(c, f.store, f.run, 0); err != nil {
+	if err := (runQueue{places: f.store}).put(t.Context(), c, f.run, 0); err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
 	k := &kicks{}
 	j := RunJob(f.exec, f.store, quietLogger())
-	j.kick = func(_ dbos.Client, id uuid.UUID) error { return k.kick(id) }
+	j.kickQueued = func(_ dbos.Client, id uuid.UUID) error { return k.kick(id) }
 	return j, c, k
 }
 
@@ -337,5 +382,30 @@ func TestARunTakenAtOnceSaysNothingOfAQueue(t *testing.T) {
 	}
 	if texts, _ := f.queuedReplies(t); len(texts) != 0 {
 		t.Errorf("queued lines %q, want none for a run taken at once", texts)
+	}
+}
+
+// The queued line's kick is a workflow of its own: under the run's, the
+// answer's, the answer kicked after it would be a repeat of a finished
+// workflow and wait for the reply sweep.
+func TestAQueuedLinesKickLeavesTheAnswersKickItsOwn(t *testing.T) {
+	f := newJobFixture(t, nil)
+	c := f.dbosClient(t)
+	if err := gateway.KickQueued(c, f.run); err != nil {
+		t.Fatalf("KickQueued: %v", err)
+	}
+	if err := gateway.KickReplies(c, f.run); err != nil {
+		t.Fatalf("KickReplies: %v", err)
+	}
+	kicked, err := dbos.ListWorkflows(c, dbos.WithFilterWorkflowIDPrefix("reply:"+f.run.String()), dbos.WithFilterLoadInput(false))
+	if err != nil {
+		t.Fatalf("ListWorkflows: %v", err)
+	}
+	if len(kicked) != 2 {
+		ids := make([]string, len(kicked))
+		for i, w := range kicked {
+			ids[i] = w.ID
+		}
+		t.Errorf("kicks %q, want two workflows: the line's and the answer's", ids)
 	}
 }

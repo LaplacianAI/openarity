@@ -2527,27 +2527,39 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     worker runs 4 root runs (`runsPerWorker`), and the queue was first come,
     first served.
   - *Order.* A new root run is enqueued at priority 1 plus its team's other
-    root runs queued or running (`TeamQueueLoad`; one waiting on a person
-    holds no slot), so a team with nothing going is taken before another
-    team's fifth. A resume, or a run the sweep starts again, keeps 0: it
-    holds work already started, and goes first. DBOS v1.2.0 takes a queue
+    root runs queued or running (`QueuePlace`; one waiting on a person holds
+    no slot), so a team with nothing going is taken before another team's
+    fifth. The load counts at most 8 (`maxTeamLoad`): priority never ages,
+    so past the cap a busy team's runs tie and go oldest first rather than
+    sinking for good. The cap bounds the rank, not the wait: a steady stream
+    from lighter teams still goes first, and aging would need a job that
+    re-ranks the queue. A resume (attempt > 0) has 0: it holds work already
+    started, and goes first. A run the sweep enqueues again at attempt 0
+    keeps the priority of its first enqueue if DBOS has it, as DBOS's enqueue
+    is `ON CONFLICT` and never changes a priority. DBOS v1.2.0 takes a queue
     `ORDER BY priority, created_at` whether or not priority is enabled, and
     0 is what every run had before; the queue is registered
     `WithPriorityEnabled()` all the same, which DBOS stores and does not read.
-    A test pins the order on DBOS itself. A load that cannot be read leaves
-    the run at 1: fairness, not a reason to refuse it.
-  - *The line.* Enqueuing a run's first attempt also queues its check
-    (`openarity.runtime.queued`, a queue of its own) with a 5 s delay, which
-    waits in the database and holds no slot; a durable sleep in a workflow
-    would hold one of its queue's slots for the 5 s. If the run is still in
-    the run queue then, its check counts the runs DBOS takes before it
-    (lower priority, or equal and older) and writes a reply of kind `queued`:
+    A test pins the order on DBOS itself. A place that cannot be read puts
+    the run at 1, with a warning: fairness is not a reason to refuse it.
+  - *The line.* Enqueuing the first attempt of a run a person's message
+    started on a channel also queues its check (`openarity.runtime.queued`,
+    a queue of its own) with a 5 s delay, which waits in the database and
+    holds no slot; a durable sleep in a workflow would hold one of its
+    queue's slots for the 5 s. Other runs (schedules, the dashboard, the API)
+    queue none. If the run is still in the run queue then, its check counts
+    the runs DBOS takes before it (lower priority, or equal and older; the
+    backlog, read once per check) and writes a reply of kind `queued`:
     "You're in line behind N runs. I'll start as soon as a slot frees.", or
-    "You're next in line…". Only for a run a message started that answers a
-    channel, while it is still queued, once (`replies_one_queued_per_run`),
-    in reply to its message. Sent like a step, twice at most. It is not a
+    "You're next in line…". Only while the run is still queued, once
+    (`replies_one_queued_per_run`), in reply to its message, and kicked
+    under its own workflow (`reply:<run>:queued`): under the run's, the
+    answer's kick after it would be a repeat and wait for the sweep. Sent
+    like a step, twice at most; a check that fails is tried three times, and
+    a check not queued at all loses its line, never the run. It is not a
     `said` event, so it is not one of the tree's replies and the opening line
-    still follows. The count, never a guess at the wait.
+    still follows. The count, never a guess at the wait. The retention job
+    prunes the checks with the rest of its batches.
   - *Turned down.* A DBOS queue partition per team: each team gets its own 4,
     so five teams could run 20 at once on a box already short of disk. More
     slots alone: capacity, not fairness, though worth adding when the box

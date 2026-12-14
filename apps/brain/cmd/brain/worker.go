@@ -114,8 +114,8 @@ func newJobs(
 	remembering := newMemoryJob(cfg, logger, dbStore)
 	templates := keeper.TemplatesJob(newTemplates(cfg, logger, dbStore, secretStore))
 	watching := improve.NewWatchJob(improve.NewWatcher(dbStore, logger))
-	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRunWith(dbStore), webfetch.NewClient(hub.Public), logger)
-	retaining := retention.NewJob(logger, triggers.FireWorkflow, triggers.CheckWorkflow)
+	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRunWith(dbStore, logger), webfetch.NewClient(hub.Public), logger)
+	retaining := retention.NewJob(logger, triggers.FireWorkflow, triggers.CheckWorkflow, runtime.QueuedWorkflow)
 	deps, err := newRunDeps(cfg, logger, dbStore, secretStore)
 	if err != nil {
 		return nil, nil, err
@@ -147,7 +147,7 @@ func runJobs(
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile).RemembersWith(requests.Kick)},
+		return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile, gateway.KickQueued).RemembersWith(requests.Kick)},
 			[]worker.Job{improver, replaying}, func() {}, nil
 	}
 
@@ -167,7 +167,7 @@ func runJobs(
 		return nil, nil, nil, err
 	}
 	projector := graph.NewProjector(dbStore, g, embedder, logger)
-	return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile).RemembersWith(requests.Kick), graph.DrainJob(projector, logger)},
+	return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile, gateway.KickQueued).RemembersWith(requests.Kick), graph.DrainJob(projector, logger)},
 		[]worker.Job{improver, replaying}, closeGraph, nil
 }
 
