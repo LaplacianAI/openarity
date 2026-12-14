@@ -445,8 +445,24 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 			if tc.resumed {
 				f.resumes(t, []agent.Message{userSaid(runInput)})
 			}
-			f.model = newScripted(answer("Done.", 1, 1))
+			done := answer("Done.", 1, 1)
 			side := newScripted(tc.side)
+			if tc.asked > 0 {
+				// The answer waits for the opening to be asked for: the
+				// loop and the opening start together, and a run that
+				// answered first would end before it was asked.
+				asked := make(chan struct{})
+				done.release = asked
+				go func() {
+					defer close(asked)
+					select {
+					case <-side.called:
+					case <-time.After(10 * time.Second):
+					case <-t.Context().Done():
+					}
+				}()
+			}
+			f.model = newScripted(done)
 			f.onAChannel(t, side)
 			f.mustExec(t, `UPDATE channels SET reply_mode = $1 WHERE team_id = $2`, tc.mode, f.team)
 			if tc.name == "side answers off" {
