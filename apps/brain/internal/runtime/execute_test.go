@@ -2307,7 +2307,7 @@ func TestDelegatesAskedForInOneTurnRunTogether(t *testing.T) {
 
 	wantStatus(t, f.row(t), "succeeded", "")
 	if n := met.met.Load(); n != 2 {
-		t.Errorf("%d of 2 delegates worked while the other did, want both", n)
+		t.Errorf("%d requests met the other delegate's at work, want 2: one for each", n)
 	}
 	children := f.children(t, f.run)
 	if len(children) != 2 {
@@ -2333,6 +2333,141 @@ func TestDelegatesAskedForInOneTurnRunTogether(t *testing.T) {
 		c := byCall[call]
 		if !strings.Contains(c.Input, brief) || !strings.Contains(resultOf(last, call), c.ID.String()) {
 			t.Errorf("%s: child input %q, result %q; want its own child's report", call, c.Input, resultOf(last, call))
+		}
+	}
+}
+
+// A delegation into a tree that has started its 50 runs starts nothing and
+// says why, where the child would start, under the session's lock.
+func TestADelegationIntoAFullTreeStartsNothing(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	d := f.delegation(t, "call_full")
+	for i := range maxTreeRuns - 1 {
+		f.mustExec(t, `INSERT INTO runs (id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth,
+			agent_id, agent_name, user_id, status, input, token_budget, started_at, finished_at)
+			SELECT gen_random_uuid(), p.team_id, p.session_id, p.id, p.root_run_id, $2, 1,
+			       p.agent_id, p.agent_name, p.user_id, 'succeeded', 'earlier', 1000, now(), now()
+			FROM runs p WHERE p.id = $1`, f.run, fmt.Sprintf("early_%d", i))
+	}
+
+	_, err := f.delegate(t, t.Context(), d)
+	if !errors.Is(err, errTreeFull) {
+		t.Fatalf("err = %v, want the tree's runs used", err)
+	}
+	if n := len(f.children(t, f.run)); n != maxTreeRuns-1 {
+		t.Errorf("%d children, want the %d there were: nothing started", n, maxTreeRuns-1)
+	}
+	if reqs := f.model.requests(); len(reqs) != 0 {
+		t.Errorf("the model was asked %d times; want no child to have run", len(reqs))
+	}
+}
+
+// peaking counts the requests at work at once whose messages hold when. Each
+// waits until together of them have arrived, or meetWithin passes, and then a
+// while longer, so as many as can be at work at once are: most is together
+// when the limit is together, more when it is more, and less, after
+// meetWithin, when it is less. It counts Complete only: a loop that streamed
+// would leave most at 0, and the tests that read it fail.
+type peaking struct {
+	agent.ModelClient
+	when     string
+	together int
+	holdFor  time.Duration
+	running  atomic.Int32
+	most     atomic.Int32
+
+	mu      sync.Mutex
+	arrived int
+	all     chan struct{}
+}
+
+func newPeaking(inner agent.ModelClient, when string, together int, holdFor time.Duration) *peaking {
+	return &peaking{ModelClient: inner, when: when, together: together, holdFor: holdFor, all: make(chan struct{})}
+}
+
+func (p *peaking) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
+	if strings.Contains(textOf(req.Messages), p.when) {
+		n := p.running.Add(1)
+		defer p.running.Add(-1)
+		for {
+			m := p.most.Load()
+			if n <= m || p.most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		p.mu.Lock()
+		if p.arrived++; p.arrived == p.together {
+			close(p.all)
+		}
+		p.mu.Unlock()
+		t := time.NewTimer(meetWithin)
+		select {
+		case <-p.all:
+		case <-t.C:
+		case <-ctx.Done():
+		}
+		t.Stop()
+		time.Sleep(p.holdFor)
+	}
+	return p.ModelClient.Complete(ctx, req)
+}
+
+// More delegate calls in one turn than delegatesAtOnce, the SDK's batch, run
+// that many at a time, and each answers its own call, in call order.
+func TestMoreDelegatesInOneTurnThanRunAtOnceWaitForASlot(t *testing.T) {
+	asked := delegatesAtOnce + 2
+	var calls []agent.ToolCall
+	turns := []turn{}
+	for i := range asked {
+		calls = append(calls, agent.ToolCall{
+			ID: fmt.Sprintf("call_%d", i+1), Name: DelegateToolName,
+			Arguments: json.RawMessage(fmt.Sprintf(`{"agent":"billing","objective":"Refund order %d.","output":"The refund id."}`, 4410+i)),
+		})
+	}
+	turns = append(turns, turn{resp: agent.Response{
+		Message: agent.Message{Role: agent.RoleAssistant, ToolCalls: calls},
+		Finish:  agent.FinishToolCalls,
+		Usage:   agent.Usage{InputTokens: 10, OutputTokens: 5},
+	}})
+	for range asked {
+		turns = append(turns, answer("re_1", 1, 1))
+	}
+	turns = append(turns, answer("refunded all", 1, 1))
+	f := newExecFixture(t, newScripted(turns...))
+	f.teamLead(t)
+	peak := newPeaking(f.model, "Refund order", delegatesAtOnce, 50*time.Millisecond)
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return peak, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	if m := peak.most.Load(); m != delegatesAtOnce {
+		t.Errorf("at most %d delegates worked at once, want %d", m, delegatesAtOnce)
+	}
+	byCall := map[string]db.Run{}
+	for _, c := range f.children(t, f.run) {
+		byCall[startingCall(c)] = c
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	var order []string
+	for _, m := range last {
+		if m.Role == agent.RoleTool {
+			order = append(order, m.ToolCallID)
+		}
+	}
+	var want []string
+	for _, c := range calls {
+		want = append(want, c.ID)
+	}
+	if !slices.Equal(order, want) {
+		t.Errorf("results in order %q, want the calls' %q", order, want)
+	}
+	for i, call := range want {
+		c, ok := byCall[call]
+		if !ok || !strings.Contains(c.Input, fmt.Sprint(4410+i)) || !strings.Contains(resultOf(last, call), c.ID.String()) {
+			t.Errorf("%s: want its own child's report", call)
 		}
 	}
 }
