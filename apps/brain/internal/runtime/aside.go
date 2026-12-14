@@ -18,12 +18,15 @@ import (
 )
 
 const (
-	// asideEvery is how often a root busy in a call looks for a message to
-	// answer, and asideAfter how long the run that reads it must have been
-	// in one call first: a shorter one returns soon enough for that run's
-	// loop to read the message.
-	asideEvery = 5 * time.Second
-	asideAfter = 10 * time.Second
+	// asideEvery is how often a root at work looks for a message to answer.
+	// asideAfter is how long the run that reads it must have been in one
+	// call first, and asideRequestAfter in one model request: a shorter one
+	// returns soon enough for that run's loop to read the message. A request
+	// is given longer, as most take 5 to 20 s with thinking; one writing a
+	// long call can take minutes.
+	asideEvery        = 5 * time.Second
+	asideAfter        = 10 * time.Second
+	asideRequestAfter = 30 * time.Second
 	// asidesPerRun is the most side requests a run makes, answered or not.
 	// A resumed run starts from the side answers it gave before (its said
 	// events, the only trace that survives), as a resume is no fresh
@@ -108,9 +111,10 @@ type aside struct {
 	spend  func(ctx context.Context, u agent.UsageEvent) error
 	logger *slog.Logger
 	now    func() time.Time
-	// busyFor is how long a message's run must have been in one call before
-	// the message is answered beside it: asideAfter.
-	busyFor time.Duration
+	// busyFor and askingFor are how long a message's run must have been in
+	// one call, or in one model request, before the message is answered
+	// beside it: asideAfter and asideRequestAfter.
+	busyFor, askingFor time.Duration
 
 	tried   int  // side requests made, in this execution and before it
 	counted bool // tried holds those of earlier executions
@@ -153,15 +157,17 @@ func (a *aside) tick(ctx context.Context) error {
 	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
 		return nil
 	}
-	// A root in no call is in a request: it, or a run it waits on, ends
-	// soon, and its tree's messages are read then. Nothing is read meanwhile.
-	// A delegate is waited on in a call of its root's, so none is long in a
-	// call while its root is in a request.
+	// A root in no call is in a request or between steps: unless that
+	// request is a long one, it ends soon, and its tree's messages are read
+	// then. Nothing is read meanwhile. A delegate is waited on in a call of
+	// its root's, so none is busy while its root is in a request.
 	root, here := a.busyOf(a.run.ID)
 	if !here {
 		return nil
 	}
-	if _, inCall := root.oldest(); !inCall {
+	_, inCall := root.oldest()
+	asked, asking := root.asking()
+	if !inCall && (!asking || a.now().Sub(asked) < a.askingFor) {
 		return nil
 	}
 	read, err := a.store.UnreadSteers(ctx, db.UnreadSteersParams{RootID: a.run.ID, After: a.after})
@@ -196,7 +202,7 @@ func (a *aside) waiting(read []db.UnreadSteersRow) []db.UnreadSteersRow {
 		}
 		busy, asked := long[st.Owner]
 		if !asked {
-			busy = a.longInACall(st.Owner)
+			busy = a.longBusy(st.Owner)
 			long[st.Owner] = busy
 		}
 		if busy {
@@ -237,16 +243,21 @@ func markedAnswered(text string) bool {
 	return err == nil
 }
 
-// longInACall is whether a run has been in one call, or the root in its
-// catch-up, for busyFor. A tree runs on its root's worker, so a run of it
+// longBusy is whether a run has been in one call, or the root in its
+// catch-up, for busyFor, or in one model request for askingFor: it reads no
+// message until that ends. A tree runs on its root's worker, so a run of it
 // not executing here has not started its loop or has ended it: not busy.
-func (a *aside) longInACall(run uuid.UUID) bool {
+func (a *aside) longBusy(run uuid.UUID) bool {
 	calls, here := a.busyOf(run)
 	if !here {
 		return false
 	}
-	began, inCall := calls.oldest()
-	return inCall && a.now().Sub(began) >= a.busyFor
+	now := a.now()
+	if began, inCall := calls.oldest(); inCall && now.Sub(began) >= a.busyFor {
+		return true
+	}
+	asked, asking := calls.asking()
+	return asking && now.Sub(asked) >= a.askingFor
 }
 
 // handle notes ids as answered or given up, never asked again, and moves

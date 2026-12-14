@@ -2566,8 +2566,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   pick now), as a message left for the root before it delegated waits for
   the root, however quick its delegate's steps. Each message is judged by
   its own run, so one whose run reads soon holds up none behind it. A
-  run's request is not counted as busy: a long one is often its last,
-  writing the answer itself. Side answers start before a resume's
+  run's model request counts as busy once it has run 30 s
+  (`asideRequestAfter`), from its step's start to its usage
+  (`busyCalls.asking`). Before, only calls did, as a long request is often
+  the run's last, writing the answer; but on 14 Dec a delegate spent one
+  request of 6 minutes writing a 50,000-token tool call, and a message for
+  it waited 3 minutes unanswered. A message during a long last request now
+  gets a side answer and then the answer, which is the lesser cost. 30 s,
+  not the call's 10, as most requests take 5 to 20 s with thinking, and a
+  root in a request shorter than that reads nothing beside it. Side answers start before a resume's
   catch-up, which counts as one of the root's calls, so a message while a
   restart finishes a delegate is answered too. The recorder starts before
   the catch-up as well, and the catch-up writes the root's events through

@@ -152,7 +152,7 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 		busyOf: func(id uuid.UUID) (*busyCalls, bool) { c, ok := f.here[id]; return c, ok },
 		spend:  func(_ context.Context, u agent.UsageEvent) error { f.spent = append(f.spent, u); return nil },
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), now: func() time.Time { return f.now },
-		busyFor: asideAfter,
+		busyFor: asideAfter, askingFor: asideRequestAfter,
 	}
 	return f
 }
@@ -673,7 +673,7 @@ func (f *execFixture) onAChannel(t *testing.T, side *scripted) {
 		agent.Endpoint{BaseURL: "http://model.test"})
 	f.exec.builder.WithReplies(f.store)
 	f.exec.WithAsides(func(agent.Endpoint) (agent.ModelClient, error) { return side, nil })
-	f.exec.asideEvery, f.exec.asideAfter = 50*time.Millisecond, 300*time.Millisecond
+	f.exec.asideEvery, f.exec.asideAfter, f.exec.asideRequestAfter = 50*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
 	f.exec.kickEvent = (&stepKicks{}).kick
 	f.answersAChannel(t)
 }
@@ -866,4 +866,146 @@ func TestAResumedRunThatGaveItsSideAnswersGivesNoMore(t *testing.T) {
 	if n := len(side.requests()); n != 0 {
 		t.Errorf("asked for %d side answer(s) after the run gave its %d", n, asidesPerRun)
 	}
+}
+
+// askingSince puts calls in a model request begun ago, by the fixture's
+// clock, and in no call.
+func (f *asideFixture) askingSince(calls *busyCalls, ago time.Duration) {
+	for id := range calls.began {
+		calls.track(agent.ToolResultEvent{ID: id})
+	}
+	now := f.now
+	f.now = now.Add(-ago)
+	calls.track(agent.StepEvent{Step: 1})
+	f.now = now
+}
+
+// A run's model request is busy from its step's start to its usage: a
+// step event starts it, the usage ends it, and a run between steps is in
+// none.
+func TestARunIsInARequestFromItsStepToItsUsage(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	calls := newBusyCalls(func() time.Time { return now })
+	if _, asking := calls.asking(); asking {
+		t.Fatal("asking before any step")
+	}
+	calls.track(agent.StepEvent{Step: 1})
+	if at, asking := calls.asking(); !asking || !at.Equal(now) {
+		t.Errorf("asking %v since %v, want since the step", asking, at)
+	}
+	calls.track(agent.UsageEvent{Model: "m"})
+	if _, asking := calls.asking(); asking {
+		t.Error("still asking after the request's usage")
+	}
+}
+
+// A message whose run has been in one model request for asideRequestAfter
+// is answered beside it, as one long in a call is: the root's own, or a
+// delegate's while its root waits on it. A shorter request, or a request
+// whose usage has come back, reads the message itself soon.
+func TestAMessageDuringALongRequestIsAnsweredBesideIt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		set    func(f *asideFixture)
+		answer bool
+	}{
+		"the root long in a request": {func(f *asideFixture) { f.askingSince(f.calls, asideRequestAfter) }, true},
+		"the root not long in one": {func(f *asideFixture) {
+			f.askingSince(f.calls, asideRequestAfter-time.Nanosecond)
+		}, false},
+		"the root's request back": {func(f *asideFixture) {
+			f.askingSince(f.calls, asideRequestAfter)
+			f.calls.track(agent.UsageEvent{Model: "m"})
+		}, false},
+		"a delegate long in a request": {func(f *asideFixture) {
+			child, calls := f.delegateInACall()
+			f.rows.steers[0].Owner = child
+			f.askingSince(calls, asideRequestAfter)
+		}, true},
+		"a delegate in a request as long as a long call": {func(f *asideFixture) {
+			child, calls := f.delegateInACall()
+			f.rows.steers[0].Owner = child
+			f.askingSince(calls, asideAfter)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAside(t, newScripted(answer(sideAnswer, 40, 9)))
+			c.set(f)
+			if err := f.a.tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if answered := len(f.said) == 1; answered != c.answer {
+				t.Errorf("said %+v, want answered %v", f.said, c.answer)
+			}
+		})
+	}
+}
+
+// A root in a short request reads nothing meanwhile: not even the store is
+// asked.
+func TestARootInAShortRequestReadsNothing(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+	f.askingSince(f.calls, time.Second)
+	if err := f.a.tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rows.afters) != 0 || len(f.model.requests()) != 0 {
+		t.Errorf("read the steers %d times, asked %d; want neither", len(f.rows.afters), len(f.model.requests()))
+	}
+}
+
+// End to end: the person writes while the root's model request is held
+// long, and is answered beside it; the root's next request reads the
+// message marked answered.
+func TestAMessageDuringALongModelRequestIsAnsweredEndToEnd(t *testing.T) {
+	f := newExecFixture(t, nil)
+	held := make(chan struct{})
+	f.releaseOnceSaid(t, asidePrefix, sync.OnceFunc(func() { close(held) }))
+	first := callTool("g1", GraphToolName, `{"query":"refunds"}`)
+	first.release = held
+	f.model = newScripted(first, answer("Refunded: re_118.", 10, 5))
+	// The opening first, as the run starts; then the side answer.
+	side := newScripted(answer(openingText, 30, 8), answer("billing is refunding the charge now.", 30, 8))
+	f.onAChannel(t, side)
+	f.writesWhileAsking(t, "Asha: what is the status?")
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	f.sideAnswered(t, "billing is refunding the charge now.")
+	reqs := f.model.requests()
+	if len(reqs) != 2 || !strings.Contains(textOf(reqs[1].Messages), asideMarked) {
+		t.Errorf("the request after the held one reads %q, want the message marked answered", textOf(reqs[len(reqs)-1].Messages))
+	}
+}
+
+// writesWhileAsking sends the person's message to the tree once the root's
+// first step has started: its request is out. It ends with the test.
+func (f *execFixture) writesWhileAsking(t *testing.T, text string) {
+	t.Helper()
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for range 400 {
+			var n int
+			_ = f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'step'`, f.run).Scan(&n)
+			if n > 0 {
+				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil && t.Context().Err() == nil {
+					t.Errorf("SteerTree: %v", err)
+				}
+				return
+			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
 }

@@ -89,9 +89,12 @@ type note struct {
 
 // busyCalls is when each tool call the run is making began, for a side
 // answer to know the run is busy in one: set as the recorder holds a call,
-// before its tool runs, and cleared at its result.
+// before its tool runs, and cleared at its result. asked is when the run's
+// model request began: set at each step's start, as its request is built,
+// and cleared at the request's usage, so zero between requests.
 type busyCalls struct {
 	mu    sync.Mutex
+	asked time.Time
 	began map[string]time.Time
 	// held is work outside the loop's calls (hold), by its own number.
 	held map[int]time.Time
@@ -112,6 +115,10 @@ func (o *busyCalls) track(e agent.Event) {
 	// A script's calls are inside its own run_code call, which is the one
 	// that is busy.
 	switch e := e.(type) {
+	case agent.StepEvent:
+		o.asked = o.now()
+	case agent.UsageEvent:
+		o.asked = time.Time{}
 	case agent.ToolCallEvent:
 		if e.ParentID == "" {
 			o.began[e.ID] = o.now()
@@ -119,6 +126,15 @@ func (o *busyCalls) track(e agent.Event) {
 	case agent.ToolResultEvent:
 		delete(o.began, e.ID)
 	}
+}
+
+// asking is when the run's model request still out began; false is none.
+// A step whose request ends with no usage, as a failed one does, ends the
+// run, and the run's busy calls with it.
+func (o *busyCalls) asking() (time.Time, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.asked, !o.asked.IsZero()
 }
 
 // hold counts work outside the loop's calls as one open call, until the

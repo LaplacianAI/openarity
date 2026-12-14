@@ -552,6 +552,36 @@ export function questionsIn(c: Conversation, run: RunTurn): Question[] {
   return inTree(c, run, (r) => r.questions);
 }
 
+/**
+ * The run a message sent now is left for, as the brain picks it (its
+ * SteerTree query): the deepest running run, the newest at that depth, else
+ * none. A message is handed up when its run ends unread, so this names the
+ * run that reads it until then.
+ */
+export function readerOf(c: Conversation): RunTurn | undefined {
+  const depth = (r: RunTurn): number => {
+    let d = 0;
+    for (let up = r.parent ? c.runs[r.parent] : undefined; up && d < 64; d++) {
+      up = up.parent ? c.runs[up.parent] : undefined;
+    }
+    return d;
+  };
+  let reader: RunTurn | undefined;
+  let deepest = -1;
+  for (const r of Object.values(c.runs)) {
+    if (r.status !== "running") continue;
+    const d = depth(r);
+    if (
+      d > deepest ||
+      (d === deepest && reader && compareTimes(r.startedAt, reader.startedAt) >= 0)
+    ) {
+      reader = r;
+      deepest = d;
+    }
+  }
+  return reader;
+}
+
 /** Whether no run of the conversation is at work or waiting on a person: what it showed asks nobody now. */
 export function atRest(c: Conversation): boolean {
   return !Object.values(c.runs).some(

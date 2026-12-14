@@ -9,6 +9,7 @@ import {
   fold,
   questionsIn,
   type RunTurn,
+  readerOf,
   saying,
   shownIn,
   stepOf,
@@ -325,6 +326,39 @@ describe("fold", () => {
       "release: v0.4.0 is tagged.",
     ]);
     expect(c.runs.r9).toBeUndefined();
+  });
+});
+
+describe("readerOf", () => {
+  const ran = (envs: SessionEnvelope[]) => readerOf(all(envs));
+  it("is nobody while nothing runs", () => {
+    expect(ran(frames())).toBeUndefined();
+    expect(ran(frames(started("r1"), finished("r1", "done")))).toBeUndefined();
+  });
+  it("is the root while it works alone", () => {
+    expect(ran(frames(started("r1", "hub")))?.agent).toBe("hub");
+  });
+  it("is the deepest run at work, as the brain leaves a message for it", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r2"),
+    );
+    expect(ran(envs)?.agent).toBe("ledger");
+  });
+  it("goes back up as the deepest ends", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      finished("r2", "refunded"),
+    );
+    expect(ran(envs)?.agent).toBe("hub");
+  });
+  it("is the newest of two at the same depth", () => {
+    const later = { ...started("r3", "ledger", "r1") } as SessionEvent;
+    if (later.kind === "run_started") later.data = { ...later.data, at: "2026-11-13T10:00:05Z" };
+    const envs = frames(started("r1", "hub"), started("r2", "billing", "r1"), later);
+    expect(ran(envs)?.agent).toBe("ledger");
   });
 });
 

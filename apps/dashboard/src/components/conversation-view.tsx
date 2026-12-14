@@ -39,6 +39,7 @@ import {
   type Question,
   questionsIn,
   type RunTurn,
+  readerOf,
   type Said,
   type Shown,
   type Step,
@@ -254,7 +255,7 @@ function SaidTurn({
   const mine = people.me !== null && m.userId === people.me;
   const name = mine ? "You" : people.nameOf(m.userId);
   const reader = m.readBy ? c.runs[m.readBy] : undefined;
-  const working = Object.values(c.runs).some((r) => r.status === "running" && r.parent === null);
+  const next = m.pending ? readerOf(c) : undefined;
   return (
     <li data-message={m.id} className="space-y-1.5">
       <div className="rounded-lg bg-card px-4 py-3">
@@ -284,7 +285,7 @@ function SaidTurn({
           <Clock aria-hidden className="size-3.5 shrink-0 text-waiting" />
           <span>
             <span className="text-waiting">Waiting</span>
-            {working ? " · read before the run's next step" : null}
+            {next ? ` · ${next.agent} reads it after its current step` : null}
           </span>
         </p>
       ) : reader ? (
