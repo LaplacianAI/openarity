@@ -558,39 +558,38 @@ const MAX_RUN_DEPTH = 64;
 /**
  * The run a message sent now is left for, as the brain picks it: the
  * conversation's newest top-level run that is running or waiting
- * (ActiveSessionRun in runs.sql), then in its tree the deepest running run,
- * the newest, the greatest id (SteerTree), else that top-level run itself;
- * none when no top-level run is at work. A message is handed up when its run
- * ends unread, so this names the run that reads it until then. Worked out
- * here, as a steer is not linked to its message: it can differ from the
- * brain's for a message left for one delegate before a deeper one started,
- * for a run whose parent the stream never showed (taken as top-level here),
- * and by the stream's start times standing for the brain's creation times.
+ * (ActiveSessionRun in runs.sql), then down its tree while a run has exactly
+ * one running child (SteerTree): delegates running side by side leave it with
+ * their parent, which reads it once they have all reported. None when no
+ * top-level run is at work. A message is handed up when its run ends unread,
+ * so this names the run that reads it until then. Worked out here, as a steer
+ * is not linked to its message: it can differ from the brain's for a message
+ * left before the tree below it changed, for a run whose parent the stream
+ * never showed (taken as top-level here), and by the stream's start times
+ * standing for the brain's creation times.
  */
 export function readerOf(c: Conversation): RunTurn | undefined {
-  const placed = Object.values(c.runs).map((run) => ({ run, ...topOf(c, run) }));
-  // Newer, then the greater id: the brain's order after depth.
-  const later = (a: RunTurn, b: RunTurn): boolean => {
-    const newer = compareTimes(a.startedAt, b.startedAt);
-    return newer > 0 || (newer === 0 && a.id > b.id);
-  };
   let active: RunTurn | undefined;
-  for (const { run, depth } of placed) {
+  for (const run of Object.values(c.runs)) {
     const atWork = run.status === "running" || run.status === "waiting";
-    if (depth === 0 && atWork && (!active || later(run, active))) active = run;
+    if (atWork && topOf(c, run).depth === 0 && (!active || later(run, active))) active = run;
   }
-  let reader: (typeof placed)[number] | undefined;
-  for (const p of placed) {
-    if (p.top !== active || p.run.status !== "running") continue;
-    if (
-      !reader ||
-      p.depth > reader.depth ||
-      (p.depth === reader.depth && later(p.run, reader.run))
-    ) {
-      reader = p;
-    }
+  let reader = active;
+  for (let depth = 0; reader && depth < MAX_RUN_DEPTH; depth++) {
+    const parent = reader.id;
+    const running = Object.values(c.runs).filter(
+      (r) => r.parent === parent && r.status === "running",
+    );
+    if (running.length !== 1) break;
+    reader = running[0];
   }
-  return reader?.run ?? active;
+  return reader;
+}
+
+/** Whether a started after b: newer, then the greater id, the brain's order. */
+function later(a: RunTurn, b: RunTurn): boolean {
+  const newer = compareTimes(a.startedAt, b.startedAt);
+  return newer > 0 || (newer === 0 && a.id > b.id);
 }
 
 /**

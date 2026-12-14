@@ -355,26 +355,40 @@ describe("readerOf", () => {
     );
     expect(ran(envs)?.agent).toBe("hub");
   });
-  it("is the newest of two at the same depth, whichever came first in the stream", () => {
+  it("is the parent of delegates running side by side, as the brain leaves it for their parent", () => {
     const later = "2026-11-13T10:00:05Z";
-    expect(
-      ran(
-        frames(
-          started("r1", "hub"),
-          started("r2", "billing", "r1"),
-          started("r3", "ledger", "r1", later),
-        ),
-      )?.agent,
-    ).toBe("ledger");
-    expect(
-      ran(
-        frames(
-          started("r1", "hub"),
-          started("r3", "ledger", "r1", later),
-          started("r2", "billing", "r1"),
-        ),
-      )?.agent,
-    ).toBe("ledger");
+    for (const envs of [
+      frames(
+        started("r1", "hub"),
+        started("r2", "billing", "r1"),
+        started("r3", "ledger", "r1", later),
+      ),
+      frames(
+        started("r1", "hub"),
+        started("r3", "ledger", "r1", later),
+        started("r2", "billing", "r1"),
+      ),
+    ]) {
+      expect(ran(envs)?.agent).toBe("hub");
+    }
+  });
+  it("goes down to the one delegate left running once the others end", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r1"),
+      finished("r2", "refunded"),
+    );
+    expect(ran(envs)?.agent).toBe("ledger");
+  });
+  it("stops above side-by-side delegates deeper down", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r2"),
+      started("r4", "stripe", "r2"),
+    );
+    expect(ran(envs)?.agent).toBe("billing");
   });
   it("is in the tree of the newest root at work, as the brain steers by root", () => {
     const later = "2026-11-13T10:00:05Z";
@@ -442,15 +456,6 @@ describe("readerOf", () => {
   });
   it("takes a run whose parent was never shown as top-level", () => {
     expect(ran(frames(started("r5", "ledger", "gone")))?.agent).toBe("ledger");
-  });
-  it("is the greatest id of two started at once, as the brain breaks the tie", () => {
-    for (const order of [
-      ["ra", "rb"],
-      ["rb", "ra"],
-    ]) {
-      const envs = frames(started("r1", "hub"), ...order.map((id) => started(id, id, "r1")));
-      expect(ran(envs)?.id).toBe("rb");
-    }
   });
 });
 
