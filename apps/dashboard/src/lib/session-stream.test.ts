@@ -375,6 +375,16 @@ describe("readerOf", () => {
       )?.agent,
     ).toBe("ledger");
   });
+  it("is in the tree of the newest root at work, as the brain steers by root", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r2"),
+      started("r9", "support", undefined, later),
+    );
+    expect(ran(envs)?.agent).toBe("support");
+  });
   it("is the greatest id of two started at once, as the brain breaks the tie", () => {
     for (const order of [
       ["ra", "rb"],

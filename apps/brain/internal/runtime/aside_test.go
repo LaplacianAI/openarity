@@ -152,7 +152,7 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 		busyOf: func(id uuid.UUID) (*busyCalls, bool) { c, ok := f.here[id]; return c, ok },
 		spend:  func(_ context.Context, u agent.UsageEvent) error { f.spent = append(f.spent, u); return nil },
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), now: func() time.Time { return f.now },
-		busyFor: asideAfter, askingFor: asideRequestAfter,
+		busyFor: asideAfter, modelWaitFor: asideModelWaitAfter,
 	}
 	return f
 }
@@ -868,10 +868,10 @@ func TestAResumedRunThatGaveItsSideAnswersGivesNoMore(t *testing.T) {
 	}
 }
 
-// askingSince puts calls in a model request begun ago, by the fixture's
+// waitingOnModelSince puts calls in a model request begun ago, by the fixture's
 // clock, and in no call.
-func (f *asideFixture) askingSince(calls *busyCalls, ago time.Duration) {
-	for _, id := range calls.open() {
+func (f *asideFixture) waitingOnModelSince(calls *busyCalls, ago time.Duration) {
+	for _, id := range calls.openIDs() {
 		calls.track(agent.ToolResultEvent{ID: id})
 	}
 	now := f.now
@@ -880,8 +880,8 @@ func (f *asideFixture) askingSince(calls *busyCalls, ago time.Duration) {
 	f.now = now
 }
 
-// open is the ids of the calls still open, read under the lock.
-func (o *busyCalls) open() []string {
+// openIDs is the ids of the calls still open.
+func (o *busyCalls) openIDs() []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	ids := make([]string, 0, len(o.began))
@@ -895,45 +895,70 @@ func (o *busyCalls) open() []string {
 // calls are held, and again from its last call's result: each usage starts
 // the wait again, as a request may follow in the same step (a cut-off
 // answer carried on, or the step's own request after a compaction's
-// summary). A script's inner calls change nothing.
+// summary). A script's inner calls, a result for no open call, and one
+// given twice change nothing.
 func TestARunWaitsOnItsModelOutsideItsCalls(t *testing.T) {
 	t.Parallel()
 	clock := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	calls := newBusyCalls(func() time.Time { return clock })
-	since := func() (time.Time, bool) { return calls.inRequest() }
-	if _, waiting := since(); waiting {
+	if _, waiting := calls.waitingOnModel(); waiting {
 		t.Fatal("waiting before any step")
 	}
-	for _, c := range []struct {
-		e       agent.Event
-		waiting bool
-		moved   bool // since is now, not what it was
+	const (
+		now  = "since now"
+		kept = "since as before"
+		none = "not waiting"
+	)
+	inner := func(id string) agent.ToolCallEvent {
+		return agent.ToolCallEvent{ID: id, Name: "Read", ParentID: "c1"}
+	}
+	for i, c := range []struct {
+		e    agent.Event
+		want string
 	}{
-		{agent.StepEvent{Step: 1}, true, true},
-		{agent.UsageEvent{Model: "m", Summary: true}, true, true},
-		{agent.UsageEvent{Model: "m"}, true, true},
-		{agent.ToolCallEvent{ID: "c1", Name: "run_code"}, false, false},
-		{agent.ToolCallEvent{ID: "s1", Name: "Read", ParentID: "c1"}, false, false},
-		{agent.ToolCallEvent{ID: "c2", Name: "graph"}, false, false},
-		{agent.ToolResultEvent{ID: "c1"}, false, false},
-		{agent.ToolResultEvent{ID: "c2"}, true, true},
-		{agent.UsageEvent{Model: "m"}, true, true},
+		{agent.StepEvent{Step: 1}, now},
+		{inner("s0"), kept},
+		{agent.ToolResultEvent{ID: "s0"}, kept},
+		{agent.ToolResultEvent{ID: "nope"}, kept},
+		{agent.UsageEvent{Model: "m", Summary: true}, now},
+		{agent.UsageEvent{Model: "m"}, now},
+		{agent.ToolCallEvent{ID: "c1", Name: "run_code"}, none},
+		{inner("s1"), none},
+		{agent.ToolCallEvent{ID: "c2", Name: "graph"}, none},
+		{agent.ToolResultEvent{ID: "c1"}, none},
+		{agent.ToolResultEvent{ID: "c1"}, none},
+		{agent.ToolResultEvent{ID: "c2"}, now},
+		{agent.ToolResultEvent{ID: "c2"}, kept},
+		{agent.UsageEvent{Model: "m"}, now},
 	} {
+		before, _ := calls.waitingOnModel()
 		clock = clock.Add(time.Minute)
-		before, _ := since()
 		calls.track(c.e)
-		at, waiting := since()
-		if waiting != c.waiting || (waiting && at.Equal(clock) != c.moved) || (waiting && !c.moved && !at.Equal(before)) {
-			t.Errorf("after %T%+v: waiting %v since %v, want waiting %v, from now %v", c.e, c.e, waiting, at, c.waiting, c.moved)
+		at, waiting := calls.waitingOnModel()
+		got := none
+		switch {
+		case waiting && at.Equal(clock):
+			got = now
+		case waiting && at.Equal(before):
+			got = kept
+		case waiting:
+			got = "since " + at.String()
+		}
+		if got != c.want {
+			t.Errorf("event %d, %T%+v: %s, want %s", i, c.e, c.e, got, c.want)
 		}
 	}
-	var none *busyCalls
-	if _, waiting := none.inRequest(); waiting {
+	var no *busyCalls
+	if _, waiting := no.waitingOnModel(); waiting {
 		t.Error("no calls at all is waiting")
 	}
+	if _, inCall := no.oldest(); inCall {
+		t.Error("no calls at all is in a call")
+	}
+	no.hold()()
 }
 
-// A message whose run has been in one model request for asideRequestAfter
+// A message whose run has been in one model request for asideModelWaitAfter
 // is answered beside it, as one long in a call is: the root's own, or a
 // delegate's while its root waits on it. A shorter request, or a request
 // whose usage has come back, reads the message itself soon.
@@ -943,27 +968,27 @@ func TestAMessageDuringALongRequestIsAnsweredBesideIt(t *testing.T) {
 		set    func(f *asideFixture)
 		answer bool
 	}{
-		"the root long in a request": {func(f *asideFixture) { f.askingSince(f.calls, asideRequestAfter) }, true},
+		"the root long in a request": {func(f *asideFixture) { f.waitingOnModelSince(f.calls, asideModelWaitAfter) }, true},
 		"the root not long in one": {func(f *asideFixture) {
-			f.askingSince(f.calls, asideRequestAfter-time.Nanosecond)
+			f.waitingOnModelSince(f.calls, asideModelWaitAfter-time.Nanosecond)
 		}, false},
 		"the root's request back, another just sent": {func(f *asideFixture) {
-			f.askingSince(f.calls, asideRequestAfter)
+			f.waitingOnModelSince(f.calls, asideModelWaitAfter)
 			f.calls.track(agent.UsageEvent{Model: "m"})
 		}, false},
 		"the root's response calling a tool": {func(f *asideFixture) {
-			f.askingSince(f.calls, asideRequestAfter)
+			f.waitingOnModelSince(f.calls, asideModelWaitAfter)
 			f.calls.track(agent.ToolCallEvent{ID: "c9", Name: "graph"})
 		}, false},
 		"a delegate long in a request": {func(f *asideFixture) {
 			child, calls := f.delegateInACall()
 			f.rows.steers[0].Owner = child
-			f.askingSince(calls, asideRequestAfter)
+			f.waitingOnModelSince(calls, asideModelWaitAfter)
 		}, true},
 		"a delegate in a request as long as a long call": {func(f *asideFixture) {
 			child, calls := f.delegateInACall()
 			f.rows.steers[0].Owner = child
-			f.askingSince(calls, asideAfter)
+			f.waitingOnModelSince(calls, asideAfter)
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -985,7 +1010,7 @@ func TestAMessageDuringALongRequestIsAnsweredBesideIt(t *testing.T) {
 func TestARootInAShortRequestReadsNothing(t *testing.T) {
 	t.Parallel()
 	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
-	f.askingSince(f.calls, time.Second)
+	f.waitingOnModelSince(f.calls, time.Second)
 	if err := f.a.tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1007,7 +1032,7 @@ func TestAMessageDuringALongModelRequestIsAnsweredEndToEnd(t *testing.T) {
 	// The opening first, as the run starts; then the side answer.
 	side := newScripted(answer(openingText, 30, 8), answer("billing is refunding the charge now.", 30, 8))
 	f.onAChannel(t, side)
-	f.exec.asideRequestAfter = 300 * time.Millisecond
+	f.exec.asideModelWaitAfter = 300 * time.Millisecond
 	f.writesWhileAsking(t, "Asha: what is the status?")
 
 	f.mustExecute(t)

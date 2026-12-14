@@ -2637,7 +2637,7 @@ describe("the conversation", () => {
       if (!el) throw new Error("not waiting");
       return el as HTMLElement;
     });
-    expect(waiting).toHaveTextContent("Waiting · hub reads it after its current step");
+    expect(waiting).toHaveTextContent("Waiting · hub reads it when its current step ends");
 
     f.push(sf("step_started", { run_id: "r1", step: 2 }));
     f.push(sf("message_consumed", { run_id: "r1", message_ids: ["m2"] }));
@@ -2647,6 +2647,20 @@ describe("the conversation", () => {
     expect(document.querySelector('[data-message="m2"] [data-state="read"]')).toHaveTextContent(
       "Read by hub",
     );
+  });
+
+  it("says only that a message waits when the run at work has no agent name", async () => {
+    const f = feed();
+    f.push(sf("run_started", { run_id: "r1", agent: "" }));
+    f.push(said("m2", "user-ann", "Status ?", { state: "pending" }));
+    listed({ [CONVO]: () => ({ stream: f.stream }) });
+    await open(CONVERSATION);
+    const waiting = await waitFor(() => {
+      const el = document.querySelector('[data-message="m2"] [data-state="pending"]');
+      if (!el) throw new Error("not waiting");
+      return el as HTMLElement;
+    });
+    expect(waiting.textContent).toBe("Waiting");
   });
 
   it("names the delegate at work as the one that reads a waiting message", async () => {
@@ -2664,7 +2678,7 @@ describe("the conversation", () => {
       return el as HTMLElement;
     });
     expect(waiting).toHaveTextContent(
-      "Waiting · learnings-animator reads it after its current step",
+      "Waiting · learnings-animator reads it when its current step ends",
     );
 
     // Its delegate done, the message is handed up to the root.
@@ -2672,7 +2686,7 @@ describe("the conversation", () => {
     await waitFor(() =>
       expect(
         document.querySelector('[data-message="m2"] [data-state="pending"]'),
-      ).toHaveTextContent("Waiting · learnings-director reads it after its current step"),
+      ).toHaveTextContent("Waiting · learnings-director reads it when its current step ends"),
     );
   });
 
