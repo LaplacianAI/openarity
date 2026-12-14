@@ -317,7 +317,11 @@ func (e *Executor) held(ctx context.Context, child db.Run, l Lineage) (db.Run, e
 	if err := e.hold(ctx, child, l); err != nil {
 		return db.Run{}, err
 	}
-	return e.store.GetRun(context.WithoutCancel(ctx), child.ID)
+	got, err := e.store.GetRun(context.WithoutCancel(ctx), child.ID)
+	if err != nil {
+		return db.Run{}, fmt.Errorf("reading run %s after it ran: %w", child.ID, err)
+	}
+	return got, nil
 }
 
 func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {

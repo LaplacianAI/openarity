@@ -305,7 +305,9 @@ SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.
 -- random. The caller holds the session's lock, as a run's finish does, so
 -- the run it picks cannot end unseen; one that ends before it reads hands the
 -- message up (HandSteersUp). Returns the transcript key it was left under;
--- no row, no such root.
+-- no row, no such root. root_id is the root the caller found for a session it
+-- holds (ActiveSessionRun, ActiveAgentRun): the query checks neither its team
+-- nor that it is a root, and given another run it steers below that run.
 -- The dashboard names the run a waiting message is left for by this same
 -- walk (readerOf, session-stream.ts), from the root a chat message is left
 -- for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
