@@ -411,10 +411,18 @@ type zeroLimit struct{ fileRelay }
 func (*zeroLimit) Name() string   { return "zero" }
 func (*zeroLimit) MaxFile() int64 { return 0 }
 
+// picturesNoFiles says its chat shows pictures and sends no files.
+type picturesNoFiles struct{ relay }
+
+func (*picturesNoFiles) Name() string   { return "nofiles" }
+func (*picturesNoFiles) ShowsPictures() {}
+
 func TestAFileReplierNamesWhatItTakes(t *testing.T) {
 	t.Parallel()
 
-	for name, p := range map[string]Provider{"no MaxFile": &noLimit{}, "a MaxFile of 0": &zeroLimit{}} {
+	for name, p := range map[string]Provider{
+		"no MaxFile": &noLimit{}, "a MaxFile of 0": &zeroLimit{}, "pictures and no files": &picturesNoFiles{},
+	} {
 		if _, err := NewRegistry(p); err == nil {
 			t.Errorf("a provider with %s was registered", name)
 		}

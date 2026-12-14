@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,8 @@ type fileSends struct {
 	*fakeStore
 	reach    db.GetSessionFileReachRow
 	reachErr error
+	// reachReads counts GetSessionFileReach.
+	reachReads atomic.Int32
 	// inserted answers each insert: 1 a reply written, 0 none.
 	inserted  int64
 	insertErr error
@@ -66,6 +69,7 @@ func (s *fileSends) GetFileReplyStatus(context.Context, db.GetFileReplyStatusPar
 }
 
 func (s *fileSends) GetSessionFileReach(context.Context, uuid.UUID) (db.GetSessionFileReachRow, error) {
+	s.reachReads.Add(1)
 	return s.reach, s.reachErr
 }
 

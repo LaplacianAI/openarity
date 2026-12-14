@@ -104,7 +104,7 @@ func (provider) Reply(_ gateway.Channel, out gateway.Outbound, _ gateway.Credent
 		return nil, err
 	}
 	if out.Kind == "file" {
-		return document(to, out)
+		return filePart(to, out)
 	}
 	if out.Status != nil {
 		// A run's status message, its first post: one past what a message

@@ -410,15 +410,21 @@ type Settled struct {
 	Detail json.RawMessage `json:"detail,omitempty"`
 }
 
+// fileCaps is what a FileReplier does with a file: the most its platform
+// takes, whether it is handed the bytes whole, and whether its chat is sent
+// a chart's picture. A provider that sends no files has none of them.
+type fileCaps struct {
+	most            int64
+	whole, pictures bool
+}
+
 type Registry struct {
 	providers map[string]Provider
 	repliers  map[string]Replier
 	setups    map[string]Setup
 	toURL     map[string]bool
 	events    map[string]bool
-	files     map[string]int64
-	whole     map[string]bool
-	pictures  map[string]bool
+	files     map[string]fileCaps
 	uploaders map[string]FileUploader
 	connects  map[string]Connector
 	notifiers map[string]Notifier
@@ -433,7 +439,7 @@ type Registry struct {
 func NewRegistry(providers ...Provider) (Registry, error) {
 	reg := Registry{
 		providers: map[string]Provider{}, repliers: map[string]Replier{}, setups: map[string]Setup{},
-		toURL: map[string]bool{}, events: map[string]bool{}, files: map[string]int64{}, whole: map[string]bool{}, pictures: map[string]bool{}, uploaders: map[string]FileUploader{}, connects: map[string]Connector{}, notifiers: map[string]Notifier{},
+		toURL: map[string]bool{}, events: map[string]bool{}, files: map[string]fileCaps{}, uploaders: map[string]FileUploader{}, connects: map[string]Connector{}, notifiers: map[string]Notifier{},
 		sockets: map[string]bool{}, issuers: map[string]bool{},
 		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, listers: map[string]ChannelLister{},
 		editors: map[string]StatusEditor{},
@@ -476,17 +482,18 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 				return Registry{}, fmt.Errorf("gateway: provider %q replies with files and says no MaxFile", name)
 			}
 		}
-		if f, ok := p.(FileReplier); ok {
+		f, files := p.(FileReplier)
+		if _, marked := p.(interface{ ShowsPictures() }); marked && !files {
+			// Else its chat would quietly be sent no pictures.
+			return Registry{}, fmt.Errorf("gateway: provider %q shows pictures and says no MaxFile", name)
+		}
+		if files {
+			_, whole := p.(WholeFiles)
+			_, pictures := p.(PictureReplier)
 			if f.MaxFile() <= 0 {
 				return Registry{}, fmt.Errorf("gateway: provider %q sends files and takes none: MaxFile is %d", name, f.MaxFile())
 			}
-			reg.files[name] = f.MaxFile()
-		}
-		if _, ok := p.(PictureReplier); ok {
-			reg.pictures[name] = true
-		}
-		if _, ok := p.(WholeFiles); ok {
-			reg.whole[name] = true
+			reg.files[name] = fileCaps{most: f.MaxFile(), whole: whole, pictures: pictures}
 		}
 		if u, ok := p.(FileUploader); ok {
 			reg.uploaders[name] = u
@@ -586,17 +593,17 @@ func (r Registry) TakesReplyURL(name string) bool { return r.toURL[name] }
 func (r Registry) RepliesWithEvents(name string) bool { return r.events[name] }
 
 // SendsFiles is whether the provider sends a file a run hands its person.
-func (r Registry) SendsFiles(name string) bool { return r.files[name] > 0 }
+func (r Registry) SendsFiles(name string) bool { return r.files[name].most > 0 }
 
 // MaxFile is the most a provider's platform takes in a file, in bytes; 0
 // for one that sends none.
-func (r Registry) MaxFile(name string) int64 { return r.files[name] }
+func (r Registry) MaxFile(name string) int64 { return r.files[name].most }
 
 // Pictures is whether a provider's chat is sent a chart's picture.
-func (r Registry) Pictures(name string) bool { return r.pictures[name] }
+func (r Registry) Pictures(name string) bool { return r.files[name].pictures }
 
 // WholeFiles is whether a provider builds its file message from the bytes.
-func (r Registry) WholeFiles(name string) bool { return r.whole[name] }
+func (r Registry) WholeFiles(name string) bool { return r.files[name].whole }
 
 // Setup is how the named provider completes its credentials, if it needs to.
 func (r Registry) Setup(name string) (Setup, bool) {

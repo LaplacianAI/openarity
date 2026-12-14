@@ -98,9 +98,9 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 	return gwa.Landed(req, resp.ID)
 }
 
-// message is a part as WhatsApp sends it: a poll, a document or an image, or extended
-// text with the people it mentions (tagged already, tags) and the message
-// it quotes when this connection still remembers it. A quote it cannot
+// message is a part as WhatsApp sends it: a poll, a document or an image,
+// or extended text with the people it mentions (tagged already, tags) and
+// the message it quotes when this connection still remembers it. A quote it cannot
 // draw is left out rather than shown empty. An edit's text quotes nothing:
 // the message it edits keeps the quote it was posted with.
 func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part, file *gateway.Stream) (*waE2E.Message, error) {
@@ -110,7 +110,7 @@ func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part,
 		// which is what lets a vote on it be decrypted (SendMessage, send.go).
 		return cli.BuildPollCreation(p.Poll.Question, p.Poll.Options, 1), nil
 	case p.File != nil:
-		return document(ctx, cli, p.File, file)
+		return upload(ctx, cli, p.File, file)
 	}
 	text, mentions := p.Text, p.Mentions
 	ext := &waE2E.ExtendedTextMessage{Text: &text}
@@ -162,13 +162,13 @@ func (a *Accounts) tags(ctx context.Context, c *conn, cli Client, to types.JID, 
 	return tagMembers(p, handles, r.by)
 }
 
-// document uploads a file and is the message naming it: a document, or an
-// image for a chart's picture, which the chat shows. WhatsApp keeps
-// what was uploaded only as long as a message names it, so an upload whose
-// send fails is uploaded again on the retry. The file is read from the
+// upload uploads a file and is the message naming it: a document, or an
+// image for a chart's picture, which the chat shows. WhatsApp keeps what
+// was uploaded only as long as a message names it, so an upload whose send
+// fails is uploaded again on the retry. The file is read from the
 // store as it is uploaded; whatsmeow encrypts it into a temporary file, as
 // it must hash the whole before it uploads, and removes it after.
-func document(ctx context.Context, cli Client, f *gwa.File, file *gateway.Stream) (*waE2E.Message, error) {
+func upload(ctx context.Context, cli Client, f *gwa.File, file *gateway.Stream) (*waE2E.Message, error) {
 	if file == nil || file.Open == nil {
 		return nil, fmt.Errorf("%w: the file %s was not given to send", gateway.ErrUnsendable, f.Name)
 	}

@@ -19,7 +19,7 @@ import (
 // files.
 const pictureName = "chart.png"
 
-// picturing sends a chart's picture to a chat that takes files, just before
+// picturing sends a chart's picture to a chat that shows pictures, just before
 // the words show posts: drawn once, kept as the conversation's file so a
 // retry sends the same bytes, and queued as a file reply marked a picture,
 // which a platform shows in the chat. Every step is best effort: a picture
@@ -31,8 +31,8 @@ type picturing struct {
 	queue  func(ctx context.Context, arg db.InsertFileReplyParams) (int64, error)
 	kick   func(call string)
 	logger *slog.Logger
-	// draw stands in for chartpng.PNG in a test.
-	draw func(surface.Chart) ([]byte, error)
+	// draw is chartpng.PNG, or what a test puts in its place.
+	draw func(context.Context, surface.Chart) ([]byte, error)
 }
 
 // post sends the picture of the surface's first chart, if it has one.
@@ -48,11 +48,7 @@ func (p *picturing) post(ctx context.Context, call string, surf surface.Surface)
 }
 
 func (p *picturing) send(ctx context.Context, call string, chart surface.Chart) error {
-	draw := p.draw
-	if draw == nil {
-		draw = chartpng.PNG
-	}
-	png, err := draw(chart)
+	png, err := p.draw(ctx, chart)
 	if errors.Is(err, chartpng.ErrText) {
 		// Words in a script the picture cannot draw: the words alone, as
 		// planned, so nothing to warn of.
@@ -92,28 +88,29 @@ func captionFor(c surface.Chart) string {
 }
 
 // pictureFor is how show sends a chart's picture for run, or nil: only to
-// a channel whose chat shows pictures, for a run that posts to it, with
-// somewhere to keep the picture. Where the files can go not being read
+// a channel whose chat shows pictures, for a run that posts files to it,
+// with somewhere to keep the picture. Where the files can go not being read
 // leaves the words alone, logged: a picture is never worth a run.
-func (b *Builder) pictureFor(ctx context.Context, run db.Run, says *replying) *picturing {
-	if says == nil || !says.toChannel || b.files == nil || b.sends == nil ||
-		b.sends.Store == nil || b.sends.MaxFile == nil || b.sends.Pictures == nil || b.sends.Logger == nil {
+func (b *Builder) pictureFor(ctx context.Context, run db.Run, says *replying, files fileReach) *picturing {
+	if says == nil || !says.toChannel || files == nil || b.files == nil ||
+		b.sends.MaxFile == nil || b.sends.Pictures == nil || b.sends.Logger == nil {
 		return nil
 	}
-	reach, err := b.sends.Store.GetSessionFileReach(ctx, run.SessionID)
+	reach, err := files()
 	if err != nil {
 		b.sends.Logger.WarnContext(ctx, "a run's charts will be sent as words alone: where its files go was not read",
 			"run", run.ID, "err", err.Error())
 		return nil
 	}
-	if reach.Streamed || !reach.Postable || !run.ReplyToChannel ||
-		b.sends.MaxFile(reach.Provider) <= 0 || !b.sends.Pictures(reach.Provider) {
+	if reach.Streamed || !b.sends.Pictures(reach.Provider) || !postsFiles(run, reach, b.sends.MaxFile(reach.Provider)) {
 		return nil
 	}
-	// The keeper's keep, which logs nothing: a picture not kept is logged
-	// once, by post.
+	draw := chartpng.PNG
+	if b.pictureDraw != nil {
+		draw = b.pictureDraw
+	}
 	keeper := b.files.keeperFor(run)
-	p := &picturing{run: run, keep: keeper.keep, queue: b.sends.Store.InsertFileReply, logger: b.sends.Logger, draw: b.pictureDraw}
+	p := &picturing{run: run, keep: keeper.keepQuietly, queue: b.sends.Store.InsertFileReply, logger: b.sends.Logger, draw: draw}
 	if b.kickFile != nil {
 		p.kick = func(call string) { b.kickFile(run.ID, call) }
 	}

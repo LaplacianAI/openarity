@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -313,28 +314,48 @@ func captionOf(s string) (string, error) {
 	return s, nil
 }
 
+// fileReach is where a run's conversation's files can go, read once a build
+// however many of its tools ask: send_file, and show for a chart's picture.
+type fileReach func() (db.GetSessionFileReachRow, error)
+
+// fileReachFor reads where run's files can go when first asked; nil with
+// nowhere to read it from.
+func (b *Builder) fileReachFor(ctx context.Context, run db.Run) fileReach {
+	if b.sends == nil || b.sends.Store == nil {
+		return nil
+	}
+	return sync.OnceValues(func() (db.GetSessionFileReachRow, error) {
+		return b.sends.Store.GetSessionFileReach(ctx, run.SessionID)
+	})
+}
+
+// postsFiles is whether a file run sends is posted to its channel's chat: a
+// run answering a channel that posts back, whose provider takes files.
+func postsFiles(run db.Run, reach db.GetSessionFileReachRow, maxFile int64) bool {
+	return run.ReplyToChannel && reach.Postable && maxFile > 0
+}
+
 // sendFileFor is the tool for a run, when it can hand its person a file: a
 // top-level run, as only it answers the conversation, whose conversation is
 // read on its stream or whose channel posts files back. A replay holds a
 // stand-in wherever a top-level run might, as it has no channel to ask.
-func (b *Builder) sendFileFor(ctx context.Context, run db.Run, l Lineage) (agent.Tool, bool, error) {
+func (b *Builder) sendFileFor(ctx context.Context, run db.Run, l Lineage, files fileReach) (agent.Tool, bool, error) {
 	if run.ParentRunID != nil {
 		return agent.Tool{}, false, nil
 	}
 	if b.replay {
 		return (&sendFile{run: run}).tool(), true, nil
 	}
-	if b.sends == nil || b.sends.Store == nil || b.sends.MaxFile == nil || b.sends.Logger == nil || b.note == nil {
+	if files == nil || b.sends.MaxFile == nil || b.sends.Logger == nil || b.note == nil {
 		return agent.Tool{}, false, nil
 	}
-	reach, err := b.sends.Store.GetSessionFileReach(ctx, run.SessionID)
+	reach, err := files()
 	if err != nil {
 		return agent.Tool{}, false, fmt.Errorf("reading where the conversation's files can go: %w", err)
 	}
 	toChannel := !reach.Streamed
 	maxFile := b.sends.MaxFile(reach.Provider)
-	posts := run.ReplyToChannel && reach.Postable && maxFile > 0
-	if toChannel && !posts {
+	if toChannel && !postsFiles(run, reach, maxFile) {
 		return agent.Tool{}, false, nil
 	}
 	// A resumed run is built again: it keeps to the ten it may send.

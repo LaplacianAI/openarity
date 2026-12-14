@@ -212,6 +212,46 @@ it in a legend and in a table.
 |`series-3`|`#1FAA92`|`#00917C`|
 |`series-4`|`#9D7BDD`|`#8A5CC2`|
 
+### Chart numbers
+
+A chart reads the same on the dashboard and in a chat's picture: a value
+beside a bar keeps two decimals at most and is grouped in threes; an axis's
+ticks are short (25K, 1.5M) with the fewest decimals that round none of them,
+six significant digits where three decimals are not enough. Both round as
+`Intl.NumberFormat` does, half away from zero on the shortest decimal that
+reads back as the value, so 0.125 is 0.13. The dashboard's and the brain's
+tests read this table, so each case holds for both.
+
+|Case|In|Reads|
+|---|---|---|
+|`number`|`0.125`|`0.13`|
+|`number`|`2.675`|`2.68`|
+|`number`|`1.005`|`1.01`|
+|`number`|`0.005`|`0.01`|
+|`number`|`-0.005`|`-0.01`|
+|`number`|`1234567.891`|`1,234,567.89`|
+|`number`|`999.995`|`1,000`|
+|`number`|`12345.675`|`12,345.68`|
+|`number`|`0.30000000000000004`|`0.3`|
+|`number`|`1000000000000000`|`1,000,000,000,000,000`|
+|`number`|`-2.5`|`-2.5`|
+|`number`|`1e-9`|`0`|
+|`number`|`0`|`0`|
+|`ticks`|`0 250000 500000 750000 1000000`|`0 250K 500K 750K 1M`|
+|`ticks`|`0 500000 1000000 1500000`|`0 500K 1M 1.5M`|
+|`ticks`|`0 0.5 1`|`0 0.5 1`|
+|`ticks`|`0 999.6`|`0 999.6`|
+|`ticks`|`999499 999999`|`999.499K 999.999K`|
+|`ticks`|`-1500 0 1500`|`-1.5K 0 1.5K`|
+|`ticks`|`0 1000000000000000`|`0 1000T`|
+|`ticks`|`0 2e-7 4e-7`|`0 0.0000002 0.0000004`|
+|`ticks`|`0 0.00012 0.00024`|`0 0.00012 0.00024`|
+|`ticks`|`0 123456789`|`0 123.457M`|
+|`ticks`|`1234.5678 1234.5679`|`1,234.57 1,234.57`|
+|`ticks`|`0 2.5 5 7.5 10`|`0 2.5 5 7.5 10`|
+|`ticks`|`999.6 1000`|`999.6 1K`|
+|`ticks`|`500000 999999.6`|`500K 1M`|
+
 ### Terminals
 
 Colours are written as hex and degraded by the renderer — a 256-colour

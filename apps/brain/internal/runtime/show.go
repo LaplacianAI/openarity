@@ -128,12 +128,12 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 // has none: its page reads a run's answer, not the stream, so a surface
 // there would reach nobody. A replay holds a stand-in, as it does for reply:
 // called, it says so and shows nothing.
-func (b *Builder) showFor(ctx context.Context, run db.Run, says *replying) (agent.Tool, bool) {
+func (b *Builder) showFor(ctx context.Context, run db.Run, says *replying, files fileReach) (agent.Tool, bool) {
 	if b.replay {
 		return showing{replying: &replying{run: run}}.tool(), true
 	}
 	if says == nil || run.Builder {
 		return agent.Tool{}, false
 	}
-	return showing{replying: says, picture: b.pictureFor(ctx, run, says)}.tool(), true
+	return showing{replying: says, picture: b.pictureFor(ctx, run, says, files)}.tool(), true
 }

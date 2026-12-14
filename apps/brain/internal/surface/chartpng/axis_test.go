@@ -1,6 +1,7 @@
 package chartpng
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -88,5 +89,15 @@ func TestTickLabelsAreShortWithoutRounding(t *testing.T) {
 		if got := tickLabels(tc.marks); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("tickLabels(%v) = %v, want %v", tc.marks, got, tc.want)
 		}
+	}
+}
+
+// A range a float cannot step through is drawn between its ends, as the
+// dashboard draws it, rather than as a tick that is not a number. The
+// brain's checks never pass one; this is the picture not trusting them.
+func TestARangeNoStepCoversIsDrawnBetweenItsEnds(t *testing.T) {
+	got := ticks(-math.MaxFloat64, math.MaxFloat64)
+	if len(got) != 2 || got[0] != -math.MaxFloat64 || got[1] != math.MaxFloat64 {
+		t.Errorf("ticks = %v, want its ends", got)
 	}
 }

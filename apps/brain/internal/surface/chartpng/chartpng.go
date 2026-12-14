@@ -11,6 +11,7 @@ package chartpng
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -19,14 +20,10 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
-	"slices"
-	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
-	"golang.org/x/image/vector"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
@@ -47,7 +44,8 @@ var (
 const scale = 2
 
 // The light look's colours: BRAND.md's bg, text and muted, the dashboard's
-// rule, and its four series in order.
+// rule, and its four series in order. palette_test.go holds them to
+// BRAND.md.
 var (
 	paper  = color.RGBA{0xFB, 0xF7, 0xEF, 0xFF}
 	ink    = color.RGBA{0x2E, 0x3A, 0x3D, 0xFF}
@@ -88,6 +86,30 @@ const (
 	labelRoom = 88
 	// Markers on every point while the points are few enough to tell apart.
 	marked = 16
+	// The gaps under the title, the legend and above the unit's line.
+	titleGap  = 10
+	legendGap = 12
+	unitGap   = 12
+	// A legend's key, its name's room, and the space before the next.
+	keyW       = 16
+	swatchW    = 12
+	swatchH    = 8
+	keyGap     = 6
+	legendMost = 140
+	legendNext = 14
+	// textLift raises text from a row's middle to sit centred on it.
+	textLift = 2
+	// barRadius rounds a bar's end away from zero; a rule's text sits
+	// tickGap from it.
+	barRadius = 4
+	tickGap   = 8
+	// valueGap is between a bar's longest reach and the values' column.
+	valueGap = 8
+	// tickLift centres a tick's label on its rule.
+	tickLift = 4
+	// lineW is a line's width and dotR its markers' radius.
+	lineW = 2
+	dotR  = 4
 )
 
 type faces struct{ title, text, tick font.Face }
@@ -133,8 +155,12 @@ func load() (faces, error) {
 var drawing = make(chan struct{}, 2)
 
 // PNG is the chart as a picture. ErrText if its words hold a character the
-// font cannot draw. A third drawing waits for one of two to finish.
-func PNG(c surface.Chart) ([]byte, error) {
+// font cannot draw. A third drawing waits for one of two to finish, or for
+// ctx to end.
+func PNG(ctx context.Context, c surface.Chart) ([]byte, error) {
+	if err := drawn(c); err != nil {
+		return nil, err
+	}
 	fs, err := load()
 	if err != nil {
 		return nil, fmt.Errorf("chartpng: the embedded font: %w", err)
@@ -142,7 +168,11 @@ func PNG(c surface.Chart) ([]byte, error) {
 	if !drawable(fs.text, c) {
 		return nil, ErrText
 	}
-	drawing <- struct{}{}
+	select {
+	case drawing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("chartpng: waiting to draw: %w", ctx.Err())
+	}
 	defer func() { <-drawing }()
 	p := &picture{c: c, fs: fs}
 	img := p.draw()
@@ -153,6 +183,22 @@ func PNG(c surface.Chart) ([]byte, error) {
 		return nil, fmt.Errorf("chartpng: %w", err)
 	}
 	return b.Bytes(), nil
+}
+
+// drawn is nil for a chart this package can draw: a category or more, a
+// series to four, each with a value for every category. surface's checks
+// hold every chart to that; this is the picture not trusting it.
+func drawn(c surface.Chart) error {
+	if len(c.Categories) == 0 || len(c.Series) == 0 || len(c.Series) > len(series) {
+		return fmt.Errorf("chartpng: %d categories and %d series; a chart is drawn with a category or more and 1 to %d series",
+			len(c.Categories), len(c.Series), len(series))
+	}
+	for _, s := range c.Series {
+		if len(s.Values) != len(c.Categories) {
+			return fmt.Errorf("chartpng: series %q has %d values for %d categories", s.Name, len(s.Values), len(c.Categories))
+		}
+	}
+	return nil
 }
 
 // drawable is whether every character the chart writes is in the font.
@@ -190,7 +236,7 @@ func (p *picture) draw() *image.RGBA {
 	}
 	foot := 0.0
 	if p.c.Unit != "" {
-		foot = textSz + 12
+		foot = textSz + unitGap
 	}
 	h := pad + head + body + foot + pad
 	p.img = image.NewRGBA(image.Rect(0, 0, width*scale, int(math.Ceil(h*scale))))
@@ -203,7 +249,7 @@ func (p *picture) draw() *image.RGBA {
 		p.drawBars(y)
 	}
 	if p.c.Unit != "" {
-		p.text(p.fs.text, muted, pad, y+body+12+textSz, "In "+p.c.Unit+".")
+		p.text(p.fs.text, muted, pad, y+body+unitGap+textSz, "In "+p.c.Unit+".")
 	}
 	p.flush()
 	return p.img
@@ -212,10 +258,10 @@ func (p *picture) draw() *image.RGBA {
 func (p *picture) headHeight() float64 {
 	h := 0.0
 	if p.c.Title != "" {
-		h += titleSz + 10
+		h += titleSz + titleGap
 	}
 	if len(p.c.Series) > 1 {
-		h += textSz + 12
+		h += textSz + legendGap
 	}
 	return h
 }
@@ -223,23 +269,23 @@ func (p *picture) headHeight() float64 {
 func (p *picture) drawHead(y float64) float64 {
 	if p.c.Title != "" {
 		p.text(p.fs.title, ink, pad, y+titleSz, p.fit(p.fs.title, p.c.Title, width-2*pad))
-		y += titleSz + 10
+		y += titleSz + titleGap
 	}
 	if len(p.c.Series) > 1 {
 		x := float64(pad)
 		for i, s := range p.c.Series {
 			mid := y + textSz/2 + 1
 			if p.c.Line() {
-				p.stroke([]pt{{x, mid}, {x + 16, mid}}, 2, dashes[i], series[i])
+				p.stroke([]pt{{x, mid}, {x + keyW, mid}}, lineW, dashes[i], series[i])
 			} else {
-				p.rect(x, mid-4, 12, 8, 2, 2, series[i])
+				p.rect(x, mid-swatchH/2, swatchW, swatchH, 2, 2, series[i])
 			}
-			x += 22
-			name := p.fit(p.fs.text, s.Name, 140)
+			x += keyW + keyGap
+			name := p.fit(p.fs.text, s.Name, legendMost)
 			p.text(p.fs.text, muted, x, y+textSz, name)
-			x += p.measure(p.fs.text, name) + 14
+			x += p.measure(p.fs.text, name) + legendNext
 		}
-		y += textSz + 12
+		y += textSz + legendGap
 	}
 	return y
 }
@@ -268,7 +314,7 @@ func (p *picture) drawBars(top float64) {
 		}
 	}
 	x0 := pad + nameW + colGap
-	x1 := width - pad - valueW - 8
+	x1 := width - pad - valueW - valueGap
 	span := hi - lo
 	at := func(v float64) float64 { return x0 + (v-lo)/span*(x1-x0) }
 
@@ -287,20 +333,20 @@ func (p *picture) drawBars(top float64) {
 			block = bar
 		}
 		mid := y + (row-rowGap/2)/2
-		p.text(p.fs.text, ink, pad, mid+textSz/2-2, p.fit(p.fs.text, name, nameW))
+		p.text(p.fs.text, ink, pad, mid+textSz/2-textLift, p.fit(p.fs.text, name, nameW))
 		by := mid - block/2
 		for i, s := range p.c.Series {
 			v := s.Values[j]
 			from, to := at(math.Min(v, 0)), at(math.Max(v, 0))
-			left, right := 0.0, 4.0
+			left, right := 0.0, float64(barRadius)
 			if v < 0 {
-				left, right = 4, 0
+				left, right = barRadius, 0
 			}
 			if to-from > 0 {
 				p.rect(from, by, to-from, bar, left, right, series[i])
 			}
 			label := number(v)
-			p.text(p.fs.text, ink, width-pad-p.measure(p.fs.text, label), by+bar/2+textSz/2-2, label)
+			p.text(p.fs.text, ink, width-pad-p.measure(p.fs.text, label), by+bar/2+textSz/2-textLift, label)
 			by += bar + barGap
 		}
 		y += row
@@ -320,7 +366,7 @@ func (p *picture) drawLines(top float64) {
 	lo, hi := marks[0], marks[len(marks)-1]
 	left := float64(pad)
 	for _, l := range labels {
-		left = math.Max(left, pad+p.measure(p.fs.tick, l)+8)
+		left = math.Max(left, pad+p.measure(p.fs.tick, l)+tickGap)
 	}
 	right := float64(width - pad)
 	plotW := right - left
@@ -336,10 +382,10 @@ func (p *picture) drawLines(top float64) {
 
 	for k, m := range marks {
 		p.line(left, y(m), right, y(m), rule)
-		p.text(p.fs.tick, muted, left-8-p.measure(p.fs.tick, labels[k]), y(m)+4, labels[k])
+		p.text(p.fs.tick, muted, left-tickGap-p.measure(p.fs.tick, labels[k]), y(m)+tickLift, labels[k])
 	}
 	for _, j := range labelled(n, int(math.Max(1, math.Floor(plotW/labelRoom)))) {
-		name := p.fit(p.fs.tick, p.c.Categories[j], labelRoom-8)
+		name := p.fit(p.fs.tick, p.c.Categories[j], labelRoom-tickGap)
 		w := p.measure(p.fs.tick, name)
 		lx := x(j) - w/2
 		switch {
@@ -348,196 +394,18 @@ func (p *picture) drawLines(top float64) {
 		case n > 1 && j == n-1:
 			lx = x(j) - w
 		}
-		p.text(p.fs.tick, muted, lx, top+plotH-8, name)
+		p.text(p.fs.tick, muted, lx, top+plotH-tickGap, name)
 	}
 	for i, s := range p.c.Series {
 		pts := make([]pt, n)
 		for j, v := range s.Values {
 			pts[j] = pt{x(j), y(v)}
 		}
-		p.stroke(pts, 2, dashes[i], series[i])
+		p.stroke(pts, lineW, dashes[i], series[i])
 		for j := range pts {
 			if n <= marked || j == n-1 {
-				p.dot(pts[j], 4, series[i])
+				p.dot(pts[j], dotR, series[i])
 			}
 		}
 	}
-}
-
-// pt is a point in logical pixels.
-type pt struct{ x, y float64 }
-
-// poly queues a filled polygon, in logical pixels, to be painted in c
-// with the others of its colour that follow it: shapes of one colour are
-// rasterized in one pass, over only the box they cover. Each is wound one
-// way, so where two overlap they add up rather than cancel into a hole.
-func (p *picture) poly(c color.RGBA, pts []pt) {
-	if len(pts) < 3 {
-		return
-	}
-	if len(p.pending) > 0 && p.colour != c {
-		p.flush()
-	}
-	p.colour = c
-	area := 0.0
-	for i, a := range pts {
-		b := pts[(i+1)%len(pts)]
-		area += a.x*b.y - b.x*a.y
-	}
-	if area < 0 {
-		slices.Reverse(pts)
-	}
-	p.pending = append(p.pending, pts)
-}
-
-// flush paints the queued polygons, anti-aliased, and clears them. Text is
-// drawn straight onto the picture, so it flushes first to keep the order
-// things were drawn in.
-func (p *picture) flush() {
-	if len(p.pending) == 0 {
-		return
-	}
-	minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
-	for _, poly := range p.pending {
-		for _, q := range poly {
-			minX, minY = math.Min(minX, q.x*scale), math.Min(minY, q.y*scale)
-			maxX, maxY = math.Max(maxX, q.x*scale), math.Max(maxY, q.y*scale)
-		}
-	}
-	box := image.Rect(int(math.Floor(minX)), int(math.Floor(minY)), int(math.Ceil(maxX)), int(math.Ceil(maxY))).
-		Intersect(p.img.Bounds())
-	if !box.Empty() {
-		z := vector.NewRasterizer(box.Dx(), box.Dy())
-		z.DrawOp = draw.Over
-		at := func(q pt) (float32, float32) {
-			return float32(q.x*scale - float64(box.Min.X)), float32(q.y*scale - float64(box.Min.Y))
-		}
-		for _, poly := range p.pending {
-			z.MoveTo(at(poly[0]))
-			for _, q := range poly[1:] {
-				z.LineTo(at(q))
-			}
-			z.ClosePath()
-		}
-		z.Draw(p.img, box, image.NewUniform(p.colour), image.Point{})
-	}
-	p.pending = p.pending[:0]
-}
-
-// rect is a rectangle with the given radius on its left and right ends.
-func (p *picture) rect(x, y, w, h, left, right float64, c color.RGBA) {
-	left, right = math.Min(left, w/2), math.Min(right, w/2)
-	var pts []pt
-	corner := func(cx, cy, r, from float64) {
-		for k := 0; k <= 8; k++ {
-			a := from + float64(k)*math.Pi/16
-			pts = append(pts, pt{cx + r*math.Cos(a), cy + r*math.Sin(a)})
-		}
-	}
-	if right > 0 {
-		corner(x+w-right, y+right, right, -math.Pi/2)
-		corner(x+w-right, y+h-right, right, 0)
-	} else {
-		pts = append(pts, pt{x + w, y}, pt{x + w, y + h})
-	}
-	if left > 0 {
-		corner(x+left, y+h-left, left, math.Pi/2)
-		corner(x+left, y+left, left, math.Pi)
-	} else {
-		pts = append(pts, pt{x, y + h}, pt{x, y})
-	}
-	p.poly(c, pts)
-}
-
-// dot is a marker: a filled circle in the series colour, ringed in paper.
-func (p *picture) dot(at pt, r float64, c color.RGBA) {
-	p.circle(at, r+1, paper)
-	p.circle(at, r-1, c)
-}
-
-func (p *picture) circle(at pt, r float64, c color.RGBA) {
-	const steps = 32
-	pts := make([]pt, steps)
-	for k := range pts {
-		a := float64(k) * 2 * math.Pi / steps
-		pts[k] = pt{at.x + r*math.Cos(a), at.y + r*math.Sin(a)}
-	}
-	p.poly(c, pts)
-}
-
-// line is a rule: a straight line one pixel wide.
-func (p *picture) line(x0, y0, x1, y1 float64, c color.RGBA) {
-	p.segment(pt{x0, y0}, pt{x1, y1}, 1, c)
-}
-
-// segment is a straight piece of line w wide, its ends square.
-func (p *picture) segment(a, b pt, w float64, c color.RGBA) {
-	dx, dy := b.x-a.x, b.y-a.y
-	l := math.Hypot(dx, dy)
-	if l == 0 {
-		return
-	}
-	nx, ny := -dy/l*w/2, dx/l*w/2
-	p.poly(c, []pt{{a.x + nx, a.y + ny}, {b.x + nx, b.y + ny}, {b.x - nx, b.y - ny}, {a.x - nx, a.y - ny}})
-}
-
-// stroke draws a line through pts, w wide, in its dash, with round joins
-// and ends, as the dashboard draws it.
-func (p *picture) stroke(pts []pt, w float64, dash []float64, c color.RGBA) {
-	if len(pts) == 1 {
-		return
-	}
-	on, k, left := true, 0, math.Inf(1)
-	if len(dash) > 0 {
-		left = dash[0]
-	}
-	for i := 1; i < len(pts); i++ {
-		a, b := pts[i-1], pts[i]
-		l := math.Hypot(b.x-a.x, b.y-a.y)
-		for done := 0.0; done < l; {
-			step := math.Min(left, l-done)
-			if on {
-				s := lerp(a, b, done/l)
-				e := lerp(a, b, (done+step)/l)
-				p.segment(s, e, w, c)
-				p.circle(s, w/2, c)
-				p.circle(e, w/2, c)
-			}
-			done += step
-			left -= step
-			if left <= 1e-9 && len(dash) > 0 {
-				k = (k + 1) % len(dash)
-				left = dash[k]
-				on = k%2 == 0
-			}
-		}
-	}
-}
-
-func lerp(a, b pt, t float64) pt { return pt{a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t} }
-
-// text writes s with its baseline at y, from x, in logical pixels.
-func (p *picture) text(f font.Face, c color.Color, x, y float64, s string) {
-	p.flush()
-	d := font.Drawer{Dst: p.img, Src: image.NewUniform(c), Face: f, Dot: fixed.Point26_6{
-		X: fixed.Int26_6(x * scale * 64), Y: fixed.Int26_6(y * scale * 64),
-	}}
-	d.DrawString(s)
-}
-
-// measure is s's width in logical pixels.
-func (p *picture) measure(f font.Face, s string) float64 {
-	return float64(font.MeasureString(f, s)) / 64 / scale
-}
-
-// fit is s, cut to most logical pixels with an ellipsis where it is longer.
-func (p *picture) fit(f font.Face, s string, most float64) string {
-	if p.measure(f, s) <= most {
-		return s
-	}
-	rs := []rune(s)
-	for len(rs) > 0 && p.measure(f, strings.TrimRight(string(rs), " ")+"…") > most {
-		rs = rs[:len(rs)-1]
-	}
-	return strings.TrimRight(string(rs), " ") + "…"
 }

@@ -200,3 +200,29 @@ func TestFirstChartIsTheFirstDrawn(t *testing.T) {
 		t.Error("a surface with no Chart has one")
 	}
 }
+
+// A chart whose lists no longer resolve, or whose series has not a value for
+// each category, has no picture and says its title alone, rather than
+// drawing or reading past its end. Parse refuses both; this is the data
+// model changed under a checked surface.
+func TestAChartThatDoesNotResolveIsNotDrawn(t *testing.T) {
+	for name, data := range map[string]map[string]any{
+		"a value short":         {"c": []any{"Mon", "Tue"}, "v": []any{1.0}},
+		"values not numbers":    {"c": []any{"Mon", "Tue"}, "v": []any{"1", "2"}},
+		"categories not a list": {"c": "Mon", "v": []any{1.0, 2.0}},
+		"categories gone":       {"v": []any{1.0, 2.0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := mustParse(t, `{"components":[{"id":"root","component":"Chart","kind":"bar","title":"Spend",`+
+				`"categories":{"@path":"/c"},"series":[{"name":"Runs","values":{"@path":"/v"}}]}],`+
+				`"dataModel":{"c":["Mon","Tue"],"v":[1,2]}}`)
+			s.data = data
+			if got, ok := s.FirstChart(); ok {
+				t.Errorf("FirstChart = %+v, want none", got)
+			}
+			if got := s.Plain(); got != "Spend" {
+				t.Errorf("Plain = %q, want the title alone", got)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -15,7 +16,7 @@ import (
 )
 
 // pictureFixture is a channel run's show with somewhere to keep a picture
-// and a channel that takes files.
+// and a channel whose chat shows pictures.
 type pictureFixture struct {
 	*replyFixture
 	sends  *fileSends
@@ -47,7 +48,7 @@ func newPictureFixture(t *testing.T) *pictureFixture {
 const titledChart = `{"components":[{"id":"root","component":"Chart","kind":"bar","title":"Spend by agent","unit":"USD",` +
 	`"categories":["Triage","Digest"],"series":[{"name":"Spend","values":[12,41.5]}]}]}`
 
-// A chart on a channel that takes files is drawn, kept as the conversation's
+// A chart on a channel whose chat shows pictures is drawn, kept as the conversation's
 // file and queued as a picture captioned by its title, before its words, so
 // the chat shows the chart and then its numbers.
 func TestOnAChannelAChartIsSentAsAPictureBeforeItsWords(t *testing.T) {
@@ -137,7 +138,7 @@ func TestAPictureThatFailsLeavesTheWords(t *testing.T) {
 		want   string
 	}{
 		"not drawn": {func(f *pictureFixture) {
-			f.builder.pictureDraw = func(surface.Chart) ([]byte, error) { return nil, errors.New("out of ink") }
+			f.builder.pictureDraw = func(context.Context, surface.Chart) ([]byte, error) { return nil, errors.New("out of ink") }
 		}, "drawing it: out of ink"},
 		"not kept":   {func(f *pictureFixture) { f.rows.err = errors.New("the database is down") }, "keeping it"},
 		"not queued": {func(f *pictureFixture) { f.sends.insertErr = errors.New("the database is down") }, "queuing it"},
@@ -172,9 +173,9 @@ func TestAPictureNotQueuedIsNotKicked(t *testing.T) {
 	}
 }
 
-// Only a run posting to a channel that takes files sends a picture, and only
+// Only a run posting to a channel whose chat shows pictures sends one, and only
 // with somewhere to keep it; the dashboard draws the chart itself.
-func TestOnlyAChannelThatTakesFilesIsSentAPicture(t *testing.T) {
+func TestOnlyAChatThatShowsPicturesIsSentOne(t *testing.T) {
 	for name, mutate := range map[string]func(f *pictureFixture){
 		"the dashboard":                func(f *pictureFixture) { f.store.reach = toDashboard },
 		"a conversation on its stream": func(f *pictureFixture) { f.sends.reach.Streamed = true },
@@ -213,5 +214,20 @@ func TestAFileReachNotReadSendsTheWordsAlone(t *testing.T) {
 	}
 	if log := f.log.String(); !strings.Contains(log, "as words alone") || !strings.Contains(log, "the database is down") {
 		t.Errorf("log %q", log)
+	}
+}
+
+// A run given both send_file and show reads where its conversation's files
+// go once, not once a tool.
+func TestABuildReadsWhereFilesGoOnce(t *testing.T) {
+	f := newPictureFixture(t)
+	f.fixture.store.attached = []db.Attachment{{ID: uuid.New(), SessionID: f.run.SessionID, Filename: "a.pdf"}}
+	f.builder.note = func(context.Context, uuid.UUID, string, string, any) error { return nil }
+	built := f.build(t)
+	for _, name := range []string{SendFileToolName, ShowToolName} {
+		tool(t, built, name)
+	}
+	if n := f.sends.reachReads.Load(); n != 1 {
+		t.Errorf("read where the files go %d times, want once", n)
 	}
 }

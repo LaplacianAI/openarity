@@ -28,18 +28,17 @@ func (provider) ShowsPictures() {}
 // decimal, which is safe either way.
 func (provider) MaxFile() int64 { return 50_000_000 }
 
-// document is a file as sendDocument, or a chart's picture as sendPhoto,
-// multipart as the Bot API takes an
-// upload, its bytes streamed between the fields before it and the closing
-// boundary after. A file is a document, never a photo: sendPhoto recompresses,
-// and a person who asked for the file wants its bytes. A chart's picture is
-// the one photo, sendPhoto, as it is there to be seen in the chat, not
-// kept; its 1200 pixels wide and 10 MB at most are well within what a photo
-// takes. The boundary is a hash
-// of the reply's id keyed by the bot's token: the same reply builds the same body
-// on every attempt, and nobody without the token, as whoever wrote the file,
-// can know it, so no file can hold it to end its part and add a field.
-func document(token string, chatID, thread int64, out gateway.Outbound) ([]gateway.OutboundRequest, error) {
+// upload is a file as sendDocument, or a chart's picture as sendPhoto,
+// multipart as the Bot API takes an upload, its bytes streamed between the
+// fields before it and the closing boundary after. A file is a document,
+// never a photo: sendPhoto recompresses, and a person who asked for the file
+// wants its bytes. A chart's picture is the one photo, as it is there to be
+// seen in the chat, not kept; its 1200 pixels wide and 10 MB at most are well
+// within what a photo takes. The boundary is a hash of the reply's id keyed
+// by the bot's token: the same reply builds the same body on every attempt,
+// and nobody without the token, as whoever wrote the file, can know it, so
+// no file can hold it to end its part and add a field.
+func upload(token string, chatID, thread int64, out gateway.Outbound) ([]gateway.OutboundRequest, error) {
 	f := out.File
 	if f == nil || f.Size <= 0 {
 		return nil, errors.New("telegram: a file reply with no file")

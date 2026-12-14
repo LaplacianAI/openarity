@@ -2,6 +2,7 @@ package chartpng
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +62,7 @@ var samples = map[string]surface.Chart{
 func TestEachChartIsDrawnAsItsGoldenPicture(t *testing.T) {
 	for name, c := range samples {
 		t.Run(name, func(t *testing.T) {
-			got, err := PNG(c)
+			got, err := PNG(t.Context(), c)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,11 +86,11 @@ func TestEachChartIsDrawnAsItsGoldenPicture(t *testing.T) {
 // The same chart is the same bytes every time on one machine, so a picture
 // kept is the one the run drew.
 func TestTheSameChartIsTheSameBytes(t *testing.T) {
-	a, err := PNG(samples["lines"])
+	a, err := PNG(t.Context(), samples["lines"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := PNG(samples["lines"])
+	b, err := PNG(t.Context(), samples["lines"])
 	if err != nil || !bytes.Equal(a, b) {
 		t.Errorf("two drawings differ (%v)", err)
 	}
@@ -110,7 +112,7 @@ func TestAPictureIsAPNGOfItsSizeAtEveryCap(t *testing.T) {
 		cats[j] = fmt.Sprintf("A category with a long name %02d", j)
 	}
 	for _, kind := range []string{"bar", "line"} {
-		b, err := PNG(surface.Chart{Kind: kind, Title: strings.Repeat("t", 200), Unit: "US dollars", Categories: cats, Series: series})
+		b, err := PNG(t.Context(), surface.Chart{Kind: kind, Title: strings.Repeat("t", 200), Unit: "US dollars", Categories: cats, Series: series})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,6 +125,10 @@ func TestAPictureIsAPNGOfItsSizeAtEveryCap(t *testing.T) {
 		}
 		if len(b) > 1<<20 {
 			t.Errorf("%s: %d bytes, over a megabyte", kind, len(b))
+		}
+		// What drawing holds is the pixels: 4 bytes each, under 40 MB.
+		if px := img.Bounds().Dx() * img.Bounds().Dy(); px*4 > 40<<20 {
+			t.Errorf("%s: %d by %d pixels, %d MB while drawn", kind, img.Bounds().Dx(), img.Bounds().Dy(), px*4>>20)
 		}
 	}
 }
@@ -143,7 +149,7 @@ func TestAChartInAScriptTheFontLacksIsRefused(t *testing.T) {
 			c := base
 			c.Categories = append([]string(nil), base.Categories...)
 			edit(&c)
-			if _, err := PNG(c); !errors.Is(err, ErrText) {
+			if _, err := PNG(t.Context(), c); !errors.Is(err, ErrText) {
 				t.Errorf("PNG = %v, want ErrText", err)
 			}
 		})
@@ -151,7 +157,7 @@ func TestAChartInAScriptTheFontLacksIsRefused(t *testing.T) {
 	// Latin with its accents, dashes and the rupee sign draw.
 	c := base
 	c.Title, c.Unit = "Dépenses — Q3", "₹"
-	if _, err := PNG(c); err != nil {
+	if _, err := PNG(t.Context(), c); err != nil {
 		t.Errorf("PNG = %v", err)
 	}
 }
@@ -215,14 +221,31 @@ func TestSamePictureTakesOneStepAndNoMore(t *testing.T) {
 	}
 }
 
+// hold takes n of the drawing slots until the test ends, however it ends,
+// so a failure here never leaves a later test waiting on one.
+func hold(t *testing.T, n int) (release func()) {
+	t.Helper()
+	held := 0
+	for range n {
+		drawing <- struct{}{}
+		held++
+	}
+	release = func() {
+		for ; held > 0; held-- {
+			<-drawing
+		}
+	}
+	t.Cleanup(release)
+	return release
+}
+
 // At most two pictures are drawn at once; the rest wait their turn rather
 // than fail.
 func TestDrawingsWaitTheirTurn(t *testing.T) {
-	drawing <- struct{}{}
-	drawing <- struct{}{}
+	release := hold(t, cap(drawing))
 	done := make(chan error, 1)
 	go func() {
-		_, err := PNG(samples["negative"])
+		_, err := PNG(context.WithoutCancel(t.Context()), samples["negative"])
 		done <- err
 	}()
 	select {
@@ -230,11 +253,52 @@ func TestDrawingsWaitTheirTurn(t *testing.T) {
 		t.Fatalf("a third drawing did not wait (%v)", err)
 	case <-time.After(100 * time.Millisecond):
 	}
-	<-drawing
+	release()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	<-drawing
+}
+
+// A run that ends while its picture waits for a turn stops waiting: it is
+// not held behind two drawings it no longer needs.
+func TestAWaitingDrawingEndsWithItsRun(t *testing.T) {
+	hold(t, cap(drawing))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := PNG(ctx, samples["negative"])
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want the run's end", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting after its run ended")
+	}
+}
+
+// A chart this package cannot draw truly is refused with an error, never a
+// panic inside show: surface's checks hold every chart to this shape, and
+// the picture does not trust them.
+func TestAChartOfTheWrongShapeIsRefused(t *testing.T) {
+	one := []surface.Series{{Name: "s", Values: []float64{1}}}
+	for name, c := range map[string]surface.Chart{
+		"no categories":    {Kind: "bar", Series: []surface.Series{{Name: "s"}}},
+		"no series":        {Kind: "bar", Categories: []string{"a"}},
+		"five series":      {Kind: "bar", Categories: []string{"a"}, Series: slices.Repeat(one, 5)},
+		"a value short":    {Kind: "bar", Categories: []string{"a", "b"}, Series: one},
+		"a value too many": {Kind: "line", Categories: []string{"a"}, Series: []surface.Series{{Name: "s", Values: []float64{1, 2}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, err := PNG(t.Context(), c)
+			if err == nil || errors.Is(err, ErrText) || b != nil {
+				t.Errorf("PNG = %d bytes, %v; want refused", len(b), err)
+			}
+		})
+	}
 }
 
 // The fonts embedded are fonts: a file swapped for something else fails
