@@ -25,8 +25,9 @@ VALUES (
 )
 RETURNING *;
 
--- Serialises a team's creates and fires, so two cannot both slip under a
--- limit counted before either wrote. Held to the end of the transaction.
+-- The team's trigger lock: serialises a team's creates and fires, so two
+-- cannot both slip under a limit counted before either wrote. Held to the end
+-- of the transaction.
 -- name: LockTeamTriggers :exec
 SELECT pg_advisory_xact_lock(hashtextextended('triggers:' || sqlc.arg('team_id')::uuid::text, 0));
 
@@ -184,7 +185,10 @@ SELECT
 -- A run a schedule or a watcher starts: in its own conversation, as its maker,
 -- by its agent or the hub. Nothing is asked of it by a message, so it names
 -- none. A session that is no trigger's, or an agent that is not the team's,
--- inserts nothing.
+-- inserts nothing. The firer asks ActiveSessionRun first, holding the
+-- trigger, and fires only when no run works there. Nothing else starts a run
+-- in a trigger's conversation but a follow-up of one working there, which
+-- that check sees, so runs_one_writer never refuses this.
 -- name: CreateTriggeredRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, reply_to_channel, transcript)
@@ -193,7 +197,7 @@ SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
        a.token_budget, sqlc.arg('hub')::bool, false,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
-       'session:' || ss.id::text
+       agent_transcript(ss.id, a.id, sqlc.arg('hub')::bool, false)
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id
 LEFT JOIN team_settings ts ON ts.team_id = ss.team_id

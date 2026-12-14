@@ -296,6 +296,12 @@ func TestAFireStartsOneRunInTheSchedulesConversationAsItsMaker(t *testing.T) {
 	if session != v.SessionID || user != w.maker || !hub || reply {
 		t.Errorf("run in %s as %s hub=%v reply=%v; want the schedule's conversation, as its maker, by the hub, answered in its stream", session, user, hub, reply)
 	}
+	// The hub keeps its own transcript there, named as every run of it is.
+	var transcript string
+	w.scan(t, &transcript, `SELECT transcript FROM runs WHERE id = $1`, run)
+	if want := "session:" + v.SessionID.String() + ":agent:orchestrator"; transcript != want {
+		t.Errorf("transcript = %q, want %q", transcript, want)
+	}
 	if !strings.Contains(input, `scheduled run of "summary"`) || !strings.Contains(input, "Summarise what changed.") ||
 		!strings.Contains(input, store.Silent) {
 		t.Errorf("input = %q", input)
@@ -731,6 +737,10 @@ func (w *world) proposal(t *testing.T) (ScheduleView, Origin) {
 
 func (w *world) chatRun(t *testing.T, session, message uuid.UUID) uuid.UUID {
 	t.Helper()
+	// The run before it has ended: the conversation's agent has one run
+	// working at a time, and a message to a working one steers it instead.
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()
+		WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')`, session)
 	run, err := w.store.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
 		ID: uuid.New(), TeamID: w.team, SessionID: session, UserID: &w.maker, Input: "x", MessageID: &message,
 	})
@@ -1191,5 +1201,39 @@ func TestTroubleThatNeverPassesCountsAfterAnHour(t *testing.T) {
 	}
 	if w.count(t, `SELECT count(*) FROM schedules WHERE id = $1 AND retry_at IS NULL AND next_fire_at IS NULL`, v.ID) != 1 {
 		t.Error("a paused schedule still waits on a retry or a next fire")
+	}
+}
+
+// A schedule that names its agent runs it under that agent's own transcript
+// in the schedule's conversation, even where the team's hub is another agent.
+func TestAScheduleOfAnAgentRunsUnderThatAgentsTranscript(t *testing.T) {
+	w := newWorld(t)
+	var agent, lead uuid.UUID
+	w.scan(t, &agent, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'triage', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
+	w.scan(t, &lead, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'lead', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
+	w.exec(t, `INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)
+		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`, w.team, lead)
+	in := hourly("by triage")
+	in.AgentID = &agent
+	v := w.make(t, in)
+	w.clock = *v.NextFireAt
+
+	if fired, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil || fired != 1 {
+		t.Fatalf("FireDue = %d, %v; want 1", fired, err)
+	}
+	var ran *uuid.UUID
+	var hub bool
+	var transcript string
+	if err := w.raw.QueryRow(t.Context(), `SELECT agent_id, hub, transcript FROM runs WHERE id = $1`,
+		w.onlyRun(t, v.ID)).Scan(&ran, &hub, &transcript); err != nil {
+		t.Fatal(err)
+	}
+	if ran == nil || *ran != agent || hub {
+		t.Fatalf("run by %v hub=%v; want the schedule's agent %s", ran, hub, agent)
+	}
+	if strings.Contains(transcript, lead.String()) || !strings.Contains(transcript, agent.String()) {
+		t.Errorf("transcript = %q; want the schedule's agent's, not the hub's", transcript)
 	}
 }

@@ -121,7 +121,11 @@ type ConsumeMessagesParams struct {
 // A run taking pending messages of its session, oldest first, and saying so
 // in its events: the one given, the oldest one when first_only, or all of
 // them; with up_to, only those received by then (NULL leaves none out).
-// Taking none writes nothing.
+// Taking none writes nothing. It takes any pending message of the session,
+// not only those sent to this run: that is right only while one top-level
+// run works there. Messages arrive only in a channel's conversation, which
+// keeps one (ActiveSessionRun, and POST /runs refusing it with
+// ErrChannelSession), so a conversation where two agents work holds none.
 func (q *Queries) ConsumeMessages(ctx context.Context, arg ConsumeMessagesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, consumeMessages,
 		arg.RunID,

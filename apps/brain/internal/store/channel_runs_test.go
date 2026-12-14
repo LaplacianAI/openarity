@@ -106,9 +106,11 @@ func TestARunWithNoMessageIsNotLimitedToOne(t *testing.T) {
 	c := newConversation(t, s, "late")
 
 	for i := range 2 {
-		if _, err := c.startRun(t, s.Queries, nil, "and one more thing"); err != nil {
+		r, err := c.startRun(t, s.Queries, nil, "and one more thing")
+		if err != nil {
 			t.Fatalf("CreateChannelRun %d with no message: %v", i, err)
 		}
+		settle(t, s, r.ID) // one run of the agent works at a time
 	}
 }
 
@@ -168,10 +170,7 @@ func TestTheActiveSessionRunIsTheQueuedOrRunningTopLevelOne(t *testing.T) {
 	if got, err := s.ActiveSessionRun(t.Context(), c.session.ID); err != nil || got != dashboard {
 		t.Fatalf("with a dashboard run, ActiveSessionRun = %s, %v; want it", got, err)
 	}
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, dashboard); err != nil {
-		t.Fatalf("finishing: %v", err)
-	}
+	settle(t, s, dashboard)
 
 	child := ranIn(t, s, c.team, c.session.ID, agent, "running", 4)
 	if _, err := s.pool.Exec(t.Context(),
@@ -1033,10 +1032,10 @@ func TestAReplyQuotesTheNewestMessageItsRunRead(t *testing.T) {
 	}
 }
 
-// A session's transcript has no foreign key: it goes when the last run that
-// continues it goes, and not before, so deleting one run keeps the
-// conversation the others still read.
-func TestASessionsTranscriptGoesWithItsLastRun(t *testing.T) {
+// An agent's transcript in a session has no foreign key: it goes when the
+// last run that continues it goes, and not before, so deleting one run keeps
+// the conversation the others still read.
+func TestATranscriptGoesWithItsLastRun(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
@@ -1045,6 +1044,7 @@ func TestASessionsTranscriptGoesWithItsLastRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateChannelRun: %v", err)
 	}
+	settle(t, s, first.ID) // one run of the agent works at a time
 	second, err := c.startRun(t, s.Queries, nil, "two")
 	if err != nil {
 		t.Fatalf("CreateChannelRun: %v", err)

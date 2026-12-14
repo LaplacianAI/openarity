@@ -841,3 +841,34 @@ func TestAVoteTakenBackOrDeliveredAgainIsNotStored(t *testing.T) {
 		t.Errorf("notices %+v, want only the decision's", n)
 	}
 }
+
+// A hub changed while its run works does not start the new hub beside it in a
+// chat: the chat's message steers the run at work, whoever's it is, and
+// nothing new is started.
+func TestAHubChangedMidRunLeavesTheChatWithTheRunAtWork(t *testing.T) {
+	w := newChatWorld(t, "member")
+	key := "session:" + w.session.String() + ":agent:orchestrator"
+	if _, err := w.raw.Exec(t.Context(),
+		`UPDATE runs SET status = 'queued', waiting_since = NULL, transcript = $2 WHERE id = $1`, w.run, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `
+		INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)
+		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`, w.team, w.agent); err != nil {
+		t.Fatal(err)
+	}
+
+	w.say(t, w.user, "m-1", "use the second disk", nil)
+
+	if n := w.count(t, "runs"); n != 1 {
+		t.Errorf("%d runs; want only the one at work", n)
+	}
+	var steers int
+	if err := w.raw.QueryRow(t.Context(),
+		`SELECT count(*) FROM agent_steers WHERE session = $1`, key).Scan(&steers); err != nil {
+		t.Fatal(err)
+	}
+	if steers != 1 {
+		t.Errorf("%d steers on the run's transcript; want the message", steers)
+	}
+}

@@ -33,6 +33,11 @@ var ErrTeamDeleted = errors.New("team is deleted")
 // as steers and answer them where the chat never sees.
 var ErrChannelSession = errors.New("the session belongs to a channel")
 
+// ErrAgentBusy is StartRun finding the agent already working in the session
+// after all: its run started between the check and this one's insert, as a
+// hub changed under it can. Trying again steers that run.
+var ErrAgentBusy = errors.New("the agent already has a run working in the session")
+
 type StartArgs struct {
 	ID        uuid.UUID
 	TeamID    uuid.UUID
@@ -170,6 +175,11 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this session belongs to a channel; send the message there", http.StatusConflict)
 		return
 	}
+	if errors.Is(err, ErrAgentBusy) {
+		http.Error(w, "the agent started working in this session just now; send the input again to steer it",
+			http.StatusConflict)
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		if args.Hub {
 			http.Error(w, "no such team", http.StatusNotFound)
@@ -184,7 +194,8 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if row.ID != args.ID {
-		// A run was already working in the session: the input is its steer.
+		// The agent already had a run working in the session: the input is
+		// its steer.
 		// One it queued again, by giving up what the run waited for this
 		// person to approve, goes back to the workers. Handing over a queued
 		// run's attempt twice is one workflow, so a run that had not started

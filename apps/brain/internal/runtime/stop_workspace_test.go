@@ -34,13 +34,13 @@ func TestTheLastRunOfASessionStopsItsWorkspace(t *testing.T) {
 }
 
 // A run that ends while another of its session waits leaves the room
-// running: the next one is about to use it.
+// running: the next one, another agent's, is about to use it.
 func TestARunThatEndsBeforeAnotherOfItsSessionLeavesTheRoom(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("42", 100, 20)))
 	ws := &fakeWorkspaces{room: newFakeRoom(t)}
 	f.exec.builder.WithWorkspaces(&WorkspaceDeps{Rooms: ws})
 	if _, err := f.store.CreateRun(t.Context(), db.CreateRunParams{
-		ID: uuid.New(), TeamID: f.team, SessionID: f.session(t), AgentID: f.agent, Input: "next",
+		ID: uuid.New(), TeamID: f.team, SessionID: f.session(t), AgentID: f.anotherAgent(t), Input: "next",
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -106,6 +106,9 @@ func newStartCmd(opts *cli.Options) *cobra.Command {
 			"the agent chosen in its settings, or the built-in orchestrator. A named\n" +
 			"agent is not looked up: the brain resolves it as it queues the run. The\n" +
 			"input is what is asked, at most 100 KiB; - reads it from stdin.\n\n" +
+			"In a --session where that agent already has a run working, the input\n" +
+			"steers that run instead; another agent's run working there does not stop\n" +
+			"this one starting beside it.\n\n" +
 			"--follow prints the run's events as they happen and exits once it ends,\n" +
 			"non-zero unless it succeeded. Ctrl-C stops following, not the run.\n" +
 			"--verbose adds each step's tokens and prints tool results whole.\n\n" +
@@ -150,7 +153,8 @@ func newStartCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			// A run already working in the session took the input as a message.
+			// That agent's run already working in the session took the input as
+			// a message.
 			verb := "started"
 			if steered {
 				verb = "steered"

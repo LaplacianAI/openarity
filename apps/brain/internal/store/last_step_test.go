@@ -14,7 +14,8 @@ func TestLastStepIsTheRunsHighestWholeStep(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
-	run, other := createRun(t, s, f), createRun(t, s, f)
+	// Another agent's run, as one agent has one working run in a conversation.
+	run, other := createRun(t, s, f), beside(t, s, f)
 	insertSteps := func(id uuid.UUID, payloads ...string) {
 		t.Helper()
 		for _, p := range payloads {
