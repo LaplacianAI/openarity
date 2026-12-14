@@ -868,9 +868,9 @@ func TestAResumedRunThatGaveItsSideAnswersGivesNoMore(t *testing.T) {
 	}
 }
 
-// waitingOnModelSince puts calls in a model request begun ago, by the fixture's
-// clock, and in no call.
-func (f *asideFixture) waitingOnModelSince(calls *busyCalls, ago time.Duration) {
+// putWaitingOnModel has calls waiting on their model since ago, by the
+// fixture's clock, and in no call.
+func (f *asideFixture) putWaitingOnModel(calls *busyCalls, ago time.Duration) {
 	for _, id := range calls.openIDs() {
 		calls.track(agent.ToolResultEvent{ID: id})
 	}
@@ -905,9 +905,9 @@ func TestARunWaitsOnItsModelOutsideItsCalls(t *testing.T) {
 		t.Fatal("waiting before any step")
 	}
 	const (
-		now  = "since now"
-		kept = "since as before"
-		none = "not waiting"
+		fromNow    = "since now"
+		asBefore   = "since as before"
+		notWaiting = "not waiting"
 	)
 	inner := func(id string) agent.ToolCallEvent {
 		return agent.ToolCallEvent{ID: id, Name: "Read", ParentID: "c1"}
@@ -916,36 +916,37 @@ func TestARunWaitsOnItsModelOutsideItsCalls(t *testing.T) {
 		e    agent.Event
 		want string
 	}{
-		{agent.StepEvent{Step: 1}, now},
-		{inner("s0"), kept},
-		{agent.ToolResultEvent{ID: "s0"}, kept},
-		{agent.ToolResultEvent{ID: "nope"}, kept},
-		{agent.UsageEvent{Model: "m", Summary: true}, now},
-		{agent.UsageEvent{Model: "m"}, now},
-		{agent.ToolCallEvent{ID: "c1", Name: "run_code"}, none},
-		{inner("s1"), none},
-		{agent.ToolCallEvent{ID: "c2", Name: "graph"}, none},
-		{agent.ToolResultEvent{ID: "c1"}, none},
-		{agent.ToolResultEvent{ID: "c1"}, none},
-		{agent.ToolResultEvent{ID: "c2"}, now},
-		{agent.ToolResultEvent{ID: "c2"}, kept},
-		{agent.UsageEvent{Model: "m"}, now},
+		{agent.StepEvent{Step: 1}, fromNow},
+		{inner("s0"), asBefore},
+		{agent.ToolResultEvent{ID: "s0"}, asBefore},
+		{agent.ToolResultEvent{ID: "nope"}, asBefore},
+		{agent.UsageEvent{Model: "m", Summary: true}, fromNow},
+		{agent.UsageEvent{Model: "m"}, fromNow},
+		{agent.ToolCallEvent{ID: "c1", Name: "run_code"}, notWaiting},
+		{inner("s1"), notWaiting},
+		{agent.ToolResultEvent{ID: "s1"}, notWaiting},
+		{agent.ToolCallEvent{ID: "c2", Name: "graph"}, notWaiting},
+		{agent.ToolResultEvent{ID: "c1"}, notWaiting},
+		{agent.ToolResultEvent{ID: "c1"}, notWaiting},
+		{agent.ToolResultEvent{ID: "c2"}, fromNow},
+		{agent.ToolResultEvent{ID: "c2"}, asBefore},
+		{agent.UsageEvent{Model: "m"}, fromNow},
 	} {
 		before, _ := calls.waitingOnModel()
 		clock = clock.Add(time.Minute)
 		calls.track(c.e)
 		at, waiting := calls.waitingOnModel()
-		got := none
+		got := notWaiting
 		switch {
 		case waiting && at.Equal(clock):
-			got = now
+			got = fromNow
 		case waiting && at.Equal(before):
-			got = kept
+			got = asBefore
 		case waiting:
 			got = "since " + at.String()
 		}
 		if got != c.want {
-			t.Errorf("event %d, %T%+v: %s, want %s", i, c.e, c.e, got, c.want)
+			t.Errorf("event %d, %+v: %s, want %s", i, c.e, got, c.want)
 		}
 	}
 	var no *busyCalls
@@ -958,7 +959,7 @@ func TestARunWaitsOnItsModelOutsideItsCalls(t *testing.T) {
 	no.hold()()
 }
 
-// A message whose run has been in one model request for asideModelWaitAfter
+// A message whose run has been waiting on its model for asideModelWaitAfter
 // is answered beside it, as one long in a call is: the root's own, or a
 // delegate's while its root waits on it. A shorter request, or a request
 // whose usage has come back, reads the message itself soon.
@@ -968,27 +969,27 @@ func TestAMessageDuringALongRequestIsAnsweredBesideIt(t *testing.T) {
 		set    func(f *asideFixture)
 		answer bool
 	}{
-		"the root long in a request": {func(f *asideFixture) { f.waitingOnModelSince(f.calls, asideModelWaitAfter) }, true},
-		"the root not long in one": {func(f *asideFixture) {
-			f.waitingOnModelSince(f.calls, asideModelWaitAfter-time.Nanosecond)
+		"the root long waiting on its model": {func(f *asideFixture) { f.putWaitingOnModel(f.calls, asideModelWaitAfter) }, true},
+		"the root not long waiting": {func(f *asideFixture) {
+			f.putWaitingOnModel(f.calls, asideModelWaitAfter-time.Nanosecond)
 		}, false},
 		"the root's request back, another just sent": {func(f *asideFixture) {
-			f.waitingOnModelSince(f.calls, asideModelWaitAfter)
+			f.putWaitingOnModel(f.calls, asideModelWaitAfter)
 			f.calls.track(agent.UsageEvent{Model: "m"})
 		}, false},
 		"the root's response calling a tool": {func(f *asideFixture) {
-			f.waitingOnModelSince(f.calls, asideModelWaitAfter)
+			f.putWaitingOnModel(f.calls, asideModelWaitAfter)
 			f.calls.track(agent.ToolCallEvent{ID: "c9", Name: "graph"})
 		}, false},
-		"a delegate long in a request": {func(f *asideFixture) {
+		"a delegate long waiting on its model": {func(f *asideFixture) {
 			child, calls := f.delegateInACall()
 			f.rows.steers[0].Owner = child
-			f.waitingOnModelSince(calls, asideModelWaitAfter)
+			f.putWaitingOnModel(calls, asideModelWaitAfter)
 		}, true},
-		"a delegate in a request as long as a long call": {func(f *asideFixture) {
+		"a delegate waiting as long as a long call": {func(f *asideFixture) {
 			child, calls := f.delegateInACall()
 			f.rows.steers[0].Owner = child
-			f.waitingOnModelSince(calls, asideAfter)
+			f.putWaitingOnModel(calls, asideAfter)
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1010,7 +1011,7 @@ func TestAMessageDuringALongRequestIsAnsweredBesideIt(t *testing.T) {
 func TestARootInAShortRequestReadsNothing(t *testing.T) {
 	t.Parallel()
 	f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
-	f.waitingOnModelSince(f.calls, time.Second)
+	f.putWaitingOnModel(f.calls, time.Second)
 	if err := f.a.tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}

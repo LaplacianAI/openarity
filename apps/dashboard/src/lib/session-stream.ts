@@ -556,41 +556,41 @@ export function questionsIn(c: Conversation, run: RunTurn): Question[] {
 const MAX_RUN_DEPTH = 64;
 
 /**
- * The run a message sent now is left for, as the brain picks it (its
- * SteerTree query in runs.sql): in the tree of the newest running root, the
- * deepest running run, then the newest, then the greatest id; none when
- * nothing runs. A message is handed up when its run ends unread, so this
- * names the run that reads it until then. Worked out here, as a steer is not
- * linked to its message: it can differ from the brain's for a message left
- * for one delegate before a deeper one started, for a run whose parent the
- * stream never showed (a root here), and by the stream's start times
- * standing for the brain's creation times.
+ * The run a message sent now is left for, as the brain picks it: the
+ * conversation's newest top-level run that is running or waiting
+ * (ActiveSessionRun in runs.sql), then in its tree the deepest running run,
+ * the newest, the greatest id (SteerTree), else that top-level run itself;
+ * none when no top-level run is at work. A message is handed up when its run
+ * ends unread, so this names the run that reads it until then. Worked out
+ * here, as a steer is not linked to its message: it can differ from the
+ * brain's for a message left for one delegate before a deeper one started,
+ * for a run whose parent the stream never showed (taken as top-level here),
+ * and by the stream's start times standing for the brain's creation times.
  */
 export function readerOf(c: Conversation): RunTurn | undefined {
-  // Each running run's root and depth, walking up the parents the stream showed.
-  const placed = Object.values(c.runs)
-    .filter((r) => r.status === "running")
-    .map((r) => {
-      let root = r;
-      let depth = 0;
-      for (let up = r.parent ? c.runs[r.parent] : undefined; up && depth < MAX_RUN_DEPTH; depth++) {
-        root = up;
-        up = up.parent ? c.runs[up.parent] : undefined;
-      }
-      return { run: r, root, depth };
-    });
-  // Newer, then the greater id: SteerTree's order after depth.
+  // Each run's top-level run and depth, up the parents the stream showed.
+  const placed = Object.values(c.runs).map((r) => {
+    let top = r;
+    let depth = 0;
+    for (let up = r.parent ? c.runs[r.parent] : undefined; up && depth < MAX_RUN_DEPTH; depth++) {
+      top = up;
+      up = up.parent ? c.runs[up.parent] : undefined;
+    }
+    return { run: r, top, depth };
+  });
+  // Newer, then the greater id: the brain's order after depth.
   const later = (a: RunTurn, b: RunTurn): boolean => {
     const newer = compareTimes(a.startedAt, b.startedAt);
     return newer > 0 || (newer === 0 && a.id > b.id);
   };
   let root: RunTurn | undefined;
-  for (const p of placed) {
-    if (p.depth === 0 && (!root || later(p.run, root))) root = p.run;
+  for (const { run, depth } of placed) {
+    const atWork = run.status === "running" || run.status === "waiting";
+    if (depth === 0 && atWork && (!root || later(run, root))) root = run;
   }
   let reader: (typeof placed)[number] | undefined;
   for (const p of placed) {
-    if (p.root !== root) continue;
+    if (p.top !== root || p.run.status !== "running") continue;
     if (
       !reader ||
       p.depth > reader.depth ||
@@ -599,7 +599,7 @@ export function readerOf(c: Conversation): RunTurn | undefined {
       reader = p;
     }
   }
-  return reader?.run;
+  return reader?.run ?? root;
 }
 
 /** Whether no run of the conversation is at work or waiting on a person: what it showed asks nobody now. */

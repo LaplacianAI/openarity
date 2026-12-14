@@ -276,7 +276,8 @@ SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.
 -- ends before it reads hands the message up (HandSteersUp). Returns the
 -- transcript key it was left under; no row, no such root.
 -- The dashboard names the run a waiting message is left for by this same
--- order (readerOf, session-stream.ts): keep the two in step.
+-- order (readerOf, session-stream.ts), in the tree of the root its callers
+-- pass, ActiveSessionRun's: keep the two in step.
 -- name: SteerTree :one
 INSERT INTO agent_steers (session, text)
 SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r

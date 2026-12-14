@@ -157,7 +157,8 @@ func (a *aside) tick(ctx context.Context) error {
 	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
 		return nil
 	}
-	// A root in no call is waiting on its model: unless that wait is a long
+	// A root in no call is, after its first step, waiting on its model (and
+	// before it, in neither, so not busy): unless that wait is a long
 	// one, it ends soon, and its tree's messages are read then. Nothing is
 	// read meanwhile. A delegate is waited on in a call of its root's, so
 	// none is busy while its root waits on its model. Any open call passes

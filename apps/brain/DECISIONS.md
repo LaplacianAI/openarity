@@ -2568,12 +2568,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   its own run, so one whose run reads soon holds up none behind it.
 
   A run waiting on its model counts as busy too, once it has waited 30 s
-  (`asideRequestAfter`). It waits from its step's start, and again from
+  (`asideModelWaitAfter`). It waits from its step's start, and again from
   its last call's result, until its response's calls are held; each usage
   starts the wait again, as another request may follow in the same step (a
   cut-off answer carried on, or the step's own request after a
   compaction's summary), so each request is measured on its own
-  (`busyCalls.inRequest`). Before, only calls counted, as a long request is
+  (`busyCalls.waitingOnModel`). Before, only calls counted, as a long request is
   often the run's last, writing the answer; but on 14 Dec a delegate spent
   one request of 6 minutes writing a 50,000-token tool call, and a message
   for it waited 3 minutes unanswered. A message during a long last request
