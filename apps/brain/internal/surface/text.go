@@ -91,31 +91,31 @@ func table(c component) string {
 
 // chart is a Chart's numbers in words, which a person reads where the
 // chart is not drawn: its title, with the unit, then a line a category.
-// Several series name each value.
+// Several series name each value. One whose lists do not resolve says its
+// title alone.
 func (s Surface) chart(c component) string {
-	head := oneLine(s.str(c.Title))
-	if u := oneLine(c.Unit); u != "" {
-		head = strings.TrimSpace(head + " (" + u + ")")
-	}
-	names, _ := s.categories(c)
-	values := make([][]float64, len(c.Series))
-	for i, sr := range c.Series {
-		values[i], _ = s.values(sr)
+	ch, ok := s.chartOf(c)
+	head := ch.Title
+	if ch.Unit != "" {
+		head = strings.TrimSpace(head + " (" + ch.Unit + ")")
 	}
 	var lines []string
 	if head != "" {
 		lines = append(lines, head)
 	}
-	for j, name := range names {
+	if !ok {
+		return strings.Join(lines, "\n")
+	}
+	for j, name := range ch.Categories {
 		var parts []string
-		for i, sr := range c.Series {
-			n := figure(values[i][j])
-			if len(c.Series) > 1 {
-				n = oneLine(sr.Name) + " " + n
+		for _, sr := range ch.Series {
+			n := figure(sr.Values[j])
+			if len(ch.Series) > 1 {
+				n = sr.Name + " " + n
 			}
 			parts = append(parts, n)
 		}
-		lines = append(lines, oneLine(name)+": "+strings.Join(parts, ", "))
+		lines = append(lines, name+": "+strings.Join(parts, ", "))
 	}
 	return strings.Join(lines, "\n")
 }

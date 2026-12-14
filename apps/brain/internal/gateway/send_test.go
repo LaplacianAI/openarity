@@ -1074,6 +1074,12 @@ type wholeRelay struct{ fileRelay }
 func (*wholeRelay) Name() string { return "whole" }
 func (*wholeRelay) WholeFiles()  {}
 
+// pictureRelay is a fileRelay whose chat shows a chart's picture.
+type pictureRelay struct{ fileRelay }
+
+func (*pictureRelay) Name() string   { return "pictures" }
+func (*pictureRelay) ShowsPictures() {}
+
 // keptFiles is the attachment store: its objects by team and key, and err for
 // every read.
 type keptFiles struct {
@@ -1158,6 +1164,37 @@ func TestAFileReplyCarriesItsFileAndItsCaption(t *testing.T) {
 	}
 	if rcv.got() != 1 || len(s.store.sent) != 1 || len(s.store.gaveUp)+len(s.store.retried) != 0 {
 		t.Errorf("posted %d, marks %+v %+v %+v", rcv.got(), s.store.sent, s.store.gaveUp, s.store.retried)
+	}
+}
+
+// A reply marked a picture is one for its provider only when the file is a
+// PNG, as sniffed when it was kept: the detail alone makes no file one.
+func TestAFileIsAPictureOnlyWhenMarkedAndAPNG(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		detail, media string
+		want          bool
+	}{
+		"a PNG marked a picture":  {`{"caption":"Spend","picture":true}`, "image/png", true},
+		"a PNG not marked":        {`{"caption":"Spend"}`, "image/png", false},
+		"a PDF marked a picture":  {`{"caption":"Spend","picture":true}`, "application/pdf", false},
+		"a JPEG marked a picture": {`{"picture":true}`, "image/jpeg", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, fr, _, row, _ := fileSending(t)
+			s.store.due[0].Detail = []byte(tc.detail)
+			f := s.store.files[row.ID]
+			f.MediaType = tc.media
+			s.store.files[row.ID] = f
+			if _, err := s.sender.Drain(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if len(fr.outs) != 1 || fr.outs[0].File.Picture != tc.want {
+				t.Errorf("outs %+v, want picture %v", fr.outs, tc.want)
+			}
+		})
 	}
 }
 

@@ -51,8 +51,10 @@ type fakeClient struct {
 	// as whatsmeow's does when the poll's secret is not known.
 	votes map[types.MessageID][][]byte
 	// uploads is what Upload was handed, and uploadErr fails it.
-	uploads   [][]byte
-	uploadErr error
+	uploads [][]byte
+	// uploadKinds is what each upload was given as: a document or an image.
+	uploadKinds []whatsmeow.MediaType
+	uploadErr   error
 	// uploadDeadline is the deadline Upload was handed, if any.
 	uploadDeadline time.Time
 	// groups is what GetGroupInfo answers by group, groupErr fails it, and
@@ -195,9 +197,10 @@ func (f *fakeClient) DecryptPollVote(_ context.Context, vote *events.Message) (*
 // UploadReader answers as WhatsApp's media server does, naming the upload
 // by the length it read, so a test can see the message names what was
 // uploaded.
-func (f *fakeClient) UploadReader(ctx context.Context, r io.Reader, _ io.ReadWriteSeeker, _ whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+func (f *fakeClient) UploadReader(ctx context.Context, r io.Reader, _ io.ReadWriteSeeker, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.uploadKinds = append(f.uploadKinds, kind)
 	if f.uploadErr != nil {
 		return whatsmeow.UploadResponse{}, f.uploadErr
 	}

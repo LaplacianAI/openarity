@@ -27,7 +27,12 @@ const (
 
 // showing is the tool, told to the person as reply is: the same tree, the
 // same limit, the same channel, with a ui event where reply writes a said one.
-type showing struct{ *replying }
+type showing struct {
+	*replying
+	// picture sends a chart's picture to a chat that takes one; nil where
+	// none goes.
+	picture *picturing
+}
 
 // Where a choice or a field can be answered, and where nobody could answer
 // one: a conversation the API or the CLI began has no chat to tap or type in,
@@ -101,6 +106,12 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 	if err != nil {
 		return "", fmt.Errorf("nothing was shown: %w", err)
 	}
+	// The picture first, so the chat shows the chart and then its words. A
+	// words reply that then fails leaves the picture queued alone, and a
+	// show tried again sends another: both only as the database fails.
+	if s.picture != nil {
+		s.picture.post(ctx, call, surf)
+	}
 	if err := s.told(ctx, seq, text, detail); err != nil {
 		return "", err
 	}
@@ -117,12 +128,12 @@ func (s showing) invoke(ctx context.Context, raw json.RawMessage) (string, error
 // has none: its page reads a run's answer, not the stream, so a surface
 // there would reach nobody. A replay holds a stand-in, as it does for reply:
 // called, it says so and shows nothing.
-func (b *Builder) showFor(run db.Run, says *replying) (agent.Tool, bool) {
+func (b *Builder) showFor(ctx context.Context, run db.Run, says *replying, files fileReach) (agent.Tool, bool) {
 	if b.replay {
-		return showing{&replying{run: run}}.tool(), true
+		return showing{replying: &replying{run: run}}.tool(), true
 	}
 	if says == nil || run.Builder {
 		return agent.Tool{}, false
 	}
-	return showing{says}.tool(), true
+	return showing{replying: says, picture: b.pictureFor(ctx, run, says, files)}.tool(), true
 }
