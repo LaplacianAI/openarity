@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -49,12 +50,17 @@ const (
 // from prompt (openPrompt), said and posted as reply says it. It is the
 // tree's first reply, so the quiet stretch starts from it.
 //
-// None is sent for a tree that has said anything: in the store, read before
-// the request and again before the post, or in this execution, as heard
-// says. Once it is sent, the loop is noted the line, which rides its next
-// request, and the model's first reply before then is not sent (reply's
-// openNotSent). Left open: a model that replies between the last look and
-// the post opens twice.
+// None is sent for a tree that has said anything: read before the request
+// and after it, cheaply in this execution (heard), and in the store as the
+// said event is written, under the tree's saying lock (replying.open), which
+// a model's reply is checked under too: the two are never both said. Once it
+// is sent, the loop is noted the line, which rides its next request, and the
+// model's reply from the step the line was said in is not sent (reply's
+// openNotSent).
+//
+// The request is not cut short when the run ends first: end cancels it. A
+// cancel between the said event and its post leaves the event, counted
+// among the tree's replies, and nothing posted.
 func (a *aside) open(ctx context.Context, prompt string, heard func() bool) error {
 	if heard() || a.lines.wrapped.Load() || a.lines.left.Load() < openCost {
 		return nil
@@ -70,13 +76,13 @@ func (a *aside) open(ctx context.Context, prompt string, heard func() bool) erro
 	if heard() {
 		return nil
 	}
-	if quiet, err := a.quiet(ctx); err != nil || !quiet {
-		return err
-	}
-	if err := a.saying.send(ctx, openCall, text); err != nil {
+	sent, err := a.saying.open(ctx, text, a.lines.stepNow.Load(), a.lines.stepNow.Load)
+	if err != nil {
 		return fmt.Errorf("sending the opening: %w", err)
 	}
-	a.saying.opened.Store(&openedLine{text: text, past: a.lines.pastFirst.Load})
+	if !sent {
+		return nil
+	}
 	if run := a.lines.held(); run != nil {
 		// A run that has ended has no request left to carry it.
 		_ = run.Note(fmt.Sprintf(openSent, text))
@@ -96,15 +102,20 @@ func (a *aside) quiet(ctx context.Context) (bool, error) {
 // isJoiner is a rune that joins or varies the one before it, which a clip
 // may leave dangling at the end.
 func isJoiner(r rune) bool {
-	return r == '‍' || unicode.Is(unicode.Variation_Selector, r)
+	return r == '\u200d' || unicode.Is(unicode.Variation_Selector, r)
 }
 
 // openPrompt is the conversation's last messages before the task, oldest
 // first, then the task. history is the conversation before the task's own
-// message.
+// message; only what the person and the agent said is read, not a tool's
+// result, a summary or a clearing mark.
 func openPrompt(input string, history []agent.Message) string {
 	var said []string
-	for _, m := range history {
+	for i := len(history) - 1; i >= 0 && len(said) < openHistory; i-- {
+		m := history[i]
+		if (m.Role != agent.RoleUser && m.Role != agent.RoleAssistant) || m.Compaction != nil || m.Clearing != nil {
+			continue
+		}
 		text := oneLine(m.Text())
 		if text == "" {
 			continue
@@ -115,12 +126,11 @@ func openPrompt(input string, history []agent.Message) string {
 		}
 		said = append(said, who+": "+clipTo(text, openHistoryMax))
 	}
-	said = said[max(len(said)-openHistory, 0):]
 
 	var b strings.Builder
 	if len(said) > 0 {
 		b.WriteString("Earlier in the conversation, oldest first:\n")
-		for _, s := range said {
+		for _, s := range slices.Backward(said) {
 			b.WriteString("- " + s + "\n")
 		}
 		b.WriteString("\n")

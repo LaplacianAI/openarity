@@ -499,10 +499,11 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	// A run a person's message started opens with a line, sent by the brain
 	// beside the loop once there is a loop to tell; one resumed by an
 	// answer, an approval or a restart has been heard from already. Its
-	// prompt is read before the loop has msgs; the last of them is the
-	// task's own message.
+	// prompt is read before the loop has msgs. For a run that is not
+	// resuming, begin ends msgs with the task's own message (firstMessage),
+	// which the prompt takes from row.Input instead.
 	opening := ""
-	if nudger.opens() && !resuming && len(msgs) > 0 {
+	if rec.beside != nil && nudger.opens() && !resuming && len(msgs) > 0 {
 		opening = openPrompt(row.Input, msgs[:len(msgs)-1])
 	}
 	run := runner.Start(runCtx, built.Spec, msgs, e.endpoint, rec.events)

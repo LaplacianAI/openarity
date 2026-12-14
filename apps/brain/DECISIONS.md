@@ -2421,8 +2421,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   open one in the same transaction (a partial unique index keeps one open);
   one statement cannot do both, since its insert is checked against the row
   before the update. Proposals follow their session's visibility.
-- **A run opens with a line before its work.** (Its step-1 note was removed
-  by "The brain sends the opening line itself", below.) #335 asked for an opening line
+- **A run opens with a line before its work.** #335 asked for an opening line
   only in reply's tool description, and on staging 3 of 148 multi-step runs
   in a week called reply at all: a person heard nothing until the answer or
   the 3-minute nudge. Two pieces now. The system prompt of a root that holds
@@ -2445,7 +2444,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Same scope as the nudge: the dashboard too, not a channel in events mode.
   Sending the model's own text written beside its first tool call was turned
   down: models often write none, and when they do it is as often a note to
-  themselves.
+  themselves. The step-1 note (`openingNote`) was later removed: see the
+  entry below.
 - **The brain sends the opening line itself.**
   - *Why.* The step-1 note above reached a staging run on 11 Dec after its
     first tool calls; the model called `remember` and `run_code`, delegated,
@@ -2459,21 +2459,30 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     said and posted as reply says it under the call `opening`, and is the
     tree's first reply, so the quiet stretch starts from it; side answers'
     count (`CountRunAsides`) leaves it out. The loop is noted the line as
-    sent, and reply answers the model's first reply before its second step
-    with "not sent" (`openNotSent`), uncounted, as step 1 runs beside the
-    opening and its system prompt still asks it to open. The step-1 note is
+    sent, and reply answers the model's first reply from the step the line
+    was posted in with "not sent" (`openNotSent`), uncounted, as that step
+    runs beside the opening and the system prompt still asks it to open.
+    Both checks run under the tree's saying lock, with the count and the
+    said event's write (`recordIf`), not across the post, so a slow post
+    still holds up no other reply: the opening goes only to a tree that has
+    said nothing, and the model's reply is bounced from the opening's said
+    event on, so the two are never both said. The step-1 note is
     gone; the system line stays, for when the request fails.
   - *When none.* A tree that has said anything, in the store (read before
-    the request and again before the post) or in this execution (the quiet
-    book's `heard`); a run wrapping up or short of budget; a failed, cut or
-    empty answer. Scope is the nudge's, plus side answers on, which
-    `cmd/brain` always wires (`WithAsides`).
+    the request and again under the saying lock) or in this execution (the
+    quiet book's `heard`); a run wrapping up or short of budget; a failed,
+    cut or empty answer; a run that ends first, whose request is cancelled.
+    Scope is the nudge's, plus side answers on, which `cmd/brain` always
+    wires (`WithAsides`); a client factory that fails turns both off.
   - *Cost.* One short request for every run a message starts, "hi" too: the
     brain cannot know a task's length before it starts, and a one-step
     answer reaches its person a few seconds after the line.
-  - *Left open.* A model that replies between the last look and the post
-    opens twice. Forcing the first call to be reply was turned down: the
-    API's tool choice is refused while a model thinks.
+  - *Left open.* A run cancelled between the opening's said event and its
+    post keeps the event, counted, with nothing posted; and a model reply
+    bounced while the opening's post was under way stays bounced if that
+    post then fails, as any failed post leaves its reply unsent. Forcing the first
+    call to be reply was turned down: the API's tool choice is refused while
+    a model thinks.
 
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer

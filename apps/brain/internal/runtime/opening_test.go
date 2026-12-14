@@ -1,10 +1,12 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,6 +105,12 @@ func TestWhatSendsNoOpening(t *testing.T) {
 			Finish:  agent.FinishLength,
 		}}, asks: true, failing: true},
 		{name: "says nothing", turn: answer("  ", 1, 1), asks: true, failing: true},
+		{name: "its tokens cannot be counted", turn: answer(openingText, 1, 1), asks: true, failing: true, setup: func(f *asideFixture) {
+			f.a.spend = func(context.Context, agent.UsageEvent) error { return errors.New("store down") }
+		}},
+		{name: "what the tree said cannot be read", turn: answer(openingText, 1, 1), failing: true, setup: func(f *asideFixture) {
+			f.rows.countErr = errors.New("store down")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAside(t, newScripted(tc.turn))
@@ -194,15 +202,55 @@ func TestAReplyAfterTheOpeningIsNotSentTwice(t *testing.T) {
 			t.Errorf("the second reply = %q, %v, said %d; want it sent", out, err, len(f.said))
 		}
 	})
-	t.Run("past the first step", func(t *testing.T) {
+	t.Run("a step after the one it was posted in", func(t *testing.T) {
 		f := newAside(t, newScripted(answer(openingText, 1, 1)))
 		if err := f.a.open(t.Context(), "task", notHeard); err != nil {
 			t.Fatal(err)
 		}
 		f.a.lines.stepped(1)
-		f.a.lines.stepped(2)
 		if out, err := invoke(f); err != nil || !strings.HasPrefix(out, "Sent.") || len(f.said) != 2 {
 			t.Errorf("reply = %q, %v, said %d; want it sent", out, err, len(f.said))
+		}
+	})
+	t.Run("posted late, in the second step", func(t *testing.T) {
+		f := newAside(t, newScripted(answer(openingText, 1, 1)))
+		f.a.lines.stepped(1)
+		f.a.lines.stepped(2)
+		if err := f.a.open(t.Context(), "task", notHeard); err != nil {
+			t.Fatal(err)
+		}
+		if out, _ := invoke(f); out != fmt.Sprintf(openNotSent, openingText) {
+			t.Errorf("a reply in the step it was posted in = %q, want it not sent", out)
+		}
+	})
+	t.Run("on the dashboard", func(t *testing.T) {
+		f := newAside(t, newScripted(answer(openingText, 1, 1)))
+		f.a.saying.toChannel = false
+		if err := f.a.open(t.Context(), "task", notHeard); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.said) != 1 || len(f.rows.posted) != 0 {
+			t.Errorf("said %+v, posted %+v; want the event alone", f.said, f.rows.posted)
+		}
+		if out, _ := invoke(f); out != fmt.Sprintf(openNotSent, openingText) {
+			t.Errorf("reply = %q, want it not sent", out)
+		}
+	})
+	t.Run("a reply sent first", func(t *testing.T) {
+		f := newAside(t, newScripted(answer(openingText, 1, 1)))
+		f.model.onCall = func() {
+			if out, err := invoke(f); err != nil || !strings.HasPrefix(out, "Sent.") {
+				t.Errorf("the model's own opening = %q, %v; want it sent", out, err)
+			}
+			f.rows.mu.Lock()
+			f.rows.said = int64(len(f.said))
+			f.rows.mu.Unlock()
+		}
+		if err := f.a.open(t.Context(), "task", notHeard); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.said) != 1 || f.said[0].ToolCallID == openCall {
+			t.Errorf("said %+v; want the model's own opening alone", f.said)
 		}
 	})
 	t.Run("the opening's post failed", func(t *testing.T) {
@@ -237,6 +285,26 @@ func TestTheOpeningStartsTheQuietStretch(t *testing.T) {
 	c.pass(time.Minute + time.Second)
 	if !isDue(t, n) {
 		t.Error("not nudged three minutes after the opening")
+	}
+}
+
+// The prompt reads what the person and the agent said, not a tool's result,
+// a summary or a clearing mark.
+func TestTheOpeningsPromptReadsOnlyWhatWasSaid(t *testing.T) {
+	history := []agent.Message{
+		userSaid("the person's words"),
+		{Role: agent.RoleTool, Content: []agent.Content{{Type: agent.ContentText, Text: "a tool's result"}}},
+		{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: "a summary"}}, Compaction: &agent.CompactionSummary{}},
+		{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: "a clearing"}}, Clearing: &agent.ClearingMark{}},
+	}
+	got := openPrompt("task", history)
+	if !strings.Contains(got, "They: the person's words") {
+		t.Errorf("the person's words are missing:\n%s", got)
+	}
+	for _, not := range []string{"a tool's result", "a summary", "a clearing"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the prompt reads %q:\n%s", not, got)
+		}
 	}
 }
 
@@ -369,6 +437,8 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 		{"its side request fails", "final", false, turn{err: errors.New("model down")}, 1, true},
 		{"resumed", "final", true, answer(openingText, 30, 8), 0, true},
 		{"showing each step", "events", false, answer(openingText, 30, 8), 0, false},
+		{"the run ends first", "final", false, turn{block: true}, 1, true},
+		{"side answers off", "final", false, answer(openingText, 30, 8), 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newExecFixture(t, nil)
@@ -379,6 +449,9 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 			side := newScripted(tc.side)
 			f.onAChannel(t, side)
 			f.mustExec(t, `UPDATE channels SET reply_mode = $1 WHERE team_id = $2`, tc.mode, f.team)
+			if tc.name == "side answers off" {
+				f.exec.asides = nil
+			}
 
 			f.mustExecute(t)
 
@@ -395,5 +468,31 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 				t.Errorf("the system prompt holds the opening line: %v, want %v", got, tc.wantLine)
 			}
 		})
+	}
+}
+
+// End to end: a model that opens as its system prompt asks, in the step the
+// brain's line went out in, is told its reply was not sent; the person gets
+// one opening, and the model's next request reads that it was not sent.
+func TestAModelOpeningAfterTheBrainIsNotSentTwice(t *testing.T) {
+	f := newExecFixture(t, nil)
+	said := make(chan struct{})
+	f.releaseOnceSaid(t, openCall, sync.OnceFunc(func() { close(said) }))
+	first := callTool("r1", ReplyToolName, `{"text":"I'll start by checking the ledger."}`)
+	first.release = said
+	f.model = newScripted(first, answer("Done.", 1, 1))
+	f.onAChannel(t, newScripted(answer(openingText, 30, 8)))
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	var n int
+	f.mustScan(t, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'said'`, []any{f.run}, &n)
+	if n != 1 {
+		t.Errorf("said %d times, want the opening once", n)
+	}
+	reqs := f.model.requests()
+	if len(reqs) != 2 || !strings.Contains(textOf(reqs[1].Messages), "Not sent: you have already told your person") {
+		t.Errorf("the request after the model's reply does not say it was not sent")
 	}
 }

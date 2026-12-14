@@ -142,9 +142,9 @@ type softLines struct {
 	// stepsBefore is the steps the run took in its earlier executions, set
 	// before it starts: its steps are numbered on from them (numbered).
 	stepsBefore int
-	// pastFirst is whether this execution's first step has passed, read
-	// beside the recorder (reply's bounce of a second opening).
-	pastFirst atomic.Bool
+	// stepNow is step, for what reads it beside the recorder: reply, which
+	// knows by it whether the model has read that the brain opened for it.
+	stepNow atomic.Int64
 	// wrote is the most one of the run's calls has written: what an answer
 	// is measured by, rather than the model's max_tokens, which is often far
 	// more than any answer and would wrap a run up with much of its budget
@@ -242,9 +242,7 @@ func (l *softLines) numbered(e agent.Event) agent.Event {
 // the ask would refuse its tools almost at once is never asked.
 func (l *softLines) stepped(step int) *wrapUpPayload {
 	l.step = step
-	if step > l.stepsBefore+1 {
-		l.pastFirst.Store(true)
-	}
+	l.stepNow.Store(int64(step))
 	if l.steps <= 2*stepsLeft-1 || step < l.steps-stepsLeft {
 		return nil
 	}

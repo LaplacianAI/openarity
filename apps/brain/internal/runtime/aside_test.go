@@ -35,6 +35,7 @@ type asideRows struct {
 	postErr   error
 	posted    []db.InsertSaidReplyParams
 	readErr   error
+	countErr  error
 }
 
 func (r *asideRows) CountRunAsides(context.Context, uuid.UUID) (int64, error) { return r.given, nil }
@@ -104,7 +105,7 @@ func (s *asideRows) InsertSaidReply(_ context.Context, arg db.InsertSaidReplyPar
 func (s *asideRows) CountSaidInTree(context.Context, uuid.UUID) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.said, nil
+	return s.said, s.countErr
 }
 
 type asideFixture struct {
