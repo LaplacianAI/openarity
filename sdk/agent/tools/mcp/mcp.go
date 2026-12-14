@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,7 +97,7 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 }
 
 // deepCopy is settings as JSON reads them back: nothing in it shared with
-// the caller's.
+// the caller's, and every number exactly as sent, a large integer included.
 func deepCopy(settings map[string]any) (map[string]any, error) {
 	if settings == nil {
 		return nil, nil
@@ -105,8 +106,11 @@ func deepCopy(settings map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
 	var out map[string]any
-	return out, json.Unmarshal(raw, &out)
+	err = d.Decode(&out)
+	return out, err
 }
 
 func transportFor(s Server) sdk.Transport {
@@ -187,14 +191,20 @@ func call(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name 
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	return read(ctx, keep, tool, res)
+	return readAnswer(ctx, keep, tool, res)
 }
 
 // MaxRawBytes is the most of a server's answer, as JSON, CallTool hands
 // back whole: a view is handed it, and a tool's files are in it, encoded,
-// so it is above what a run's call passes on of them (BytesPerCall) once
-// base64 has grown them by a third.
-const MaxRawBytes = 16 << 20
+// so it is what a run's call passes on of them (BytesPerCall) once base64
+// has grown them by a third, with room for the rest of the answer.
+// It is about 17 MiB.
+const MaxRawBytes = (BytesPerCall+2)/3*4 + rawRoom
+
+// rawRoom is MaxRawBytes' room past a run's files, in base64: the answer's
+// text, structured content and _meta, and files a run's call names rather
+// than passes on.
+const rawRoom = 4 << 20
 
 // ErrRawTooLarge is an answer CallTool will not hand back whole.
 var ErrRawTooLarge = errors.New("the tool's answer is too large to hand back whole")
@@ -235,7 +245,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	if len(raw) > MaxRawBytes {
 		return CallResult{}, fmt.Errorf("calling %s: %w: %d bytes, %d at most", name, ErrRawTooLarge, len(raw), MaxRawBytes)
 	}
-	out, err := read(ctx, s.server.Keep, s.server.toolName(name), res)
+	out, err := readAnswer(ctx, s.server.Keep, s.server.toolName(name), res)
 	return CallResult{Result: out, Raw: raw}, err
 }
 
@@ -254,9 +264,9 @@ func invoke(ctx context.Context, live *sdk.ClientSession, name string, args json
 	return res, nil
 }
 
-// read is a tool's answer as a run reads it, its files kept by keep under
-// tool, the run's name for it: a tool's own error is an error.
-func read(ctx context.Context, keep Keeper, tool string, res *sdk.CallToolResult) (agent.ToolResult, error) {
+// readAnswer is a tool's answer as a run reads it, its files kept by keep
+// under tool, the run's name for it: a tool's own error is an error.
+func readAnswer(ctx context.Context, keep Keeper, tool string, res *sdk.CallToolResult) (agent.ToolResult, error) {
 	if res.IsError {
 		text := textOf(res)
 		if text == "" {

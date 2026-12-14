@@ -73,7 +73,7 @@ func TestReaderRefuses(t *testing.T) {
 		"an id that is not a number": "id: x\nevent: step_started\ndata: {}\n\n",
 		"no id":                      "event: step_started\ndata: {}\n\n",
 		"data that is not an object": "id: 1\nevent: step_started\ndata: 3\n\n",
-		"a line too long":            "id: 1\nevent: custom\ndata: " + strings.Repeat("x", maxFrame+1) + "\n\n",
+		"a line too long":            "id: 1\nevent: custom\ndata: " + strings.Repeat("x", MaxFrame+1) + "\n\n",
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {

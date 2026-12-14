@@ -313,7 +313,8 @@ type UI struct {
 // call the server's tools from it. Server and Tool are the server's names.
 // CSP is what the server's page asks to reach, as it asked: a request, not a
 // grant, which a client allows only as far as its own rules do. It is an
-// object or absent: a writer leaves out one the server sent as anything else.
+// object or absent: a writer must leave out one the server sent as anything
+// else, and must leave out a Result that would take the frame past MaxFrame.
 type App struct {
 	ToolCallID string          `json:"tool_call_id"`
 	Agent      string          `json:"agent"`

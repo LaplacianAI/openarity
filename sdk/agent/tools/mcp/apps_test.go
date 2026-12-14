@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -77,6 +79,23 @@ func TestTheExtensionsSettingsAreCopiedWhole(t *testing.T) {
 	}
 }
 
+// A number is copied exactly as given, a large integer too, not rounded to
+// what a float holds. (A server reading it into a float rounds it itself,
+// so this is the copy alone.)
+func TestASettingsNumberIsCopiedExactly(t *testing.T) {
+	got, err := deepCopy(map[string]any{"n": int64(1)<<53 + 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"n":9007199254740993}` {
+		t.Errorf("copied as %s", raw)
+	}
+}
+
 // Settings that cannot be sent, as they do not encode as JSON, are refused
 // at Connect, naming the extension.
 func TestSettingsThatCannotBeSentAreRefused(t *testing.T) {
@@ -86,16 +105,16 @@ func TestSettingsThatCannotBeSentAreRefused(t *testing.T) {
 	}
 }
 
-// answerOf is what viewAnswer answers: its tool's own error, and how much
+// viewOpts is what viewAnswer answers with: its tool's own error, and how much
 // longer its text is.
-type answerOf struct {
+type viewOpts struct {
 	isError bool
 	pad     int
 }
 
 // viewAnswer is a tool answering with text, structured content and _meta,
 // as a tool with a screen does for its view.
-func viewAnswer(a answerOf) sdk.ToolHandler {
+func viewAnswer(a viewOpts) sdk.ToolHandler {
 	return func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{
 			Content:           []sdk.Content{&sdk.TextContent{Text: "3 open" + strings.Repeat(" ", a.pad)}},
@@ -119,7 +138,7 @@ type sentAnswer struct {
 func TestCallToolAnswersAsARunReadsItAndAsSent(t *testing.T) {
 	for name, bare := range map[string]bool{"prefixed": false, "bare": true} {
 		t.Run(name, func(t *testing.T) {
-			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(answerOf{})}), Bare: bare})
+			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(viewOpts{})}), Bare: bare})
 			c, err := s.CallTool(t.Context(), "count", json.RawMessage(`{}`))
 			if err != nil {
 				t.Fatal(err)
@@ -147,7 +166,7 @@ func TestCallToolAnswersAsARunReadsItAndAsSent(t *testing.T) {
 // A tool's own error is an error, as for a run, and the server's answer is
 // still handed back whole, so a view can show it.
 func TestCallToolHandsBackAToolsOwnError(t *testing.T) {
-	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(answerOf{isError: true})})})
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(viewOpts{isError: true})})})
 	c, err := s.CallTool(t.Context(), "count", nil)
 	if err == nil || err.Error() != "3 open" {
 		t.Errorf("err = %v, want the tool's text", err)
@@ -168,7 +187,7 @@ func TestCallToolHandsBackAToolsOwnError(t *testing.T) {
 // server does not offer (a name given prefixed is one), arguments that are
 // not an object, a call whose context has ended.
 func TestCallToolRefusesWhatCannotBeCalled(t *testing.T) {
-	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(answerOf{})})})
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "count", handler: viewAnswer(viewOpts{})})})
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	for name, tc := range map[string]struct {
@@ -194,13 +213,12 @@ func TestCallToolRefusesWhatCannotBeCalled(t *testing.T) {
 }
 
 // An answer past MaxRawBytes is not handed back, an error's or a success's,
-// and none of its files is kept; a run's call of the same tool, which hands
-// back no raw answer, is not held to it.
+// and none of its files is kept.
 func TestAnAnswerTooLargeIsNotHandedBack(t *testing.T) {
 	for name, isError := range map[string]bool{"a success": false, "an error": true} {
 		t.Run(name, func(t *testing.T) {
 			k := &fakeKeeper{}
-			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(answerOf{isError: isError, pad: MaxRawBytes})}), Keep: k})
+			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(viewOpts{isError: isError, pad: MaxRawBytes})}), Keep: k})
 			c, err := s.CallTool(t.Context(), "big", nil)
 			if !errors.Is(err, ErrRawTooLarge) {
 				t.Errorf("err = %v, want ErrRawTooLarge", err)
@@ -213,10 +231,25 @@ func TestAnAnswerTooLargeIsNotHandedBack(t *testing.T) {
 			}
 		})
 	}
-	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(answerOf{pad: MaxRawBytes})})})
+}
+
+// A run's call hands back no raw answer, so it is not held to MaxRawBytes.
+func TestARunsCallIsNotHeldToTheRawCap(t *testing.T) {
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(viewOpts{pad: MaxRawBytes})})})
 	got, err := find(t, s, "s__big")(t.Context(), nil)
-	if err != nil || !strings.HasPrefix(got, "3 open") {
-		t.Errorf("a run's call = %d bytes, %v", len(got), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, "3 open") {
+		t.Errorf("a run's call = %d bytes", len(got))
+	}
+}
+
+// The cap is above all a run's call passes on of a tool's files, once
+// base64 has grown them.
+func TestTheRawCapHoldsARunsFiles(t *testing.T) {
+	if n := base64.StdEncoding.EncodedLen(BytesPerCall); n >= MaxRawBytes {
+		t.Errorf("a run's %d bytes of files are %d in base64, MaxRawBytes is %d", BytesPerCall, n, MaxRawBytes)
 	}
 }
 
@@ -233,8 +266,11 @@ func TestWhatARunsCallPassesOnIsHandedBackWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Result.Attach) != 1 || len(c.Raw) < MaxImageBytes {
-		t.Errorf("attached %d, Raw %d bytes", len(c.Result.Attach), len(c.Raw))
+	if len(c.Result.Attach) != 1 {
+		t.Errorf("attached %d, want the image", len(c.Result.Attach))
+	}
+	if len(c.Raw) < MaxImageBytes {
+		t.Errorf("Raw is %d bytes, under the image", len(c.Raw))
 	}
 }
 
@@ -289,15 +325,14 @@ func TestAResourceIsReadWithItsMeta(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("read %d contents, want 2", len(got))
 	}
-	page, logo := got[0], got[1]
-	if page.URI != uri || page.MIMEType != "text/html;profile=mcp-app" || page.Text != "<p>hi</p>" || page.Blob != nil {
-		t.Errorf("page = %+v", page)
+	want := []ResourceContents{
+		{URI: uri, MIMEType: "text/html;profile=mcp-app", Text: "<p>hi</p>", Meta: json.RawMessage(`{"ui":{"csp":{"connectDomains":["https://api.example.com"]}}}`)},
+		{URI: uri + "#logo", MIMEType: "image/png", Blob: pngBytes},
 	}
-	if string(page.Meta) != `{"ui":{"csp":{"connectDomains":["https://api.example.com"]}}}` {
-		t.Errorf("page _meta = %s", page.Meta)
-	}
-	if logo.MIMEType != "image/png" || string(logo.Blob) != string(pngBytes) || logo.Text != "" || logo.Meta != nil {
-		t.Errorf("logo = %+v", logo)
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Errorf("content %d = %+v (meta %s)\nwant %+v", i, got[i], got[i].Meta, want[i])
+		}
 	}
 }
 

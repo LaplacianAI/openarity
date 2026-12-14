@@ -2,9 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -356,10 +356,23 @@ func TestTheSpecDescribesTheStreamCatalog(t *testing.T) {
 		}
 		// A field's values are held to the same enum and pattern on both
 		// sides, so a client validating by either takes the same frames.
+		// Each read through JSON, so YAML's values and JSON's compare alike
+		// and a list never equals a string that prints the same.
+		normal := func(v any) any {
+			raw, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out any
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
 		for field, w := range want.Properties {
 			g := got.Properties[field]
 			for _, rule := range []string{"enum", "pattern"} {
-				if fmt.Sprint(g[rule]) != fmt.Sprint(w[rule]) {
+				if !reflect.DeepEqual(normal(g[rule]), normal(w[rule])) {
 					t.Errorf("%s.%s has %s %v, the catalog's has %v", specName, field, rule, g[rule], w[rule])
 				}
 			}
