@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -32,7 +33,19 @@ type Server struct {
 	// Extensions are the MCP extensions the client says it supports when it
 	// connects, by id, each with its settings: a server may offer what an
 	// extension adds, such as a tool's screen, only to a client that says so.
+	// Each settings map is copied as Connect reads it; nil is {}. Naming any
+	// also drops the SDK's default that roots say when they change: this
+	// client lists none, and the protocol has deprecated them.
 	Extensions map[string]map[string]any
+}
+
+// toolName is the name a run knows the server's tool by: prefixed by the
+// server's, unless it is Bare.
+func (s Server) toolName(name string) string {
+	if s.Bare {
+		return name
+	}
+	return s.Name + "__" + name
 }
 
 type Session struct {
@@ -53,9 +66,13 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 	transport := transportFor(s)
 	var opts *sdk.ClientOptions
 	if len(s.Extensions) > 0 {
+		// Capabilities of our own replace the SDK's default, roots that say
+		// when they change; this client lists none, and the protocol has
+		// deprecated them (SEP-2577), so they are left at the SDK's bare
+		// roots.
 		caps := &sdk.ClientCapabilities{}
 		for id, settings := range s.Extensions {
-			caps.AddExtension(id, settings)
+			caps.AddExtension(id, maps.Clone(settings))
 		}
 		opts = &sdk.ClientOptions{Capabilities: caps}
 	}
@@ -122,10 +139,7 @@ func list(ctx context.Context, s Server, live *sdk.ClientSession) ([]agent.Tool,
 var wellFormed = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func convert(s Server, live *sdk.ClientSession, t *sdk.Tool) (agent.Tool, error) {
-	name := t.Name
-	if !s.Bare {
-		name = s.Name + "__" + t.Name
-	}
+	name := s.toolName(t.Name)
 	if !wellFormed.MatchString(name) {
 		return agent.Tool{}, fmt.Errorf(
 			"server %s offers %q, which is not a usable tool name once prefixed (%q)", s.Name, t.Name, name)
@@ -151,48 +165,65 @@ func schemaOf(t *sdk.Tool) json.RawMessage {
 }
 
 func call(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name string, args json.RawMessage) (agent.ToolResult, error) {
-	c, err := callTool(ctx, live, keep, tool, name, args)
+	c, err := callRaw(ctx, live, keep, tool, name, args, false)
 	return c.Result, err
 }
 
-// Called is a tool's answer twice: as a model reads it, and as the server
-// sent it.
-type Called struct {
+// MaxRawBytes is the most of a server's answer, as JSON, CallTool hands
+// back whole: a view is handed it, and a tool's files are in it, encoded.
+const MaxRawBytes = 4 << 20
+
+// ErrRawTooLarge is an answer CallTool will not hand back whole.
+var ErrRawTooLarge = errors.New("the tool's answer is too large to hand back whole")
+
+// CallResult is a tool's answer twice: as a model reads it, and as the
+// server sent it.
+type CallResult struct {
 	Result agent.ToolResult
 	// Raw is the server's CallToolResult as JSON, its content,
 	// structuredContent and _meta as given, for a host that shows the answer
 	// whole, such as an MCP App's view. Set whenever the server answered,
-	// its own error included.
+	// its own error included, within MaxRawBytes.
 	Raw json.RawMessage
 }
 
 // CallTool calls the server's tool by the name the server gives it, not
-// the prefixed one a run knows it by, and answers as a run's call does, with
-// the server's answer as sent beside it. A tool's own error is an error, as
-// for a run, with Raw set.
-func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessage) (Called, error) {
-	tool := name
-	if !s.server.Bare {
-		tool = s.name + "__" + name
-	}
-	return callTool(ctx, s.session, s.server.Keep, tool, name, args)
+// the prefixed one a run knows it by (one given prefixed is a tool the
+// server does not have), and answers as a run's call does, with the
+// server's answer as sent beside it. A tool's own error is an error, as for
+// a run, with Raw set; an answer past MaxRawBytes is ErrRawTooLarge, with
+// nothing handed back and no file kept.
+//
+// Any tool the server offers may be called: whether this caller may call
+// it, and whether the tool is offered to it, is the caller's to decide. A
+// Keep is handed the call's files as for a run's call, under the run's name
+// for the tool, with whatever ctx this caller passes, which may hold no run.
+func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessage) (CallResult, error) {
+	return callRaw(ctx, s.session, s.server.Keep, s.server.toolName(name), name, args, true)
 }
 
-func callTool(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name string, args json.RawMessage) (Called, error) {
+// callRaw calls a tool and reads its answer; with raw, it hands back the
+// answer as sent too.
+func callRaw(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, name string, args json.RawMessage, raw bool) (CallResult, error) {
 	arguments := map[string]any{}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {
-			return Called{}, fmt.Errorf("the arguments were not a JSON object: %w", err)
+			return CallResult{}, fmt.Errorf("the arguments were not a JSON object: %w", err)
 		}
 	}
 
 	res, err := live.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: arguments})
 	if err != nil {
-		return Called{}, fmt.Errorf("calling %s: %w", name, err)
+		return CallResult{}, fmt.Errorf("calling %s: %w", name, err)
 	}
-	raw, err := json.Marshal(res)
-	if err != nil {
-		return Called{}, fmt.Errorf("calling %s: its answer: %w", name, err)
+	var whole json.RawMessage
+	if raw {
+		if whole, err = json.Marshal(res); err != nil {
+			return CallResult{}, fmt.Errorf("calling %s: its answer: %w", name, err)
+		}
+		if len(whole) > MaxRawBytes {
+			return CallResult{}, fmt.Errorf("calling %s: %w: %d bytes, %d at most", name, ErrRawTooLarge, len(whole), MaxRawBytes)
+		}
 	}
 
 	if res.IsError {
@@ -200,19 +231,26 @@ func callTool(ctx context.Context, live *sdk.ClientSession, keep Keeper, tool, n
 		if text == "" {
 			text = "the tool reported an error and said nothing about it"
 		}
-		return Called{Raw: raw}, errors.New(text)
+		return CallResult{Raw: whole}, errors.New(text)
 	}
 	// Every file attached is named in the text, so empty text is no answer.
 	out := resultOf(ctx, keep, tool, res)
 	if out.Output == "" {
 		out.Output = "the tool returned no text content"
 	}
-	return Called{Result: out, Raw: raw}, nil
+	return CallResult{Result: out, Raw: whole}, nil
 }
 
-// Resource is one of the contents a server answers resources/read with:
-// its text or its bytes, and its _meta as given.
-type Resource struct {
+// MaxResourceBytes is the most ReadResource reads back, every content's
+// text and bytes together.
+const MaxResourceBytes = 8 << 20
+
+// ErrResourceTooLarge is a resource past MaxResourceBytes.
+var ErrResourceTooLarge = errors.New("the resource is too large to read")
+
+// ResourceContents is one of the contents a server answers resources/read
+// with: exactly one of its text or its bytes, and its _meta as given.
+type ResourceContents struct {
 	URI      string
 	MIMEType string
 	Text     string
@@ -221,18 +259,24 @@ type Resource struct {
 }
 
 // ReadResource reads a resource of the server by its URI, such as the page
-// a tool names as its screen.
-func (s *Session) ReadResource(ctx context.Context, uri string) ([]Resource, error) {
+// a tool names as its screen, its contents MaxResourceBytes at most. Which
+// URIs and types may be read is the caller's to decide; the result's own
+// _meta is not read.
+func (s *Session) ReadResource(ctx context.Context, uri string) ([]ResourceContents, error) {
 	res, err := s.session.ReadResource(ctx, &sdk.ReadResourceParams{URI: uri})
 	if err != nil {
 		return nil, fmt.Errorf("reading %s on %s: %w", uri, s.name, err)
 	}
-	out := make([]Resource, 0, len(res.Contents))
+	out := make([]ResourceContents, 0, len(res.Contents))
+	size := 0
 	for _, c := range res.Contents {
 		if c == nil {
 			continue
 		}
-		r := Resource{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text, Blob: c.Blob}
+		if size += len(c.Text) + len(c.Blob); size > MaxResourceBytes {
+			return nil, fmt.Errorf("reading %s on %s: %w: over %d bytes", uri, s.name, ErrResourceTooLarge, MaxResourceBytes)
+		}
+		r := ResourceContents{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text, Blob: c.Blob}
 		if len(c.Meta) > 0 {
 			if r.Meta, err = json.Marshal(c.Meta); err != nil {
 				return nil, fmt.Errorf("reading %s on %s: its _meta: %w", uri, s.name, err)

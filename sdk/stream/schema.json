@@ -272,22 +272,22 @@
         "app": { "type": "string", "description": "The ref a client names it by, to fetch its page and call its server's tools." },
         "server": { "type": "string", "description": "The MCP server, by name." },
         "tool": { "type": "string", "description": "The tool, by the server's own name." },
-        "page": { "type": "string", "description": "The page's SHA-256, hex." },
-        "csp": { "type": "object", "description": "The content security policy the page declared (MCP Apps' _meta.ui.csp), as declared." },
-        "input": { "type": "object", "description": "The call's arguments." },
-        "result": { "type": "object", "description": "The server's CallToolResult as it sent it." }
+        "page": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The page's SHA-256, hex." },
+        "csp": { "type": ["object", "null"], "description": "What the page asks to reach (MCP Apps' _meta.ui.csp), as the server asked: a request, not a grant, which a client allows only as far as its own rules do." },
+        "input": { "type": ["object", "null"], "description": "The call's arguments." },
+        "result": { "type": ["object", "null"], "description": "The server's CallToolResult as it sent it." }
       }
     },
     "app_called": {
       "type": "object",
-      "required": ["app", "tool", "by", "outcome"],
+      "required": ["app", "tool", "by", "status"],
       "properties": {
         "at": { "$ref": "#/$defs/envelope/properties/at" },
         "run_id": { "$ref": "#/$defs/envelope/properties/run_id" },
         "app": { "type": "string", "description": "The app's ref." },
         "tool": { "type": "string", "description": "The tool it called, by the server's own name." },
         "by": { "type": "string", "description": "The person it called it for, a user id." },
-        "outcome": { "type": "string", "enum": ["done", "failed"] }
+        "status": { "type": "string", "enum": ["done", "failed"], "description": "done: the server answered, its tool's own error included; failed: it did not. The call is the person's, so its envelope may name no run." }
       }
     },
     "custom": {

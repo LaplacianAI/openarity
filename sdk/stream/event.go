@@ -311,6 +311,8 @@ type UI struct {
 // and the call's input and the server's answer as it sent it, which the page
 // is handed. App is the ref a client names it by, to fetch the page and to
 // call the server's tools from it. Server and Tool are the server's names.
+// CSP is what the server's page asks to reach, as it asked: a request, not a
+// grant, which a client allows only as far as its own rules do.
 type App struct {
 	ToolCallID string          `json:"tool_call_id"`
 	Agent      string          `json:"agent"`
@@ -324,14 +326,25 @@ type App struct {
 }
 
 // AppCalled is a tool an app called on its server, for the conversation's
-// person (By, a user id): done, the server answered, or failed. The call is
-// the person's, not a run's, so it may come after the run has ended.
+// person (By, a user id), and how it went. The call is the person's, not a
+// run's, so it may come after the run has ended, and its envelope may name
+// no run.
 type AppCalled struct {
-	App     string `json:"app"`
-	Tool    string `json:"tool"`
-	By      string `json:"by"`
-	Outcome string `json:"outcome"`
+	App    string    `json:"app"`
+	Tool   string    `json:"tool"`
+	By     string    `json:"by"`
+	Status AppStatus `json:"status"`
 }
+
+// AppStatus is how an app's call went.
+type AppStatus string
+
+const (
+	// AppDone is a call the server answered, its tool's own error included.
+	AppDone AppStatus = "done"
+	// AppFailed is a call the server did not answer.
+	AppFailed AppStatus = "failed"
+)
 
 // Custom is an event the catalog has no kind for: a server's own, named.
 type Custom struct {

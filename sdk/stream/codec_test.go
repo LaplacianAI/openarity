@@ -44,7 +44,7 @@ func samples() []Event {
 			CSP:  json.RawMessage(`{"connectDomains":["https://api.example.com"]}`), Input: json.RawMessage(`{"team":"ops"}`),
 			Result: json.RawMessage(`{"content":[{"type":"text","text":"3 open"}],"structuredContent":{"open":3}}`),
 		},
-		AppCalled{App: "r1:9", Tool: "move_card", By: "u1", Outcome: "done"},
+		AppCalled{App: "r1:9", Tool: "move_card", By: "u1", Status: AppDone},
 		Custom{Name: "wrap_up", Value: json.RawMessage(`{"left":40}`)},
 	}
 }
