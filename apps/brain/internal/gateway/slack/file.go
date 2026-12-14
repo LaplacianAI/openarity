@@ -16,6 +16,9 @@ import (
 // three steps FileRequest builds. Reply builds none of them.
 func (provider) RepliesWithFiles() {}
 
+// ShowsPictures: a chart's picture is shown in the chat, Slack shows it inline, as any image uploaded.
+func (provider) ShowsPictures() {}
+
 // MaxFile is what a conversation keeps, 100 MiB: Slack itself takes far
 // larger files.
 func (provider) MaxFile() int64 { return 100 << 20 }

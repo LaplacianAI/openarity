@@ -467,13 +467,19 @@ func (s *Sender) fileOf(row db.ClaimDueRepliesRow) func(ctx context.Context) (*O
 		}
 		var detail struct {
 			Caption string `json:"caption"`
+			Picture bool   `json:"picture"`
 		}
 		if len(row.Detail) > 0 {
 			if err := json.Unmarshal(row.Detail, &detail); err != nil {
 				return nil, fmt.Errorf("%w: reading the file's caption: %w", ErrUnsendable, err)
 			}
 		}
-		out := &OutFile{Name: f.Filename, MediaType: f.MediaType, Caption: detail.Caption, Size: f.SizeBytes}
+		// Only a PNG is shown as a picture: the type is the one its bytes were
+		// sniffed as when kept, so a detail cannot make another file one.
+		out := &OutFile{
+			Name: f.Filename, MediaType: f.MediaType, Caption: detail.Caption, Size: f.SizeBytes,
+			Picture: detail.Picture && f.MediaType == "image/png",
+		}
 		out.open = func(ctx context.Context) (io.ReadCloser, error) {
 			r, err := s.objects.Open(ctx, f.TeamID, f.ObjectKey)
 			if err != nil {

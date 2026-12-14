@@ -15,7 +15,27 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   words, every number of a Chart included, and the dashboard ships in the
   brain's binary, so it knows every component the brain takes. A dashboard
   page left open across an upgrade shows a part it does not know as the
-  strings and numbers it holds, with "Reload to update".
+  strings and numbers it holds, with "Reload to update". On a chat that
+  shows pictures a Chart is also sent as a picture, before its words:
+  `internal/surface/chartpng` draws it in Go in the dashboard's light look,
+  `show` keeps it as the conversation's file and queues a `file` reply marked
+  a picture. Kept, not drawn by the sender, so the outbox's file path (leases,
+  retries, Slack's upload) carries it unchanged and a retry sends the same
+  bytes. The font is IBM Plex Sans Regular and Medium, IBM's unmodified TTFs
+  from the `@ibm/plex-sans@1.3.6` release (`fonts/complete/ttf`; SHA-256
+  b47ebd72… Regular, a494d5a6… Medium) under the OFL
+  (`chartpng/fonts/OFL.txt`). Its colours are BRAND.md's, and its numbers
+  read as the dashboard's: both apps' tests read BRAND.md's tables; a chart whose words hold a script it lacks gets
+  no picture rather than empty boxes, as a CJK font is about 10 MB a face. A
+  picture is never a file the run handed over: it does not count toward
+  send_file's ten. Only a surface's first Chart is drawn; any after it are
+  words. A provider is sent pictures only as a `PictureReplier` (Slack,
+  Telegram, WhatsApp): `custom` takes files, but its receiver could not tell
+  a picture from a file the run sent. Slack's upload is the one any file
+  takes, which Slack shows inline; Telegram's is `sendPhoto`, WhatsApp's an
+  image message. A picture is tried twice, as any file, so the words behind
+  it wait for two tries and the minute between them at most, each try held
+  to a file's upload deadline.
   Unknown components and fields are refused, every binding must resolve, and
   what is stored is re-encoded from what was checked, with hidden characters
   removed. It is given to every run that tells a person things: on a

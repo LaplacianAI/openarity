@@ -43,6 +43,27 @@ func TestAFileIsOnePartTheSocketReadsBack(t *testing.T) {
 	}
 }
 
+// A chart's picture is a file part marked a picture, which the socket reads
+// back as one, so it sends an image; a file is never marked.
+func TestAPicturePartReadsBackAsAPicture(t *testing.T) {
+	t.Parallel()
+
+	for _, picture := range []bool{true, false} {
+		f := &gateway.OutFile{Name: "chart.png", MediaType: "image/png", Size: 6, Picture: picture}
+		reqs, err := whatsapp.New().(gateway.Replier).Reply(gateway.Channel{}, fileOut(f), nil, time.Time{}) //nolint:errcheck // a Replier
+		if err != nil || len(reqs) != 1 {
+			t.Fatalf("Reply = %d requests, %v", len(reqs), err)
+		}
+		p, err := whatsapp.ReadPart(reqs[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.File == nil || p.File.Picture != picture {
+			t.Errorf("picture %v: file %+v", picture, p.File)
+		}
+	}
+}
+
 // A part is one thing: text, a poll or a file, and a file has a size and
 // is the request's stream, of that size.
 func TestAPartIsExactlyOneOfTextAPollAndAFile(t *testing.T) {

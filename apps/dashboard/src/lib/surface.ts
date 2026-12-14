@@ -229,26 +229,34 @@ function cellText(v: unknown): string {
  * are not lost on a page left open across an upgrade.
  */
 function wordsOf(c: Raw, data: Raw): string {
+  const budget = { left: WORDS_VISITS };
   return Object.entries(c)
     .filter(([k]) => k !== "id" && k !== "component")
-    .map(([, v]) => said(v, data, 0))
+    .map(([, v]) => said(v, data, 0, budget))
     .filter(Boolean)
     .join("\n");
 }
 
 /** Deeper than this a part's fields are not read further. */
 const WORDS_DEPTH = 4;
+/**
+ * The most values one part's words read, all its fields together: a data
+ * model can name one list from many places, so depth alone does not bound
+ * the walk. Past it the rest is left out; the part says to reload anyway.
+ */
+const WORDS_VISITS = 500;
 
-function said(v: unknown, data: Raw, depth: number): string {
-  if (depth > WORDS_DEPTH) return "";
+function said(v: unknown, data: Raw, depth: number, budget: { left: number }): string {
+  if (depth > WORDS_DEPTH || budget.left <= 0) return "";
+  budget.left -= 1;
   if (isObject(v) && typeof v["@path"] === "string") {
     const found = pointer(data, v["@path"]);
-    return Array.isArray(found) ? said(found, data, depth + 1) : cellText(found);
+    return Array.isArray(found) ? said(found, data, depth + 1, budget) : cellText(found);
   }
   const parts = Array.isArray(v) ? v : isObject(v) ? Object.values(v) : null;
   if (!parts) return cellText(v);
   return parts
-    .map((x) => said(x, data, depth + 1))
+    .map((x) => said(x, data, depth + 1, budget))
     .filter(Boolean)
     .join(Array.isArray(v) ? ", " : " ");
 }

@@ -65,6 +65,8 @@ describe("number and tick", () => {
   });
   it("never signs a zero", () => {
     expect(number(-0)).toBe("0");
+    expect(number(-0.001)).toBe("0");
+    expect(number(-0.005)).toBe("-0.01");
   });
   it("shortens an axis's labels while no two read alike", () => {
     expect(tickLabels([0, 25000, 50000])).toEqual(["0", "25K", "50K"]);

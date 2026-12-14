@@ -305,14 +305,20 @@ func TestAChartBreakingARuleIsRefused(t *testing.T) {
 		{"a value that is null", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[null]}]`), "item 1 of a list is null"},
 		{"values that are neither a list nor a pointer", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":5}]`), `want a list, or {"@path"`},
 		{"categories that are one string", chart(`"kind":"bar","categories":"a","series":[{"name":"s","values":[1]}]`), `want a list, or {"@path"`},
-		{"a value past 1e15", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1e16]}]`), "1e15 at most"},
-		{"a value far below zero", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[-1e308]}]`), "1e15 at most"},
-		{"a value past 1e15 from the data model", `{"components":[{"id":"root","component":"Chart","kind":"bar","categories":["a"],"series":[{"name":"s","values":{"@path":"/v"}}]}],"dataModel":{"v":[2e15]}}`, "1e15 at most"},
+		{"a value past 1e15", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1e16]}]`), "1e-9 to 1e15"},
+		{"a value far below zero", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[-1e308]}]`), "1e-9 to 1e15"},
+		{"a value past 1e15 from the data model", `{"components":[{"id":"root","component":"Chart","kind":"bar","categories":["a"],"series":[{"name":"s","values":{"@path":"/v"}}]}],"dataModel":{"v":[2e15]}}`, "1e-9 to 1e15"},
 		{"a blank category", chart(`"kind":"bar","categories":["a","  "],"series":[{"name":"s","values":[1,2]}]`), "one is blank"},
 		{"an empty category", chart(`"kind":"bar","categories":[""],"series":[{"name":"s","values":[1]}]`), "one is blank"},
 		{"two series one space apart", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1]},{"name":"s ","values":[2]}]`), "two series are called"},
 		{"a series name that forges a value", chart(`"kind":"bar","categories":["a"],"series":[{"name":"A 1, B","values":[1]},{"name":"A","values":[3]}]`), "no comma or colon"},
-		{"a series name with a colon", chart(`"kind":"bar","categories":["a"],"series":[{"name":"Mon: 5","values":[1]}]`), "no comma or colon"},
+		{"a series name with a colon beside another", chart(`"kind":"bar","categories":["a"],"series":[{"name":"Mon: 5","values":[1]},{"name":"b","values":[2]}]`), "no comma or colon"},
+		{"a series name with a comma that only looks like one", chart(`"kind":"bar","categories":["a"],"series":[{"name":"A 1，B","values":[1]},{"name":"A","values":[3]}]`), "no comma or colon"},
+		{"two series apart by inner spaces only", chart(`"kind":"bar","categories":["a"],"series":[{"name":"A B","values":[1]},{"name":"A  B","values":[2]}]`), "two series are called"},
+		{"a value too small to say", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[5e-324]}]`), "1e-9 to 1e15"},
+		{"a value just under the smallest", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[-9.9e-10]}]`), "1e-9 to 1e15"},
+		{"two categories alike", chart(`"kind":"bar","categories":["Mon","Mon"],"series":[{"name":"s","values":[1,2]}]`), "two categories are called"},
+		{"two categories alike as one line", chart(`"kind":"bar","categories":["Mon 1","Mon\n1"],"series":[{"name":"s","values":[1,2]}]`), "two categories are called"},
 		{"more values than categories", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s","values":[1,2]}]`), "one value each"},
 		{"fewer values than categories", chart(`"kind":"bar","categories":["a","b"],"series":[{"name":"s","values":[1]}]`), "one value each"},
 		{"a series with no values", chart(`"kind":"bar","categories":["a"],"series":[{"name":"s"}]`), "has no values"},
@@ -346,8 +352,16 @@ func TestAChartBreakingARuleIsRefused(t *testing.T) {
 }
 
 func TestAChartAtEveryCapIsTaken(t *testing.T) {
-	cats := strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("é", 200)+`",`, 50), ",")
-	vals := strings.TrimSuffix(strings.Repeat(`-1.5e3,`, 50), ",")
+	names := make([]string, 50)
+	values := make([]string, 50)
+	for i := range names {
+		names[i] = fmt.Sprintf(`"%s%02d"`, strings.Repeat("é", 198), i)
+		values[i] = "-1.5e3"
+	}
+	// The smallest and largest values taken, either side of zero, and zero.
+	values[0], values[1], values[2], values[3] = "1e-9", "-1e-9", "1e15", "0"
+	cats := strings.Join(names, ",")
+	vals := strings.Join(values, ",")
 	var ss []string
 	for i := range 4 {
 		ss = append(ss, fmt.Sprintf(`{"name":"%s%d","values":[%s]}`, strings.Repeat("n", 199), i, vals))
@@ -356,6 +370,14 @@ func TestAChartAtEveryCapIsTaken(t *testing.T) {
 		`","categories":[` + cats + `],"series":[` + strings.Join(ss, ",") + `]`)
 	if _, err := Parse([]byte(in), nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// One series is never named in its words, so its name may hold a comma.
+func TestASingleSeriesNameMayHoldAComma(t *testing.T) {
+	s := mustParse(t, chart(`"kind":"bar","categories":["a"],"series":[{"name":"Revenue, EU","values":[3]}]`))
+	if got := s.Plain(); got != "a: 3" {
+		t.Errorf("Plain = %q", got)
 	}
 }
 

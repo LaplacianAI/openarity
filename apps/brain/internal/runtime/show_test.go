@@ -57,10 +57,10 @@ func TestShowIsGivenWhereReplyReachesAPerson(t *testing.T) {
 // The builder's page reads a run's answer, not the stream: it shows nothing.
 func TestTheBuilderIsNotGivenShow(t *testing.T) {
 	b := &Builder{}
-	if _, ok := b.showFor(db.Run{Builder: true}, &replying{}); ok {
+	if _, ok := b.showFor(t.Context(), db.Run{Builder: true}, &replying{}, nil); ok {
 		t.Error("the builder was given show")
 	}
-	if _, ok := b.showFor(db.Run{}, &replying{}); !ok {
+	if _, ok := b.showFor(t.Context(), db.Run{}, &replying{}, nil); !ok {
 		t.Error("a run that tells its person things was not given show")
 	}
 }
@@ -387,7 +387,7 @@ func TestAChartLongerThanAMessageIsRefusedOnAChannelAndShownOnTheDashboard(t *te
 // The model is told a Chart's shape and its caps, as the catalogue checks them.
 func TestShowDescribesAChart(t *testing.T) {
 	d := tool(t, newReplyFixture(toDashboard).build(t), ShowToolName).Description
-	for _, want := range []string{"Chart {kind: bar", "series: [{name, values:", "at most 4 series and 50 categories"} {
+	for _, want := range []string{"Chart {kind: bar", "series: [{name, values:", "at most 4 series and 50 categories", "1e-9 to 1e15"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("description lacks %q:\n%s", want, d)
 		}

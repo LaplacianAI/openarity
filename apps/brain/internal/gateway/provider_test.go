@@ -411,17 +411,30 @@ type zeroLimit struct{ fileRelay }
 func (*zeroLimit) Name() string   { return "zero" }
 func (*zeroLimit) MaxFile() int64 { return 0 }
 
+// picturesNoFiles says its chat shows pictures and sends no files.
+type picturesNoFiles struct{ relay }
+
+func (*picturesNoFiles) Name() string   { return "nofiles" }
+func (*picturesNoFiles) ShowsPictures() {}
+
 func TestAFileReplierNamesWhatItTakes(t *testing.T) {
 	t.Parallel()
 
-	for name, p := range map[string]Provider{"no MaxFile": &noLimit{}, "a MaxFile of 0": &zeroLimit{}} {
+	for name, p := range map[string]Provider{
+		"no MaxFile": &noLimit{}, "a MaxFile of 0": &zeroLimit{}, "pictures and no files": &picturesNoFiles{},
+	} {
 		if _, err := NewRegistry(p); err == nil {
 			t.Errorf("a provider with %s was registered", name)
 		}
 	}
-	reg, err := NewRegistry(&relay{}, &fileRelay{most: 7}, &wholeRelay{})
+	reg, err := NewRegistry(&relay{}, &fileRelay{most: 7}, &wholeRelay{}, &pictureRelay{fileRelay{most: 7}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Only a provider that says its chat shows pictures is sent one, however
+	// many files the others take.
+	if !reg.Pictures("pictures") || reg.Pictures("filer") || reg.Pictures("whole") || reg.Pictures("relay") || reg.Pictures("nope") {
+		t.Error("Pictures does not follow the marker")
 	}
 	if reg.MaxFile("filer") != 7 || reg.MaxFile("relay") != 0 || reg.MaxFile("nope") != 0 {
 		t.Errorf("MaxFile = %d, %d, %d", reg.MaxFile("filer"), reg.MaxFile("relay"), reg.MaxFile("nope"))
