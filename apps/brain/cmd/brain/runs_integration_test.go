@@ -69,10 +69,20 @@ func (m *scriptedLLM) serve(w http.ResponseWriter, r *http.Request) {
 		Messages []struct {
 			Role string `json:"role"`
 		} `json:"messages"`
-		Stream bool `json:"stream"`
+		Stream bool  `json:"stream"`
+		Tools  []any `json:"tools"`
 	}
+	opening := bytes.Contains(raw, []byte("an agent about to start a task"))
 	if err := json.Unmarshal(raw, &req); err != nil || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 		http.Error(w, "not a chat completion", http.StatusBadRequest)
+		return
+	}
+	if len(req.Tools) == 0 && opening {
+		// The brain's own ask for a run's opening line (runtime/opening.go's
+		// system prompt), which is not what these tests are about: refused,
+		// so a run sends none, spends nothing on it and answers only with its
+		// answer. The runtime's tests cover the opening.
+		http.Error(w, "no opening in this script", http.StatusBadRequest)
 		return
 	}
 	results := 0

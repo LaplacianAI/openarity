@@ -131,7 +131,6 @@ func TestASmallLimitResumedHasOneStepAndNoWrapUp(t *testing.T) {
 
 // A step and a skipped step are numbered on from the steps before; nothing
 // else is touched, and a fresh run's, or no lines', are as the SDK gave them.
-// This execution's first step is the one after the steps before.
 func TestStepsAreNumberedOnFromTheStepsBefore(t *testing.T) {
 	t.Parallel()
 	on := &softLines{stepsBefore: 3}
@@ -148,12 +147,6 @@ func TestStepsAreNumberedOnFromTheStepsBefore(t *testing.T) {
 	} {
 		if got := c.lines.numbered(c.in); got != c.want {
 			t.Errorf("numbered(%+v) = %+v, want %+v", c.in, got, c.want)
-		}
-	}
-	for step, first := range map[int]bool{4: true, 1: false, 5: false} {
-		on.step = step
-		if on.firstStep() != first {
-			t.Errorf("step %d after 3: first %v, want %v", step, on.firstStep(), first)
 		}
 	}
 }

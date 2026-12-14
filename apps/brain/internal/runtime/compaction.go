@@ -140,9 +140,11 @@ type softLines struct {
 	// step.
 	steps int
 	// stepsBefore is the steps the run took in its earlier executions, set
-	// before it starts: its steps are numbered on from them (numbered), and
-	// this execution's first step is the one after them (firstStep).
+	// before it starts: its steps are numbered on from them (numbered).
 	stepsBefore int
+	// stepNow is step, for what reads it beside the recorder: reply, which
+	// knows by it whether the model has read that the brain opened for it.
+	stepNow atomic.Int64
 	// wrote is the most one of the run's calls has written: what an answer
 	// is measured by, rather than the model's max_tokens, which is often far
 	// more than any answer and would wrap a run up with much of its budget
@@ -235,17 +237,12 @@ func (l *softLines) numbered(e agent.Event) agent.Event {
 	return e
 }
 
-// firstStep is whether the latest step is this execution's first: a
-// resumed run's is the one after its earlier executions'.
-func (l *softLines) firstStep() bool {
-	return l.step-l.stepsBefore == 1
-}
-
 // stepped is called as each step starts. It returns the wrap-up to record
 // when this step is stepsLeft from the run's last. A run of so few steps that
 // the ask would refuse its tools almost at once is never asked.
 func (l *softLines) stepped(step int) *wrapUpPayload {
 	l.step = step
+	l.stepNow.Store(int64(step))
 	if l.steps <= 2*stepsLeft-1 || step < l.steps-stepsLeft {
 		return nil
 	}
@@ -266,17 +263,6 @@ func (l *softLines) nudge(ctx context.Context) {
 	}
 	run := l.held()
 	if run == nil {
-		return
-	}
-	// The first step of a run just asked something: the note rides the
-	// step's request when it has not left yet, else the one after its first
-	// tool calls. A run whose first step is its answer may end with the note
-	// unread, having answered. A note refused has a finished run behind it,
-	// which leaves the book: nothing to restore. A note carried is kept in
-	// the transcript; compaction may later fold it into a summary, long
-	// after the model has read it.
-	if l.firstStep() && l.nudger.claimOpening() {
-		_ = run.Note(openingNote)
 		return
 	}
 	gen, ok := l.nudger.due(ctx)
