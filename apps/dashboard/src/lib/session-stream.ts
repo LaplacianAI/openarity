@@ -552,16 +552,23 @@ export function questionsIn(c: Conversation, run: RunTurn): Question[] {
   return inTree(c, run, (r) => r.questions);
 }
 
+/** How far up a run's parents readerOf looks, so a cycle in bad data ends. */
+const MAX_RUN_DEPTH = 64;
+
 /**
  * The run a message sent now is left for, as the brain picks it (its
- * SteerTree query): the deepest running run, the newest at that depth, else
- * none. A message is handed up when its run ends unread, so this names the
- * run that reads it until then.
+ * SteerTree query in runs.sql): the deepest running run, then the newest,
+ * then the greatest id; none when nothing runs. A message is handed up when
+ * its run ends unread, so this names the run that reads it until then.
+ * Worked out here, as a steer is not linked to its message: it can differ
+ * from the brain's for a message left for one delegate before a deeper one
+ * started, for a run whose parent the stream never showed (depth 0 here),
+ * and by the stream's start times standing for the brain's creation times.
  */
 export function readerOf(c: Conversation): RunTurn | undefined {
   const depth = (r: RunTurn): number => {
     let d = 0;
-    for (let up = r.parent ? c.runs[r.parent] : undefined; up && d < 64; d++) {
+    for (let up = r.parent ? c.runs[r.parent] : undefined; up && d < MAX_RUN_DEPTH; d++) {
       up = up.parent ? c.runs[up.parent] : undefined;
     }
     return d;
@@ -571,9 +578,10 @@ export function readerOf(c: Conversation): RunTurn | undefined {
   for (const r of Object.values(c.runs)) {
     if (r.status !== "running") continue;
     const d = depth(r);
+    const newer = reader ? compareTimes(r.startedAt, reader.startedAt) : 0;
     if (
       d > deepest ||
-      (d === deepest && reader && compareTimes(r.startedAt, reader.startedAt) >= 0)
+      (d === deepest && reader && (newer > 0 || (newer === 0 && r.id > reader.id)))
     ) {
       reader = r;
       deepest = d;

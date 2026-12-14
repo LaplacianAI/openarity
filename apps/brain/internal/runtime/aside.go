@@ -165,9 +165,7 @@ func (a *aside) tick(ctx context.Context) error {
 	if !here {
 		return nil
 	}
-	_, inCall := root.oldest()
-	asked, asking := root.asking()
-	if !inCall && (!asking || a.now().Sub(asked) < a.askingFor) {
+	if _, inCall := root.oldest(); !inCall && !root.requestFor(a.now(), a.askingFor) {
 		return nil
 	}
 	read, err := a.store.UnreadSteers(ctx, db.UnreadSteersParams{RootID: a.run.ID, After: a.after})
@@ -256,8 +254,7 @@ func (a *aside) longBusy(run uuid.UUID) bool {
 	if began, inCall := calls.oldest(); inCall && now.Sub(began) >= a.busyFor {
 		return true
 	}
-	asked, asking := calls.asking()
-	return asking && now.Sub(asked) >= a.askingFor
+	return calls.requestFor(now, a.askingFor)
 }
 
 // handle notes ids as answered or given up, never asked again, and moves

@@ -113,6 +113,8 @@ export function ConversationView({
   surfaces?: Surfaces;
 }) {
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
+  // Who reads a message waiting now: one answer for every waiting message.
+  const reader = readerOf(c);
   return (
     <ol className="space-y-5">
       {c.order.map((e) =>
@@ -121,6 +123,7 @@ export function ConversationView({
             key={e.id}
             said={c.said[e.id] as Said}
             conversation={c}
+            reader={reader}
             people={people}
             files={files}
           />
@@ -244,18 +247,20 @@ function useClock(running: boolean): number {
 function SaidTurn({
   said: m,
   conversation: c,
+  reader: next,
   people,
   files,
 }: {
   said: Said;
   conversation: Conversation;
+  /** The run a message waiting now is left for (readerOf), if any runs. */
+  reader: RunTurn | undefined;
   people: People;
   files?: SentFiles;
 }) {
   const mine = people.me !== null && m.userId === people.me;
   const name = mine ? "You" : people.nameOf(m.userId);
   const reader = m.readBy ? c.runs[m.readBy] : undefined;
-  const next = m.pending ? readerOf(c) : undefined;
   return (
     <li data-message={m.id} className="space-y-1.5">
       <div className="rounded-lg bg-card px-4 py-3">
@@ -285,7 +290,7 @@ function SaidTurn({
           <Clock aria-hidden className="size-3.5 shrink-0 text-waiting" />
           <span>
             <span className="text-waiting">Waiting</span>
-            {next ? ` · ${next.agent} reads it after its current step` : null}
+            {next?.agent ? ` · ${next.agent} reads it after its current step` : null}
           </span>
         </p>
       ) : reader ? (

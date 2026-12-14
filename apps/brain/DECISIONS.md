@@ -2565,16 +2565,23 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   message within seconds. Rejected: the deepest running run (`SteerTree`'s
   pick now), as a message left for the root before it delegated waits for
   the root, however quick its delegate's steps. Each message is judged by
-  its own run, so one whose run reads soon holds up none behind it. A
-  run's model request counts as busy once it has run 30 s
-  (`asideRequestAfter`), from its step's start to its usage
-  (`busyCalls.asking`). Before, only calls did, as a long request is often
-  the run's last, writing the answer; but on 14 Dec a delegate spent one
-  request of 6 minutes writing a 50,000-token tool call, and a message for
-  it waited 3 minutes unanswered. A message during a long last request now
-  gets a side answer and then the answer, which is the lesser cost. 30 s,
-  not the call's 10, as most requests take 5 to 20 s with thinking, and a
-  root in a request shorter than that reads nothing beside it. Side answers start before a resume's
+  its own run, so one whose run reads soon holds up none behind it.
+
+  A run waiting on its model counts as busy too, once it has waited 30 s
+  (`asideRequestAfter`). It waits from its step's start, and again from
+  its last call's result, until its response's calls are held; each usage
+  starts the wait again, as another request may follow in the same step (a
+  cut-off answer carried on, or the step's own request after a
+  compaction's summary), so each request is measured on its own
+  (`busyCalls.inRequest`). Before, only calls counted, as a long request is
+  often the run's last, writing the answer; but on 14 Dec a delegate spent
+  one request of 6 minutes writing a 50,000-token tool call, and a message
+  for it waited 3 minutes unanswered. A message during a long last request
+  now gets a side answer and then the answer, the lesser cost. 30 s, not a
+  call's 10, as most requests take 5 to 20 s with thinking; a root in a
+  shorter one reads nothing beside it.
+
+  Side answers start before a resume's
   catch-up, which counts as one of the root's calls, so a message while a
   restart finishes a delegate is answered too. The recorder starts before
   the catch-up as well, and the catch-up writes the root's events through

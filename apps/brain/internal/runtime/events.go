@@ -89,13 +89,16 @@ type note struct {
 
 // busyCalls is when each tool call the run is making began, for a side
 // answer to know the run is busy in one: set as the recorder holds a call,
-// before its tool runs, and cleared at its result. asked is when the run's
-// model request began: set at each step's start, as its request is built,
-// and cleared at the request's usage, so zero between requests.
+// before its tool runs, and cleared at its result. requestSince is when the
+// run began waiting on its model, zero while it is in a call: set as a step
+// starts, as its request is built, and as its last call returns, as another
+// request follows; set again at each usage, since a request may follow it in
+// the same step (a cut-off answer carried on, a compaction's summary before
+// the step's own request); cleared as the response's calls are held.
 type busyCalls struct {
-	mu    sync.Mutex
-	asked time.Time
-	began map[string]time.Time
+	mu           sync.Mutex
+	requestSince time.Time
+	began        map[string]time.Time
 	// held is work outside the loop's calls (hold), by its own number.
 	held map[int]time.Time
 	next int
@@ -115,26 +118,40 @@ func (o *busyCalls) track(e agent.Event) {
 	// A script's calls are inside its own run_code call, which is the one
 	// that is busy.
 	switch e := e.(type) {
-	case agent.StepEvent:
-		o.asked = o.now()
-	case agent.UsageEvent:
-		o.asked = time.Time{}
+	case agent.StepEvent, agent.UsageEvent:
+		o.requestSince = o.now()
 	case agent.ToolCallEvent:
 		if e.ParentID == "" {
 			o.began[e.ID] = o.now()
+			o.requestSince = time.Time{}
 		}
 	case agent.ToolResultEvent:
-		delete(o.began, e.ID)
+		if _, open := o.began[e.ID]; open {
+			delete(o.began, e.ID)
+			if len(o.began) == 0 {
+				o.requestSince = o.now()
+			}
+		}
 	}
 }
 
-// asking is when the run's model request still out began; false is none.
-// A step whose request ends with no usage, as a failed one does, ends the
-// run, and the run's busy calls with it.
-func (o *busyCalls) asking() (time.Time, bool) {
+// inRequest is when the run began waiting on its model; false is a run in a
+// call, or one that has made no request yet. A run whose request fails ends,
+// and its busy calls with it.
+func (o *busyCalls) inRequest() (time.Time, bool) {
+	if o == nil {
+		return time.Time{}, false
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.asked, !o.asked.IsZero()
+	return o.requestSince, !o.requestSince.IsZero()
+}
+
+// requestFor is whether the run has been waiting on its model for at least
+// d, by now.
+func (o *busyCalls) requestFor(now time.Time, d time.Duration) bool {
+	since, waiting := o.inRequest()
+	return waiting && now.Sub(since) >= d
 }
 
 // hold counts work outside the loop's calls as one open call, until the

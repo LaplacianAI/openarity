@@ -35,9 +35,9 @@ const said = (id: string, text: string, pending = true): SessionEvent => ({
     ...(pending ? { state: "pending" as const } : {}),
   },
 });
-const started = (run: string, agent = "hub", parent?: string): SessionEvent => ({
+const started = (run: string, agent = "hub", parent?: string, when = at): SessionEvent => ({
   kind: "run_started",
-  data: { at, run_id: run, agent, ...(parent ? { parent_run_id: parent } : {}) },
+  data: { at: when, run_id: run, agent, ...(parent ? { parent_run_id: parent } : {}) },
 });
 const step = (run: string, s: number): SessionEvent => ({
   kind: "step_started",
@@ -354,11 +354,35 @@ describe("readerOf", () => {
     );
     expect(ran(envs)?.agent).toBe("hub");
   });
-  it("is the newest of two at the same depth", () => {
-    const later = { ...started("r3", "ledger", "r1") } as SessionEvent;
-    if (later.kind === "run_started") later.data = { ...later.data, at: "2026-11-13T10:00:05Z" };
-    const envs = frames(started("r1", "hub"), started("r2", "billing", "r1"), later);
-    expect(ran(envs)?.agent).toBe("ledger");
+  it("is the newest of two at the same depth, whichever came first in the stream", () => {
+    const later = "2026-11-13T10:00:05Z";
+    expect(
+      ran(
+        frames(
+          started("r1", "hub"),
+          started("r2", "billing", "r1"),
+          started("r3", "ledger", "r1", later),
+        ),
+      )?.agent,
+    ).toBe("ledger");
+    expect(
+      ran(
+        frames(
+          started("r1", "hub"),
+          started("r3", "ledger", "r1", later),
+          started("r2", "billing", "r1"),
+        ),
+      )?.agent,
+    ).toBe("ledger");
+  });
+  it("is the greatest id of two started at once, as the brain breaks the tie", () => {
+    for (const order of [
+      ["ra", "rb"],
+      ["rb", "ra"],
+    ]) {
+      const envs = frames(started("r1", "hub"), ...order.map((id) => started(id, id, "r1")));
+      expect(ran(envs)?.id).toBe("rb");
+    }
   });
 });
 
