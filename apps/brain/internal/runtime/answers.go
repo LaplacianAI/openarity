@@ -34,9 +34,10 @@ const delegatesAtOnce = patterns.CallsAtOnce
 // slots free, and returns once every one it started has ended. Once one
 // fails, or ctx ends, it starts no more: those started run on under ctx, as
 // cutting a delegate off mid-call would leave it running with no worker until
-// the reap. Its error is the first failure; else ctx's cause, if ctx ended;
-// else nil.
-func eachAtOnce(ctx context.Context, n int, each func(i int) error) error {
+// the reap. Its error is the first failure, as each returned it: each names
+// its own. Else, if ctx ended, ctx's cause, after what: some may never have
+// started, and none names the run. Else nil.
+func eachAtOnce(ctx context.Context, what string, n int, each func(i int) error) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(delegatesAtOnce)
 	for i := range n {
@@ -53,7 +54,7 @@ func eachAtOnce(ctx context.Context, n int, each func(i int) error) error {
 		return err
 	}
 	if ctx.Err() != nil {
-		return context.Cause(ctx)
+		return fmt.Errorf("%s: %w", what, context.Cause(ctx))
 	}
 	return nil
 }
@@ -80,7 +81,7 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 		return nil, nil, fmt.Errorf("reading which of run %s's delegates its worker left: %w", row.ID, err)
 	}
 	// The message each orphan's report goes in, if its call is open: one
-	// child per call, the first started.
+	// child per call, the first by row.
 	type answers struct {
 		at     int
 		inCall bool
@@ -96,7 +97,7 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 		written []int
 	)
 	reports := make([]string, len(orphans)) // by orphan, not by which ends first
-	failed := eachAtOnce(ctx, len(orphans), func(i int) error {
+	failed := eachAtOnce(ctx, fmt.Sprintf("carrying on run %s's delegates", row.ID), len(orphans), func(i int) error {
 		said, ok, err := e.carry(ctx, row, orphans[i], l)
 		if err != nil || !ok {
 			return err
@@ -112,10 +113,6 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 		written = append(written, calls[i].at)
 		return nil
 	})
-	// A child's failure says which it was already; a cancel says nothing.
-	if failed != nil && ctx.Err() != nil {
-		failed = fmt.Errorf("carrying on run %s's delegates: %w", row.ID, failed)
-	}
 	if len(written) > 0 {
 		// Kept even when the run ends here: a child carried on to its end
 		// is never listed again, so a report not kept is lost.
@@ -217,7 +214,7 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 		return caught{}, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
 	}
 	reports := make([]string, len(children)) // by child, not by which ends first
-	err = eachAtOnce(ctx, len(children), func(i int) error {
+	err = eachAtOnce(ctx, fmt.Sprintf("taking back run %s's delegates", row.ID), len(children), func(i int) error {
 		got, err := e.adopt(ctx, children[i], l)
 		if err != nil {
 			return err
@@ -225,9 +222,6 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 		reports[i] = reportOf(ctx, e.store, got)
 		return nil
 	})
-	if err != nil && ctx.Err() != nil {
-		err = fmt.Errorf("taking back run %s's delegates: %w", row.ID, err)
-	}
 	if err != nil {
 		return caught{}, err
 	}

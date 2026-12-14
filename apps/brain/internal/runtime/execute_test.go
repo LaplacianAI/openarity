@@ -2366,7 +2366,8 @@ func TestADelegationIntoAFullTreeStartsNothing(t *testing.T) {
 // waits until together of them have arrived, or meetWithin passes, and then a
 // while longer, so as many as can be at work at once are: most is together
 // when the limit is together, more when it is more, and less, after
-// meetWithin, when it is less.
+// meetWithin, when it is less. It counts Complete only: a loop that streamed
+// would leave most at 0, and the tests that read it fail.
 type peaking struct {
 	agent.ModelClient
 	when     string
@@ -2411,12 +2412,13 @@ func (p *peaking) Complete(ctx context.Context, req agent.Request) (agent.Respon
 	return p.ModelClient.Complete(ctx, req)
 }
 
-// Six delegate calls in one turn run delegatesAtOnce at a time, the SDK's
-// batch, and each answers its own call, in call order.
-func TestSixDelegatesInOneTurnRunFourAtATime(t *testing.T) {
+// More delegate calls in one turn than delegatesAtOnce, the SDK's batch, run
+// that many at a time, and each answers its own call, in call order.
+func TestMoreDelegatesInOneTurnThanRunAtOnceWaitForASlot(t *testing.T) {
+	asked := delegatesAtOnce + 2
 	var calls []agent.ToolCall
 	turns := []turn{}
-	for i := range 6 {
+	for i := range asked {
 		calls = append(calls, agent.ToolCall{
 			ID: fmt.Sprintf("call_%d", i+1), Name: DelegateToolName,
 			Arguments: json.RawMessage(fmt.Sprintf(`{"agent":"billing","objective":"Refund order %d.","output":"The refund id."}`, 4410+i)),
@@ -2427,7 +2429,7 @@ func TestSixDelegatesInOneTurnRunFourAtATime(t *testing.T) {
 		Finish:  agent.FinishToolCalls,
 		Usage:   agent.Usage{InputTokens: 10, OutputTokens: 5},
 	}})
-	for range 6 {
+	for range asked {
 		turns = append(turns, answer("re_1", 1, 1))
 	}
 	turns = append(turns, answer("refunded all", 1, 1))
@@ -2455,7 +2457,10 @@ func TestSixDelegatesInOneTurnRunFourAtATime(t *testing.T) {
 			order = append(order, m.ToolCallID)
 		}
 	}
-	want := []string{"call_1", "call_2", "call_3", "call_4", "call_5", "call_6"}
+	var want []string
+	for _, c := range calls {
+		want = append(want, c.ID)
+	}
 	if !slices.Equal(order, want) {
 		t.Errorf("results in order %q, want the calls' %q", order, want)
 	}

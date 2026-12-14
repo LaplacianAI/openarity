@@ -739,16 +739,18 @@ func TestEachTreeHoldsItsOwnLimitUnderLoad(t *testing.T) {
 	t.Parallel()
 	const (
 		limit   = 50
-		before  = 48 // runs each tree has: the root and 47 children
-		asked   = 6  // delegates each tree asks for at once
-		trees   = 2
-		started = limit - before
-		refused = asked - started
+		before  = 48             // runs each tree has: the root and 47 children
+		asked   = 6              // delegates each tree asks for at once
+		admits  = limit - before // each tree's starts that fit
+		refused = asked - admits
+		within  = 30 * time.Second
 	)
+	teams := []string{"north", "south"}
+	trees := len(teams)
 	s := queryStore(t)
 	var roots []db.Run
 	agents := map[uuid.UUID]uuid.UUID{}
-	for _, team := range []string{"north", "south"} {
+	for _, team := range teams {
 		f := newRunFixture(t, s, team)
 		root := createRun(t, s, f)
 		claim(t, s, root.ID, "w1")
@@ -791,8 +793,8 @@ func TestEachTreeHoldsItsOwnLimitUnderLoad(t *testing.T) {
 			if o.full {
 				refusals[o.root]++
 			}
-		case <-time.After(30 * time.Second):
-			t.Fatal("starts still waiting after 30s: the trees' locks held each other up")
+		case <-time.After(within):
+			t.Fatalf("starts still waiting after %s: the trees' locks held each other up", within)
 		}
 	}
 	for _, root := range roots {
