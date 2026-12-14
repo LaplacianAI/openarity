@@ -296,10 +296,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	say, says, saying := b.replyFor(run, l, reach)
 	built.saying = saying
-	show, shows, err := b.showFor(ctx, run, saying)
-	if err != nil {
-		return Built{}, err
-	}
+	show, shows := b.showFor(ctx, run, saying)
 	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern)
 	if cannotAsk != nil {
 		built.Unavailable = append(built.Unavailable, *cannotAsk)

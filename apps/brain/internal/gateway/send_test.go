@@ -1074,6 +1074,12 @@ type wholeRelay struct{ fileRelay }
 func (*wholeRelay) Name() string { return "whole" }
 func (*wholeRelay) WholeFiles()  {}
 
+// pictureRelay is a fileRelay whose chat shows a chart's picture.
+type pictureRelay struct{ fileRelay }
+
+func (*pictureRelay) Name() string   { return "pictures" }
+func (*pictureRelay) ShowsPictures() {}
+
 // keptFiles is the attachment store: its objects by team and key, and err for
 // every read.
 type keptFiles struct {

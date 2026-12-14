@@ -5,7 +5,8 @@
 // It draws only what it can draw truly. Text in a script IBM Plex Sans does
 // not hold (Chinese, Devanagari, an emoji) would come out as empty boxes, so
 // such a chart is refused with ErrText and the chat sends its words alone.
-// The same chart always makes the same bytes.
+// The same chart makes the same bytes on one machine; on another CPU an
+// anti-aliased edge may round a step differently.
 package chartpng
 
 import (
@@ -126,8 +127,13 @@ func load() (faces, error) {
 	return fs, nil
 }
 
+// drawing holds the pictures being drawn at once to two: a chart at its
+// caps is about 35 MB of pixels while it is drawn, and a worker runs many
+// runs.
+var drawing = make(chan struct{}, 2)
+
 // PNG is the chart as a picture. ErrText if its words hold a character the
-// font cannot draw.
+// font cannot draw. A third drawing waits for one of two to finish.
 func PNG(c surface.Chart) ([]byte, error) {
 	fs, err := load()
 	if err != nil {
@@ -136,6 +142,8 @@ func PNG(c surface.Chart) ([]byte, error) {
 	if !drawable(fs.text, c) {
 		return nil, ErrText
 	}
+	drawing <- struct{}{}
+	defer func() { <-drawing }()
 	p := &picture{c: c, fs: fs}
 	img := p.draw()
 	var b bytes.Buffer

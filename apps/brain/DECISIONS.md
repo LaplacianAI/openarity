@@ -21,11 +21,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   `show` keeps it as the conversation's file and queues a `file` reply marked
   a picture. Kept, not drawn by the sender, so the outbox's file path (leases,
   retries, Slack's upload) carries it unchanged and a retry sends the same
-  bytes. The font is IBM Plex Sans, IBM's unmodified TTFs under the OFL
+  bytes. The font is IBM Plex Sans Regular and Medium, IBM's unmodified TTFs
+  from the `@ibm/plex-sans@1.3.6` release (`fonts/complete/ttf`; SHA-256
+  b47ebd72… Regular, a494d5a6… Medium) under the OFL
   (`chartpng/fonts/OFL.txt`); a chart whose words hold a script it lacks gets
   no picture rather than empty boxes, as a CJK font is about 10 MB a face. A
   picture is never a file the run handed over: it does not count toward
-  send_file's ten.
+  send_file's ten. Only a surface's first Chart is drawn; any after it are
+  words. A provider is sent pictures only as a `PictureReplier` (Slack,
+  Telegram, WhatsApp): `custom` takes files, but its receiver could not tell
+  a picture from a file the run sent. Slack's upload is the one any file
+  takes, which Slack shows inline; Telegram's is `sendPhoto`, WhatsApp's an
+  image message. A picture is tried twice, as any file, so the words behind
+  it wait a minute at most.
   Unknown components and fields are refused, every binding must resolve, and
   what is stored is re-encoded from what was checked, with hidden characters
   removed. It is given to every run that tells a person things: on a

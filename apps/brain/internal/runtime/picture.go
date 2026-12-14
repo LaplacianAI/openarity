@@ -92,24 +92,30 @@ func captionFor(c surface.Chart) string {
 }
 
 // pictureFor is how show sends a chart's picture for run, or nil: only to
-// a channel whose provider takes files, for a run that posts to it, with
-// somewhere to keep the picture.
-func (b *Builder) pictureFor(ctx context.Context, run db.Run, says *replying) (*picturing, error) {
+// a channel whose chat shows pictures, for a run that posts to it, with
+// somewhere to keep the picture. Where the files can go not being read
+// leaves the words alone, logged: a picture is never worth a run.
+func (b *Builder) pictureFor(ctx context.Context, run db.Run, says *replying) *picturing {
 	if says == nil || !says.toChannel || b.files == nil || b.sends == nil ||
-		b.sends.Store == nil || b.sends.MaxFile == nil || b.sends.Logger == nil {
-		return nil, nil
+		b.sends.Store == nil || b.sends.MaxFile == nil || b.sends.Pictures == nil || b.sends.Logger == nil {
+		return nil
 	}
 	reach, err := b.sends.Store.GetSessionFileReach(ctx, run.SessionID)
 	if err != nil {
-		return nil, fmt.Errorf("reading where the conversation's files can go: %w", err)
+		b.sends.Logger.WarnContext(ctx, "a run's charts will be sent as words alone: where its files go was not read",
+			"run", run.ID, "err", err.Error())
+		return nil
 	}
-	if reach.Streamed || !reach.Postable || !run.ReplyToChannel || b.sends.MaxFile(reach.Provider) <= 0 {
-		return nil, nil
+	if reach.Streamed || !reach.Postable || !run.ReplyToChannel ||
+		b.sends.MaxFile(reach.Provider) <= 0 || !b.sends.Pictures(reach.Provider) {
+		return nil
 	}
+	// The keeper's keep, which logs nothing: a picture not kept is logged
+	// once, by post.
 	keeper := b.files.keeperFor(run)
-	p := &picturing{run: run, keep: keeper.Keep, queue: b.sends.Store.InsertFileReply, logger: b.sends.Logger, draw: b.pictureDraw}
+	p := &picturing{run: run, keep: keeper.keep, queue: b.sends.Store.InsertFileReply, logger: b.sends.Logger, draw: b.pictureDraw}
 	if b.kickFile != nil {
 		p.kick = func(call string) { b.kickFile(run.ID, call) }
 	}
-	return p, nil
+	return p
 }

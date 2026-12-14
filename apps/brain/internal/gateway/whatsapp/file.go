@@ -10,6 +10,9 @@ import (
 // chart's picture an image, uploaded and sent by the socket like any part.
 func (provider) RepliesWithFiles() {}
 
+// ShowsPictures: a chart's picture is shown in the chat, sent as an image message.
+func (provider) ShowsPictures() {}
+
 // MaxFile is what a conversation keeps, 100 MiB: WhatsApp takes documents
 // far larger.
 func (provider) MaxFile() int64 { return 100 << 20 }

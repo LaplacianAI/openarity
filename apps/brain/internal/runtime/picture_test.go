@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -35,7 +34,10 @@ func newPictureFixture(t *testing.T) *pictureFixture {
 	f.sends = &fileSends{fakeStore: f.fixture.store, reach: db.GetSessionFileReachRow{Provider: "telegram", Postable: true}, inserted: 1}
 	logger := slog.New(slog.NewTextHandler(f.log, nil))
 	f.builder.WithToolFiles(ToolFiles{Store: f.rows, Objects: f.objects, Logger: logger})
-	f.builder.WithFileSends(FileSends{Store: f.sends, MaxFile: func(string) int64 { return 50_000_000 }, Logger: logger})
+	f.builder.WithFileSends(FileSends{
+		Store: f.sends, MaxFile: func(string) int64 { return 50_000_000 },
+		Pictures: func(p string) bool { return p == "telegram" }, Logger: logger,
+	})
 	f.builder.kickFile = func(_ uuid.UUID, call string) { f.kicked = append(f.kicked, call) }
 	f.before = -1
 	f.store.block = func(db.InsertSaidReplyParams) { f.before = f.sends.written() }
@@ -128,7 +130,7 @@ func TestNoPictureWhereThereIsNoChartToDraw(t *testing.T) {
 }
 
 // A picture not drawn, kept or queued leaves the words to say the chart:
-// show still shows it, and the failure is logged, not told the model.
+// show still shows it, and the failure is logged once, not told the model.
 func TestAPictureThatFailsLeavesTheWords(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mutate func(f *pictureFixture)
@@ -149,8 +151,9 @@ func TestAPictureThatFailsLeavesTheWords(t *testing.T) {
 			if len(f.store.replies) != 1 || len(f.kicked) != 0 {
 				t.Errorf("words %d, kicked %v", len(f.store.replies), f.kicked)
 			}
-			if log := f.log.String(); !strings.Contains(log, "a chart's picture was not sent") || !strings.Contains(log, tc.want) {
-				t.Errorf("log %q, want %q", log, tc.want)
+			if log := f.log.String(); !strings.Contains(log, "a chart's picture was not sent") || !strings.Contains(log, tc.want) ||
+				strings.Count(log, "level=WARN") != 1 {
+				t.Errorf("log %q, want %q once", log, tc.want)
 			}
 		})
 	}
@@ -180,7 +183,9 @@ func TestOnlyAChannelThatTakesFilesIsSentAPicture(t *testing.T) {
 		"a provider sending no files": func(f *pictureFixture) {
 			f.builder.sends.MaxFile = func(string) int64 { return 0 }
 		},
-		"nowhere to keep it": func(f *pictureFixture) { f.builder.files = nil },
+		"nowhere to keep it":                     func(f *pictureFixture) { f.builder.files = nil },
+		"a channel whose chat shows no pictures": func(f *pictureFixture) { f.sends.reach.Provider = "custom" },
+		"no word of which chats show pictures":   func(f *pictureFixture) { f.builder.sends.Pictures = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPictureFixture(t)
@@ -195,11 +200,18 @@ func TestOnlyAChannelThatTakesFilesIsSentAPicture(t *testing.T) {
 	}
 }
 
-// Where the files can go not being read fails the build, as send_file's does.
-func TestAFileReachNotReadFailsTheBuild(t *testing.T) {
+// Where the files can go not being read sends the chart's words alone, and
+// says so in the log, rather than failing the run's build.
+func TestAFileReachNotReadSendsTheWordsAlone(t *testing.T) {
 	f := newPictureFixture(t)
 	f.sends.reachErr = errors.New("the database is down")
-	if _, _, err := f.builder.showFor(context.Background(), f.run, &replying{run: f.run, toChannel: true}); err == nil {
-		t.Error("showFor = nil, want the read's error")
+	if got, err := f.show(t, titledChart); err != nil || got != shownDone {
+		t.Fatalf("show = %q, %v", got, err)
+	}
+	if len(f.rows.rows) != 0 || f.sends.written() != 0 || len(f.store.replies) != 1 {
+		t.Errorf("kept %d, file replies %d, words %d", len(f.rows.rows), f.sends.written(), len(f.store.replies))
+	}
+	if log := f.log.String(); !strings.Contains(log, "as words alone") || !strings.Contains(log, "the database is down") {
+		t.Errorf("log %q", log)
 	}
 }

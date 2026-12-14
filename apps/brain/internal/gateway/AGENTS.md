@@ -342,7 +342,8 @@ starting again from the first on a retry. Slack is one: upload address, bytes,
 share.
 
 A file reply whose detail says `picture` is the picture of a chart `show`
-drew, queued just before its words: `OutFile.Picture`, honoured only for a
+drew, queued just before its words, for a `PictureReplier` alone (Slack,
+Telegram, WhatsApp; `Registry.Pictures`): `OutFile.Picture`, honoured only for a
 file kept as `image/png`, so a detail cannot make another file one.
 Telegram sends it with `sendPhoto` (its part named `photo`), WhatsApp as an
 image message (uploaded as `MediaImage`), and Slack through its upload as

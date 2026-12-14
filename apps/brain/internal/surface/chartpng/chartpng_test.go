@@ -5,11 +5,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
@@ -49,9 +52,11 @@ var samples = map[string]surface.Chart{
 	},
 }
 
-// Each sample is drawn as its golden picture, byte for byte: what a chat is
-// sent was looked at once, and any change to it is seen in review. Run with
-// -update to write them anew, then look at each before committing.
+// Each sample is drawn as its golden picture: what a chat is sent was looked
+// at once, and any change to it is seen in review. Compared pixel by pixel,
+// each channel within one: another CPU may fuse a multiply and an add, and
+// so round an anti-aliased edge one step differently. Run with -update to
+// write them anew, then look at each before committing.
 func TestEachChartIsDrawnAsItsGoldenPicture(t *testing.T) {
 	for name, c := range samples {
 		t.Run(name, func(t *testing.T) {
@@ -69,15 +74,15 @@ func TestEachChartIsDrawnAsItsGoldenPicture(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v; run go test -update to write it", err)
 			}
-			if !bytes.Equal(got, want) {
-				t.Errorf("%s differs from its golden picture; run go test -update, and look at it", name)
+			if err := samePicture(got, want, 1); err != nil {
+				t.Errorf("%s differs from its golden picture (%v); run go test -update, and look at it", name, err)
 			}
 		})
 	}
 }
 
-// The same chart is the same bytes every time, so a reply sent again is the
-// same picture.
+// The same chart is the same bytes every time on one machine, so a picture
+// kept is the one the run drew.
 func TestTheSameChartIsTheSameBytes(t *testing.T) {
 	a, err := PNG(samples["lines"])
 	if err != nil {
@@ -149,6 +154,87 @@ func TestAChartInAScriptTheFontLacksIsRefused(t *testing.T) {
 	if _, err := PNG(c); err != nil {
 		t.Errorf("PNG = %v", err)
 	}
+}
+
+// samePicture is nil when two PNGs are the same size and no channel of any
+// pixel differs by more than tol.
+func samePicture(got, want []byte, tol int) error {
+	a, err := rgba(got)
+	if err != nil {
+		return fmt.Errorf("drawn: %w", err)
+	}
+	b, err := rgba(want)
+	if err != nil {
+		return fmt.Errorf("golden: %w", err)
+	}
+	if a.Rect != b.Rect {
+		return fmt.Errorf("size %v, want %v", a.Rect, b.Rect)
+	}
+	for i := range a.Pix {
+		if d := int(a.Pix[i]) - int(b.Pix[i]); d > tol || d < -tol {
+			return fmt.Errorf("byte %d is %d, want %d within %d", i, a.Pix[i], b.Pix[i], tol)
+		}
+	}
+	return nil
+}
+
+func rgba(b []byte) (*image.RGBA, error) {
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	out := image.NewRGBA(img.Bounds())
+	draw.Draw(out, out.Bounds(), img, img.Bounds().Min, draw.Src)
+	return out, nil
+}
+
+// samePicture takes a channel off by one, and nothing more: a size, a
+// channel off by two, or a file that is no PNG.
+func TestSamePictureTakesOneStepAndNoMore(t *testing.T) {
+	encode := func(v uint8, w int) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, w, 1))
+		for i := range img.Pix {
+			img.Pix[i] = v
+		}
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	base := encode(100, 2)
+	if err := samePicture(encode(101, 2), base, 1); err != nil {
+		t.Errorf("one step: %v", err)
+	}
+	for name, got := range map[string][]byte{
+		"two steps": encode(102, 2), "another size": encode(100, 3), "not a PNG": []byte("GIF89a"),
+	} {
+		if err := samePicture(got, base, 1); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
+// At most two pictures are drawn at once; the rest wait their turn rather
+// than fail.
+func TestDrawingsWaitTheirTurn(t *testing.T) {
+	drawing <- struct{}{}
+	drawing <- struct{}{}
+	done := make(chan error, 1)
+	go func() {
+		_, err := PNG(samples["negative"])
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("a third drawing did not wait (%v)", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-drawing
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	<-drawing
 }
 
 // The fonts embedded are fonts: a file swapped for something else fails

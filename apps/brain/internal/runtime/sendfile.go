@@ -75,7 +75,10 @@ type FileSends struct {
 	// MaxFile is the most a provider's channel takes, in bytes: 0 for one
 	// that sends no files.
 	MaxFile func(provider string) int64
-	Logger  *slog.Logger
+	// Pictures is whether a provider's chat is sent a chart's picture by
+	// show; nil sends none.
+	Pictures func(provider string) bool
+	Logger   *slog.Logger
 	// poll stands in for defaultFilePoll in a test.
 	poll *filePoll
 }
