@@ -87,12 +87,19 @@ type note struct {
 	done    chan noteWritten
 }
 
-// busyCalls is when each tool call the run is making began, for a side
-// answer to know the run is busy in one: set as the recorder holds a call,
-// before its tool runs, and cleared at its result.
+// busyCalls is what a run is busy in, for a side answer to know: each tool
+// call it is making, from when the recorder holds the call to its result,
+// and its wait on its model (modelWaitSince, zero while it is in a call):
+//   - a step's start sets the wait, as the step's request is built;
+//   - each usage sets it again, as another request may follow in the same
+//     step (a cut-off answer carried on, or the step's own request after a
+//     compaction's summary), so each request is measured on its own;
+//   - the response's first top-level call clears it;
+//   - the last open call's result sets it, as a request follows.
 type busyCalls struct {
-	mu    sync.Mutex
-	began map[string]time.Time
+	mu             sync.Mutex
+	modelWaitSince time.Time
+	began          map[string]time.Time
 	// held is work outside the loop's calls (hold), by its own number.
 	held map[int]time.Time
 	next int
@@ -112,19 +119,49 @@ func (o *busyCalls) track(e agent.Event) {
 	// A script's calls are inside its own run_code call, which is the one
 	// that is busy.
 	switch e := e.(type) {
+	case agent.StepEvent, agent.UsageEvent:
+		o.modelWaitSince = o.now()
 	case agent.ToolCallEvent:
 		if e.ParentID == "" {
 			o.began[e.ID] = o.now()
+			o.modelWaitSince = time.Time{}
 		}
 	case agent.ToolResultEvent:
-		delete(o.began, e.ID)
+		if _, open := o.began[e.ID]; open {
+			delete(o.began, e.ID)
+			if len(o.began) == 0 {
+				o.modelWaitSince = o.now()
+			}
+		}
 	}
+}
+
+// waitingOnModel is when the run began waiting on its model; false is a run
+// in a call, or one that has made no request yet. A run whose request fails
+// ends, and its busy calls with it.
+func (o *busyCalls) waitingOnModel() (time.Time, bool) {
+	if o == nil {
+		return time.Time{}, false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.modelWaitSince, !o.modelWaitSince.IsZero()
+}
+
+// waitedOnModelFor is whether the run has been waiting on its model for at
+// least d, by now.
+func (o *busyCalls) waitedOnModelFor(now time.Time, d time.Duration) bool {
+	since, waiting := o.waitingOnModel()
+	return waiting && now.Sub(since) >= d
 }
 
 // hold counts work outside the loop's calls as one open call, until the
 // release it returns: a resume's catch-up, before which the run reads no
 // message.
 func (o *busyCalls) hold() (release func()) {
+	if o == nil {
+		return func() {}
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.next++
@@ -140,6 +177,9 @@ func (o *busyCalls) hold() (release func()) {
 // oldest is when the longest-running call, or held work, still open began;
 // false is none.
 func (o *busyCalls) oldest() (time.Time, bool) {
+	if o == nil {
+		return time.Time{}, false
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var first time.Time

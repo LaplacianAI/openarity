@@ -1890,6 +1890,10 @@ type SteerTreeParams struct {
 // no row, no such root. root_id is the root the caller found for a session it
 // holds (ActiveSessionRun, ActiveAgentRun): the query checks neither its team
 // nor that it is a root, and given another run it steers below that run.
+// The dashboard names the run a waiting message is left for by this same
+// walk (readerOf, session-stream.ts), from the root a chat message is left
+// for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
+// which the dashboard does not tell apart. Keep the two in step.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
 	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.RootID)
 	var session string
