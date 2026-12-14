@@ -2,6 +2,8 @@
 -- +goose Up
 -- An index a CONCURRENTLY build left INVALID (a deploy stopped mid-build) is
 -- skipped by IF NOT EXISTS and never used: drop it first, so this builds it.
+-- The drop is not concurrent, so it locks its table briefly, only on that
+-- rare path: a DO block cannot run DROP INDEX CONCURRENTLY.
 -- +goose StatementBegin
 DO $$
 BEGIN

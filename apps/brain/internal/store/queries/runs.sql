@@ -646,6 +646,11 @@ LIMIT 1;
 SELECT (SELECT count(*) FROM runs o
         WHERE o.team_id = r.team_id AND o.id = o.root_run_id AND o.id <> r.id
           AND o.status IN ('queued', 'running'))::bigint AS load,
-       (r.reply_to_channel AND r.message_id IS NOT NULL)::bool AS says
+       -- InsertQueuedReply's own rule, so a check is queued only where its
+       -- line could be written: a custom channel needs a reply URL.
+       coalesce(r.reply_to_channel AND r.message_id IS NOT NULL
+                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says
 FROM runs r
+JOIN sessions s ON s.id = r.session_id
+LEFT JOIN channels ch ON ch.id = s.channel_id
 WHERE r.id = sqlc.arg('run_id')::uuid;

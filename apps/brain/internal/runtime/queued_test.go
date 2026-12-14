@@ -201,6 +201,13 @@ func TestARunsPlaceCountsItsTeamsRunsQueuedOrRunning(t *testing.T) {
 	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || !p.Says {
 		t.Errorf("a channel run a message started: %+v (%v), want it to say", p, err)
 	}
+	// InsertQueuedReply's rule: a custom channel with no reply URL has
+	// nowhere to post the line, so no check is queued for it.
+	f.mustExec(t, `UPDATE channels SET provider = 'custom', reply_url = NULL
+		WHERE id = (SELECT channel_id FROM sessions WHERE id = (SELECT session_id FROM runs WHERE id = $1))`, f.run)
+	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || p.Says {
+		t.Errorf("a custom channel with no reply URL: %+v (%v), want it not to say", p, err)
+	}
 }
 
 // How many runs are ahead is DBOS's own order: lower priority, or equal and
