@@ -355,6 +355,10 @@ type OutFile struct {
 	Name, MediaType, Caption string
 	Size                     int64
 	Data                     []byte
+	// Picture is a PNG to be shown in the chat, not handed over to keep: the
+	// picture of a chart a run showed. A platform that tells the two apart
+	// sends it as its photo or image message.
+	Picture bool
 	// open reads the file from the store, for a request's Stream.
 	open func(ctx context.Context) (io.ReadCloser, error)
 }

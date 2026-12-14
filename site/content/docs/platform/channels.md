@@ -602,8 +602,11 @@ several stays numbered, as Telegram has no checkboxes. WhatsApp sends its
 words as text and a choice of one as a poll; a choice of several stays
 numbered, since WhatsApp counts every tick as a vote. Tapping or voting is the
 same as typing the answer. A `custom` channel is sent the A2UI message to draw
-itself. A chart, bars or a line, is drawn on the dashboard; a chat gets its
-numbers in words, a line a category.
+itself. A chart, bars or a line, is drawn on the dashboard. A chat that takes
+files (Slack, Telegram, WhatsApp) is sent a picture of it, captioned by its
+title, and then its numbers in words, a line a category; any other gets the
+words alone, and so does a chart whose labels are in a script the picture's
+font (IBM Plex Sans) does not cover, such as Chinese or Devanagari.
 Every other channel, and a surface too big for one Slack message, gets it as
 text: one message of 4,000 characters at most (a channel's limit; the
 dashboard draws the surface whole), a delegate's under its agent's

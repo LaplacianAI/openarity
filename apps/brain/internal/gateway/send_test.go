@@ -1161,6 +1161,37 @@ func TestAFileReplyCarriesItsFileAndItsCaption(t *testing.T) {
 	}
 }
 
+// A reply marked a picture is one for its provider only when the file is a
+// PNG, as sniffed when it was kept: the detail alone makes no file one.
+func TestAFileIsAPictureOnlyWhenMarkedAndAPNG(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		detail, media string
+		want          bool
+	}{
+		"a PNG marked a picture":  {`{"caption":"Spend","picture":true}`, "image/png", true},
+		"a PNG not marked":        {`{"caption":"Spend"}`, "image/png", false},
+		"a PDF marked a picture":  {`{"caption":"Spend","picture":true}`, "application/pdf", false},
+		"a JPEG marked a picture": {`{"picture":true}`, "image/jpeg", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, fr, _, row, _ := fileSending(t)
+			s.store.due[0].Detail = []byte(tc.detail)
+			f := s.store.files[row.ID]
+			f.MediaType = tc.media
+			s.store.files[row.ID] = f
+			if _, err := s.sender.Drain(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if len(fr.outs) != 1 || fr.outs[0].File.Picture != tc.want {
+				t.Errorf("outs %+v, want picture %v", fr.outs, tc.want)
+			}
+		})
+	}
+}
+
 // The body is held to the file's size as recorded, not to the provider's
 // copy of it: a provider that gets it wrong still sends the whole file.
 func TestAFileIsSentByItsOwnSize(t *testing.T) {

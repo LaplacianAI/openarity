@@ -55,6 +55,9 @@ type File struct {
 	// Size is the file's, whose bytes are the request's Stream: a part
 	// names the file, never holds it.
 	Size int64 `json:"size"`
+	// Picture is a chart's picture, sent as an image to be seen in the
+	// chat rather than a document to keep.
+	Picture bool `json:"picture,omitempty"`
 }
 
 // Poll is a single-choice poll: the question, and the options a vote is

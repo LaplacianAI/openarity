@@ -17,7 +17,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 )
 
-// RepliesWithFiles: a file a run sends is a document in the chat.
+// RepliesWithFiles: a file a run sends is a document in the chat, and a
+// chart's picture a photo.
 func (provider) RepliesWithFiles() {}
 
 // MaxFile is the most the Bot API takes from a bot: "up to 50 MB", taken as
@@ -26,8 +27,11 @@ func (provider) MaxFile() int64 { return 50_000_000 }
 
 // document is a file as sendDocument, multipart as the Bot API takes an
 // upload, its bytes streamed between the fields before it and the closing
-// boundary after. Always a document, never a photo: sendPhoto recompresses,
-// and a person who asked for the file wants its bytes. The boundary is a hash
+// boundary after. A file is a document, never a photo: sendPhoto recompresses,
+// and a person who asked for the file wants its bytes. A chart's picture is
+// the one photo, sendPhoto, as it is there to be seen in the chat, not
+// kept; its 1200 pixels wide and 10 MB at most are well within what a photo
+// takes. The boundary is a hash
 // of the reply's id keyed by the bot's token: the same reply builds the same body
 // on every attempt, and nobody without the token, as whoever wrote the file,
 // can know it, so no file can hold it to end its part and add a field.
@@ -56,7 +60,11 @@ func document(token string, chatID, thread int64, out gateway.Outbound) ([]gatew
 		}
 	}
 	ph := textproto.MIMEHeader{}
-	ph.Set("Content-Disposition", `form-data; name="document"; filename="`+quoteSafe(f.Name)+`"`)
+	method, field := "sendDocument", "document"
+	if f.Picture {
+		method, field = "sendPhoto", "photo"
+	}
+	ph.Set("Content-Disposition", `form-data; name="`+field+`"; filename="`+quoteSafe(f.Name)+`"`)
 	ph.Set("Content-Type", f.MediaType)
 	if _, err := w.CreatePart(ph); err != nil {
 		return nil, fmt.Errorf("telegram: the document's part: %w", err)
@@ -70,7 +78,7 @@ func document(token string, chatID, thread int64, out gateway.Outbound) ([]gatew
 	header := http.Header{}
 	header.Set("Content-Type", w.FormDataContentType())
 	return []gateway.OutboundRequest{{
-		URL: apiBase + token + "/sendDocument", Header: header, Body: head.Bytes()[:at],
+		URL: apiBase + token + "/" + method, Header: header, Body: head.Bytes()[:at],
 		Stream: &gateway.Stream{Size: f.Size, Tail: tail},
 	}}, nil
 }

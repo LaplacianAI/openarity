@@ -148,6 +148,8 @@ func (q *Queries) CountRunAsides(ctx context.Context, runID uuid.UUID) (int64, e
 const countRunFilesSent = `-- name: CountRunFilesSent :one
 SELECT count(*) FROM (
     SELECT call_id FROM replies WHERE run_id = $1::uuid AND kind = 'file'
+      -- A chart's picture is show's, not a file the run handed over.
+      AND NOT coalesce((detail->>'picture')::bool, false)
     UNION
     SELECT payload->>'tool_call_id' FROM run_events WHERE run_id = $1::uuid AND kind = 'file_sent'
 ) AS sent

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -284,6 +285,9 @@ func TestAFilePartIsUploadedAndSentAsADocument(t *testing.T) {
 	if len(cli.uploads) != 1 || string(cli.uploads[0]) != "%PDF-1.7\n" || len(cli.sent) != 1 {
 		t.Fatalf("uploaded %q, sent %+v", cli.uploads, cli.sent)
 	}
+	if len(cli.uploadKinds) != 1 || cli.uploadKinds[0] != whatsmeow.MediaDocument {
+		t.Errorf("uploaded as %v, want a document", cli.uploadKinds)
+	}
 	doc := cli.sent[0].msg.GetDocumentMessage()
 	if doc == nil || doc.GetFileName() != "report.pdf" || doc.GetMimetype() != "application/pdf" ||
 		doc.GetCaption() != "The Q3 numbers" || doc.GetDirectPath() != "/v/t62/upload" || doc.GetFileLength() != 9 {
@@ -291,6 +295,27 @@ func TestAFilePartIsUploadedAndSentAsADocument(t *testing.T) {
 	}
 	if _, ok := f.store.sent[ch.String()+"/run-1:0"]; !ok {
 		t.Error("the document was not recorded as sent")
+	}
+}
+
+// A chart's picture is uploaded as an image and sent as an image message,
+// which the chat shows, with its caption; a file stays a document.
+func TestAPicturePartIsUploadedAndSentAsAnImage(t *testing.T) {
+	f, ch, cli := connected(t)
+	req := filePart(t, priya.String(), &gateway.OutFile{
+		Name: "chart.png", MediaType: "image/png", Caption: "Spend by agent", Picture: true,
+	}, []byte("\x89PNG\r\n"))
+	if err := f.a.Post(t.Context(), ch, req); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	if len(cli.uploadKinds) != 1 || cli.uploadKinds[0] != whatsmeow.MediaImage || len(cli.sent) != 1 {
+		t.Fatalf("uploaded as %v, sent %+v", cli.uploadKinds, cli.sent)
+	}
+	msg := cli.sent[0].msg
+	img := msg.GetImageMessage()
+	if img == nil || msg.GetDocumentMessage() != nil || img.GetMimetype() != "image/png" ||
+		img.GetCaption() != "Spend by agent" || img.GetDirectPath() != "/v/t62/upload" || img.GetFileLength() != 6 {
+		t.Fatalf("sent %+v; want an image naming the upload", msg)
 	}
 }
 

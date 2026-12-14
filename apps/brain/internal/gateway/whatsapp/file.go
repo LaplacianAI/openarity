@@ -6,8 +6,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 )
 
-// RepliesWithFiles: a file a run sends is a document in the chat, uploaded
-// and sent by the socket like any part.
+// RepliesWithFiles: a file a run sends is a document in the chat, and a
+// chart's picture an image, uploaded and sent by the socket like any part.
 func (provider) RepliesWithFiles() {}
 
 // MaxFile is what a conversation keeps, 100 MiB: WhatsApp takes documents
@@ -22,7 +22,7 @@ func document(to string, out gateway.Outbound) ([]gateway.OutboundRequest, error
 	}
 	req, err := request(Part{
 		ID: out.ID + ":0", To: to,
-		File: &File{Name: f.Name, MediaType: f.MediaType, Caption: f.Caption, Size: f.Size},
+		File: &File{Name: f.Name, MediaType: f.MediaType, Caption: f.Caption, Size: f.Size, Picture: f.Picture},
 	})
 	if err != nil {
 		return nil, err

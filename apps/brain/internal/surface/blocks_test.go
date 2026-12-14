@@ -177,3 +177,26 @@ func TestADelegatesWordsRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// A surface's first Chart, in the order it is drawn, is the one a chat is
+// sent a picture of, as checked: its words one line each, its numbers read
+// from the data model too.
+func TestFirstChartIsTheFirstDrawn(t *testing.T) {
+	s := mustParse(t, `{"components":[{"id":"root","component":"Column","children":["intro","card","second"]},`+
+		`{"id":"intro","component":"Text","text":"Spend"},{"id":"card","component":"Card","child":"first"},`+
+		`{"id":"first","component":"Chart","kind":"line","title":{"@path":"/t"},"unit":"US dollars","categories":{"@path":"/c"},`+
+		`"series":[{"name":"Runs","values":{"@path":"/v"}}]},`+
+		`{"id":"second","component":"Chart","kind":"bar","title":"Other","categories":["x"],"series":[{"name":"s","values":[1]}]}],`+
+		`"dataModel":{"t":"Week\nby day","c":["Mon","Tue"],"v":[1,2.5]}}`)
+	got, ok := s.FirstChart()
+	want := Chart{
+		Kind: "line", Title: "Week by day", Unit: "US dollars", Categories: []string{"Mon", "Tue"},
+		Series: []Series{{Name: "Runs", Values: []float64{1, 2.5}}},
+	}
+	if !ok || !reflect.DeepEqual(got, want) || !got.Line() {
+		t.Errorf("FirstChart = %+v, %v; want %+v", got, ok, want)
+	}
+	if _, ok := mustParse(t, sample).FirstChart(); ok {
+		t.Error("a surface with no Chart has one")
+	}
+}

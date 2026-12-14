@@ -223,6 +223,8 @@ WHERE run_id = sqlc.arg('run_id')::uuid AND call_id = sqlc.arg('call_id')::text 
 -- name: CountRunFilesSent :one
 SELECT count(*) FROM (
     SELECT call_id FROM replies WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'file'
+      -- A chart's picture is show's, not a file the run handed over.
+      AND NOT coalesce((detail->>'picture')::bool, false)
     UNION
     SELECT payload->>'tool_call_id' FROM run_events WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'file_sent'
 ) AS sent;

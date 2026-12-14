@@ -161,6 +161,65 @@ func (s Surface) Choice() (Choice, bool) {
 	return Choice{}, false
 }
 
+// Chart is a Chart as a chat that draws pictures draws it: checked, so
+// every series has a value for each category, 1e-9 to 1e15 or zero, and
+// its words, a line a category, are its block's Text.
+type Chart struct {
+	// Kind is "bar", across, for names, or "line", over time.
+	Kind        string
+	Title, Unit string
+	Categories  []string
+	Series      []Series
+}
+
+// Series is one line of a Chart, or one colour of its bars.
+type Series struct {
+	Name   string
+	Values []float64
+}
+
+// Line is whether the chart is a line over time rather than bars across.
+func (c Chart) Line() bool { return c.Kind == lineChart }
+
+// FirstChart is the surface's first Chart in the order it is drawn, the
+// one a chat that shows pictures is sent a picture of: false with none.
+func (s Surface) FirstChart() (Chart, bool) {
+	byID := s.byID()
+	var found *Chart
+	var walk func(id string)
+	walk = func(id string) {
+		c := byID[id]
+		if found != nil {
+			return
+		}
+		if c.Component == chartC {
+			found = s.chartOf(c)
+			return
+		}
+		for _, k := range c.kids() {
+			walk(k)
+		}
+	}
+	walk(root)
+	if found == nil {
+		return Chart{}, false
+	}
+	return *found, true
+}
+
+func (s Surface) chartOf(c component) *Chart {
+	names, _ := s.categories(c)
+	ch := &Chart{Kind: c.Kind, Title: oneLine(s.str(c.Title)), Unit: oneLine(c.Unit)}
+	for _, n := range names {
+		ch.Categories = append(ch.Categories, oneLine(n))
+	}
+	for _, sr := range c.Series {
+		vs, _ := s.values(sr)
+		ch.Series = append(ch.Series, Series{Name: oneLine(sr.Name), Values: vs})
+	}
+	return ch
+}
+
 func (s Surface) choiceOf(c component) *Choice {
 	ch := &Choice{Label: oneLine(s.str(c.Label)), Multi: c.Variant == "multipleSelection"}
 	for _, o := range c.Options {

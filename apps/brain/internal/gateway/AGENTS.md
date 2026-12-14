@@ -341,6 +341,13 @@ platform takes a file in steps, each built from the answers before it:
 starting again from the first on a retry. Slack is one: upload address, bytes,
 share.
 
+A file reply whose detail says `picture` is the picture of a chart `show`
+drew, queued just before its words: `OutFile.Picture`, honoured only for a
+file kept as `image/png`, so a detail cannot make another file one.
+Telegram sends it with `sendPhoto` (its part named `photo`), WhatsApp as an
+image message (uploaded as `MediaImage`), and Slack through its upload as
+any file, which Slack shows inline.
+
 A channel takes a `reply_url` only when its provider is a `URLReplier`, which
 posts to an address the channel names. `custom` is; `telegram` replies into
 the chat itself, so it can reply and takes no URL.

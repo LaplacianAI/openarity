@@ -22,6 +22,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/agent/patterns"
 	"github.com/LaplacianAI/openarity/sdk/agent/tools/mcp"
@@ -87,6 +88,8 @@ type Builder struct {
 	// is given send_file. kickFile has a channel's file reply sent now.
 	sends    *FileSends
 	kickFile func(runID uuid.UUID, callID string)
+	// pictureDraw stands in for chartpng.PNG in a test.
+	pictureDraw func(surface.Chart) ([]byte, error)
 	// quiet is when each tree's person last heard from it, which a reply
 	// marks (nudge.go); without it nothing is nudged.
 	quiet *quietBook
@@ -293,7 +296,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	say, says, saying := b.replyFor(run, l, reach)
 	built.saying = saying
-	show, shows := b.showFor(run, saying)
+	show, shows, err := b.showFor(ctx, run, saying)
+	if err != nil {
+		return Built{}, err
+	}
 	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern)
 	if cannotAsk != nil {
 		built.Unavailable = append(built.Unavailable, *cannotAsk)
