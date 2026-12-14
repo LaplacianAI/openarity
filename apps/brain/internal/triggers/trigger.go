@@ -129,8 +129,8 @@ type gate struct {
 // schedule's fire and a watcher's change both do: the maker may still start
 // runs (D9) and post where a group reads it, its agent is still there (and
 // is held until the run names it), the team is under its hourly cap (D7),
-// and its last run has finished (D5). It takes the team's lock for the cap,
-// and holds it, with the trigger's row, for the busy check after.
+// and its last run has finished (D5). It takes the team's trigger lock for
+// the cap, and holds it, with the trigger's row, for the busy check after.
 func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Time) (gate, error) {
 	if t.maker == nil {
 		return gate{outcome: skippedMaker, pause: MakerGone}, nil
@@ -179,7 +179,7 @@ func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Ti
 		}
 	}
 	if err := q.LockTeamTriggers(ctx, t.team); err != nil {
-		return gate{}, fmt.Errorf("lock the team's schedules: %w", err)
+		return gate{}, fmt.Errorf("take the team's trigger lock: %w", err)
 	}
 	ran, err := q.CountTriggerRunsInHour(ctx, db.CountTriggerRunsInHourParams{TeamID: t.team, Now: now})
 	if err != nil {

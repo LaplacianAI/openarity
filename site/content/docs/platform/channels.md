@@ -328,9 +328,9 @@ an answer of its own. Each reply quotes the newest message its own run read.
 ### A conversation remembers
 
 Each agent keeps one transcript in a conversation. Each of its runs there
-carries on from where its last one stopped: the questions, the answers, and what the tools returned, so a
-follow-up such as "what did that page say about Windows?" reads the page the
-last run fetched rather than fetching it again. As the transcript grows it is
+carries on from where its last one stopped: the questions, the answers, and
+what the tools returned, so a follow-up such as "what did that page say about
+Windows?" reads the page the last run fetched rather than fetching it again. As the transcript grows it is
 compacted: older turns are folded into a summary, and recent ones are kept
 word for word.
 
