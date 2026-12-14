@@ -6,7 +6,7 @@ require (
 	codeberg.org/readeck/go-readability/v2 v2.1.3
 	github.com/FalkorDB/falkordb-go/v2 v2.1.0
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
-	github.com/LaplacianAI/openarity/sdk/agent v0.10.2
+	github.com/LaplacianAI/openarity/sdk/agent v0.10.3
 	github.com/LaplacianAI/openarity/sdk/stream v0.4.4
 	github.com/andybalholm/cascadia v1.3.4
 	github.com/aws/aws-sdk-go-v2 v1.44.0
@@ -26,11 +26,12 @@ require (
 	github.com/pressly/goose/v3 v3.27.3
 	github.com/robfig/cron/v3 v3.0.1
 	go.mau.fi/whatsmeow v0.0.0-20261113220833-ecc39170bc14
+	golang.org/x/image v0.49.0
 	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 )

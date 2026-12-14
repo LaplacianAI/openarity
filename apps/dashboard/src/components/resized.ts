@@ -10,9 +10,12 @@ export function useResized(
   measure: (el: HTMLElement) => void,
   again?: unknown,
 ) {
-  // The newest measure, without watching again each time the caller draws.
+  // The newest measure, without watching again each time the caller draws;
+  // kept after render, not during it.
   const latest = useRef(measure);
-  latest.current = measure;
+  useLayoutEffect(() => {
+    latest.current = measure;
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: again is what the caller measures anew on, read through the element
   useLayoutEffect(() => {
     const el = ref.current;

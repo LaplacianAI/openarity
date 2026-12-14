@@ -72,19 +72,26 @@ export function labelled(n: number, room: number): number[] {
   return out;
 }
 
-const exact = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-
-/** A value as it is read beside a bar or in a table: grouped, two decimals at most, zero never signed. */
-export function number(v: number | null): string {
-  if (v === null) return "";
-  return exact.format(v === 0 ? 0 : v);
+/**
+ * Every number a chart writes: en-US, and a minus only on a value that is
+ * still below zero once rounded, so -0 and -0.001 at two decimals read "0".
+ */
+function format(options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  return new Intl.NumberFormat("en-US", { ...options, signDisplay: "negative" });
 }
 
+const exact = format({ maximumFractionDigits: 2 });
+/** Where three decimals are not enough for an axis: 0.0000001. */
+const precise = format({ maximumSignificantDigits: 6 });
 /** Compact formats by how many decimals they keep: 25K, then 2.5K, then 2.45K. */
-const compact = [0, 1, 2, 3].map(
-  (digits) =>
-    new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: digits }),
+const compact = [0, 1, 2, 3].map((digits) =>
+  format({ notation: "compact", maximumFractionDigits: digits }),
 );
+
+/** A value as it is read beside a bar or in a table: grouped, two decimals at most. */
+export function number(v: number | null): string {
+  return v === null ? "" : exact.format(v);
+}
 
 /**
  * An axis's ticks as labels: short (25K, 1.5M) with the fewest decimals
@@ -93,14 +100,11 @@ const compact = [0, 1, 2, 3].map(
  * enough.
  */
 export function tickLabels(marks: number[]): string[] {
-  const at = (f: Intl.NumberFormat) => marks.map((m) => f.format(m === 0 ? 0 : m));
-  const finest = compact.at(-1) as Intl.NumberFormat;
-  const whole = at(finest);
+  const at = (f: Intl.NumberFormat) => marks.map((m) => f.format(m));
+  const whole = at(compact.at(-1) as Intl.NumberFormat);
   for (const f of compact) {
     const out = at(f);
     if (out.every((x, i) => x === whole[i]) && new Set(out).size === out.length) return out;
   }
   return at(precise);
 }
-
-const precise = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 });

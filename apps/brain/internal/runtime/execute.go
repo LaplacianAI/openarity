@@ -34,7 +34,7 @@ type Store interface {
 	catchUpStore
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
-	StartChildRun(ctx context.Context, arg db.StartChildRunParams) (db.Run, error)
+	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
 	TakeSteersUnlessCancelled(ctx context.Context, arg db.TakeSteersUnlessCancelledParams) ([]string, error)
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
@@ -136,8 +136,9 @@ type Executor struct {
 	// asides makes the client a side answer asks with (aside.go). Nil, and
 	// a busy run answers nothing until its call returns.
 	asides agent.ClientFactory
-	// asideEvery and asideAfter are aside's timings, shorter in a test.
-	asideEvery, asideAfter time.Duration
+	// asideEvery, asideAfter and asideModelWaitAfter are aside's timings,
+	// shorter in a test.
+	asideEvery, asideAfter, asideModelWaitAfter time.Duration
 	// quiet is when each tree rooted here last spoke to its person, which
 	// nudges a quiet one (nudge.go), on the executor's clock.
 	quiet *quietBook
@@ -150,7 +151,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		store: s, builder: b, runner: r, endpoint: endpoint,
 		sessions: sessions, logger: logger, every: heartbeatEvery,
 		lostAfter: heartbeatLostAfter, now: time.Now,
-		asideEvery: asideEvery, asideAfter: asideAfter,
+		asideEvery: asideEvery, asideAfter: asideAfter, asideModelWaitAfter: asideModelWaitAfter,
 	}
 	// The book reads the executor's clock, so WithClock moves both.
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
@@ -283,13 +284,19 @@ func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
 	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID)}
 
 	id := uuid.New()
-	child, err := e.store.StartChildRun(ctx, db.StartChildRunParams{
+	// The tree's runs are counted where the child is started, under its
+	// session's lock: delegates asked for in one turn start at once, and an
+	// earlier count lets them all pass the limit.
+	child, full, err := e.store.StartChild(ctx, db.StartChildRunParams{
 		ID: id, ParentID: d.Parent.ID, AgentID: d.Agent.ID, TeamID: d.Parent.TeamID,
 		ParentToolCall: d.CallID + "#" + id.String(), Input: d.Brief, Worker: d.Lineage.Worker,
 		TokenBudget: d.Budget,
-	})
+	}, d.Parent.RootRunID, maxTreeRuns)
 	if err != nil {
 		return db.Run{}, fmt.Errorf("starting %s under run %s: %w", d.Agent.Name, d.Parent.ID, err)
+	}
+	if full {
+		return db.Run{}, errTreeFull
 	}
 
 	err = e.note(ctx, d.Parent.ID, d.Lineage.Worker, "delegated", delegatedPayload{
@@ -730,7 +737,8 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, line
 	}
 	s := &beside{aside: &aside{
 		store: e.store, client: client, model: built.Spec.Model, run: row, saying: built.saying,
-		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
+		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now,
+		busyFor: e.asideAfter, modelWaitFor: e.asideModelWaitAfter,
 		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, row.ID, u) },
 	}}
 	s.ctx, s.stop = context.WithCancel(ctx)

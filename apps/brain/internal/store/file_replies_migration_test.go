@@ -269,6 +269,11 @@ func TestARunCountsTheFilesItSent(t *testing.T) {
 			t.Fatalf("reply for %s: wrote %d", call, n)
 		}
 	}
+	// A chart's picture is show's, not a file the run handed over: it does
+	// not count toward the ten.
+	if n := sendFile(t, s, r.ID, file.ID, "c5", []byte(`{"caption":"Spend","picture":true}`)); n != 1 {
+		t.Fatalf("picture reply: wrote %d", n)
+	}
 	if n, err := s.CountRunFilesSent(t.Context(), r.ID); err != nil || n != 3 {
 		t.Errorf("CountRunFilesSent = %d, %v; want the run's 3 calls", n, err)
 	}

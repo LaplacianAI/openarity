@@ -372,11 +372,11 @@ func TestABatchRunsFourCallsAtATimeInCallOrder(t *testing.T) {
 	}()
 
 	var first []string
-	for range together {
+	for range CallsAtOnce {
 		first = append(first, <-starts)
 	}
 	slices.Sort(first)
-	if want := names[:together]; !slices.Equal(first, want) {
+	if want := names[:CallsAtOnce]; !slices.Equal(first, want) {
 		t.Errorf("first to start = %q, want %q", first, want)
 	}
 	select {
@@ -419,7 +419,7 @@ func TestACancelStartsNoCallWaitingForASlot(t *testing.T) {
 		got, err = CallTools(ctx, agent.Input{Spec: spec(tools...)}, askedFor(names...).ToolCalls)
 		done <- err
 	}()
-	for range together {
+	for range CallsAtOnce {
 		<-starts
 	}
 	cancel()
@@ -714,8 +714,14 @@ func TestAPanicSayingACallStartedWaitsForTheRunningCalls(t *testing.T) {
 		concurrent("fifth", func(context.Context) (string, error) { return "fifth", nil }))
 
 	defer func() {
-		if recover() == nil {
+		// The running calls' own result events panic too, on the closed
+		// channel: the one raised is announce's, not a tool's.
+		p := recover()
+		if p == nil {
 			t.Error("no panic; want the send on a closed channel")
+		}
+		if _, ofATool := p.(toolPanic); ofATool {
+			t.Errorf("raised %v, want announce's own panic, not a running call's", p)
 		}
 		if n := ended.Load(); n != 3 {
 			t.Errorf("the panic reached the caller with %d of 3 running calls ended", n)
@@ -795,8 +801,9 @@ func TestACancelledBatchStillHandlesGoexitAndPanic(t *testing.T) {
 	})
 }
 
-// ReWOO cancelled between its plan and its steps makes no call, though the
-// first batch is one step.
+// ReWOO's steps on a context already cancelled, as a run cancelled between
+// its plan and its steps runs them, make no call and say none started, though
+// the first batch is one step. execute is called directly: no plan is asked.
 func TestACancelledReWOOMakesNoStep(t *testing.T) {
 	t.Parallel()
 
@@ -810,11 +817,18 @@ func TestACancelledReWOOMakesNoStep(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err := rewoo{}.execute(ctx, agent.Input{Spec: rewooSpec(only)}, []step{{Tool: "only", Args: json.RawMessage(`{}`)}})
+	events := make(chan agent.Event, 8)
+	_, _, err := rewoo{}.execute(ctx, agent.Input{Spec: rewooSpec(only), Events: events}, []step{{Tool: "only", Args: json.RawMessage(`{}`)}})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 	if ran.Load() {
 		t.Error("a step ran on a cancelled context")
+	}
+	close(events)
+	for e := range events {
+		if c, ok := e.(agent.ToolCallEvent); ok {
+			t.Errorf("step %s was said to start on a cancelled context", c.ID)
+		}
 	}
 }

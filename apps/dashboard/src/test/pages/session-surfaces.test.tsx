@@ -732,7 +732,7 @@ describe("a chart a run shows", () => {
     expect(within(table).getByRole("cell", { name: "90,000" })).toHaveClass("text-right");
     await user.click(within(chart).getByRole("button", { name: "Chart" }));
     expect(within(chart).queryByRole("table")).toBeNull();
-    expect(within(chart).getByRole("img")).toBeInTheDocument();
+    expect(within(chart).getByRole("slider")).toBeInTheDocument();
   });
 
   it("names two series in a legend, in the series colours in order, and reads a line from the data model", async () => {
@@ -748,10 +748,12 @@ describe("a chart a run shows", () => {
       "var(--series-2)",
     ]);
     expect(keys.map((k) => swatch(k).getAttribute("stroke-dasharray"))).toEqual([null, "6 3"]);
-    const img = within(chart).getByRole("img", {
-      name: "Tokens a day: Researcher, Triage, 1 Dec to 3 Dec. Arrow keys read each point; Table shows every number.",
+    const line = within(chart).getByRole("slider", {
+      name: "Tokens a day: Researcher, Triage, 1 Dec to 3 Dec. Table shows every number.",
     });
-    const paths = img.querySelectorAll("path");
+    expect(line).toHaveAttribute("aria-roledescription", "chart");
+    expect(line).toHaveAttribute("aria-valuemax", "2");
+    const paths = line.querySelectorAll("path");
     expect(paths).toHaveLength(2);
     expect(paths[0]).toHaveAttribute("stroke", "var(--series-1)");
     expect(paths[0]).not.toHaveAttribute("stroke-dasharray");
@@ -765,18 +767,27 @@ describe("a chart a run shows", () => {
   it("names every series' value at the category hovered, and stops when the pointer leaves", async () => {
     page({ frames: shown(TOKENS, true) });
     const chart = await screen.findByRole("group", { name: "Tokens a day" });
-    const img = within(chart).getByRole("img");
+    const plot = chart.querySelector("[role=slider] svg") as SVGSVGElement;
     // The plot runs from its left margin to 640 less its right; the last category is at its right end.
-    fireEvent.pointerMove(img, { clientX: 630 });
+    fireEvent.pointerMove(plot, { clientX: 630 });
     const tip = chart.querySelector("[data-tip]");
     expect(tip).toHaveTextContent("3 DecResearcher61,000Triage25,000");
     expect(tip).toHaveAttribute("aria-hidden");
-    expect(within(chart).getByRole("status")).toHaveTextContent(
-      "3 Dec: Researcher 61,000, Triage 25,000",
-    );
-    fireEvent.pointerLeave(img);
+    fireEvent.pointerLeave(plot);
     expect(chart.querySelector("[data-tip]")).toBeNull();
-    expect(within(chart).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("puts a hovered tip away with Escape, wherever focus is", async () => {
+    page({ frames: shown(TOKENS, true) });
+    const chart = await screen.findByRole("group", { name: "Tokens a day" });
+    const plot = chart.querySelector("[role=slider] svg") as SVGSVGElement;
+    fireEvent.pointerMove(plot, { clientX: 630 });
+    expect(chart.querySelector("[data-tip]")).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(chart.querySelector("[data-tip]")).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(chart.querySelector("[data-tip]")).toBeNull();
+    expect(chart.querySelector("[data-guide]")).toBeNull();
   });
 
   it("reads each point with the arrow keys, and stops when focus leaves", async () => {
@@ -787,34 +798,42 @@ describe("a chart a run shows", () => {
     await user.click(within(chart).getByRole("button", { name: "Chart" }));
     await user.tab();
     await user.tab();
-    const img = within(chart).getByRole("img");
-    expect(img).toHaveFocus();
-    const said = within(chart).getByRole("status");
-    expect(said).toBeEmptyDOMElement();
+    const line = within(chart).getByRole("slider");
+    expect(line).toHaveFocus();
+    // The point read is the slider's value, which a screen reader says as it changes.
+    const said = () => line.getAttribute("aria-valuetext");
+    expect(said()).toBe("Arrow keys read each point");
     await user.keyboard("{ArrowRight}");
-    expect(said).toHaveTextContent("1 Dec: Researcher 38,000, Triage 27,000");
+    expect(said()).toBe("1 Dec: Researcher 38,000, Triage 27,000");
+    expect(line).toHaveAttribute("aria-valuenow", "0");
     await user.keyboard("{ArrowRight}");
-    expect(said).toHaveTextContent("2 Dec: Researcher 90,000, Triage 31,000");
+    expect(said()).toBe("2 Dec: Researcher 90,000, Triage 31,000");
+    expect(line).toHaveAttribute("aria-valuenow", "1");
     await user.keyboard("{End}");
-    expect(said).toHaveTextContent("3 Dec:");
+    expect(said()).toMatch(/^3 Dec:/);
     await user.keyboard("{ArrowRight}");
-    expect(said).toHaveTextContent("3 Dec:");
+    expect(said()).toMatch(/^3 Dec:/);
     await user.keyboard("{Home}");
-    expect(said).toHaveTextContent("1 Dec:");
+    expect(said()).toMatch(/^1 Dec:/);
     await user.keyboard("{ArrowLeft}");
-    expect(said).toHaveTextContent("1 Dec:");
+    expect(said()).toMatch(/^1 Dec:/);
+    expect(chart.querySelector("[data-guide]")).not.toBeNull();
+    await user.keyboard("{Escape}");
+    expect(chart.querySelector("[data-guide]")).toBeNull();
+    expect(line).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
     expect(chart.querySelector("[data-guide]")).not.toBeNull();
     await user.tab();
-    expect(said).toBeEmptyDOMElement();
+    expect(said()).toBe("Arrow keys read each point");
     expect(chart.querySelector("[data-guide]")).toBeNull();
   });
 
   it("starts from the last point when the first key pressed is the left arrow", async () => {
     page({ frames: shown(TOKENS, true) });
     const chart = await screen.findByRole("group", { name: "Tokens a day" });
-    const img = within(chart).getByRole("img");
-    fireEvent.keyDown(img, { key: "ArrowLeft" });
-    expect(within(chart).getByRole("status")).toHaveTextContent("3 Dec:");
+    const line = within(chart).getByRole("slider");
+    fireEvent.keyDown(line, { key: "ArrowLeft" });
+    expect(line.getAttribute("aria-valuetext")).toMatch(/^3 Dec:/);
   });
 
   it("clips a long category on the axis, keeping it whole in its title", async () => {

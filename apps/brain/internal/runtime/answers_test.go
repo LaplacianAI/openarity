@@ -3,7 +3,9 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -309,7 +311,7 @@ func TestATurnIsKeptWhileItsDelegateWorks(t *testing.T) {
 	go func() {
 		defer close(done)
 		for range 2 { // the second call is the child's: the parent's turn is in flight
-			if !f.model.waitForACall() {
+			if !f.model.waitForACall(t.Context()) {
 				return
 			}
 		}
@@ -609,5 +611,140 @@ func TestACarriedOnReportSaysWhatTheChildToldThePerson(t *testing.T) {
 	said := resultOf(f.model.requests()[1].Messages, "call_1")
 	if !strings.Contains(said, "[it told the person while it worked, so do not tell them again:\n- reading send.go now]") {
 		t.Errorf("the parent's call_1 reads %q; want what the child said in its report", said)
+	}
+}
+
+// A resumed parent takes its waiting children back together, as a turn's
+// delegate calls run, and reads their reports in the order of their rows.
+func TestWaitingChildrenAreTakenBackTogether(t *testing.T) {
+	f := newExecFixture(t, newScripted(answer("a report", 1, 1), answer("a report", 1, 1), answer("caught up", 1, 1)))
+	met := newMeeting(f.model, "the first child", "the second child")
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return met, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+	f.resumes(t, wokenFromAWait())
+	one := f.orphan(t, f.run, f.agent, "call_1", 0, userSaid("the first child"))
+	two := f.orphan(t, f.run, f.agent, "call_2", 0, userSaid("the second child"))
+	for _, c := range []uuid.UUID{one.ID, two.ID} {
+		f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, c)
+	}
+
+	f.mustExecute(t)
+
+	if n := met.met.Load(); n != 2 {
+		t.Errorf("%d of 2 waiting children worked while the other did, want both", n)
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	catchUp := last[len(last)-1].Text()
+	first, second := strings.Index(catchUp, one.ID.String()), strings.Index(catchUp, two.ID.String())
+	if first < 0 || second < 0 || first > second {
+		t.Errorf("the catch-up reads %q; want %s's report before %s's", catchUp, one.ID, two.ID)
+	}
+}
+
+// refusingHandover is a store that fails to hand one child to its parent's
+// worker, as a store that errors would, once after has closed.
+type refusingHandover struct {
+	Store
+	child uuid.UUID
+	after <-chan struct{}
+}
+
+func (r refusingHandover) refuse(ctx context.Context) error {
+	select {
+	case <-r.after:
+	case <-ctx.Done():
+	case <-time.After(meetWithin):
+	}
+	return errors.New("the store failed")
+}
+
+func (r refusingHandover) AdoptChild(ctx context.Context, arg db.AdoptChildParams) (db.Run, error) {
+	if arg.ID == r.child {
+		return db.Run{}, r.refuse(ctx)
+	}
+	return r.Store.AdoptChild(ctx, arg)
+}
+
+func (r refusingHandover) AdoptOrphan(ctx context.Context, arg db.AdoptOrphanParams) (db.Run, error) {
+	if arg.ID == r.child {
+		return db.Run{}, r.refuse(ctx)
+	}
+	return r.Store.AdoptOrphan(ctx, arg)
+}
+
+// signalling closes seen at the first request whose messages hold when.
+type signalling struct {
+	agent.ModelClient
+	when string
+	seen chan struct{}
+	once *sync.Once
+}
+
+func (s signalling) Complete(ctx context.Context, req agent.Request) (agent.Response, error) {
+	if strings.Contains(textOf(req.Messages), s.when) {
+		s.once.Do(func() { close(s.seen) })
+	}
+	return s.ModelClient.Complete(ctx, req)
+}
+
+// A resume whose store fails to hand back the first of five delegates, once
+// the second is at work, takes back no more: the second runs to its end, as
+// cutting it off would leave it running with no worker; the fifth, which
+// waits for a slot, is never taken back; and the run fails with the store's
+// error. Orphans whose calls were open keep the reports they wrote into
+// them, as a child carried on to its end is never listed again.
+func TestAFailedHandoverTakesBackNoMoreDelegates(t *testing.T) {
+	for _, waiting := range []bool{true, false} {
+		name := map[bool]string{true: "waiting children", false: "orphans"}[waiting]
+		t.Run(name, func(t *testing.T) {
+			f := newExecFixture(t, newScripted(answer("a report", 1, 1), answer("a report", 1, 1), answer("a report", 1, 1)))
+			calls := []string{"call_1", "call_2", "call_3", "call_4", "call_5"}
+			if waiting {
+				f.resumes(t, wokenFromAWait())
+			} else {
+				f.resumes(t, []agent.Message{userSaid(runInput), delegated(calls...)})
+			}
+			var kids []db.Run
+			for i, call := range calls {
+				kids = append(kids, f.orphan(t, f.run, f.agent, call, 120, userSaid(fmt.Sprintf("child %d", i+1))))
+			}
+			if waiting {
+				for _, c := range kids {
+					f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, c.ID)
+				}
+			}
+			// The first is refused once the second is at work; the others'
+			// requests are slow, so none frees its slot for the fifth first.
+			seen := make(chan struct{})
+			slowed := slowFor{inner: f.model, when: "child", by: 300 * time.Millisecond}
+			model := signalling{ModelClient: slowed, when: "child 2", seen: seen, once: &sync.Once{}}
+			f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return model, nil },
+				agent.Endpoint{BaseURL: "http://model.test"})
+			f.exec.store = refusingHandover{Store: f.exec.store, child: kids[0].ID, after: seen}
+
+			if err := f.execute(t, t.Context()); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			wantStatus(t, f.row(t), "failed", "the store failed")
+			wantStatus(t, f.get(t, kids[1].ID), "succeeded", "")
+			// The parent's failure ends the children it never took back, so
+			// whether one was taken back shows in what reached the model.
+			for _, r := range f.model.requests() {
+				if text := textOf(r.Messages); strings.Contains(text, "child 5") || strings.Contains(text, "child 1") {
+					t.Errorf("the failed child or the fifth reached the model")
+				}
+			}
+			if waiting {
+				return
+			}
+			kept, err := f.sessions.Messages(t.Context(), transcriptOf(f.row(t)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if said := resultOf(kept, "call_2"); !strings.Contains(said, `run="`+kids[1].ID.String()+`"`) {
+				t.Errorf("call_2 was kept as %q; want the second child's report", said)
+			}
+		})
 	}
 }

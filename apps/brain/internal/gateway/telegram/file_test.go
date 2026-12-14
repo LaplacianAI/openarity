@@ -35,8 +35,9 @@ func outFile(name, mediaType, caption string, data []byte) *gateway.OutFile {
 	return &gateway.OutFile{Name: name, MediaType: mediaType, Caption: caption, Size: int64(len(data))}
 }
 
-// form reads a sendDocument body back as Telegram does, with data streamed
-// where the request says: its fields, and the document's part.
+// form reads a sendDocument or sendPhoto body back as Telegram does, with
+// data streamed where the request says: its fields, and the file's part,
+// named document or photo.
 func form(t *testing.T, req gateway.OutboundRequest, file []byte) (map[string]string, *multipart.Part, []byte) {
 	t.Helper()
 	media, params, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
@@ -66,7 +67,7 @@ func form(t *testing.T, req gateway.OutboundRequest, file []byte) (map[string]st
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.FormName() == "document" {
+		if p.FormName() == "document" || p.FormName() == "photo" {
 			doc, data = p, b
 			continue
 		}
@@ -92,8 +93,29 @@ func TestAFileIsADocumentInTheChat(t *testing.T) {
 	if fields["chat_id"] != "-1001234567890" || fields["message_thread_id"] != "3" || fields["caption"] != "Sign-ups by week" {
 		t.Errorf("fields %v", fields)
 	}
-	if doc.FileName() != "chart.png" || doc.Header.Get("Content-Type") != "image/png" || !bytes.Equal(data, png) {
+	if doc.FormName() != "document" || doc.FileName() != "chart.png" || doc.Header.Get("Content-Type") != "image/png" || !bytes.Equal(data, png) {
 		t.Errorf("document %q %q, %d bytes", doc.FileName(), doc.Header.Get("Content-Type"), len(data))
+	}
+}
+
+// A chart's picture is a photo, there to be seen in the chat: sendPhoto, its
+// part named photo, with the same fields a document has.
+func TestAPictureIsAPhotoInTheChat(t *testing.T) {
+	t.Parallel()
+
+	png := []byte("\x89PNG\r\n\x1a\n...")
+	f := outFile("chart.png", "image/png", "Spend by agent", png)
+	f.Picture = true
+	reqs := fileReply(t, fileOut("-1001234567890:topic:3", f))
+	if len(reqs) != 1 || reqs[0].URL != "https://api.telegram.org/bot"+token+"/sendPhoto" {
+		t.Fatalf("requests %+v", reqs)
+	}
+	fields, photo, data := form(t, reqs[0], png)
+	if fields["chat_id"] != "-1001234567890" || fields["message_thread_id"] != "3" || fields["caption"] != "Spend by agent" {
+		t.Errorf("fields %v", fields)
+	}
+	if photo.FormName() != "photo" || photo.FileName() != "chart.png" || !bytes.Equal(data, png) {
+		t.Errorf("part %q %q, %d bytes", photo.FormName(), photo.FileName(), len(data))
 	}
 }
 

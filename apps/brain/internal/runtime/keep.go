@@ -64,7 +64,7 @@ func (f *ToolFiles) keeperFor(run db.Run) *keeper {
 }
 
 func (k *keeper) Keep(ctx context.Context, f mcp.File) (mcp.Kept, error) {
-	kept, err := k.keep(ctx, f)
+	kept, err := k.keepQuietly(ctx, f)
 	if err != nil {
 		// The model is told only that the file was not kept: the cause can
 		// name the store.
@@ -74,7 +74,9 @@ func (k *keeper) Keep(ctx context.Context, f mcp.File) (mcp.Kept, error) {
 	return kept, err
 }
 
-func (k *keeper) keep(ctx context.Context, f mcp.File) (mcp.Kept, error) {
+// keepQuietly is Keep, logging nothing: for a caller that logs its own
+// failure once, as Keep does and a chart's picture does.
+func (k *keeper) keepQuietly(ctx context.Context, f mcp.File) (mcp.Kept, error) {
 	switch {
 	case len(f.Data) == 0:
 		return mcp.Kept{}, errors.New("the file is empty")

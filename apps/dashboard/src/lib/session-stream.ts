@@ -552,10 +552,60 @@ export function questionsIn(c: Conversation, run: RunTurn): Question[] {
   return inTree(c, run, (r) => r.questions);
 }
 
+/**
+ * The run a message sent now is left for, as the brain picks it: the
+ * conversation's newest top-level run that is running or waiting
+ * (ActiveSessionRun in runs.sql), then down its tree while a run has exactly
+ * one running child (SteerTree): delegates running side by side leave it with
+ * their parent, which reads it once they have all reported. None when no
+ * top-level run is at work. A message is handed up when its run ends unread,
+ * so this names the run that reads it until then.
+ *
+ * Worked out here, as a steer is not linked to its message, so it can differ
+ * from the brain's:
+ * - for a message left before the tree below it changed;
+ * - for a run whose parent the stream never showed, taken as top-level here;
+ * - for a queued top-level run, which the brain counts and the stream never shows;
+ * - for a message sent through POST /runs, left for its agent's run
+ *   (ActiveAgentRun), not the conversation's newest;
+ * - by the stream's start times standing for the brain's creation times.
+ */
+export function readerOf(c: Conversation): RunTurn | undefined {
+  let active: RunTurn | undefined;
+  for (const run of Object.values(c.runs)) {
+    const atWork = run.status === "running" || run.status === "waiting";
+    if (atWork && isTopLevel(c, run) && (!active || later(run, active))) active = run;
+  }
+  // Down from a top-level run, which has no shown parent: a cycle in the
+  // parents never reaches here.
+  let reader = active;
+  while (reader) {
+    const parent = reader.id;
+    const running = Object.values(c.runs).filter(
+      (r) => r.parent === parent && r.status === "running",
+    );
+    if (running.length !== 1) break;
+    reader = running[0];
+  }
+  return reader;
+}
+
+/** Whether a started after b: newer, then the greater id, the brain's order. */
+function later(a: RunTurn, b: RunTurn): boolean {
+  const newer = compareTimes(a.startedAt, b.startedAt);
+  return newer > 0 || (newer === 0 && a.id > b.id);
+}
+
+/** Whether a run is top-level: its parent, if any, the stream never showed. */
+function isTopLevel(c: Conversation, run: RunTurn): boolean {
+  return !run.parent || !c.runs[run.parent];
+}
+
 /** Whether no run of the conversation is at work or waiting on a person: what it showed asks nobody now. */
 export function atRest(c: Conversation): boolean {
+  // Top-level as readerOf has it: a run whose parent the stream never showed counts.
   return !Object.values(c.runs).some(
-    (r) => r.parent === null && (r.status === "running" || r.status === "waiting"),
+    (r) => isTopLevel(c, r) && (r.status === "running" || r.status === "waiting"),
   );
 }
 

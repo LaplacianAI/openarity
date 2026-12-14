@@ -445,8 +445,8 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 			if tc.resumed {
 				f.resumes(t, []agent.Message{userSaid(runInput)})
 			}
-			f.model = newScripted(answer("Done.", 1, 1))
 			side := newScripted(tc.side)
+			f.model = newScripted(answerOnceAsked(t, side, tc.asked > 0))
 			f.onAChannel(t, side)
 			f.mustExec(t, `UPDATE channels SET reply_mode = $1 WHERE team_id = $2`, tc.mode, f.team)
 			if tc.name == "side answers off" {
@@ -469,6 +469,39 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 			}
 		})
 	}
+}
+
+// openingGrace is how long a run that should open nothing holds its answer,
+// for an opening it wrongly started to reach the side model.
+const openingGrace = 500 * time.Millisecond
+
+// answerOnceAsked is the main model's answer, held until side is first
+// called: the loop and the opening start together, and a run that answered
+// first would end before its opening was asked for. A run that wants an
+// opening waits up to callWait for it; one that wants none waits
+// openingGrace, so an opening it wrongly started is asked meanwhile and
+// counted, not cut off by the run's end.
+func answerOnceAsked(t *testing.T, side *scripted, wantOpening bool) turn {
+	t.Helper()
+	within := openingGrace
+	if wantOpening {
+		within = callWait
+	}
+	ans := answer("Done.", 1, 1)
+	sideCalled := make(chan struct{})
+	ans.release = sideCalled
+	go func() {
+		defer close(sideCalled)
+		select {
+		case <-side.called:
+		case <-time.After(within):
+			if wantOpening {
+				t.Logf("the opening was not asked for within %v", within)
+			}
+		case <-t.Context().Done():
+		}
+	}()
+	return ans
 }
 
 // End to end: a model that opens as its system prompt asks, in the step the
