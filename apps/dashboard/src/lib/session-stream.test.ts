@@ -406,6 +406,25 @@ describe("readerOf", () => {
     expect(c.runs.r9?.status).toBe("waiting");
     expect(readerOf(c)?.agent).toBe("support");
   });
+  it("is the running delegate of a waiting root", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const waiting: SessionEvent = {
+      kind: "run_waiting",
+      data: { at: later, run_id: "r1", reason: "approval" },
+    };
+    const c = all(frames(started("r1", "hub"), started("r2", "billing", "r1", later), waiting));
+    expect(c.runs.r1?.status).toBe("waiting");
+    expect(readerOf(c)?.agent).toBe("billing");
+  });
+  it("passes over a newer root that has finished", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const envs = frames(
+      started("r1", "hub"),
+      started("r9", "support", undefined, later),
+      finished("r9", "done"),
+    );
+    expect(ran(envs)?.agent).toBe("hub");
+  });
   it("is the greatest id of two roots started at once", () => {
     for (const order of [
       ["ra", "rb"],
@@ -417,6 +436,8 @@ describe("readerOf", () => {
   it("ends on a parent cycle", () => {
     const envs = frames(started("r1", "hub", "r2"), started("r2", "billing", "r1"));
     expect(() => ran(envs)).not.toThrow();
+    // Neither reaches a top-level run, so none is at work.
+    expect(ran(envs)).toBeUndefined();
   });
   it("takes a run whose parent was never shown as top-level", () => {
     expect(ran(frames(started("r5", "ledger", "gone")))?.agent).toBe("ledger");

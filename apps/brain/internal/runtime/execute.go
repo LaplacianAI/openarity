@@ -731,7 +731,8 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, line
 	}
 	s := &beside{aside: &aside{
 		store: e.store, client: client, model: built.Spec.Model, run: row, saying: built.saying,
-		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter, modelWaitFor: e.asideModelWaitAfter,
+		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now,
+		busyFor: e.asideAfter, modelWaitFor: e.asideModelWaitAfter,
 		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, row.ID, u) },
 	}}
 	s.ctx, s.stop = context.WithCancel(ctx)

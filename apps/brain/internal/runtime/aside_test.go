@@ -1047,29 +1047,19 @@ func TestAMessageDuringALongModelRequestIsAnsweredEndToEnd(t *testing.T) {
 }
 
 // writesWhileAsking sends the person's message to the tree once the root's
-// first step has started: its request is out. It ends with the test.
+// model is first called: its request is out. It ends with the test.
 func (f *execFixture) writesWhileAsking(t *testing.T, text string) {
 	t.Helper()
 	done := make(chan struct{})
 	t.Cleanup(func() { <-done })
 	go func() {
 		defer close(done)
-		tick := time.NewTicker(10 * time.Millisecond)
-		defer tick.Stop()
-		for range 400 {
-			var n int
-			_ = f.pool.QueryRow(t.Context(), `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'step'`, f.run).Scan(&n)
-			if n > 0 {
-				if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil && t.Context().Err() == nil {
-					t.Errorf("SteerTree: %v", err)
-				}
-				return
-			}
-			select {
-			case <-t.Context().Done():
-				return
-			case <-tick.C:
-			}
+		if !f.model.waitForACall() {
+			t.Error("the root never asked its model")
+			return
+		}
+		if _, err := f.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: f.run, Text: text}); err != nil && t.Context().Err() == nil {
+			t.Errorf("SteerTree: %v", err)
 		}
 	}()
 }

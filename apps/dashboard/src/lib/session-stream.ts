@@ -568,29 +568,20 @@ const MAX_RUN_DEPTH = 64;
  * and by the stream's start times standing for the brain's creation times.
  */
 export function readerOf(c: Conversation): RunTurn | undefined {
-  // Each run's top-level run and depth, up the parents the stream showed.
-  const placed = Object.values(c.runs).map((r) => {
-    let top = r;
-    let depth = 0;
-    for (let up = r.parent ? c.runs[r.parent] : undefined; up && depth < MAX_RUN_DEPTH; depth++) {
-      top = up;
-      up = up.parent ? c.runs[up.parent] : undefined;
-    }
-    return { run: r, top, depth };
-  });
+  const placed = Object.values(c.runs).map((run) => ({ run, ...topOf(c, run) }));
   // Newer, then the greater id: the brain's order after depth.
   const later = (a: RunTurn, b: RunTurn): boolean => {
     const newer = compareTimes(a.startedAt, b.startedAt);
     return newer > 0 || (newer === 0 && a.id > b.id);
   };
-  let root: RunTurn | undefined;
+  let active: RunTurn | undefined;
   for (const { run, depth } of placed) {
     const atWork = run.status === "running" || run.status === "waiting";
-    if (depth === 0 && atWork && (!root || later(run, root))) root = run;
+    if (depth === 0 && atWork && (!active || later(run, active))) active = run;
   }
   let reader: (typeof placed)[number] | undefined;
   for (const p of placed) {
-    if (p.top !== root || p.run.status !== "running") continue;
+    if (p.top !== active || p.run.status !== "running") continue;
     if (
       !reader ||
       p.depth > reader.depth ||
@@ -599,7 +590,22 @@ export function readerOf(c: Conversation): RunTurn | undefined {
       reader = p;
     }
   }
-  return reader?.run ?? root;
+  return reader?.run ?? active;
+}
+
+/**
+ * A run's top-level run and its depth under it, up the parents the stream
+ * showed: a run whose parent was never shown is top-level, and a cycle stops
+ * at MAX_RUN_DEPTH.
+ */
+function topOf(c: Conversation, run: RunTurn): { top: RunTurn; depth: number } {
+  let top = run;
+  let depth = 0;
+  for (let up = run.parent ? c.runs[run.parent] : undefined; up && depth < MAX_RUN_DEPTH; depth++) {
+    top = up;
+    up = up.parent ? c.runs[up.parent] : undefined;
+  }
+  return { top, depth };
 }
 
 /** Whether no run of the conversation is at work or waiting on a person: what it showed asks nobody now. */

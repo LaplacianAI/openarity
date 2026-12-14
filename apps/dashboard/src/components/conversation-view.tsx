@@ -292,7 +292,10 @@ function SaidTurn({
           <span>
             <span className="text-waiting">Waiting</span>
             {nextReader?.agent
-              ? ` · ${nextReader.agent} reads it when its current step ends`
+              ? ` · ${nextReader.agent} reads it ${
+                  // A waiting run is held up on a person, not mid-step.
+                  nextReader.status === "waiting" ? "when it resumes" : "when its current step ends"
+                }`
               : null}
           </span>
         </p>

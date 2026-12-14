@@ -445,24 +445,15 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 			if tc.resumed {
 				f.resumes(t, []agent.Message{userSaid(runInput)})
 			}
-			done := answer("Done.", 1, 1)
 			side := newScripted(tc.side)
+			// A row that wants an opening waits for it to be asked; one
+			// that wants none waits a while, so one wrongly started is
+			// asked meanwhile and counted, not cut off by the run's end.
+			within := openingGrace
 			if tc.asked > 0 {
-				// The answer waits for the opening to be asked for: the
-				// loop and the opening start together, and a run that
-				// answered first would end before it was asked.
-				asked := make(chan struct{})
-				done.release = asked
-				go func() {
-					defer close(asked)
-					select {
-					case <-side.called:
-					case <-time.After(10 * time.Second):
-					case <-t.Context().Done():
-					}
-				}()
+				within = 10 * time.Second
 			}
-			f.model = newScripted(done)
+			f.model = newScripted(answerOnceAsked(t, side, within))
 			f.onAChannel(t, side)
 			f.mustExec(t, `UPDATE channels SET reply_mode = $1 WHERE team_id = $2`, tc.mode, f.team)
 			if tc.name == "side answers off" {
@@ -485,6 +476,30 @@ func TestAChannelRunThatDoesNotOpen(t *testing.T) {
 			}
 		})
 	}
+}
+
+// openingGrace is how long a run that should open nothing holds its answer,
+// for an opening it wrongly started to reach the side model.
+const openingGrace = 500 * time.Millisecond
+
+// answerOnceAsked is the main model's answer, held until side is first
+// called or within has passed: the loop and the opening start together, and
+// a run that answered first would end before its opening was asked for.
+func answerOnceAsked(t *testing.T, side *scripted, within time.Duration) turn {
+	t.Helper()
+	ans := answer("Done.", 1, 1)
+	sideCalled := make(chan struct{})
+	ans.release = sideCalled
+	go func() {
+		defer close(sideCalled)
+		select {
+		case <-side.called:
+		case <-time.After(within):
+			t.Logf("the side model was not called within %v", within)
+		case <-t.Context().Done():
+		}
+	}()
+	return ans
 }
 
 // End to end: a model that opens as its system prompt asks, in the step the

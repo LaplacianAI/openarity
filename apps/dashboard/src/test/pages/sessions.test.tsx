@@ -2663,6 +2663,21 @@ describe("the conversation", () => {
     expect(waiting.textContent).toBe("Waiting");
   });
 
+  it("says a run waiting on a person reads a message when it resumes", async () => {
+    const f = feed();
+    f.push(sf("run_started", { run_id: "r1", agent: "hub" }));
+    f.push(sf("run_waiting", { run_id: "r1", reason: "approval" }));
+    f.push(said("m2", "user-ann", "go ahead", { state: "pending" }));
+    listed({ [CONVO]: () => ({ stream: f.stream }) });
+    await open(CONVERSATION);
+    const waiting = await waitFor(() => {
+      const el = document.querySelector('[data-message="m2"] [data-state="pending"]');
+      if (!el) throw new Error("not waiting");
+      return el as HTMLElement;
+    });
+    expect(waiting).toHaveTextContent("Waiting · hub reads it when it resumes");
+  });
+
   it("names the delegate at work as the one that reads a waiting message", async () => {
     const f = feed();
     f.push(sf("run_started", { run_id: "r1", agent: "learnings-director" }));
