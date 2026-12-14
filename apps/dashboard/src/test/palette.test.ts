@@ -77,4 +77,18 @@ describe("the palette", () => {
       expect(value(body, token), token).toBe(`var(--spectral-${role})`);
     }
   });
+
+  // A chart's series are copied too, from their own table: not roles, so the
+  // test above never reads them.
+  it.each([
+    [":root", "light"],
+    [".dark", "dark"],
+  ] as const)("in %s copies BRAND.md's chart series", (selector, mode) => {
+    const rows = [...brand.matchAll(/^\|`series-(\d)`\|`(#[0-9A-F]{6})`\|`(#[0-9A-F]{6})`\|/gm)];
+    expect(rows.map((r) => r[1])).toEqual(["1", "2", "3", "4"]);
+    const body = block(selector);
+    for (const [, n, dark, light] of rows) {
+      expect(value(body, `series-${n}`), `series-${n}`).toBe(mode === "dark" ? dark : light);
+    }
+  });
 });

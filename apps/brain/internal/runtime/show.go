@@ -15,7 +15,7 @@ import (
 )
 
 // ShowToolName shows the person something that reads better as a layout than
-// as prose: a table, a list, a choice, a field to fill in.
+// as prose: a table, a chart, a list, a choice, a field to fill in.
 const ShowToolName = "show"
 
 const (
@@ -44,11 +44,12 @@ func (s showing) tool() agent.Tool {
 	}
 	return agent.Tool{
 		Name: ShowToolName,
-		Description: fmt.Sprintf("Show the person a table, list, choice or form where that reads better than prose; "+
+		Description: fmt.Sprintf("Show the person a table, chart, list, choice or form where that reads better than prose; "+
 			"say the rest in words. Send a flat list of components, each {id, component, ...}, hung from the one "+
 			"with the id \"root\", e.g. [{\"id\":\"root\",\"component\":\"Table\",\"columns\":[\"Agent\",\"Spent\"],"+
 			"\"rows\":[[\"Triage\",12]]}]. Text {text}. Column, Row, List {children: [ids]}. Card {child}. Divider. "+
-			"Table {columns, rows}. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
+			"Table {columns, rows}. Chart {kind: bar (across, for names) or line (over time), title, unit, categories: "+
+			"[names], series: [{name, values: [a number per category]}]}, at most 4 series and 50 categories. ChoicePicker {label, options: [{label, value}], variant: mutuallyExclusive or "+
 			"multipleSelection}. TextField {label}. A string may be {\"@path\": \"/key\"} into dataModel. Their chat "+
 			"draws it where it can and sends it as text where it cannot, %d characters at most on a chat channel. %s "+
 			"It counts with reply toward the most you tell them in a task.", maxReply, asks),

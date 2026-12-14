@@ -48,6 +48,8 @@ func (s Surface) plain(byID map[string]component, id string) string {
 		return "———"
 	case tableC:
 		return table(c)
+	case chartC:
+		return s.chart(c)
 	case choicePickerC:
 		return s.choice(c)
 	case textFieldC:
@@ -87,6 +89,46 @@ func table(c component) string {
 	return strings.Join(lines, "\n")
 }
 
+// chart is a Chart's numbers in words, which a person reads where the
+// chart is not drawn: its title, with the unit, then a line a category.
+// Several series name each value.
+func (s Surface) chart(c component) string {
+	head := oneLine(s.str(c.Title))
+	if u := oneLine(c.Unit); u != "" {
+		head = strings.TrimSpace(head + " (" + u + ")")
+	}
+	names, _ := s.categories(c)
+	values := make([][]float64, len(c.Series))
+	for i, sr := range c.Series {
+		values[i], _ = s.values(sr)
+	}
+	var lines []string
+	if head != "" {
+		lines = append(lines, head)
+	}
+	for j, name := range names {
+		var parts []string
+		for i, sr := range c.Series {
+			n := figure(values[i][j])
+			if len(c.Series) > 1 {
+				n = oneLine(sr.Name) + " " + n
+			}
+			parts = append(parts, n)
+		}
+		lines = append(lines, oneLine(name)+": "+strings.Join(parts, ", "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// figure is a Chart's value in words: every digit (1e15 at most), and a
+// zero never signed.
+func figure(v float64) string {
+	if v == 0 {
+		v = 0
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
 // choice asks a question with numbered options, answered by number: the
 // reply is the person's next message, so a number is all they need to write.
 func (s Surface) choice(c component) string {
@@ -123,32 +165,59 @@ func (s Surface) str(v *str) string {
 	return out
 }
 
-// lookup follows a JSON pointer (RFC 6901) into the data model to a value a
-// sentence can hold: text, a number or true or false. An array index is
-// digits with no leading zero, and ~ escapes only ~0 and ~1.
-func (s Surface) lookup(path string) (string, bool) {
-	var cur any = s.data
-	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-		part, ok := unescape(part)
-		if !ok {
-			return "", false
+// categories is a Chart's names: the list written, or the one its pointer
+// finds, each text, a number or true or false.
+func (s Surface) categories(c component) ([]string, bool) {
+	return resolve(s, *c.Categories, scalar,
+		func(x cell) string { return string(x) })
+}
+
+// values is a series' numbers: the list written, or the one its pointer
+// finds, numbers alone.
+func (s Surface) values(sr series) ([]float64, bool) {
+	return resolve(s, *sr.Values, func(x any) (float64, bool) {
+		f, ok := x.(float64)
+		return f, ok
+	}, func(x number) float64 { return float64(x) })
+}
+
+// resolve is a list as a Chart reads it: the one written, each item as
+// written, or the one its pointer finds in the data model, each item as
+// found, refused if one is not what the list holds.
+func resolve[T, U any](s Surface, l list[T], found func(any) (U, bool), written func(T) U) ([]U, bool) {
+	if l.Path == "" {
+		out := make([]U, len(l.Lit))
+		for i, x := range l.Lit {
+			out[i] = written(x)
 		}
-		switch node := cur.(type) {
-		case map[string]any:
-			if cur, ok = node[part]; !ok {
-				return "", false
-			}
-		case []any:
-			i, ok := index(part)
-			if !ok || i >= len(node) {
-				return "", false
-			}
-			cur = node[i]
-		default:
-			return "", false
+		return out, true
+	}
+	at, ok := s.find(l.Path)
+	items, isList := at.([]any)
+	if !ok || !isList {
+		return nil, false
+	}
+	out := make([]U, len(items))
+	for i, x := range items {
+		if out[i], ok = found(x); !ok {
+			return nil, false
 		}
 	}
-	switch x := cur.(type) {
+	return out, true
+}
+
+// lookup follows a JSON pointer (RFC 6901) into the data model to a value a
+// sentence can hold: text, a number or true or false.
+func (s Surface) lookup(path string) (string, bool) {
+	found, ok := s.find(path)
+	if !ok {
+		return "", false
+	}
+	return scalar(found)
+}
+
+func scalar(v any) (string, bool) {
+	switch x := v.(type) {
 	case string:
 		return x, true
 	case float64:
@@ -157,6 +226,33 @@ func (s Surface) lookup(path string) (string, bool) {
 		return strconv.FormatBool(x), true
 	}
 	return "", false
+}
+
+// find follows a JSON pointer into the data model. An array index is digits
+// with no leading zero, and ~ escapes only ~0 and ~1.
+func (s Surface) find(path string) (any, bool) {
+	var cur any = s.data
+	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		part, ok := unescape(part)
+		if !ok {
+			return nil, false
+		}
+		switch node := cur.(type) {
+		case map[string]any:
+			if cur, ok = node[part]; !ok {
+				return nil, false
+			}
+		case []any:
+			i, ok := index(part)
+			if !ok || i >= len(node) {
+				return nil, false
+			}
+			cur = node[i]
+		default:
+			return nil, false
+		}
+	}
+	return cur, true
 }
 
 func unescape(part string) (string, bool) {

@@ -8932,7 +8932,7 @@ type ClientInterface interface {
 	// them while it works is `said`. A run that asks them something it
 	// cannot go on without says so in `asked`, waits in `run_waiting`, its
 	// `reason` `question`, and hears how it ended in `answered`. Something
-	// it shows them beyond words, a table, a list, a choice or a field, is
+	// it shows them beyond words, a table, a chart, a list, a choice or a field, is
 	// `ui`: one A2UI 1.0 message.
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
@@ -12926,7 +12926,7 @@ func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID 
 // them while it works is `said`. A run that asks them something it
 // cannot go on without says so in `asked`, waits in `run_waiting`, its
 // `reason` `question`, and hears how it ended in `answered`. Something
-// it shows them beyond words, a table, a list, a choice or a field, is
+// it shows them beyond words, a table, a chart, a list, a choice or a field, is
 // `ui`: one A2UI 1.0 message.
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the
@@ -23182,7 +23182,7 @@ type ClientWithResponsesInterface interface {
 	// them while it works is `said`. A run that asks them something it
 	// cannot go on without says so in `asked`, waits in `run_waiting`, its
 	// `reason` `question`, and hears how it ended in `answered`. Something
-	// it shows them beyond words, a table, a list, a choice or a field, is
+	// it shows them beyond words, a table, a chart, a list, a choice or a field, is
 	// `ui`: one A2UI 1.0 message.
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
@@ -33063,7 +33063,7 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 // them while it works is `said`. A run that asks them something it
 // cannot go on without says so in `asked`, waits in `run_waiting`, its
 // `reason` `question`, and hears how it ended in `answered`. Something
-// it shows them beyond words, a table, a list, a choice or a field, is
+// it shows them beyond words, a table, a chart, a list, a choice or a field, is
 // `ui`: one A2UI 1.0 message.
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the

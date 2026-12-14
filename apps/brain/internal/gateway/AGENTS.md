@@ -266,9 +266,9 @@ takes the mode; `telegram` and `custom` are. The runtime decides which steps
 are told and in what words, and writes each after its run event.
 
 A reply of kind `event` that `show` wrote carries `Outbound.Surface`: the
-surface flattened into `surface.Block`s (text, list, table, divider, choice),
-each with its words, so a provider draws the kinds it knows and writes the
-rest, and the A2UI message for one that draws it whole (`custom`). `Text` is
+surface flattened into `surface.Block`s (text, list, table, divider, choice;
+a Chart is a text block of its numbers), each with its words, so a provider
+draws the kinds it knows and writes the rest, and the A2UI message for one that draws it whole (`custom`). `Text` is
 always the surface in words, which a provider that draws nothing sends. A
 tap on a choice is `Inbound.Choice`: the surface by its reply's id,
 `Outbound.ID`, and the options by position. The gateway does the rest
