@@ -39,6 +39,7 @@ import {
   type Question,
   questionsIn,
   type RunTurn,
+  readerOf,
   type Said,
   type Shown,
   type Step,
@@ -112,6 +113,9 @@ export function ConversationView({
   surfaces?: Surfaces;
 }) {
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
+  // Who reads a message waiting now: one answer for every waiting message,
+  // worked out only when one waits.
+  const nextReader = Object.values(c.said).some((m) => m.pending) ? readerOf(c) : undefined;
   return (
     <ol className="space-y-5">
       {c.order.map((e) =>
@@ -120,6 +124,7 @@ export function ConversationView({
             key={e.id}
             said={c.said[e.id] as Said}
             conversation={c}
+            nextReader={nextReader}
             people={people}
             files={files}
           />
@@ -243,18 +248,20 @@ function useClock(running: boolean): number {
 function SaidTurn({
   said: m,
   conversation: c,
+  nextReader,
   people,
   files,
 }: {
   said: Said;
   conversation: Conversation;
+  /** The run a message waiting now is left for (readerOf), if any runs. */
+  nextReader: RunTurn | undefined;
   people: People;
   files?: SentFiles;
 }) {
   const mine = people.me !== null && m.userId === people.me;
   const name = mine ? "You" : people.nameOf(m.userId);
   const reader = m.readBy ? c.runs[m.readBy] : undefined;
-  const working = Object.values(c.runs).some((r) => r.status === "running" && r.parent === null);
   return (
     <li data-message={m.id} className="space-y-1.5">
       <div className="rounded-lg bg-card px-4 py-3">
@@ -284,7 +291,7 @@ function SaidTurn({
           <Clock aria-hidden className="size-3.5 shrink-0 text-waiting" />
           <span>
             <span className="text-waiting">Waiting</span>
-            {working ? " · read before the run's next step" : null}
+            {nextReader?.agent ? ` · ${nextReader.agent} reads it ${readsWhen(nextReader)}` : null}
           </span>
         </p>
       ) : reader ? (
@@ -847,4 +854,12 @@ function questionState(status: Question["status"]): string {
       return `No longer asked (${unknown}).`;
     }
   }
+}
+
+/**
+ * When the run a waiting message is left for reads it: a waiting run is held
+ * up on a person, not mid-step.
+ */
+function readsWhen(run: RunTurn): string {
+  return run.status === "waiting" ? "when it resumes" : "when its current step ends";
 }

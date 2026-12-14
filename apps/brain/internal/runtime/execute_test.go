@@ -114,14 +114,26 @@ func (m *scripted) requests() []agent.Request {
 	return slices.Clone(m.calls)
 }
 
-// waitForACall reports whether the run called the model within ten seconds.
-// It runs beside Execute, off the test goroutine, so it cannot fail the test.
-func (m *scripted) waitForACall() bool {
+// callWait is how long a test waits for a model to be called.
+const callWait = 10 * time.Second
+
+// waitForACall reports whether the run called the model within callWait,
+// before ctx ended. It runs beside Execute, off the test goroutine, so it
+// cannot fail the test.
+func (m *scripted) waitForACall(ctx context.Context) bool {
 	select {
 	case <-m.called:
 		return true
-	case <-time.After(10 * time.Second):
+	case <-time.After(callWait):
 		return false
+	case <-ctx.Done():
+		// A call already made still counts.
+		select {
+		case <-m.called:
+			return true
+		default:
+			return false
+		}
 	}
 }
 
@@ -252,7 +264,7 @@ func (f *execFixture) onFirstCall(t *testing.T, sql string) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if !f.model.waitForACall() {
+		if !f.model.waitForACall(t.Context()) {
 			failed.Store("the run never called the model")
 			return
 		}
@@ -780,7 +792,7 @@ func TestAWorkerShuttingDownLeavesItsRunToBeTakenOver(t *testing.T) {
 	f := newExecFixture(t, newScripted(blocked()))
 	ctx, shutdown := context.WithCancel(t.Context())
 	go func() {
-		if !f.model.waitForACall() {
+		if !f.model.waitForACall(t.Context()) {
 			return
 		}
 		shutdown()
@@ -1228,7 +1240,7 @@ func (f *execFixture) stopOnFirstCall(t *testing.T, cause error) context.Context
 
 	ctx, stop := context.WithCancelCause(t.Context())
 	go func() {
-		if f.model.waitForACall() {
+		if f.model.waitForACall(t.Context()) {
 			stop(cause)
 		}
 	}()
@@ -1700,7 +1712,7 @@ func TestCancellingTheRootCancelsTheChildThenTheRoot(t *testing.T) {
 		defer close(done)
 		// The second call is the child's: by then it is running under the root.
 		for range 2 {
-			if !f.model.waitForACall() {
+			if !f.model.waitForACall(t.Context()) {
 				failed.Store("the child never called the model")
 				return
 			}

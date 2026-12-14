@@ -1888,6 +1888,10 @@ type SteerTreeParams struct {
 // the run it picks cannot end unseen; one that ends before it reads hands the
 // message up (HandSteersUp). Returns the transcript key it was left under;
 // no row, no such root.
+// The dashboard names the run a waiting message is left for by this same
+// walk (readerOf, session-stream.ts), from the root a chat message is left
+// for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
+// which the dashboard does not tell apart. Keep the two in step.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
 	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.RootID)
 	var session string
