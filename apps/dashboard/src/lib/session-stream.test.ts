@@ -381,6 +381,16 @@ describe("readerOf", () => {
     );
     expect(ran(envs)?.agent).toBe("ledger");
   });
+  it("stays with a running root whose one delegate waits, as only running children count", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const waiting: SessionEvent = {
+      kind: "run_waiting",
+      data: { at: later, run_id: "r2", reason: "approval" },
+    };
+    const c = all(frames(started("r1", "hub"), started("r2", "billing", "r1"), waiting));
+    expect(c.runs.r2?.status).toBe("waiting");
+    expect(readerOf(c)?.agent).toBe("hub");
+  });
   it("stops above side-by-side delegates deeper down", () => {
     const envs = frames(
       started("r1", "hub"),

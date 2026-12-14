@@ -856,7 +856,10 @@ function questionState(status: Question["status"]): string {
   }
 }
 
-/** When the run a waiting message is left for reads it: a waiting run is held up on a person, not mid-step. */
+/**
+ * When the run a waiting message is left for reads it: a waiting run is held
+ * up on a person, not mid-step.
+ */
 function readsWhen(run: RunTurn): string {
   return run.status === "waiting" ? "when it resumes" : "when its current step ends";
 }

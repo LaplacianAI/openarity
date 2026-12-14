@@ -2576,7 +2576,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the deepest running run (`SteerTree`'s pick then, before delegates ran
   together), as a message left for the root before it delegated waits for the
   root, however quick its delegate's steps. Each message is judged by its own
-  run, so one whose run reads soon holds up none behind it.
+  run, so one whose run reads soon holds up none behind it. The dashboard
+  names the run a waiting message is left for by `SteerTree`'s own walk
+  (`readerOf`), as a stored steer has no link to its message.
 
   A run waiting on its model counts as busy too, once it has waited 30 s
   (`asideModelWaitAfter`). It waits from its step's start, and again from

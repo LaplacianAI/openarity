@@ -969,7 +969,9 @@ func TestAMessageDuringALongRequestIsAnsweredBesideIt(t *testing.T) {
 		set    func(f *asideFixture)
 		answer bool
 	}{
-		"the root long waiting on its model": {func(f *asideFixture) { f.putWaitingOnModel(f.calls, asideModelWaitAfter) }, true},
+		"the root long waiting on its model": {
+			func(f *asideFixture) { f.putWaitingOnModel(f.calls, asideModelWaitAfter) }, true,
+		},
 		"the root not long waiting": {func(f *asideFixture) {
 			f.putWaitingOnModel(f.calls, asideModelWaitAfter-time.Nanosecond)
 		}, false},
@@ -1042,7 +1044,8 @@ func TestAMessageDuringALongModelRequestIsAnsweredEndToEnd(t *testing.T) {
 	f.sideAnswered(t, "billing is refunding the charge now.")
 	reqs := f.model.requests()
 	if len(reqs) != 2 || !strings.Contains(textOf(reqs[1].Messages), asideMarked) {
-		t.Errorf("the request after the held one reads %q, want the message marked answered", textOf(reqs[len(reqs)-1].Messages))
+		t.Errorf("the request after the held one reads %q, want the message marked answered",
+			textOf(reqs[len(reqs)-1].Messages))
 	}
 }
 
