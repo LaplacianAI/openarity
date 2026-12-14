@@ -696,8 +696,8 @@ func TestTheTranscriptIsSavedUnderTheSession(t *testing.T) {
 	f.mustExecute(t)
 
 	row := f.row(t)
-	if transcriptOf(row) != "session:"+row.SessionID.String() {
-		t.Fatalf("the run's transcript is %q, want its session's", transcriptOf(row))
+	if row.AgentID == nil || transcriptOf(row) != "session:"+row.SessionID.String()+":agent:"+row.AgentID.String() {
+		t.Fatalf("the run's transcript is %q, want its agent's in its session", transcriptOf(row))
 	}
 	msgs, err := f.sessions.Messages(t.Context(), transcriptOf(row))
 	if err != nil || len(msgs) != 2 || msgs[0].Text() != dated(runInput) || msgs[1].Text() != "42" {
@@ -1472,13 +1472,26 @@ func TestAResumedParentReapsItsChildren(t *testing.T) {
 	wantStatus(t, f.row(t), "succeeded", "")
 }
 
+// anotherAgent is a second agent of the fixture's team, whose run may work
+// beside the fixture's in one conversation: each keeps a transcript of its own.
+func (f *execFixture) anotherAgent(t *testing.T) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := f.raw.QueryRow(t.Context(), `
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'auditor', 'test/model', 1024, 'react', 10) RETURNING id`, f.team).Scan(&id); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
+	return id
+}
+
 // A fresh run has nothing beneath it to reap, and must not reach for a
 // sibling's: the reap is the resumed run's own subtree.
 func TestAFreshRunReapsNothing(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("first time", 1, 1)))
 	mine := f.row(t)
 	otherRun, err := f.store.CreateRun(t.Context(), db.CreateRunParams{
-		ID: uuid.New(), TeamID: f.team, SessionID: mine.SessionID, AgentID: f.agent, Input: "elsewhere",
+		ID: uuid.New(), TeamID: f.team, SessionID: mine.SessionID, AgentID: f.anotherAgent(t), Input: "elsewhere",
 	})
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)
@@ -2266,5 +2279,60 @@ func TestAResumedRunsLinesCountWhatItSpent(t *testing.T) {
 	want := budget - harness.Spent(900_000, 100_000, 20_000) - l.reserve()
 	if got := l.left.Load(); got != want {
 		t.Errorf("left = %d, want %d", got, want)
+	}
+}
+
+// Two delegate calls in one turn run their children side by side, each
+// answers its own call, and the parent reads both reports in call order.
+func TestDelegatesAskedForInOneTurnRunTogether(t *testing.T) {
+	const (
+		first  = `{"agent":"billing","objective":"Refund order 4411.","output":"The refund id."}`
+		second = `{"agent":"billing","objective":"Refund order 5522.","output":"The refund id."}`
+	)
+	both := turn{resp: agent.Response{
+		Message: agent.Message{Role: agent.RoleAssistant, ToolCalls: []agent.ToolCall{
+			{ID: "call_1", Name: DelegateToolName, Arguments: json.RawMessage(first)},
+			{ID: "call_2", Name: DelegateToolName, Arguments: json.RawMessage(second)},
+		}},
+		Finish: agent.FinishToolCalls,
+		Usage:  agent.Usage{InputTokens: 10, OutputTokens: 5},
+	}}
+	f := newExecFixture(t, newScripted(both, answer("re_1", 1, 1), answer("re_2", 1, 1), answer("refunded both", 1, 1)))
+	f.teamLead(t)
+	met := newMeeting(f.model, "order 4411", "order 5522")
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return met, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "succeeded", "")
+	if n := met.met.Load(); n != 2 {
+		t.Errorf("%d of 2 delegates worked while the other did, want both", n)
+	}
+	children := f.children(t, f.run)
+	if len(children) != 2 {
+		t.Fatalf("%d children, want 2", len(children))
+	}
+	byCall := map[string]db.Run{}
+	for _, c := range children {
+		wantStatus(t, c, "succeeded", "")
+		byCall[startingCall(c)] = c
+	}
+	reqs := f.model.requests()
+	last := reqs[len(reqs)-1].Messages
+	var order []string
+	for _, m := range last {
+		if m.Role == agent.RoleTool {
+			order = append(order, m.ToolCallID)
+		}
+	}
+	if !slices.Equal(order, []string{"call_1", "call_2"}) {
+		t.Errorf("results in order %q, want the calls'", order)
+	}
+	for call, brief := range map[string]string{"call_1": "4411", "call_2": "5522"} {
+		c := byCall[call]
+		if !strings.Contains(c.Input, brief) || !strings.Contains(resultOf(last, call), c.ID.String()) {
+			t.Errorf("%s: child input %q, result %q; want its own child's report", call, c.Input, resultOf(last, call))
+		}
 	}
 }

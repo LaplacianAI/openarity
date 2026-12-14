@@ -2,7 +2,9 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -380,7 +382,7 @@ func TestTreeUsageCountsTheWholeTreeAndNoOther(t *testing.T) {
 	clerk := insertAgent(t, s, f.team, "clerk")
 	child := mustStartChild(t, s, root, clerk, "c1")
 	mustStartChild(t, s, child, f.agent, "c2")
-	createRun(t, s, f) // another tree's root, not counted
+	beside(t, s, f) // another tree's root, not counted
 
 	u, err := s.TreeUsage(t.Context(), root.ID)
 	if err != nil {
@@ -411,7 +413,7 @@ func TestReapFailsTheRunningSubtreeAndNothingElse(t *testing.T) {
 	deeper := mustStartChild(t, s, running, f.agent, "c2")
 	done := mustStartChild(t, s, root, clerk, "c3")
 	finishAs(t, s, done.ID, "succeeded")
-	other := createRun(t, s, f)
+	other := beside(t, s, f)
 	claim(t, s, other.ID, "w1")
 	theirs := mustStartChild(t, s, other, clerk, "c4")
 
@@ -510,7 +512,7 @@ func TestCancellingAQueuedRunCancelsWhatItLeftRunning(t *testing.T) {
 	deeper := mustStartChild(t, s, running, f.agent, "c2")
 	done := mustStartChild(t, s, root, clerk, "c3")
 	finishAs(t, s, done.ID, "succeeded")
-	other := createRun(t, s, f)
+	other := beside(t, s, f)
 	claim(t, s, other.ID, "w1")
 	theirs := mustStartChild(t, s, other, clerk, "c4")
 	age(t, s, root.ID, "heartbeat_at", 3600)
@@ -580,8 +582,8 @@ func TestARunsDelegatesAreItsChildrensAgentsInOrder(t *testing.T) {
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
 	root := createRun(t, s, f)
-	other := createRun(t, s, f)
-	quiet := createRun(t, s, f)
+	other := beside(t, s, f)
+	quiet := beside(t, s, f)
 	billing := insertAgent(t, s, f.team, "billing")
 	clerk := insertAgent(t, s, f.team, "clerk")
 	auditor := insertAgent(t, s, f.team, "auditor")
@@ -612,7 +614,7 @@ func TestOnlyTheRunsAskedAboutAreRead(t *testing.T) {
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
 	asked := createRun(t, s, f)
-	unasked := createRun(t, s, f)
+	unasked := beside(t, s, f)
 	clerk := insertAgent(t, s, f.team, "clerk")
 	mustStartChild(t, s, asked, clerk, "c1")
 	mustStartChild(t, s, unasked, clerk, "c2")
@@ -623,5 +625,108 @@ func TestOnlyTheRunsAskedAboutAreRead(t *testing.T) {
 	}
 	if len(delegatesByRoot(t, s)) != 0 {
 		t.Error("no runs asked about returned delegates")
+	}
+}
+
+// Delegations a turn asks for at once count the tree's runs where they start
+// them, one at a time: at 48 of 50 runs, two of four start and two are told
+// the tree is full, with nothing started for them.
+func TestDelegationsAtOnceNeverPassTheTreesRuns(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newRunFixture(t, s, "platform")
+	root := createRun(t, s, f)
+	claim(t, s, root.ID, "w1")
+	for i := range 47 {
+		mustStartChild(t, s, root, f.agent, fmt.Sprintf("early%d", i))
+	}
+
+	type outcome struct {
+		started bool
+		full    bool
+		err     error
+	}
+	outcomes := make(chan outcome, 4)
+	var start sync.WaitGroup
+	start.Add(1)
+	for i := range 4 {
+		go func() {
+			start.Wait()
+			c, full, err := s.StartChild(t.Context(), db.StartChildRunParams{
+				ID: uuid.New(), ParentID: root.ID, AgentID: f.agent, TeamID: root.TeamID,
+				ParentToolCall: fmt.Sprintf("now%d", i), Input: "reconcile", Worker: "w1", TokenBudget: 1_000_000,
+			}, root.RootRunID, 50)
+			outcomes <- outcome{started: c.ID != uuid.Nil, full: full, err: err}
+		}()
+	}
+	start.Done()
+
+	var started, full int
+	for range 4 {
+		o := <-outcomes
+		if o.err != nil {
+			t.Fatalf("StartChild: %v", o.err)
+		}
+		if o.started == o.full {
+			t.Errorf("outcome %+v: want a child started, or full and none", o)
+		}
+		if o.started {
+			started++
+		}
+		if o.full {
+			full++
+		}
+	}
+	if started != 2 || full != 2 {
+		t.Errorf("started %d and refused %d, want 2 and 2", started, full)
+	}
+	var runs int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE root_run_id = $1`, root.ID).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 50 {
+		t.Errorf("the tree has %d runs, want 50", runs)
+	}
+}
+
+// StartChild starts a child under its limit; with no such parent, or an
+// agent of another team, it starts nothing and says there is no row; the
+// tree's count is the same after.
+func TestStartChildStartsOnlyWhatItMay(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newRunFixture(t, s, "platform")
+	root := createRun(t, s, f)
+	claim(t, s, root.ID, "w1")
+	outsider := newRunFixture(t, s, "elsewhere")
+	start := func(parent, agentID uuid.UUID) (db.Run, bool, error) {
+		return s.StartChild(t.Context(), db.StartChildRunParams{
+			ID: uuid.New(), ParentID: parent, AgentID: agentID, TeamID: root.TeamID,
+			ParentToolCall: "c1", Input: "reconcile", Worker: "w1", TokenBudget: 1_000_000,
+		}, root.RootRunID, 50)
+	}
+	treeRuns := func() int {
+		var n int
+		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE root_run_id = $1`, root.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	child, full, err := start(root.ID, f.agent)
+	if err != nil || full || child.ParentRunID == nil || *child.ParentRunID != root.ID || child.Depth != 1 {
+		t.Fatalf("under the limit: child %+v, full %v, err %v; want a child of the root", child, full, err)
+	}
+	for name, parentAndAgent := range map[string][2]uuid.UUID{
+		"no such parent":       {uuid.New(), f.agent},
+		"another team's agent": {root.ID, outsider.agent},
+	} {
+		_, full, err := start(parentAndAgent[0], parentAndAgent[1])
+		if full || !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: full %v, err %v; want no row", name, full, err)
+		}
+	}
+	if n := treeRuns(); n != 2 {
+		t.Errorf("the tree has %d runs, want the root and its one child", n)
 	}
 }

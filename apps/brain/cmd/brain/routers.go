@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/agents"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
@@ -224,6 +225,16 @@ func (s teamStore) UpdateMember(ctx context.Context, teamID, userID uuid.UUID, c
 
 type runStore struct{ *store.Store }
 
+// agentOf is the agent a run start names, or nil for the team's hub, as
+// ActiveAgentRun takes it. arg is StartRun's own copy, so the pointer is to
+// that and lives as long as the call.
+func agentOf(arg runs.StartArgs) *uuid.UUID {
+	if arg.Hub {
+		return nil
+	}
+	return &arg.AgentID
+}
+
 func (s runStore) StartRun(ctx context.Context, arg runs.StartArgs) (db.Run, error) {
 	var run db.Run
 	err := s.InTx(ctx, func(q *db.Queries) error {
@@ -242,8 +253,10 @@ func (s runStore) StartRun(ctx context.Context, arg runs.StartArgs) (db.Run, err
 			}
 			sessionID = &created.ID
 		} else {
-			// A session has one transcript, so one run works in it at a time:
-			// the lock orders this against delivery and a run's finish.
+			// Each agent keeps a transcript of its own in a conversation, so one
+			// run of that agent works in it at a time; another agent's may work
+			// beside it. The lock orders this against delivery and a run's
+			// finish.
 			s, err := q.LockSession(ctx, *sessionID)
 			if err != nil {
 				return err
@@ -253,7 +266,9 @@ func (s runStore) StartRun(ctx context.Context, arg runs.StartArgs) (db.Run, err
 			} else if session.ChannelID != nil {
 				return runs.ErrChannelSession
 			}
-			active, err := q.ActiveSessionRun(ctx, *sessionID)
+			active, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{
+				SessionID: *sessionID, AgentID: agentOf(arg), TeamID: arg.TeamID,
+			})
 			switch {
 			case err == nil:
 				if err := gateway.SteerTree(ctx, q, active, arg.Input); err != nil {
@@ -284,5 +299,17 @@ func (s runStore) StartRun(ctx context.Context, arg runs.StartArgs) (db.Run, err
 		})
 		return err
 	})
+	if oneWriterRefused(err) {
+		return run, runs.ErrAgentBusy
+	}
 	return run, err
+}
+
+// oneWriterRefused is the database refusing a second working run on a
+// transcript (runs_one_writer). The check before the insert names the agent
+// as it stood then; the insert reads the hub again, so a hub changed between
+// the two can land on a transcript whose run is working.
+func oneWriterRefused(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "runs_one_writer"
 }

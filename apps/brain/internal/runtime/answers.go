@@ -25,17 +25,35 @@ const maxAnswered = 32 << 10
 // whileYouWaited opens the catch-up message a resumed run's model reads first.
 const whileYouWaited = "While you waited:\n\n"
 
+// delegatesAtOnce is how many of a run's delegates it takes back at once on
+// a resume: as many as a turn runs together, the batch of four in sdk/agent
+// patterns (together), which is unexported there; keep the two equal.
+const delegatesAtOnce = 4
+
+// siblingFailed is whether a group's sibling failed, so it starts no more.
+func siblingFailed(gctx context.Context) bool {
+	select {
+	case <-gctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 // carryOn takes up each child that was running when the run's worker
 // stopped, as the run resumes. Each carries on from its own transcript,
-// together as a pattern that runs a turn's calls together ran them. A child
+// together as a turn's delegate calls run, delegatesAtOnce at a time. A child
 // whose call in the run's last turn was closed as ended reports as that
 // call's result, so the run's model reads what it asked for rather than
 // asking again; those reports are saved at once, as a child carried on to
 // its end is never listed again. A child whose call was answered already,
-// as one woken from a wait for room is, reports in reports, in the order the
-// children were started, for the catch-up message, which the caller saves
-// at once for the same reason. A child that beat since, or that could not be
-// carried on, is left to the reap.
+// as one woken from a wait for room is, reports in reports, in the order of
+// their rows (created_at, then id: not always the order the model called
+// them in, as siblings start at once), for the catch-up message, which the
+// caller saves at once for the same reason. A child that beat since, or that
+// could not be carried on, is left to the reap. A store that fails one
+// carries on no more: those started end, what they reported in their calls
+// is kept, and the error ends the run.
 func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message, l Lineage) ([]agent.Message, []string, error) {
 	orphans, err := e.store.ListOrphanedChildren(ctx, db.ListOrphanedChildrenParams{
 		ParentID: row.ID, StaleSeconds: e.lostAfter.Seconds(),
@@ -45,15 +63,25 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 	}
 	open := openCalls(msgs)
 	var (
-		g       errgroup.Group
 		mu      sync.Mutex
 		written []int
 	)
+	// gctx only stops more children starting once one fails: those started
+	// carry on under ctx, as cutting them off mid-call would leave them
+	// running with no worker until the reap.
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(delegatesAtOnce)
 	reports := make([]string, len(orphans)) // by orphan, not by which ends first
 	for i, c := range orphans {
+		if siblingFailed(gctx) {
+			break
+		}
 		at, inCall := open[startingCall(c)]
 		delete(open, startingCall(c)) // one child per call
 		g.Go(func() error {
+			if siblingFailed(gctx) { // a slot freed as a sibling failed
+				return nil
+			}
 			said, ok, err := e.carry(ctx, row, c, l)
 			if err != nil || !ok {
 				return err
@@ -70,13 +98,19 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
-		return nil, nil, err
+	failed := g.Wait()
+	if failed == nil && ctx.Err() != nil {
+		failed = fmt.Errorf("carrying on run %s's delegates: %w", row.ID, context.Cause(ctx))
 	}
 	if len(written) > 0 {
-		if err := e.saveFrom(ctx, transcriptOf(row), slices.Min(written), msgs); err != nil {
-			return nil, nil, fmt.Errorf("keeping what run %s's delegates reported: %w", row.ID, err)
+		// Kept even when the run ends here: a child carried on to its end
+		// is never listed again, so a report not kept is lost.
+		if err := e.saveFrom(context.WithoutCancel(ctx), transcriptOf(row), slices.Min(written), msgs); err != nil {
+			return nil, nil, errors.Join(failed, fmt.Errorf("keeping what run %s's delegates reported: %w", row.ID, err))
 		}
+	}
+	if failed != nil {
+		return nil, nil, failed
 	}
 	return msgs, slices.DeleteFunc(reports, func(r string) bool { return r == "" }), nil
 }
@@ -149,12 +183,16 @@ func startingCall(child db.Run) string {
 
 // catchUp is what happened while a run waited, for its model to read before
 // anything else: each child that waited carries on, to its report or to
-// waiting again; each of the run's own requests that was answered is acted
-// on, an approved call made then, with exactly the arguments that were
-// approved; each of its waits for sandbox room that ended is told; and each
-// question it asked is told with its answer, or that none came.
-// Empty when nothing happened, as on a resume after a crash. caughtUp makes
-// the message of it, and marked records it told once that is kept.
+// waiting again, together as a turn's delegate calls run, its report in the
+// order of their rows; one that cannot be taken back takes back no more, and
+// ends the run once those taken back have stopped, their reports unread, as
+// the run fails (carryOn keeps its, written into calls); each of the run's
+// own requests that was answered is acted on, an approved call made then,
+// with exactly the arguments that were approved; each of its waits for
+// sandbox room that ended is told; and each question it asked is told with
+// its answer, or that none came. Empty when nothing happened, as on a resume
+// after a crash. caughtUp makes the message of it, and marked records it told
+// once that is kept.
 func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) (caught, error) {
 	var told caught
 
@@ -162,13 +200,33 @@ func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Linea
 	if err != nil {
 		return caught{}, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
 	}
-	for _, c := range children {
-		got, err := e.adopt(ctx, c, l)
-		if err != nil {
-			return caught{}, err
+	// As in carryOn: gctx stops more starting, ctx runs those started.
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(delegatesAtOnce)
+	reports := make([]string, len(children)) // by child, not by which ends first
+	for i, c := range children {
+		if siblingFailed(gctx) {
+			break
 		}
-		told.parts = append(told.parts, reportOf(ctx, e.store, got))
+		g.Go(func() error {
+			if siblingFailed(gctx) { // a slot freed as a sibling failed
+				return nil
+			}
+			got, err := e.adopt(ctx, c, l)
+			if err != nil {
+				return err
+			}
+			reports[i] = reportOf(ctx, e.store, got)
+			return nil
+		})
 	}
+	if err := g.Wait(); err != nil {
+		return caught{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return caught{}, fmt.Errorf("taking back run %s's delegates: %w", row.ID, context.Cause(ctx))
+	}
+	told.parts = append(told.parts, reports...)
 
 	untold, err := e.store.ListUntoldApprovals(ctx, row.ID)
 	if err != nil {

@@ -98,6 +98,8 @@ func TestCreateRunCopiesTheAgentsBudgetAndKeepsIt(t *testing.T) {
 
 	if r := createRun(t, s, f); r.TokenBudget != nil {
 		t.Errorf("an agent with no budget gave its run %d, want NULL for the default", *r.TokenBudget)
+	} else {
+		settle(t, s, r.ID) // so the agent's next run may start
 	}
 
 	if _, err := s.pool.Exec(t.Context(), `UPDATE agents SET token_budget = 5000 WHERE id = $1`, f.agent); err != nil {
@@ -500,9 +502,10 @@ func TestListUnstartedRunsSkipsFreshAndStartedRuns(t *testing.T) {
 
 	s := queryStore(t)
 	f := newRunFixture(t, s, "platform")
+	// An agent each: one agent's transcript has one writer.
 	lost := createRun(t, s, f)
-	fresh := createRun(t, s, f)
-	started := createRun(t, s, f)
+	fresh := runOf(t, s, f, insertAgent(t, s, f.team, "writer"))
+	started := runOf(t, s, f, insertAgent(t, s, f.team, "auditor"))
 	age(t, s, lost.ID, "created_at", 60)
 	age(t, s, started.ID, "created_at", 60)
 	claim(t, s, started.ID, "w1")

@@ -229,7 +229,8 @@ func TestConcurrentWritersAreNumberedInCommitOrder(t *testing.T) {
 	const runs, each = 4, 25
 	ids := make([]uuid.UUID, runs)
 	for i := range ids {
-		ids[i] = createRun(t, s, f.runFixture).ID
+		// An agent each: one agent's transcript has one writer.
+		ids[i] = runOf(t, s, f.runFixture, insertAgent(t, s, f.team, fmt.Sprintf("writer-%d", i))).ID
 		claim(t, s, ids[i], "w1")
 	}
 
@@ -403,10 +404,10 @@ func TestAFinishedEventIsWrittenOnceAndOnlyForAnEnd(t *testing.T) {
 
 	s := queryStore(t)
 	f := newStreamFixture(t, s)
-	running := createRun(t, s, f.runFixture)
-	claim(t, s, running.ID, "w1")
 	ended := createRun(t, s, f.runFixture)
 	exec(t, s, "UPDATE runs SET status = 'failed', error = 'it broke', finished_at = now() WHERE id = '"+ended.ID.String()+"'")
+	running := createRun(t, s, f.runFixture)
+	claim(t, s, running.ID, "w1")
 
 	for range 2 {
 		if err := s.InTx(t.Context(), func(q *db.Queries) error {
@@ -611,7 +612,9 @@ func TestStreamWritersNeverDeadlock(t *testing.T) {
 		claim(t, s, parent.ID, "w1")
 		// StartChildRun starts the child running, under the parent's worker.
 		child := mustStartChild(t, s, db.Run{ID: parent.ID, TeamID: f.team}, f.agent, fmt.Sprintf("call_%d", round))
-		queued := createRun(t, s, f.runFixture)
+		// Another agent's, working beside the parent: an agent's transcript
+		// has one writer.
+		queued := runOf(t, s, f.runFixture, insertAgent(t, s, f.team, "auditor"))
 
 		var wg sync.WaitGroup
 		errs := make(chan error, 64)

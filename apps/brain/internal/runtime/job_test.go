@@ -431,8 +431,8 @@ func TestTheWorkerRunsAtMostFourRunsAtOnce(t *testing.T) {
 	}
 }
 
-// anotherRun is a run in a session of its own: a session has one transcript,
-// so runs working at once are in different conversations.
+// anotherRun is a run in a session of its own: an agent has one transcript in
+// a conversation, so its runs working at once are in different conversations.
 func (f *execFixture) anotherRun(t *testing.T) uuid.UUID {
 	t.Helper()
 

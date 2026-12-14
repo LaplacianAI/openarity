@@ -2689,12 +2689,14 @@ paths:
         `group` or `thread` session of this team, their own `direct` one, or
         any with `session:read_all`.
 
-        A session is one conversation with one transcript: each run in it
-        continues what the runs before it did, their tool calls and results
-        included, compacted as it grows. So one run works in a session at a
-        time. When one is already working there, the input is handed to it as
-        a message, as a person's in a chat is, and the answer is that run,
-        with 200 rather than 202. A message that arrives after its last model
+        Each agent keeps a transcript of its own in a session: a run of it
+        continues what that agent's runs there did before, their tool calls
+        and results included, compacted as it grows. So one run of an agent
+        works in a session at a time, and another agent's may work beside it.
+        When the agent asked for (the hub when none is named) is already
+        working there, the input is handed to that run as a message, as a
+        person's in a chat is, and the answer is that run, with 200 rather
+        than 202. A message that arrives after its last model
         call starts the next run when it finishes. A session that belongs to
         a channel takes runs only from its channel.
       requestBody:
@@ -2712,8 +2714,9 @@ paths:
                 $ref: "#/components/schemas/Run"
         "200":
           description: |
-            A run was already working in the session, and the input went to
-            it. This is that run; nothing new was queued.
+            The agent asked for (the hub when none is named) already had a
+            run working in the session, and the input went to it. This is
+            that run; nothing new was queued.
           content:
             application/json:
               schema:
@@ -2746,7 +2749,10 @@ paths:
           description: |
             The run names no agent, the team chose no hub, and its settings
             have no model for the built-in orchestrator; or the session belongs
-            to a channel, whose runs come from its chat. Nothing is written.
+            to a channel, whose runs come from its chat; or the agent started
+            a run in the session while this request was starting one, as a
+            hub changed at that moment can, and sending the input again steers
+            it. Nothing is written.
           content:
             text/plain:
               schema:
@@ -2754,6 +2760,7 @@ paths:
                 examples:
                   - "the team has no model set, so its orchestrator cannot run; set one in the team's settings"
                   - "this session belongs to a channel; send the message there"
+                  - "the agent started working in this session just now; send the input again to steer it"
 
   /teams/{id}/runs/{runID}:
     parameters:
