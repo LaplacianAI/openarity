@@ -89,7 +89,7 @@ func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, dbStore
 	defer func() { _ = dbos.Shutdown(runQueue, runQueueShutdown) }()
 
 	authorizer := authz.New(dbStore, cfg.SuperAdmins)
-	enqueuer := runtime.NewEnqueuer(runQueue)
+	enqueuer := runtime.NewEnqueuer(runQueue, dbStore)
 	notices := gateway.NewNoticeKicker(runQueue)
 	discoverer := newDiscoverer(cfg, secretStore, dbStore)
 	runCommandsInRooms(discoverer, cfg, logger, dbStore, secretStore)

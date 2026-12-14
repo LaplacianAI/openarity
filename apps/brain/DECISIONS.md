@@ -2520,6 +2520,41 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     call to be reply was turned down: the API's tool choice is refused while
     a model thinks.
 
+- **A run waiting for a slot says so, and teams take turns.**
+  - *Why.* On staging, 12 Dec at 11:33 IST, a person's message waited about
+    5 minutes in the run queue behind four long runs of another team, and
+    nothing said so: the opening line goes out only once a run starts. A
+    worker runs 4 root runs (`runsPerWorker`), and the queue was first come,
+    first served.
+  - *Order.* A new root run is enqueued at priority 1 plus its team's other
+    root runs queued or running (`TeamQueueLoad`; one waiting on a person
+    holds no slot), so a team with nothing going is taken before another
+    team's fifth. A resume, or a run the sweep starts again, keeps 0: it
+    holds work already started, and goes first. DBOS v1.2.0 takes a queue
+    `ORDER BY priority, created_at` whether or not priority is enabled, and
+    0 is what every run had before; the queue is registered
+    `WithPriorityEnabled()` all the same, which DBOS stores and does not read.
+    A test pins the order on DBOS itself. A load that cannot be read leaves
+    the run at 1: fairness, not a reason to refuse it.
+  - *The line.* Enqueuing a run's first attempt also queues its check
+    (`openarity.runtime.queued`, a queue of its own) with a 5 s delay, which
+    waits in the database and holds no slot; a durable sleep in a workflow
+    would hold one of its queue's slots for the 5 s. If the run is still in
+    the run queue then, its check counts the runs DBOS takes before it
+    (lower priority, or equal and older) and writes a reply of kind `queued`:
+    "You're in line behind N runs. I'll start as soon as a slot frees.", or
+    "You're next in line…". Only for a run a message started that answers a
+    channel, while it is still queued, once (`replies_one_queued_per_run`),
+    in reply to its message. Sent like a step, twice at most. It is not a
+    `said` event, so it is not one of the tree's replies and the opening line
+    still follows. The count, never a guess at the wait.
+  - *Turned down.* A DBOS queue partition per team: each team gets its own 4,
+    so five teams could run 20 at once on a box already short of disk. More
+    slots alone: capacity, not fairness, though worth adding when the box
+    allows. The line from the minute sweep: too slow. A line always, at once:
+    noise for a run that starts a second later. A notice in the `notices`
+    outbox: that is a stranger's, addressed by sender; this is the run's.
+
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer
   went to the root's transcript, and the root makes no request while it is

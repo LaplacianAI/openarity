@@ -473,3 +473,19 @@ ORDER BY r.id;
 -- name: StatusSent :execrows
 UPDATE replies SET status = 'sent', sent_at = now(), last_error = NULL, posted_ref = sqlc.narg('posted_ref')
 WHERE id = ANY(sqlc.arg('ids')::bigint[]) AND status = 'pending';
+
+-- A run a person's message started, still waiting for a free slot, says so
+-- in its conversation, once: in reply to that message, in the session's order
+-- like every reply. Written only while the run is queued, so a run that
+-- started meanwhile says nothing; only for a run that answers a channel which
+-- can be posted back to, as InsertReply. A second write does nothing.
+-- name: InsertQueuedReply :execrows
+INSERT INTO replies (team_id, run_id, session_id, channel_id, in_reply_to, kind, text)
+SELECT r.team_id, r.id, r.session_id, s.channel_id, r.message_id, 'queued', sqlc.arg('text')::text
+FROM runs r
+JOIN sessions s ON s.id = r.session_id
+JOIN channels ch ON ch.id = s.channel_id
+WHERE r.id = sqlc.arg('run_id')::uuid AND r.status = 'queued' AND r.reply_to_channel
+  AND r.message_id IS NOT NULL
+  AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)
+ON CONFLICT (run_id) WHERE kind = 'queued' DO NOTHING;

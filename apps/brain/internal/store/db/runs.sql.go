@@ -2022,6 +2022,24 @@ func (q *Queries) TakeSteersUnlessCancelled(ctx context.Context, arg TakeSteersU
 	return items, nil
 }
 
+const teamQueueLoad = `-- name: TeamQueueLoad :one
+SELECT count(*) FROM runs o
+JOIN runs r ON r.id = $1::uuid
+WHERE o.team_id = r.team_id AND o.id = o.root_run_id AND o.id <> r.id
+  AND o.status IN ('queued', 'running')
+`
+
+// How many root runs a run's team has queued or running besides it: where a
+// new run goes in the run queue (runtime.priority), so a team with nothing
+// going is taken before another team's fifth. A run waiting on a person
+// holds no slot and is not counted. Zero for a run that is not there.
+func (q *Queries) TeamQueueLoad(ctx context.Context, runID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, teamQueueLoad, runID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const transcriptRunAt = `-- name: TranscriptRunAt :one
 SELECT id FROM runs
 WHERE transcript = $1::text

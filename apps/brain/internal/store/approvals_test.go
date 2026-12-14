@@ -578,6 +578,9 @@ func TestEveryUnfinishedClauseNamesWaiting(t *testing.T) {
 		"IdleSessionOf":          "a waiting run does not hold its session's workspace running",
 		"SessionIsIdle":          "a waiting run does not hold its session's workspace running",
 		"ListIdleWorkspaceRooms": "a waiting run does not hold its session's workspace running",
+		// A run waiting for a person holds no slot of the run queue, so it
+		// does not push its team's next run back.
+		"TeamQueueLoad": "a waiting run holds no slot of the run queue",
 	}
 	seen := map[string]bool{}
 

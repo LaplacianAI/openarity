@@ -169,7 +169,7 @@ func TestAnEnqueuedRunIsExecutedWithinSeconds(t *testing.T) {
 	t.Cleanup(func() { _ = dbos.Shutdown(client, 5*time.Second) })
 
 	start := time.Now()
-	if err := NewEnqueuer(client).Enqueue(t.Context(), f.run); err != nil {
+	if err := NewEnqueuer(client, f.store).Enqueue(t.Context(), f.run); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 
@@ -189,12 +189,12 @@ func TestEnqueuingARunTwiceRunsItOnce(t *testing.T) {
 	d, _, _ := f.worker(t, "w1")
 
 	for range 2 {
-		if err := enqueue(d, f.run, 0); err != nil {
+		if err := enqueue(d, f.store, f.run, 0); err != nil {
 			t.Fatalf("enqueue: %v", err)
 		}
 	}
 	f.waitForStatus(t, f.run, "succeeded")
-	if err := enqueue(d, f.run, 0); err != nil {
+	if err := enqueue(d, f.store, f.run, 0); err != nil {
 		t.Fatalf("enqueue after it finished: %v", err)
 	}
 	time.Sleep(2 * time.Second)
@@ -256,7 +256,7 @@ func (f *execFixture) killMidRun(t *testing.T) {
 	t.Helper()
 
 	a, _, stopA := f.worker(t, "worker-a")
-	if err := enqueue(a, f.run, 0); err != nil {
+	if err := enqueue(a, f.store, f.run, 0); err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
 	for range 2 {
@@ -345,7 +345,7 @@ func TestAResumedRunEndsAsAnUninterruptedOne(t *testing.T) {
 	t.Run("straight", func(t *testing.T) {
 		f := newJobFixture(t, newScripted(callTool("c1", "nope", `{"q":1}`), answer("done", 1, 1)))
 		d, _, _ := f.worker(t, "worker-a")
-		if err := enqueue(d, f.run, 0); err != nil {
+		if err := enqueue(d, f.store, f.run, 0); err != nil {
 			t.Fatalf("enqueue: %v", err)
 		}
 		f.waitForStatus(t, f.run, "succeeded")
@@ -408,7 +408,7 @@ func TestTheWorkerRunsAtMostFourRunsAtOnce(t *testing.T) {
 		runs = append(runs, f.anotherRun(t))
 	}
 	for _, id := range runs {
-		if err := enqueue(d, id, 0); err != nil {
+		if err := enqueue(d, f.store, id, 0); err != nil {
 			t.Fatalf("enqueue: %v", err)
 		}
 	}
@@ -457,6 +457,12 @@ type sweepRows struct {
 	dueErr       error
 	expired      map[uuid.UUID]expiredQuestion
 }
+
+func (*sweepRows) InsertQueuedReply(context.Context, db.InsertQueuedReplyParams) (int64, error) {
+	return 0, nil
+}
+
+func (*sweepRows) TeamQueueLoad(context.Context, uuid.UUID) (int64, error) { return 0, nil }
 
 type expiredQuestion struct {
 	ok    bool

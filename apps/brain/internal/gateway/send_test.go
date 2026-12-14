@@ -793,6 +793,7 @@ func TestOnlyARunsAnswerCarriesItsID(t *testing.T) {
 		{"event", row(115, "event", &seq), run.String() + ":13", eventAttempts},
 		{"approval of no event", row(116, "approval", nil), run.String() + ":approval:116", replyAttempts},
 		{"file", row(118, "file", nil), run.String() + ":file:118", eventAttempts},
+		{"queued", row(119, "queued", nil), run.String() + ":queued", eventAttempts},
 		{"no kind", row(117, "", nil), run.String() + "::117", replyAttempts},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -297,6 +297,10 @@ func replyID(row db.ClaimDueRepliesRow) (string, int32) {
 		// Twice, like a step: a file that cannot go must not hold the answer
 		// behind it for hours.
 		return run + ":file:" + strconv.FormatInt(row.ID, 10), eventAttempts
+	case row.Kind == "queued":
+		// Twice, like a step: a line about a wait is stale within minutes, and
+		// must not hold the opening and the answer behind it.
+		return run + ":queued", eventAttempts
 	default:
 		return run + ":" + row.Kind + ":" + strconv.FormatInt(row.ID, 10), replyAttempts
 	}

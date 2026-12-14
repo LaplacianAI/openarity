@@ -114,7 +114,7 @@ func newJobs(
 	remembering := newMemoryJob(cfg, logger, dbStore)
 	templates := keeper.TemplatesJob(newTemplates(cfg, logger, dbStore, secretStore))
 	watching := improve.NewWatchJob(improve.NewWatcher(dbStore, logger))
-	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRun, webfetch.NewClient(hub.Public), logger)
+	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRunWith(dbStore), webfetch.NewClient(hub.Public), logger)
 	retaining := retention.NewJob(logger, triggers.FireWorkflow, triggers.CheckWorkflow)
 	deps, err := newRunDeps(cfg, logger, dbStore, secretStore)
 	if err != nil {
