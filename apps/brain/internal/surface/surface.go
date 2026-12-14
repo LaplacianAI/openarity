@@ -67,7 +67,16 @@ const (
 	// past it a number reads as digits nobody can take in, and an axis's
 	// arithmetic loses its precision.
 	maxMagnitude = 1e15
+	// minMagnitude is the smallest value other than zero a Chart takes:
+	// below it a number in words is a run of zeros, and an axis has no step
+	// to draw it with.
+	minMagnitude = 1e-9
 )
+
+// separators are what a Chart's words put between its values, and the
+// characters that read as them: a series name holding one would pass for
+// another value.
+const separators = ",:，：∶﹐﹕︰"
 
 // The components, as A2UI names them; Table and Chart are ours.
 const (
@@ -699,52 +708,78 @@ func (s Surface) checkCategories(c component) (int, error) {
 	if n := len(names); n == 0 || n > maxCategories {
 		return 0, fmt.Errorf("a Chart has 1 to %d categories", maxCategories)
 	}
+	seen := make(map[string]bool, len(names))
 	for _, x := range names {
-		if strings.TrimSpace(x) == "" {
+		key := oneLine(x)
+		if key == "" {
 			return 0, errors.New("a category needs a name; one is blank")
 		}
 		if runes(x) > maxCell {
 			return 0, fmt.Errorf("a category is %d characters at most", maxCell)
 		}
+		// Read as words they are one line each, so two alike would be two
+		// values nobody could tell apart.
+		if seen[key] {
+			return 0, fmt.Errorf("two categories are called %q; each is its own", key)
+		}
+		seen[key] = true
 	}
 	return len(names), nil
 }
 
-// checkSeries is 1 to 4 series, each named once, in words that cannot pass
-// for another value, with a number of at most 1e15 for each of n categories.
+// checkSeries is 1 to 4 series, each named once, each with a value for
+// every one of n categories.
 func (s Surface) checkSeries(c component, n int) error {
 	if k := len(c.Series); k == 0 || k > maxSeries {
 		return fmt.Errorf("a Chart has 1 to %d series; show more as another Chart", maxSeries)
 	}
 	named := make(map[string]bool, len(c.Series))
 	for i, sr := range c.Series {
-		name := strings.TrimSpace(sr.Name)
-		if name == "" || runes(sr.Name) > MaxLabel {
-			return fmt.Errorf("series %d needs a name, 1 to %d characters", i+1, MaxLabel)
+		key, err := seriesName(sr.Name, i, len(c.Series) > 1)
+		if err != nil {
+			return err
 		}
-		// A chat reads several series as "Mon: Done 3, Failed 0", so a name
-		// holding either would read as another value.
-		if strings.ContainsAny(name, ",:") {
-			return fmt.Errorf("series %q: a name holds no comma or colon, which separate a Chart's values in words", sr.Name)
+		if named[key] {
+			return fmt.Errorf("two series are called %q; each is its own", key)
 		}
-		if named[name] {
-			return fmt.Errorf("two series are called %q; each is its own", name)
+		named[key] = true
+		if err := s.checkValues(sr, n); err != nil {
+			return err
 		}
-		named[name] = true
-		if sr.Values == nil {
-			return fmt.Errorf("series %q has no values", sr.Name)
-		}
-		vs, ok := s.values(sr)
-		if !ok {
-			return fmt.Errorf("the path %q finds no list of numbers in dataModel", sr.Values.Path)
-		}
-		if len(vs) != n {
-			return fmt.Errorf("series %q has %d values and the Chart %d categories; one value each", sr.Name, len(vs), n)
-		}
-		for _, v := range vs {
-			if math.Abs(v) > maxMagnitude {
-				return fmt.Errorf("series %q has a value past 1e15; a Chart's values are 1e15 at most, either side of zero", sr.Name)
-			}
+	}
+	return nil
+}
+
+// seriesName checks the i-th series' name, and is it as its words read it,
+// one line, to tell two alike. With several series the words name each
+// value, "Mon: Done 3, Failed 0", so a name may not hold what separates them.
+func seriesName(name string, i int, several bool) (string, error) {
+	key := oneLine(name)
+	if key == "" || runes(name) > MaxLabel {
+		return "", fmt.Errorf("series %d needs a name, 1 to %d characters", i+1, MaxLabel)
+	}
+	if several && strings.ContainsAny(key, separators) {
+		return "", fmt.Errorf("series %q: with several series a name holds no comma or colon, which separate a Chart's values in words", name)
+	}
+	return key, nil
+}
+
+// checkValues is a number for each of n categories, zero or between 1e-9
+// and 1e15 either side of it.
+func (s Surface) checkValues(sr series, n int) error {
+	if sr.Values == nil {
+		return fmt.Errorf("series %q has no values", sr.Name)
+	}
+	vs, ok := s.values(sr)
+	if !ok {
+		return fmt.Errorf("the path %q finds no list of numbers in dataModel", sr.Values.Path)
+	}
+	if len(vs) != n {
+		return fmt.Errorf("series %q has %d values and the Chart %d categories; one value each", sr.Name, len(vs), n)
+	}
+	for _, v := range vs {
+		if a := math.Abs(v); a > maxMagnitude || (a != 0 && a < minMagnitude) {
+			return fmt.Errorf("series %q has the value %g; a Chart's values are 0, or 1e-9 to 1e15 either side of zero", sr.Name, v)
 		}
 	}
 	return nil

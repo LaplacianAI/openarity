@@ -387,7 +387,7 @@ func TestAChartLongerThanAMessageIsRefusedOnAChannelAndShownOnTheDashboard(t *te
 // The model is told a Chart's shape and its caps, as the catalogue checks them.
 func TestShowDescribesAChart(t *testing.T) {
 	d := tool(t, newReplyFixture(toDashboard).build(t), ShowToolName).Description
-	for _, want := range []string{"Chart {kind: bar", "series: [{name, values:", "at most 4 series and 50 categories"} {
+	for _, want := range []string{"Chart {kind: bar", "series: [{name, values:", "at most 4 series and 50 categories", "1e-9 to 1e15"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("description lacks %q:\n%s", want, d)
 		}

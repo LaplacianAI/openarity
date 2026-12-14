@@ -166,6 +166,20 @@ describe("parseSurface", () => {
     expect(s?.root).toEqual({ kind: "unknown", words: "Volume\nloud" });
   });
 
+  it("reads a part it does not know within a budget, however often its data names one list", () => {
+    // 700 pointers to a list of 700 pointers to it, four deep: without a
+    // budget, 700⁴ values to read.
+    const loop = Array.from({ length: 700 }, () => ({ "@path": "/l" }));
+    const start = performance.now();
+    const s = parseSurface(
+      surface([{ id: "root", component: "Gauge", title: "Big", stops: { "@path": "/l" } }], {
+        l: loop,
+      }),
+    );
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(s?.root).toEqual({ kind: "unknown", words: "Big" });
+  });
+
   it("keeps the lists and numbers of a part it does not know, read from the data model too", () => {
     const s = parseSurface(
       surface(
