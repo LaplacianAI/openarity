@@ -10,6 +10,7 @@
 import { Check, Loader2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { SurfaceChart } from "@/components/surface-chart";
 import { SurfaceTable } from "@/components/surface-table";
 import { Button } from "@/components/ui/button";
 import { absoluteTime } from "@/lib/format";
@@ -124,6 +125,8 @@ function PartView({ part, ctx }: { part: Part; ctx: Ctx }): ReactNode {
       return <hr className="my-1 border-0 border-t border-rule" />;
     case "table":
       return <SurfaceTable columns={part.columns} rows={part.rows} />;
+    case "chart":
+      return <SurfaceChart chart={part} />;
     case "choice":
       return <Choice choice={part} ctx={ctx} />;
     case "field":

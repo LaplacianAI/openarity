@@ -6,8 +6,16 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 
 - **A run shows a surface as A2UI 1.0, and a channel reads it as text.**
   `show` takes A2UI's basic catalog restricted to Text, Column, Row, Card,
-  List, Divider, ChoicePicker and TextField, plus Table, which the basic
-  catalog lacks (so the catalog is ours, `urn:openarity:a2ui:catalog:1`).
+  List, Divider, ChoicePicker and TextField, plus Table and Chart, which the
+  basic catalog lacks (so the catalog is ours, `urn:openarity:a2ui:catalog:1`).
+  Chart is bars or a line, four series and 50 categories at most, one axis:
+  our own rather than a Vega-Lite spec, because it is checked like every
+  other part and its words (a line a category) are exact for any chat. Adding
+  a component keeps the catalog's id: a channel is always sent the surface's
+  words, every number of a Chart included, and the dashboard ships in the
+  brain's binary, so it knows every component the brain takes. A dashboard
+  page left open across an upgrade shows a part it does not know as the
+  strings and numbers it holds, with "Reload to update".
   Unknown components and fields are refused, every binding must resolve, and
   what is stored is re-encoded from what was checked, with hidden characters
   removed. It is given to every run that tells a person things: on a

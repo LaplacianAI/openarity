@@ -188,6 +188,10 @@
   --color-sheet: var(--sheet);
   --color-sheet-edge: var(--sheet-edge);
   --color-rule: var(--rule);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
   --color-running: var(--running);
   --color-succeeded: var(--succeeded);
   --color-failed: var(--failed);
@@ -246,6 +250,11 @@
   --chart-3: var(--spectral-ok);
   --chart-4: var(--spectral-error);
   --chart-5: var(--spectral-muted);
+  /* A chart's series, BRAND.md's "Chart series": never a status colour. */
+  --series-1: #2F6FB3;
+  --series-2: #C8622A;
+  --series-3: #00917C;
+  --series-4: #8A5CC2;
   --sidebar: var(--spectral-surface);
   --sidebar-foreground: var(--spectral-text);
   --sidebar-primary: var(--spectral-accent);
@@ -314,6 +323,10 @@
   --chart-3: var(--spectral-ok);
   --chart-4: var(--spectral-error);
   --chart-5: var(--spectral-muted);
+  --series-1: #4F8FD8;
+  --series-2: #D9773C;
+  --series-3: #1FAA92;
+  --series-4: #9D7BDD;
   --sidebar: var(--spectral-surface);
   --sidebar-foreground: var(--spectral-text);
   --sidebar-primary: var(--spectral-accent);

@@ -3,27 +3,27 @@
  * in its own box when it is wider than the pane. Either way the first rows,
  * and a way to see the rest.
  */
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useState } from "react";
 
+import { useFold } from "@/components/fold";
+import { useResized } from "@/components/resized";
 import { Button } from "@/components/ui/button";
 import { useMediaQuery } from "@/lib/media";
 import { numeric } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
-/** A table longer than this shows its first rows and a way to see the rest. */
-export const TABLE_FOLD = 10;
-
-export function SurfaceTable({ columns, rows }: { columns: string[]; rows: string[][] }) {
-  const [all, setAll] = useState(false);
+export function SurfaceTable({
+  columns,
+  rows,
+  name = `Table of ${columns.join(", ")}`,
+}: {
+  columns: string[];
+  rows: string[][];
+  /** What the table is named by, its caption; its columns unless given. */
+  name?: string;
+}) {
   const wide = useMediaQuery("(min-width: 40rem)");
-  // The button that showed the rest goes with them: focus moves to the rows.
-  const body = useRef<HTMLDivElement>(null);
-  const opened = useRef(false);
-  useEffect(() => {
-    if (all && opened.current) body.current?.focus();
-  }, [all]);
-  const shown = all ? rows : rows.slice(0, TABLE_FOLD);
-  const name = `Table of ${columns.join(", ")}`;
+  const { shown, folded, open, body } = useFold(rows);
   return (
     <div className="flex flex-col gap-2">
       {wide ? (
@@ -31,16 +31,8 @@ export function SurfaceTable({ columns, rows }: { columns: string[]; rows: strin
       ) : (
         <TableCards columns={columns} shown={shown} name={name} body={body} />
       )}
-      {rows.length > TABLE_FOLD && !all ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start max-sm:h-11"
-          onClick={() => {
-            opened.current = true;
-            setAll(true);
-          }}
-        >
+      {folded ? (
+        <Button variant="ghost" size="sm" className="self-start max-sm:h-11" onClick={open}>
           Show all {rows.length} rows
         </Button>
       ) : null}
@@ -111,18 +103,7 @@ function TableRows({
   // Measured again when the box or the table in it changes size, and when
   // "Show all" adds rows, which may be wider than those shown.
   const [scrolls, setScrolls] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the rows shown are read through the box's width, not by name
-  useLayoutEffect(() => {
-    const box = body.current;
-    if (!box) return;
-    const measure = () => setScrolls(box.scrollWidth > box.clientWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(measure);
-    watch.observe(box);
-    if (box.firstElementChild) watch.observe(box.firstElementChild);
-    return () => watch.disconnect();
-  }, [body, shown.length]);
+  useResized(body, (box) => setScrolls(box.scrollWidth > box.clientWidth), shown.length);
   return (
     // A group, not a landmark: a conversation may hold many tables. Named by
     // the table's caption alone, so the name is read once.
