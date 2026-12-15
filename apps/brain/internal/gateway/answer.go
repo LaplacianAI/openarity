@@ -65,23 +65,22 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 
 	// The run at work for the agent this message is for: another agent's in
 	// the conversation is not this message's to answer, steer or start.
-	active, err := activeRun(ctx, q, ch, s)
-	working := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	var root *uuid.UUID
+	switch active, err := activeRun(ctx, q, ch, s); {
+	case err == nil:
+		root = &active
+	case !errors.Is(err, pgx.ErrNoRows):
 		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
 	}
 
 	// A run that asked its person something is waiting on this: the
 	// message is their answer, never a steer that would give it up.
-	var root *uuid.UUID
-	if working {
-		root = &active
-	}
 	if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
 		return out, err
 	}
 
-	if working {
+	if root != nil {
+		active := *root
 		if err := q.MarkMessageAsks(ctx, messageID); err != nil {
 			return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 		}

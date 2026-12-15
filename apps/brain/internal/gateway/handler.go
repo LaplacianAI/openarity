@@ -177,9 +177,9 @@ func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider) (d
 	return channel, true
 }
 
-// target is the channel a hook's path names and, on a channel that has bots,
-// the bot of that id: a hook URL names a bot, whose id is its channel's. A
-// channel with no bots (custom) answers everything it is sent.
+// target is the channel a hook's path names and, on a channel of a provider
+// with bots, the bot of that id: a hook URL names a bot, whose id is its
+// channel's. A channel with no bots (custom) answers everything it is sent.
 func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Target, bool) {
 	channel, ok := h.channel(w, r, p)
 	if !ok {
@@ -187,8 +187,14 @@ func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Ta
 	}
 	bot, err := h.store.GetBot(r.Context(), channel.ID)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgx.ErrNoRows) && !HasBots(channel.Provider):
 		return Target{Channel: channel}, true
+	case errors.Is(err, pgx.ErrNoRows):
+		// A provider with bots never has a channel without one: a fault,
+		// never a channel answering everything in the bot's place.
+		h.logger.Error("gateway: a channel has no bot", "channel_id", channel.ID, "provider", channel.Provider)
+		http.Error(w, "try again", http.StatusInternalServerError)
+		return Target{}, false
 	case err != nil:
 		h.logger.Error("gateway: read bot", "channel_id", channel.ID, "error", err)
 		http.Error(w, "try again", http.StatusInternalServerError)

@@ -169,7 +169,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	// Before the credentials, which ask the provider: a request refused here
 	// must not reach it.
-	if !answersInOK(w, req.AnswersIn) || !h.notifyOK(w, req.Provider, req.NotifyStrangers) {
+	if !answersInOK(w, req.Provider, req.AnswersIn) || !h.notifyOK(w, req.Provider, req.NotifyStrangers) {
 		return
 	}
 	trigger, ok := h.triggerOK(w, req.Provider, req.TriggerWord)
@@ -519,7 +519,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "send reply_url, notify_strangers, reply_mode, answers_in, trigger_word or several", http.StatusBadRequest)
 		return
 	}
-	if !answersInOK(w, req.AnswersIn) {
+	if !answersInOK(w, row.Provider, req.AnswersIn) {
 		return
 	}
 	trigger, ok := h.triggerOK(w, row.Provider, req.TriggerWord)
@@ -578,6 +578,12 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to update channel", err)
+		return
+	}
+	// A channel of a provider with bots always has its own: one missing is
+	// a fault, never a channel to show as answering everything.
+	if bot == nil && gateway.HasBots(updated.Provider) {
+		api.Fail(w, h.logger, u, "failed to update channel", errors.New("the channel has no bot"))
 		return
 	}
 	api.WriteJSON(w, h.logger, http.StatusOK, h.view(updated, bot))
@@ -645,8 +651,18 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 }
 
 // answersInOK refuses a place a channel cannot answer, when one was sent.
-func answersInOK(w http.ResponseWriter, v *string) bool {
-	if v == nil || gateway.AnswersIn(*v).Valid() {
+func answersInOK(w http.ResponseWriter, provider string, v *string) bool {
+	if v == nil {
+		return true
+	}
+	// A channel with no bot answers everything it is sent: there is nothing
+	// to keep the setting on.
+	if !gateway.HasBots(provider) {
+		http.Error(w, "the "+provider+" provider answers everything it is sent, so it takes no answers_in",
+			http.StatusBadRequest)
+		return false
+	}
+	if gateway.AnswersIn(*v).Valid() {
 		return true
 	}
 	http.Error(w, `answers_in is "everywhere", "groups" or "direct"`, http.StatusBadRequest)
@@ -743,11 +759,11 @@ func (h *handler) readsEveryConversation(r *http.Request, u *auth.User, teamID u
 // listedBot is the bot settings a listed channel was read with, nil for a
 // channel with no bot.
 func listedBot(row db.ListChannelsByTeamRow) *db.Bot {
-	if row.BotAnswersIn == nil {
+	if row.BotID == nil || row.BotAnswersIn == nil {
 		return nil
 	}
 	return &db.Bot{
-		ID: row.Channel.ID, ChannelID: row.Channel.ID, TeamID: row.Channel.TeamID,
+		ID: *row.BotID, ChannelID: row.Channel.ID, TeamID: row.Channel.TeamID, AgentID: row.BotAgentID,
 		AnswersIn: *row.BotAnswersIn, TriggerWord: row.BotTriggerWord,
 	}
 }

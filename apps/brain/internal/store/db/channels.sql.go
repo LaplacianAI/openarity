@@ -189,7 +189,7 @@ func (q *Queries) ListChannelUsersOf(ctx context.Context, channelID uuid.UUID) (
 
 const listChannelsByTeam = `-- name: ListChannelsByTeam :many
 SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id,
-    b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
+    b.id AS bot_id, b.agent_id AS bot_agent_id, b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
     latest.last_message_at,
     (SELECT count(*) FROM sessions s
      WHERE s.channel_id = c.id
@@ -227,6 +227,8 @@ type ListChannelsByTeamParams struct {
 
 type ListChannelsByTeamRow struct {
 	Channel        Channel
+	BotID          *uuid.UUID
+	BotAgentID     *uuid.UUID
 	BotAnswersIn   *string
 	BotTriggerWord *string
 	LastMessageAt  *time.Time
@@ -267,6 +269,8 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 			&i.Channel.ReplyMode,
 			&i.Channel.AccountRef,
 			&i.Channel.DefaultAgentID,
+			&i.BotID,
+			&i.BotAgentID,
 			&i.BotAnswersIn,
 			&i.BotTriggerWord,
 			&i.LastMessageAt,

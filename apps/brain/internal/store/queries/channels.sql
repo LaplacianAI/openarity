@@ -74,7 +74,7 @@ ORDER BY cs.user_id;
 -- as NULL; sessions_channel_recent_idx serves both reads.
 -- name: ListChannelsByTeam :many
 SELECT sqlc.embed(c),
-    b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
+    b.id AS bot_id, b.agent_id AS bot_agent_id, b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
     latest.last_message_at,
     (SELECT count(*) FROM sessions s
      WHERE s.channel_id = c.id

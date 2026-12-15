@@ -189,7 +189,7 @@ func (f *fakeStore) ListChannelsByTeam(_ context.Context, arg db.ListChannelsByT
 		}
 		row := db.ListChannelsByTeamRow{Channel: c, Sessions24h: f.recent[c.ID]}
 		if b := f.bot(c.ID); b != nil {
-			row.BotAnswersIn, row.BotTriggerWord = &b.AnswersIn, b.TriggerWord
+			row.BotID, row.BotAgentID, row.BotAnswersIn, row.BotTriggerWord = &b.ID, b.AgentID, &b.AnswersIn, b.TriggerWord
 		}
 		if at, ok := f.lastUsed[c.ID]; ok {
 			row.LastMessageAt = &at

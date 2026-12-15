@@ -847,9 +847,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   answers everything it is sent, as all of them did. A bot that cannot be
   read is a retry, never a message answered by the hub in its place.
   A run records the bot it answers through (`runs.bot_id`, nulled when the
-  bot goes, held to the run's team), so a run started for what arrived as it
-  finished goes through the same bot, to the same agent, in its transcript,
-  rather than falling to the hub. Deleting an agent a bot or a channel's
+  bot goes, held to the run's team). A run started for what arrived as one
+  finished is a copy of it (`CreateFollowUpRun`): the same agent, transcript
+  and bot, even if the bot was given to another agent since, so steers sent
+  to one agent stay that agent's. A bot named for a run that is not of the
+  conversation's channel starts no run, rather than one quietly the hub's.
+  A channel of a provider with bots and no bot row is a fault (a 500, a
+  retry), never a channel that answers everything; `answers_in` on a custom
+  channel is a 400, and the move refuses one set before it. The move locks
+  `channels` while it copies and drops, and a brain still on the old code
+  fails on channels from then until it is replaced: the release is deployed
+  as one step, migrations first, not rolled beside old brains. Deleting an agent a bot or a channel's
   default names stays refused by the database until the API that sets them
   maps that `23503` to a 409 naming the bots.
   Rejected: passing the agent id from Go into `CreateChannelRun`, which would

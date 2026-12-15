@@ -20,7 +20,7 @@ JOIN bots b ON b.id = c.id
 WHERE a.channel_id = c.id
   AND (a.held_by = sqlc.arg('holder')::text OR a.held_by IS NULL
        OR a.heartbeat_at < now() - make_interval(secs => sqlc.arg('stale_seconds')::float8))
-RETURNING a.channel_id, c.team_id, c.notify_strangers, b.answers_in, b.trigger_word, b.agent_id,
+RETURNING a.channel_id, c.team_id, c.notify_strangers, b.id AS bot_id, b.answers_in, b.trigger_word, b.agent_id,
           a.state, a.jid, a.pair_seq, a.pair_seen, a.pair_method, a.pair_phone,
           -- The words of the other channels linked to this number, '' for one
           -- with none: every message reaches each, so the words decide which.
