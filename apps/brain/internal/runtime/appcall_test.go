@@ -135,6 +135,7 @@ func (f *appFixture) called(t *testing.T) []stream.AppCalled {
 // next asks again; a yes for the conversation is kept. Each call made is an
 // app_called event, and a refusal is none.
 func TestAnAppsFirstCallOfAToolAsks(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
 
 	if _, err := f.call(t, "chart", ""); !errors.Is(err, ErrConsentRequired) {
@@ -167,6 +168,7 @@ func TestAnAppsFirstCallOfAToolAsks(t *testing.T) {
 
 // A yes is for this conversation alone.
 func TestAYesIsKeptForItsConversationOnly(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
 	if _, err := f.call(t, "chart", ConsentConversation); err != nil {
 		t.Fatal(err)
@@ -192,6 +194,7 @@ func TestAYesIsKeptForItsConversationOnly(t *testing.T) {
 // app not in this conversation, a server whose apps are off or that is gone,
 // a tool it does not offer to pages or does not have.
 func TestAnAppsCallIsRefusedBeforeItsServerIsAsked(t *testing.T) {
+	t.Parallel()
 	srv := serveApp(t)
 	for name, c := range map[string]struct {
 		setup func(t *testing.T, f *appFixture, call *AppCall)
@@ -233,6 +236,7 @@ func TestAnAppsCallIsRefusedBeforeItsServerIsAsked(t *testing.T) {
 // is final, a rule that wants someone else cannot be met from a page, and a
 // tool the rules ask about asks every time, its yes never kept.
 func TestTheTeamsRulesHoldForAnAppsCalls(t *testing.T) {
+	t.Parallel()
 	srv := serveApp(t)
 	rule := func(mode string, other bool) func(t *testing.T, f *appFixture) {
 		return func(t *testing.T, f *appFixture) {
@@ -298,6 +302,7 @@ func askedEveryTime(t *testing.T, srv *appServer, setup func(t *testing.T, f *ap
 // A tool's own error is the server's answer, handed to the page; a server
 // that does not answer is a failed call, recorded as one.
 func TestAnAppsCallIsRecordedHoweverItWent(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
 	raw, err := f.call(t, "broken", ConsentOnce)
 	if err != nil || !strings.Contains(string(raw), `"isError":true`) {
@@ -305,7 +310,7 @@ func TestAnAppsCallIsRecordedHoweverItWent(t *testing.T) {
 	}
 	f.exec(t, `UPDATE mcp_servers SET url = $2 WHERE id = $1`, f.server, unreachable(t))
 	// unreachable accepts and never answers: the connection's own wait.
-	f.caller.connect = 200 * time.Millisecond
+	f.caller.dial.timeout = 200 * time.Millisecond
 	if _, err := f.call(t, "chart", ConsentOnce); !errors.Is(err, ErrAppCallFailed) {
 		t.Fatalf("an unreachable server: %v, want a failed call", err)
 	}
@@ -326,6 +331,7 @@ func (unrecorded) InTx(context.Context, func(*db.Queries) error) error {
 // A call made and not recorded is answered all the same, and the failure
 // logged: told it failed, its person would make it twice.
 func TestAnAppsCallMadeButNotRecordedIsAnswered(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
 	var log bytes.Buffer
 	caller := NewAppCaller(unrecorded{f.store}, &fakeClients{client: testhttp.IsolatedClient(t)}, slog.New(slog.NewTextHandler(&log, nil)))
@@ -345,24 +351,39 @@ func TestAnAppsCallMadeButNotRecordedIsAnswered(t *testing.T) {
 	}
 }
 
-// A conversation whose apps call past their pace is refused before the
-// server is asked, and nothing is recorded; another conversation's are not.
-func TestAnAppsCallsPastTheirPaceAreRefused(t *testing.T) {
+// A conversation past its pace is refused before anything is read, its
+// server asked or a yes kept, and told how long to wait; another
+// conversation is not held by it.
+func TestAnAppsCallsPastTheirPaceAreRefusedFirst(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
 	now := time.Now()
 	f.caller.pace = newPaces(func() time.Time { return now })
 	for range appCallBurst {
-		if !f.caller.pace.allow(f.session) {
+		if done, _ := f.caller.pace.take(f.session); done == nil {
 			t.Fatal("refused within the burst")
+		} else {
+			done()
 		}
 	}
-	if _, err := f.call(t, "chart", ConsentOnce); !errors.Is(err, ErrAppBusy) {
-		t.Fatalf("past the pace: %v, want ErrAppBusy", err)
+	_, err := f.call(t, "chart", ConsentConversation)
+	var busy *AppBusyError
+	if !errors.As(err, &busy) || busy.Wait <= 0 || busy.Wait > appCallEvery {
+		t.Fatalf("past the pace: %v, want to wait up to %v", err, appCallEvery)
+	}
+	// A ref naming no app is still refused for its pace: nothing was read.
+	if _, err := f.caller.Call(t.Context(), AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"}); !errors.Is(err, ErrAppBusy) {
+		t.Errorf("an unknown app past the pace: %v, want ErrAppBusy", err)
 	}
 	if got := f.called(t); len(got) != 0 {
 		t.Errorf("recorded %+v", got)
 	}
-	if !f.caller.pace.allow(uuid.New()) {
+	var grants int
+	f.scan(t, `SELECT count(*) FROM app_grants WHERE session_id = $1`, &grants, f.session)
+	if grants != 0 {
+		t.Errorf("kept %d yeses past the pace", grants)
+	}
+	if done, _ := f.caller.pace.take(uuid.New()); done == nil {
 		t.Error("another conversation was refused")
 	}
 	now = now.Add(appCallEvery)
@@ -371,28 +392,98 @@ func TestAnAppsCallsPastTheirPaceAreRefused(t *testing.T) {
 	}
 }
 
-// A conversation's pace is forgotten once it is idle and many are kept, and
-// kept while it is in use.
+// A conversation has appCallsAtOnce calls in progress at most, whatever
+// its pace; one ending makes room.
+func TestAnAppsCallsInProgressAreBounded(t *testing.T) {
+	t.Parallel()
+	p := newPaces(time.Now)
+	session := uuid.New()
+	var ends []func()
+	for range appCallsAtOnce {
+		done, _ := p.take(session)
+		if done == nil {
+			t.Fatal("refused within the bound")
+		}
+		ends = append(ends, done)
+	}
+	done, wait := p.take(session)
+	if done != nil || wait != appCallEvery {
+		t.Fatalf("one more in progress: taken %v, wait %v; want refused for %v", done != nil, wait, appCallEvery)
+	}
+	ends[0]()
+	if done, _ := p.take(session); done == nil {
+		t.Error("refused once a call had ended")
+	}
+}
+
+// A conversation's pace is forgotten once it is idle with nothing in
+// progress and many are kept, looked over at most every paceSweep; one in
+// use, or with a call in progress, is kept.
 func TestAnIdleConversationsPaceIsForgotten(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	p := newPaces(func() time.Time { return now })
-	busy := uuid.New()
-	for range appCallBurst {
-		p.allow(busy)
+	used, open := uuid.New(), uuid.New()
+	take := func(id uuid.UUID) func() {
+		done, _ := p.take(id)
+		if done == nil {
+			t.Fatalf("refused %s", id)
+		}
+		return done
 	}
+	take(used)()
+	_ = take(open) // never ends
 	for range paceKept {
-		p.allow(uuid.New())
+		take(uuid.New())()
 	}
 	now = now.Add(appPaceIdle / 2)
-	p.allow(busy)
+	take(used)()
 	now = now.Add(appPaceIdle/2 + time.Second)
-	p.allow(uuid.New())
-	if len(p.pace) != 2 {
-		t.Errorf("kept %d paces, want the busy one and the newest", len(p.pace))
+	take(uuid.New())()
+	if len(p.pace) != 3 {
+		t.Errorf("kept %d paces, want the used, the open and the newest", len(p.pace))
 	}
-	if _, ok := p.pace[busy]; !ok {
-		t.Error("forgot the busy conversation's pace")
+	if _, ok := p.pace[open]; !ok {
+		t.Error("forgot a conversation with a call in progress")
+	}
+	// Within paceSweep of the last look, nothing is looked over, however
+	// idle: here every pace is made long idle just after one.
+	for range paceKept {
+		take(uuid.New())()
+	}
+	now = now.Add(paceSweep / 2)
+	for _, q := range p.pace {
+		q.used = now.Add(-2 * appPaceIdle)
+	}
+	kept := len(p.pace)
+	take(uuid.New())()
+	if len(p.pace) != kept+1 {
+		t.Errorf("kept %d paces, want all %d until the next look", len(p.pace), kept+1)
+	}
+	now = now.Add(paceSweep)
+	take(uuid.New())()
+	if len(p.pace) != 3 {
+		t.Errorf("kept %d paces after the look, want the open one, the one taken at the last look and the newest", len(p.pace))
+	}
+}
+
+// A call the server did not answer, and could not be recorded, is still the
+// server's failure, and the record's is logged.
+func TestAnAppsFailedCallNotRecordedIsAFailedCall(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t, unreachable(t))
+	var log bytes.Buffer
+	caller := NewAppCaller(unrecorded{f.store}, &fakeClients{client: testhttp.IsolatedClient(t)}, slog.New(slog.NewTextHandler(&log, nil)))
+	caller.dial.timeout = 200 * time.Millisecond
+	_, err := caller.Call(t.Context(), AppCall{
+		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
+		Tool: "chart", Arguments: json.RawMessage(`{}`), Consent: ConsentOnce,
+	})
+	if !errors.Is(err, ErrAppCallFailed) {
+		t.Fatalf("%v, want a failed call", err)
+	}
+	if !strings.Contains(log.String(), "made but not recorded") {
+		t.Errorf("logged %q, want the record's failure", log.String())
 	}
 }
 
@@ -400,14 +491,15 @@ func TestAnIdleConversationsPaceIsForgotten(t *testing.T) {
 // the process's one slot, so one held elsewhere holds the call to its
 // timeout.
 func TestAnAppsLargeAnswerWaitsForTheSlot(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
 	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'big')`, f.server, f.team)
 	f.caller.timeout = time.Second
-	f.caller.large <- struct{}{}
+	f.caller.dial.large <- struct{}{}
 	if _, err := f.call(t, "big", ConsentOnce); !errors.Is(err, ErrAppCallFailed) {
 		t.Fatalf("with the slot held: %v, want the call to time out", err)
 	}
-	<-f.caller.large
+	<-f.caller.dial.large
 	f.caller.timeout = toolCallTimeout
 	if raw, err := f.call(t, "big", ConsentOnce); err != nil || len(raw) <= largeAnswer {
 		t.Errorf("with the slot free: %d bytes, %v; want the whole answer", len(raw), err)

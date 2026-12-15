@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -122,6 +123,63 @@ func TestAnAppsPageAClientHasIsNotSentAgain(t *testing.T) {
 	other := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, map[string]string{"If-None-Match": `"another"`})
 	if other.Code != http.StatusOK {
 		t.Errorf("another etag: status %d, want the page", other.Code)
+	}
+}
+
+// An ETag names the page however a client sends it: weak, in a list, or
+// any; another names it not.
+func TestAnAppsPageIsKnownByItsETagHoweverItIsSent(t *testing.T) {
+	etag := `"` + appHash + `"`
+	for header, want := range map[string]int{
+		etag:                     http.StatusNotModified,
+		"W/" + etag:              http.StatusNotModified,
+		`"other", ` + etag:       http.StatusNotModified,
+		`"other",W/` + etag:      http.StatusNotModified,
+		"*":                      http.StatusNotModified,
+		`"other"`:                http.StatusOK,
+		appHash:                  http.StatusOK,
+		`W/"other", "` + appHash: http.StatusOK,
+	} {
+		f := newFixture(t)
+		ref := f.withApp(uuid.New())
+		rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, map[string]string{"If-None-Match": header})
+		if rec.Code != want {
+			t.Errorf("If-None-Match %s: status %d, want %d", header, rec.Code, want)
+		}
+		if rec.Header().Get("ETag") != etag {
+			t.Errorf("If-None-Match %s: ETag %q", header, rec.Header().Get("ETag"))
+		}
+	}
+}
+
+// A page that could not be read carries no ETag or caching: a client keeps
+// nothing it was not handed.
+func TestAnAppsPageNotReadIsNotMarkedForKeeping(t *testing.T) {
+	for name, setup := range map[string]func(f *fixture){
+		"not kept": func(f *fixture) { f.store.pages = nil },
+		"broken":   func(f *fixture) { f.store.pageErr = errors.New("the database went away") },
+	} {
+		f := newFixture(t)
+		ref := f.withApp(uuid.New())
+		setup(f)
+		rec := f.get(t, f.app(ref, "page"))
+		if rec.Code == http.StatusOK || rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "" {
+			t.Errorf("%s: status %d, ETag %q, Cache-Control %q", name, rec.Code, rec.Header().Get("ETag"), rec.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+// A page read by a client that has gone is kept longer all the same: it was
+// read.
+func TestAnAppsPageReadIsKeptLongerThoughItsClientLeft(t *testing.T) {
+	f := newFixture(t)
+	ref := f.withApp(uuid.New())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	f.ctx = ctx
+	f.get(t, f.app(ref, "page"))
+	if len(f.store.touched) != 1 || f.store.touchedDone {
+		t.Errorf("touched %d times, with an ended context %v; want once, live", len(f.store.touched), f.store.touchedDone)
 	}
 }
 
@@ -273,7 +331,7 @@ func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
 		"not yet":      {errors.Join(ErrConsentRequired, errors.New("x")), http.StatusConflict, "consent_required"},
 		"refused":      {&AppRefused{Reason: "this server's apps are turned off"}, http.StatusForbidden, "this server's apps are turned off"},
 		"not answered": {errors.Join(ErrAppUnanswered, errors.New("dial")), http.StatusBadGateway, "the server did not answer the call"},
-		"too often":    {errors.Join(ErrAppBusy, errors.New("pace")), http.StatusTooManyRequests, "calling too often"},
+		"too often":    {&AppBusy{Wait: 2500 * time.Millisecond}, http.StatusTooManyRequests, "calling too often"},
 		"broken":       {errors.New("the database went away"), http.StatusInternalServerError, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -285,8 +343,8 @@ func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
 			if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.body) {
 				t.Errorf("status %d, body %q; want %d, %q", rec.Code, rec.Body, c.want, c.body)
 			}
-			if c.want == http.StatusTooManyRequests && rec.Header().Get("Retry-After") != appBusyWait {
-				t.Errorf("Retry-After %q, want %q", rec.Header().Get("Retry-After"), appBusyWait)
+			if c.want == http.StatusTooManyRequests && rec.Header().Get("Retry-After") != "3" {
+				t.Errorf("Retry-After %q, want the wait rounded up, 3", rec.Header().Get("Retry-After"))
 			}
 			if c.want == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "database") {
 				t.Errorf("a broken call told the caller %q", rec.Body)

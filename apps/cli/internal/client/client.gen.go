@@ -8981,8 +8981,10 @@ type ClientInterface interface {
 	// names the tool and its arguments, and `consent` is the answer to the
 	// dashboard's own question, which a page's message never carries.
 	//
-	// A conversation's apps may make 20 calls at once, then one a second;
-	// past that a call answers 429.
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// anything else is checked. The pace is kept by each process serving
+	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -9018,8 +9020,10 @@ type ClientInterface interface {
 	// names the tool and its arguments, and `consent` is the answer to the
 	// dashboard's own question, which a page's message never carries.
 	//
-	// A conversation's apps may make 20 calls at once, then one a second;
-	// past that a call answers 429.
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// anything else is checked. The pace is kept by each process serving
+	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -9039,8 +9043,8 @@ type ClientInterface interface {
 	//
 	// Visible where the conversation is, while the server's apps are on:
 	// a server deleted or its apps turned off shows no page. The `ETag` is
-	// the page's hash; a request whose `If-None-Match` names it answers
-	// 304. A page no event has named, kept or read, for 30 days is
+	// the page's hash; a request whose `If-None-Match` names it, weak or
+	// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
 	// deleted, and its app shows the call's words alone.
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
@@ -13101,8 +13105,10 @@ func (c *Client) GetSession(ctx context.Context, id TeamID, sessionID openapi_ty
 // names the tool and its arguments, and `consent` is the answer to the
 // dashboard's own question, which a page's message never carries.
 //
-// A conversation's apps may make 20 calls at once, then one a second;
-// past that a call answers 429.
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// anything else is checked. The pace is kept by each process serving
+// the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -13148,8 +13154,10 @@ func (c *Client) CallSessionAppWithBody(ctx context.Context, id TeamID, sessionI
 // names the tool and its arguments, and `consent` is the answer to the
 // dashboard's own question, which a page's message never carries.
 //
-// A conversation's apps may make 20 calls at once, then one a second;
-// past that a call answers 429.
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// anything else is checked. The pace is kept by each process serving
+// the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -13179,8 +13187,8 @@ func (c *Client) CallSessionApp(ctx context.Context, id TeamID, sessionID openap
 //
 // Visible where the conversation is, while the server's apps are on:
 // a server deleted or its apps turned off shows no page. The `ETag` is
-// the page's hash; a request whose `If-None-Match` names it answers
-// 304. A page no event has named, kept or read, for 30 days is
+// the page's hash; a request whose `If-None-Match` names it, weak or
+// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
 // deleted, and its app shows the call's words alone.
 //
 // Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
@@ -23707,8 +23715,10 @@ type ClientWithResponsesInterface interface {
 	// names the tool and its arguments, and `consent` is the answer to the
 	// dashboard's own question, which a page's message never carries.
 	//
-	// A conversation's apps may make 20 calls at once, then one a second;
-	// past that a call answers 429.
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// anything else is checked. The pace is kept by each process serving
+	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -23744,8 +23754,10 @@ type ClientWithResponsesInterface interface {
 	// names the tool and its arguments, and `consent` is the answer to the
 	// dashboard's own question, which a page's message never carries.
 	//
-	// A conversation's apps may make 20 calls at once, then one a second;
-	// past that a call answers 429.
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// anything else is checked. The pace is kept by each process serving
+	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -23765,8 +23777,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Visible where the conversation is, while the server's apps are on:
 	// a server deleted or its apps turned off shows no page. The `ETag` is
-	// the page's hash; a request whose `If-None-Match` names it answers
-	// 304. A page no event has named, kept or read, for 30 days is
+	// the page's hash; a request whose `If-None-Match` names it, weak or
+	// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
 	// deleted, and its app shows the call's words alone.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -33874,8 +33886,10 @@ func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, id Tea
 // names the tool and its arguments, and `consent` is the answer to the
 // dashboard's own question, which a page's message never carries.
 //
-// A conversation's apps may make 20 calls at once, then one a second;
-// past that a call answers 429.
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// anything else is checked. The pace is kept by each process serving
+// the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -33917,8 +33931,10 @@ func (c *ClientWithResponses) CallSessionAppWithBodyWithResponse(ctx context.Con
 // names the tool and its arguments, and `consent` is the answer to the
 // dashboard's own question, which a page's message never carries.
 //
-// A conversation's apps may make 20 calls at once, then one a second;
-// past that a call answers 429.
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// anything else is checked. The pace is kept by each process serving
+// the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -33944,8 +33960,8 @@ func (c *ClientWithResponses) CallSessionAppWithResponse(ctx context.Context, id
 //
 // Visible where the conversation is, while the server's apps are on:
 // a server deleted or its apps turned off shows no page. The `ETag` is
-// the page's hash; a request whose `If-None-Match` names it answers
-// 304. A page no event has named, kept or read, for 30 days is
+// the page's hash; a request whose `If-None-Match` names it, weak or
+// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
 // deleted, and its app shows the call's words alone.
 //
 // Returns a wrapper object for the known response body format(s).

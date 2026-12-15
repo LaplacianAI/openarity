@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -21,7 +22,6 @@ func TestAnAppCallsRefusalsAreNamedForTheAPI(t *testing.T) {
 		{runtime.ErrAppGone, func(e error) bool { return errors.Is(e, sessions.ErrAppGone) }},
 		{runtime.ErrConsentRequired, func(e error) bool { return errors.Is(e, sessions.ErrConsentRequired) }},
 		{runtime.ErrAppCallFailed, func(e error) bool { return errors.Is(e, sessions.ErrAppUnanswered) }},
-		{runtime.ErrAppBusy, func(e error) bool { return errors.Is(e, sessions.ErrAppBusy) }},
 	} {
 		if got := named(c.err); !c.want(got) {
 			t.Errorf("%v became %v", c.err, got)
@@ -32,6 +32,10 @@ func TestAnAppCallsRefusalsAreNamedForTheAPI(t *testing.T) {
 		if got := named(refusal); !errors.As(got, &r) || r.Reason != refusal.Error() {
 			t.Errorf("%v became %v, want a refusal saying it", refusal, got)
 		}
+	}
+	var busy *sessions.AppBusy
+	if got := named(&runtime.AppBusyError{Wait: 1500 * time.Millisecond}); !errors.As(got, &busy) || busy.Wait != 1500*time.Millisecond {
+		t.Errorf("a call past its pace became %v, want how long to wait", got)
 	}
 	other := errors.New("the database went away")
 	if got := named(other); !errors.Is(got, other) || got.Error() != other.Error() {

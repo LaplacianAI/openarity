@@ -24,7 +24,7 @@ ALTER TABLE mcp_tools
 -- it draws the same page on every reload, however the server's changes. What
 -- the page asks to reach is its event's, not the page's: the same bytes may
 -- come with different requests. read_at is when an event last named it, kept
--- or read; a page no event has named for 30 days is deleted.
+-- or read; a page no event has named for runtime.AppPagesKeep is deleted.
 CREATE TABLE app_pages (
     team_id uuid NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
     sha256  text NOT NULL,

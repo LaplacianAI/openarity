@@ -76,7 +76,7 @@ func TestDeletingUnreadAppPagesStopsAtAFailure(t *testing.T) {
 // One daily schedule, by the names DBOS stores, in the six fields it reads.
 func TestTheAppPagesJobRegistersOneDailySchedule(t *testing.T) {
 	t.Parallel()
-	specs := AppPagesJob(&unreadPages{}, quietLogger()).schedules()
+	specs := NewAppPagesJob(&unreadPages{}, quietLogger()).schedules()
 	if len(specs) != 1 {
 		t.Fatalf("%d schedules, want 1", len(specs))
 	}

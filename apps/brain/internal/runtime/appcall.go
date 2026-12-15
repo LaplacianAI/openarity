@@ -41,20 +41,32 @@ var (
 	ErrConsentRequired = errors.New("consent_required")
 	// ErrAppCallFailed is a call the server did not answer.
 	ErrAppCallFailed = errors.New("the server did not answer the call")
-	// ErrAppBusy is a call past the conversation's pace: a page may call
-	// its server appCallBurst times at once, then once every appCallEvery.
+	// ErrAppBusy is a call past the conversation's pace, an *AppBusyError
+	// saying how long to wait.
 	ErrAppBusy = errors.New("this conversation's apps are calling too often")
 )
 
+// AppBusyError is a call past its conversation's pace, and how long until
+// the next would be within it.
+type AppBusyError struct{ Wait time.Duration }
+
+func (e *AppBusyError) Error() string        { return ErrAppBusy.Error() }
+func (e *AppBusyError) Is(target error) bool { return target == ErrAppBusy }
+
 // How often a conversation's apps may call their servers, in each process
-// that serves the API: a page that loops is slowed, not its server flooded.
+// that serves the API: appCallBurst at once, then one every appCallEvery,
+// and appCallsAtOnce in progress at most, so a page that loops is slowed,
+// not its server flooded, and a slow server holds few calls open.
 const (
-	appCallEvery = time.Second
-	appCallBurst = 20
+	appCallEvery   = time.Second
+	appCallBurst   = 20
+	appCallsAtOnce = 4
 	// appPaceIdle is how long a conversation's pace is kept unused, once
-	// paceKept conversations are.
+	// paceKept conversations are; they are looked over at most every
+	// paceSweep.
 	appPaceIdle = 10 * time.Minute
 	paceKept    = 1024
+	paceSweep   = time.Minute
 )
 
 // Consent is a person's yes to an app's call.
@@ -102,41 +114,45 @@ type AppCallStore interface {
 // may come after the run has ended.
 type AppCaller struct {
 	store   AppCallStore
-	mcp     MCPClients
 	logger  *slog.Logger
 	timeout time.Duration
-	connect time.Duration
-	// large is this process's one slot for reading a large answer, as a
-	// worker's run has its own.
-	large chan struct{}
-	pace  *paces
+	// dial has this process's one slot for reading a large answer, as a
+	// worker's runs share theirs: what bounds the memory a decoded answer
+	// takes, so one person's large answer holds another's, never two at
+	// once.
+	dial dialer
+	pace *paces
 }
 
 func NewAppCaller(s AppCallStore, m MCPClients, logger *slog.Logger) *AppCaller {
 	return &AppCaller{
-		store: s, mcp: m, logger: logger, timeout: toolCallTimeout, connect: connectTimeout,
-		large: make(chan struct{}, 1), pace: newPaces(time.Now),
+		store: s, logger: logger, timeout: toolCallTimeout,
+		dial: dialer{mcp: m, large: make(chan struct{}, 1), timeout: connectTimeout},
+		pace: newPaces(time.Now),
 	}
 }
 
 // Call makes the call, once everything the page may not decide holds: the
-// app is the conversation's, its server's apps are on, the tool is offered
-// to pages, the team's rules allow it, the person has said yes, and the
-// conversation's apps are within their pace. Its answer is the server's
-// CallToolResult as sent, a tool's own error included. Refusals are the
-// errors above, ErrConsentRequired among them; the call's own failure is
+// conversation's apps are within their pace (checked first, so a page past
+// it costs nothing), the app is the conversation's, its server's apps are
+// on, the tool is offered to pages, the team's rules allow it and the
+// person has said yes. Its answer is the server's CallToolResult as sent,
+// a tool's own error included. Refusals are the errors above,
+// ErrConsentRequired among them; the call's own failure is
 // ErrAppCallFailed. A call made is answered even when it could not be
 // recorded: a person who retried it would make it twice.
 func (c *AppCaller) Call(ctx context.Context, call AppCall) (json.RawMessage, error) {
+	done, wait := c.pace.take(call.SessionID)
+	if done == nil {
+		return nil, &AppBusyError{Wait: wait}
+	}
+	defer done()
 	server, tool, err := c.find(ctx, call)
 	if err != nil {
 		return nil, err
 	}
 	if err := c.allowed(ctx, call, server, tool); err != nil {
 		return nil, err
-	}
-	if !c.pace.allow(call.SessionID) {
-		return nil, ErrAppBusy
 	}
 	raw, callErr := c.callServer(ctx, server, call)
 	status := stream.AppDone
@@ -239,23 +255,20 @@ func (c *AppCaller) verdict(ctx context.Context, call AppCall, server db.McpServ
 		return approval.Decision{}, fmt.Errorf("reading the team's settings: %w", err)
 	}
 	mode := approval.Mode(settings.ApprovalMode)
-	if mode == "" || mode == approval.Off {
+	if !mode.Gated() {
 		return approval.Decision{Verdict: approval.Allow, Why: approval.ByMode}, nil
 	}
-	by := call.By
-	team, err := readTeamApprovals(ctx, c.store, db.Run{TeamID: call.TeamID, UserID: &by})
+	team, err := readTeamApprovals(ctx, c.store, call.TeamID, &call.By)
 	if err != nil {
 		return approval.Decision{}, err
 	}
-	return decide(mode, team.rules, approval.Actor{CanSelf: team.canSelf}, target{
-		name: server.Name + "__" + tool.Name, server: server.Name, class: approval.ClassOf(tool.Annotations, server.TrustHints),
-	}), nil
+	return decide(mode, team.rules, approval.Actor{CanSelf: team.canSelf}, mcpTarget(server, tool.Name, tool.Annotations)), nil
 }
 
 // callServer calls the tool on a connection of its own, which keeps no file:
 // what the page is handed is the answer as sent.
 func (c *AppCaller) callServer(ctx context.Context, s db.McpServer, call AppCall) (json.RawMessage, error) {
-	live, err := connectServer(ctx, c.mcp, s, nil, c.large, c.connect)
+	live, err := c.dial.connect(ctx, s, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -297,40 +310,65 @@ func (c *AppCaller) record(ctx context.Context, call AppCall, status stream.AppS
 	})
 }
 
-// paces is how often each conversation's apps have called, kept for those
-// called in the last appPaceIdle once more than paceKept are.
+// paces is how often each conversation's apps have called, and how many
+// of their calls are in progress, kept for those used in the last
+// appPaceIdle once more than paceKept are.
 type paces struct {
-	mu   sync.Mutex
-	now  func() time.Time
-	pace map[uuid.UUID]*pace
+	mu    sync.Mutex
+	now   func() time.Time
+	pace  map[uuid.UUID]*pace
+	swept time.Time
 }
 
 type pace struct {
 	limit *rate.Limiter
 	used  time.Time
+	calls int
 }
 
 func newPaces(now func() time.Time) *paces {
 	return &paces{now: now, pace: map[uuid.UUID]*pace{}}
 }
 
-// allow is whether session's apps may call now, which counts the call.
-func (p *paces) allow(session uuid.UUID) bool {
+// take begins a call of session's apps now, and returns its end; or, past
+// the pace, nil and how long until the next call would be within it.
+func (p *paces) take(session uuid.UUID) (done func(), wait time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
-	if len(p.pace) >= paceKept {
-		for id, q := range p.pace {
-			if now.Sub(q.used) > appPaceIdle {
-				delete(p.pace, id)
-			}
-		}
-	}
+	p.forget(now)
 	q, ok := p.pace[session]
 	if !ok {
 		q = &pace{limit: rate.NewLimiter(rate.Every(appCallEvery), appCallBurst)}
 		p.pace[session] = q
 	}
 	q.used = now
-	return q.limit.AllowN(now, 1)
+	if q.calls >= appCallsAtOnce {
+		return nil, appCallEvery
+	}
+	r := q.limit.ReserveN(now, 1)
+	if d := r.DelayFrom(now); d > 0 {
+		r.CancelAt(now)
+		return nil, d
+	}
+	q.calls++
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		q.calls--
+	}, 0
+}
+
+// forget drops the paces idle for appPaceIdle with no call in progress,
+// once paceKept are kept, looking at most every paceSweep.
+func (p *paces) forget(now time.Time) {
+	if len(p.pace) < paceKept || now.Sub(p.swept) < paceSweep {
+		return
+	}
+	p.swept = now
+	for id, q := range p.pace {
+		if q.calls == 0 && now.Sub(q.used) > appPaceIdle {
+			delete(p.pace, id)
+		}
+	}
 }

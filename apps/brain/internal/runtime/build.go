@@ -765,9 +765,7 @@ func (b *Builder) tools(ctx context.Context, agentID uuid.UUID, n *Narrowing, r 
 				return catalogue{}, fmt.Errorf("the MCP servers %q and %q both offer %q", first, s.Name, name)
 			}
 			owner[name] = s.Name
-			raw, at := limited(server.tool(name, row)), target{
-				name: s.Name + "__" + row.Name, server: s.Name, class: approval.ClassOf(row.Annotations, s.TrustHints),
-			}
+			raw, at := limited(server.tool(name, row)), mcpTarget(s, row.Name, row.Annotations)
 			built.answerable[at.name] = raw
 			built.reads[name] = at.class == approval.Read && built.allows(at)
 			t, refused := gates.gate(raw, at)
@@ -833,15 +831,23 @@ func reserved(name string, r reservedFor) bool {
 }
 
 func (b *Builder) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) (*mcp.Session, error) {
-	return connectServer(ctx, b.mcp, s, keep, b.large, b.connectTimeout)
+	return dialer{mcp: b.mcp, large: b.large, timeout: b.connectTimeout}.connect(ctx, s, keep)
 }
 
-// connectServer opens s through what may reach it, its answers capped and a
-// large one read in large, the process's one slot for it. It is told of MCP
-// Apps only where the team has turned the server's apps on: a server that
-// knows its host frames a page may say less in words.
-func connectServer(ctx context.Context, m MCPClients, s db.McpServer, keep mcp.Keeper, large chan struct{}, timeout time.Duration) (*mcp.Session, error) {
-	address, client, err := m.Reach(ctx, s)
+// A dialer opens MCP servers: through what may reach each, its answers
+// capped and a large one read in large, the process's one slot for it, each
+// connection given timeout to open.
+type dialer struct {
+	mcp     MCPClients
+	large   chan struct{}
+	timeout time.Duration
+}
+
+// connect opens s, keeping its files with keep (nil for none). It is told
+// of MCP Apps only where the team has turned the server's apps on: a server
+// that knows its host frames a page may say less in words.
+func (d dialer) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) (*mcp.Session, error) {
+	address, client, err := d.mcp.Reach(ctx, s)
 	if err != nil {
 		return nil, fmt.Errorf("the MCP server %q: %w", s.Name, err)
 	}
@@ -849,11 +855,11 @@ func connectServer(ctx context.Context, m MCPClients, s db.McpServer, keep mcp.K
 		client = &http.Client{}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
 
 	server := mcp.Server{
-		Name: s.Name, URL: address, HTTPClient: cappedClient(client, large), Bare: s.Bare, Keep: keep,
+		Name: s.Name, URL: address, HTTPClient: cappedClient(client, d.large), Bare: s.Bare, Keep: keep,
 	}
 	if s.Apps {
 		server.Extensions = discovery.AppsSettings()

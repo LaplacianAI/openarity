@@ -75,7 +75,10 @@ type fakeStore struct {
 	pages    map[string]string
 	touched  []db.TouchAppPageParams
 	touchErr error
-	servers  map[uuid.UUID]db.McpServer
+	// touchedDone is whether a touch's context had ended when it ran.
+	touchedDone bool
+	pageErr     error
+	servers     map[uuid.UUID]db.McpServer
 }
 
 type appKey struct {
@@ -93,6 +96,9 @@ func (f *fakeStore) GetAppEvent(_ context.Context, arg db.GetAppEventParams) (db
 }
 
 func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (string, error) {
+	if f.pageErr != nil {
+		return "", f.pageErr
+	}
 	html, ok := f.pages[arg.TeamID.String()+":"+arg.Sha256]
 	if !ok {
 		return "", pgx.ErrNoRows
@@ -100,8 +106,9 @@ func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (stri
 	return html, nil
 }
 
-func (f *fakeStore) TouchAppPage(_ context.Context, arg db.TouchAppPageParams) error {
+func (f *fakeStore) TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) error {
 	f.touched = append(f.touched, arg)
+	f.touchedDone = f.touchedDone || ctx.Err() != nil
 	return f.touchErr
 }
 
@@ -387,6 +394,8 @@ type fixture struct {
 	dashboardID uuid.UUID
 	// log is what the handler logged, for get's requests.
 	log bytes.Buffer
+	// ctx is get's requests' context, when not the test's.
+	ctx context.Context
 	// apps makes app calls, for do's requests; nil, and none are served.
 	apps AppCalls
 }
@@ -461,7 +470,11 @@ func (f *fixture) get(t *testing.T, path string) *httptest.ResponseRecorder {
 	New(slog.New(slog.NewTextHandler(&f.log, nil)), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), nil).
 		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	ctx := t.Context()
+	if f.ctx != nil {
+		ctx = f.ctx
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if f.caller != nil {
 		req = req.WithContext(auth.WithUser(req.Context(), f.caller))
 	}

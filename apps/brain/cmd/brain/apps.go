@@ -34,7 +34,11 @@ func named(err error) error {
 		errors.Is(err, runtime.ErrAppDenied), errors.Is(err, runtime.ErrAppNeedsOther):
 		return &sessions.AppRefused{Reason: err.Error()}
 	case errors.Is(err, runtime.ErrAppBusy):
-		return errors.Join(sessions.ErrAppBusy, err)
+		var busy *runtime.AppBusyError
+		if !errors.As(err, &busy) {
+			busy = &runtime.AppBusyError{}
+		}
+		return &sessions.AppBusy{Wait: busy.Wait}
 	case errors.Is(err, runtime.ErrAppCallFailed):
 		return errors.Join(sessions.ErrAppUnanswered, err)
 	}

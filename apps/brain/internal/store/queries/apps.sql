@@ -2,17 +2,19 @@
 -- may do for the conversation's person.
 
 -- A page is kept once: the same bytes are the same page. Kept again, it is
--- named again, and its 30 days start over.
+-- named again, and its keep (runtime.AppPagesKeep) starts over, written at
+-- most once a day however often a run shows it.
 -- name: KeepAppPage :exec
 INSERT INTO app_pages (team_id, sha256, html)
 VALUES (sqlc.arg('team_id'), sqlc.arg('sha256'), sqlc.arg('html'))
-ON CONFLICT (team_id, sha256) DO UPDATE SET read_at = now();
+ON CONFLICT (team_id, sha256) DO UPDATE SET read_at = now()
+WHERE app_pages.read_at < now() - interval '1 day';
 
 -- name: GetAppPage :one
 SELECT html FROM app_pages
 WHERE team_id = sqlc.arg('team_id') AND sha256 = sqlc.arg('sha256');
 
--- A page an app event was read by, its 30 days started over when it was
+-- A page an app event was read by, its keep started over when it was
 -- last named more than a day ago: a page in use is never deleted, and
 -- reading it writes at most once a day.
 -- name: TouchAppPage :exec

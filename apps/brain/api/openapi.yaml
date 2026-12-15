@@ -1551,8 +1551,8 @@ paths:
 
         Visible where the conversation is, while the server's apps are on:
         a server deleted or its apps turned off shows no page. The `ETag` is
-        the page's hash; a request whose `If-None-Match` names it answers
-        304. A page no event has named, kept or read, for 30 days is
+        the page's hash; a request whose `If-None-Match` names it, weak or
+        strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
         deleted, and its app shows the call's words alone.
       parameters:
         - name: If-None-Match
@@ -1622,8 +1622,10 @@ paths:
         names the tool and its arguments, and `consent` is the answer to the
         dashboard's own question, which a page's message never carries.
 
-        A conversation's apps may make 20 calls at once, then one a second;
-        past that a call answers 429.
+        A conversation's apps may make 20 calls at once, then one a second,
+        with 4 in progress at most; past that a call answers 429, before
+        anything else is checked. The pace is kept by each process serving
+        the API, so with several a conversation may go a little faster.
 
         Every call made is an `app_called` event on the conversation's
         stream, and is answered even when it could not be recorded.
@@ -1671,7 +1673,7 @@ paths:
                 type: string
                 examples: ["consent_required"]
         "429":
-          description: The conversation's apps are calling too often; wait as `Retry-After` says. Nothing was called.
+          description: The conversation's apps are calling too often, or have 4 calls in progress; wait as `Retry-After` says. Nothing was read or called.
           headers:
             Retry-After:
               description: Seconds to wait.

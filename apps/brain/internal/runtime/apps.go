@@ -132,9 +132,10 @@ func (a *showingApps) write(ctx context.Context, live *mcp.Session, c shown) err
 		input = nil
 	}
 	// Stored as jsonb, which refuses a NUL in a string: the run's own
-	// events clip one to U+FFFD, and so does this.
+	// events clip one to U+FFFD, and so does this, the call's id (the
+	// model's) included.
 	e := fitFrame(stream.App{
-		ToolCallID: call, Agent: a.run.AgentName, Server: c.server.Name, Tool: c.tool,
+		ToolCallID: strings.ReplaceAll(call, "\x00", "\uFFFD"), Agent: a.run.AgentName, Server: c.server.Name, Tool: c.tool,
 		Page: page, CSP: noNUL(csp), Input: noNUL(input), Result: noNUL(c.result),
 	})
 	if _, err := a.note(ctx, string(stream.KindApp), AppEvent{App: e, ServerID: c.server.ID}); err != nil {

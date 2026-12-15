@@ -125,7 +125,7 @@ func newJobs(
 	watching := improve.NewWatchJob(improve.NewWatcher(dbStore, logger))
 	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRunWith(dbStore, logger), webfetch.NewClient(hub.Public), logger)
 	retaining := retention.NewJob(logger, retained...)
-	pages := runtime.AppPagesJob(dbStore, logger)
+	pages := runtime.NewAppPagesJob(dbStore, logger)
 	deps, err := newRunDeps(cfg, logger, dbStore, secretStore)
 	if err != nil {
 		return nil, nil, err

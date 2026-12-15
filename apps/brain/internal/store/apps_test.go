@@ -19,7 +19,8 @@ import (
 const beforeApps = 20261231090300
 
 // appsTeam is a team whose agent is granted one server offering a tool for
-// each visibility: none said, both, the model's alone, an app's alone.
+// each visibility: none said, both, the model's alone, an app's alone, and
+// nobody's (one discovery could not read).
 func appsTeam(t *testing.T, s *Store, name string) (db.Team, db.Agent, db.McpServer, map[string]uuid.UUID) {
 	t.Helper()
 
@@ -32,7 +33,7 @@ func appsTeam(t *testing.T, s *Store, name string) (db.Team, db.Agent, db.McpSer
 	}
 	ids := map[string]uuid.UUID{}
 	for name, visibility := range map[string][]string{
-		"plain": nil, "both": {"model", "app"}, "model": {"model"}, "app_only": {"app"},
+		"plain": nil, "both": {"model", "app"}, "model": {"model"}, "app_only": {"app"}, "nobody": {},
 	} {
 		if err := s.UpsertMCPTool(t.Context(), db.UpsertMCPToolParams{
 			McpServerID: server.ID, TeamID: team.ID, Name: name, InputSchema: []byte(`{"type":"object"}`), UiVisibility: visibility,
@@ -80,9 +81,25 @@ func TestAToolOnlyAnAppCallsIsNeverOfferedToARun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, got := range map[string][]uuid.UUID{"the agent's reach": granted, "the hub's reach": reach.ToolIds} {
-		if slices.Contains(got, ids["app_only"]) || len(got) != len(want) {
-			t.Errorf("%s holds %d tools, the app's among them: %v", what, len(got), slices.Contains(got, ids["app_only"]))
+		if slices.Contains(got, ids["app_only"]) || slices.Contains(got, ids["nobody"]) || len(got) != len(want) {
+			t.Errorf("%s holds %d tools, want %d and neither the app's nor nobody's", what, len(got), len(want))
 		}
+	}
+	// Nor proposed for one, by the improver or a proposal.
+	servers, err := s.ListTeamServersWithTools(t.Context(), team.ID)
+	if err != nil || len(servers) != 1 || !slices.Equal(servers[0].Tools, want) {
+		t.Errorf("the improver is shown %+v, %v; want %v", servers, err, want)
+	}
+	names = nil
+	toolNames, err := s.ListTeamToolNames(t.Context(), team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range toolNames {
+		names = append(names, r.Tool)
+	}
+	if !slices.Equal(names, want) {
+		t.Errorf("a proposal is shown %v, want %v", names, want)
 	}
 }
 
@@ -231,7 +248,13 @@ func TestAPageUnreadFor30DaysIsDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !readAt(page(4)).Equal(before) {
-		t.Error("a page named within the day was written again")
+		t.Error("a page read within the day was written again")
+	}
+	if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: page(4), Html: "<p></p>"}); err != nil {
+		t.Fatal(err)
+	}
+	if !readAt(page(4)).Equal(before) {
+		t.Error("a page kept within the day was written again")
 	}
 
 	n, err := s.DeleteUnreadAppPages(t.Context(), db.DeleteUnreadAppPagesParams{Before: time.Now().Add(-30 * 24 * time.Hour), Batch: 10})

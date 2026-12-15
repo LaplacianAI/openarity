@@ -79,6 +79,9 @@ func serveApp(t *testing.T) *appServer {
 	page("ui://chart/plain", "text/html", chartPage, nil)
 	page("ui://chart/big", "text/html;profile=mcp-app", strings.Repeat("a", MaxAppPageBytes+1), nil)
 	page("ui://chart/odd-csp", "text/html;profile=mcp-app", chartPage, sdk.Meta{"ui": map[string]any{"csp": "everything"}})
+	page("ui://chart/nul-csp", "text/html;profile=mcp-app", chartPage, sdk.Meta{"ui": map[string]any{"csp": map[string]any{
+		"connectDomains": []any{"https://a\x00.example"},
+	}}})
 	page("ui://chart/huge-csp", "text/html;profile=mcp-app", chartPage, sdk.Meta{"ui": map[string]any{"csp": map[string]any{
 		"connectDomains": []any{strings.Repeat("a", maxCSPBytes)},
 	}}})
@@ -118,6 +121,12 @@ type showedApps struct {
 // when empty), on a server whose apps are on or off.
 func callApp(t *testing.T, srv *appServer, apps bool, tool, uri, args string) (agent.ToolResult, showedApps, error) {
 	t.Helper()
+	return callAppAs(t, srv, apps, "c1", tool, uri, args)
+}
+
+// callAppAs is callApp, the call named id as the model named it.
+func callAppAs(t *testing.T, srv *appServer, apps bool, id, tool, uri, args string) (agent.ToolResult, showedApps, error) {
+	t.Helper()
 
 	f := newFixture()
 	pages := &fakeAppPages{}
@@ -147,7 +156,7 @@ func callApp(t *testing.T, srv *appServer, apps bool, tool, uri, args string) (a
 	if uri != "" {
 		row.UiResource = &uri
 	}
-	res, err := run.server(server).tool("charts__"+tool, row).Result(agent.WithToolCallID(t.Context(), "c1"), json.RawMessage(args))
+	res, err := run.server(server).tool("charts__"+tool, row).Result(agent.WithToolCallID(t.Context(), id), json.RawMessage(args))
 	out.pages, out.logged = pages.kept, log.String()
 	return res, out, err
 }
@@ -362,5 +371,24 @@ func TestNoNULLeavesEverythingElseAsItWas(t *testing.T) {
 		if got := string(noNUL(json.RawMessage(in))); got != want {
 			t.Errorf("noNUL(%s) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+// A NUL in what the page asks to reach, or in the call's id as the model
+// named it, is written U+FFFD too, and the page shown.
+func TestANULInAPagesCSPOrItsCallIsShownAsAReplacement(t *testing.T) {
+	_, got, err := callAppAs(t, serveApp(t), true, "c\x001", "chart", "ui://chart/nul-csp", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.events) != 1 {
+		t.Fatalf("wrote %d events, want 1", len(got.events))
+	}
+	e := got.events[0]
+	if bytes.Contains(e.CSP, []byte(`\u0000`)) || !bytes.Contains(e.CSP, []byte(`\ufffd`)) {
+		t.Errorf("csp %s, want its NUL replaced", e.CSP)
+	}
+	if e.ToolCallID != "c\uFFFD1" {
+		t.Errorf("call id %q, want its NUL replaced", e.ToolCallID)
 	}
 }
