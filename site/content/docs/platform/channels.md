@@ -702,8 +702,9 @@ A message that starts a run while every slot is taken gets a reply of
 `kind` `queued` if the run is still waiting 5 seconds later: "You're in line
 behind 3 runs. I'll start as soon as a slot frees." It quotes the message
 (`in_reply_to`), comes once, before the run's opening line and answer, and
-its `id` is `<run id>:queued`. It is sent once and never retried, so the
-answer never waits for a retry of it. Show it as the brain's word, not as the
+its `id` is `<run id>:queued`. It is given up after one failed attempt,
+not retried later, so the answer never waits for a retry of it. (A brain
+that stops mid-send can send it again, under the same `id`.) Show it as the brain's word, not as the
 answer; a receiver written before this kind existed gets it too.
 
 A step that shows you something (with `show`) also carries `surface`: the

@@ -256,7 +256,9 @@ follows no redirect. So an adapter still holds no HTTP client, and:
   kind `queued` (the runtime's queued check): how many runs are ahead, never
   a guess at how long. It is sent once and given up if that fails, so the
   opening line and the answer behind it wait only while it is being sent,
-  never for a retry. A `custom` receiver sees `kind: "queued"`.
+  never for a scheduled retry. Only a sender that dies mid-send leaves it
+  to be taken again, once its lease runs out. A `custom` receiver sees
+  `kind: "queued"`.
 - **A finished channel run kicks the queue**, so a reply goes out at once; the
   sweep every minute is for retries and lost kicks.
 

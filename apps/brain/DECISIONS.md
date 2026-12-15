@@ -2555,14 +2555,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     (`replies_one_queued_per_run`), in reply to its message, and kicked
     under its own workflow (`reply:<run>:queued`): under the run's, the
     answer's kick after it would be a repeat and wait for the sweep. The
-    line is sent once, never retried: a retry would hold the conversation's
-    later replies for its wait, so a failed line holds them only while it is
-    being sent. The check that writes it is retried up to 3 times, a second
-    apart and doubling; a check not queued at all loses its line, never the
-    run. The line is not a `said` event, so it is not one of the tree's
-    replies and the opening line still follows. The count, never a guess at
-    the wait. The retention job prunes the checks with the rest of its
-    batches.
+    line is given up after one failed attempt, never retried later (only a
+    sender that dies mid-send leaves it to be taken again, once its lease
+    runs out): a retry would hold the conversation's later replies for
+    its wait, so a failed line holds them only while it is being sent.
+    The check that writes it is retried up to 3 times, a second apart and
+    doubling; a check not queued at all loses its line, never the run.
+    The line is not a `said` event, so it is not one of the tree's replies
+    and the opening line still follows. The count, never a guess at the
+    wait. The retention job prunes the checks with the rest of its batches.
   - *Which runs.* Only a run that a person's message started, on a channel
     that can be posted to, whatever its `reply_mode`: a line about a wait is
     as welcome to a channel that sees only the answer. A follow-up run (one

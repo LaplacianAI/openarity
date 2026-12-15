@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -487,48 +488,56 @@ func (s *flakyQueued) InsertQueuedReply(ctx context.Context, arg db.InsertQueued
 	return s.SweepStore.InsertQueuedReply(ctx, arg)
 }
 
-// On a worker: a check whose write fails twice is tried again, a second
-// apart and more, and the third try writes the line.
+// On a worker: a check whose write fails is tried again, a second apart and
+// more, up to queuedRetries times; past that it gives up, writes nothing,
+// and leaves the run waiting in the queue.
 func TestACheckThatFailsIsTriedAgain(t *testing.T) {
-	f := newJobFixture(t, nil)
-	f.channelRun(t)
-	// Queued for another version of the app, so this worker leaves it waiting.
-	c := f.dbosClient(t)
-	if _, err := dbos.Enqueue[string](c, RunQueue, RunWorkflow, f.run.String(),
-		dbos.WithEnqueueWorkflowID(workflowID(f.run, 0)), dbos.WithEnqueueApplicationVersion("another")); err != nil {
-		t.Fatalf("Enqueue the run: %v", err)
-	}
+	for _, tc := range []struct {
+		name  string
+		fails int
+		tries int
+		lines int
+	}{
+		{name: "written on the third try", fails: 2, tries: 3, lines: 1},
+		// Literal, so a change to queuedRetries shows here: 1 try and 3 retries.
+		{name: "given up after the third retry", fails: 4, tries: 4, lines: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newJobFixture(t, nil)
+			f.channelRun(t)
+			// Queued for another version of the app, so this worker leaves it waiting.
+			c := f.dbosClient(t)
+			if _, err := dbos.Enqueue[string](c, RunQueue, RunWorkflow, f.run.String(),
+				dbos.WithEnqueueWorkflowID(workflowID(f.run, 0)), dbos.WithEnqueueApplicationVersion("another")); err != nil {
+				t.Fatalf("Enqueue the run: %v", err)
+			}
+			store := &flakyQueued{SweepStore: f.store, fails: tc.fails}
+			f.workerWith(t, "w1", store)
 
-	store := &flakyQueued{SweepStore: f.store, fails: 2}
-	d, err := dbos.NewContext(context.WithoutCancel(t.Context()), f.dbosConfig(t, "w1"))
-	if err != nil {
-		t.Fatalf("dbos.NewContext: %v", err)
-	}
-	if _, err := RunJob(f.exec, store, quietLogger()).Register(d); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	if err := d.Launch(); err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	t.Cleanup(func() { _ = dbos.Shutdown(d, 5*time.Second) })
-
-	h, err := dbos.Enqueue[string](c, queuedQueue, QueuedWorkflow, f.run.String())
-	if err != nil {
-		t.Fatalf("Enqueue the check: %v", err)
-	}
-	if _, err := h.GetResult(dbos.WithHandleTimeout(callWait)); err != nil {
-		t.Fatalf("the check, after %d tries: %v", store.tries, err)
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if store.tries != 3 {
-		t.Fatalf("written on try %d, want the third", store.tries)
-	}
-	// DBOS jitters a retry's wait, so half of it: its own default is 100 ms.
-	if gap := store.at[1].Sub(store.at[0]); gap < queuedRetryAfter/2 {
-		t.Errorf("tried again %v after the first failure, want about %v: a moment, not a blip", gap, queuedRetryAfter)
-	}
-	if texts, _ := f.queuedReplies(t); len(texts) != 1 {
-		t.Errorf("queued lines %q, want the one the third try wrote", texts)
+			h, err := dbos.Enqueue[string](c, queuedQueue, QueuedWorkflow, f.run.String())
+			if err != nil {
+				t.Fatalf("Enqueue the check: %v", err)
+			}
+			_, err = h.GetResult(dbos.WithHandleTimeout(callWait))
+			store.mu.Lock()
+			tries, at := store.tries, slices.Clone(store.at)
+			store.mu.Unlock()
+			if (err == nil) != (tc.lines == 1) {
+				t.Fatalf("the check, after %d tries: %v", tries, err)
+			}
+			if tries != tc.tries {
+				t.Fatalf("tried %d times, want %d", tries, tc.tries)
+			}
+			// DBOS jitters a retry's wait, so half of it: its own default is 100 ms.
+			if gap := at[1].Sub(at[0]); gap < queuedRetryAfter/2 {
+				t.Errorf("tried again %v after the first failure, want about %v: a moment, not a blip", gap, queuedRetryAfter)
+			}
+			if texts, _ := f.queuedReplies(t); len(texts) != tc.lines {
+				t.Errorf("queued lines %q, want %d", texts, tc.lines)
+			}
+			if _, waiting, err := aheadOf(c, f.run); err != nil || !waiting {
+				t.Errorf("the run waiting in the queue: %v (%v), want it still there", waiting, err)
+			}
+		})
 	}
 }

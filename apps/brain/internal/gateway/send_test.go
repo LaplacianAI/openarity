@@ -371,6 +371,9 @@ func TestAQueuedLineThatFailsIsGivenUpAtOnce(t *testing.T) {
 		t.Errorf("a queued line's first failure: gave up %d, retried %d; want given up at once",
 			len(s.store.gaveUp), len(s.store.retried))
 	}
+	if want := row.RunID.String() + ":queued"; len(s.relay.outs) != 1 || s.relay.outs[0].ID != want {
+		t.Errorf("sent %+v, want one line with id %s", s.relay.outs, want)
+	}
 }
 
 // The last attempt's failure is the end: failed, logged, and never the text.

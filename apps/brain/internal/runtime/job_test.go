@@ -95,12 +95,18 @@ func (f *execFixture) dbosConfig(t *testing.T, executor string) dbos.Config {
 // the test. The sweep is not scheduled: tests call sweepOnce when they mean it.
 func (f *execFixture) worker(t *testing.T, executor string) (dbos.Context, *Job, func()) {
 	t.Helper()
+	return f.workerWith(t, executor, f.store)
+}
+
+// workerWith is worker over another store, such as one that fails on cue.
+func (f *execFixture) workerWith(t *testing.T, executor string, store SweepStore) (dbos.Context, *Job, func()) {
+	t.Helper()
 
 	d, err := dbos.NewContext(context.WithoutCancel(t.Context()), f.dbosConfig(t, executor))
 	if err != nil {
 		t.Fatalf("dbos.NewContext: %v", err)
 	}
-	job := RunJob(f.exec, f.store, quietLogger())
+	job := RunJob(f.exec, store, quietLogger())
 	if _, err := job.Register(d); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
