@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -119,6 +120,9 @@ type Builder struct {
 	// inPlace is how a run in the background asks a person (gate_inplace.go);
 	// without it every run asks as a root's tree does.
 	inPlace *inPlace
+	// apps keeps the pages a run's tools show (apps.go); without it none
+	// is read.
+	apps *AppPages
 }
 
 func NewBuilder(s BuildStore, o Objects, m MCPClients, g *GraphDeps, search *SearchDeps, fetch *FetchDeps) *Builder {
@@ -303,6 +307,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	say, says, saying := b.replyFor(run, l, reach)
 	built.saying = saying
+	built.servers.apps = b.appsFor(run, saying)
 	files := b.fileReachFor(ctx, run)
 	show, shows := b.showFor(ctx, run, saying, files)
 	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern, waits != nil)
@@ -839,9 +844,15 @@ func (b *Builder) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) 
 	ctx, cancel := context.WithTimeout(ctx, b.connectTimeout)
 	defer cancel()
 
-	live, err := mcp.Connect(ctx, mcp.Server{
+	server := mcp.Server{
 		Name: s.Name, URL: address, HTTPClient: cappedClient(client, b.large), Bare: s.Bare, Keep: keep,
-	})
+	}
+	// Told only where the team has turned the server's apps on: a server
+	// that knows its host frames a page may say less in words.
+	if s.Apps {
+		server.Extensions = discovery.AppsSettings()
+	}
+	live, err := mcp.Connect(ctx, server)
 	if err != nil {
 		return nil, &serverDown{name: s.Name, err: err}
 	}

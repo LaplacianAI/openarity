@@ -219,6 +219,19 @@ func eventOf(row db.ListSessionEventsRow) (stream.Event, error) {
 		return decode[stream.Asked](row.Payload)
 	case "answered":
 		return decode[stream.Answered](row.Payload)
+	case "app":
+		e, err := decode[stream.App](row.Payload)
+		if err != nil {
+			return nil, err
+		}
+		// Named as a surface is, <run id>:<seq>: the ref an app's page and
+		// calls are asked for by.
+		if row.RunID != nil && row.RunSeq != nil {
+			e.App = AppRef(*row.RunID, *row.RunSeq)
+		}
+		return e, nil
+	case "app_called":
+		return decode[stream.AppCalled](row.Payload)
 	case "ui":
 		e, err := decode[stream.UI](row.Payload)
 		if err != nil {

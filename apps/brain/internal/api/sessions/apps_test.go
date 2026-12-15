@@ -1,0 +1,235 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+type fakeAppCalls struct {
+	got    []AppCall
+	answer json.RawMessage
+	err    error
+}
+
+func (f *fakeAppCalls) Call(_ context.Context, c AppCall) (json.RawMessage, error) {
+	f.got = append(f.got, c)
+	return f.answer, f.err
+}
+
+const appHash = "5f0c8b4ad7e3b7c1c0de4a7b5a1f8e2d9c6b3a0f1e2d3c4b5a69788766554433"
+
+// withApp gives the fixture's conversation an app event, shown by run at
+// seq 4, and its kept page; it returns the app's ref.
+func (f *fixture) withApp(run uuid.UUID) string {
+	payload, _ := json.Marshal(map[string]any{
+		"tool_call_id": "c1", "agent": "charts", "server": "charts", "tool": "chart", "page": appHash,
+		"server_id": uuid.NewString(),
+	})
+	f.store.apps = map[appKey]db.GetAppEventRow{{run, 4, f.sessionID}: {RunID: run, Seq: 4, Payload: payload}}
+	f.store.pages = map[string]db.GetAppPageRow{
+		f.teamID.String() + ":" + appHash: {Html: "<p>a chart</p>", Csp: []byte(`{"connectDomains":["https://api.example"]}`)},
+	}
+	return AppRef(run, 4)
+}
+
+func (f *fixture) app(ref, what string) string {
+	return f.session() + "/apps/" + ref + "/" + what
+}
+
+// Anyone who reads the conversation is handed the page its app event names,
+// as it was kept, with what it asked to reach.
+func TestAnAppsPageIsHandedToWhoeverReadsTheConversation(t *testing.T) {
+	f := newFixture(t)
+	ref := f.withApp(uuid.New())
+
+	rec := f.get(t, f.app(ref, "page"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var got appPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.HTML != "<p>a chart</p>" || got.Page != appHash || string(got.CSP) != `{"connectDomains":["https://api.example"]}` {
+		t.Errorf("handed %+v", got)
+	}
+	if rec.Header().Get("ETag") != `"`+appHash+`"` {
+		t.Errorf("ETag %q, want the page's hash", rec.Header().Get("ETag"))
+	}
+}
+
+// A ref that is not one, one of another conversation, or a page that is not
+// kept, is not found; another's direct conversation is not found at all.
+func TestAnAppsPageIsFoundOnlyInItsConversation(t *testing.T) {
+	run := uuid.New()
+	for name, c := range map[string]struct {
+		ref   func(f *fixture) string
+		setup func(f *fixture)
+		want  int
+	}{
+		"not a ref":           {func(*fixture) string { return "chart" }, nil, http.StatusBadRequest},
+		"a seq of zero":       {func(*fixture) string { return run.String() + ":0" }, nil, http.StatusBadRequest},
+		"another event":       {func(*fixture) string { return AppRef(run, 5) }, nil, http.StatusNotFound},
+		"another run":         {func(*fixture) string { return AppRef(uuid.New(), 4) }, nil, http.StatusNotFound},
+		"its page not kept":   {func(f *fixture) string { return AppRef(run, 4) }, func(f *fixture) { f.store.pages = nil }, http.StatusNotFound},
+		"someone else's chat": {func(f *fixture) string { return AppRef(run, 4) }, func(f *fixture) { f.store.sessions[0].UserID = new(uuid.New()) }, http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.withApp(run)
+			if c.setup != nil {
+				c.setup(f)
+			}
+			if rec := f.get(t, f.app(c.ref(f), "page")); rec.Code != c.want {
+				t.Errorf("status %d, want %d: %s", rec.Code, c.want, rec.Body)
+			}
+		})
+	}
+}
+
+// The conversation's person's call is handed on whole, and the server's
+// answer handed back as it came.
+func TestAnAppsCallIsTheConversationsPersons(t *testing.T) {
+	f := newFixture(t)
+	f.dashboardSession()
+	run := uuid.New()
+	ref := f.withApp(run)
+	calls := &fakeAppCalls{answer: json.RawMessage(`{"content":[{"type":"text","text":"ran"}],"isError":false}`)}
+	f.apps = calls
+
+	rec := f.do(t, http.MethodPost, f.app(ref, "calls"), map[string]any{
+		"name": "chart", "arguments": map[string]any{"q": "spend"}, "consent": "conversation",
+	})
+	if rec.Code != http.StatusOK || rec.Body.String() != string(calls.answer) {
+		t.Fatalf("status %d, body %s; want the answer as it came", rec.Code, rec.Body)
+	}
+	if len(calls.got) != 1 {
+		t.Fatalf("made %d calls, want 1", len(calls.got))
+	}
+	c := calls.got[0]
+	if c.TeamID != f.teamID || c.SessionID != f.sessionID || c.RunID != run || c.Seq != 4 || c.Ref != ref ||
+		c.By != f.caller.ID || c.Tool != "chart" || string(c.Arguments) != `{"q":"spend"}` || c.Consent != "conversation" {
+		t.Errorf("handed on %+v", c)
+	}
+}
+
+// Nobody acts through an app in a conversation that is not theirs, or not
+// on the dashboard, and a request that is not one is refused, all before a
+// call is made.
+func TestAnAppsCallIsRefusedBeforeItIsMade(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup func(f *fixture)
+		body  any
+		want  int
+	}{
+		"not the person's": {func(f *fixture) {
+			f.dashboardSession()
+			f.store.sessions[0].UserID = new(uuid.New())
+			f.authz.moderator = true // reads every conversation, and still may not act
+		}, map[string]any{"name": "chart"}, http.StatusForbidden},
+		"not on the dashboard": {func(*fixture) {}, map[string]any{"name": "chart"}, http.StatusConflict},
+		"no run:write": {func(f *fixture) {
+			f.dashboardSession()
+			f.authz.noRunWrite = true
+		}, map[string]any{"name": "chart"}, http.StatusForbidden},
+		"no tool named": {func(f *fixture) { f.dashboardSession() }, map[string]any{}, http.StatusBadRequest},
+		"a name too long": {
+			func(f *fixture) { f.dashboardSession() },
+			map[string]any{"name": strings.Repeat("a", 129)},
+			http.StatusBadRequest,
+		},
+		"consent of another kind": {
+			func(f *fixture) { f.dashboardSession() },
+			map[string]any{"name": "chart", "consent": "always"},
+			http.StatusBadRequest,
+		},
+		"arguments not an object": {
+			func(f *fixture) { f.dashboardSession() },
+			map[string]any{"name": "chart", "arguments": []int{1}},
+			http.StatusBadRequest,
+		},
+		"a field it does not know": {
+			func(f *fixture) { f.dashboardSession() },
+			map[string]any{"name": "chart", "server": "other"},
+			http.StatusBadRequest,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			ref := f.withApp(uuid.New())
+			calls := &fakeAppCalls{answer: json.RawMessage(`{}`)}
+			f.apps = calls
+			c.setup(f)
+			if rec := f.do(t, http.MethodPost, f.app(ref, "calls"), c.body); rec.Code != c.want {
+				t.Errorf("status %d, want %d: %s", rec.Code, c.want, rec.Body)
+			}
+			if len(calls.got) != 0 {
+				t.Errorf("made %d calls, want none", len(calls.got))
+			}
+		})
+	}
+}
+
+// What the caller makes of a call is told in its own status: gone, not
+// yet agreed to, refused and why, or not answered.
+func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want int
+		body string
+	}{
+		"gone":         {ErrAppGone, http.StatusNotFound, "not found"},
+		"not yet":      {errors.Join(ErrConsentRequired, errors.New("x")), http.StatusConflict, "consent_required"},
+		"refused":      {&AppRefused{Reason: "this server's apps are turned off"}, http.StatusForbidden, "this server's apps are turned off"},
+		"not answered": {errors.Join(ErrAppUnanswered, errors.New("dial")), http.StatusBadGateway, "the server did not answer the call"},
+		"broken":       {errors.New("the database went away"), http.StatusInternalServerError, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.dashboardSession()
+			ref := f.withApp(uuid.New())
+			f.apps = &fakeAppCalls{err: c.err}
+			rec := f.do(t, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": "chart"})
+			if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.body) {
+				t.Errorf("status %d, body %q; want %d, %q", rec.Code, rec.Body, c.want, c.body)
+			}
+			if c.want == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "database") {
+				t.Errorf("a broken call told the caller %q", rec.Body)
+			}
+		})
+	}
+}
+
+// A brain that makes no app calls serves none.
+func TestNoAppCallsAreServedWithoutACaller(t *testing.T) {
+	f := newFixture(t)
+	f.dashboardSession()
+	ref := f.withApp(uuid.New())
+	if rec := f.do(t, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": "chart"}); rec.Code != http.StatusNotFound {
+		t.Errorf("status %d, want 404", rec.Code)
+	}
+}
+
+// A ref reads back only as AppRef writes it.
+func TestAnAppRefReadsBackOnlyAsWritten(t *testing.T) {
+	run := uuid.New()
+	if id, seq, ok := parseAppRef(AppRef(run, 12)); !ok || id != run || seq != 12 {
+		t.Errorf("read back %v %d %v", id, seq, ok)
+	}
+	for _, bad := range []string{
+		"", run.String(), run.String() + ":", run.String() + ":-1", run.String() + ":01",
+		run.String() + ":2147483648", strings.ToUpper(run.String()) + ":1", "x:1", run.String() + ":1:2",
+	} {
+		if _, _, ok := parseAppRef(bad); ok {
+			t.Errorf("%q read as a ref", bad)
+		}
+	}
+}

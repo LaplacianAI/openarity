@@ -80,6 +80,21 @@ type AgentToolNote struct {
 	Note        string
 }
 
+type AppGrant struct {
+	SessionID   uuid.UUID
+	McpServerID uuid.UUID
+	Tool        string
+	CreatedAt   time.Time
+}
+
+type AppPage struct {
+	TeamID uuid.UUID
+	Sha256 string
+	Html   string
+	Csp    []byte
+	ReadAt time.Time
+}
+
 type Approval struct {
 	ID            uuid.UUID
 	TeamID        uuid.UUID
@@ -421,18 +436,21 @@ type McpServer struct {
 	Vars                 []byte
 	Egress               []byte
 	TrustHints           bool
+	Apps                 bool
 }
 
 type McpTool struct {
-	ID          uuid.UUID
-	McpServerID uuid.UUID
-	TeamID      uuid.UUID
-	Name        string
-	Description string
-	InputSchema []byte
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Annotations []byte
+	ID           uuid.UUID
+	McpServerID  uuid.UUID
+	TeamID       uuid.UUID
+	Name         string
+	Description  string
+	InputSchema  []byte
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	Annotations  []byte
+	UiResource   *string
+	UiVisibility []string
 }
 
 type Memory struct {

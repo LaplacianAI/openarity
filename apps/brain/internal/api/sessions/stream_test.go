@@ -169,6 +169,28 @@ func TestEveryRecordedKindBecomesItsEvent(t *testing.T) {
 			stream.UI{ToolCallID: "c13", Agent: "release", Spec: json.RawMessage(`{"version":"1.0"}`), Surface: run.String() + ":9"},
 		},
 		{
+			// As the runtime writes it (apps.go): the server's id is the
+			// brain's, never sent; the ref is where it was written.
+			func() db.ListSessionEventsRow {
+				r := eventRow(29, "app", &run, `{"tool_call_id":"c14","agent":"charts","server":"charts","tool":"chart",`+
+					`"page":"`+strings.Repeat("a", 64)+`","csp":{"connectDomains":["https://api.example"]},`+
+					`"input":{"q":"spend"},"result":{"isError":false},"server_id":"`+uuid.NewString()+`"}`)
+				r.RunSeq = new(int32(11))
+				return r
+			}(),
+			stream.App{
+				ToolCallID: "c14", Agent: "charts", App: run.String() + ":11", Server: "charts", Tool: "chart",
+				Page: strings.Repeat("a", 64), CSP: json.RawMessage(`{"connectDomains":["https://api.example"]}`),
+				Input: json.RawMessage(`{"q":"spend"}`), Result: json.RawMessage(`{"isError":false}`),
+			},
+		},
+		{
+			// As the app caller writes it (appcall.go), on the run that
+			// showed the app.
+			eventRow(30, "app_called", &run, `{"app":"`+run.String()+`:11","tool":"chart","by":"`+user.String()+`","status":"done"}`),
+			stream.AppCalled{App: run.String() + ":11", Tool: "chart", By: user.String(), Status: stream.AppDone},
+		},
+		{
 			// A tap on a surface carries which surface and what was chosen.
 			eventRow(28, "message", nil, `{"id":"`+msg.String()+`","text":"Which? → B","choice":{"surface":"`+run.String()+`:9","values":["b"]}}`),
 			stream.Message{
@@ -216,6 +238,8 @@ func TestARowThatCannotBeReadIsAnError(t *testing.T) {
 		"a broken file sent": eventRow(10, "file_sent", &run, `[`),
 		"a broken said":      eventRow(11, "said", &run, `[`),
 		"a broken ui":        eventRow(12, "ui", &run, `[`),
+		"a broken app":       eventRow(13, "app", &run, `[`),
+		"a broken app call":  eventRow(14, "app_called", &run, `[`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := envelopeOf(row); err == nil {
@@ -235,7 +259,7 @@ func (f *fixture) follow(t *testing.T, after string, want int) []stream.Envelope
 			logger = discardLogger()
 		}
 		mux := http.NewServeMux()
-		New(logger, f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+		New(logger, f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), nil).
 			Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
 		f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), f.caller)))
@@ -313,7 +337,7 @@ func TestFollowingIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			mux := http.NewServeMux()
-			New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+			New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), nil).
 				Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
 			// Bounded: a refusal that let the stream through would follow it
 			// for good, and should fail by name rather than by timeout.
@@ -340,7 +364,7 @@ func TestALogThatFailsEndsTheStream(t *testing.T) {
 	f := newFixture(t)
 	f.store.eventsErr = errors.New("connection reset")
 	mux := http.NewServeMux()
-	New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+	New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), nil).
 		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, f.session()+"/events", nil)
 	req = req.WithContext(auth.WithUser(req.Context(), f.caller))

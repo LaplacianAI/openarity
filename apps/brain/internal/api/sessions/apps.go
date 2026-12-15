@@ -1,0 +1,209 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+// AppCalls makes the calls an app's page asks for: the runtime's AppCaller,
+// its refusals named in this package's words.
+type AppCalls interface {
+	Call(ctx context.Context, call AppCall) (json.RawMessage, error)
+}
+
+// An AppCall is a call an app's page asks for, for the conversation's
+// person, By.
+type AppCall struct {
+	TeamID, SessionID, RunID uuid.UUID
+	Seq                      int32
+	Ref                      string
+	By                       uuid.UUID
+	Tool                     string
+	Arguments                json.RawMessage
+	// Consent is "", "once" or "conversation".
+	Consent string
+}
+
+var (
+	// ErrAppGone is a ref that names no app in the conversation, or one
+	// whose server is gone.
+	ErrAppGone = errors.New("no such app")
+	// ErrConsentRequired is a call its person has not said yes to.
+	ErrConsentRequired = errors.New("consent_required")
+	// ErrAppUnanswered is a call its server did not answer.
+	ErrAppUnanswered = errors.New("the server did not answer the call")
+)
+
+// AppRefused is a call the server is never asked, and why, in words for the
+// person.
+type AppRefused struct{ Reason string }
+
+func (e *AppRefused) Error() string { return e.Reason }
+
+// AppRef is the ref an app event is named by on the stream, and asked for
+// by: where it was written, <run id>:<seq>, as a surface is.
+func AppRef(run uuid.UUID, seq int32) string {
+	return fmt.Sprintf("%s:%d", run, seq)
+}
+
+// parseAppRef reads a ref AppRef wrote.
+func parseAppRef(ref string) (uuid.UUID, int32, bool) {
+	run, seq, ok := strings.Cut(ref, ":")
+	if !ok {
+		return uuid.Nil, 0, false
+	}
+	id, err := uuid.Parse(run)
+	if err != nil || id.String() != run {
+		return uuid.Nil, 0, false
+	}
+	n, err := strconv.ParseInt(seq, 10, 32)
+	if err != nil || n < 1 || strconv.FormatInt(n, 10) != seq {
+		return uuid.Nil, 0, false
+	}
+	return id, int32(n), true
+}
+
+// appPage is the page an app event names, as the run's call read it, and
+// what it asked to reach: for anyone who reads the conversation. It is the
+// same page however often it is asked for, as the event names it by its
+// hash.
+func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
+	u := api.Caller(r)
+	teamID, ok := api.RequireTeam(w, r, h.logger)
+	if !ok {
+		return
+	}
+	session, ok := h.visible(w, r, teamID)
+	if !ok {
+		return
+	}
+	run, seq, ok := parseAppRef(r.PathValue("ref"))
+	if !ok {
+		http.Error(w, "ref must be <run id>:<seq>, as the app event names it", http.StatusBadRequest)
+		return
+	}
+	row, err := h.store.GetAppEvent(r.Context(), db.GetAppEventParams{RunID: run, Seq: seq, SessionID: session.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read the app", err)
+		return
+	}
+	var e stream.App
+	if err := json.Unmarshal(row.Payload, &e); err != nil {
+		api.Fail(w, h.logger, u, "failed to read the app", err)
+		return
+	}
+	page, err := h.store.GetAppPage(r.Context(), db.GetAppPageParams{TeamID: teamID, Sha256: e.Page})
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read the app's page", err)
+		return
+	}
+	// The page never changes under its hash; who may read it can.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", `"`+e.Page+`"`)
+	api.WriteJSON(w, h.logger, http.StatusOK, appPage{HTML: page.Html, CSP: page.Csp, Page: e.Page})
+}
+
+// appCall is a call an app's page asks for, made for the conversation's
+// person alone: anyone else who reads the conversation sees the app and
+// may not act through it. The first call of a tool in a conversation
+// answers 409 consent_required, until the person says yes.
+func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
+	u := api.Caller(r)
+	teamID, ok := api.RequireTeam(w, r, h.logger)
+	if !ok {
+		return
+	}
+	if h.apps == nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	session, ok := h.visible(w, r, teamID)
+	if !ok {
+		return
+	}
+	if !h.ownDashboardConversation(w, r, teamID, session, "act through an app in it") {
+		return
+	}
+	run, seq, ok := parseAppRef(r.PathValue("ref"))
+	if !ok {
+		http.Error(w, "ref must be <run id>:<seq>, as the app event names it", http.StatusBadRequest)
+		return
+	}
+	var req appCallRequest
+	if !api.DecodeJSON(w, r, &req) {
+		return
+	}
+	if msg := req.invalid(); msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	raw, err := h.apps.Call(r.Context(), AppCall{
+		TeamID: teamID, SessionID: session.ID, RunID: run, Seq: seq, Ref: AppRef(run, seq),
+		By: u.ID, Tool: req.Name, Arguments: req.Arguments, Consent: req.Consent,
+	})
+	var refused *AppRefused
+	switch {
+	case errors.Is(err, ErrAppGone):
+		http.Error(w, "not found", http.StatusNotFound)
+	case errors.Is(err, ErrConsentRequired):
+		http.Error(w, "consent_required", http.StatusConflict)
+	case errors.As(err, &refused):
+		http.Error(w, refused.Reason, http.StatusForbidden)
+	case errors.Is(err, ErrAppUnanswered):
+		h.logger.WarnContext(r.Context(), "An app's call was not answered",
+			"session_id", session.ID, "tool", req.Name, "error", err)
+		http.Error(w, "the server did not answer the call", http.StatusBadGateway)
+	case err != nil:
+		api.Fail(w, h.logger, u, "failed to make the app's call", err)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
+	}
+}
+
+// ownDashboardConversation is whether the caller is the person a
+// conversation of theirs on the dashboard is with, and may do there what
+// they ask to; the refusal is written otherwise. Nobody acts in another's,
+// and a channel's conversation is acted in on that channel.
+func (h *handler) ownDashboardConversation(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, session db.Session, what string) bool {
+	u := api.Caller(r)
+	ch, err := h.store.DashboardChannel(r.Context(), teamID)
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read the dashboard channel", err)
+		return false
+	}
+	if session.ChannelID == nil || *session.ChannelID != ch.ID || session.ProviderRef == nil {
+		http.Error(w, "this conversation is not one on the dashboard; "+what+" where it is held", http.StatusConflict)
+		return false
+	}
+	if session.ScheduleID != nil || session.WatcherID != nil {
+		http.Error(w, "this conversation is a schedule's: it is where its runs answer, and nobody writes in it", http.StatusConflict)
+		return false
+	}
+	if session.UserID == nil || *session.UserID != u.ID {
+		http.Error(w, "only the person this conversation is with may "+what, http.StatusForbidden)
+		return false
+	}
+	return true
+}

@@ -27,6 +27,8 @@ type Store interface {
 	DashboardChannel(ctx context.Context, teamID uuid.UUID) (db.Channel, error)
 	GetMessageByExternalID(ctx context.Context, arg db.GetMessageByExternalIDParams) (db.Message, error)
 	ListSessionEvents(ctx context.Context, arg db.ListSessionEventsParams) ([]db.ListSessionEventsRow, error)
+	GetAppEvent(ctx context.Context, arg db.GetAppEventParams) (db.GetAppEventRow, error)
+	GetAppPage(ctx context.Context, arg db.GetAppPageParams) (db.GetAppPageRow, error)
 }
 
 const readEveryConversation = authz.Action("session:read_all")
@@ -53,13 +55,15 @@ type handler struct {
 	objects Objects
 	inbox   Deliverer
 	files   Files
+	// apps makes an app's calls; nil, and its route is not found.
+	apps AppCalls
 	// skips keeps an event too long to send from being logged by every
 	// client that passes it over.
 	skips loggedSkips
 }
 
-func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Deliverer, files Files) *api.Router {
-	h := &handler{logger: logger, store: s, authz: a, objects: o, inbox: inbox, files: files}
+func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Deliverer, files Files, apps AppCalls) *api.Router {
+	h := &handler{logger: logger, store: s, authz: a, objects: o, inbox: inbox, files: files, apps: apps}
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/channels/{channelID}/sessions", h.listByChannel)
@@ -69,6 +73,8 @@ func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Delive
 	r.Get("/{id}/sessions/{sessionID}/messages", h.listMessages)
 	r.Post("/{id}/sessions/{sessionID}/messages", h.sendMessage)
 	r.Get("/{id}/sessions/{sessionID}/events", h.events)
+	r.Get("/{id}/sessions/{sessionID}/apps/{ref}/page", h.appPage)
+	r.Post("/{id}/sessions/{sessionID}/apps/{ref}/calls", h.appCall)
 
 	r.Get("/{id}/sessions/{sessionID}/attachments", h.listAttachments)
 	r.Get("/{id}/sessions/{sessionID}/attachments/{attachmentID}", h.getAttachment)

@@ -67,6 +67,33 @@ type fakeStore struct {
 	eventsErr   error
 	eventArgsMu sync.Mutex
 	eventArgs   []db.ListSessionEventsParams
+
+	// apps are the app events by run and seq, each with its session; pages
+	// the kept pages by hash.
+	apps  map[appKey]db.GetAppEventRow
+	pages map[string]db.GetAppPageRow
+}
+
+type appKey struct {
+	run     uuid.UUID
+	seq     int32
+	session uuid.UUID
+}
+
+func (f *fakeStore) GetAppEvent(_ context.Context, arg db.GetAppEventParams) (db.GetAppEventRow, error) {
+	row, ok := f.apps[appKey{arg.RunID, arg.Seq, arg.SessionID}]
+	if !ok {
+		return db.GetAppEventRow{}, pgx.ErrNoRows
+	}
+	return row, nil
+}
+
+func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (db.GetAppPageRow, error) {
+	row, ok := f.pages[arg.TeamID.String()+":"+arg.Sha256]
+	if !ok {
+		return db.GetAppPageRow{}, pgx.ErrNoRows
+	}
+	return row, nil
 }
 
 // reads is a copy of what ListSessionEvents was asked so far.
@@ -343,6 +370,8 @@ type fixture struct {
 	dashboardID uuid.UUID
 	// log is what the handler logged, for get's requests.
 	log bytes.Buffer
+	// apps makes app calls, for do's requests; nil, and none are served.
+	apps AppCalls
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -412,7 +441,7 @@ func (f *fixture) get(t *testing.T, path string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	mux := http.NewServeMux()
-	New(slog.New(slog.NewTextHandler(&f.log, nil)), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+	New(slog.New(slog.NewTextHandler(&f.log, nil)), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), nil).
 		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
@@ -439,6 +468,7 @@ func routes(t *testing.T) authz.Routes {
 		"/teams/{id}/sessions/{sessionID}/attachments",
 		"/teams/{id}/sessions/{sessionID}/attachments/{attachmentID}",
 		"/teams/{id}/sessions/{sessionID}/events",
+		"/teams/{id}/sessions/{sessionID}/apps/{ref}/page",
 	} {
 		if err := rs.Add("GET", path, "member", nil); err != nil {
 			t.Fatalf("Add %s: %v", path, err)
@@ -446,7 +476,10 @@ func routes(t *testing.T) authz.Routes {
 	}
 	// As rbac.json maps them: saying something on the dashboard starts runs.
 	write := "run:write"
-	for _, path := range []string{"/teams/{id}/sessions", "/teams/{id}/sessions/{sessionID}/messages"} {
+	for _, path := range []string{
+		"/teams/{id}/sessions", "/teams/{id}/sessions/{sessionID}/messages",
+		"/teams/{id}/sessions/{sessionID}/apps/{ref}/calls",
+	} {
 		if err := rs.Add("POST", path, "team", &write); err != nil {
 			t.Fatalf("Add POST %s: %v", path, err)
 		}

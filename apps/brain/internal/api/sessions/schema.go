@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -104,4 +105,44 @@ type said struct {
 	RunID      *uuid.UUID `json:"run_id,omitempty"`
 	Steered    bool       `json:"steered,omitempty"`
 	Unanswered string     `json:"unanswered,omitempty"`
+}
+
+// appPage is an app's page and what it asked to reach.
+type appPage struct {
+	// Page is the page's SHA-256, as the app event names it.
+	Page string `json:"page"`
+	HTML string `json:"html"`
+	// CSP is the page's _meta.ui.csp as it asked, a request: absent when it
+	// asked for nothing.
+	CSP json.RawMessage `json:"csp,omitempty"`
+}
+
+// appCallRequest is a call an app's page asks for.
+type appCallRequest struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// Consent is the person's yes: once, or for the rest of the
+	// conversation. Absent until they have said it.
+	Consent string `json:"consent,omitempty"`
+}
+
+const maxAppToolName = 128
+
+// invalid is what is wrong with the request, or "".
+func (r appCallRequest) invalid() string {
+	switch {
+	case r.Name == "":
+		return "name is required: the tool, as its server names it"
+	case len(r.Name) > maxAppToolName:
+		return "name is a tool's name, at most 128 bytes"
+	case r.Consent != "" && r.Consent != "once" && r.Consent != "conversation":
+		return "consent is once or conversation"
+	}
+	if len(r.Arguments) > 0 && string(r.Arguments) != "null" {
+		var v map[string]json.RawMessage
+		if json.Unmarshal(r.Arguments, &v) != nil {
+			return "arguments is a JSON object"
+		}
+	}
+	return ""
 }

@@ -1527,6 +1527,132 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /teams/{id}/sessions/{sessionID}/apps/{ref}/page:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: sessionID
+        in: path
+        required: true
+        description: The conversation
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/AppRef"
+    get:
+      operationId: getSessionAppPage
+      tags: [sessions]
+      summary: The page an app event names
+      description: |
+        An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
+        read it from its server, kept by its SHA-256: the same page however
+        often it is asked for, and after the server's changes. With it, what
+        the page asked to reach (`_meta.ui.csp`), a request a client allows
+        only as far as its own rules do.
+
+        Visible where the conversation is.
+      responses:
+        "200":
+          description: The page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/sessions/{sessionID}/apps/{ref}/calls:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: sessionID
+        in: path
+        required: true
+        description: The conversation
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/AppRef"
+    post:
+      operationId: callSessionApp
+      tags: [sessions]
+      summary: Call a tool for an app's page
+      description: |
+        A call an MCP App's page asks for (`tools/call`), made by the brain
+        on a connection of its own to the app's server, for the person the
+        conversation is with. Requires `run:write`, and the caller must be
+        that person, in a conversation of theirs on the dashboard: anyone
+        else who reads the conversation sees the app and may not act
+        through it.
+
+        Only a tool of the app's own server that it offers to pages (its
+        `_meta.ui.visibility` holds `app`, or says nothing), on a server
+        whose apps are on. The team's approval rules apply as they would to
+        a run's call: a tool they deny is refused, and one they want someone
+        else to approve cannot be called from a page.
+
+        The first call of a tool in the conversation answers 409
+        `consent_required`: the client asks the person, then calls again
+        with `consent`. `conversation` keeps the yes for the rest of the
+        conversation; `once` is this call alone. A tool the team's rules ask
+        about every time answers 409 until a call carries `consent`, and no
+        yes is kept.
+
+        Every call made is an `app_called` event on the conversation's
+        stream.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppCallRequest"
+      responses:
+        "200":
+          description: |
+            The server's `CallToolResult`, as it sent it: its own error
+            included, with `isError` true.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: |
+            The caller is not the conversation's person; or the server's apps
+            are off, the tool is not offered to pages, or the team's rules
+            deny it or want someone else to approve it. The sentence says
+            which.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["this server's apps are turned off"]
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            `consent_required`: the person has not said yes to this tool;
+            ask, then call again with `consent`. Or the conversation is not
+            one on the dashboard.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["consent_required"]
+        "502":
+          description: The server did not answer the call. It is recorded as a failed `app_called`.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the server did not answer the call"]
+
   /teams/{id}/sessions/{sessionID}/feedback:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -5243,6 +5369,46 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /teams/{id}/mcp-servers/{serverID}/apps:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/ServerID"
+    put:
+      operationId: setMCPServerApps
+      tags: [mcp-servers]
+      summary: Turn a server's apps on or off
+      description: |
+        Requires `team:settings` in this team, not `tool:write`: an app's
+        page is code the server's author wrote, framed beside the dashboard.
+        Off, as every server starts, no tool's page is read, and an app
+        already shown refuses its calls. Nothing else about the server
+        changes, and it is not discovered again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apps]
+              properties:
+                apps:
+                  type: boolean
+      responses:
+        "200":
+          description: Saved, the server as it now is
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MCPServer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /teams/{id}/mcp-servers/{serverID}/oauth:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -5615,6 +5781,14 @@ components:
         type: string
         format: uuid
 
+    AppRef:
+      name: ref
+      in: path
+      required: true
+      description: The app, as its `app` event names it, `<run id>:<seq>`.
+      schema:
+        type: string
+        pattern: "^[0-9a-f-]{36}:[1-9][0-9]*$"
     ServerID:
       name: serverID
       in: path
@@ -7679,6 +7853,40 @@ components:
           type: string
           description: Absent on the last page
 
+    AppPage:
+      type: object
+      required: [page, html]
+      properties:
+        page:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The page's SHA-256, as the app event names it.
+        html:
+          type: string
+          description: The page, `text/html;profile=mcp-app`, 2 MB at most.
+        csp:
+          type: object
+          additionalProperties: true
+          description: |
+            What the page asked to reach (`_meta.ui.csp`), as it asked: a
+            request, not a grant. Absent when it asked for nothing.
+
+    AppCallRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          description: The tool, as its server names it.
+        arguments:
+          type: object
+          additionalProperties: true
+        consent:
+          type: string
+          enum: [once, conversation]
+          description: The person's yes. Absent until they have said it.
+
     MCPServer:
       type: object
       required: [id, team_id, name, env, auth_kind, bare, created_at, updated_at]
@@ -7761,6 +7969,9 @@ components:
         trust_hints:
           type: boolean
           description: Whether the server's own read-only and destructive hints are believed when a call is classed for approval. Set with the trust-hints route.
+        apps:
+          type: boolean
+          description: Whether the server's tools may show their own pages (MCP Apps) on the dashboard. Off until set with the apps route.
         discovered_at:
           type: string
           format: date-time

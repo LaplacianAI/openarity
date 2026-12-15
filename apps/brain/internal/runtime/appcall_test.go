@@ -1,0 +1,313 @@
+package runtime
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+// appFixture is a conversation whose run showed an app of a charts server:
+// its person, the app's ref, and a caller for its calls.
+type appFixture struct {
+	store   *store.Store
+	raw     *pgx.Conn
+	team    uuid.UUID
+	session uuid.UUID
+	run     uuid.UUID
+	seq     int32
+	server  uuid.UUID
+	person  uuid.UUID
+	caller  *AppCaller
+}
+
+func newAppFixture(t *testing.T, url string) *appFixture {
+	t.Helper()
+
+	s, raw, _ := liveSchema(t)
+	f := &appFixture{store: s, raw: raw}
+	team, err := s.CreateTeam(t.Context(), "platform")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.team = team.ID
+	// A new team asks about every write; these cases are about the app's
+	// own yes, and the team's rules are turned back on where they are.
+	f.exec(t, `UPDATE team_settings SET approval_mode = 'off' WHERE team_id = $1`, f.team)
+	f.scan(t, `INSERT INTO users (issuer, subject) VALUES ('dev', $1) RETURNING id`, &f.person, uuid.NewString())
+	f.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member')`, f.team, f.person)
+	f.scan(t, `INSERT INTO sessions (team_id, kind, user_id) VALUES ($1, 'direct', $2) RETURNING id`, &f.session, f.team, f.person)
+	var agent uuid.UUID
+	f.scan(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'charts', 'test/model', 1024, 'react', 10) RETURNING id`, &agent, f.team)
+	run, err := s.CreateRun(t.Context(), db.CreateRunParams{
+		ID: uuid.New(), TeamID: f.team, SessionID: f.session, AgentID: agent, Input: runInput,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run = run.ID
+	f.scan(t, `INSERT INTO mcp_servers (team_id, name, url, apps) VALUES ($1, 'charts', $2, true) RETURNING id`, &f.server, f.team, url)
+	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'chart'), ($1, $2, 'broken')`, f.server, f.team)
+	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name, ui_visibility) VALUES ($1, $2, 'model_only', '{model}')`, f.server, f.team)
+	f.seq = f.showApp(t, f.run)
+	f.caller = NewAppCaller(s, &fakeClients{client: &http.Client{}})
+	return f
+}
+
+func (f *appFixture) scan(t *testing.T, sql string, into any, args ...any) {
+	t.Helper()
+	if err := f.raw.QueryRow(t.Context(), sql, args...).Scan(into); err != nil {
+		t.Fatalf("%s: %v", strings.Fields(sql)[2], err)
+	}
+}
+
+func (f *appFixture) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := f.raw.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// showApp writes the app event a run's call would have.
+func (f *appFixture) showApp(t *testing.T, run uuid.UUID) int32 {
+	t.Helper()
+	payload, _ := json.Marshal(AppEvent{App: stream.App{Server: "charts", Tool: "chart", Page: strings.Repeat("a", 64)}, ServerID: f.server})
+	var seq int32
+	err := f.store.InTx(t.Context(), func(q *db.Queries) error {
+		if _, err := q.LockRunSession(t.Context(), run); err != nil {
+			return err
+		}
+		var err error
+		seq, err = q.AppendBrainRunEvent(t.Context(), db.AppendBrainRunEventParams{RunID: run, Kind: "app", Payload: payload})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seq
+}
+
+func (f *appFixture) call(t *testing.T, tool string, consent Consent) (json.RawMessage, error) {
+	t.Helper()
+	return f.caller.Call(t.Context(), AppCall{
+		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
+		Tool: tool, Arguments: json.RawMessage(`{}`), Consent: consent,
+	})
+}
+
+// called is every app_called event of the run.
+func (f *appFixture) called(t *testing.T) []stream.AppCalled {
+	t.Helper()
+	rows, err := f.raw.Query(t.Context(), `SELECT payload FROM run_events WHERE run_id = $1 AND kind = 'app_called' ORDER BY seq`, f.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []stream.AppCalled
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var e stream.AppCalled
+		if err := json.Unmarshal(raw, &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// The first call of a tool asks; a yes for once is that call alone, and the
+// next asks again; a yes for the conversation is kept. Each call made is an
+// app_called event, and a refusal is none.
+func TestAnAppsFirstCallOfAToolAsks(t *testing.T) {
+	f := newAppFixture(t, serveApp(t).url)
+
+	if _, err := f.call(t, "chart", ""); !errors.Is(err, ErrConsentRequired) {
+		t.Fatalf("first call: %v, want consent_required", err)
+	}
+	if got := f.called(t); len(got) != 0 {
+		t.Fatalf("a refused call was recorded: %+v", got)
+	}
+	raw, err := f.call(t, "chart", ConsentOnce)
+	if err != nil || !strings.Contains(string(raw), "chart ran") || !strings.Contains(string(raw), `"rows":3`) {
+		t.Fatalf("once: %s, %v; want the answer as sent", raw, err)
+	}
+	if _, err := f.call(t, "chart", ""); !errors.Is(err, ErrConsentRequired) {
+		t.Fatalf("after once: %v, want consent_required again", err)
+	}
+	if _, err := f.call(t, "chart", ConsentConversation); err != nil {
+		t.Fatalf("conversation: %v", err)
+	}
+	if _, err := f.call(t, "chart", ""); err != nil {
+		t.Fatalf("after a yes for the conversation: %v, want the call made", err)
+	}
+	got := f.called(t)
+	if len(got) != 3 {
+		t.Fatalf("recorded %d calls, want 3", len(got))
+	}
+	if want := (stream.AppCalled{App: "ref", Tool: "chart", By: f.person.String(), Status: stream.AppDone}); got[0] != want {
+		t.Errorf("recorded %+v, want %+v", got[0], want)
+	}
+}
+
+// A yes is for this conversation alone.
+func TestAYesIsKeptForItsConversationOnly(t *testing.T) {
+	f := newAppFixture(t, serveApp(t).url)
+	if _, err := f.call(t, "chart", ConsentConversation); err != nil {
+		t.Fatal(err)
+	}
+	var other uuid.UUID
+	f.scan(t, `INSERT INTO sessions (team_id, kind, user_id) VALUES ($1, 'direct', $2) RETURNING id`, &other, f.team, f.person)
+	var agent uuid.UUID
+	f.scan(t, `SELECT agent_id FROM runs WHERE id = $1`, &agent, f.run)
+	run, err := f.store.CreateRun(t.Context(), db.CreateRunParams{ID: uuid.New(), TeamID: f.team, SessionID: other, AgentID: agent, Input: runInput})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := f.showApp(t, run.ID)
+	_, err = f.caller.Call(t.Context(), AppCall{
+		TeamID: f.team, SessionID: other, RunID: run.ID, Seq: seq, Ref: "ref", By: f.person, Tool: "chart",
+	})
+	if !errors.Is(err, ErrConsentRequired) {
+		t.Errorf("another conversation's call: %v, want consent_required", err)
+	}
+}
+
+// What the page may not decide is refused before the server is asked: an
+// app not in this conversation, a server whose apps are off or that is gone,
+// a tool it does not offer to pages or does not have.
+func TestAnAppsCallIsRefusedBeforeItsServerIsAsked(t *testing.T) {
+	srv := serveApp(t)
+	for name, c := range map[string]struct {
+		setup func(t *testing.T, f *appFixture, call *AppCall)
+		want  error
+	}{
+		"another conversation's app": {func(t *testing.T, f *appFixture, c *AppCall) {
+			f.scan(t, `INSERT INTO sessions (team_id, kind) VALUES ($1, 'group') RETURNING id`, &c.SessionID, f.team)
+		}, ErrAppGone},
+		"no such event": {func(_ *testing.T, _ *appFixture, c *AppCall) { c.Seq += 100 }, ErrAppGone},
+		"its server deleted": {func(t *testing.T, f *appFixture, _ *AppCall) {
+			f.exec(t, `DELETE FROM mcp_servers WHERE id = $1`, f.server)
+		}, ErrAppGone},
+		"apps turned off": {func(t *testing.T, f *appFixture, _ *AppCall) {
+			f.exec(t, `UPDATE mcp_servers SET apps = false WHERE id = $1`, f.server)
+		}, ErrAppsOff},
+		"a tool for the model only": {func(_ *testing.T, _ *appFixture, c *AppCall) { c.Tool = "model_only" }, ErrNotForApps},
+		"a tool it does not have":   {func(_ *testing.T, _ *appFixture, c *AppCall) { c.Tool = "delete_all" }, ErrNotForApps},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAppFixture(t, srv.url)
+			call := AppCall{
+				TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
+				Tool: "chart", Consent: ConsentConversation,
+			}
+			c.setup(t, f, &call)
+			if _, err := f.caller.Call(t.Context(), call); !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+			var grants int
+			f.scan(t, `SELECT count(*) FROM app_grants`, &grants)
+			if got := f.called(t); len(got) != 0 || grants != 0 {
+				t.Errorf("a refused call recorded %d calls and %d yeses, want none", len(got), grants)
+			}
+		})
+	}
+}
+
+// The team's approval rules hold for an app's calls as for a run's: a deny
+// is final, a rule that wants someone else cannot be met from a page, and a
+// tool the rules ask about asks every time, its yes never kept.
+func TestTheTeamsRulesHoldForAnAppsCalls(t *testing.T) {
+	srv := serveApp(t)
+	rule := func(mode string, other bool) func(t *testing.T, f *appFixture) {
+		return func(t *testing.T, f *appFixture) {
+			f.exec(t, `UPDATE team_settings SET approval_mode = 'writes' WHERE team_id = $1`, f.team)
+			f.exec(t, `INSERT INTO approval_rules (team_id, target_kind, target, mode, require_other)
+				VALUES ($1, 'tool', 'charts__chart', $2, $3)`, f.team, mode, other)
+		}
+	}
+	t.Run("denied", func(t *testing.T) {
+		f := newAppFixture(t, srv.url)
+		rule("deny", false)(t, f)
+		if _, err := f.call(t, "chart", ConsentConversation); !errors.Is(err, ErrAppDenied) {
+			t.Errorf("err = %v, want denied", err)
+		}
+	})
+	t.Run("someone else approves", func(t *testing.T) {
+		f := newAppFixture(t, srv.url)
+		rule("ask", true)(t, f)
+		if _, err := f.call(t, "chart", ConsentConversation); !errors.Is(err, ErrAppNeedsOther) {
+			t.Errorf("err = %v, want needs another", err)
+		}
+	})
+	for name, setup := range map[string]func(t *testing.T, f *appFixture){
+		"a rule that asks": rule("ask", false),
+		// A new team's mode: a tool with no hints is a write, asked about.
+		"a write, as a new team asks": func(t *testing.T, f *appFixture) {
+			f.exec(t, `UPDATE team_settings SET approval_mode = 'writes' WHERE team_id = $1`, f.team)
+		},
+	} {
+		t.Run(name, func(t *testing.T) { askedEveryTime(t, srv, setup) })
+	}
+	t.Run("a read the team believes", func(t *testing.T) {
+		f := newAppFixture(t, srv.url)
+		f.exec(t, `UPDATE team_settings SET approval_mode = 'writes' WHERE team_id = $1`, f.team)
+		f.exec(t, `UPDATE mcp_servers SET trust_hints = true WHERE id = $1`, f.server)
+		f.exec(t, `UPDATE mcp_tools SET annotations = '{"readOnlyHint":true}' WHERE mcp_server_id = $1 AND name = 'chart'`, f.server)
+		if _, err := f.call(t, "chart", ConsentConversation); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.call(t, "chart", ""); err != nil {
+			t.Errorf("a read after a yes for the conversation: %v, want the call made", err)
+		}
+	})
+}
+
+func askedEveryTime(t *testing.T, srv *appServer, setup func(t *testing.T, f *appFixture)) {
+	t.Helper()
+	f := newAppFixture(t, srv.url)
+	setup(t, f)
+	if _, err := f.call(t, "chart", ConsentConversation); err != nil {
+		t.Fatalf("with a yes: %v", err)
+	}
+	if _, err := f.call(t, "chart", ""); !errors.Is(err, ErrConsentRequired) {
+		t.Errorf("after a yes for the conversation: %v, want asked again", err)
+	}
+	var grants int
+	f.scan(t, `SELECT count(*) FROM app_grants`, &grants)
+	if grants != 0 {
+		t.Errorf("kept %d yeses for a tool the rules ask about", grants)
+	}
+}
+
+// A tool's own error is the server's answer, handed to the page; a server
+// that does not answer is a failed call, recorded as one.
+func TestAnAppsCallIsRecordedHoweverItWent(t *testing.T) {
+	f := newAppFixture(t, serveApp(t).url)
+	raw, err := f.call(t, "broken", ConsentOnce)
+	if err != nil || !strings.Contains(string(raw), `"isError":true`) {
+		t.Fatalf("a tool's own error: %s, %v; want it handed back", raw, err)
+	}
+	f.exec(t, `UPDATE mcp_servers SET url = $2 WHERE id = $1`, f.server, unreachable(t))
+	if _, err := f.call(t, "chart", ConsentOnce); !errors.Is(err, ErrAppCallFailed) {
+		t.Fatalf("an unreachable server: %v, want a failed call", err)
+	}
+	got := f.called(t)
+	if len(got) != 2 || got[0].Status != stream.AppDone || got[1].Status != stream.AppFailed {
+		t.Errorf("recorded %+v, want done then failed", got)
+	}
+}
+
+// The brain's store is what the caller is given in cmd/brain.
+var _ AppCallStore = (*store.Store)(nil)

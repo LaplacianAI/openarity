@@ -20,6 +20,8 @@ type runServers struct {
 	b *Builder
 	// keeper keeps the files the run's tools return, or is nil.
 	keeper mcp.Keeper
+	// apps shows the pages the run's tools name, or is nil (apps.go).
+	apps   *showingApps
 	mu     sync.Mutex
 	open   []*mcp.Session
 	closed bool
@@ -81,6 +83,12 @@ func (l *lazyServer) opened(ctx context.Context) (*mcp.Session, error) {
 	return live, nil
 }
 
+// shows is whether a call to row shows its page: a tool that names one, on a
+// server whose apps the team has turned on, in a run that shows pages.
+func (l *lazyServer) shows(row db.ListGrantedMCPToolsRow) bool {
+	return l.run.apps != nil && l.server.Apps && row.UiResource != nil
+}
+
 // tool is a tool as discovery recorded it, called on the live server under
 // the name the run gives it.
 func (l *lazyServer) tool(name string, row db.ListGrantedMCPToolsRow) agent.Tool {
@@ -96,6 +104,9 @@ func (l *lazyServer) tool(name string, row db.ListGrantedMCPToolsRow) agent.Tool
 				return agent.ToolResult{}, err
 			}
 			for _, t := range live.Tools() {
+				if t.Name == name && l.shows(row) {
+					return l.callShowing(ctx, live, row, args)
+				}
 				if t.Name == name {
 					// An MCP session's tools always have Result, so always a call.
 					r, _, err := t.Call(ctx, args)

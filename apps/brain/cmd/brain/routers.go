@@ -70,6 +70,7 @@ func newRouters(
 	starter runs.Starter,
 	notices gateway.Kicker,
 	oauth oauthFlows,
+	reach runtime.MCPClients,
 ) []server.Router {
 	start, callback := mcpoauth.New(logger, dbStore, oauth, channelSecrets{secretStore, secretWriter},
 		mcpservers.NewRefresher(logger, discoverer, mcpStore{dbStore}), cfg.PublicURL)
@@ -101,7 +102,10 @@ func newRouters(
 		users.New(logger, dbStore),
 		sessions.New(logger, dbStore, authorizer, attachments, gateway.NewInbox(inbox{dbStore}, starter, logger),
 			// The dashboard's files arrive in the request: nothing to download.
-			gateway.NewIngest(attachments, dbStore, nil, logger)),
+			gateway.NewIngest(attachments, dbStore, nil, logger),
+			// An app's calls are the conversation's person's, made through
+			// the brain on a connection of their own.
+			appCalls{runtime.NewAppCaller(dbStore, reach)}),
 		authconfig.New(logger, cfg),
 		ui.New(logger),
 	}
