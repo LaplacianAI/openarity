@@ -34,13 +34,13 @@ import (
 // says both, and unwraps to the tool's own panic when that was an error. Of
 // several, the earliest call's is raised.
 func CallTools(ctx context.Context, in agent.Input, calls []agent.ToolCall) ([]agent.Message, error) {
-	return callTools(ctx, in, toolsByName(in.Spec.Tools), calls)
+	return callTools(ctx, in, toolsOf(in.Spec), calls)
 }
 
-// callTools is CallTools with the spec's tools already by name.
-func callTools(ctx context.Context, in agent.Input, byName map[string]agent.Tool, calls []agent.ToolCall,
+// callTools is CallTools with the spec's tools already found.
+func callTools(ctx context.Context, in agent.Input, box toolbox, calls []agent.ToolCall,
 ) ([]agent.Message, error) {
-	results, attached, err := dispatch(ctx, in, byName, calls)
+	results, attached, err := dispatch(ctx, in, box, calls)
 	// After every result: a provider wants each call answered before
 	// anything else is said. A suspended turn keeps what its earlier calls
 	// attached here too, and a resume puts the rest before it.
@@ -52,12 +52,41 @@ func callTools(ctx context.Context, in agent.Input, byName map[string]agent.Tool
 	return results, err
 }
 
-func toolsByName(tools []agent.Tool) map[string]agent.Tool {
-	byName := make(map[string]agent.Tool, len(tools))
-	for _, t := range tools {
+// toolbox is the tools a turn's calls are made with: the step's, by name,
+// and in code mode a script's tool the model called directly
+// (Spec.ScriptTool), unless the calls are a plan's.
+type toolbox struct {
+	spec   agent.Spec
+	byName map[string]agent.Tool
+	plan   bool
+}
+
+// toolsOf is the toolbox of a step that runs spec.
+func toolsOf(spec agent.Spec) toolbox {
+	byName := make(map[string]agent.Tool, len(spec.Tools))
+	for _, t := range spec.Tools {
 		byName[t.Name] = t
 	}
-	return byName
+	return toolbox{spec: spec, byName: byName}
+}
+
+// planned is the toolbox for a plan's calls, which run only the tools the
+// plan was offered: a plan is not a direct call, so a script's tool it names
+// is told where it is, and is not run.
+func (b toolbox) planned() toolbox {
+	b.plan = true
+	return b
+}
+
+// find is the tool a call by name runs.
+func (b toolbox) find(name string) (agent.Tool, bool) {
+	if t, ok := b.byName[name]; ok {
+		return t, true
+	}
+	if b.plan {
+		return agent.Tool{}, false
+	}
+	return b.spec.ScriptTool(name)
 }
 
 // CallsAtOnce is how many of one batch's calls run at once; the rest start,
@@ -76,16 +105,16 @@ const CallsAtOnce = 4
 // calls it interrupted. A call whose tool suspended the run gets no result,
 // and leaves the batches after it unmade; the rest of its own batch still
 // ran, and keeps its results. Either way the error says which.
-func dispatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool, calls []agent.ToolCall,
+func dispatch(ctx context.Context, in agent.Input, box toolbox, calls []agent.ToolCall,
 ) ([]agent.Message, map[string][]agent.Content, error) {
 	var results []agent.Message
 	attached := map[string][]agent.Content{}
 	for start := 0; start < len(calls); {
-		end := batchEnd(start, len(calls), func(i int) bool { return runsConcurrently(in.Spec, byName, calls[i]) })
+		end := batchEnd(start, len(calls), func(i int) bool { return runsConcurrently(box, calls[i]) })
 		batch := calls[start:end]
 		start = end
 
-		outcomes := runBatch(ctx, in, byName, batch)
+		outcomes := runBatch(ctx, in, box, batch)
 		var suspended error
 		for i, call := range batch {
 			o := outcomes[i]
@@ -130,18 +159,9 @@ func batchEnd(start, n int, joins func(i int) bool) int {
 }
 
 // runsConcurrently is whether call's tool lets it run beside others.
-func runsConcurrently(spec agent.Spec, byName map[string]agent.Tool, call agent.ToolCall) bool {
-	t, ok := toolFor(spec, byName, call.Name)
+func runsConcurrently(box toolbox, call agent.ToolCall) bool {
+	t, ok := box.find(call.Name)
 	return ok && t.RunsConcurrently(call.Arguments)
-}
-
-// toolFor is the tool a call by name runs: the step's, or in code mode a
-// script's tool the model called directly (Spec.ScriptTool).
-func toolFor(spec agent.Spec, byName map[string]agent.Tool, name string) (agent.Tool, bool) {
-	if t, ok := byName[name]; ok {
-		return t, true
-	}
-	return spec.ScriptTool(name)
 }
 
 // outcome is what one call came to: its result, or that a cancel interrupted
@@ -162,14 +182,14 @@ type outcome struct {
 // here, once the rest have ended; of several, the earliest call's. Whatever
 // ends it, it returns only once every call it started has ended, so no tool
 // runs on past its turn.
-func runBatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool, batch []agent.ToolCall) []outcome {
+func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.ToolCall) []outcome {
 	out := make([]outcome, len(batch))
 	if ctx.Err() != nil {
 		interrupt(out)
 		return out
 	}
 	if len(batch) == 1 {
-		out[0] = answer(ctx, in, byName, batch[0], announce(ctx, in, batch[0]))
+		out[0] = answer(ctx, in, box, batch[0], announce(ctx, in, batch[0]))
 		return out
 	}
 	var (
@@ -201,7 +221,7 @@ func runBatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 					out[i] = stopped(ctx, in, call, shown)
 				}
 			}()
-			out[i] = answer(ctx, in, byName, call, shown)
+			out[i] = answer(ctx, in, box, call, shown)
 			ended = true
 		}()
 	}
@@ -252,9 +272,9 @@ func announce(ctx context.Context, in agent.Input, call agent.ToolCall) agent.To
 }
 
 // answer makes a call that was announced, and says so as it ends.
-func answer(ctx context.Context, in agent.Input, byName map[string]agent.Tool, call, shown agent.ToolCall) outcome {
+func answer(ctx context.Context, in agent.Input, box toolbox, call, shown agent.ToolCall) outcome {
 	started := time.Now()
-	out, failure, attach, suspended := invoke(ctx, in.Spec, byName, call)
+	out, failure, attach, suspended := invoke(ctx, box, call)
 	if ctx.Err() != nil {
 		return outcome{interrupted: true}
 	}
@@ -304,11 +324,11 @@ func (p toolPanic) Unwrap() error {
 // no pattern turns it into a result. In code mode a script's tool that the
 // model called directly runs, rather than being refused. Any other tool the
 // step lacks is told as the spec says.
-func invoke(ctx context.Context, spec agent.Spec, byName map[string]agent.Tool, call agent.ToolCall,
+func invoke(ctx context.Context, box toolbox, call agent.ToolCall,
 ) (out, failure string, attach []agent.Content, suspended error) {
-	t, ok := toolFor(spec, byName, call.Name)
+	t, ok := box.find(call.Name)
 	if !ok {
-		return spec.NoSuchTool(call.Name), "unknown tool", nil, nil
+		return box.spec.NoSuchTool(call.Name), "unknown tool", nil, nil
 	}
 	if !json.Valid(call.Arguments) {
 		return "the arguments were not valid JSON; call the tool again with corrected arguments", "invalid arguments", nil, nil
@@ -321,19 +341,8 @@ func invoke(ctx context.Context, spec agent.Spec, byName map[string]agent.Tool, 
 	if errors.Is(err, agent.ErrSuspended) {
 		return "", "", nil, err
 	}
-	if failure := failureOf(err); failure != "" {
+	if failure := agent.FailureText(err); failure != "" {
 		return failure, failure, nil, nil
 	}
 	return result.Output, "", result.Attach, nil
-}
-
-// failureOf is a tool's error as the model reads it; empty for none.
-func failureOf(err error) string {
-	if err == nil {
-		return ""
-	}
-	if s := err.Error(); s != "" {
-		return s
-	}
-	return "the tool failed and said nothing about it"
 }

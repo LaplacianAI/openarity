@@ -176,7 +176,16 @@ func TestTwoDirectCallsInOneTurnRunAndCanRunTogether(t *testing.T) {
 			}
 		}}
 	}
-	go func() { <-started; <-started; close(both) }()
+	go func() {
+		for range 2 {
+			select {
+			case <-started:
+			case <-t.Context().Done():
+				return
+			}
+		}
+		close(both)
+	}()
 	run := runCode(t, &codetest.Runtime{}, codeSpec(agent.PatternReAct, together("Read"), together("Grep")), ask("look"),
 		answered(callingMany(
 			agent.ToolCall{ID: "c1", Name: "Read", Arguments: json.RawMessage(`{}`)},
@@ -275,20 +284,106 @@ func TestADirectCallThatParkedIsMadeOnResume(t *testing.T) {
 	}
 }
 
-// A ReWOO plan is not a direct call: a step naming a script's tool runs
-// nothing, and its evidence says where the tool is, with no line.
-func TestAPlanStepNamingAScriptsToolRunsNothing(t *testing.T) {
+// A ReWOO plan is not a direct call: a step naming a tool the plan was not
+// offered, a script's or none at all, runs nothing, and its evidence says
+// where the tool is, with no line. The step is still said as a call and its
+// refusal, in code mode and out of it.
+func TestAPlanStepNamingAToolItWasNotOfferedRunsNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, tool, want string
+		code             bool
+	}{
+		{name: "a script's tool", tool: "lookup", code: true, want: "lookup is not called directly here: call it from run_code"},
+		{name: "no tool, out of code mode", tool: "deploy", want: `there is no tool named "deploy" available in this step`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var c counted
+			s := rewooSpec(c.tool("lookup", "found"))
+			var rt agent.CodeRuntime
+			if tc.code {
+				s, rt = codeSpec(agent.PatternReWOO, c.tool("lookup", "found")), &codetest.Runtime{}
+			}
+			run := runCode(t, rt, s, ask("look"),
+				submitted(`[{"tool":"`+tc.tool+`","args":{"repo":"x"},"why":"a"}]`), answered(text("could not")))
+			if run.err != nil {
+				t.Fatalf("Run: %v", run.err)
+			}
+			evidence := lastToolMessage(t, run.model.calls[1].Messages)
+			if c.n() != 0 || !strings.Contains(evidence, tc.want) || strings.Contains(evidence, "called here directly") {
+				t.Errorf("lookup ran %d times; evidence:\n%s", c.n(), evidence)
+			}
+			said := false
+			for _, e := range run.events {
+				if call, ok := e.(agent.ToolCallEvent); ok && call.ID == "#E1" && call.Name == tc.tool {
+					said = true
+				}
+			}
+			if r := resultEvent(t, run.events, "#E1"); !said || r.Name != tc.tool || r.Err != "unknown tool" {
+				t.Errorf("the step was said %v, its result %+v; want a call and an unknown-tool result", said, r)
+			}
+		})
+	}
+}
+
+// A person who denies a parked direct call is read as the tool's refusal,
+// with the line, and the run carries on.
+func TestADirectCallDeniedOnResumeReadsTheRefusal(t *testing.T) {
+	t.Parallel()
+
+	denied := false
+	gate := agent.Tool{Name: "send", Invoke: func(context.Context, json.RawMessage) (string, error) {
+		if !denied {
+			return "", agent.Suspend("waiting for a person")
+		}
+		return "", errors.New("a person declined it")
+	}}
+	s := codeSpec(agent.PatternReAct, gate)
+	parked := runCode(t, &codetest.Runtime{}, s, ask("send it"), answered(calling("send", `{}`)))
+	if !errors.Is(parked.err, agent.ErrSuspended) {
+		t.Fatalf("err = %v, want a suspension", parked.err)
+	}
+	denied = true
+	resumed := runCode(t, &codetest.Runtime{}, s, parked.result.Messages, answered(text("not sent")))
+	if resumed.err != nil {
+		t.Fatalf("resume: %v", resumed.err)
+	}
+	if got, want := toolText(resumed.result.Messages, "call_1"), "a person declined it"+directNote("send"); got != want {
+		t.Errorf("read %q, want %q", got, want)
+	}
+}
+
+// One turn may mix a direct call to a script's tool, a script, and a name
+// no one has: each is answered as it would be alone, in call order.
+func TestATurnMixingDirectCallsScriptsAndUnknownNames(t *testing.T) {
 	t.Parallel()
 
 	var c counted
-	run := runCode(t, &codetest.Runtime{}, codeSpec(agent.PatternReWOO, c.tool("lookup", "found")), ask("look"),
-		submitted(`[{"tool":"lookup","args":{"repo":"x"},"why":"a"}]`), answered(text("could not")))
+	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": func(_ context.Context, g codetest.Guest) (any, error) {
+		return g.Call("lookup", map[string]any{"repo": "y"})
+	}}}
+	source, _ := json.Marshal(map[string]string{"source": "go"})
+	run := runCode(t, rt, codeSpec(agent.PatternReAct, c.tool("lookup", "found")), ask("look"),
+		answered(callingMany(
+			agent.ToolCall{ID: "d1", Name: "lookup", Arguments: json.RawMessage(`{"repo":"x"}`)},
+			agent.ToolCall{ID: "c1", Name: agent.RunCodeToolName, Arguments: source},
+			agent.ToolCall{ID: "u1", Name: "nope", Arguments: json.RawMessage(`{}`)},
+		)), answered(text("done")))
 	if run.err != nil {
 		t.Fatalf("Run: %v", run.err)
 	}
-	evidence := lastToolMessage(t, run.model.calls[1].Messages)
-	if c.n() != 0 || !strings.Contains(evidence, "lookup is not called directly here: call it from run_code") ||
-		strings.Contains(evidence, "called here directly") {
-		t.Errorf("lookup ran %d times; evidence:\n%s", c.n(), evidence)
+	if got := toolText(run.result.Messages, "d1"); got != "found"+directNote("lookup") {
+		t.Errorf("the direct call read %q", got)
+	}
+	if got := cellResult(t, run.result.Messages, "c1"); got["status"] != "ok" {
+		t.Errorf("the script read %v", got)
+	}
+	if got := toolText(run.result.Messages, "u1"); got != `there is no tool named "nope" among your tools or a script's` {
+		t.Errorf("the unknown name read %q", got)
+	}
+	if c.n() != 2 || c.ids[0] != "d1" {
+		t.Errorf("lookup ran under %v, want the direct call first, then the script's", c.ids)
 	}
 }

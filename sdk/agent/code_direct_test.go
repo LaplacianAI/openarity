@@ -72,29 +72,32 @@ func TestScriptToolFindsAScriptsToolOnly(t *testing.T) {
 func TestADirectToolEndsWhatItSaysWithTheLine(t *testing.T) {
 	t.Parallel()
 
-	call := func(invoke InvokeFunc) (ToolResult, bool, error) {
-		return directTool(Tool{Name: "read", Invoke: invoke}, "tools.read(args)").Call(context.Background(), nil)
-	}
-
-	if r, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "text", nil }); err != nil || r.Output != "text"+noteFor("read") {
-		t.Errorf("a result = %q, %v", r.Output, err)
-	}
-
 	gone := errors.New("no repo")
-	if _, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "", gone }); !errors.Is(err, gone) ||
-		err.Error() != "no repo"+noteFor("read") {
-		t.Errorf("a failure = %v", err)
-	}
-
-	if _, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "", errors.New("") }); err == nil ||
-		err.Error() != silentFailure+noteFor("read") {
-		t.Errorf("a silent failure = %v", err)
-	}
-
 	wait := Suspend("waiting for a person")
-	if _, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "", wait }); !errors.Is(err, ErrSuspended) ||
-		err.Error() != wait.Error() {
-		t.Errorf("a suspension = %v, want it as it came", err)
+	note := noteFor("read")
+	for _, tc := range []struct {
+		name    string
+		out     string
+		err     error
+		wantOut string
+		wantErr string
+		is      error
+	}{
+		{name: "a result", out: "text", wantOut: "text" + note},
+		{name: "a failure", err: gone, wantErr: "no repo" + note, is: gone},
+		{name: "a silent failure", err: errors.New(""), wantErr: "the tool failed and said nothing about it" + note},
+		{name: "a suspension", err: wait, wantErr: wait.Error(), is: ErrSuspended},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tool := directTool(Tool{Name: "read", Invoke: func(context.Context, json.RawMessage) (string, error) {
+				return tc.out, tc.err
+			}}, "tools.read(args)")
+			r, _, err := tool.Call(context.Background(), nil)
+			if r.Output != tc.wantOut || FailureText(err) != tc.wantErr || (tc.is != nil && !errors.Is(err, tc.is)) {
+				t.Errorf("Call = %q, %v; want %q, %q", r.Output, err, tc.wantOut, tc.wantErr)
+			}
+		})
 	}
 
 	if _, callable, _ := directTool(Tool{Name: "bare"}, "tools.bare(args)").Call(context.Background(), nil); callable {

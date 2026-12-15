@@ -13,10 +13,6 @@ import (
 const directNote = "\n\n(%s is a script's tool, called here directly. From %s a script calls it as %s, " +
 	"and can chain it with other calls.)"
 
-// silentFailure is what the model reads of a tool that failed and said
-// nothing, as the patterns tell it; the note alone would read as no failure.
-const silentFailure = "the tool failed and said nothing about it"
-
 // directTool is a script's tool as a direct call to it runs: what it says
 // ends with directNote. A suspension is passed on as it came, since it is
 // not a result; a tool with nothing to run is left as it is, for the pattern
@@ -48,12 +44,8 @@ type notedError struct {
 	note string
 }
 
-func (e notedError) Error() string {
-	msg := e.err.Error()
-	if msg == "" {
-		msg = silentFailure
-	}
-	return msg + e.note
-}
+// Error is the failure as the model reads it, then the line: a tool that
+// said nothing still reads as failed.
+func (e notedError) Error() string { return FailureText(e.err) + e.note }
 
 func (e notedError) Unwrap() error { return e.err }

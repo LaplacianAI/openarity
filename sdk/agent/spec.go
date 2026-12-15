@@ -48,18 +48,25 @@ type Spec struct {
 	// it off. Any pattern runs with it.
 	Code *CodeMode
 
-	// codeNames is set by code mode on the spec a pattern runs: how a script
-	// calls each tool the model is not given, each of them a direct call may
-	// run, and the tool it finds tools with, so a direct call to one runs it
-	// (ScriptTool) or says where it is (NoSuchTool). They are the run's: a pattern that runs a step with
-	// fewer tools tells a tool it left out as the run has it.
+	// codeNames is set by code mode on the spec a pattern runs: the tools
+	// the model is not given, and the tool it finds tools with, so that a
+	// direct call to one runs it (ScriptTool) or says where it is
+	// (NoSuchTool). They are the run's: a pattern that runs a step with fewer
+	// tools tells a tool it left out as the run has it.
 	codeNames *codeNames
 }
 
 type codeNames struct {
-	access map[string]string // how a script calls each of its tools
-	tools  map[string]Tool   // a script's tools a direct call runs, as directTool makes them
-	search string            // the tool that finds tools, empty when none
+	scripts map[string]scriptTool // each of a script's tools, by name
+	search  string                // the tool that finds tools, empty when none
+}
+
+// scriptTool is one of a script's tools as the model may meet it: how a
+// script calls it, and how a direct call runs it (directTool), nil for one
+// that only a script calls.
+type scriptTool struct {
+	access string
+	direct *Tool
 }
 
 // NoSuchTool is what a pattern tells the model of a call to a tool it was
@@ -70,9 +77,9 @@ func (s Spec) NoSuchTool(name string) string {
 	if s.codeNames == nil {
 		return fmt.Sprintf("there is no tool named %q available in this step", name)
 	}
-	if access, ok := s.codeNames.access[name]; ok {
+	if st, ok := s.codeNames.scripts[name]; ok {
 		return fmt.Sprintf("%s is not called directly here: call it from %s, in a script, as %s",
-			name, RunCodeToolName, access)
+			name, RunCodeToolName, st.access)
 	}
 	if s.codeNames.search != "" {
 		return fmt.Sprintf("there is no tool named %q among your tools. A tool found with %s is called from %s, "+
@@ -89,15 +96,19 @@ func (s Spec) NoSuchTool(name string) string {
 // limits (its calls, its time, the bridge's size) do not, as the call is not
 // a script's. Its result, and its failure, end with a line that says how a
 // script calls it. It is false outside code mode, for a name no script has,
-// for describe_tools and call_tool (a found tool is a script's to call), and
-// in a step whose tools leave out run_code, where no script runs either. A
-// name it is false for is told with NoSuchTool.
+// in a run that finds tools by search for describe_tools and call_tool (a
+// found tool is a script's to call), and in a step whose tools leave out
+// run_code, where no script runs either. A name it is false for is told with
+// NoSuchTool.
 func (s Spec) ScriptTool(name string) (Tool, bool) {
 	if s.codeNames == nil || !slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == RunCodeToolName }) {
 		return Tool{}, false
 	}
-	t, ok := s.codeNames.tools[name]
-	return t, ok
+	st, ok := s.codeNames.scripts[name]
+	if !ok || st.direct == nil {
+		return Tool{}, false
+	}
+	return *st.direct, true
 }
 
 func System(prompt string) []Content {

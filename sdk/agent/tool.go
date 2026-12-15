@@ -68,6 +68,18 @@ func (t Tool) Call(ctx context.Context, args json.RawMessage) (ToolResult, bool,
 	return ToolResult{}, false, nil
 }
 
+// FailureText is a tool's error as the model reads it, empty for none: its
+// message, or, for a tool that failed and said nothing, that it did.
+func FailureText(err error) string {
+	if err == nil {
+		return ""
+	}
+	if s := err.Error(); s != "" {
+		return s
+	}
+	return "the tool failed and said nothing about it"
+}
+
 // Attached is the user message that carries what a turn's tools attached, or
 // false when none attached anything.
 func Attached(results map[string][]Content, order []ToolCall) (Message, bool) {

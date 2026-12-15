@@ -361,7 +361,7 @@ func TestFinishingATurnLeavesItsInputAlone(t *testing.T) {
 		t.Fatal("the suspended transcript is not open")
 	}
 	s := spec(gate.tool("send"), tool("post", "posted", nil, nil))
-	out, err := finishTurn(t.Context(), agent.Input{Spec: s}, map[string]agent.Tool{"send": s.Tools[0], "post": s.Tools[1]}, roomy, o)
+	out, err := finishTurn(t.Context(), agent.Input{Spec: s}, toolsOf(s), roomy, o)
 	if err != nil {
 		t.Fatal(err)
 	}

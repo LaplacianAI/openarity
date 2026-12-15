@@ -225,7 +225,7 @@ type stepFiles struct {
 // running the plan again makes those steps again.
 func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string, stepFiles, error) {
 	files := stepFiles{byCall: map[string][]agent.Content{}}
-	byName := toolsByName(in.Spec.Tools)
+	box := toolsOf(in.Spec).planned()
 
 	var (
 		b        strings.Builder
@@ -236,10 +236,10 @@ func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string
 	for first := 0; first < len(plan); {
 		last := batchEnd(first, len(plan), func(i int) bool {
 			s := plan[i]
-			return byName[s.Tool].RunsConcurrently(s.Args) && !readsStep(s.Args, first+1, i)
+			return runsConcurrently(box, agent.ToolCall{Name: s.Tool, Arguments: s.Args}) && !readsStep(s.Args, first+1, i)
 		})
-		steps := prepare(in.Spec, byName, plan[first:last], first, evidence)
-		outcomes := runSteps(ctx, in, byName, steps)
+		steps := prepare(plan[first:last], first, evidence)
+		outcomes := runSteps(ctx, in, box, steps)
 
 		var suspended error
 		for k, s := range steps {
@@ -279,16 +279,12 @@ type prepared struct {
 }
 
 // prepare fills in the evidence the steps of a batch read; the first of
-// them is step first+1. A step whose tool the plan was not offered runs
-// nothing, and says where the tool is: a plan is not a direct call, so a
-// script's tool is not run from one, and its evidence carries no note.
-func prepare(spec agent.Spec, byName map[string]agent.Tool, steps []step, first int, evidence []string) []prepared {
+// them is step first+1.
+func prepare(steps []step, first int, evidence []string) []prepared {
 	out := make([]prepared, len(steps))
 	for k, s := range steps {
 		p := prepared{id: "#E" + strconv.Itoa(first+k+1), tool: s.Tool, args: s.Args}
-		if _, ok := byName[s.Tool]; !ok {
-			p.unfilled = errors.New(spec.NoSuchTool(s.Tool))
-		} else if args, err := substitute(s.Args, evidence); err != nil {
+		if args, err := substitute(s.Args, evidence); err != nil {
 			p.unfilled = err
 		} else {
 			p.args = args
@@ -301,7 +297,7 @@ func prepare(spec agent.Spec, byName map[string]agent.Tool, steps []step, first 
 // runSteps runs a batch's steps as one batch of calls and gives each step its
 // outcome, by its index: a step that could not be filled in runs nothing and
 // says nothing, as no call was made, and the reason is its output.
-func runSteps(ctx context.Context, in agent.Input, byName map[string]agent.Tool, steps []prepared) []outcome {
+func runSteps(ctx context.Context, in agent.Input, box toolbox, steps []prepared) []outcome {
 	out := make([]outcome, len(steps))
 	var (
 		calls []agent.ToolCall
@@ -315,7 +311,7 @@ func runSteps(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 		calls = append(calls, agent.ToolCall{ID: s.id, Name: s.tool, Arguments: s.args})
 		at = append(at, k)
 	}
-	for n, o := range runBatch(ctx, in, byName, calls) {
+	for n, o := range runBatch(ctx, in, box, calls) {
 		out[at[n]] = o
 	}
 	return out

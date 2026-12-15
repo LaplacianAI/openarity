@@ -186,10 +186,12 @@ func TestADirectSearchToolInARunThatSendsEveryToolIsPlain(t *testing.T) {
 func TestADirectCallToTheFindingHelpersIsRefused(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct{ tool, args, want string }{
-		"call_tool":      {agent.CallToolName, `{"name":"refund","args":{"repo":"x"}}`, "call_tool is not called directly here: call it from run_code, in a script, as tools.call(name, args)"},
-		"describe_tools": {agent.DescribeToolsName, `{"names":["refund"]}`, "describe_tools is not called directly here: call it from run_code, in a script, as tools.describe(names)"},
+	for _, tc := range []struct{ tool, args, access string }{
+		{tool: agent.CallToolName, args: `{"name":"refund","args":{"repo":"x"}}`, access: "tools.call(name, args)"},
+		{tool: agent.DescribeToolsName, args: `{"names":["refund"]}`, access: "tools.describe(names)"},
 	} {
+		name := tc.tool
+		want := tc.tool + " is not called directly here: call it from run_code, in a script, as " + tc.access
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var c counted
@@ -200,8 +202,8 @@ func TestADirectCallToTheFindingHelpersIsRefused(t *testing.T) {
 			if run.err != nil {
 				t.Fatalf("Run: %v", run.err)
 			}
-			if got := toolText(run.result.Messages, "call_1"); got != tc.want || c.n() != 0 {
-				t.Errorf("read %q after %d calls, want %q", got, c.n(), tc.want)
+			if got := toolText(run.result.Messages, "call_1"); got != want || c.n() != 0 {
+				t.Errorf("read %q after %d calls, want %q", got, c.n(), want)
 			}
 		})
 	}
