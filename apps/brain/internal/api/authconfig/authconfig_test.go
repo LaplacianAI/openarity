@@ -298,7 +298,7 @@ func TestTheAppsOriginIsServedWhenAppsAreOn(t *testing.T) {
 	t.Parallel()
 
 	cfg := developmentConfig()
-	cfg.AppsOrigin = "https://apps.openarity.example.com/"
+	cfg.AppsOrigin = "https://Apps.Openarity.example.com:443/"
 	if _, body := get(t, cfg); body["apps_origin"] != "https://apps.openarity.example.com" {
 		t.Errorf("apps_origin = %v, want the origin", body["apps_origin"])
 	}

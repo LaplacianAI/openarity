@@ -14,7 +14,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/appsproxy"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
@@ -122,7 +121,7 @@ func TestAnAppEventIsReadAsTheRuntimeWritesIt(t *testing.T) {
 // The apps host is served when APPS_ORIGIN is set, and only then.
 func TestTheAppsHostIsMountedWhenAppsAreOn(t *testing.T) {
 	mounted := func(cfg *config.Config) bool {
-		for _, r := range newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil) {
+		for _, r := range routersFor(cfg) {
 			if _, ok := r.(*appsproxy.Router); ok {
 				return true
 			}

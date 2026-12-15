@@ -115,12 +115,21 @@ func checkAppsOrigin(apps, public string) error {
 	if err := checkURL("APPS_ORIGIN", apps, httpSchemes...); err != nil {
 		return err
 	}
-	u, _ := url.Parse(apps) // checkURL has just parsed it
+	u, err := url.Parse(apps)
+	if err != nil {
+		return fmt.Errorf("APPS_ORIGIN: %w", err)
+	}
 	switch {
 	case u.User != nil:
 		return errors.New("APPS_ORIGIN holds a user or password, and every browser that shows an app is given it — take them out")
-	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Trim(u.Path, "/") != "":
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
 		return errors.New("APPS_ORIGIN is an origin, such as https://apps.openarity.example.com, so it has no path, query or fragment")
+	case strings.HasSuffix(u.Hostname(), "."):
+		return errors.New("APPS_ORIGIN's host ends in a dot — take it out: a browser names the host without one")
+	case strings.ContainsFunc(u.Hostname(), func(r rune) bool { return r > unicode.MaxASCII }):
+		return errors.New("APPS_ORIGIN's host is not ASCII — write it as a browser sends it, in punycode (xn--…)")
+	case strings.Contains(u.Hostname(), ":"):
+		return errors.New("APPS_ORIGIN is an IPv6 address — use a name, or 127.0.0.1 locally")
 	case u.Scheme != "https" && !loopback(u.Hostname()):
 		return errors.New("APPS_ORIGIN must be https, or http to localhost, as the dashboard's address is")
 	case public == "":
@@ -132,6 +141,28 @@ func checkAppsOrigin(apps, public string) error {
 			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)", u.Hostname())
 	}
 	return nil
+}
+
+// CanonicalOrigin is a checked origin as a browser writes it: scheme and host
+// in lowercase, no default port, no trailing slash. A page's origin is
+// compared with it exactly, so https://Openarity.example.com:443 must read
+// https://openarity.example.com.
+func CanonicalOrigin(v string) string {
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" {
+		return v
+	}
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return scheme + "://" + host
 }
 
 func loopback(host string) bool {

@@ -134,8 +134,10 @@ HTTPS_APPS_HOST=<apps name>
 ```
 
 and run step 4 again. It writes `caddy/sites/apps.caddy`, which sends the
-name to the brain, and sets `OPENARITY_APPS_ORIGIN`; the brain answers that
-name with the apps' proxy page and nothing else. Taking the line out and
+name to the brain, reloads Caddy, waits for the name's certificate and sets
+`OPENARITY_APPS_ORIGIN`; the brain answers that name with the apps' proxy
+page and nothing else. The name must differ from the other two, and a
+hand-written `apps.caddy` is left alone: the script stops and says so. Taking the line out and
 running step 4 again turns apps off. Without it, a tool's words stand in for
 its screen.
 

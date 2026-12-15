@@ -117,7 +117,7 @@ func newRouters(
 
 	// The apps host: a name of its own, which the API is never served on.
 	if cfg.AppsOrigin != "" {
-		routers = append(routers, appsproxy.New(logger, cfg.AppsOrigin, cfg.PublicURL))
+		routers = append(routers, appsproxy.New(cfg.AppsOrigin, cfg.PublicURL))
 	}
 
 	return routers

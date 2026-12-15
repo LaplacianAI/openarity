@@ -170,6 +170,10 @@ func TestValidateRefusesAnAppsOriginTheDashboardCannotFrame(t *testing.T) {
 		{"https://openarity.example.com:8443", public, "host name of its own"},
 		{"https://OPENARITY.example.com", public, "host name of its own"},
 		{"http://localhost:21122", "http://localhost:21120", "host name of its own"},
+		{"https://apps.example.com.", public, "dot"},
+		{"https://apps.example.com//", public, "origin"},
+		{"https://äpps.example.com", public, "punycode"},
+		{"http://[::1]:21120", "http://localhost:21120", "IPv6"},
 	} {
 		err := checkAppsOrigin(tc.apps, tc.public)
 		if err == nil || !strings.Contains(err.Error(), tc.said) {
@@ -190,6 +194,25 @@ func TestValidateAcceptsAnAppsOriginTheDashboardCanFrame(t *testing.T) {
 	} {
 		if err := checkAppsOrigin(tc.apps, tc.public); err != nil {
 			t.Errorf("checkAppsOrigin(%q, %q) = %v", tc.apps, tc.public, err)
+		}
+	}
+}
+
+// An origin reads as a browser writes it, so a page's origin compares equal.
+func TestAnOriginIsCanonicalAsABrowserWritesIt(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"https://Openarity.Example.com:443":  "https://openarity.example.com",
+		"HTTPS://openarity.example.com/":     "https://openarity.example.com",
+		"http://localhost:80":                "http://localhost",
+		"http://127.0.0.1:21120":             "http://127.0.0.1:21120",
+		"https://openarity.example.com:8443": "https://openarity.example.com:8443",
+		"http://[::1]:21120":                 "http://[::1]:21120",
+		"http://[::1]":                       "http://[::1]",
+	} {
+		if got := CanonicalOrigin(in); got != want {
+			t.Errorf("CanonicalOrigin(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

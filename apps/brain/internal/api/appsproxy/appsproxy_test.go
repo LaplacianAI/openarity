@@ -2,7 +2,6 @@ package appsproxy
 
 import (
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,7 +22,7 @@ func served(t *testing.T) http.Handler {
 	// catch-all.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "the API") })
-	New(slog.New(slog.NewTextHandler(io.Discard, nil)), appsOrigin, dashboard).Register(mux, nil)
+	New(appsOrigin, dashboard).Register(mux, nil)
 	return mux
 }
 
@@ -47,12 +46,11 @@ func TestTheAppsHostServesTheProxy(t *testing.T) {
 		}
 		h := rec.Header()
 		csp := h.Get("Content-Security-Policy")
-		for _, want := range []string{"frame-ancestors " + dashboard, "connect-src https://api.example.com", "default-src 'none'"} {
-			if !strings.Contains(csp, want) {
-				t.Errorf("Host %s: CSP %q has no %q", host, csp, want)
-			}
+		if !strings.HasSuffix(csp, "; frame-ancestors "+dashboard) || !strings.Contains(csp, "; connect-src https://api.example.com;") {
+			t.Errorf("Host %s: CSP %q", host, csp)
 		}
-		if h.Get("Content-Type") != "text/html; charset=utf-8" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {
+		if h.Get("Content-Type") != "text/html; charset=utf-8" || h.Get("X-Content-Type-Options") != "nosniff" ||
+			h.Get("Referrer-Policy") != "no-referrer" || !strings.Contains(h.Get("Permissions-Policy"), "camera=()") {
 			t.Errorf("Host %s: headers %v", host, h)
 		}
 		if body := rec.Body.String(); !strings.Contains(body, `const dashboard = "https://openarity.example.com";`) {
@@ -65,22 +63,71 @@ func TestTheAppsHostServesTheProxy(t *testing.T) {
 func TestAnAppsOriginInCapitalsIsServed(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	New(slog.New(slog.NewTextHandler(io.Discard, nil)), "https://APPS.openarity.example.com", dashboard).Register(mux, nil)
+	New("https://APPS.openarity.example.com", dashboard).Register(mux, nil)
 	if rec := get(t, mux, "apps.openarity.example.com", "/proxy"); rec.Code != http.StatusOK {
 		t.Errorf("status %d, want 200", rec.Code)
 	}
 }
 
-// The dashboard's origin reaches the page as a script string, whatever it
-// holds.
+// The dashboard's origin reaches the page as a script string, written as a
+// browser names it, and nothing in it can close the script.
 func TestTheDashboardIsWrittenAsAScriptString(t *testing.T) {
 	t.Parallel()
-	r := New(slog.New(slog.NewTextHandler(io.Discard, nil)), appsOrigin, `https://openarity.example.com`)
-	if strings.Contains(string(r.page), "{{") {
-		t.Error("the template was not rendered")
+	r := New(appsOrigin, "https://Openarity.Example.com:443/")
+	if got := strings.Count(string(r.page), `const dashboard = "https://openarity.example.com";`); got != 1 {
+		t.Errorf("the dashboard is named %d times as a canonical string, want once", got)
 	}
-	if got := strings.Count(string(r.page), `"https://openarity.example.com"`); got != 1 {
-		t.Errorf("the dashboard is named %d times as a string, want once", got)
+	hostile := string(render(`https://a"</script><script>alert(1)//`))
+	if strings.Contains(hostile, `</script><script>alert(1)`) || strings.Contains(hostile, `"https://a"`) {
+		t.Errorf("a hostile origin escaped its string:\n%s", hostile)
+	}
+}
+
+// The page takes the app's page only from the dashboard's own window and
+// origin, frames it with scripts and its origin alone, and talks to the
+// dashboard by its exact origin, never to any.
+func TestTheProxyPageHoldsItsChecks(t *testing.T) {
+	t.Parallel()
+	page := string(New(appsOrigin, dashboard).page)
+	for _, want := range []string{
+		`if (window.parent === window) return;`,
+		`if (e.source === window.parent && e.origin === dashboard) {`,
+		`if (app === null && m.method === "ui/notifications/sandbox-resource-ready"`,
+		`app.setAttribute("sandbox", "allow-scripts allow-same-origin");`,
+		`app.setAttribute("allow", "");`,
+		`e.source === app.contentWindow`,
+		`window.parent.postMessage(m, dashboard)`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the proxy page has no %q", want)
+		}
+	}
+	for _, never := range []string{"allow-forms", `postMessage(m, "*")`, "allow-top-navigation", "allow-popups"} {
+		if strings.Contains(page, never) {
+			t.Errorf("the proxy page has %q", never)
+		}
+	}
+}
+
+// The routes the router names are the ones it serves.
+func TestTheRouterNamesWhatItServes(t *testing.T) {
+	t.Parallel()
+	r := New(appsOrigin, dashboard)
+	if !r.Public() {
+		t.Error("the apps host asks for a token its browser never has")
+	}
+	want := []string{"GET apps.openarity.example.com/proxy", "apps.openarity.example.com/"}
+	if got := r.Patterns(); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("Patterns() = %q, want %q", got, want)
+	}
+}
+
+// A query longer than every domain at its limit is refused unread.
+func TestAnOverlongQueryIsRefused(t *testing.T) {
+	t.Parallel()
+	q := "/proxy?connect=" + strings.Repeat("a", maxQueryBytes)
+	if rec := get(t, served(t), "apps.openarity.example.com", q); rec.Code != http.StatusRequestURITooLong {
+		t.Errorf("status %d, want 414", rec.Code)
 	}
 }
 
@@ -105,12 +152,14 @@ func TestTheAppsHostServesNothingElse(t *testing.T) {
 			t.Errorf("GET %s on the dashboard's host: %d %q, want the API's", target, rec.Code, rec.Body)
 		}
 	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/proxy", nil)
-	req.Host = "apps.openarity.example.com"
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code == http.StatusOK {
-		t.Error("a POST to the proxy was answered")
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions} {
+		req := httptest.NewRequestWithContext(t.Context(), method, "/proxy", nil)
+		req.Host = "apps.openarity.example.com"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s /proxy: status %d, want 404", method, rec.Code)
+		}
 	}
 }
 
@@ -160,22 +209,23 @@ func TestADomainNotAnOriginIsLeftOut(t *testing.T) {
 		"https://evil.example.com; script-src https://x.example.com", "https://a b.example.com", "https://a.example.com,https://b.example.com",
 		"http://a.example.com", "javascript:alert(1)", "data:", "https://a.example.com/path", "https://a.example.com?x",
 		"https://u@a.example.com", "https://a.*.example.com", "https://a.example.com:999999", "", " https://a.example.com",
+		"https://*.com", "wss://*.io", "https://*.com:443", "ftp://a.example.com",
 	} {
-		if got := domains([]string{bad}, true); len(got) != 0 {
+		if got := domains([]string{bad}, sockets); len(got) != 0 {
 			t.Errorf("%q kept as %q", bad, got)
 		}
 	}
-	if got := domains([]string{"wss://live.example.com"}, false); len(got) != 0 {
+	if got := domains([]string{"wss://live.example.com"}, pages); len(got) != 0 {
 		t.Errorf("a socket kept outside connect: %q", got)
 	}
-	if got := domains([]string{"https://*.Example.com/", "https://a.example.com:8443"}, false); strings.Join(got, " ") != "https://*.example.com https://a.example.com:8443" {
+	if got := domains([]string{"https://*.Example.com/", "https://a.example.com:8443"}, pages); strings.Join(got, " ") != "https://*.example.com https://a.example.com:8443" {
 		t.Errorf("kept %q", got)
 	}
 	many := make([]string, maxDomains+5)
 	for i := range many {
 		many[i] = "https://a.example.com"
 	}
-	if got := domains(many, false); len(got) != maxDomains {
+	if got := domains(many, pages); len(got) != maxDomains {
 		t.Errorf("kept %d domains, want %d", len(got), maxDomains)
 	}
 }

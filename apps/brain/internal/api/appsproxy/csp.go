@@ -3,6 +3,7 @@ package appsproxy
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -19,29 +20,42 @@ const (
 	maxDomainBytes = 260
 )
 
+// The schemes a declared domain may have: a socket only to connect.
+var (
+	pages   = []string{"https"}
+	sockets = []string{"https", "wss"}
+)
+
 func declaredOf(q url.Values) declared {
 	return declared{
-		connect:  domains(q["connect"], true),
-		resource: domains(q["resource"], false),
-		frame:    domains(q["frame"], false),
-		baseURI:  domains(q["base"], false),
+		connect:  domains(q["connect"], sockets),
+		resource: domains(q["resource"], pages),
+		frame:    domains(q["frame"], pages),
+		baseURI:  domains(q["base"], pages),
 	}
 }
 
-// A domain is an origin, https (or wss, to connect), its host's first label
-// a wildcard at most: nothing that could end a CSP directive or widen one.
-var domainPattern = regexp.MustCompile(`^(https|wss)://(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$`)
+// A domain is an origin: a scheme, a host of letters, digits and hyphens,
+// a port at most. A wildcard may stand for the first label only, and over
+// at least two more, so *.example.com, never *.com. (A public suffix of two
+// labels, such as *.co.uk, still passes: telling those apart needs the
+// public suffix list.) Nothing here can end a CSP directive or add one.
+const label = `[a-z0-9]([a-z0-9-]*[a-z0-9])?`
 
-// domains is the well-formed of vs, lowercased and in their order: one that
-// is not is left out, so a page that asks wrongly reaches less, never more.
-func domains(vs []string, sockets bool) []string {
+var domainPattern = regexp.MustCompile(`^([a-z]+)://(\*\.` + label + `(\.` + label + `)+|` + label + `(\.` + label + `)*)(:[0-9]{1,5})?$`)
+
+// domains is the well-formed of vs whose scheme is one of schemes,
+// lowercased and in their order: one that is not is left out, so a page
+// that asks wrongly reaches less, never more.
+func domains(vs, schemes []string) []string {
 	var out []string
 	for _, v := range vs {
 		v = strings.ToLower(strings.TrimSuffix(v, "/"))
-		if len(out) == maxDomains || len(v) > maxDomainBytes || !domainPattern.MatchString(v) {
+		if len(out) == maxDomains || len(v) > maxDomainBytes {
 			continue
 		}
-		if strings.HasPrefix(v, "wss:") && !sockets {
+		m := domainPattern.FindStringSubmatch(v)
+		if m == nil || !slices.Contains(schemes, m[1]) {
 			continue
 		}
 		out = append(out, v)
@@ -52,28 +66,28 @@ func domains(vs []string, sockets bool) []string {
 // policy is the CSP an app's page runs under, as the spec has it: its own
 // inline script and style, and the domains it declared, nothing else; no
 // plugins or forms; framed by the dashboard alone.
-func policy(d declared, frameBy string) string {
-	or := func(vs []string, none string) string {
+func policy(d declared, dashboard string) string {
+	orNone := func(vs []string, none string) string {
 		if len(vs) == 0 {
 			return none
 		}
 		return strings.Join(vs, " ")
 	}
-	with := func(base string, vs []string) string {
+	sources := func(base string, vs []string) string {
 		return strings.Join(append([]string{base}, vs...), " ")
 	}
 	return strings.Join([]string{
 		"default-src 'none'",
-		with("script-src 'self' 'unsafe-inline'", d.resource),
-		with("style-src 'self' 'unsafe-inline'", d.resource),
-		with("img-src 'self' data:", d.resource),
-		with("font-src 'self'", d.resource),
-		with("media-src 'self' data:", d.resource),
-		"connect-src " + or(d.connect, "'none'"),
-		"frame-src " + or(d.frame, "'none'"),
-		"base-uri " + or(d.baseURI, "'self'"),
+		sources("script-src 'self' 'unsafe-inline'", d.resource),
+		sources("style-src 'self' 'unsafe-inline'", d.resource),
+		sources("img-src 'self' data:", d.resource),
+		sources("font-src 'self'", d.resource),
+		sources("media-src 'self' data:", d.resource),
+		"connect-src " + orNone(d.connect, "'none'"),
+		"frame-src " + orNone(d.frame, "'none'"),
+		"base-uri " + orNone(d.baseURI, "'self'"),
 		"object-src 'none'",
 		"form-action 'none'",
-		"frame-ancestors " + frameBy,
+		"frame-ancestors " + dashboard,
 	}, "; ")
 }

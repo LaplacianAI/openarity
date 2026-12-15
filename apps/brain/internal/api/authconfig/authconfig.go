@@ -3,7 +3,6 @@ package authconfig
 import (
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
@@ -18,7 +17,7 @@ func describe(cfg *config.Config) authConfigResponse {
 	response := authConfigResponse{
 		Environment:      cfg.Environment,
 		DevTokenAccepted: cfg.DevToken != "" && cfg.Environment == config.EnvironmentDevelopment,
-		AppsOrigin:       strings.TrimSuffix(cfg.AppsOrigin, "/"),
+		AppsOrigin:       appsOrigin(cfg.AppsOrigin),
 	}
 
 	if cfg.OIDCEnabled {
@@ -29,6 +28,15 @@ func describe(cfg *config.Config) authConfigResponse {
 	}
 
 	return response
+}
+
+// appsOrigin is the apps origin as a browser names it, which the dashboard
+// compares a frame's messages with; empty while apps are off.
+func appsOrigin(v string) string {
+	if v == "" {
+		return ""
+	}
+	return config.CanonicalOrigin(v)
 }
 
 func New(logger *slog.Logger, cfg *config.Config) *api.Router {
