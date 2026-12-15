@@ -212,8 +212,8 @@ func TestACountedStreamAfterARetryRemembersTheRetriedView(t *testing.T) {
 	if _, err := drain(open(t, r, t.Context())); err != nil {
 		t.Fatalf("drain = %v", err)
 	}
-	if r.client.base != 77 || r.client.baseLen != len(o.asked[1].Messages) {
+	if r.client.meter.base != 77 || r.client.meter.baseLen != len(o.asked[1].Messages) {
 		t.Fatalf("base %d, baseLen %d; want 77 and %d (the retried view)",
-			r.client.base, r.client.baseLen, len(o.asked[1].Messages))
+			r.client.meter.base, r.client.meter.baseLen, len(o.asked[1].Messages))
 	}
 }

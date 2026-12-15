@@ -25,7 +25,10 @@ func (c *compactingClient) Stream(ctx context.Context, req Request) (Stream, err
 		return nil, err
 	}
 	o := &overflowStream{inner: s, again: again}
-	return &countingStream{inner: o, count: func(u Usage) { c.measured(u.InputTokens, sent) }}, nil
+	// sent is read when the stream ends, after again may have replaced its
+	// messages, so what is measured is what this stream was asked with. A
+	// stream that breaks before its end reports nothing and changes nothing.
+	return &countingStream{inner: o, count: func(u Usage) { c.meter.observe(u.InputTokens, sent) }}, nil
 }
 
 // overflowStream asks again, once, when a stream's first read says the request
