@@ -486,7 +486,7 @@ func TestPostsAreBackfilledAndRollBack(t *testing.T) {
 	if _, err := p.UpTo(t.Context(), indexRepliesSession); err != nil {
 		t.Fatalf("UpTo(%d): %v", indexRepliesSession, err)
 	}
-	f := newStreamFixture(t, s)
+	f := rawStreamFixture(t, s)
 	root := rawRun(t, s, f.runFixture, "session:"+f.session.String())
 	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'running', worker = 'w1',
 		heartbeat_at = now(), started_at = now() WHERE id = $1`, root); err != nil {
@@ -565,5 +565,20 @@ func TestPostsAreBackfilledAndRollBack(t *testing.T) {
 	}
 	if got := read(); !slices.Equal(got, want) {
 		t.Errorf("migrated again = %q; want %q", got, want)
+	}
+}
+
+// rawStreamFixture is newStreamFixture for a migration test at an older
+// schema: the dashboard channel and the conversation are read and written
+// without the generated queries, which name every column of the newest one.
+func rawStreamFixture(t *testing.T, s *Store) streamFixture {
+	t.Helper()
+	team := mustCreate(t, s, "platform "+uuid.NewString()[:8])
+	ch := scalar[uuid.UUID](t, s, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'dashboard'`, team.ID)
+	session := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind)
+		VALUES ($1, $2, 'u:k', 'direct') RETURNING id`, team.ID, ch)
+	return streamFixture{
+		runFixture: runFixture{team: team.ID, session: session, agent: insertAgent(t, s, team.ID, "triage")},
+		channel:    ch,
 	}
 }
