@@ -22,6 +22,7 @@ const (
 	maxErrorBody   = 4 << 10
 	endEvent       = "end"
 	finishedEvent  = "finished"
+	waitingEvent   = "waiting"
 	unsetEventName = "message"
 )
 
@@ -90,12 +91,10 @@ type payload struct {
 	// A question the run asked its person.
 	Question string `json:"question"`
 
-	// A report read (reported) and a request put to the person for a run
-	// in the background (approval_prompted): the delegate's run, the call
-	// that started it, and the run that asks.
+	// A report read (reported): the delegate's run, and the call that
+	// started it.
 	RunID  string `json:"run_id"`
 	CallID string `json:"call_id"`
-	Run    string `json:"run"`
 }
 
 // sentFile is a file_sent event's file.
@@ -153,7 +152,7 @@ func followRun(ctx context.Context, opts *cli.Options, team, run uuid.UUID, team
 
 	stream := newFrames(res.Body)
 	last := ""
-	failure := ""
+	failure, waited := "", ""
 	for {
 		f, err := stream.next()
 		if err != nil {
@@ -179,8 +178,11 @@ func followRun(ctx context.Context, opts *cli.Options, team, run uuid.UUID, team
 
 		var p payload
 		_ = json.Unmarshal([]byte(f.data), &p)
-		if f.event == finishedEvent {
+		switch f.event {
+		case finishedEvent:
 			failure = p.Error
+		case waitingEvent:
+			waited = p.Reason
 		}
 
 		if shown != nil {
@@ -198,7 +200,7 @@ func followRun(ctx context.Context, opts *cli.Options, team, run uuid.UUID, team
 					return err
 				}
 			}
-			return ended(p.Status, failure, teamRef, run)
+			return ended(p.Status, failure, waited, teamRef, run)
 		}
 	}
 }
@@ -234,8 +236,9 @@ func resume(teamRef string, run uuid.UUID, last string) string {
 }
 
 // ended turns how the run finished into the exit status: a script that
-// follows a run is waiting to know whether it worked.
-func ended(status, failure, teamRef string, run uuid.UUID) error {
+// follows a run is waiting to know whether it worked. waited is the reason of
+// the run's last wait, if it waits.
+func ended(status, failure, waited, teamRef string, run uuid.UUID) error {
 	switch client.RunStatus(status) {
 	case client.RunStatusSucceeded:
 		return nil
@@ -249,8 +252,7 @@ func ended(status, failure, teamRef string, run uuid.UUID) error {
 	case client.RunStatusQueued, client.RunStatusRunning:
 		return fmt.Errorf("the stream ended with the run still %s", status)
 	case client.RunStatusWaiting:
-		return fmt.Errorf("the run is waiting for a person to answer — `oa approvals list %s --run %s` shows what",
-			teamRef, run)
+		return fmt.Errorf("the run is waiting %s — `%s` shows what", waitedFor(waited), waitedHow(waited, teamRef, run))
 	default:
 		return fmt.Errorf("the run ended with a status this oa does not know: %s", cli.Safe(status))
 	}

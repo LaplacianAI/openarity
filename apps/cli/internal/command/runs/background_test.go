@@ -57,7 +57,9 @@ func TestTheTranscriptShowsWorkInTheBackground(t *testing.T) {
 // Each wait says what it waits for.
 func TestEveryWaitSaysWhatItWaitsFor(t *testing.T) {
 	for reason, want := range map[string]string{
-		"approval":  "⏸ waiting for a person to answer",
+		"approval":  "⏸ waiting for a person's approval",
+		"":          "⏸ waiting for a person to answer",
+		"later":     "⏸ waiting for a person to answer",
 		"question":  "⏸ waiting for the person's answer",
 		"sandbox":   "⏸ waiting for room in the sandbox",
 		"delegates": "⏸ waiting for its delegates in the background",
@@ -112,5 +114,71 @@ func TestARunSaysItIsInTheBackgroundAndWhatItWaitsFor(t *testing.T) {
 				t.Errorf("background %v, waiting_for %v; want %v and %v", got["background"], got["waiting_for"], c.background, c.waiting)
 			}
 		})
+	}
+}
+
+// A stream that ends on a waiting run says what it waits for, there and in
+// the exit status, and points at what shows it: the requests for a wait a
+// person answers, the run for one none does. A reason this oa does not know,
+// or none, is a person's, as every wait once was.
+func TestAStreamEndingOnAWaitSaysWhatItWaitsFor(t *testing.T) {
+	approvals := "`oa approvals list platform --run " + runID + "`"
+	run := "`oa runs get platform " + runID + "`"
+	for _, c := range []struct{ reason, words, how string }{
+		{"approval", "for a person's approval", approvals},
+		{"question", "for the person's answer", run},
+		{"sandbox", "for room in the sandbox", run},
+		{"delegates", "for its delegates in the background", run},
+		{"later\u001b[31m", "for a person to answer", approvals},
+	} {
+		t.Run(c.reason, func(t *testing.T) {
+			stream := frameOf("1", "waiting", `{"reason":"`+c.reason+`"}`) + frameOf("", "end", `{"status":"waiting"}`)
+			routes := eventsRoute(http.StatusOK, stream)
+			routes["GET /teams/{id}/runs/{runID}"] = clitest.Reply{Status: http.StatusOK, Body: runJSON(runID, "waiting", "")}
+			clitest.Routes(t, routes)
+
+			out, err := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+			if err == nil || err.Error() != "the run is waiting "+c.words+" — "+c.how+" shows what" {
+				t.Errorf("err = %v; want it waiting %s, %s", err, c.words, c.how)
+			}
+			if !strings.Contains(out, "⏸ the run is waiting "+c.words) {
+				t.Errorf("the transcript does not end waiting %s:\n%s", c.words, out)
+			}
+			if strings.Contains(out, "\x1b[31m") {
+				t.Errorf("a reason's escape reached the screen:\n%q", out)
+			}
+
+			_, err = clitest.Execute(t, commands, "runs", "events", "platform", runID, "-o", "json")
+			if err == nil || !strings.Contains(err.Error(), c.words) {
+				t.Errorf("-o json: err = %v; want it waiting %s", err, c.words)
+			}
+		})
+	}
+}
+
+// A request or a report from a brain that did not name the delegate, or the
+// tool, still reads as a sentence.
+func TestARequestOrReportWithoutItsNamesStillReads(t *testing.T) {
+	clitest.Routes(t, sampleRoutes(
+		frameOf("1", "approval_prompted", `{"approval_id":"`+promptedInStream+`","run":"`+childInStream+`"}`)+
+			frameOf("2", "reported", `{"run_id":"`+childInStream+`"}`)+
+			frameOf("3", "finished", `{"status":"succeeded"}`)+
+			frameOf("", "end", `{"status":"succeeded"}`)))
+
+	out, err := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if err != nil {
+		t.Fatalf("runs events: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"? a delegate, in the background, needs approval\n",
+		"`oa approvals approve platform " + promptedInStream + "`",
+		"↩ read a delegate's report\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("transcript is missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "approval ·") || strings.Contains(out, "? ,") {
+		t.Errorf("a missing name left a gap:\n%s", out)
 	}
 }

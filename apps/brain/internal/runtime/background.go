@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,15 +30,30 @@ var errNoLife = errors.New("this worker cannot run delegates in the background: 
 // begun to stop: nothing would run it.
 var errStopping = errors.New("this worker is stopping: no delegate starts in the background now")
 
+// errLeftForAnother is a delegate written, then not run here because the
+// worker began to stop in between: its run stays running, and the worker that
+// carries its parent on carries it on too, so asking again would run it twice.
+var errLeftForAnother = errors.New("this delegate has started, but this worker is stopping: another carries it on " +
+	"and its report reaches you as it finishes. Do not ask for it again")
+
+// panicked is what a delegate in the background that panicked is failed
+// with; what it panicked with is logged, never kept on its run.
+const panicked = "the delegate stopped on an internal error"
+
 // mayRunInBackground is whether a delegate may start in the background now:
 // with a life to run on, and no drain begun.
 func (e *Executor) mayRunInBackground() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.admitLocked()
+}
+
+// admitLocked is mayRunInBackground with mu held.
+func (e *Executor) admitLocked() error {
 	if e.life == nil {
 		return errNoLife
 	}
-	e.closing.Lock()
-	defer e.closing.Unlock()
-	if e.closed || e.life.Err() != nil {
+	if e.draining || e.life.Err() != nil {
 		return errStopping
 	}
 	return nil
@@ -46,9 +62,9 @@ func (e *Executor) mayRunInBackground() error {
 // closeBackground stops new delegates from starting in the background, so a
 // drain can wait for the ones there are.
 func (e *Executor) closeBackground() {
-	e.closing.Lock()
-	defer e.closing.Unlock()
-	e.closed = true
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.draining = true
 }
 
 // WaitBackground waits for every delegate this executor runs in the
@@ -65,11 +81,19 @@ func (e *Executor) waitBackgroundFor(within time.Duration) bool {
 		e.background.Wait()
 		close(done)
 	}()
+	t := time.NewTimer(within)
+	defer t.Stop()
 	select {
 	case <-done:
 		return true
-	case <-time.After(within):
-		return false
+	case <-t.C:
+		// A wait already over when it began is no reason to say one stalled.
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
 	}
 }
 
@@ -79,14 +103,11 @@ func (e *Executor) waitBackgroundFor(within time.Duration) bool {
 // for it (wakeForReport). Its parent's call was answered with its start; its
 // report reaches the parent as a note (reportNotes).
 func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage) error {
-	if e.life == nil {
-		return errNoLife
-	}
-	e.closing.Lock()
-	defer e.closing.Unlock()
-	if e.closed || e.life.Err() != nil {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.admitLocked(); err != nil {
 		// Its row stays running: another worker carries it on.
-		return errStopping
+		return fmt.Errorf("%w: %w", errLeftForAnother, err)
 	}
 	var (
 		runCtx context.Context
@@ -101,14 +122,24 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 	go func() {
 		defer e.background.Done()
 		defer cancel()
-		// A panic here would take the worker with it; its row stays running
-		// for another worker to carry on, as a stop does.
+		// A panic here would take the worker with it. One inside hold fails
+		// the run, so it frees its place and its parent reads why; one after
+		// hold returned leaves a run already ended or parked.
+		held := false
 		defer func() {
-			if p := recover(); p != nil {
-				e.logger.ErrorContext(runCtx, "A delegate in the background panicked", "run", child.ID, "panic", p)
+			p := recover()
+			if p == nil {
+				return
+			}
+			e.logger.ErrorContext(runCtx, "A delegate in the background panicked",
+				"run", child.ID, "panic", p, "stack", string(debug.Stack()))
+			if !held {
+				e.failPanicked(runCtx, child, l)
 			}
 		}()
-		if err := e.hold(runCtx, child, l); err != nil {
+		err := e.hold(runCtx, child, l)
+		held = true
+		if err != nil {
 			// Its row stays running: a resume, or the sweep, carries it on.
 			e.logger.WarnContext(runCtx, "A delegate in the background stopped", "run", child.ID, "err", err)
 			return
@@ -116,6 +147,16 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 		e.wakeForReport(runCtx, child)
 	}()
 	return nil
+}
+
+// failPanicked fails child, which panicked while held, and wakes its parent
+// for the report that says so. One not failed is carried on by the sweep.
+func (e *Executor) failPanicked(ctx context.Context, child db.Run, l Lineage) {
+	if _, err := e.finish(ctx, child.ID, l.Worker, "failed", "", panicked); err != nil {
+		e.logger.WarnContext(ctx, "A delegate that panicked was not failed; the sweep carries it on", "run", child.ID, "err", err)
+		return
+	}
+	e.wakeForReport(ctx, child)
 }
 
 // wakeForReport queues child's parent again if it parked to wait for its

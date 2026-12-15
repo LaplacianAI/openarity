@@ -412,22 +412,40 @@ func parseRun(args []string) (uuid.UUID, error) {
 }
 
 // waitingWords says what a waiting run waits for, beside its status; empty
-// for a run not waiting, and a reason this oa does not know is shown as sent.
+// for a run not waiting.
 func waitingWords(why *string) string {
 	if why == nil {
 		return ""
 	}
-	switch *why {
-	case "approval":
+	return waitedFor(*why)
+}
+
+// waitedFor is what a run waiting for why waits for, in the words every
+// command shows it in. A reason this oa does not know, or none, as an older
+// brain sends, is a person's answer: what every wait once was.
+func waitedFor(why string) string {
+	switch why {
+	case string(client.RunWaitingForApproval):
 		return "for a person's approval"
-	case "question":
+	case string(client.RunWaitingForQuestion):
 		return "for the person's answer"
-	case "sandbox":
+	case string(client.RunWaitingForSandbox):
 		return "for room in the sandbox"
-	case "delegates":
+	case string(client.RunWaitingForDelegates):
 		return "for its delegates in the background"
 	}
-	return "for " + cli.Safe(*why)
+	return "for a person to answer"
+}
+
+// waitedHow is the command that shows what a run waiting for why waits on:
+// the requests a person may answer, or the run itself for a wait no person
+// answers.
+func waitedHow(why, teamRef string, run uuid.UUID) string {
+	switch why {
+	case string(client.RunWaitingForQuestion), string(client.RunWaitingForSandbox), string(client.RunWaitingForDelegates):
+		return "oa runs get " + teamRef + " " + run.String()
+	}
+	return "oa approvals list " + teamRef + " --run " + run.String()
 }
 
 // teamRef is the team as it was typed, for the command that reads a parent.

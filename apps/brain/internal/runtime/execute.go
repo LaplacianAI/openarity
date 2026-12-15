@@ -157,10 +157,10 @@ type Executor struct {
 	// in, which the job drains as the worker stops.
 	life       context.Context
 	background sync.WaitGroup
-	// closing guards background: once draining has begun no delegate is
-	// added, as a WaitGroup may not grow from zero while it is waited on.
-	closing sync.Mutex
-	closed  bool
+	// mu guards background: once draining has begun no delegate is added,
+	// as a WaitGroup may not grow from zero while it is waited on.
+	mu       sync.Mutex
+	draining bool
 }
 
 func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,

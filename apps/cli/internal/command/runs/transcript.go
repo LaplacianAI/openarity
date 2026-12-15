@@ -76,6 +76,8 @@ type transcript struct {
 	err     error
 
 	awaiting bool
+	// waited is the reason of the run's last wait, for how it ends.
+	waited   string
 	lastCall string
 	calls    map[string]string
 
@@ -211,7 +213,7 @@ func (t *transcript) event(f frame, p payload) error {
 		t.reportRead(p)
 	case "approval_decided":
 		t.approvalDecided(p)
-	case "waiting":
+	case waitingEvent:
 		t.waiting(p)
 	case "file_sent":
 		t.fileSent(p)
@@ -247,12 +249,7 @@ func (t *transcript) approvalRequested(p payload) {
 	if p.Summary != "" {
 		t.line(elbow + t.clipAfter(elbow, cli.Line(p.Summary)))
 	}
-	if p.Code != "" {
-		t.line(t.paint.muted(t.clip(underElbow + "reply " + cli.Line(p.Code) + " in chat")))
-	}
-	if p.ApprovalID != "" {
-		t.line(t.paint.muted(t.clip(underElbow + "`oa approvals approve " + cli.Line(t.team) + " " + cli.Line(p.ApprovalID) + "`")))
-	}
+	t.approvalHow(p)
 	if at, err := time.Parse(time.RFC3339, p.ExpiresAt); err == nil {
 		t.line(t.paint.muted(underElbow + "expires " + at.UTC().Format("2006-01-02 15:04 UTC")))
 	}
@@ -264,7 +261,21 @@ func (t *transcript) approvalRequested(p payload) {
 func (t *transcript) approvalPrompted(p payload) {
 	t.block()
 	t.settle()
-	t.line(t.paint.warn(t.clip("? " + cli.Line(p.Agent) + ", in the background, needs approval · " + cli.Line(p.Tool))))
+	who := cli.Line(p.Agent)
+	if who == "" {
+		who = "a delegate"
+	}
+	head := "? " + who + ", in the background, needs approval"
+	if tool := cli.Line(p.Tool); tool != "" {
+		head += " · " + tool
+	}
+	t.line(t.paint.warn(t.clip(head)))
+	t.approvalHow(p)
+}
+
+// approvalHow is how a request is answered: the four characters in a chat,
+// and the command.
+func (t *transcript) approvalHow(p payload) {
 	if p.Code != "" {
 		t.line(t.paint.muted(t.clip(underElbow + "reply " + cli.Line(p.Code) + " in chat")))
 	}
@@ -277,7 +288,11 @@ func (t *transcript) approvalPrompted(p payload) {
 // the background: which one, for which call, and where to read its run.
 func (t *transcript) reportRead(p payload) {
 	t.block()
-	line := "read " + cli.Line(p.Agent) + "'s report"
+	who := cli.Line(p.Agent)
+	if who == "" {
+		who = "a delegate"
+	}
+	line := "read " + who + "'s report"
 	if p.CallID != "" {
 		line += " (call " + cli.Line(p.CallID) + ")"
 	}
@@ -292,16 +307,8 @@ func (t *transcript) reportRead(p payload) {
 // answer is in.
 func (t *transcript) waiting(p payload) {
 	t.block()
-	switch p.Reason {
-	case "question":
-		t.line(t.paint.warn("⏸ waiting for the person's answer"))
-	case "sandbox":
-		t.line(t.paint.warn("⏸ waiting for room in the sandbox"))
-	case "delegates":
-		t.line(t.paint.warn("⏸ waiting for its delegates in the background"))
-	default:
-		t.line(t.paint.warn("⏸ waiting for a person to answer"))
-	}
+	t.waited = p.Reason
+	t.line(t.paint.warn("⏸ waiting " + waitedFor(p.Reason)))
 	for _, l := range answer(t.paint, p.Said) {
 		t.line(strings.TrimRight("  "+l, " "))
 	}
@@ -960,7 +967,7 @@ func (t *transcript) finish(status, failure string, run *client.Run, unread stri
 	case client.RunStatusQueued, client.RunStatusRunning:
 		t.line(t.paint.warn("? the stream ended with the run still " + status))
 	case client.RunStatusWaiting:
-		t.line(t.paint.warn("⏸ the run is waiting for a person to answer"))
+		t.line(t.paint.warn(t.clip("⏸ the run is waiting " + waitedFor(t.waited))))
 	default:
 		t.line(t.paint.warn(t.clip("? the run ended as " + cli.Line(status))))
 	}

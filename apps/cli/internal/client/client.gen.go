@@ -1370,10 +1370,11 @@ func (e RoomImage) Valid() bool {
 
 // Defines values for RunWaitingFor.
 const (
-	RunWaitingForApproval  RunWaitingFor = "approval"
-	RunWaitingForDelegates RunWaitingFor = "delegates"
-	RunWaitingForQuestion  RunWaitingFor = "question"
-	RunWaitingForSandbox   RunWaitingFor = "sandbox"
+	RunWaitingForApproval    RunWaitingFor = "approval"
+	RunWaitingForDelegates   RunWaitingFor = "delegates"
+	RunWaitingForLessThanNil RunWaitingFor = "<nil>"
+	RunWaitingForQuestion    RunWaitingFor = "question"
+	RunWaitingForSandbox     RunWaitingFor = "sandbox"
 )
 
 // Valid indicates whether the value is a known member of the RunWaitingFor enum.
@@ -1382,6 +1383,8 @@ func (e RunWaitingFor) Valid() bool {
 	case RunWaitingForApproval:
 		return true
 	case RunWaitingForDelegates:
+		return true
+	case RunWaitingForLessThanNil:
 		return true
 	case RunWaitingForQuestion:
 		return true
@@ -4689,9 +4692,10 @@ type Run struct {
 	StartedAt *time.Time `json:"started_at,omitempty" yaml:"started_at,omitempty"`
 
 	// Status Where a run stands. `queued` and `running` are live; `waiting` is a
-	// run that stopped for a person's answer or for room in the team's
-	// sandbox, holding nothing, and carries on when that comes; the other
-	// three are final.
+	// run that stopped for a person's answer, for room in the team's
+	// sandbox, or for its delegates working in the background, holding
+	// nothing, and carries on when that comes (`waiting_for` says which);
+	// the other three are final.
 	Status RunStatus `json:"status" yaml:"status"`
 
 	// TokenBudget The budget the run started with, its agent's or the deployment's default
@@ -4815,9 +4819,10 @@ type RunRequest struct {
 }
 
 // RunStatus Where a run stands. `queued` and `running` are live; `waiting` is a
-// run that stopped for a person's answer or for room in the team's
-// sandbox, holding nothing, and carries on when that comes; the other
-// three are final.
+// run that stopped for a person's answer, for room in the team's
+// sandbox, or for its delegates working in the background, holding
+// nothing, and carries on when that comes (`waiting_for` says which);
+// the other three are final.
 type RunStatus string
 
 // Said defines model for Said.

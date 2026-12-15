@@ -754,17 +754,20 @@ func TestTheRunIsReadAsItIs(t *testing.T) {
 	}
 	keys := map[string]any{}
 	_ = json.Unmarshal(rec.Body.Bytes(), &keys)
-	for _, k := range []string{
+	contract := []string{
 		"id", "session_id", "agent", "status", "input", "output", "error",
 		"input_tokens", "output_tokens", "spent", "token_budget", "created_at", "started_at", "finished_at",
 		"parent_run_id", "depth", "background", "waiting_for", "hub", "builder", "message_id", "delegates", "reply",
-	} {
+	}
+	for _, k := range contract {
 		if _, ok := keys[k]; !ok {
 			t.Errorf("the run has no %q", k)
 		}
 	}
-	if len(keys) != 23 {
-		t.Errorf("the run has %d fields, want the 23 in the contract", len(keys))
+	for k := range keys {
+		if !slices.Contains(contract, k) {
+			t.Errorf("the run has %q, which is not in the contract", k)
+		}
 	}
 	if keys["parent_run_id"] != nil || keys["depth"] != float64(0) {
 		t.Errorf("a top-level run says parent %v depth %v, want null and 0", keys["parent_run_id"], keys["depth"])
