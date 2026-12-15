@@ -59,11 +59,18 @@ func ResolveSender(
 }
 
 // CleanName is a name as a channel gives it, a sender's or a mention's,
-// made one to keep and show: what does not decode made a space, then a
-// db.Name, so it is on one line and holds nothing that hides text while a
-// joiner or a selector it is written with stays (a Persian "نیم‌رخ" keeps its
-// non-joiner); empty when nothing of it shows; at most displayNameMax
-// characters, never ending in a joiner the cut left with nothing to join.
+// made one to keep and show.
+//
+// What does not decode becomes a space, and the rest a db.Name: on one line,
+// nothing in it that hides text, a joiner or a selector it is written with
+// kept (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by db.Cut to
+// displayNameMax characters, so it never ends in a joiner left with nothing
+// to join. Blank is asked last, as the cut can leave only what shows as
+// nothing: such a name is empty, so a caller's word for nobody is used.
+//
+// Other characters that show as nothing, a zero-width space, stay. A name is
+// not who sent it, its ref is, and anyone can take any name written plainly,
+// so they let a stranger pass for nobody they could not pass for already.
 func CleanName(raw string) string {
 	cleaned := db.Name(strings.Map(func(r rune) rune {
 		if r == utf8.RuneError {
@@ -71,13 +78,9 @@ func CleanName(raw string) string {
 		}
 		return r
 	}, raw))
+	cleaned = strings.TrimRightFunc(db.Cut(cleaned, displayNameMax), unicode.IsSpace)
 	if db.Blank(cleaned) {
 		return ""
-	}
-	if utf8.RuneCountInString(cleaned) > displayNameMax {
-		cleaned = strings.TrimRightFunc(string([]rune(cleaned)[:displayNameMax]), func(r rune) bool {
-			return unicode.IsSpace(r) || r == '\u200d'
-		})
 	}
 	return cleaned
 }

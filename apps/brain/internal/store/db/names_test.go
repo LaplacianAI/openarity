@@ -1,6 +1,9 @@
 package db
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A name drops what hides text in it and keeps how it is written; what is
 // left of nothing is blank, and each kind of name says so its own way.
@@ -23,6 +26,14 @@ func TestNames(t *testing.T) {
 		{"\U000E0041\u202e", "", "unnamed", "someone"},
 		{"Y\u200bou", "Y\u200bou", "Y\u200bou", "Y\u200bou (a person)"},
 		{"Raj (agent)", "Raj (agent)", "Raj (agent)", "Raj (agent) (a person)"},
+		{"a\x05b\x1fc\u00a0d", "a b c d", "a b c d", "a b c d"},
+		{"\u180e", "\u180e", "unnamed", "someone"},
+		{"a\u061cb", "a\u061cb", "a\u061cb", "a\u061cb"},
+		{"a\U000E0080\U000E01F0\U000E0FFFb", "ab", "ab", "ab"},
+		{"x\U000E01EF", "x\U000E01EF", "x\U000E01EF", "x\U000E01EF"},
+		{"\ufe0fa", "a", "a", "a"},
+		{"a \ufe0f", "a", "a", "a"},
+		{"a" + strings.Repeat("\u200b\U000E0100", 3) + "b", "a\u200b\u200b\u200bb", "a\u200b\u200b\u200bb", "a\u200b\u200b\u200bb"},
 	} {
 		if got := Name(c.in); got != c.name {
 			t.Errorf("Name(%q) = %q, want %q", c.in, got, c.name)
@@ -70,6 +81,41 @@ func TestReadsAs(t *testing.T) {
 	} {
 		if got := ReadsAs(in); got != want {
 			t.Errorf("ReadsAs(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Cut leaves nothing at its end that joins nothing, and keeps a selector
+// with its character.
+func TestCut(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"abc", 3, "abc"},
+		{"abcd", 3, "abc"},
+		{"ab\u200dc", 3, "ab"},
+		{"ab\u200cc", 3, "ab"},
+		{"a\u200b\u200dbc", 3, "a"},
+		{"a\u2764\ufe0fb", 3, "a\u2764\ufe0f"},
+		{"\u200b\u200bab", 2, ""},
+	} {
+		if got := Cut(c.in, c.n); got != c.want {
+			t.Errorf("Cut(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+	}
+}
+
+// Shown is a Name, or nothing when nothing of it shows.
+func TestShown(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{"Raj\u202e": "Raj", "\u200b\U000E0041": "", " ": "", "a\nb": "a b"} {
+		if got := Shown(in); got != want {
+			t.Errorf("Shown(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

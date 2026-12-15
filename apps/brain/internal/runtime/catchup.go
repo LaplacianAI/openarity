@@ -204,8 +204,8 @@ func participantsText(who []db.ParticipantsRow) string {
 
 // participantName is how one participant is named: a person by
 // db.PersonName, an agent by db.AgentName, this run's own "(you)". Another
-// agent whose name reads as this one's form, "... (you)", is marked
-// "(agent)", as its lines are, so it never reads as this run's agent.
+// agent whose name reads as this one's forms, "you" or "... (you)", is
+// marked "(agent)", as its lines are, so it never reads as this run's agent.
 func participantName(w db.ParticipantsRow) string {
 	name := db.AgentName(w.Name)
 	switch {
@@ -213,7 +213,8 @@ func participantName(w db.ParticipantsRow) string {
 		return db.PersonName(w.Name)
 	case w.Mine:
 		return name + " (you)"
-	case strings.HasSuffix(db.ReadsAs(name), "(you)"):
+	}
+	if reads := db.ReadsAs(name); reads == "you" || strings.HasSuffix(reads, "(you)") {
 		return name + " (agent)"
 	}
 	return name

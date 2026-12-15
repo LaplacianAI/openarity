@@ -431,6 +431,72 @@ func TestACatchUpOfNoRunIsNothing(t *testing.T) {
 	}
 }
 
+// Two runs of the agent made at the same instant are ordered by id: the
+// later is caught up since the earlier, which is a window of nothing, and
+// the earlier has none before it.
+func TestACatchUpOrdersRunsMadeAtOneInstantById(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "Priya", "", "before both")
+	a := createRun(t, s, f.runFixture)
+	worked(t, s, a.ID, "w1")
+	f.ended(t, s, a, "w1", "succeeded", "done")
+	b := createRun(t, s, f.runFixture)
+	worked(t, s, b.ID, "w2")
+	f.ended(t, s, b, "w2", "succeeded", "done")
+	if _, err := s.pool.Exec(t.Context(), `
+		UPDATE runs SET created_at = '2030-01-01 00:00:00+00' WHERE id = ANY($1::uuid[]);
+	`, []uuid.UUID{a.ID, b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `
+		UPDATE messages SET received_at = '2029-12-31 23:59:59+00' WHERE session_id = $1`, f.session); err != nil {
+		t.Fatal(err)
+	}
+	first, later := a, b
+	if later.ID.String() < first.ID.String() {
+		first, later = later, first
+	}
+	if got, total := catchUpOf(t, s, later.ID); len(got) != 0 || total != 0 {
+		t.Errorf("the later run's catch-up = %q (total %d), want nothing", got, total)
+	}
+	if got, _ := catchUpOf(t, s, first.ID); !slices.Equal(got, []string{"Priya: before both"}) {
+		t.Errorf("the earlier run's catch-up = %q, want the whole conversation", got)
+	}
+}
+
+// A run that is not there has nobody in its conversation, and asking is no
+// error.
+func TestParticipantsOfNoRunIsNobody(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: uuid.New(), PerKind: 20, Window: 5000})
+	if err != nil || len(rows) != 0 {
+		t.Errorf("Participants = %v, %v; want none and no error", rows, err)
+	}
+}
+
+// A name keeps how it was written through the store: the catch-up and who
+// is here read it back with its non-joiner.
+func TestACatchUpReadsANameAsItWasStored(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "نیم\u200cرخ", "", "salaam")
+	r := createRun(t, s, f.runFixture)
+	if got, _ := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"نیم\u200cرخ: salaam"}) {
+		t.Errorf("catch-up = %q, want the name with its non-joiner", got)
+	}
+	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: r.ID, PerKind: 20, Window: 5000})
+	if err != nil || len(rows) != 1 || rows[0].Name != "نیم\u200cرخ" {
+		t.Errorf("Participants = %+v, %v; want the name with its non-joiner", rows, err)
+	}
+}
+
 // At most 400 rows come back, the newest, and total says how many there are.
 func TestACatchUpReturnsTheNewest400AndHowManyThereAre(t *testing.T) {
 	t.Parallel()

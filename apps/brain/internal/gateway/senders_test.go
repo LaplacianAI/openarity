@@ -325,6 +325,64 @@ func TestCleanNameOfNothingShownIsEmpty(t *testing.T) {
 	}
 }
 
+// The cut can leave only what shows as nothing, and such a name is empty
+// too, so a caller's word for nobody is used.
+func TestCleanNameCutToNothingIsEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, x := range []string{"\u200b", "\u200d", "\u2060", "\u2800", "\ufeff"} {
+		if got := CleanName(strings.Repeat(x, displayNameMax) + "abc"); got != "" {
+			t.Errorf("CleanName(%U x %d + abc) = %q, want empty", []rune(x)[0], displayNameMax, got)
+		}
+	}
+}
+
+// A cut leaves no joiner or non-joiner with nothing after it.
+func TestCleanNameCutLeavesNoJoiner(t *testing.T) {
+	t.Parallel()
+
+	for _, j := range []string{"\u200c", "\u200d"} {
+		raw := strings.Repeat("a", displayNameMax-1) + j + "b"
+		if got := CleanName(raw); got != strings.Repeat("a", displayNameMax-1) {
+			t.Errorf("CleanName cut %U to %q", []rune(j)[0], got)
+		}
+	}
+}
+
+// What CleanName keeps, it keeps when asked again: a stored name cleaned
+// once more where it is sent is the same name.
+func TestCleanNameTwiceIsCleanNameOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		"Ali\u200bce", "Ali\u00adce", "Ali\u2060ce", "alice\u202egnitekram", "  نیم\u200cرخ  ",
+		strings.Repeat("é", 100), "a\ufe0f\ufe0f b", "Asha\x00Menon", strings.Repeat("a", 63) + " \u200db",
+	} {
+		once := CleanName(raw)
+		if twice := CleanName(once); twice != once {
+			t.Errorf("CleanName(%q) = %q, and again %q", raw, once, twice)
+		}
+	}
+}
+
+// What shows as nothing inside a name stays, as the name was written, and
+// removing a direction override joins what was either side of it.
+func TestCleanNameKeepsWhatShowsAsNothingInside(t *testing.T) {
+	t.Parallel()
+
+	for raw, want := range map[string]string{
+		"Ali\u200bce":           "Ali\u200bce",
+		"Ali\u00adce":           "Ali\u00adce",
+		"Ali\u2060ce":           "Ali\u2060ce",
+		"alice\u202egnitekram":  "alicegnitekram",
+		"alice \u2066x\u2069 b": "alice x b",
+	} {
+		if got := CleanName(raw); got != want {
+			t.Errorf("CleanName(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
 // Clipping on bytes would split a multi-byte character and render as U+FFFD —
 // a different string from the one that was sent, shown to somebody deciding
 // whether it is a person they recognise.

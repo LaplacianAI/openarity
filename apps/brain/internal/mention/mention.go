@@ -44,13 +44,10 @@ type Named struct {
 type Mentions []Named
 
 // shown is what a model reads in place of the token. The name is shown as
-// db.Name has it, whenever it was kept: on one line, nothing in it that
-// hides text.
+// db.Shown has it, whenever it was kept: on one line, nothing in it that
+// hides text, none when nothing of it shows.
 func (n Named) shown() string {
-	name := db.Name(n.Name)
-	if db.Blank(name) {
-		name = ""
-	}
+	name := db.Shown(n.Name)
 	switch {
 	case n.Self:
 		return "you"
