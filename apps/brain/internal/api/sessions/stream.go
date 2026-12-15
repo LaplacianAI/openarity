@@ -34,9 +34,9 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 	}
 	log := sessionLog{store: h.store, session: session.ID}
 	// A client sees an event too long to send only as a gap, so it is logged
-	// here, where its kind and size are known: once by this process, though
-	// every client of the conversation, and every reconnect from before it,
-	// passes it over.
+	// here, where its kind and size are known: once, though every client of
+	// the conversation, and every reconnect from before it, passes it over
+	// (again only after this process's record of them is cleared).
 	skip := func(env stream.Envelope, err error) {
 		if !h.skips.add(session.ID, env.Seq) {
 			return
@@ -259,10 +259,10 @@ func decode[T stream.Event](payload []byte) (T, error) {
 	return e, err
 }
 
-// loggedSkips is the events already logged as too long to send, so each is
-// logged once by this process, whichever client passes it over. It forgets
-// them all at maxLoggedSkips, which bounds it at the cost of a line logged
-// again. The zero value is ready to use.
+// loggedSkips is the events this process has logged as too long to send, so
+// each is logged once, whichever client passes it over. It forgets them all
+// at maxLoggedSkips, so an event logged before then may be logged again. The
+// zero value is ready to use.
 type loggedSkips struct {
 	mu   sync.Mutex
 	seen map[skippedEvent]struct{}

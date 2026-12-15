@@ -325,9 +325,9 @@ func (f *fakeAuthz) CanInAnyTeam(context.Context, *auth.User, authz.Action) (boo
 type fixture struct {
 	// logger is the handler's, discarded unless a test sets it.
 	logger *slog.Logger
-	// srv is the server follow streams from, made at its first call, so
-	// later calls are other clients of the same handler. It takes logger as
-	// it is then: a test sets logger before it first follows.
+	// srv is the server follow streams from, so later calls are other
+	// clients of the same handler. It is built at the first call with logger
+	// as it is then, so a test sets logger first.
 	srv       *httptest.Server
 	teamID    uuid.UUID
 	channelID uuid.UUID

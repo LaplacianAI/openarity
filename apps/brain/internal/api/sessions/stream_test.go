@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -375,7 +376,7 @@ func TestAnEventTooLongToSendIsPassedOverAndLogged(t *testing.T) {
 	}
 
 	// A second client, or the first one reconnecting, passes it over too,
-	// and it is not said again.
+	// and it is not logged again.
 	if again := f.follow(t, "", 1); again[0].Seq != 2 {
 		t.Fatalf("the second client read event %d, want 2", again[0].Seq)
 	}
@@ -390,7 +391,7 @@ func TestASkippedEventIsLoggedOnce(t *testing.T) {
 	var l loggedSkips
 	a, b := uuid.New(), uuid.New()
 	if !l.add(a, 1) || l.add(a, 1) {
-		t.Fatal("event 1 was not new exactly once")
+		t.Fatal("event 1 was not new the first time, or was new again the second")
 	}
 	if !l.add(a, 2) || !l.add(b, 1) {
 		t.Fatal("another event, or the same seq in another session, was taken as logged")
@@ -411,20 +412,17 @@ func TestASkippedEventIsLoggedOnceByConcurrentClients(t *testing.T) {
 	var l loggedSkips
 	session := uuid.New()
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	logged := 0
+	var logged atomic.Int32
 	for range 16 {
 		wg.Go(func() {
 			if l.add(session, 1) {
-				mu.Lock()
-				logged++
-				mu.Unlock()
+				logged.Add(1)
 			}
 		})
 	}
 	wg.Wait()
-	if logged != 1 {
-		t.Errorf("logged %d times, want once", logged)
+	if n := logged.Load(); n != 1 {
+		t.Errorf("logged %d times, want once", n)
 	}
 }
 

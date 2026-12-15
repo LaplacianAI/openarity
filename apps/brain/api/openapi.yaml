@@ -1502,7 +1502,7 @@ paths:
         conversation until the client leaves, with a `: keep-alive` comment
         every 15 seconds while nothing happens. An event whose encoded line
         would be 24 MiB or more is passed over: `: event N too long to send`
-        stands in its place, with no `id`, and the server logs it.
+        stands in its place, with no `id`.
 
         Visible where the conversation is.
       parameters:
