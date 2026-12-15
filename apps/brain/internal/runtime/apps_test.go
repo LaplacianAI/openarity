@@ -367,7 +367,7 @@ func TestANULInACallsAnswerIsShownAsAReplacement(t *testing.T) {
 	}
 }
 
-func TestNoNULLeavesEverythingElseAsItWas(t *testing.T) {
+func TestJSONWithoutNULLeavesEverythingElseAsItWas(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
 		`{"a":"x\u0000y"}`:   `{"a":"x\ufffdy"}`,
@@ -378,8 +378,8 @@ func TestNoNULLeavesEverythingElseAsItWas(t *testing.T) {
 		`{"a":"plain"}`:      `{"a":"plain"}`,
 		``:                   ``,
 	} {
-		if got := string(noNUL(json.RawMessage(in))); got != want {
-			t.Errorf("noNUL(%s) = %s, want %s", in, got, want)
+		if got := string(jsonWithoutNUL(json.RawMessage(in))); got != want {
+			t.Errorf("jsonWithoutNUL(%s) = %s, want %s", in, got, want)
 		}
 	}
 }

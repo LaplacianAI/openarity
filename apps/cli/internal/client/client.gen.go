@@ -8983,7 +8983,7 @@ type ClientInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// anything else is checked. The pace is kept by each process serving
+	// the app, its server or its tool are read. The pace is kept by each process serving
 	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
@@ -9022,7 +9022,7 @@ type ClientInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// anything else is checked. The pace is kept by each process serving
+	// the app, its server or its tool are read. The pace is kept by each process serving
 	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
@@ -13109,7 +13109,7 @@ func (c *Client) GetSession(ctx context.Context, id TeamID, sessionID openapi_ty
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// anything else is checked. The pace is kept by each process serving
+// the app, its server or its tool are read. The pace is kept by each process serving
 // the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
@@ -13158,7 +13158,7 @@ func (c *Client) CallSessionAppWithBody(ctx context.Context, id TeamID, sessionI
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// anything else is checked. The pace is kept by each process serving
+// the app, its server or its tool are read. The pace is kept by each process serving
 // the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
@@ -23721,7 +23721,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// anything else is checked. The pace is kept by each process serving
+	// the app, its server or its tool are read. The pace is kept by each process serving
 	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
@@ -23760,7 +23760,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// anything else is checked. The pace is kept by each process serving
+	// the app, its server or its tool are read. The pace is kept by each process serving
 	// the API, so with several a conversation may go a little faster.
 	//
 	// Every call made is an `app_called` event on the conversation's
@@ -29301,7 +29301,8 @@ func (r CallSessionAppResponse) ContentType() string {
 
 // GetSessionAppPageResponse200Headers the declared response headers of an HTTP 200 response for GetSessionAppPage
 type GetSessionAppPageResponse200Headers struct {
-	ETag *string
+	CacheControl *string
+	ETag         *string
 }
 
 // GetSessionAppPageResponse304Headers the declared response headers of an HTTP 304 response for GetSessionAppPage
@@ -33902,7 +33903,7 @@ func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, id Tea
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// anything else is checked. The pace is kept by each process serving
+// the app, its server or its tool are read. The pace is kept by each process serving
 // the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
@@ -33947,7 +33948,7 @@ func (c *ClientWithResponses) CallSessionAppWithBodyWithResponse(ctx context.Con
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// anything else is checked. The pace is kept by each process serving
+// the app, its server or its tool are read. The pace is kept by each process serving
 // the API, so with several a conversation may go a little faster.
 //
 // Every call made is an `app_called` event on the conversation's
@@ -38737,6 +38738,13 @@ func ParseGetSessionAppPageResponse(rsp *http.Response) (*GetSessionAppPageRespo
 	switch {
 	case rsp.StatusCode == 200:
 		var headers GetSessionAppPageResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
 		if values := rsp.Header.Values("ETag"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

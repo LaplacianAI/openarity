@@ -61,16 +61,24 @@ type AppRefused struct{ Reason string }
 
 func (e *AppRefused) Error() string { return e.Reason }
 
-// AppBusy is a call past the pace a conversation's apps are held to, and
-// how long until the next would be within it.
-type AppBusy struct{ Wait time.Duration }
+// AppBusy is a call past the pace a conversation's apps are held to: why,
+// in words for the person, and how long until the next would be within it.
+type AppBusy struct {
+	Wait   time.Duration
+	Reason string
+}
 
-func (e *AppBusy) Error() string { return "this conversation's apps are calling too often" }
+func (e *AppBusy) Error() string { return e.Reason }
 
 // retryAfter is Wait in whole seconds, rounded up, one at least.
 func (e *AppBusy) retryAfter() string {
 	return strconv.Itoa(max(1, int(math.Ceil(e.Wait.Seconds()))))
 }
+
+// AppCallWindow is the longest an app's call waits on its server, its
+// connection (30 s) then its tool (5 minutes), as the runtime holds them:
+// cmd/brain pins the two alike.
+const AppCallWindow = 30*time.Second + 5*time.Minute
 
 // AppRef is the ref an app event is named by on the stream, and asked for
 // by: where it was written, <run id>:<seq>, as a surface is.
@@ -119,50 +127,25 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, seq, ok := appRef(w, r)
+	e, ok := h.shownApp(w, r, teamID, session)
 	if !ok {
-		return
-	}
-	row, err := h.store.GetAppEvent(r.Context(), db.GetAppEventParams{RunID: run, Seq: seq, SessionID: session.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read the app", err)
-		return
-	}
-	var e struct {
-		stream.App
-		ServerID uuid.UUID `json:"server_id"`
-	}
-	if err := json.Unmarshal(row.Payload, &e); err != nil {
-		api.Fail(w, h.logger, u, "failed to read the app", err)
-		return
-	}
-	// A server deleted, or its apps turned off, shows no page: every app
-	// already shown refuses its calls too.
-	server, err := h.store.GetMCPServer(r.Context(), e.ServerID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (server.TeamID != teamID || !server.Apps)) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read the app's server", err)
 		return
 	}
 	key := db.GetAppPageParams{TeamID: teamID, Sha256: e.Page}
 	etag := `"` + e.Page + `"`
+	touched := false
 	// Every If-None-Match line, as a client may send the list in several.
 	if etagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), etag) {
 		// Had, if it is still kept. One the cleanup deleted, or not known
 		// to be kept, is read whole below: not found, its app shows its
 		// call's words.
-		if kept, err := h.touchAppPage(r.Context(), key); err == nil && kept {
+		kept, err := h.touchAppPage(r.Context(), key)
+		if err == nil && kept {
 			cachedPage(w, etag)
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
+		touched = true
 	}
 	html, err := h.store.GetAppPage(r.Context(), key)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -173,9 +156,54 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, u, "failed to read the app's page", err)
 		return
 	}
-	_, _ = h.touchAppPage(r.Context(), key)
+	if !touched {
+		_, _ = h.touchAppPage(r.Context(), key)
+	}
 	cachedPage(w, etag)
 	api.WriteJSON(w, h.logger, http.StatusOK, appPageBody{HTML: html, CSP: e.CSP, Page: e.Page})
+}
+
+// shownApp is the app event the request's ref names in session, while its
+// server is the team's and its apps are on, or false with the refusal
+// written: a ref not one is 400, and the rest not found. A server deleted,
+// or its apps turned off, shows no page, as every app already shown refuses
+// its calls (the runtime's AppCaller says why there; a page has nobody to
+// tell).
+func (h *handler) shownApp(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, session db.Session) (stream.App, bool) {
+	u := api.Caller(r)
+	run, seq, ok := appRef(w, r)
+	if !ok {
+		return stream.App{}, false
+	}
+	notFound := func() (stream.App, bool) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return stream.App{}, false
+	}
+	row, err := h.store.GetAppEvent(r.Context(), db.GetAppEventParams{RunID: run, Seq: seq, SessionID: session.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound()
+	}
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read the app's event", err)
+		return stream.App{}, false
+	}
+	var e struct {
+		stream.App
+		ServerID uuid.UUID `json:"server_id"`
+	}
+	if err := json.Unmarshal(row.Payload, &e); err != nil {
+		api.Fail(w, h.logger, u, "failed to decode the app's event", err)
+		return stream.App{}, false
+	}
+	server, err := h.store.GetMCPServer(r.Context(), e.ServerID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (server.TeamID != teamID || !server.Apps)) {
+		return notFound()
+	}
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read the app's server", err)
+		return stream.App{}, false
+	}
+	return e.App, true
 }
 
 // cachedPage is how a page may be kept: by its hash, which it never
@@ -247,10 +275,15 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
+	// The call may outlast the server's write timeout: were its answer cut
+	// after it was made and recorded, a retry would make it twice. Held for
+	// the call, then a fresh budget to write whatever it came to.
+	api.ExtendWriteDeadline(w, r, h.logger, AppCallWindow+api.WriteBudget)
 	raw, err := h.apps.Call(r.Context(), AppCall{
 		TeamID: teamID, SessionID: session.ID, RunID: run, Seq: seq, Ref: AppRef(run, seq),
 		By: u.ID, Tool: req.Name, Arguments: req.Arguments, Consent: req.Consent,
 	})
+	api.ExtendWriteDeadline(w, r, h.logger, api.WriteBudget)
 	var refused *AppRefused
 	var busy *AppBusy
 	switch {

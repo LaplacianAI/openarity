@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -20,7 +19,8 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
-// What an app's call is refused with, before its server is called.
+// What an app's call ends with when it is not answered: refused before its
+// server is asked (all but ErrAppCallFailed), or not answered by it.
 var (
 	// ErrAppGone is a ref that names no app in the conversation, or one
 	// whose server has since been deleted.
@@ -41,26 +41,31 @@ var (
 	ErrConsentRequired = errors.New("consent_required")
 	// ErrAppCallFailed is a call the server did not answer.
 	ErrAppCallFailed = errors.New("the server did not answer the call")
-	// ErrAppBusy is a call past the conversation's pace, an *AppBusyError
-	// saying how long to wait.
-	ErrAppBusy = errors.New("this conversation's apps are calling too often")
 )
 
-// AppBusyError is a call past its conversation's pace, and how long until
-// the next would be within it.
-type AppBusyError struct{ Wait time.Duration }
+// AppBusyError is a call past its conversation's pace: one too many in
+// progress, or too many lately; and how long until the next would be
+// within it.
+type AppBusyError struct {
+	Wait       time.Duration
+	InProgress bool
+}
 
-func (e *AppBusyError) Error() string        { return ErrAppBusy.Error() }
-func (e *AppBusyError) Is(target error) bool { return target == ErrAppBusy }
+func (e *AppBusyError) Error() string {
+	if e.InProgress {
+		return fmt.Sprintf("this conversation's apps have %d calls in progress; wait for one to end", appCallsInProgress)
+	}
+	return "this conversation's apps are calling too often"
+}
 
-// How often a conversation's apps may call their servers, in each process
-// that serves the API: appCallBurst at once, then one every appCallEvery,
-// and appCallsAtOnce in progress at most, so a page that loops is slowed,
-// not its server flooded, and a slow server holds few calls open.
+// A conversation's apps' pace, kept by each process serving the API: up to
+// appCallBurst calls in a burst, then one every appCallEvery, and never
+// more than appCallsInProgress unanswered. A page that loops is slowed
+// rather than its server flooded, and a slow server holds few calls open.
 const (
-	appCallEvery   = time.Second
-	appCallBurst   = 20
-	appCallsAtOnce = 4
+	appCallEvery       = time.Second
+	appCallBurst       = 20
+	appCallsInProgress = 4
 	// appPaceIdle is how long a conversation's pace is kept unused, once
 	// paceKept conversations are; they are looked over at most every
 	// paceSweep.
@@ -68,6 +73,11 @@ const (
 	paceKept    = 1024
 	paceSweep   = time.Minute
 )
+
+// AppCallWindow is the longest an app's call waits on its server: the
+// connection opened, then the tool called. The API holds its answer open
+// this long; cmd/brain pins its copy to this one.
+const AppCallWindow = connectTimeout + toolCallTimeout
 
 // Consent is a person's yes to an app's call.
 type Consent string
@@ -97,14 +107,16 @@ type AppCall struct {
 	Consent Consent
 }
 
+// AppCallStore is what an app's call reads and writes: the app's event, its
+// server and tool, the team's settings and rules, the person's yes, and the
+// call's own record.
 type AppCallStore interface {
-	MemberRoles
+	TeamRules
 	TxStore
 	GetAppEvent(ctx context.Context, arg db.GetAppEventParams) (db.GetAppEventRow, error)
 	GetMCPServer(ctx context.Context, id uuid.UUID) (db.McpServer, error)
 	GetMCPToolByName(ctx context.Context, arg db.GetMCPToolByNameParams) (db.McpTool, error)
 	GetTeamSettings(ctx context.Context, teamID uuid.UUID) (db.TeamSetting, error)
-	ListApprovalRules(ctx context.Context, teamID uuid.UUID) ([]db.ApprovalRule, error)
 	HasAppGrant(ctx context.Context, arg db.HasAppGrantParams) (bool, error)
 	GrantApp(ctx context.Context, arg db.GrantAppParams) error
 }
@@ -117,10 +129,10 @@ type AppCaller struct {
 	logger *slog.Logger
 	// callTimeout is how long a call may take once its server is open.
 	callTimeout time.Duration
-	// dial has this process's one slot for reading a large answer, as a
-	// worker's runs share theirs: what bounds the memory a decoded answer
-	// takes, so one person's large answer holds another's, never two at
-	// once.
+	// dial has the API's own slot for reading a large answer, apart from a
+	// worker's runs' (a process serving both has two): what bounds the
+	// memory a decoded answer takes, so one person's large answer holds
+	// another's, never two at once.
 	dial dialer
 	pace *paces
 }
@@ -143,9 +155,9 @@ func NewAppCaller(s AppCallStore, m MCPClients, logger *slog.Logger) *AppCaller 
 // ErrAppCallFailed. A call made is answered even when it could not be
 // recorded: a person who retried it would make it twice.
 func (c *AppCaller) Call(ctx context.Context, call AppCall) (json.RawMessage, error) {
-	done, wait := c.pace.take(call.SessionID)
-	if done == nil {
-		return nil, &AppBusyError{Wait: wait}
+	done, busy := c.pace.take(call.SessionID)
+	if busy != nil {
+		return nil, busy
 	}
 	defer done()
 	server, tool, err := c.find(ctx, call)
@@ -219,7 +231,7 @@ func (c *AppCaller) findTool(ctx context.Context, server db.McpServer, name stri
 	if err != nil {
 		return db.McpTool{}, fmt.Errorf("reading the tool: %w", err)
 	}
-	if tool.UiVisibility != nil && !slices.Contains(tool.UiVisibility, discovery.VisibleToApp) {
+	if !discovery.OfferedToApp(tool.UiVisibility) {
 		return db.McpTool{}, ErrNotForApps
 	}
 	return tool, nil
@@ -335,10 +347,10 @@ func (c *AppCaller) record(ctx context.Context, call AppCall, status stream.AppS
 // of their calls are in progress, kept for those used in the last
 // appPaceIdle once more than paceKept are.
 type paces struct {
-	mu    sync.Mutex
-	now   func() time.Time
-	pace  map[uuid.UUID]*pace
-	swept time.Time
+	mu        sync.Mutex
+	now       func() time.Time
+	bySession map[uuid.UUID]*pace
+	swept     time.Time
 }
 
 type pace struct {
@@ -348,48 +360,50 @@ type pace struct {
 }
 
 func newPaces(now func() time.Time) *paces {
-	return &paces{now: now, pace: map[uuid.UUID]*pace{}}
+	return &paces{now: now, bySession: map[uuid.UUID]*pace{}}
 }
 
 // take begins a call of session's apps now, and returns its end; or, past
-// the pace, nil and how long until the next call would be within it.
-func (p *paces) take(session uuid.UUID) (done func(), wait time.Duration) {
+// the pace, why and how long until the next call would be within it.
+func (p *paces) take(session uuid.UUID) (done func(), busy *AppBusyError) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	p.forget(now)
-	q, ok := p.pace[session]
+	q, ok := p.bySession[session]
 	if !ok {
 		q = &pace{limit: rate.NewLimiter(rate.Every(appCallEvery), appCallBurst)}
-		p.pace[session] = q
+		p.bySession[session] = q
 	}
 	q.used = now
-	if q.calls >= appCallsAtOnce {
-		return nil, appCallEvery
+	if q.calls >= appCallsInProgress {
+		// A place frees when a call ends, which may be minutes: asked
+		// again each appCallEvery, at no cost but the pace's own lock.
+		return nil, &AppBusyError{Wait: appCallEvery, InProgress: true}
 	}
 	r := q.limit.ReserveN(now, 1)
 	if d := r.DelayFrom(now); d > 0 {
 		r.CancelAt(now)
-		return nil, d
+		return nil, &AppBusyError{Wait: d}
 	}
 	q.calls++
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		q.calls--
-	}, 0
+	}, nil
 }
 
 // forget drops the paces idle for appPaceIdle with no call in progress,
 // once paceKept are kept, looking at most every paceSweep.
 func (p *paces) forget(now time.Time) {
-	if len(p.pace) < paceKept || now.Sub(p.swept) < paceSweep {
+	if len(p.bySession) < paceKept || now.Sub(p.swept) < paceSweep {
 		return
 	}
 	p.swept = now
-	for id, q := range p.pace {
+	for id, q := range p.bySession {
 		if q.calls == 0 && now.Sub(q.used) > appPaceIdle {
-			delete(p.pace, id)
+			delete(p.bySession, id)
 		}
 	}
 }

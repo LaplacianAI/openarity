@@ -4,23 +4,35 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/middleware"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 type fakeAppCalls struct {
+	mu     sync.Mutex
 	got    []AppCall
 	answer json.RawMessage
 	err    error
+	// delay is how long a call takes.
+	delay time.Duration
 }
 
 func (f *fakeAppCalls) Call(_ context.Context, c AppCall) (json.RawMessage, error) {
+	time.Sleep(f.delay)
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.got = append(f.got, c)
 	return f.answer, f.err
 }
@@ -188,6 +200,9 @@ func TestAnAppsPageIsReadWholeWhenItsKeepIsNotKnown(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "a chart") {
 		t.Errorf("status %d, body %q; want the page", rec.Code, rec.Body)
 	}
+	if len(f.store.touched) != 1 {
+		t.Errorf("touched %d times, want once", len(f.store.touched))
+	}
 }
 
 // A page that could not be read carries no ETag or caching: a client keeps
@@ -226,6 +241,38 @@ func TestAnAppsPageHadIsKeptLongerThoughItsClientLeft(t *testing.T) {
 	}
 	if len(f.store.touched) != 1 || f.store.touchedDone {
 		t.Errorf("touched %d times, with an ended context %v; want once, live", len(f.store.touched), f.store.touchedDone)
+	}
+	if w := f.store.touchWithin; w <= pageTouchTime-time.Second || w > pageTouchTime {
+		t.Errorf("the touch was given %v, want %v", w, pageTouchTime)
+	}
+}
+
+// A call asked for in another team's conversation is refused, and none is
+// made. (Nobody signed in is the authentication middleware's 401, before
+// any route.)
+func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		path  func(f *fixture, ref string) string
+		setup func(f *fixture)
+		want  int
+	}{
+		{"another team's", func(f *fixture, ref string) string {
+			return "/teams/" + uuid.NewString() + "/sessions/" + f.sessionID.String() + "/apps/" + ref + "/calls"
+		}, func(*fixture) {}, http.StatusNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.dashboardSession()
+			ref := f.withApp(uuid.New())
+			calls := &fakeAppCalls{answer: json.RawMessage(`{}`)}
+			f.apps = calls
+			c.setup(f)
+			rec := f.do(t, http.MethodPost, c.path(f, ref), map[string]any{"name": "chart", "consent": "once"})
+			if rec.Code != c.want || len(calls.got) != 0 {
+				t.Errorf("status %d, %d calls made; want %d and none", rec.Code, len(calls.got), c.want)
+			}
+		})
 	}
 }
 
@@ -403,7 +450,7 @@ func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
 		"not yet":      {errors.Join(ErrConsentRequired, errors.New("x")), http.StatusConflict, "consent_required"},
 		"refused":      {&AppRefused{Reason: "this server's apps are turned off"}, http.StatusForbidden, "this server's apps are turned off"},
 		"not answered": {errors.Join(ErrAppUnanswered, errors.New("dial")), http.StatusBadGateway, "the server did not answer the call"},
-		"too often":    {&AppBusy{Wait: 2500 * time.Millisecond}, http.StatusTooManyRequests, "calling too often"},
+		"too often":    {&AppBusy{Wait: 2500 * time.Millisecond, Reason: "calling too often"}, http.StatusTooManyRequests, "calling too often"},
 		"broken":       {errors.New("the database went away"), http.StatusInternalServerError, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -448,5 +495,80 @@ func TestAnAppRefReadsBackOnlyAsWritten(t *testing.T) {
 		if _, _, ok := parseAppRef(bad); ok {
 			t.Errorf("%q read as a ref", bad)
 		}
+	}
+}
+
+// deadlines records how far each move of an answer's write deadline was,
+// from when it was made.
+type deadlines struct {
+	*httptest.ResponseRecorder
+	moves []time.Duration
+}
+
+func (d *deadlines) SetWriteDeadline(to time.Time) error {
+	d.moves = append(d.moves, time.Until(to))
+	return nil
+}
+
+// An app's call is held open for as long as it may take, and then given a
+// fresh budget to write its answer; a request refused before the call
+// keeps the server's own.
+func TestAnAppsCallIsHeldOpenAsLongAsItMayTake(t *testing.T) {
+	f := newFixture(t)
+	f.dashboardSession()
+	ref := f.withApp(uuid.New())
+	f.apps = &fakeAppCalls{answer: json.RawMessage(`{"content":[]}`)}
+
+	bad := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+	f.doTo(t, bad, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": ""}, nil)
+	if bad.Code != http.StatusBadRequest || len(bad.moves) != 0 {
+		t.Fatalf("a bad request: status %d, moved %d times; want 400 and none", bad.Code, len(bad.moves))
+	}
+
+	made := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+	f.doTo(t, made, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": "chart"}, nil)
+	if made.Code != http.StatusOK || len(made.moves) != 2 {
+		t.Fatalf("status %d, moved %d times; want 200 and twice", made.Code, len(made.moves))
+	}
+	if held, want := made.moves[0], AppCallWindow+api.WriteBudget; held <= want-time.Second || held > want {
+		t.Errorf("held for %v, want %v", held, want)
+	}
+	if then := made.moves[1]; then <= api.WriteBudget-time.Second || then > api.WriteBudget {
+		t.Errorf("then %v to write, want %v", then, api.WriteBudget)
+	}
+}
+
+// A call slower than the server's read and write timeouts is still
+// answered, through the request log as the server mounts its routes.
+func TestAnAppsCallSlowerThanTheServersTimeoutsIsAnswered(t *testing.T) {
+	f := newFixture(t)
+	f.dashboardSession()
+	ref := f.withApp(uuid.New())
+	f.apps = &fakeAppCalls{answer: json.RawMessage(`{"content":[{"type":"text","text":"ran"}]}`), delay: 300 * time.Millisecond}
+	caller := f.caller
+	srv := httptest.NewUnstartedServer(middleware.LogRequests(discardLogger())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.handler(t).ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), caller)))
+	})))
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Config.ReadTimeout = 100 * time.Millisecond
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+f.app(ref, "calls"), strings.NewReader(`{"name":"chart"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("the answer was cut off: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("the answer was cut off: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "ran") {
+		t.Errorf("status %d, body %q; want the answer", resp.StatusCode, body)
 	}
 }

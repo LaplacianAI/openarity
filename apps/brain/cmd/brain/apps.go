@@ -25,6 +25,10 @@ func (a appCalls) Call(ctx context.Context, c sessions.AppCall) (json.RawMessage
 
 // named is err in the sessions API's words, where it has one.
 func named(err error) error {
+	var busy *runtime.AppBusyError
+	if errors.As(err, &busy) {
+		return &sessions.AppBusy{Wait: busy.Wait, Reason: busy.Error()}
+	}
 	switch {
 	case errors.Is(err, runtime.ErrAppGone):
 		return errors.Join(sessions.ErrAppGone, err)
@@ -33,12 +37,6 @@ func named(err error) error {
 	case errors.Is(err, runtime.ErrAppsOff), errors.Is(err, runtime.ErrNotForApps),
 		errors.Is(err, runtime.ErrAppDenied), errors.Is(err, runtime.ErrAppNeedsOther):
 		return &sessions.AppRefused{Reason: err.Error()}
-	case errors.Is(err, runtime.ErrAppBusy):
-		var busy *runtime.AppBusyError
-		if !errors.As(err, &busy) {
-			busy = &runtime.AppBusyError{}
-		}
-		return &sessions.AppBusy{Wait: busy.Wait}
 	case errors.Is(err, runtime.ErrAppCallFailed):
 		return errors.Join(sessions.ErrAppUnanswered, err)
 	}

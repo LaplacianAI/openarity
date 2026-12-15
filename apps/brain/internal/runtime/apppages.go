@@ -23,12 +23,13 @@ const (
 	// is kept. Past it, an app shown that long ago draws its call's words
 	// alone, as a page that could not be read does.
 	AppPagesKeep = 30 * 24 * time.Hour
-	// A batch of pages is up to 1 GB at 2 MB a page; a day's work stops at
-	// 100,000 pages, and the rest waits for the next.
+	// Pages deleted a statement at a time (up to 1 GB at 2 MB a page), and
+	// statements a day: past 100,000 pages, the rest wait for tomorrow.
 	appPagesBatch      = 500
 	appPagesMaxBatches = 200
 )
 
+// AppPagesStore is what the page job deletes from.
 type AppPagesStore interface {
 	DeleteUnreadAppPages(ctx context.Context, arg db.DeleteUnreadAppPagesParams) (int64, error)
 }

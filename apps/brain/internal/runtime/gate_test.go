@@ -421,9 +421,21 @@ func TestAFailedRequestLeavesTheGateFree(t *testing.T) {
 // calls it, and classed by its hints and the server's trust in them.
 func TestAServersToolIsNamedForItsRulesByItsServer(t *testing.T) {
 	t.Parallel()
-	s := db.McpServer{Name: "charts", Bare: true}
-	at := mcpTarget(s, "draw", []byte(`{"readOnlyHint":true}`))
-	if at.name != "charts__draw" || at.server != "charts" || at.class != approval.ClassOf([]byte(`{"readOnlyHint":true}`), s.TrustHints) {
-		t.Errorf("target %+v", at)
+	read := []byte(`{"readOnlyHint":true}`)
+	for _, c := range []struct {
+		trusted bool
+		hints   []byte
+		want    approval.Class
+	}{
+		{true, read, approval.Read},
+		{true, []byte(`{"destructiveHint":false}`), approval.Write},
+		{false, read, approval.Destructive},
+		{true, nil, approval.Destructive},
+	} {
+		s := db.McpServer{Name: "charts", Bare: true, TrustHints: c.trusted}
+		at := mcpTarget(s, "draw", c.hints)
+		if at.name != "charts__draw" || at.server != "charts" || at.class != c.want {
+			t.Errorf("trusted %v, hints %s: target %+v, want charts__draw of charts, %s", c.trusted, c.hints, at, c.want)
+		}
 	}
 }

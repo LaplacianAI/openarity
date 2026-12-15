@@ -240,7 +240,9 @@ func (p *Projector) tool(ctx context.Context, team, id uuid.UUID) error {
 
 	row, err := p.store.GetMCPTool(ctx, id)
 	// A tool only an app calls is never a run's, so the graph holds no node
-	// for it: none to return, and none to name in another hit's path.
+	// for it: none to return, and none to name in another hit's path. A
+	// tool just hidden keeps its node until the outbox drains, seconds;
+	// a search returns only what the run's reach, read from Postgres, holds.
 	if gone(err, row.TeamID, team) || (err == nil && !offeredToModel(row.UiVisibility)) {
 		return p.graph.DeleteNode(ctx, team, ref)
 	}
@@ -359,6 +361,8 @@ func (p *Projector) Backlog(ctx context.Context) (outstanding int64, oldest time
 
 // offeredToModel is whether a tool's MCP Apps visibility lets a run call it:
 // unset is both, as the extension's default; otherwise it names "model".
+// discovery.OfferedToModel's rule, copied rather than imported, which would
+// bring discovery's sandbox and secrets into the graph; its test pins them.
 func offeredToModel(visibility []string) bool {
 	return visibility == nil || slices.Contains(visibility, "model")
 }

@@ -70,6 +70,21 @@ type ToolUI struct {
 	Visibility  []string
 }
 
+// OfferedToModel is whether a tool's visibility lets a run call it: unset
+// is the extension's default, both. The same rule is written as SQL in
+// every query offering tools to a run (store's
+// TestEveryQueryOfferingToolsLeavesOutAppOnlyTools holds them) and in the
+// graph's projector (pinned by its test).
+func OfferedToModel(visibility []string) bool {
+	return visibility == nil || slices.Contains(visibility, VisibleToModel)
+}
+
+// OfferedToApp is whether a tool's visibility lets a page of its server
+// call it: unset is both.
+func OfferedToApp(visibility []string) bool {
+	return visibility == nil || slices.Contains(visibility, VisibleToApp)
+}
+
 // Who a tool's visibility may name.
 const (
 	VisibleToModel = "model"

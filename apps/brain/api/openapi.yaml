@@ -1571,6 +1571,10 @@ paths:
               description: The page's SHA-256, quoted.
               schema:
                 type: string
+            Cache-Control:
+              description: "`private, no-cache`: kept, and asked for again each time."
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -1635,7 +1639,7 @@ paths:
 
         A conversation's apps may make 20 calls at once, then one a second,
         with 4 in progress at most; past that a call answers 429, before
-        anything else is checked. The pace is kept by each process serving
+        the app, its server or its tool are read. The pace is kept by each process serving
         the API, so with several a conversation may go a little faster.
 
         Every call made is an `app_called` event on the conversation's

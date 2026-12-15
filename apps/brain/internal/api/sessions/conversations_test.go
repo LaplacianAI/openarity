@@ -41,9 +41,24 @@ func (f *fixture) do(t *testing.T, method, path string, body any) *httptest.Resp
 // doWith is do with the request's headers besides.
 func (f *fixture) doWith(t *testing.T, method, path string, body any, headers http.Header) *httptest.ResponseRecorder {
 	t.Helper()
+	rec := httptest.NewRecorder()
+	f.doTo(t, rec, method, path, body, headers)
+	return rec
+}
+
+// handler is the package's routes behind the real guard, as do serves them.
+func (f *fixture) handler(t *testing.T) http.Handler {
+	t.Helper()
 	mux := http.NewServeMux()
 	New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), f.apps).
 		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
+	return mux
+}
+
+// doTo is doWith, answered into w.
+func (f *fixture) doTo(t *testing.T, w http.ResponseWriter, method, path string, body any, headers http.Header) {
+	t.Helper()
+	mux := f.handler(t)
 
 	var raw []byte
 	if s, ok := body.(string); ok {
@@ -62,9 +77,7 @@ func (f *fixture) doWith(t *testing.T, method, path string, body any, headers ht
 	if f.caller != nil {
 		req = req.WithContext(auth.WithUser(req.Context(), f.caller))
 	}
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	return rec
+	mux.ServeHTTP(w, req)
 }
 
 // dashboardSession makes the fixture's session one on the dashboard, held by

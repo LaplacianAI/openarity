@@ -452,4 +452,13 @@ func TestAPagesTouchSaysWhetherItIsKept(t *testing.T) {
 	if !touch() {
 		t.Error("a kept page is not")
 	}
+	if _, err := s.pool.Exec(t.Context(), `UPDATE app_pages SET read_at = now() - interval '40 days' WHERE team_id = $1`, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.DeleteUnreadAppPages(t.Context(), db.DeleteUnreadAppPagesParams{Before: time.Now().Add(-30 * 24 * time.Hour), Batch: 10}); err != nil || n != 1 {
+		t.Fatalf("deleted %d, %v", n, err)
+	}
+	if touch() {
+		t.Error("a page the cleanup deleted is kept")
+	}
 }

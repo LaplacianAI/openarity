@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
@@ -1578,4 +1579,14 @@ func TestAToolOnlyAnAppCallsIsNotInTheGraph(t *testing.T) {
 	w.wantGraph(team.ID,
 		[]string{"Team:acme", "Toolkit:charts"},
 		[]string{"Team:acme OWNS Toolkit:charts"})
+}
+
+// The graph keeps the tools discovery offers a run, and no other.
+func TestTheGraphOffersTheToolsDiscoveryDoes(t *testing.T) {
+	t.Parallel()
+	for _, v := range [][]string{nil, {}, {"model"}, {"app"}, {"model", "app"}, {"app", "model"}} {
+		if got, want := offeredToModel(v), discovery.OfferedToModel(v); got != want {
+			t.Errorf("visibility %#v: the graph says %v, discovery %v", v, got, want)
+		}
+	}
 }

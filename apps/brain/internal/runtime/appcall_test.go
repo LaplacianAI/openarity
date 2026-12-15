@@ -374,8 +374,8 @@ func TestAnAppsCallsPastTheirPaceAreRefusedFirst(t *testing.T) {
 		t.Fatalf("past the pace: %v, want to wait up to %v", err, appCallEvery)
 	}
 	// A ref naming no app is still refused for its pace: nothing was read.
-	if _, err := f.caller.Call(t.Context(), AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"}); !errors.Is(err, ErrAppBusy) {
-		t.Errorf("an unknown app past the pace: %v, want ErrAppBusy", err)
+	if _, err := f.caller.Call(t.Context(), AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"}); !errors.As(err, &busy) {
+		t.Errorf("an unknown app past the pace: %v, want refused for its pace", err)
 	}
 	if got := f.called(t); len(got) != 0 {
 		t.Errorf("recorded %+v", got)
@@ -394,23 +394,23 @@ func TestAnAppsCallsPastTheirPaceAreRefusedFirst(t *testing.T) {
 	}
 }
 
-// A conversation has appCallsAtOnce calls in progress at most, whatever
+// A conversation has appCallsInProgress calls in progress at most, whatever
 // its pace; one ending makes room.
 func TestAnAppsCallsInProgressAreBounded(t *testing.T) {
 	t.Parallel()
 	p := newPaces(time.Now)
 	session := uuid.New()
 	var ends []func()
-	for range appCallsAtOnce {
+	for range appCallsInProgress {
 		done, _ := p.take(session)
 		if done == nil {
 			t.Fatal("refused within the bound")
 		}
 		ends = append(ends, done)
 	}
-	done, wait := p.take(session)
-	if done != nil || wait != appCallEvery {
-		t.Fatalf("one more in progress: taken %v, wait %v; want refused for %v", done != nil, wait, appCallEvery)
+	done, busy := p.take(session)
+	if done != nil || busy == nil || busy.Wait != appCallEvery || !busy.InProgress {
+		t.Fatalf("one more in progress: taken %v, refused %+v; want refused as in progress for %v", done != nil, busy, appCallEvery)
 	}
 	ends[0]()
 	if done, _ := p.take(session); done == nil {
@@ -427,14 +427,14 @@ func TestAnAppsFifthCallInProgressIsRefused(t *testing.T) {
 	f := newAppFixture(t, srv.url)
 	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'slow')`, f.server, f.team)
 	var wg sync.WaitGroup
-	for range appCallsAtOnce {
+	for range appCallsInProgress {
 		wg.Go(func() {
 			if _, err := f.call(t, "slow", ConsentOnce); err != nil {
 				t.Errorf("a slow call: %v", err)
 			}
 		})
 	}
-	waitFor(t, func() bool { return f.caller.pace.inProgress(f.session) == appCallsAtOnce })
+	waitFor(t, func() bool { return f.caller.pace.inProgress(f.session) == appCallsInProgress })
 
 	_, err := f.call(t, "chart", ConsentConversation)
 	var busy *AppBusyError
@@ -460,18 +460,24 @@ func TestAnAppsFifthCallInProgressIsRefused(t *testing.T) {
 func TestAnAppsCallGivesItsPlaceBackHoweverItEnds(t *testing.T) {
 	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
-	for name, call := range map[string]func() error{
-		"gone": func() error {
+	for _, c := range []struct {
+		name string
+		call func() error
+		want error
+	}{
+		{"gone", func() error {
 			_, err := f.caller.Call(t.Context(), AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"})
 			return err
-		},
-		"asked":        func() error { _, err := f.call(t, "chart", ""); return err },
-		"not for apps": func() error { _, err := f.call(t, "model_only", ConsentOnce); return err },
-		"made":         func() error { _, err := f.call(t, "chart", ConsentOnce); return err },
+		}, ErrAppGone},
+		{"asked", func() error { _, err := f.call(t, "chart", ""); return err }, ErrConsentRequired},
+		{"not for apps", func() error { _, err := f.call(t, "model_only", ConsentOnce); return err }, ErrNotForApps},
+		{"made", func() error { _, err := f.call(t, "chart", ConsentOnce); return err }, nil},
 	} {
-		_ = call()
+		if err := c.call(); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
 		if n := f.caller.pace.inProgress(f.session); n != 0 {
-			t.Errorf("%s: %d calls left in progress", name, n)
+			t.Errorf("%s: %d calls left in progress", c.name, n)
 		}
 	}
 	f.exec(t, `UPDATE mcp_servers SET url = $2 WHERE id = $1`, f.server, unreachable(t))
@@ -508,7 +514,7 @@ func TestAnAppNamingAnotherTeamsServerIsGone(t *testing.T) {
 }
 
 // Many calls of one conversation at once never have more than
-// appCallsAtOnce in progress, and all end at none.
+// appCallsInProgress in progress, and all end at none.
 func TestAConversationsPaceHoldsUnderManyCallsAtOnce(t *testing.T) {
 	t.Parallel()
 	p := newPaces(time.Now)
@@ -534,8 +540,8 @@ func TestAConversationsPaceHoldsUnderManyCallsAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if most.Load() > appCallsAtOnce {
-		t.Errorf("%d in progress at once, want %d at most", most.Load(), appCallsAtOnce)
+	if most.Load() > appCallsInProgress {
+		t.Errorf("%d in progress at once, want %d at most", most.Load(), appCallsInProgress)
 	}
 	if n := p.inProgress(session); n != 0 {
 		t.Errorf("%d left in progress", n)
@@ -566,10 +572,10 @@ func TestAnIdleConversationsPaceIsForgotten(t *testing.T) {
 	take(used)()
 	now = now.Add(appPaceIdle/2 + time.Second)
 	take(uuid.New())()
-	if len(p.pace) != 3 {
-		t.Errorf("kept %d paces, want the used, the open and the newest", len(p.pace))
+	if len(p.bySession) != 3 {
+		t.Errorf("kept %d paces, want the used, the open and the newest", len(p.bySession))
 	}
-	if _, ok := p.pace[open]; !ok {
+	if _, ok := p.bySession[open]; !ok {
 		t.Error("forgot a conversation with a call in progress")
 	}
 	// Within paceSweep of the last look, nothing is looked over, however
@@ -578,18 +584,18 @@ func TestAnIdleConversationsPaceIsForgotten(t *testing.T) {
 		take(uuid.New())()
 	}
 	now = now.Add(paceSweep / 2)
-	for _, q := range p.pace {
+	for _, q := range p.bySession {
 		q.used = now.Add(-2 * appPaceIdle)
 	}
-	kept := len(p.pace)
+	kept := len(p.bySession)
 	take(uuid.New())()
-	if len(p.pace) != kept+1 {
-		t.Errorf("kept %d paces, want all %d until the next look", len(p.pace), kept+1)
+	if len(p.bySession) != kept+1 {
+		t.Errorf("kept %d paces, want all %d until the next look", len(p.bySession), kept+1)
 	}
 	now = now.Add(paceSweep)
 	take(uuid.New())()
-	if len(p.pace) != 3 {
-		t.Errorf("kept %d paces after the look, want the open one, the one taken at the last look and the newest", len(p.pace))
+	if len(p.bySession) != 3 {
+		t.Errorf("kept %d paces after the look, want the open one, the one taken at the last look and the newest", len(p.bySession))
 	}
 }
 
@@ -639,7 +645,7 @@ var _ AppCallStore = (*store.Store)(nil)
 func (p *paces) inProgress(session uuid.UUID) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if q, ok := p.pace[session]; ok {
+	if q, ok := p.bySession[session]; ok {
 		return q.calls
 	}
 	return 0

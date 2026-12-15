@@ -75,8 +75,10 @@ type fakeStore struct {
 	pages    map[string]string
 	touched  []db.TouchAppPageParams
 	touchErr error
-	// touchedDone is whether a touch's context had ended when it ran.
+	// touchedDone is whether a touch's context had ended when it ran, and
+	// touchWithin how long it was given.
 	touchedDone bool
+	touchWithin time.Duration
 	pageErr     error
 	servers     map[uuid.UUID]db.McpServer
 }
@@ -109,6 +111,9 @@ func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (stri
 func (f *fakeStore) TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) (bool, error) {
 	f.touched = append(f.touched, arg)
 	f.touchedDone = f.touchedDone || ctx.Err() != nil
+	if deadline, ok := ctx.Deadline(); ok {
+		f.touchWithin = time.Until(deadline)
+	}
 	_, kept := f.pages[arg.TeamID.String()+":"+arg.Sha256]
 	return kept, f.touchErr
 }

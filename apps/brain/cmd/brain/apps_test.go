@@ -17,38 +17,45 @@ import (
 // is all its handler knows to answer by; a refusal's reason is the runtime's.
 func TestAnAppCallsRefusalsAreNamedForTheAPI(t *testing.T) {
 	for _, c := range []struct {
+		name string
 		err  error
 		want func(error) bool
 	}{
-		{runtime.ErrAppGone, func(e error) bool { return errors.Is(e, sessions.ErrAppGone) }},
-		{runtime.ErrConsentRequired, func(e error) bool { return errors.Is(e, sessions.ErrConsentRequired) }},
-		{runtime.ErrAppCallFailed, func(e error) bool { return errors.Is(e, sessions.ErrAppUnanswered) }},
+		{"gone", runtime.ErrAppGone, func(e error) bool { return errors.Is(e, sessions.ErrAppGone) }},
+		{"not yet agreed", runtime.ErrConsentRequired, func(e error) bool { return errors.Is(e, sessions.ErrConsentRequired) }},
+		{"not answered", runtime.ErrAppCallFailed, func(e error) bool { return errors.Is(e, sessions.ErrAppUnanswered) }},
 	} {
-		if got := named(c.err); !c.want(got) {
-			t.Errorf("%v became %v", c.err, got)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if got := named(c.err); !c.want(got) {
+				t.Errorf("%v became %v", c.err, got)
+			}
+		})
 	}
 	for _, refusal := range []error{runtime.ErrAppsOff, runtime.ErrNotForApps, runtime.ErrAppDenied, runtime.ErrAppNeedsOther} {
-		var r *sessions.AppRefused
-		if got := named(refusal); !errors.As(got, &r) || r.Reason != refusal.Error() {
-			t.Errorf("%v became %v, want a refusal saying it", refusal, got)
-		}
+		t.Run(refusal.Error(), func(t *testing.T) {
+			var r *sessions.AppRefused
+			if got := named(refusal); !errors.As(got, &r) || r.Reason != refusal.Error() {
+				t.Errorf("became %v, want a refusal saying it", got)
+			}
+		})
 	}
-	for err, wait := range map[error]time.Duration{
-		&runtime.AppBusyError{Wait: 1500 * time.Millisecond}: 1500 * time.Millisecond,
-		// Bare, as a wrapper might pass it: still a call past its pace,
-		// with no wait to tell, so the least.
-		fmt.Errorf("pace: %w", runtime.ErrAppBusy): 0,
+	for _, busy := range []*runtime.AppBusyError{
+		{Wait: 1500 * time.Millisecond},
+		{Wait: time.Second, InProgress: true},
 	} {
-		var busy *sessions.AppBusy
-		if got := named(err); !errors.As(got, &busy) || busy.Wait != wait {
-			t.Errorf("%v became %v, want a wait of %v", err, got, wait)
+		t.Run(busy.Error(), func(t *testing.T) {
+			var got *sessions.AppBusy
+			if err := named(fmt.Errorf("pace: %w", busy)); !errors.As(err, &got) || got.Wait != busy.Wait || got.Error() != busy.Error() {
+				t.Errorf("became %v, want its wait and its words", err)
+			}
+		})
+	}
+	t.Run("no word for it", func(t *testing.T) {
+		other := errors.New("the database went away")
+		if got := named(other); !errors.Is(got, other) || got.Error() != other.Error() {
+			t.Errorf("became %v", got)
 		}
-	}
-	other := errors.New("the database went away")
-	if got := named(other); !errors.Is(got, other) || got.Error() != other.Error() {
-		t.Errorf("an error the API has no word for became %v", got)
-	}
+	})
 }
 
 // A yes is named the same on both sides: the request's words are the
@@ -69,5 +76,13 @@ func TestAnAppCallsConsentIsNamedAlikeOnBothSides(t *testing.T) {
 func TestTheLongestAppRefIsTheOneTheRuntimeMeasures(t *testing.T) {
 	if got := len(sessions.AppRef(uuid.Max, math.MaxInt32)); got != runtime.MaxAppRefBytes {
 		t.Errorf("the longest ref is %d bytes, the runtime measures %d", got, runtime.MaxAppRefBytes)
+	}
+}
+
+// The API holds an app's call open as long as the runtime may take on it:
+// shorter, and a slow call's answer is cut after it was made.
+func TestTheAPIHoldsAnAppsCallAsLongAsTheRuntimeMayTake(t *testing.T) {
+	if sessions.AppCallWindow != runtime.AppCallWindow {
+		t.Errorf("the API holds a call %v, the runtime may take %v", sessions.AppCallWindow, runtime.AppCallWindow)
 	}
 }

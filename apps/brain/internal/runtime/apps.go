@@ -32,6 +32,7 @@ type AppPages struct {
 	Logger *slog.Logger
 }
 
+// AppPageStore is where a run keeps the pages its tools show.
 type AppPageStore interface {
 	KeepAppPage(ctx context.Context, arg db.KeepAppPageParams) error
 }
@@ -113,6 +114,8 @@ func (a *showingApps) show(ctx context.Context, live *mcp.Session, c shown) {
 	}
 }
 
+// write is show's work, its failure returned: the page read and kept, and
+// the event written naming it.
 func (a *showingApps) write(ctx context.Context, live *mcp.Session, c shown) error {
 	call, err := callOf(ctx)
 	if err != nil {
@@ -136,7 +139,7 @@ func (a *showingApps) write(ctx context.Context, live *mcp.Session, c shown) err
 	// model's) included.
 	e := fitFrame(stream.App{
 		ToolCallID: withoutNUL(call), Agent: a.run.AgentName, Server: c.server.Name, Tool: c.tool,
-		Page: page, CSP: noNUL(csp), Input: noNUL(input), Result: noNUL(c.result),
+		Page: page, CSP: jsonWithoutNUL(csp), Input: jsonWithoutNUL(input), Result: jsonWithoutNUL(c.result),
 	})
 	if _, err := a.note(ctx, string(stream.KindApp), AppEvent{App: e, ServerID: c.server.ID}); err != nil {
 		return fmt.Errorf("writing its event: %w", err)
@@ -211,10 +214,10 @@ func cspOf(meta json.RawMessage) json.RawMessage {
 	return m.UI.CSP
 }
 
-// noNUL is raw with every \u0000 in its strings written \ufffd, as clip does
+// jsonWithoutNUL is raw with every \u0000 in its strings written \ufffd, as clip does
 // a run's text. JSON escapes nothing outside a string, so each backslash met
 // here begins an escape of two characters, or six for \u.
-func noNUL(raw json.RawMessage) json.RawMessage {
+func jsonWithoutNUL(raw json.RawMessage) json.RawMessage {
 	if !bytes.Contains(raw, []byte(`\u0000`)) {
 		return raw
 	}
