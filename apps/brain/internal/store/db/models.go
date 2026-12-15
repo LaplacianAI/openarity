@@ -674,6 +674,8 @@ type Run struct {
 	WaitingSince      *time.Time
 	CachedInputTokens int64
 	WaitingFor        *string
+	Background        bool
+	ToldAt            *time.Time
 }
 
 type RunDigest struct {
