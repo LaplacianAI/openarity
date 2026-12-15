@@ -64,7 +64,7 @@ func (b *Builder) WithScheduling(s Scheduling) *Builder {
 // is neither: it is never the hub, and its agent holds no grant. A run a
 // schedule or watcher started gets neither; Scheduling says so.
 func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, built *Built) error {
-	if b.scheduling == nil || run.ParentRunID != nil || run.UserID == nil || (!run.Hub && !a.Schedule) {
+	if b.scheduling == nil || !isTopLevel(run) || run.UserID == nil || (!run.Hub && !a.Schedule) {
 		return nil
 	}
 	if b.replay {

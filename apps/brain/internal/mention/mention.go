@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 const (
@@ -41,15 +43,18 @@ type Named struct {
 // the only mentions Show takes.
 type Mentions []Named
 
-// shown is what a model reads in place of the token.
+// shown is what a model reads in place of the token. The name is shown as
+// db.Shown has it, whenever it was kept: on one line, nothing in it that
+// hides text, none when nothing of it shows.
 func (n Named) shown() string {
+	name := db.Shown(n.Name)
 	switch {
 	case n.Self:
 		return "you"
-	case n.Name != "" && n.Handle != "":
-		return n.Name + " (" + n.Handle + ")"
-	case n.Name != "":
-		return n.Name
+	case name != "" && n.Handle != "":
+		return name + " (" + n.Handle + ")"
+	case name != "":
+		return name
 	case n.Handle != "":
 		return n.Handle
 	default:
@@ -86,7 +91,8 @@ func Keep(text string, named []Named) Mentions {
 // the account: brackets and @ are taken out, so "Boss (@555)" cannot pose as
 // a mention; a name holding NumberDigits digits in a row, spaces and + - .
 // between them aside, is no name at all, so "Alexander 98765 43210" does not
-// carry a number in; and "you" is the account's alone.
+// carry a number in; and a name that reads as "you" (db.ReadsAs: a joiner or
+// a fullwidth letter in it changes nothing) is the account's alone.
 func plainName(name string) string {
 	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if r == '(' || r == ')' || r == '@' {
@@ -94,14 +100,16 @@ func plainName(name string) string {
 		}
 		return r
 	}, name)), " ")
-	if strings.EqualFold(name, "you") || holdsNumber(name) {
+	if db.ReadsAs(name) == "you" || holdsNumber(name) {
 		return ""
 	}
 	return name
 }
 
 // holdsNumber is whether s has NumberDigits digits in a row, spaces and
-// + - . between them aside.
+// + - . between them aside, and what is drawn on or with a digit and not
+// between them: a character that shows as nothing (db.Invisible: a joiner,
+// a zero-width space) or a mark, so neither splits a number that reads whole.
 func holdsNumber(s string) bool {
 	run := 0
 	for _, r := range s {
@@ -111,6 +119,7 @@ func holdsNumber(s string) bool {
 				return true
 			}
 		case r == ' ' || r == '+' || r == '-' || r == '.':
+		case db.Invisible(r), unicode.In(r, unicode.Mn, unicode.Me):
 		default:
 			run = 0
 		}

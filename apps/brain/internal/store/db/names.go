@@ -1,0 +1,191 @@
+package db
+
+import (
+	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// The rules for a name shown to the model, a person's, an agent's, a file's
+// or one a channel gives: written by hand beside the generated code, so the
+// catch-up, history, mentions and the gateway name things one way.
+
+// Name is a name as it is shown in a line the model reads: on one line
+// (OneLine), without what hidesText says has no place in a name, and with a
+// variation selector only right after a character that shows, as a sequence
+// is written: one says how its character is drawn, and one anywhere else
+// shows as nothing and could carry anything. A joiner or a selector
+// otherwise stays: it is part of how a word or an emoji is written.
+func Name(text string) string {
+	var b strings.Builder
+	afterShown := false
+	for _, r := range text {
+		switch {
+		case hidesText(r):
+			continue
+		case unicode.Is(unicode.Variation_Selector, r):
+			if !afterShown {
+				continue
+			}
+			afterShown = false
+		default:
+			afterShown = !unicode.IsSpace(r) && !unicode.IsControl(r) && !Invisible(r)
+		}
+		b.WriteRune(r)
+	}
+	return OneLine(b.String())
+}
+
+// Shown is a Name, or "" when nothing of it shows: what a caller names
+// something by, before its own word for nothing.
+func Shown(text string) string {
+	if name := Name(text); !Blank(name) {
+		return name
+	}
+	return ""
+}
+
+// AgentName is an agent's name as an agent reading the conversation is told
+// it: Shown, and "unnamed" when nothing of it shows, so a line never reads
+// as one without a speaker. An agent named "unnamed" reads the same; its
+// name is its team's to choose.
+func AgentName(name string) string {
+	if name = Shown(name); name != "" {
+		return name
+	}
+	return "unnamed"
+}
+
+// PersonName is a person's name as an agent reading the conversation is
+// told it: Shown, "someone" when nothing of it shows, and marked "(a
+// person)" when it reads as one of the forms an agent is shown as ("you",
+// "... (you)", "... (agent)"). A person's name is theirs to choose, so it
+// must not pass for the agent itself or for another agent. The mark is a
+// second guard: what keeps a name from passing for a line of its own is that
+// only the brain starts one.
+func PersonName(who string) string {
+	if who = Shown(who); who == "" {
+		return "someone"
+	}
+	if reads := ReadsAs(who); reads == "you" || strings.HasSuffix(reads, "(you)") || strings.HasSuffix(reads, "(agent)") {
+		return who + " (a person)"
+	}
+	return who
+}
+
+// Cut is text cut at n characters (none when n is below zero), on a
+// character, without what the cut left at its end that shows nothing and
+// belongs to nothing: a character that shows as nothing (a joiner, a
+// non-joiner, a zero-width space, a direction mark), or a selector after
+// one. A selector right after a character that shows stays, as it says how
+// that one is drawn.
+func Cut(text string, n int) string {
+	return cut(text, n, false)
+}
+
+// CutName is a name cut as Cut cuts, its spaces at the end trimmed with
+// what shows nothing, so a joiner before a space the cut ends on goes too.
+func CutName(text string, n int) string {
+	return cut(text, n, true)
+}
+
+// cut is Cut, trimming spaces at the end too when trimSpaces is set. Text
+// within n characters is not cut, and nothing of it is trimmed.
+func cut(text string, n int, trimSpaces bool) string {
+	runes := []rune(text)
+	if len(runes) <= n {
+		return text
+	}
+	runes = runes[:max(n, 0)]
+	for len(runes) > 0 && dangles(runes, trimSpaces) {
+		runes = runes[:len(runes)-1]
+	}
+	return string(runes)
+}
+
+// dangles is whether the last of runes is what a cut must not end on: a
+// character that shows as nothing; a selector after a character that shows
+// nothing, after a space, or at the start; and a space when trimSpaces is
+// set. A selector after a character
+// that shows belongs to it.
+func dangles(runes []rune, trimSpaces bool) bool {
+	last := runes[len(runes)-1]
+	switch {
+	case trimSpaces && unicode.IsSpace(last):
+		return true
+	case unicode.Is(unicode.Variation_Selector, last):
+		if len(runes) == 1 {
+			return true
+		}
+		before := runes[len(runes)-2]
+		return Invisible(before) || unicode.IsSpace(before)
+	}
+	return Invisible(last)
+}
+
+// ignorableTags are the tag characters (U+E0000 to U+E007F), which spell
+// letters a reader cannot see, and the code points around them that Unicode
+// keeps to be drawn as nothing (to U+E0FFF), the variation selectors U+E0100
+// to U+E01EF aside.
+var ignorableTags = &unicode.RangeTable{R32: []unicode.Range32{
+	{Lo: 0xE0000, Hi: 0xE00FF, Stride: 1},
+	{Lo: 0xE01F0, Hi: 0xE0FFF, Stride: 1},
+}}
+
+// directionControls are the embeddings, overrides and isolates that reorder
+// how the text after them is drawn (U+202A to U+202E, U+2066 to U+2069). The
+// marks U+200E and U+200F are not among them: they reorder nothing, and a
+// name written right to left may need them.
+var directionControls = &unicode.RangeTable{R16: []unicode.Range16{
+	{Lo: 0x202A, Hi: 0x202E, Stride: 1},
+	{Lo: 0x2066, Hi: 0x2069, Stride: 1},
+}}
+
+// hidesText is whether a character has no place in a name and can hide text
+// in it: one of ignorableTags or a direction control.
+func hidesText(r rune) bool {
+	return unicode.Is(ignorableTags, r) || unicode.Is(directionControls, r)
+}
+
+// ReadsAs is what a name reads as, to compare with the forms an agent or a
+// mention is shown as ("you", "... (you)", "... (agent)"): without what
+// shows as nothing, lookalikes made plain by NFKC (a fullwidth "（you）"),
+// lower case, and only its letters, digits and brackets, so no mark, blank,
+// filler or space sits between them. Letters of other scripts that look like
+// Latin ones (a Cyrillic "у") are still other letters.
+func ReadsAs(name string) string {
+	return strings.Map(func(r rune) rune {
+		if !Invisible(r) && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '(' || r == ')') {
+			return r
+		}
+		return -1
+	}, strings.ToLower(norm.NFKC.String(name)))
+}
+
+// Blank is whether nothing of a text shows: it is empty, or only spaces and
+// characters that show as nothing.
+func Blank(text string) bool {
+	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || Invisible(r) }) == ""
+}
+
+// Invisible is whether a character shows as nothing: a format character (a
+// zero-width space, a direction mark), a variation selector, or another
+// that Unicode says to ignore when drawing (a filler, a combining joiner),
+// or the blank Braille pattern, which draws as a space. Text keeps them,
+// since a joiner or a selector is part of how a word or an emoji is
+// written; only what a name is compared or checked as leaves them out.
+func Invisible(r rune) bool {
+	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) ||
+		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == '⠀'
+}
+
+// OneLine is text on one line, as a name or a file's name is shown in a line
+// the model reads, which must not start a line of its own: every run of
+// whitespace and control characters, line breaks and the separators U+001C
+// to U+001F included, made one space.
+func OneLine(text string) string {
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+}

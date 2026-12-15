@@ -271,26 +271,124 @@ func TestCleanNameRemovesControlCharacters(t *testing.T) {
 
 // U+202E reverses everything after it, so "alice‮" can be made to render
 // as a name already in the approved list. An admin reading the row cannot see
-// the difference; the bytes are what decide, and they are not the same.
-func TestCleanNameRemovesBidiOverrides(t *testing.T) {
+// the difference; the bytes are what decide, and they are not the same. A tag
+// character spells letters nobody sees.
+func TestCleanNameRemovesWhatHidesText(t *testing.T) {
 	t.Parallel()
 
 	for name, raw := range map[string]string{
 		"right-to-left override": "alice\u202egnitekram",
 		"left-to-right override": "alice\u202dsomething",
-		"zero width space":       "al\u200bice",
-		"zero width joiner":      "al\u200dice",
+		"right-to-left isolate":  "alice\u2067gnitekram",
+		"tag characters":         "alice\U000E0069\U000E0067\U000E006E",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			got := CleanName(raw)
-			for _, r := range []rune{'\u202e', '\u202d', '\u200b', '\u200d'} {
-				if strings.ContainsRune(got, r) {
+			for _, r := range got {
+				if (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || (r >= 0xe0000 && r <= 0xe007f) {
 					t.Errorf("CleanName(%q) = %q, which still holds %U", raw, got, r)
 				}
 			}
 		})
+	}
+}
+
+// A name keeps the joiners and selectors it is written with: a Persian name
+// its non-joiner, an emoji its joiner and its selector. Nothing a stranger
+// gains by them: a display name is not who they are (their ref is), and the
+// same name can be written plainly.
+func TestCleanNameKeepsHowANameIsWritten(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{"نیم\u200cرخ", "Dev 👩\u200d💻", "Asha \u2764\ufe0f", "葛\U000E0100城"} {
+		if got := CleanName(raw); got != raw {
+			t.Errorf("CleanName(%q) = %q, want it as written", raw, got)
+		}
+	}
+}
+
+// A name of nothing that shows is no name, and a cut never leaves a joiner
+// with nothing to join.
+func TestCleanNameOfNothingShownIsEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{"\u200b", "\u200d\u200c", "\u2800", "\U000E0041\u202e"} {
+		if got := CleanName(raw); got != "" {
+			t.Errorf("CleanName(%q) = %q, want empty", raw, got)
+		}
+	}
+	long := strings.Repeat("a", displayNameMax-1) + "\u200d💻"
+	if got := CleanName(long); got != strings.Repeat("a", displayNameMax-1) {
+		t.Errorf("CleanName cut to %q, want the joiner gone with what it joined", got)
+	}
+}
+
+// The cut can leave only what shows as nothing, and such a name is empty
+// too, so a caller's word for nobody is used.
+func TestCleanNameCutToNothingIsEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, x := range []string{"\u200b", "\u200d", "\u2060", "\u2800", "\ufeff"} {
+		if got := CleanName(strings.Repeat(x, displayNameMax) + "abc"); got != "" {
+			t.Errorf("CleanName(%U x %d + abc) = %q, want empty", []rune(x)[0], displayNameMax, got)
+		}
+	}
+}
+
+// A cut leaves no joiner or non-joiner with nothing after it, nor a space,
+// also where the cut ends on a space after one.
+func TestCleanNameCutLeavesNoJoiner(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct{ raw, want string }{
+		{strings.Repeat("a", displayNameMax-1) + "\u200db", strings.Repeat("a", displayNameMax-1)},
+		{strings.Repeat("a", displayNameMax-1) + "\u200cb", strings.Repeat("a", displayNameMax-1)},
+		{strings.Repeat("a", displayNameMax-2) + "\u200d b", strings.Repeat("a", displayNameMax-2)},
+		{strings.Repeat("a", displayNameMax-2) + "\u200c b", strings.Repeat("a", displayNameMax-2)},
+		{strings.Repeat("a", displayNameMax-3) + "\u200d \u200c b", strings.Repeat("a", displayNameMax-3)},
+		{strings.Repeat("a", displayNameMax-3) + "\u2764\ufe0f b", strings.Repeat("a", displayNameMax-3) + "\u2764\ufe0f"},
+		// Within the limit nothing is cut, so nothing is trimmed.
+		{"Asha\u200d", "Asha\u200d"},
+	} {
+		if got := CleanName(c.raw); got != c.want {
+			t.Errorf("CleanName(%q) = %q, want %q", c.raw, got, c.want)
+		}
+	}
+}
+
+// What CleanName keeps, it keeps when asked again: a stored name cleaned
+// once more where it is sent is the same name.
+func TestCleanNameTwiceIsCleanNameOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		"Ali\u200bce", "Ali\u00adce", "Ali\u2060ce", "alice\u202egnitekram", "  نیم\u200cرخ  ",
+		strings.Repeat("é", 100), "a\ufe0f\ufe0f b", "Asha\x00Menon", strings.Repeat("a", displayNameMax-1) + " \u200db",
+	} {
+		once := CleanName(raw)
+		if twice := CleanName(once); twice != once {
+			t.Errorf("CleanName(%q) = %q, and again %q", raw, once, twice)
+		}
+	}
+}
+
+// What shows as nothing inside a name stays, as the name was written, and
+// removing a direction override joins what was either side of it.
+func TestCleanNameKeepsWhatShowsAsNothingInside(t *testing.T) {
+	t.Parallel()
+
+	for raw, want := range map[string]string{
+		"Ali\u200bce":           "Ali\u200bce",
+		"Ali\u00adce":           "Ali\u00adce",
+		"Ali\u2060ce":           "Ali\u2060ce",
+		"alice\u202egnitekram":  "alicegnitekram",
+		"alice \u2066x\u2069 b": "alice x b",
+	} {
+		if got := CleanName(raw); got != want {
+			t.Errorf("CleanName(%q) = %q, want %q", raw, got, want)
+		}
 	}
 }
 

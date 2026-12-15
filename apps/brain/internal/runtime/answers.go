@@ -317,7 +317,7 @@ func (e *Executor) answered(ctx context.Context, row db.Run, built Built, worker
 		switch {
 		case a.DecidedBy == nil:
 			return cancelledCall, nil, nil
-		case row.ParentRunID != nil:
+		case !isTopLevel(row):
 			return supersededDeep, nil, nil
 		}
 		return supersededCall, nil, nil

@@ -318,7 +318,7 @@ func (p *policy) ask(ctx context.Context, at target, requireOther bool, args jso
 	if err := p.request(ctx, at, requireOther, callID, args); err != nil {
 		return agent.ToolResult{}, err
 	}
-	if p.run.ParentRunID != nil {
+	if !isTopLevel(p.run) {
 		return agent.ToolResult{}, toModel(askedDeep)
 	}
 	return agent.ToolResult{}, toModel(askedTop)

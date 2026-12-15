@@ -31,7 +31,7 @@ type Store interface {
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
-	ListMessagesSinceLastRun(ctx context.Context, arg db.ListMessagesSinceLastRunParams) ([]db.ListMessagesSinceLastRunRow, error)
+	catchUpStore
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
@@ -639,7 +639,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	if e.quiet == nil || built.saying == nil {
 		return nil, leave
 	}
-	if row.ParentRunID == nil {
+	if isTopLevel(row) {
 		if stepsShown || !modeKnown {
 			return nil, leave
 		}
@@ -647,7 +647,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
 		return nil, leave
 	}
-	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: row.ParentRunID == nil}, leave
+	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: isTopLevel(row)}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its
@@ -731,7 +731,7 @@ type beside struct {
 // startAside starts a root's side answers, when it answers a person and
 // there is a client to ask with.
 func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, lines *softLines) *beside {
-	if e.asides == nil || built.saying == nil || row.ParentRunID != nil {
+	if e.asides == nil || built.saying == nil || !isTopLevel(row) {
 		return nil
 	}
 	client, err := e.asides(e.endpoint)
@@ -957,9 +957,15 @@ func runOf(r db.ClaimRunRow) db.Run {
 	}
 }
 
+// isTopLevel is whether a run is the root of its tree: one a person, a
+// channel or a trigger started, not a delegate.
+func isTopLevel(run db.Run) bool {
+	return run.ParentRunID == nil
+}
+
 // streamsText is whether a run's text and reasoning are recorded as they are
 // written: a run a person is waiting on, the builder or any top-level run. A
 // delegated run's are its parent's to report.
 func streamsText(row db.Run) bool {
-	return row.Builder || row.ParentRunID == nil
+	return row.Builder || isTopLevel(row)
 }
