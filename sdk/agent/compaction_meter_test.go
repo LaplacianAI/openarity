@@ -41,6 +41,14 @@ func TestTheScaleComesFromWhatCallsAdded(t *testing.T) {
 		{"far under", []call{{1_000, grown(0, "y")}, {1_010, grown(1, "y")}}, scaleMin},
 		{"a smaller second report keeps the first", []call{{3_000, grown(0, "y")}, {2_000, grown(1, "y")}}, 3},
 		{"two measures, their mean", []call{{1_000, grown(0, "y")}, {3_000, grown(1, "y")}, {6_000, grown(2, "y")}}, 2.5},
+		{"early odd reports, out of the latest three", []call{
+			{1_000, grown(0, "y")},
+			{11_000, grown(1, "y")}, // ten a token, three times: all of them would give 4
+			{21_000, grown(2, "y")},
+			{31_000, grown(3, "y")},
+			{33_000, grown(4, "y")},
+			{35_000, grown(5, "y")},
+		}, 2},
 		{"the median of the latest, not one odd report", []call{
 			{1_000, grown(0, "y")},
 			{3_000, grown(1, "y")},
@@ -97,5 +105,35 @@ func TestACompactionDropsTheBaseAndStartsTheWait(t *testing.T) {
 
 	if m.base != 0 || m.baseLen != 0 || m.left != 9_000 || m.leftMeasured {
 		t.Errorf("meter %+v, want no base and a wait from 9000, unmeasured", m)
+	}
+}
+
+// The first call's whole ratio is set once: a later first-of-its-view call
+// (after a compaction dropped the base) does not replace it.
+func TestTheFirstCallsRatioIsSetOnce(t *testing.T) {
+	var m tokenMeter
+	sent := Request{Messages: []Message{say(RoleUser, strings.Repeat("x", 4_000))}} // 1,000 estimated
+
+	m.observe(3_000, sent)
+	m.compacted(1_000)
+	m.observe(1_500, sent)
+
+	if math.Abs(m.whole-3) > 1e-9 || math.Abs(m.scale()-3) > 1e-9 {
+		t.Errorf("whole %v, scale %v; want the first call's 3", m.whole, m.scale())
+	}
+}
+
+// A conversation that no longer starts the same drops the base and the wait,
+// and keeps the scale: that is the model's and the content's.
+func TestForgettingKeepsTheScale(t *testing.T) {
+	m := tokenMeter{base: 30_000, baseLen: 12, samples: []float64{2, 2.5}, whole: 3, left: 9_000, leftMeasured: true}
+
+	m.forget()
+
+	if m.base != 0 || m.baseLen != 0 || m.left != 0 || m.leftMeasured {
+		t.Errorf("meter %+v, want no base and no wait", m)
+	}
+	if len(m.samples) != 2 || m.whole != 3 {
+		t.Errorf("meter %+v, want the samples and the first call's ratio kept", m)
 	}
 }

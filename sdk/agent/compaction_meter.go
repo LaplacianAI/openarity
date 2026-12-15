@@ -2,6 +2,8 @@ package agent
 
 import "slices"
 
+// site/content/docs/agent-sdk/compaction.md quotes these: change the page
+// with them.
 const (
 	// scaleMin and scaleMax hold the measured tokens a character-estimated
 	// token is worth: code, logs and JSON run about two characters a token,
@@ -42,7 +44,8 @@ type tokenMeter struct {
 }
 
 // scale is the provider's tokens for one token of the character estimate:
-// the median of the latest samples, so one odd report does not swing it, else
+// the median of the latest samples (the mean of the middle two of an even
+// count), so one odd report does not swing it, else
 // the first call's whole ratio, else 1; held between scaleMin and scaleMax.
 func (m *tokenMeter) scale() float64 {
 	s := 1.0

@@ -157,8 +157,8 @@ const (
 	// so a run whose kept part is near the threshold compacts once per that
 	// much, not on every step. Meanwhile a request may read up to this much
 	// of the threshold past what the last compaction left.
-	// site/content/docs/agent-sdk/compaction.md quotes it, clearEnough and
-	// the scale's bounds: change the page with them.
+	// site/content/docs/agent-sdk/compaction.md quotes it and clearEnough:
+	// change the page with them.
 	regrow = 0.25
 	// References kept per kind, and the user's own words kept in all.
 	refsPerKind = 40

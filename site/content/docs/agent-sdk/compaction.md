@@ -35,11 +35,11 @@ measured, plus what was added since. The measure is `Usage.InputTokens`, cache
 writes included, so a call that missed the provider's cache counts at its full
 size. What was added is counted by its characters and scaled to the
 provider's tokens: the scale is measured on what each call added since the
-one before (the median of the latest three, held between 0.5 and 4), so code,
-logs and JSON come to about two characters a token and prose to about four.
-Until a call has added enough to measure, the first call's whole ratio stands
-in, and before any call reports, characters ÷ 4. Past either threshold it
-compacts first, cheapest way first:
+one before (the median of the latest three, the mean of two while there are
+only two, held between 0.5 and 4), so code, logs and JSON come to about two
+characters a token and prose to about four. Until a call has added enough to
+measure, the first call's whole ratio stands in, and before any call reports,
+characters ÷ 4. Past either threshold it compacts first, cheapest way first:
 
 1. **Clear.** Tool results older than the latest turns become a one-line
    handle. No model call. If that brings the request to 60% of the threshold or
@@ -77,7 +77,8 @@ A run whose request stays near the threshold after a compaction (its system
 prompt and latest turns take most of it) does not compact on every step: it
 compacts for size again once its input has grown a quarter of the threshold
 past what the last compaction left, so meanwhile a request can read up to a
-quarter of the threshold more than that compaction left. A request the
+quarter of the threshold more than that compaction left. The wait is for size
+only: past `AfterMessages` a run compacts during it, and a request the
 provider refuses as too long, and `CompactNow`, compact at once.
 
 ## What survives a summary

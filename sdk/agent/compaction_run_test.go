@@ -245,6 +245,32 @@ func TestAStreamThatBreaksOffLeavesTheBase(t *testing.T) {
 	}
 }
 
+// A stream past the threshold compacts first, then breaks off: what the
+// compaction left stays its estimate, unmeasured, and no sample is taken.
+func TestAStreamPastTheThresholdThatBreaksOffMeasuresNothing(t *testing.T) {
+	r := rig(Compaction{AfterInputTokens: 20_000, KeepTokens: 1_000})
+	r.model.perToken = 2
+	msgs := conversation(1, func(int) string { return strings.Repeat("d", 8_000) })
+	r.send(t, msgs)
+	for range 2 {
+		msgs = append(msgs, conversation(1, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
+		r.send(t, msgs)
+	}
+	samples := len(r.client.meter.samples)
+
+	r.client.inner = brokenOff{r.model}
+	msgs = append(msgs, conversation(4, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
+	ask(t, r.client, Request{Messages: msgs}, true)
+
+	e := r.compacted()
+	if len(e) != 1 {
+		t.Fatalf("compactions %+v, want one before the stream", e)
+	}
+	if m := r.client.meter; m.baseLen != 0 || m.left != e[0].After || m.leftMeasured || len(m.samples) != samples {
+		t.Errorf("meter %+v, want no base, the wait from %d unmeasured, %d samples", m, e[0].After, samples)
+	}
+}
+
 // CompactNow compacts during the wait, even before the first call after the
 // last compaction has measured what it left.
 func TestCompactNowBeforeTheWaitIsMeasured(t *testing.T) {
@@ -301,24 +327,46 @@ func TestTooManyMessagesCompactDuringTheWait(t *testing.T) {
 // A summary that fails having cleared nothing leaves the view as it was, so
 // the base still measures it and no wait starts.
 func TestAFailedSummaryThatClearedNothingKeepsTheBase(t *testing.T) {
-	r := rig(Compaction{AfterMessages: 6, KeepTokens: 10})
+	r := rig(Compaction{AfterMessages: 1_000, KeepTokens: 10})
 	r.model.perToken = 2
 	r.model.fail = errors.New("the model is down")
-	under := func(int) string { return strings.Repeat("s", clearOver-24) } // nothing to clear
-	msgs := conversation(2, under)
+	msgs := conversation(4, func(int) string { return "small" }) // under clearOver: nothing to clear
 	r.send(t, msgs)
 	before := r.client.meter
+	if before.baseLen == 0 {
+		t.Fatal("no base measured")
+	}
 
-	msgs = append(msgs, conversation(2, under)[1:]...) // over 250 estimated: enough to measure
-	r.send(t, msgs)
+	r.client.compact(t.Context(), Request{Messages: msgs}, "asked")
 
 	e := r.compacted()
 	if len(e) != 1 || e[0].Err == "" || e[0].Cleared != 0 {
 		t.Fatalf("compactions %+v, want one failed summary that cleared nothing", e)
 	}
-	// The call after measured what it added on the kept base: a sample.
-	if got := r.client.meter; got.left != 0 || len(got.samples) != len(before.samples)+1 {
-		t.Errorf("meter %+v, want no wait and one more sample, measured on the kept base", got)
+	if got := r.client.meter; got.base != before.base || got.baseLen != before.baseLen || got.left != 0 {
+		t.Errorf("meter %+v, want the base kept (%d over %d) and no wait", got, before.base, before.baseLen)
+	}
+}
+
+// A clearing that is enough on its own drops the base, which measured the
+// view before it, and starts the wait from what it left.
+func TestAClearingDropsTheBase(t *testing.T) {
+	r := rig(Compaction{AfterInputTokens: 20_000, KeepTokens: 1_000})
+	r.model.perToken = 2
+	msgs := conversation(4, func(int) string { return strings.Repeat("d", 8_000) })
+	r.send(t, msgs)
+	if r.client.meter.baseLen == 0 {
+		t.Fatal("no base measured")
+	}
+
+	r.client.compact(t.Context(), Request{Messages: msgs}, "tokens")
+
+	e := r.compacted()
+	if len(e) != 1 || e[0].Cleared == 0 || e[0].Folded != 0 {
+		t.Fatalf("compactions %+v, want one clearing alone", e)
+	}
+	if m := r.client.meter; m.base != 0 || m.baseLen != 0 || m.left != e[0].After || m.leftMeasured {
+		t.Errorf("meter %+v after a clearing, want no base and the wait from %d", m, e[0].After)
 	}
 }
 
