@@ -42,6 +42,9 @@ ALTER TABLE runs DROP CONSTRAINT runs_waiting_for_known;
 ALTER TABLE runs ADD CONSTRAINT runs_waiting_for_known CHECK (
     waiting_for IS NULL OR waiting_for IN ('approval', 'sandbox', 'question')) NOT VALID;
 -- No row waits for delegates now, so it holds; proven again, as it was before.
+-- This transaction still holds runs exclusively from the DROP above, so the
+-- scan blocks it whole while it runs: accepted on a rollback, which is rare,
+-- for a check left proven as the older code expects it.
 ALTER TABLE runs VALIDATE CONSTRAINT runs_waiting_for_known;
 
 ALTER TABLE runs

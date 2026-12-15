@@ -3,8 +3,6 @@ package store
 import (
 	"strings"
 	"testing"
-
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 const (
@@ -28,11 +26,9 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 		t.Fatalf("UpTo(%d): %v", agentTranscripts, err)
 	}
 	f := newRunFixture(t, s, "platform")
-	first := runBeforeOneWriter(t, s, f)
-	second := runBeforeOneWriter(t, s, f)
-	if first.Transcript == nil || second.Transcript == nil || *first.Transcript != *second.Transcript {
-		t.Fatalf("transcripts %v and %v; want one, to clash", deref(first.Transcript), deref(second.Transcript))
-	}
+	transcript := scalar[string](t, s, `SELECT agent_transcript($1, $2, false, false)`, f.session, f.agent)
+	rawRun(t, s, f, transcript)
+	second := rawRun(t, s, f, transcript)
 
 	index := func(name string) (exists, valid, unique bool) {
 		t.Helper()
@@ -46,8 +42,8 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 	}
 
 	_, err = p.UpTo(t.Context(), oneWriterPerTranscript)
-	if err == nil || !strings.Contains(err.Error(), *first.Transcript) {
-		t.Fatalf("UpTo with two working runs on %s: %v; want it refused, naming the transcript", *first.Transcript, err)
+	if err == nil || !strings.Contains(err.Error(), transcript) {
+		t.Fatalf("UpTo with two working runs on %s: %v; want it refused, naming the transcript", transcript, err)
 	}
 	if exists, _, _ := index("runs_one_writer"); exists {
 		t.Fatal("a refused migration left runs_one_writer behind")
@@ -70,7 +66,7 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 		}
 	}
 
-	settle(t, s, second.ID)
+	settle(t, s, second)
 	if _, err := p.UpTo(t.Context(), oneWriterPerTranscript); err != nil {
 		t.Fatalf("UpTo once one run finished: %v", err)
 	}
@@ -80,20 +76,4 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 	if exists, valid, _ := index("runs_transcript_newest"); !exists || !valid {
 		t.Errorf("runs_transcript_newest exists=%v valid=%v; want a valid index", exists, valid)
 	}
-}
-
-// runBeforeOneWriter makes a top-level run as CreateRun does, read without
-// the generated queries, which name columns later migrations add: its id and
-// transcript only.
-func runBeforeOneWriter(t *testing.T, s *Store, f runFixture) db.Run {
-	t.Helper()
-	var r db.Run
-	if err := s.pool.QueryRow(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, transcript)
-		SELECT g, a.team_id, $2, g, a.id, a.name, 'look into it', agent_transcript($2, a.id, false, false)
-		FROM agents a, gen_random_uuid() g WHERE a.id = $1
-		RETURNING id, transcript`, f.agent, f.session).Scan(&r.ID, &r.Transcript); err != nil {
-		t.Fatalf("insert run: %v", err)
-	}
-	return r
 }

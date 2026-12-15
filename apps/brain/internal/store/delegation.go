@@ -1,11 +1,8 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -42,16 +39,16 @@ func (s *Store) StartChild(ctx context.Context, arg db.StartChildRunParams, root
 
 // TakeUntoldReports takes the reports of parent's background children that
 // have finished and that it has not been told, in the order they finished
-// (then by id): each is taken once and marked told, so a report taken by a
-// run that then fails before its transcript is saved is not told again.
-func (s *Store) TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.Run, error) {
+// (then by id), each taken once and marked told. The take commits at once, so
+// a retry never tells a report twice; a run that takes them and then fails
+// before its transcript is saved loses them instead. A caller that must not
+// lose them takes through Queries.TakeUntoldReports inside the same InTx as
+// its transcript save.
+func (s *Store) TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.TakeUntoldReportsRow, error) {
 	reports, err := s.Queries.TakeUntoldReports(ctx, parent)
 	if err != nil {
 		return nil, fmt.Errorf("take the reports of run %s's background delegates: %w", parent, err)
 	}
-	slices.SortFunc(reports, func(a, b db.Run) int {
-		return cmp.Or(a.FinishedAt.Compare(*b.FinishedAt), strings.Compare(a.ID.String(), b.ID.String()))
-	})
 	return reports, nil
 }
 
@@ -69,10 +66,17 @@ func (s *Store) ParkForDelegates(ctx context.Context, arg db.ParkForDelegatesPar
 		if err := q.LockRunRow(ctx, arg.ID); err != nil {
 			return fmt.Errorf("lock run %s: %w", arg.ID, err)
 		}
-		parked, err = q.ParkForDelegates(ctx, arg)
-		return err
+		n, err := q.ParkForDelegates(ctx, arg)
+		if err != nil {
+			return fmt.Errorf("park run %s for its delegates: %w", arg.ID, err)
+		}
+		parked = n
+		return nil
 	})
-	return parked, err
+	if err != nil {
+		return 0, err
+	}
+	return parked, nil
 }
 
 // WakeForReport queues run again if it is parked for its background
@@ -83,8 +87,15 @@ func (s *Store) WakeForReport(ctx context.Context, run uuid.UUID) (woke db.WakeF
 		if err := q.LockRunRow(ctx, run); err != nil {
 			return fmt.Errorf("lock run %s: %w", run, err)
 		}
-		woke, err = q.WakeForReport(ctx, run)
-		return err
+		w, err := q.WakeForReport(ctx, run)
+		if err != nil {
+			return fmt.Errorf("wake run %s for a report: %w", run, err)
+		}
+		woke = w
+		return nil
 	})
-	return woke, err
+	if err != nil {
+		return db.WakeForReportRow{}, err
+	}
+	return woke, nil
 }

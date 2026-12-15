@@ -472,22 +472,6 @@ const (
 	backfillPosts       = 20261231090100
 )
 
-// runBefore makes a top-level run as runs were made before this migration:
-// under the conversation's one transcript, with no later function to name it.
-// Its id only, read without the generated queries, which name columns later
-// migrations add.
-func runBefore(t *testing.T, s *Store, f runFixture) uuid.UUID {
-	t.Helper()
-	var id uuid.UUID
-	if err := s.pool.QueryRow(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, transcript)
-		SELECT g, $1, $2::uuid, g, $3, 'triage', 'triage the bug reports', 'session:' || $2::uuid::text
-		FROM gen_random_uuid() g RETURNING id`, f.team, f.session, f.agent).Scan(&id); err != nil {
-		t.Fatalf("insert run: %v", err)
-	}
-	return id
-}
-
 // What agents said before the table is recovered where the event holds it:
 // a reply, a question, and a top-level answer that said something. A
 // delegate's answer, a silent one, a blank reply and a shown block are not.
@@ -503,7 +487,7 @@ func TestPostsAreBackfilledAndRollBack(t *testing.T) {
 		t.Fatalf("UpTo(%d): %v", indexRepliesSession, err)
 	}
 	f := newStreamFixture(t, s)
-	root := runBefore(t, s, f.runFixture)
+	root := rawRun(t, s, f.runFixture, "session:"+f.session.String())
 	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'running', worker = 'w1',
 		heartbeat_at = now(), started_at = now() WHERE id = $1`, root); err != nil {
 		t.Fatal(err)
@@ -511,7 +495,7 @@ func TestPostsAreBackfilledAndRollBack(t *testing.T) {
 	child := f.child(root, "c1")
 	child.status, child.worker, child.heartbeat = "running", ptr("w1"), true
 	mustInsertRun(t, s, child)
-	quiet := runBefore(t, s, f.runFixture)
+	quiet := rawRun(t, s, f.runFixture, "session:"+f.session.String())
 	event := func(run uuid.UUID, kind, payload string) {
 		t.Helper()
 		if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload)

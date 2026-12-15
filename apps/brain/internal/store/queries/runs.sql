@@ -610,7 +610,10 @@ SELECT 1 FROM runs WHERE id = sqlc.arg('id')::uuid FOR NO KEY UPDATE;
 -- A run whose turn ended with a background child still at work parks to wait
 -- for it, holding no worker. Not when a background child has finished and its
 -- report is untold, as the run reads that instead, nor once none is at work:
--- no row either way, and the caller carries on. Store.ParkForDelegates and
+-- no row either way, and the caller carries on. A background child waiting on
+-- a person is not at work here: the tree awaits that person (RunAwaits.awaits)
+-- and parks for them instead, and their answer queues the root again
+-- (RequeueAnswered). Store.ParkForDelegates and
 -- Store.WakeForReport each lock the run's row first (LockRunRow), so a park
 -- and the wake of a child that finished meanwhile never miss each other.
 -- name: ParkForDelegates :execrows
@@ -634,36 +637,57 @@ WHERE id = sqlc.arg('id')::uuid AND status = 'waiting' AND waiting_for = 'delega
 RETURNING id, attempt;
 
 -- The reports of a run's background children that have finished and that it
--- has not been told, each marked told as it is taken. A report is taken once,
--- even by two takes at once: the second waits for the first's lock on the row
--- and then finds it told. In no order: Store.TakeUntoldReports puts them in
--- the order they finished.
+-- has not been told, each marked told as it is taken, in the order they
+-- finished (then by id). A report is taken once, even by two takes at once:
+-- the second waits for the first's lock on the row and then finds it told.
+-- What a report says, not the child's transcript.
 -- name: TakeUntoldReports :many
-UPDATE runs SET told_at = now()
-WHERE parent_run_id = sqlc.arg('parent_id')::uuid AND background AND told_at IS NULL
-  AND finished_at IS NOT NULL
-RETURNING *;
+WITH taken AS (
+    UPDATE runs SET told_at = now()
+    WHERE parent_run_id = sqlc.arg('parent_id')::uuid AND background AND told_at IS NULL
+      AND finished_at IS NOT NULL
+    RETURNING id, agent_id, agent_name, parent_tool_call, input, status, output, error,
+              finished_at, told_at
+)
+SELECT id, agent_id, agent_name, parent_tool_call, input, status, output, error,
+       finished_at::timestamptz AS finished_at, told_at::timestamptz AS told_at
+FROM taken ORDER BY finished_at, id;
 
--- Runs parked for their background children of which one has stopped
--- beating for stale_seconds: its worker is gone, and nothing will report.
--- The sweep wakes each, and its resume carries the child on.
+-- Runs parked for their background children that nothing else will wake: one
+-- has finished with its report untold, as when the process died between the
+-- finish and its wake; none is unfinished; or one has stopped beating for
+-- stale_seconds, its worker gone. A child waiting on a person is unfinished
+-- and beats no more, and its person's answer wakes the root. The sweep wakes
+-- each, and its resume reads the reports or carries the child on; a run woken
+-- meanwhile is pgx.ErrNoRows from WakeForReport, and fine.
 -- name: ListParkedWithLostDelegates :many
-SELECT DISTINCT p.id FROM runs p
-JOIN runs c ON c.parent_run_id = p.id
+SELECT p.id FROM runs p
 WHERE p.status = 'waiting' AND p.waiting_for = 'delegates'
-  AND c.background AND c.status = 'running'
-  AND c.heartbeat_at < now() - make_interval(secs => sqlc.arg('stale_seconds')::float8)
+  AND (
+    EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = p.id AND c.background
+            AND c.told_at IS NULL AND c.finished_at IS NOT NULL)
+    OR NOT EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = p.id AND c.background
+                   AND c.finished_at IS NULL)
+    OR EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = p.id AND c.background
+               AND c.status = 'running'
+               AND c.heartbeat_at < now() - make_interval(secs => sqlc.arg('stale_seconds')::float8))
+  )
 ORDER BY p.id;
 
 -- A parked run whose tree waits on nothing more (no person to answer, no
 -- question still asked, no room still waited for) is queued again, under its
 -- next attempt: a finished DBOS workflow id never runs again, so each resume
--- is a workflow of its own. The time spent waiting is not the run's.
+-- is a workflow of its own. The time spent waiting for a person is not the
+-- run's. A root parked for its background children is woken too, with no
+-- guard against it: a background child waiting on a person has no other wake
+-- than this one on its root, whose resume carries the child on and parks
+-- again if it must. That wait stays the task's, as WakeForReport keeps it.
 -- name: RequeueAnswered :one
 UPDATE runs SET
     status         = 'queued',
     attempt        = attempt + 1,
-    waited_seconds = waited_seconds + greatest(0, extract(epoch FROM now() - waiting_since))::int,
+    waited_seconds = waited_seconds + CASE WHEN waiting_for = 'delegates' THEN 0
+                         ELSE greatest(0, extract(epoch FROM now() - waiting_since))::int END,
     waiting_since  = NULL,
     waiting_for    = NULL
 WHERE runs.id = $1 AND runs.status = 'waiting'

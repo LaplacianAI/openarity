@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -67,11 +68,45 @@ func TestABackgroundDelegateSaysSoAndOthersDoNot(t *testing.T) {
 	bg := backgroundChild(t, s, root, clerk, "c1")
 	fg := mustStartChild(t, s, root, clerk, "c2")
 
-	if !bg.Background || statusOf(t, s, bg.ID).ToldAt != nil {
-		t.Errorf("background child: background %v, told_at %v; want true and untold", bg.Background, bg.ToldAt)
+	if told := statusOf(t, s, bg.ID).ToldAt; !bg.Background || told != nil {
+		t.Errorf("background child: background %v, told_at %v; want true and untold", bg.Background, told)
 	}
 	if fg.Background {
 		t.Error("a delegate started as before is in the background")
+	}
+}
+
+// A background delegate counts against its tree as any delegate does: a full
+// tree starts none, and writes nothing. An agent of another team is not
+// there to start.
+func TestABackgroundDelegateIsRefusedAsAnyDelegateIs(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	_, outsider := parentWithAgent(t, s)
+	start := func(agent uuid.UUID, most int64) (bool, error) {
+		t.Helper()
+		_, full, err := s.StartChild(t.Context(), db.StartChildRunParams{
+			ID: uuid.New(), ParentID: root.ID, AgentID: agent, TeamID: root.TeamID,
+			ParentToolCall: "c1", Input: "reconcile last month", Worker: "w1", TokenBudget: 1_000_000,
+			Background: true,
+		}, root.RootRunID, most)
+		return full, err
+	}
+	children := func() int {
+		t.Helper()
+		return scalar[int](t, s, `SELECT count(*) FROM runs WHERE parent_run_id = $1`, root.ID)
+	}
+
+	if full, err := start(clerk, 1); err != nil || !full {
+		t.Errorf("a tree of one at a limit of one: full %v, %v; want full", full, err)
+	}
+	if _, err := start(outsider, maxTreeRunsForTests); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("an agent of another team: %v, want no row", err)
+	}
+	if n := children(); n != 0 {
+		t.Errorf("%d children written by refused starts, want none", n)
 	}
 }
 
@@ -131,7 +166,7 @@ func TestUntoldReportsAreTakenOnceInTheOrderTheyFinished(t *testing.T) {
 	var ids []uuid.UUID
 	for _, r := range got {
 		ids = append(ids, r.ID)
-		if r.ToldAt == nil {
+		if r.ToldAt.IsZero() {
 			t.Errorf("report of %s came back untold", r.ID)
 		}
 	}
@@ -143,6 +178,35 @@ func TestUntoldReportsAreTakenOnceInTheOrderTheyFinished(t *testing.T) {
 	}
 	if statusOf(t, s, running.ID).ToldAt != nil || statusOf(t, s, elsewhere.ID).ToldAt != nil {
 		t.Error("a running report, or another run's, was marked told")
+	}
+}
+
+// Reports that finished at the same moment come in the order of their ids,
+// so a take is the same every time.
+func TestReportsFinishedTogetherAreTakenByID(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	var want []uuid.UUID
+	for i := range 4 {
+		c := backgroundChild(t, s, root, clerk, fmt.Sprintf("c%d", i))
+		finishAs(t, s, c.ID, "succeeded")
+		want = append(want, c.ID)
+	}
+	exec(t, s, `UPDATE runs SET finished_at = '2026-12-01T10:00:00Z' WHERE parent_run_id = $1`, root.ID)
+	slices.SortFunc(want, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+
+	got, err := s.TakeUntoldReports(t.Context(), root.ID)
+	if err != nil {
+		t.Fatalf("TakeUntoldReports: %v", err)
+	}
+	var ids []uuid.UUID
+	for _, r := range got {
+		ids = append(ids, r.ID)
+	}
+	if !slices.Equal(ids, want) {
+		t.Errorf("took %v, want %v: by id when they finished together", ids, want)
 	}
 }
 
@@ -158,7 +222,7 @@ func TestTakesAtOnceTakeEachReportOnce(t *testing.T) {
 	s := queryStore(t)
 	root, clerk := parentWithAgent(t, s)
 	for i := range reports {
-		c := backgroundChild(t, s, root, clerk, "c"+string(rune('a'+i)))
+		c := backgroundChild(t, s, root, clerk, fmt.Sprintf("c%d", i))
 		finishAs(t, s, c.ID, "succeeded")
 	}
 
@@ -276,6 +340,12 @@ func TestARunParksForItsDelegatesOnlyWhenItHasNothingToRead(t *testing.T) {
 		{"another worker's run", func(t *testing.T, s *Store, root db.Run, clerk uuid.UUID) {
 			backgroundChild(t, s, root, clerk, "c1")
 		}, "w2"},
+		{"only one waiting on a person", func(t *testing.T, s *Store, root db.Run, clerk uuid.UUID) {
+			c := backgroundChild(t, s, root, clerk, "c1")
+			if n, err := s.ParkRun(t.Context(), db.ParkRunParams{ID: c.ID, Worker: "w1", WaitingFor: "approval"}); err != nil || n != 1 {
+				t.Fatalf("ParkRun: %d, %v", n, err)
+			}
+		}, "w1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -327,6 +397,9 @@ func TestOnlyARunParkedForItsDelegatesIsWoken(t *testing.T) {
 	if _, err := s.WakeForReport(t.Context(), root.ID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("waking a run already woken: %v, want no row", err)
 	}
+	if again := statusOf(t, s, root.ID); again.Attempt != woke.Attempt {
+		t.Errorf("a second wake moved the attempt from %d to %d", woke.Attempt, again.Attempt)
+	}
 
 	other, _ := parentWithAgent(t, s)
 	if n, err := s.ParkRun(t.Context(), db.ParkRunParams{ID: other.ID, Worker: "w1", WaitingFor: "approval"}); err != nil || n != 1 {
@@ -337,38 +410,109 @@ func TestOnlyARunParkedForItsDelegatesIsWoken(t *testing.T) {
 	}
 }
 
-// A run parked for its delegates is listed once one of them stops beating for
-// stale_seconds, and not while each beats; a run not parked for them is not
-// listed for a lost delegate.
-func TestARunParkedWithALostDelegateIsListed(t *testing.T) {
+// RequeueAnswered queues a run parked for its delegates too, as it is the
+// only wake of a background child waiting on a person, and the wait stays the
+// task's; a run parked for a person still has that wait taken off.
+func TestAnAnswerWakesARunParkedForItsDelegates(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
 	parked, clerk := parentWithAgent(t, s)
-	lost := backgroundChild(t, s, parked, clerk, "c1")
-	backgroundChild(t, s, parked, clerk, "c2")
+	backgroundChild(t, s, parked, clerk, "c1")
 	if n := parkForDelegates(t, s, parked.ID); n != 1 {
 		t.Fatalf("parked %d rows, want 1", n)
 	}
-	working, workClerk := parentWithAgent(t, s)
-	stale := backgroundChild(t, s, working, workClerk, "c1")
+	asked, _ := parentWithAgent(t, s)
+	if n, err := s.ParkRun(t.Context(), db.ParkRunParams{ID: asked.ID, Worker: "w1", WaitingFor: "approval"}); err != nil || n != 1 {
+		t.Fatalf("ParkRun: %d, %v", n, err)
+	}
+	for _, id := range []uuid.UUID{parked.ID, asked.ID} {
+		age(t, s, id, "waiting_since", 120)
+		if _, err := s.RequeueAnswered(t.Context(), id); err != nil {
+			t.Fatalf("RequeueAnswered(%s): %v", id, err)
+		}
+	}
 
-	list := func() []uuid.UUID {
-		t.Helper()
+	if got := statusOf(t, s, parked.ID); got.Status != "queued" || got.WaitedSeconds != 0 {
+		t.Errorf("parked for delegates: %s, waited %ds; want queued, its wait the task's", got.Status, got.WaitedSeconds)
+	}
+	if got := statusOf(t, s, asked.ID); got.Status != "queued" || got.WaitedSeconds < 120 {
+		t.Errorf("parked for a person: %s, waited %ds; want queued, the wait taken off", got.Status, got.WaitedSeconds)
+	}
+}
+
+// A run parked for its delegates is listed when nothing else will wake it:
+// one finished with its report untold, none unfinished, or one stopped
+// beating for stale_seconds. Not while each beats, nor while one waits on a
+// person, whose answer wakes the root; nor a run not parked for them.
+func TestARunParkedWithNothingToWakeItIsListed(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name   string
+		setUp  func(t *testing.T, s *Store, root db.Run, children []db.Run)
+		listed bool
+	}{
+		{"each beating", func(*testing.T, *Store, db.Run, []db.Run) {}, false},
+		{"one stopped beating", func(t *testing.T, s *Store, _ db.Run, c []db.Run) {
+			age(t, s, c[0].ID, "heartbeat_at", 120)
+		}, true},
+		{"one finished, its wake lost", func(t *testing.T, s *Store, _ db.Run, c []db.Run) {
+			finishAs(t, s, c[0].ID, "succeeded")
+		}, true},
+		{"none unfinished, every report told", func(t *testing.T, s *Store, root db.Run, c []db.Run) {
+			finishAs(t, s, c[0].ID, "succeeded")
+			finishAs(t, s, c[1].ID, "cancelled")
+			if _, err := s.TakeUntoldReports(t.Context(), root.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"one waiting on a person, the other finished and told", func(t *testing.T, s *Store, root db.Run, c []db.Run) {
+			if n, err := s.ParkRun(t.Context(), db.ParkRunParams{ID: c[0].ID, Worker: "w1", WaitingFor: "approval"}); err != nil || n != 1 {
+				t.Fatalf("ParkRun: %d, %v", n, err)
+			}
+			finishAs(t, s, c[1].ID, "succeeded")
+			if _, err := s.TakeUntoldReports(t.Context(), root.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := queryStore(t)
+			root, clerk := parentWithAgent(t, s)
+			children := []db.Run{backgroundChild(t, s, root, clerk, "c1"), backgroundChild(t, s, root, clerk, "c2")}
+			if n := parkForDelegates(t, s, root.ID); n != 1 {
+				t.Fatalf("parked %d rows, want 1", n)
+			}
+			c.setUp(t, s, root, children)
+
+			ids, err := s.ListParkedWithLostDelegates(t.Context(), 60)
+			if err != nil {
+				t.Fatalf("ListParkedWithLostDelegates: %v", err)
+			}
+			if got := slices.Contains(ids, root.ID); got != c.listed {
+				t.Errorf("listed %v, want %v", got, c.listed)
+			}
+		})
+	}
+
+	t.Run("not parked", func(t *testing.T) {
+		t.Parallel()
+		s := queryStore(t)
+		root, clerk := parentWithAgent(t, s)
+		lost := backgroundChild(t, s, root, clerk, "c1")
+		age(t, s, lost.ID, "heartbeat_at", 120)
+		finishAs(t, s, backgroundChild(t, s, root, clerk, "c2").ID, "succeeded")
+
 		ids, err := s.ListParkedWithLostDelegates(t.Context(), 60)
 		if err != nil {
 			t.Fatalf("ListParkedWithLostDelegates: %v", err)
 		}
-		return ids
-	}
-	if ids := list(); len(ids) != 0 {
-		t.Errorf("listed %v while every delegate beats, want none", ids)
-	}
-	age(t, s, lost.ID, "heartbeat_at", 120)
-	age(t, s, stale.ID, "heartbeat_at", 120)
-	if ids := list(); !slices.Equal(ids, []uuid.UUID{parked.ID}) {
-		t.Errorf("listed %v, want only the parked run %s", ids, parked.ID)
-	}
+		if len(ids) != 0 {
+			t.Errorf("listed %v for a run still running, want none", ids)
+		}
+	})
 }
 
 // A delegate that finishes while its parent parks never leaves its report
@@ -379,6 +523,7 @@ func TestAReportNeverWaitsForAParentParkedPastIt(t *testing.T) {
 
 	const tries = 40
 	s := queryStore(t)
+	var woken, refused int
 	for range tries {
 		root, clerk := parentWithAgent(t, s)
 		child := backgroundChild(t, s, root, clerk, "c1")
@@ -407,11 +552,18 @@ func TestAReportNeverWaitsForAParentParkedPastIt(t *testing.T) {
 		start.Done()
 		done.Wait()
 
-		got := statusOf(t, s, root.ID)
-		if got.Status == "waiting" {
-			t.Fatalf("the parent is left parked for delegates with its child's report untold")
+		switch got := statusOf(t, s, root.ID); got.Status {
+		case "queued":
+			woken++
+		case "running":
+			refused++
+		default:
+			t.Fatalf("the parent is %s for %v with its child's report untold; want it queued or still running", got.Status, got.WaitingFor)
 		}
 	}
+	// Which order a try takes is the scheduler's; TestAWakeDuringAParkWaitsForItAndWakesTheRun
+	// pins the order this cannot force.
+	t.Logf("%d parks woken, %d refused for the report", woken, refused)
 }
 
 // The migration leaves the runs there as they were: none in the background,
@@ -439,15 +591,35 @@ func TestBackgroundDelegatesMigrateAndRollBack(t *testing.T) {
 		t.Error("a run there before the migration is in the background, or told")
 	}
 	exec(t, s, `UPDATE runs SET background = true WHERE id = $1`, child)
-	exec(t, s, `UPDATE runs SET status = 'waiting', waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root)
-
-	if _, err := p.DownTo(t.Context(), oneWriterPerTranscript); err == nil ||
-		!strings.Contains(err.Error(), "wait for their background delegates") || !strings.Contains(err.Error(), root.String()) {
-		t.Fatalf("rolling back with a run waiting for its delegates: %v; want it refused, naming the run", err)
+	parked := []uuid.UUID{root}
+	for range 11 {
+		parked = append(parked, mustInsertRun(t, s, f.root()))
 	}
-	exec(t, s, `UPDATE runs SET waiting_for = 'approval' WHERE id = $1`, root)
+	exec(t, s, `UPDATE runs SET status = 'waiting', waiting_since = now(), waiting_for = 'delegates' WHERE id = ANY($1)`, parked)
+
+	_, err = p.DownTo(t.Context(), oneWriterPerTranscript)
+	if err == nil || !strings.Contains(err.Error(), "wait for their background delegates") {
+		t.Fatalf("rolling back with runs waiting for their delegates: %v; want it refused, naming them", err)
+	}
+	named := 0
+	for _, id := range parked {
+		if strings.Contains(err.Error(), id.String()) {
+			named++
+		}
+	}
+	if named != 10 {
+		t.Errorf("the refusal named %d of the %d parked runs, want 10", named, len(parked))
+	}
+	exec(t, s, `UPDATE runs SET waiting_for = 'approval' WHERE id = ANY($1)`, parked)
 	if _, err := p.DownTo(t.Context(), oneWriterPerTranscript); err != nil {
 		t.Fatalf("DownTo(%d): %v", oneWriterPerTranscript, err)
+	}
+	// Up and down again: each way runs on what the other left.
+	if _, err := p.UpTo(t.Context(), validateBackgroundDelegates); err != nil {
+		t.Fatalf("UpTo(%d) again: %v", validateBackgroundDelegates, err)
+	}
+	if _, err := p.DownTo(t.Context(), oneWriterPerTranscript); err != nil {
+		t.Fatalf("DownTo(%d) again: %v", oneWriterPerTranscript, err)
 	}
 	if scalar[int](t, s, `SELECT count(*) FROM information_schema.columns
 		WHERE table_name = 'runs' AND column_name IN ('background', 'told_at')`) != 0 {
@@ -492,10 +664,21 @@ func TestAWakeDuringAParkWaitsForItAndWakesTheRun(t *testing.T) {
 		_, err := s.WakeForReport(t.Context(), root.ID)
 		woke <- err
 	}()
-	select {
-	case err := <-woke:
-		t.Fatalf("the wake returned (%v) while the park was still under way; want it to wait for the park", err)
-	case <-time.After(300 * time.Millisecond):
+	// The wake is seen waiting on a lock before the park commits; one that
+	// returned first did not wait for the park.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-woke:
+			t.Fatalf("the wake returned (%v) while the park was still under way; want it to wait for the park", err)
+		default:
+		}
+		if scalar[bool](t, s, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid())`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the wake neither returned nor waited on a lock within 10s")
+		}
 	}
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatalf("commit the park: %v", err)
