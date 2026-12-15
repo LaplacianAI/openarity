@@ -11,13 +11,13 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// ReconnectStore lists the channels to point at themselves again.
+// ReconnectStore lists the bots to point at themselves again.
 type ReconnectStore interface {
-	ListLiveChannelsOf(ctx context.Context, providers []string) ([]db.Channel, error)
+	ListLiveBotsOf(ctx context.Context, providers []string) ([]db.ListLiveBotsOfRow, error)
 }
 
-// Reconnect points every channel whose provider can be told where to post
-// at its channel again, with what the provider asks for today: Telegram's
+// Reconnect points every bot whose provider can be told where to post at
+// its own hook again, with what the provider asks for today: Telegram's
 // setWebhook, which since approvals in the chat also asks for the taps on a
 // prompt's keyboard. A channel connected before that would otherwise never
 // hear a tap. Pointing a channel again is idempotent, so it runs whenever the
@@ -38,7 +38,7 @@ func Reconnect(
 	if len(connectors) == 0 {
 		return 0, nil
 	}
-	rows, err := s.ListLiveChannelsOf(ctx, connectors)
+	rows, err := s.ListLiveBotsOf(ctx, connectors)
 	if err != nil {
 		return 0, err
 	}
@@ -56,8 +56,8 @@ func Reconnect(
 	return pointed, nil
 }
 
-func reconnectOne(ctx context.Context, h *handler, sec Secrets, p Providers, hookBase string, row db.Channel) bool {
-	log := h.logger.With("channel_id", row.ID, "provider", row.Provider)
+func reconnectOne(ctx context.Context, h *handler, sec Secrets, p Providers, hookBase string, row db.ListLiveBotsOfRow) bool {
+	log := h.logger.With("bot_id", row.ID, "provider", row.Provider)
 	prov, ok := p.Get(row.Provider)
 	c, can := p.Connector(row.Provider)
 	if !ok || !can || len(prov.Routes()) == 0 {

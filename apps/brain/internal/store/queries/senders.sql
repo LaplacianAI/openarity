@@ -68,8 +68,11 @@ WITH due AS (
       AND notified_at IS NULL
     RETURNING channel_id, sender_ref, sender_name
 )
-INSERT INTO notices (team_id, channel_id, sender_ref, sender_name, session_ref, session_kind, in_reply_to, kind)
-SELECT sqlc.arg('team_id')::uuid, d.channel_id, d.sender_ref, d.sender_name,
+INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, in_reply_to, kind)
+SELECT sqlc.arg('team_id')::uuid, d.channel_id,
+       -- The bot they wrote to, when it is this channel's.
+       (SELECT b.id FROM bots b WHERE b.id = sqlc.narg('bot_id')::uuid AND b.channel_id = d.channel_id),
+       d.sender_ref, d.sender_name,
        sqlc.arg('session_ref')::text, sqlc.arg('session_kind')::text, sqlc.arg('message_ref')::text, 'waiting'
 FROM due d
 RETURNING id;

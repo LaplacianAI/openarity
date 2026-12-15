@@ -511,23 +511,27 @@ const noteWaitingSender = `-- name: NoteWaitingSender :one
 WITH due AS (
     UPDATE pending_senders
     SET notified_at         = now(),
-        notice_session_ref  = $2::text,
-        notice_session_kind = $3::text,
-        notice_message_ref  = $4::text
-    WHERE channel_id = $5::uuid
-      AND sender_ref = $6::text
+        notice_session_ref  = $3::text,
+        notice_session_kind = $4::text,
+        notice_message_ref  = $5::text
+    WHERE channel_id = $6::uuid
+      AND sender_ref = $7::text
       AND notified_at IS NULL
     RETURNING channel_id, sender_ref, sender_name
 )
-INSERT INTO notices (team_id, channel_id, sender_ref, sender_name, session_ref, session_kind, in_reply_to, kind)
-SELECT $1::uuid, d.channel_id, d.sender_ref, d.sender_name,
-       $2::text, $3::text, $4::text, 'waiting'
+INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, in_reply_to, kind)
+SELECT $1::uuid, d.channel_id,
+       -- The bot they wrote to, when it is this channel's.
+       (SELECT b.id FROM bots b WHERE b.id = $2::uuid AND b.channel_id = d.channel_id),
+       d.sender_ref, d.sender_name,
+       $3::text, $4::text, $5::text, 'waiting'
 FROM due d
 RETURNING id
 `
 
 type NoteWaitingSenderParams struct {
 	TeamID      uuid.UUID
+	BotID       *uuid.UUID
 	SessionRef  string
 	SessionKind string
 	MessageRef  string
@@ -545,6 +549,7 @@ type NoteWaitingSenderParams struct {
 func (q *Queries) NoteWaitingSender(ctx context.Context, arg NoteWaitingSenderParams) (int64, error) {
 	row := q.db.QueryRow(ctx, noteWaitingSender,
 		arg.TeamID,
+		arg.BotID,
 		arg.SessionRef,
 		arg.SessionKind,
 		arg.MessageRef,

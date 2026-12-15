@@ -80,7 +80,7 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 		}
 		channel := target.Channel
 
-		creds, ok := h.credentials(w, r, p, channel)
+		creds, ok := h.credentials(w, r, p, target)
 		if !ok {
 			return
 		}
@@ -149,13 +149,9 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return nil, false
 }
 
-func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider) (db.Channel, bool) {
-	channelID, err := uuid.Parse(r.PathValue("channel_id"))
-	if err != nil {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return db.Channel{}, false
-	}
-
+// channel is the channel channelID names, refused unless it is of the
+// provider whose path was posted to.
+func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider, channelID uuid.UUID) (db.Channel, bool) {
 	channel, err := h.store.GetChannel(r.Context(), channelID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -177,30 +173,42 @@ func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider) (d
 	return channel, true
 }
 
-// target is the channel a hook's path names and, on a channel that has bots,
-// the bot of that id: a hook URL names a bot, whose id is its channel's. A
-// channel with no bots (custom) answers everything it is sent.
+// target is what a hook's path names: a bot, and the channel it is in, or
+// a channel with no bots (custom), which answers everything it is sent. A
+// channel's first bot has the channel's own id; a bot added later, one of
+// its own.
 func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Target, bool) {
-	channel, ok := h.channel(w, r, p)
-	if !ok {
+	id, err := uuid.Parse(r.PathValue("channel_id"))
+	if err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return Target{}, false
 	}
-	bot, err := h.store.GetBot(r.Context(), channel.ID)
+	bot, err := h.store.GetBot(r.Context(), id)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return Target{Channel: channel}, true
+		channel, ok := h.channel(w, r, p, id)
+		return Target{Channel: channel}, ok
 	case err != nil:
-		h.logger.Error("gateway: read bot", "channel_id", channel.ID, "error", err)
+		h.logger.Error("gateway: read bot", "bot_id", id, "error", err)
 		http.Error(w, "try again", http.StatusInternalServerError)
+		return Target{}, false
+	}
+	channel, ok := h.channel(w, r, p, bot.ChannelID)
+	if !ok {
 		return Target{}, false
 	}
 	return Target{Channel: channel, Bot: &bot}, true
 }
 
 func (h *handler) credentials(
-	w http.ResponseWriter, r *http.Request, p Provider, channel db.Channel,
+	w http.ResponseWriter, r *http.Request, p Provider, t Target,
 ) (Credentials, bool) {
-	path := secrets.Path(channel.TeamID, secrets.KindChannel, channel.ID)
+	channel := t.Channel
+	var bot *uuid.UUID
+	if t.Bot != nil {
+		bot = &t.Bot.ID
+	}
+	path := secrets.Path(channel.TeamID, secrets.KindChannel, SecretOwner(channel.ID, bot))
 
 	creds := make(Credentials, len(p.Keys()))
 	for _, key := range p.Keys() {

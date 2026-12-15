@@ -855,6 +855,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Rejected: passing the agent id from Go into `CreateChannelRun`, which would
   trust the caller with the team; reading the bot by the channel's id in SQL,
   which stops being one bot once a channel holds several.
+- **A bot is an identity with its own credentials.** A channel's first bot
+  shares the channel's id; any bot added after has an id of its own, and its
+  secrets live at `teams/<team>/channels/<bot id>` (`gateway.SecretOwner`:
+  the bot's id, else, on a channel with no bot, the channel's). A hook's
+  path names a bot, looked up first; a channel with no bot (custom) is
+  looked up by its own id. A reply goes out as its run's bot, else as the
+  channel's own bot; a notice as the bot its sender wrote to
+  (`notices.bot_id`), else as the channel's own: so what is said in a chat
+  comes from the bot spoken to. Telegram's start-up `setWebhook` points each
+  bot at its own hook. A bot's delete queues its secret path for the purge,
+  as a channel's does (`bots_tombstone_deleted_secrets`); a channel's own bot
+  shares its path, queued once. Rejected: one secret per channel holding
+  every bot's keys, which a store that keeps a path as one secret could not
+  update for one bot without rewriting the others.
 - **The dashboard is a channel.** Every team has one dashboard channel, made
   with the team and never deleted, and what a person types there is a message
   on it, delivered through the same inbox as a webhook's (`Inbox.DeliverOne`,

@@ -21,11 +21,11 @@ import (
 )
 
 type liveChannels struct {
-	rows  []db.Channel
+	rows  []db.ListLiveBotsOfRow
 	asked []string
 }
 
-func (l *liveChannels) ListLiveChannelsOf(_ context.Context, providers []string) ([]db.Channel, error) {
+func (l *liveChannels) ListLiveBotsOf(_ context.Context, providers []string) ([]db.ListLiveBotsOfRow, error) {
 	l.asked = providers
 	return l.rows, nil
 }
@@ -51,9 +51,10 @@ func (s *setWebhooks) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(answer)), Header: http.Header{}}, nil
 }
 
-func telegramChannel(t *testing.T, sec *fakeSecrets, token string) db.Channel {
+// telegramChannel is a Telegram bot, its credentials at its own secret path.
+func telegramChannel(t *testing.T, sec *fakeSecrets, token string) db.ListLiveBotsOfRow {
 	t.Helper()
-	row := db.Channel{ID: uuid.New(), TeamID: uuid.New(), Provider: "telegram"}
+	row := db.ListLiveBotsOfRow{ID: uuid.New(), TeamID: uuid.New(), Provider: "telegram"}
 	if err := sec.PutAll(t.Context(), secrets.Path(row.TeamID, secrets.KindChannel, row.ID), map[string]string{
 		gateway.KeySigning: "secret", telegram.KeyBotToken: token,
 	}); err != nil {
@@ -62,7 +63,7 @@ func telegramChannel(t *testing.T, sec *fakeSecrets, token string) db.Channel {
 	return row
 }
 
-// Every bot is pointed at its channel again, now asking for the taps on a
+// Every bot is pointed at its own hook again, now asking for the taps on a
 // prompt's keyboard as well as messages; a bot Telegram refuses is logged and
 // the rest still go.
 func TestEveryBotIsPointedAgainAskingForTaps(t *testing.T) {
@@ -70,7 +71,7 @@ func TestEveryBotIsPointedAgainAskingForTaps(t *testing.T) {
 
 	sec := newFakeSecrets()
 	refused, ok := telegramChannel(t, sec, "34:refused"), telegramChannel(t, sec, "12:ok")
-	store := &liveChannels{rows: []db.Channel{refused, ok}}
+	store := &liveChannels{rows: []db.ListLiveBotsOfRow{refused, ok}}
 	hooks := &setWebhooks{}
 
 	n, err := Reconnect(t.Context(), discardLogger(), store, sec,
@@ -101,7 +102,7 @@ func TestNothingIsPointedWithoutAnAddressOrAConnector(t *testing.T) {
 	t.Parallel()
 
 	sec := newFakeSecrets()
-	store := &liveChannels{rows: []db.Channel{telegramChannel(t, sec, "12:ok")}}
+	store := &liveChannels{rows: []db.ListLiveBotsOfRow{telegramChannel(t, sec, "12:ok")}}
 	hooks := &setWebhooks{}
 	client := &http.Client{Transport: hooks}
 
@@ -124,7 +125,7 @@ func TestABotWhoseSecretsCannotBeReadIsLeftAsItWas(t *testing.T) {
 	t.Parallel()
 
 	sec := newFakeSecrets()
-	store := &liveChannels{rows: []db.Channel{telegramChannel(t, sec, "12:ok")}}
+	store := &liveChannels{rows: []db.ListLiveBotsOfRow{telegramChannel(t, sec, "12:ok")}}
 	sec.getErr = errors.New("sealed")
 	hooks := &setWebhooks{}
 	var logs strings.Builder

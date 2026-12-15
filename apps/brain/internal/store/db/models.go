@@ -532,6 +532,7 @@ type Notice struct {
 	NextAttemptAt time.Time
 	CreatedAt     time.Time
 	SentAt        *time.Time
+	BotID         *uuid.UUID
 }
 
 type PendingSender struct {

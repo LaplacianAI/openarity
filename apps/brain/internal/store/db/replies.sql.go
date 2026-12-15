@@ -41,10 +41,13 @@ WITH claimed AS (
 SELECT c.id, c.run_id, c.team_id, c.channel_id, c.kind, c.text, c.attempts, c.parts_sent, c.event_seq, c.detail,
        ch.provider, ch.reply_url,
        s.provider_ref AS session_ref, s.kind AS session_kind,
-       m.external_id AS in_reply_to
+       m.external_id AS in_reply_to,
+       r.bot_id AS run_bot_id, own.id AS own_bot_id
 FROM claimed c
 JOIN channels ch ON ch.id = c.channel_id
 JOIN sessions s ON s.id = c.session_id
+JOIN runs r ON r.id = c.run_id
+LEFT JOIN bots own ON own.id = c.channel_id
 LEFT JOIN messages m ON m.id = c.in_reply_to
 ORDER BY c.id
 `
@@ -73,6 +76,8 @@ type ClaimDueRepliesRow struct {
 	SessionRef  *string
 	SessionKind string
 	InReplyTo   *string
+	RunBotID    *uuid.UUID
+	OwnBotID    *uuid.UUID
 }
 
 // The replies due now, at most one per conversation: the oldest still pending.
@@ -88,6 +93,9 @@ type ClaimDueRepliesRow struct {
 //
 // attempts is the claim's own number. The marks below match on it, so a
 // sender whose lease ran out cannot mark a newer attempt.
+// A reply goes out as its run's bot, else as the channel's own, the bot with
+// the channel's id; NULL is a channel with no bot (custom), whose secrets
+// are its own.
 func (q *Queries) ClaimDueReplies(ctx context.Context, arg ClaimDueRepliesParams) ([]ClaimDueRepliesRow, error) {
 	rows, err := q.db.Query(ctx, claimDueReplies,
 		arg.LeaseSeconds,
@@ -119,6 +127,8 @@ func (q *Queries) ClaimDueReplies(ctx context.Context, arg ClaimDueRepliesParams
 			&i.SessionRef,
 			&i.SessionKind,
 			&i.InReplyTo,
+			&i.RunBotID,
+			&i.OwnBotID,
 		); err != nil {
 			return nil, err
 		}

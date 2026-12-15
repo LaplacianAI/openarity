@@ -1249,3 +1249,33 @@ func TestABotThatCannotBeReadIsARetry(t *testing.T) {
 		t.Errorf("delivered %d messages; want none until the bot is read", len(got))
 	}
 }
+
+// A hook may name a bot with an id of its own: it is delivered on the bot's
+// channel, as that bot, verified with the bot's own secret. A bot's channel
+// of another provider is refused as a channel's is.
+func TestAHookNamesABotOfItsOwnID(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	bot := uuid.New()
+	h.store.bot = &db.Bot{ID: bot, TeamID: h.teamID, ChannelID: h.channelID, Name: "ledger", AnswersIn: "everywhere"}
+	rec := h.do(t, h.request(t, http.MethodPost, "/hooks/stub/"+bot.String(), strings.NewReader(`{"id":"m-1"}`), true))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if got := h.sink.channel; got.ID != h.channelID || got.BotID == nil || *got.BotID != bot {
+		t.Errorf("delivered on channel %s as bot %v; want the bot's channel %s, as the bot", got.ID, got.BotID, h.channelID)
+	}
+	want := secrets.Path(h.teamID, secrets.KindChannel, bot)
+	for _, p := range h.secrets.paths {
+		if p != want {
+			t.Errorf("read secrets at %s; want only the bot's own %s", p, want)
+		}
+	}
+
+	h.store.channel.Provider = "elsewhere"
+	rec = h.do(t, h.request(t, http.MethodPost, "/hooks/stub/"+bot.String(), strings.NewReader(`{"id":"m-2"}`), true))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("a bot on another provider's channel: status = %d, want 403", rec.Code)
+	}
+}

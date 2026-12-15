@@ -282,37 +282,32 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 	return items, nil
 }
 
-const listLiveChannelsOf = `-- name: ListLiveChannelsOf :many
-SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id FROM channels c
+const listLiveBotsOf = `-- name: ListLiveBotsOf :many
+SELECT b.id, b.team_id, c.provider FROM bots b
+JOIN channels c ON c.id = b.channel_id
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY($1::text[])
-ORDER BY c.created_at, c.id
+ORDER BY b.created_at, b.id
 `
 
-// Every channel of these providers in a team not deleted, for pointing each
-// at its channel again when the brain starts.
-func (q *Queries) ListLiveChannelsOf(ctx context.Context, providers []string) ([]Channel, error) {
-	rows, err := q.db.Query(ctx, listLiveChannelsOf, providers)
+type ListLiveBotsOfRow struct {
+	ID       uuid.UUID
+	TeamID   uuid.UUID
+	Provider string
+}
+
+// Every bot on a channel of these providers in a team not deleted, for
+// pointing each at its own hook again when the brain starts.
+func (q *Queries) ListLiveBotsOf(ctx context.Context, providers []string) ([]ListLiveBotsOfRow, error) {
+	rows, err := q.db.Query(ctx, listLiveBotsOf, providers)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Channel
+	var items []ListLiveBotsOfRow
 	for rows.Next() {
-		var i Channel
-		if err := rows.Scan(
-			&i.ID,
-			&i.TeamID,
-			&i.Provider,
-			&i.Name,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ReplyUrl,
-			&i.NotifyStrangers,
-			&i.ReplyMode,
-			&i.AccountRef,
-			&i.DefaultAgentID,
-		); err != nil {
+		var i ListLiveBotsOfRow
+		if err := rows.Scan(&i.ID, &i.TeamID, &i.Provider); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

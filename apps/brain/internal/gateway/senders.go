@@ -86,6 +86,17 @@ func CleanName(raw string) string {
 	return cleaned
 }
 
+// SecretOwner is the id whose secret path holds the credentials a message
+// on channel goes out or comes in with: its bot's, a bot being one identity
+// with credentials of its own, else the channel's (custom), whose secrets
+// are its own.
+func SecretOwner(channel uuid.UUID, bot *uuid.UUID) uuid.UUID {
+	if bot != nil {
+		return *bot
+	}
+	return channel
+}
+
 // HasBots is whether a channel of provider holds bots: every provider but
 // custom, whose caller names the agent, and the dashboard, where a person
 // picks it.
@@ -122,7 +133,12 @@ func TellWaiting(ctx context.Context, s Senders, t Target, in Inbound) (int64, b
 	if !ch.NotifyStrangers || !addressed(AnsweringOf(t.Bot), in.Session.Kind, in) {
 		return 0, false, nil
 	}
+	var bot *uuid.UUID
+	if t.Bot != nil {
+		bot = &t.Bot.ID
+	}
 	id, err := s.NoteWaitingSender(ctx, db.NoteWaitingSenderParams{
+		BotID:       bot,
 		TeamID:      ch.TeamID,
 		ChannelID:   ch.ID,
 		SenderRef:   in.Author.Ref,
