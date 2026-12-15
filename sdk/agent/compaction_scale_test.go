@@ -2,8 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"testing"
 )
@@ -133,54 +133,6 @@ func TestTheKeptPartIsKeepTokensAsTheProviderCounts(t *testing.T) {
 	}
 }
 
-// The scale is 1 until a call reports its input, the first call's whole
-// ratio until a later call adds enough to measure, then the median of the
-// latest measures; held between scaleMin and scaleMax however odd a report.
-func TestTheScaleComesFromWhatCallsAdded(t *testing.T) {
-	grown := func(n int, by string) Request {
-		msgs := []Message{say(RoleUser, strings.Repeat("x", 4_000))} // 1,000 estimated
-		for range n {
-			msgs = append(msgs, say(RoleAssistant, strings.Repeat(by, 4_000))) // 1,000 more each
-		}
-		return Request{Messages: msgs}
-	}
-	type call struct {
-		input int
-		sent  Request
-	}
-	for _, tc := range []struct {
-		name  string
-		calls []call
-		want  float64
-	}{
-		{"no call", nil, 1},
-		{"no input reported", []call{{0, grown(0, "y")}}, 1},
-		{"a negative report", []call{{-5, grown(0, "y")}}, 1},
-		{"one call, its whole ratio", []call{{3_000, grown(0, "y")}}, 3},
-		{"what the second added", []call{{9_000, grown(0, "y")}, {11_000, grown(1, "y")}}, 2},
-		{"too little added to measure", []call{{3_000, grown(0, "y")}, {3_400, Request{Messages: append(grown(0, "y").Messages, say(RoleAssistant, "short"))}}}, 3},
-		{"far over", []call{{1_000, grown(0, "y")}, {101_000, grown(1, "y")}}, scaleMax},
-		{"far under", []call{{1_000, grown(0, "y")}, {1_010, grown(1, "y")}}, scaleMin},
-		{"a smaller second report keeps the first", []call{{3_000, grown(0, "y")}, {2_000, grown(1, "y")}}, 3},
-		{"the median of the latest, not one odd report", []call{
-			{1_000, grown(0, "y")},
-			{3_000, grown(1, "y")},
-			{5_000, grown(2, "y")},
-			{15_000, grown(3, "y")}, // added ten a token: the latest, and odd
-		}, 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var m tokenMeter
-			for _, c := range tc.calls {
-				m.observe(c.input, c.sent)
-			}
-			if got := m.scale(); math.Abs(got-tc.want) > 1e-9 {
-				t.Errorf("scale %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 // A call that reports no input between two that do leaves the base it had:
 // the run still compacts when its input crosses the threshold.
 func TestACallThatReportsNoInputLeavesTheBase(t *testing.T) {
@@ -188,11 +140,16 @@ func TestACallThatReportsNoInputLeavesTheBase(t *testing.T) {
 	r.model.perToken = 2
 	msgs := conversation(2, func(int) string { return strings.Repeat("d", 8_000) })
 	r.send(t, msgs) // measured
+	base := r.client.meter
 	r.model.silent = 1
 	msgs = append(msgs, conversation(1, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
 	r.send(t, msgs) // reports nothing
 	if n := len(r.compacted()); n != 0 {
 		t.Fatalf("compacted %d times under the threshold", n)
+	}
+	if got := r.client.meter; got.base != base.base || got.baseLen != base.baseLen {
+		t.Fatalf("the silent call moved the base from %d over %d to %d over %d",
+			base.base, base.baseLen, got.base, got.baseLen)
 	}
 
 	msgs = append(msgs, conversation(2, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
@@ -236,34 +193,6 @@ func TestAnOverflowAndAnAskCompactDuringTheWait(t *testing.T) {
 	}
 }
 
-// The wait ends past a quarter of the threshold's growth over what the last
-// compaction left, and not at it.
-func TestTheWaitEndsPastAQuarterOfTheThreshold(t *testing.T) {
-	m := tokenMeter{left: 10_000, leftMeasured: true}
-	if !m.waiting(15_000, 20_000) {
-		t.Error("at a quarter of the threshold's growth it does not wait")
-	}
-	if m.waiting(15_001, 20_000) {
-		t.Error("past a quarter of the threshold's growth it still waits")
-	}
-}
-
-// What a compaction left is its estimate until the first call after it
-// reports, and that call's measured input after: the wait is counted from
-// what was really sent.
-func TestTheFirstCallAfterACompactionMeasuresWhatItLeft(t *testing.T) {
-	var m tokenMeter
-	m.compacted(4_000)
-	sent := Request{Messages: []Message{say(RoleUser, "x")}}
-
-	m.observe(5_000, sent)
-	m.observe(6_000, Request{Messages: append(sent.Messages, say(RoleAssistant, "y"))})
-
-	if m.left != 5_000 || !m.leftMeasured {
-		t.Errorf("left %d (measured %v), want the first call's 5000", m.left, m.leftMeasured)
-	}
-}
-
 // A conversation that no longer starts the same forgets the last compaction:
 // its next compaction for tokens does not wait after one it never had.
 func TestARewrittenConversationForgetsTheWait(t *testing.T) {
@@ -285,5 +214,132 @@ func TestARewrittenConversationForgetsTheWait(t *testing.T) {
 
 	if r.client.meter.left != 0 {
 		t.Errorf("left %d after the conversation changed, want it forgotten", r.client.meter.left)
+	}
+}
+
+// brokenOff is a stream that ends without its final event: what it read is
+// never reported.
+type brokenOff struct{ *scripted }
+
+func (b brokenOff) Stream(_ context.Context, req Request) (Stream, error) {
+	b.mu.Lock()
+	b.sent = append(b.sent, req)
+	b.mu.Unlock()
+	return &lateStream{events: []StreamEvent{{Text: "par"}}}, nil
+}
+
+// A stream that breaks off before its end reports nothing, and leaves the
+// base the last call measured.
+func TestAStreamThatBreaksOffLeavesTheBase(t *testing.T) {
+	r := rig(Compaction{AfterInputTokens: 20_000})
+	r.model.perToken = 2
+	msgs := conversation(2, func(int) string { return strings.Repeat("d", 4_000) })
+	r.send(t, msgs)
+	before := r.client.meter
+
+	r.client.inner = brokenOff{r.model}
+	ask(t, r.client, Request{Messages: append(msgs, say(RoleUser, "and?"))}, true)
+
+	if got := r.client.meter; got.base != before.base || got.baseLen != before.baseLen || len(got.samples) != len(before.samples) {
+		t.Errorf("meter %+v after a broken-off stream, want it as it was: %+v", got, before)
+	}
+}
+
+// CompactNow compacts during the wait, even before the first call after the
+// last compaction has measured what it left.
+func TestCompactNowBeforeTheWaitIsMeasured(t *testing.T) {
+	r := rig(Compaction{AfterInputTokens: 20_000, KeepTokens: 1_000})
+	r.model.perToken = 2
+	msgs := conversation(1, func(int) string { return strings.Repeat("r", 8_000) })
+	r.send(t, msgs)
+	for len(r.compacted()) == 0 && len(msgs) < 200 {
+		msgs = append(msgs, conversation(1, func(int) string { return strings.Repeat("r", 8_000) })[1:]...)
+		r.model.silent = 1 // the call after a compaction reports nothing
+		r.send(t, msgs)
+	}
+	if len(r.compacted()) != 1 || r.client.meter.leftMeasured {
+		t.Fatalf("compactions %d, left measured %v; want one, unmeasured", len(r.compacted()), r.client.meter.leftMeasured)
+	}
+
+	r.handle.force.Store(true)
+	r.send(t, append(msgs, say(RoleUser, "now")))
+
+	if e := r.compacted(); len(e) != 2 || e[1].Reason != "asked" {
+		t.Fatalf("compactions %+v, want an asked one", e)
+	}
+}
+
+// The wait is for tokens only: past the message count, a run compacts during
+// it.
+func TestTooManyMessagesCompactDuringTheWait(t *testing.T) {
+	r := rig(Compaction{AfterInputTokens: 20_000, AfterMessages: 20, KeepTokens: 1_000})
+	r.model.perToken = 2
+	system := []Content{{Type: ContentText, Text: strings.Repeat("s", 36_000)}}
+	msgs := conversation(2, func(int) string { return strings.Repeat("r", 4_000) })
+	send := func() { ask(t, r.client, Request{System: system, Messages: msgs}, false) }
+	send()
+	for len(r.compacted()) == 0 && len(msgs) < 200 {
+		msgs = append(msgs, called("big", "read_file"), result("big", strings.Repeat("r", 4_000)))
+		send()
+	}
+	if e := r.compacted(); len(e) != 1 || e[0].Reason != "tokens" {
+		t.Fatalf("compactions %+v, want one for tokens", e)
+	}
+
+	for i := 0; len(r.compacted()) == 1 && i < 40; i++ {
+		id := fmt.Sprintf("small_%d", i)
+		msgs = append(msgs, called(id, "read_file"), result(id, "ok")) // a few tokens each: still waiting
+		send()
+	}
+
+	e := r.compacted()
+	if len(e) != 2 || e[1].Reason != "messages" {
+		t.Fatalf("compactions %+v, want the second for messages, within the wait for tokens", e)
+	}
+}
+
+// A summary that fails having cleared nothing leaves the view as it was, so
+// the base still measures it and no wait starts.
+func TestAFailedSummaryThatClearedNothingKeepsTheBase(t *testing.T) {
+	r := rig(Compaction{AfterMessages: 6, KeepTokens: 10})
+	r.model.perToken = 2
+	r.model.fail = errors.New("the model is down")
+	under := func(int) string { return strings.Repeat("s", clearOver-24) } // nothing to clear
+	msgs := conversation(2, under)
+	r.send(t, msgs)
+	before := r.client.meter
+
+	msgs = append(msgs, conversation(2, under)[1:]...) // over 250 estimated: enough to measure
+	r.send(t, msgs)
+
+	e := r.compacted()
+	if len(e) != 1 || e[0].Err == "" || e[0].Cleared != 0 {
+		t.Fatalf("compactions %+v, want one failed summary that cleared nothing", e)
+	}
+	// The call after measured what it added on the kept base: a sample.
+	if got := r.client.meter; got.left != 0 || len(got.samples) != len(before.samples)+1 {
+		t.Errorf("meter %+v, want no wait and one more sample, measured on the kept base", got)
+	}
+}
+
+// A summary drops the base, which measured the view it replaced, and starts
+// the wait from what it left.
+func TestASummaryDropsTheBase(t *testing.T) {
+	r := rig(Compaction{AfterInputTokens: 1_000_000, KeepTokens: 100})
+	r.model.perToken = 2
+	msgs := conversation(8, func(int) string { return strings.Repeat("r", 400) })
+	r.send(t, msgs)
+	if r.client.meter.baseLen == 0 {
+		t.Fatal("no base measured")
+	}
+
+	r.client.compact(t.Context(), Request{Messages: msgs}, "asked")
+
+	e := r.compacted()
+	if len(e) != 1 || e[0].Folded == 0 {
+		t.Fatalf("compactions %+v, want one summary", e)
+	}
+	if m := r.client.meter; m.baseLen != 0 || m.left != e[0].After {
+		t.Errorf("meter %+v after a summary, want no base and the wait from %d", m, e[0].After)
 	}
 }

@@ -152,23 +152,13 @@ const (
 	clearEnough = 0.6
 	// After a failed summary, no new attempt for this many messages.
 	retryGap = 10
-	// scaleMin and scaleMax hold the measured tokens a character-estimated
-	// token is worth: code, logs and JSON run about two characters a token,
-	// prose about four, and one odd usage report must not swing it far.
-	scaleMin = 0.5
-	scaleMax = 4
-	// scaleSample is the least a call must add, by the character estimate,
-	// for the input it adds to measure the scale: less is mostly noise.
-	scaleSample = 250
-	// scaleSamples is how many of the latest measures the scale is the
-	// median of.
-	scaleSamples = 3
 	// regrow is the share of AfterInputTokens a run's measured input must
 	// grow past what a compaction left before it compacts for tokens again,
 	// so a run whose kept part is near the threshold compacts once per that
 	// much, not on every step. Meanwhile a request may read up to this much
-	// over the threshold. site/content/docs/agent-sdk/compaction.md quotes
-	// it and clearEnough: change the page with them.
+	// of the threshold past what the last compaction left.
+	// site/content/docs/agent-sdk/compaction.md quotes it, clearEnough and
+	// the scale's bounds: change the page with them.
 	regrow = 0.25
 	// References kept per kind, and the user's own words kept in all.
 	refsPerKind = 40
@@ -518,7 +508,6 @@ func (c *compactingClient) compact(ctx context.Context, req Request, reason stri
 	}
 	c.handle.summarised(c.state)
 	after := c.after(req, msgs, before)
-	c.meter.rebase()
 	c.meter.compacted(after)
 	c.emitEvent(CompactedEvent{
 		Reason: reason, Cleared: clearedN, Folded: len(folded),
@@ -531,10 +520,9 @@ func (c *compactingClient) compact(ctx context.Context, req Request, reason stri
 // results are cleared to, which is when compact cleared any; a failed summary
 // that cleared nothing leaves the state as it was.
 func (c *compactingClient) settle(e CompactedEvent) {
-	c.meter.rebase()
-	// Only a clearing starts the wait: a failed summary that cleared nothing
-	// waits on retryAt instead, and the last compaction's left is no higher
-	// than what this one would leave.
+	// Only a clearing changes the view and starts the wait. A failed summary
+	// that cleared nothing leaves the view, so the base still measures it,
+	// and it waits on retryAt instead.
 	if e.Cleared > 0 {
 		c.meter.compacted(e.After)
 	}
@@ -626,8 +614,9 @@ func (c *compactingClient) keepFrom(msgs []Message) int {
 		most = max(c.cfg.AfterMessages/2, 2)
 	}
 	names := toolNames(msgs)
-	i, kept := len(msgs), 0 // kept by the character estimate, scaled once to compare
-	for i > 1 && c.meter.scaled(kept) < c.cfg.KeepTokens && len(msgs)-i < most {
+	scale := c.meter.scale()
+	i, kept := len(msgs), 0 // kept by the character estimate, scaled to compare
+	for i > 1 && float64(kept)*scale < float64(c.cfg.KeepTokens) && len(msgs)-i < most {
 		i--
 		kept += tokensOf([]Message{c.shown(msgs[i], names[msgs[i].ToolCallID])})
 	}

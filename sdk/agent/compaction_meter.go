@@ -2,6 +2,20 @@ package agent
 
 import "slices"
 
+const (
+	// scaleMin and scaleMax hold the measured tokens a character-estimated
+	// token is worth: code, logs and JSON run about two characters a token,
+	// prose about four, and one odd usage report must not swing it far.
+	scaleMin = 0.5
+	scaleMax = 4
+	// scaleSample is the least a call must add, by the character estimate,
+	// for the input it adds to measure the scale: less is mostly noise.
+	scaleSample = 250
+	// scaleSamples is how many of the latest measures the scale is the
+	// median of.
+	scaleSamples = 3
+)
+
 // tokenMeter is a run's measure of its requests in the provider's tokens: the
 // last call's measured input (the base the next estimate builds on), the
 // scale from the character estimate to the provider's tokens, and what the
@@ -35,7 +49,11 @@ func (m *tokenMeter) scale() float64 {
 	switch {
 	case len(m.samples) > 0:
 		sorted := slices.Sorted(slices.Values(m.samples))
-		s = sorted[len(sorted)/2]
+		mid := len(sorted) / 2
+		s = sorted[mid]
+		if len(sorted)%2 == 0 {
+			s = (sorted[mid-1] + sorted[mid]) / 2
+		}
 	case m.whole > 0:
 		s = m.whole
 	}
@@ -89,9 +107,11 @@ func (m *tokenMeter) rebase() {
 	m.base, m.baseLen = 0, 0
 }
 
-// compacted starts the wait after a compaction that left after, in the
-// provider's tokens; the next call that reports measures it.
+// compacted follows a compaction that changed the view and left after, in
+// the provider's tokens: the base measured the view before it, and the wait
+// starts from after, until the next call that reports measures it.
 func (m *tokenMeter) compacted(after int) {
+	m.rebase()
 	m.left, m.leftMeasured = after, false
 }
 

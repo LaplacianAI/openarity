@@ -612,7 +612,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   delegates spent their last ten or twenty steps at 70,000 to 120,000,
   carrying tool output they were done with; a compaction left about 26,000.
   The cost is a compaction about twice as often, each a summary call and one
-  request whose context is not cached yet.
+  request whose context is not cached yet. (How often since sdk/agent
+  v0.10.6: the next entry.)
 - **A compaction is sized as the provider counts, and waits after itself.**
   From `sdk/agent` v0.10.6. Characters ÷ 4 came to about half what the
   provider counts for code, logs and JSON, so a compaction that cleared one
@@ -623,7 +624,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   writes. The estimate is now scaled by what each call was measured to add,
   and a compaction for size waits until the input has grown a quarter of the
   line past what the last one left: a run near its line compacts once per
-  15,000 tokens at 60,000, not every step, and reads up to 75,000 meanwhile.
+  15,000 tokens at 60,000, not every step, and reads up to 15,000 more
+  than the last compaction left meanwhile.
 - **A tool result over 8 KiB is previewed, not the SDK's 48 KiB.** Every
   run's tools, the hub's and delegates' alike: the model is sent a result's
   first 4 KiB and last 2 KiB and a `read_output` handle; the transcript keeps

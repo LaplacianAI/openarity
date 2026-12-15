@@ -77,8 +77,8 @@ A run whose request stays near the threshold after a compaction (its system
 prompt and latest turns take most of it) does not compact on every step: it
 compacts for size again once its input has grown a quarter of the threshold
 past what the last compaction left, so meanwhile a request can read up to a
-quarter over the threshold. A request the provider refuses as too long, and
-`CompactNow`, compact at once.
+quarter of the threshold more than that compaction left. A request the
+provider refuses as too long, and `CompactNow`, compact at once.
 
 ## What survives a summary
 
