@@ -62,17 +62,17 @@ type fakeStore struct {
 	getAttachmentArgs  []db.GetAttachmentInSessionParams
 
 	// events is a session's stream, as ListSessionEvents reads it. A client
-	// that has left may still be reading it, so eventArgs is under eventsMu.
-	events    []db.ListSessionEventsRow
-	eventsErr error
-	eventsMu  sync.Mutex
-	eventArgs []db.ListSessionEventsParams
+	// that has left may still be reading it, so eventArgs is under eventArgsMu.
+	events      []db.ListSessionEventsRow
+	eventsErr   error
+	eventArgsMu sync.Mutex
+	eventArgs   []db.ListSessionEventsParams
 }
 
 // reads is a copy of what ListSessionEvents was asked so far.
 func (f *fakeStore) reads() []db.ListSessionEventsParams {
-	f.eventsMu.Lock()
-	defer f.eventsMu.Unlock()
+	f.eventArgsMu.Lock()
+	defer f.eventArgsMu.Unlock()
 	return slices.Clone(f.eventArgs)
 }
 
@@ -121,9 +121,9 @@ func (f *fakeStore) GetMessageByExternalID(_ context.Context, arg db.GetMessageB
 }
 
 func (f *fakeStore) ListSessionEvents(_ context.Context, arg db.ListSessionEventsParams) ([]db.ListSessionEventsRow, error) {
-	f.eventsMu.Lock()
+	f.eventArgsMu.Lock()
 	f.eventArgs = append(f.eventArgs, arg)
-	f.eventsMu.Unlock()
+	f.eventArgsMu.Unlock()
 	if f.eventsErr != nil {
 		return nil, f.eventsErr
 	}
@@ -326,7 +326,8 @@ type fixture struct {
 	// logger is the handler's, discarded unless a test sets it.
 	logger *slog.Logger
 	// srv is the server follow streams from, made at its first call, so
-	// later calls are other clients of the same handler.
+	// later calls are other clients of the same handler. It takes logger as
+	// it is then: a test sets logger before it first follows.
 	srv       *httptest.Server
 	teamID    uuid.UUID
 	channelID uuid.UUID

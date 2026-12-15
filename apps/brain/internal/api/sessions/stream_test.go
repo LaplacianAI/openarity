@@ -286,8 +286,8 @@ func TestFollowingASessionReplaysItAndResumes(t *testing.T) {
 	if all[0].Seq != -1 || all[3].Seq != 2 || all[3].RunID != run.String() {
 		t.Fatalf("replayed %+v", all)
 	}
-	if read := f.store.reads()[0]; read.After != stream.Start || read.SessionID != f.sessionID {
-		t.Fatalf("read the log as %+v", read)
+	if reads := f.store.reads(); len(reads) == 0 || reads[0].After != stream.Start || reads[0].SessionID != f.sessionID {
+		t.Fatalf("read the log as %+v", reads)
 	}
 
 	later := f.follow(t, "0", 2)
@@ -384,21 +384,47 @@ func TestAnEventTooLongToSendIsPassedOverAndLogged(t *testing.T) {
 	}
 }
 
-// An event is told once, and the record of them is bounded.
-func TestASkippedEventIsToldOnce(t *testing.T) {
-	var o toldOnce
+// An event is logged once; the record of them is bounded, and an event is
+// logged again once the record has been cleared.
+func TestASkippedEventIsLoggedOnce(t *testing.T) {
+	var l loggedSkips
 	a, b := uuid.New(), uuid.New()
-	if !o.first(a, 1) || o.first(a, 1) {
-		t.Fatal("event 1 was not told exactly once")
+	if !l.add(a, 1) || l.add(a, 1) {
+		t.Fatal("event 1 was not new exactly once")
 	}
-	if !o.first(a, 2) || !o.first(b, 1) {
-		t.Fatal("another event, or the same seq in another session, was taken as told")
+	if !l.add(a, 2) || !l.add(b, 1) {
+		t.Fatal("another event, or the same seq in another session, was taken as logged")
 	}
-	for seq := range int64(maxTold) {
-		o.first(b, 100+seq)
+	for seq := range int64(maxLoggedSkips) {
+		l.add(b, 100+seq)
 	}
-	if len(o.seen) > maxTold {
-		t.Errorf("kept %d events, want at most %d", len(o.seen), maxTold)
+	if len(l.seen) > maxLoggedSkips {
+		t.Errorf("kept %d events, want at most %d", len(l.seen), maxLoggedSkips)
+	}
+	if !l.add(a, 1) {
+		t.Error("event 1 was still taken as logged after the record was cleared")
+	}
+}
+
+// Clients of one conversation add the same event at once; one of them logs it.
+func TestASkippedEventIsLoggedOnceByConcurrentClients(t *testing.T) {
+	var l loggedSkips
+	session := uuid.New()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	logged := 0
+	for range 16 {
+		wg.Go(func() {
+			if l.add(session, 1) {
+				mu.Lock()
+				logged++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if logged != 1 {
+		t.Errorf("logged %d times, want once", logged)
 	}
 }
 

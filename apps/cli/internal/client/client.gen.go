@@ -8946,7 +8946,7 @@ type ClientInterface interface {
 	// conversation until the client leaves, with a `: keep-alive` comment
 	// every 15 seconds while nothing happens. An event whose encoded line
 	// would be 24 MiB or more is passed over: `: event N too long to send`
-	// stands in its place, with no `id`, and the server logs it once.
+	// stands in its place, with no `id`, and the server logs it.
 	//
 	// Visible where the conversation is.
 	//
@@ -12949,7 +12949,7 @@ func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID 
 // conversation until the client leaves, with a `: keep-alive` comment
 // every 15 seconds while nothing happens. An event whose encoded line
 // would be 24 MiB or more is passed over: `: event N too long to send`
-// stands in its place, with no `id`, and the server logs it once.
+// stands in its place, with no `id`, and the server logs it.
 //
 // Visible where the conversation is.
 //
@@ -23214,7 +23214,7 @@ type ClientWithResponsesInterface interface {
 	// conversation until the client leaves, with a `: keep-alive` comment
 	// every 15 seconds while nothing happens. An event whose encoded line
 	// would be 24 MiB or more is passed over: `: event N too long to send`
-	// stands in its place, with no `id`, and the server logs it once.
+	// stands in its place, with no `id`, and the server logs it.
 	//
 	// Visible where the conversation is.
 	//
@@ -33104,7 +33104,7 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 // conversation until the client leaves, with a `: keep-alive` comment
 // every 15 seconds while nothing happens. An event whose encoded line
 // would be 24 MiB or more is passed over: `: event N too long to send`
-// stands in its place, with no `id`, and the server logs it once.
+// stands in its place, with no `id`, and the server logs it.
 //
 // Visible where the conversation is.
 //

@@ -40,9 +40,11 @@ log.Append("", stream.Message{ID: "m1", Parts: []stream.Part{{Type: stream.PartT
 
 A Reader refuses a line of `stream.MaxFrame` (24 MiB) or more, so `Frame`
 returns `ErrFrameTooLong` for an event whose encoded line, `data: ` included,
-would be that long. `Follow` passes such an event over, sending `: event N too long to
-send` in its place with no id, and tells `Follower.OnSkip`, when set, so the
-server can log what a client sees only as a gap in the sequence.
+would be that long. `Follow` passes such an event over, sending `: event N
+too long to send` in its place with no id, and tells `Follower.OnSkip`, when
+set, so the server can log what a client sees only as a gap in the sequence.
+`OnSkip` runs on the stream's own goroutine before the comment is sent, so it
+must return quickly.
 
 A run of `sdk/agent` streams into the same log with `agentstream.Pipe`: hand
 `Runner.Run` an events channel, pipe it into the log under the run's id, and

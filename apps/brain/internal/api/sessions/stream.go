@@ -33,11 +33,12 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log := sessionLog{store: h.store, session: session.ID}
-	// A client sees an event too long to send only as a gap, so it is said
-	// here, where its kind and size are known: once, though every client of
-	// the conversation, and every reconnect from before it, passes it over.
+	// A client sees an event too long to send only as a gap, so it is logged
+	// here, where its kind and size are known: once by this process, though
+	// every client of the conversation, and every reconnect from before it,
+	// passes it over.
 	skip := func(env stream.Envelope, err error) {
-		if !h.skipped.first(session.ID, env.Seq) {
+		if !h.skips.add(session.ID, env.Seq) {
 			return
 		}
 		h.logger.WarnContext(r.Context(), "An event too long to send was passed over",
@@ -258,31 +259,33 @@ func decode[T stream.Event](payload []byte) (T, error) {
 	return e, err
 }
 
-// toldOnce is the events already logged as passed over. It forgets them all
-// at maxTold, which bounds it at the cost of a line said again.
-type toldOnce struct {
+// loggedSkips is the events already logged as too long to send, so each is
+// logged once by this process, whichever client passes it over. It forgets
+// them all at maxLoggedSkips, which bounds it at the cost of a line logged
+// again. The zero value is ready to use.
+type loggedSkips struct {
 	mu   sync.Mutex
-	seen map[toldEvent]struct{}
+	seen map[skippedEvent]struct{}
 }
 
-type toldEvent struct {
+type skippedEvent struct {
 	session uuid.UUID
 	seq     int64
 }
 
-const maxTold = 1024
+const maxLoggedSkips = 1024
 
-// first reports whether this is the first time the event is told.
-func (o *toldOnce) first(session uuid.UUID, seq int64) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	key := toldEvent{session, seq}
-	if _, ok := o.seen[key]; ok {
+// add records the event and reports whether it was not recorded already.
+func (l *loggedSkips) add(session uuid.UUID, seq int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := skippedEvent{session, seq}
+	if _, ok := l.seen[key]; ok {
 		return false
 	}
-	if o.seen == nil || len(o.seen) >= maxTold {
-		o.seen = make(map[toldEvent]struct{})
+	if l.seen == nil || len(l.seen) >= maxLoggedSkips {
+		l.seen = make(map[skippedEvent]struct{})
 	}
-	o.seen[key] = struct{}{}
+	l.seen[key] = struct{}{}
 	return true
 }
