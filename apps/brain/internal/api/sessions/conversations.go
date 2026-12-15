@@ -123,7 +123,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 		Files:  req.files,
 	})
 	if errors.Is(err, gateway.ErrTeamDeleted) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return
 	}
 	// The caller's own user, deleted while they were sending: who they signed
@@ -157,7 +157,7 @@ func (h *handler) alreadySaid(w http.ResponseWriter, r *http.Request, u *auth.Us
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Stored and gone between the two reads: the conversation was deleted.
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return
 	}
 	if err != nil {

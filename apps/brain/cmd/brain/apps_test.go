@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 // Each refusal of the runtime's is named in the sessions API's words, which
@@ -82,7 +84,25 @@ func TestTheLongestAppRefIsTheOneTheRuntimeMeasures(t *testing.T) {
 // The API holds an app's call open as long as the runtime may take on it:
 // shorter, and a slow call's answer is cut after it was made.
 func TestTheAPIHoldsAnAppsCallAsLongAsTheRuntimeMayTake(t *testing.T) {
-	if sessions.AppCallWindow != runtime.AppCallWindow {
-		t.Errorf("the API holds a call %v, the runtime may take %v", sessions.AppCallWindow, runtime.AppCallWindow)
+	var calls sessions.AppCalls = appCalls{caller: runtime.NewAppCaller(nil, nil, quietLogger())}
+	if got := calls.Window(); got != runtime.AppCallWindow {
+		t.Errorf("the API holds a call %v, the runtime may take %v", got, runtime.AppCallWindow)
+	}
+}
+
+// The API reads an app event as the runtime writes it: the page, and the
+// server whose team and apps decide who sees it.
+func TestAnAppEventIsReadAsTheRuntimeWritesIt(t *testing.T) {
+	written := runtime.AppEvent{App: stream.App{Page: "abc", Tool: "chart"}, ServerID: uuid.New()}
+	raw, err := json.Marshal(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read sessions.AppEvent
+	if err := json.Unmarshal(raw, &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.ServerID != written.ServerID || read.Page != written.Page || read.Tool != written.Tool {
+		t.Errorf("read %+v from %s, want %+v", read, raw, written)
 	}
 }

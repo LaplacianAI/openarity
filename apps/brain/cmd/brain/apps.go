@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
@@ -14,6 +15,8 @@ import (
 // runtime. The call is modelled on both sides of it because neither package
 // imports the other; apps_test.go pins what they must agree on.
 type appCalls struct{ caller *runtime.AppCaller }
+
+func (a appCalls) Window() time.Duration { return a.caller.Window() }
 
 func (a appCalls) Call(ctx context.Context, c sessions.AppCall) (json.RawMessage, error) {
 	raw, err := a.caller.Call(ctx, runtime.AppCall{

@@ -8983,8 +8983,13 @@ type ClientInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// the app, its server or its tool are read. The pace is kept by each process serving
-	// the API, so with several a conversation may go a little faster.
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call may take up to 5 minutes 30 seconds, its server started and
+	// reached then its tool called, and the answer is held open that
+	// long: a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -9022,8 +9027,13 @@ type ClientInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// the app, its server or its tool are read. The pace is kept by each process serving
-	// the API, so with several a conversation may go a little faster.
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call may take up to 5 minutes 30 seconds, its server started and
+	// reached then its tool called, and the answer is held open that
+	// long: a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -13109,8 +13119,13 @@ func (c *Client) GetSession(ctx context.Context, id TeamID, sessionID openapi_ty
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// the app, its server or its tool are read. The pace is kept by each process serving
-// the API, so with several a conversation may go a little faster.
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call may take up to 5 minutes 30 seconds, its server started and
+// reached then its tool called, and the answer is held open that
+// long: a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -13158,8 +13173,13 @@ func (c *Client) CallSessionAppWithBody(ctx context.Context, id TeamID, sessionI
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// the app, its server or its tool are read. The pace is kept by each process serving
-// the API, so with several a conversation may go a little faster.
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call may take up to 5 minutes 30 seconds, its server started and
+// reached then its tool called, and the answer is held open that
+// long: a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -23721,8 +23741,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// the app, its server or its tool are read. The pace is kept by each process serving
-	// the API, so with several a conversation may go a little faster.
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call may take up to 5 minutes 30 seconds, its server started and
+	// reached then its tool called, and the answer is held open that
+	// long: a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -23760,8 +23785,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// A conversation's apps may make 20 calls at once, then one a second,
 	// with 4 in progress at most; past that a call answers 429, before
-	// the app, its server or its tool are read. The pace is kept by each process serving
-	// the API, so with several a conversation may go a little faster.
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call may take up to 5 minutes 30 seconds, its server started and
+	// reached then its tool called, and the answer is held open that
+	// long: a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -33903,8 +33933,13 @@ func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, id Tea
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// the app, its server or its tool are read. The pace is kept by each process serving
-// the API, so with several a conversation may go a little faster.
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call may take up to 5 minutes 30 seconds, its server started and
+// reached then its tool called, and the answer is held open that
+// long: a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -33948,8 +33983,13 @@ func (c *ClientWithResponses) CallSessionAppWithBodyWithResponse(ctx context.Con
 //
 // A conversation's apps may make 20 calls at once, then one a second,
 // with 4 in progress at most; past that a call answers 429, before
-// the app, its server or its tool are read. The pace is kept by each process serving
-// the API, so with several a conversation may go a little faster.
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call may take up to 5 minutes 30 seconds, its server started and
+// reached then its tool called, and the answer is held open that
+// long: a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.

@@ -214,9 +214,9 @@ func cspOf(meta json.RawMessage) json.RawMessage {
 	return m.UI.CSP
 }
 
-// jsonWithoutNUL is raw with every \u0000 in its strings written \ufffd, as clip does
-// a run's text. JSON escapes nothing outside a string, so each backslash met
-// here begins an escape of two characters, or six for \u.
+// jsonWithoutNUL is raw with every \u0000 in its strings written \ufffd,
+// as clip does a run's text. JSON escapes nothing outside a string, so each
+// backslash met here begins an escape of two characters, or six for \u.
 func jsonWithoutNUL(raw json.RawMessage) json.RawMessage {
 	if !bytes.Contains(raw, []byte(`\u0000`)) {
 		return raw

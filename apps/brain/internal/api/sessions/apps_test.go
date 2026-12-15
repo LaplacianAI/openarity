@@ -25,12 +25,20 @@ type fakeAppCalls struct {
 	got    []AppCall
 	answer json.RawMessage
 	err    error
-	// delay is how long a call takes.
+	// delay is how long a call takes, unless its request ends first.
 	delay time.Duration
+	// window is what the caller says a call may take.
+	window time.Duration
 }
 
-func (f *fakeAppCalls) Call(_ context.Context, c AppCall) (json.RawMessage, error) {
-	time.Sleep(f.delay)
+func (f *fakeAppCalls) Window() time.Duration { return f.window }
+
+func (f *fakeAppCalls) Call(ctx context.Context, c AppCall) (json.RawMessage, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(f.delay):
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.got = append(f.got, c)
@@ -247,9 +255,10 @@ func TestAnAppsPageHadIsKeptLongerThoughItsClientLeft(t *testing.T) {
 	}
 }
 
-// A call asked for in another team's conversation is refused, and none is
-// made. (Nobody signed in is the authentication middleware's 401, before
-// any route.)
+// A call asked for in another team's conversation, or another person's the
+// caller may not read, is not found: none is made, and the answer keeps
+// the server's own deadline. (Nobody signed in is the authentication
+// middleware's 401, before any route.)
 func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -260,6 +269,9 @@ func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
 		{"another team's", func(f *fixture, ref string) string {
 			return "/teams/" + uuid.NewString() + "/sessions/" + f.sessionID.String() + "/apps/" + ref + "/calls"
 		}, func(*fixture) {}, http.StatusNotFound},
+		{"another person's", func(f *fixture, ref string) string { return f.app(ref, "calls") }, func(f *fixture) {
+			f.store.sessions[0].UserID = new(uuid.New())
+		}, http.StatusNotFound},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -268,9 +280,10 @@ func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
 			calls := &fakeAppCalls{answer: json.RawMessage(`{}`)}
 			f.apps = calls
 			c.setup(f)
-			rec := f.do(t, http.MethodPost, c.path(f, ref), map[string]any{"name": "chart", "consent": "once"})
-			if rec.Code != c.want || len(calls.got) != 0 {
-				t.Errorf("status %d, %d calls made; want %d and none", rec.Code, len(calls.got), c.want)
+			rec := f.held(t, c.path(f, ref), map[string]any{"name": "chart", "consent": "once"})
+			if rec.Code != c.want || len(calls.got) != 0 || len(rec.moves) != 0 {
+				t.Errorf("status %d, %d calls made, deadline moved %d times; want %d, none and none",
+					rec.Code, len(calls.got), len(rec.moves), c.want)
 			}
 		})
 	}
@@ -401,6 +414,7 @@ func TestAnAppsCallIsRefusedBeforeItIsMade(t *testing.T) {
 			f.authz.noRunWrite = true
 		}, map[string]any{"name": "chart"}, http.StatusForbidden},
 		"no tool named": {func(f *fixture) { f.dashboardSession() }, map[string]any{}, http.StatusBadRequest},
+		"not JSON":      {func(f *fixture) { f.dashboardSession() }, "not json", http.StatusBadRequest},
 		"a name too long": {
 			func(f *fixture) { f.dashboardSession() },
 			map[string]any{"name": strings.Repeat("a", 129)},
@@ -428,18 +442,20 @@ func TestAnAppsCallIsRefusedBeforeItIsMade(t *testing.T) {
 			calls := &fakeAppCalls{answer: json.RawMessage(`{}`)}
 			f.apps = calls
 			c.setup(f)
-			if rec := f.do(t, http.MethodPost, f.app(ref, "calls"), c.body); rec.Code != c.want {
+			rec := f.held(t, f.app(ref, "calls"), c.body)
+			if rec.Code != c.want {
 				t.Errorf("status %d, want %d: %s", rec.Code, c.want, rec.Body)
 			}
-			if len(calls.got) != 0 {
-				t.Errorf("made %d calls, want none", len(calls.got))
+			if len(calls.got) != 0 || len(rec.moves) != 0 {
+				t.Errorf("made %d calls, deadline moved %d times; want none and none", len(calls.got), len(rec.moves))
 			}
 		})
 	}
 }
 
 // What the caller makes of a call is told in its own status: gone, not
-// yet agreed to, refused and why, or not answered.
+// yet agreed to, refused and why, or not answered; and whatever it was,
+// the answer was held for the call, then given a fresh budget.
 func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
 	for name, c := range map[string]struct {
 		err  error
@@ -457,8 +473,9 @@ func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
 			f := newFixture(t)
 			f.dashboardSession()
 			ref := f.withApp(uuid.New())
-			f.apps = &fakeAppCalls{err: c.err}
-			rec := f.do(t, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": "chart"})
+			f.apps = &fakeAppCalls{err: c.err, window: time.Minute}
+			rec := f.held(t, f.app(ref, "calls"), map[string]any{"name": "chart"})
+			heldThenFresh(t, rec.moves, time.Minute)
 			if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.body) {
 				t.Errorf("status %d, body %q; want %d, %q", rec.Code, rec.Body, c.want, c.body)
 			}
@@ -477,8 +494,8 @@ func TestNoAppCallsAreServedWithoutACaller(t *testing.T) {
 	f := newFixture(t)
 	f.dashboardSession()
 	ref := f.withApp(uuid.New())
-	if rec := f.do(t, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": "chart"}); rec.Code != http.StatusNotFound {
-		t.Errorf("status %d, want 404", rec.Code)
+	if rec := f.held(t, f.app(ref, "calls"), map[string]any{"name": "chart"}); rec.Code != http.StatusNotFound || len(rec.moves) != 0 {
+		t.Errorf("status %d, deadline moved %d times; want 404 and none", rec.Code, len(rec.moves))
 	}
 }
 
@@ -510,32 +527,41 @@ func (d *deadlines) SetWriteDeadline(to time.Time) error {
 	return nil
 }
 
-// An app's call is held open for as long as it may take, and then given a
-// fresh budget to write its answer; a request refused before the call
-// keeps the server's own.
+// held is a POST to path, its write deadline's moves recorded.
+func (f *fixture) held(t *testing.T, path string, body any) *deadlines {
+	t.Helper()
+	rec := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+	f.doTo(t, rec, http.MethodPost, path, body, nil)
+	return rec
+}
+
+// heldThenFresh is whether the deadline was held for the caller's window
+// and a write's budget, then moved to a fresh budget alone.
+func heldThenFresh(t *testing.T, moves []time.Duration, window time.Duration) {
+	t.Helper()
+	if len(moves) != 2 {
+		t.Fatalf("deadline moved %d times, want twice", len(moves))
+	}
+	if held, want := moves[0], window+api.WriteBudget; held <= want-time.Second || held > want {
+		t.Errorf("held for %v, want %v", held, want)
+	}
+	if then := moves[1]; then <= api.WriteBudget-time.Second || then > api.WriteBudget {
+		t.Errorf("then %v to write, want %v", then, api.WriteBudget)
+	}
+}
+
+// An app's call is held open for as long as its caller says it may take,
+// and then given a fresh budget to write its answer.
 func TestAnAppsCallIsHeldOpenAsLongAsItMayTake(t *testing.T) {
 	f := newFixture(t)
 	f.dashboardSession()
 	ref := f.withApp(uuid.New())
-	f.apps = &fakeAppCalls{answer: json.RawMessage(`{"content":[]}`)}
-
-	bad := &deadlines{ResponseRecorder: httptest.NewRecorder()}
-	f.doTo(t, bad, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": ""}, nil)
-	if bad.Code != http.StatusBadRequest || len(bad.moves) != 0 {
-		t.Fatalf("a bad request: status %d, moved %d times; want 400 and none", bad.Code, len(bad.moves))
+	f.apps = &fakeAppCalls{answer: json.RawMessage(`{"content":[]}`), window: 7 * time.Minute}
+	made := f.held(t, f.app(ref, "calls"), map[string]any{"name": "chart"})
+	if made.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", made.Code)
 	}
-
-	made := &deadlines{ResponseRecorder: httptest.NewRecorder()}
-	f.doTo(t, made, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": "chart"}, nil)
-	if made.Code != http.StatusOK || len(made.moves) != 2 {
-		t.Fatalf("status %d, moved %d times; want 200 and twice", made.Code, len(made.moves))
-	}
-	if held, want := made.moves[0], AppCallWindow+api.WriteBudget; held <= want-time.Second || held > want {
-		t.Errorf("held for %v, want %v", held, want)
-	}
-	if then := made.moves[1]; then <= api.WriteBudget-time.Second || then > api.WriteBudget {
-		t.Errorf("then %v to write, want %v", then, api.WriteBudget)
-	}
+	heldThenFresh(t, made.moves, 7*time.Minute)
 }
 
 // A call slower than the server's read and write timeouts is still
@@ -544,7 +570,7 @@ func TestAnAppsCallSlowerThanTheServersTimeoutsIsAnswered(t *testing.T) {
 	f := newFixture(t)
 	f.dashboardSession()
 	ref := f.withApp(uuid.New())
-	f.apps = &fakeAppCalls{answer: json.RawMessage(`{"content":[{"type":"text","text":"ran"}]}`), delay: 300 * time.Millisecond}
+	f.apps = &fakeAppCalls{answer: json.RawMessage(`{"content":[{"type":"text","text":"ran"}]}`), delay: 300 * time.Millisecond, window: time.Second}
 	caller := f.caller
 	srv := httptest.NewUnstartedServer(middleware.LogRequests(discardLogger())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.handler(t).ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), caller)))

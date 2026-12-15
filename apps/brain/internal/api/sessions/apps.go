@@ -23,6 +23,9 @@ import (
 // its refusals named in this package's words.
 type AppCalls interface {
 	Call(ctx context.Context, call AppCall) (json.RawMessage, error)
+	// Window is the longest a call takes, its server reached and its tool
+	// called: what its answer is held open for.
+	Window() time.Duration
 }
 
 // An AppCall is a call an app's page asks for, for the conversation's
@@ -74,11 +77,6 @@ func (e *AppBusy) Error() string { return e.Reason }
 func (e *AppBusy) retryAfter() string {
 	return strconv.Itoa(max(1, int(math.Ceil(e.Wait.Seconds()))))
 }
-
-// AppCallWindow is the longest an app's call waits on its server, its
-// connection (30 s) then its tool (5 minutes), as the runtime holds them:
-// cmd/brain pins the two alike.
-const AppCallWindow = 30*time.Second + 5*time.Minute
 
 // AppRef is the ref an app event is named by on the stream, and asked for
 // by: where it was written, <run id>:<seq>, as a surface is.
@@ -149,7 +147,7 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 	}
 	html, err := h.store.GetAppPage(r.Context(), key)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return
 	}
 	if err != nil {
@@ -175,35 +173,37 @@ func (h *handler) shownApp(w http.ResponseWriter, r *http.Request, teamID uuid.U
 	if !ok {
 		return stream.App{}, false
 	}
-	notFound := func() (stream.App, bool) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return stream.App{}, false
-	}
 	row, err := h.store.GetAppEvent(r.Context(), db.GetAppEventParams{RunID: run, Seq: seq, SessionID: session.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return notFound()
+		notFound(w)
+		return stream.App{}, false
 	}
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to read the app's event", err)
 		return stream.App{}, false
 	}
-	var e struct {
-		stream.App
-		ServerID uuid.UUID `json:"server_id"`
-	}
+	var e AppEvent
 	if err := json.Unmarshal(row.Payload, &e); err != nil {
 		api.Fail(w, h.logger, u, "failed to decode the app's event", err)
 		return stream.App{}, false
 	}
 	server, err := h.store.GetMCPServer(r.Context(), e.ServerID)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (server.TeamID != teamID || !server.Apps)) {
-		return notFound()
+		notFound(w)
+		return stream.App{}, false
 	}
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to read the app's server", err)
 		return stream.App{}, false
 	}
 	return e.App, true
+}
+
+// AppEvent is an app event as the runtime writes it: the app, and the
+// server it is of. cmd/brain pins the two alike.
+type AppEvent struct {
+	stream.App
+	ServerID uuid.UUID `json:"server_id"`
 }
 
 // cachedPage is how a page may be kept: by its hash, which it never
@@ -253,7 +253,7 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.apps == nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return
 	}
 	session, ok := h.visible(w, r, teamID)
@@ -278,7 +278,7 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 	// The call may outlast the server's write timeout: were its answer cut
 	// after it was made and recorded, a retry would make it twice. Held for
 	// the call, then a fresh budget to write whatever it came to.
-	api.ExtendWriteDeadline(w, r, h.logger, AppCallWindow+api.WriteBudget)
+	api.ExtendWriteDeadline(w, r, h.logger, h.apps.Window()+api.WriteBudget)
 	raw, err := h.apps.Call(r.Context(), AppCall{
 		TeamID: teamID, SessionID: session.ID, RunID: run, Seq: seq, Ref: AppRef(run, seq),
 		By: u.ID, Tool: req.Name, Arguments: req.Arguments, Consent: req.Consent,
@@ -288,7 +288,7 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 	var busy *AppBusy
 	switch {
 	case errors.Is(err, ErrAppGone):
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 	case errors.Is(err, ErrConsentRequired):
 		http.Error(w, "consent_required", http.StatusConflict)
 	case errors.As(err, &refused):

@@ -66,17 +66,18 @@ const (
 	appCallEvery       = time.Second
 	appCallBurst       = 20
 	appCallsInProgress = 4
-	// appPaceIdle is how long a conversation's pace is kept unused, once
+	// paceIdle is how long a conversation's pace is kept unused, once
 	// paceKept conversations are; they are looked over at most every
 	// paceSweep.
-	appPaceIdle = 10 * time.Minute
-	paceKept    = 1024
-	paceSweep   = time.Minute
+	paceIdle  = 10 * time.Minute
+	paceKept  = 1024
+	paceSweep = time.Minute
 )
 
-// AppCallWindow is the longest an app's call waits on its server: the
+// AppCallWindow is the longest an app's call waits on its server, all of
+// it together: the server reached (a command server's room started), the
 // connection opened, then the tool called. The API holds its answer open
-// this long; cmd/brain pins its copy to this one.
+// this long (AppCaller.Window).
 const AppCallWindow = connectTimeout + toolCallTimeout
 
 // Consent is a person's yes to an app's call.
@@ -129,21 +130,29 @@ type AppCaller struct {
 	logger *slog.Logger
 	// callTimeout is how long a call may take once its server is open.
 	callTimeout time.Duration
+	// window is how long a call may take in all, its server's reaching
+	// included.
+	window time.Duration
 	// dial has the API's own slot for reading a large answer, apart from a
 	// worker's runs' (a process serving both has two): what bounds the
-	// memory a decoded answer takes, so one person's large answer holds
-	// another's, never two at once.
+	// memory a decoded answer takes, so a large answer waits while another
+	// is read, and two are never decoded at once.
 	dial dialer
 	pace *paces
 }
 
+// NewAppCaller makes the calls of apps' pages on servers reached through m.
 func NewAppCaller(s AppCallStore, m MCPClients, logger *slog.Logger) *AppCaller {
 	return &AppCaller{
-		store: s, logger: logger, callTimeout: toolCallTimeout,
+		store: s, logger: logger, callTimeout: toolCallTimeout, window: AppCallWindow,
 		dial: dialer{mcp: m, large: make(chan struct{}, 1), timeout: connectTimeout},
 		pace: newPaces(time.Now),
 	}
 }
+
+// Window is the longest a call takes: what its answer is to be held open
+// for.
+func (c *AppCaller) Window() time.Duration { return c.window }
 
 // Call makes the call, once everything the page may not decide holds: the
 // conversation's apps are within their pace (checked first, so a page past
@@ -167,7 +176,12 @@ func (c *AppCaller) Call(ctx context.Context, call AppCall) (json.RawMessage, er
 	if err := c.authorize(ctx, call, server, tool); err != nil {
 		return nil, err
 	}
-	raw, callErr := c.callServer(ctx, server, call)
+	// Held to the window in all: reaching a command server has no bound
+	// of its own, and an answer cut after the call is made invites a retry
+	// that makes it twice.
+	held, cancel := context.WithTimeout(ctx, c.window)
+	raw, callErr := c.callServer(held, server, call)
+	cancel()
 	status := stream.AppDone
 	if callErr != nil {
 		status = stream.AppFailed
@@ -345,7 +359,7 @@ func (c *AppCaller) record(ctx context.Context, call AppCall, status stream.AppS
 
 // paces is how often each conversation's apps have called, and how many
 // of their calls are in progress, kept for those used in the last
-// appPaceIdle once more than paceKept are.
+// paceIdle once more than paceKept are.
 type paces struct {
 	mu        sync.Mutex
 	now       func() time.Time
@@ -353,6 +367,8 @@ type paces struct {
 	swept     time.Time
 }
 
+// A pace is one conversation's: its limiter, when it was last asked, and
+// its calls in progress.
 type pace struct {
 	limit *rate.Limiter
 	used  time.Time
@@ -394,7 +410,7 @@ func (p *paces) take(session uuid.UUID) (done func(), busy *AppBusyError) {
 	}, nil
 }
 
-// forget drops the paces idle for appPaceIdle with no call in progress,
+// forget drops the paces idle for paceIdle with no call in progress,
 // once paceKept are kept, looking at most every paceSweep.
 func (p *paces) forget(now time.Time) {
 	if len(p.bySession) < paceKept || now.Sub(p.swept) < paceSweep {
@@ -402,7 +418,7 @@ func (p *paces) forget(now time.Time) {
 	}
 	p.swept = now
 	for id, q := range p.bySession {
-		if q.calls == 0 && now.Sub(q.used) > appPaceIdle {
+		if q.calls == 0 && now.Sub(q.used) > paceIdle {
 			delete(p.bySession, id)
 		}
 	}

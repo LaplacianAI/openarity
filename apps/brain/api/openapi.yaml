@@ -1639,8 +1639,13 @@ paths:
 
         A conversation's apps may make 20 calls at once, then one a second,
         with 4 in progress at most; past that a call answers 429, before
-        the app, its server or its tool are read. The pace is kept by each process serving
-        the API, so with several a conversation may go a little faster.
+        the app, its server or its tool are read. The pace is kept by each
+        process serving the API, so with several a conversation may go a
+        little faster.
+
+        A call may take up to 5 minutes 30 seconds, its server started and
+        reached then its tool called, and the answer is held open that
+        long: a client should not give up on it sooner.
 
         Every call made is an `app_called` event on the conversation's
         stream, and is answered even when it could not be recorded.
@@ -1692,7 +1697,7 @@ paths:
             The conversation's apps are calling too often, or have 4 calls in
             progress; wait as `Retry-After` says. Nothing was read or called.
             With 4 in progress it says 1 second: a place frees when one of
-            them ends, which may take up to 5 minutes.
+            them ends, which may take up to 5 minutes 30 seconds.
           headers:
             Retry-After:
               description: Seconds to wait.

@@ -427,38 +427,54 @@ func TestAPageKeptAgainIsWrittenAtMostOnceADay(t *testing.T) {
 	}
 }
 
-// A page's touch says whether it is kept, so a client told it has a page
-// the cleanup deleted is told it is gone.
+// touchPage touches sha's page in team, and says whether it is kept.
+func touchPage(t *testing.T, s *Store, team uuid.UUID, sha string) bool {
+	t.Helper()
+	kept, err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team, Sha256: sha})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kept
+}
+
+// A page's touch says whether it is kept: one never kept is not.
 func TestAPagesTouchSaysWhetherItIsKept(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
 	team := mustCreate(t, s, "apps-touch")
 	sha := strings.Repeat("c3", 32)
-	touch := func() bool {
-		t.Helper()
-		kept, err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: sha})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return kept
-	}
-	if touch() {
+	if touchPage(t, s, team.ID, sha) {
 		t.Error("a page never kept is kept")
 	}
 	if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: sha, Html: "<p></p>"}); err != nil {
 		t.Fatal(err)
 	}
-	if !touch() {
+	if !touchPage(t, s, team.ID, sha) {
 		t.Error("a kept page is not")
 	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE app_pages SET read_at = now() - interval '40 days' WHERE team_id = $1`, team.ID); err != nil {
+}
+
+// A page the cleanup deleted is no longer kept, so a client told it has
+// the page is told it is gone.
+func TestAPageTheCleanupDeletedIsNoLongerKept(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "apps-cleaned")
+	sha := strings.Repeat("c4", 32)
+	if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: sha, Html: "<p></p>"}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.DeleteUnreadAppPages(t.Context(), db.DeleteUnreadAppPagesParams{Before: time.Now().Add(-30 * 24 * time.Hour), Batch: 10}); err != nil || n != 1 {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE app_pages SET read_at = now() - interval '2 days' WHERE team_id = $1`, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Any cutoff after its last read: how long pages are kept is the
+	// runtime's to say.
+	if n, err := s.DeleteUnreadAppPages(t.Context(), db.DeleteUnreadAppPagesParams{Before: time.Now().Add(-24 * time.Hour), Batch: 10}); err != nil || n != 1 {
 		t.Fatalf("deleted %d, %v", n, err)
 	}
-	if touch() {
+	if touchPage(t, s, team.ID, sha) {
 		t.Error("a page the cleanup deleted is kept")
 	}
 }

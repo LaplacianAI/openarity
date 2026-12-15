@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -322,6 +323,41 @@ func TestAnAppsCallIsRecordedHoweverItWent(t *testing.T) {
 	}
 }
 
+// stalledClients reach no server until the call is given up: a command
+// server whose room never starts.
+type stalledClients struct{}
+
+func (stalledClients) Reach(ctx context.Context, _ db.McpServer) (string, *http.Client, error) {
+	<-ctx.Done()
+	return "", nil, ctx.Err()
+}
+
+// Reaching a server is held to the call's window with the rest, so a room
+// that never starts ends the call while its answer is still held open.
+func TestAnAppsCallIsHeldToItsWindowWhileItsServerIsReached(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t, serveApp(t).url)
+	if w := f.caller.Window(); w != AppCallWindow {
+		t.Fatalf("a caller's window is %v, want %v", w, AppCallWindow)
+	}
+	f.caller.dial.mcp = stalledClients{}
+	f.caller.window = 200 * time.Millisecond
+	began := time.Now()
+	_, err := f.call(t, "chart", ConsentOnce)
+	if !errors.Is(err, ErrAppCallFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("%v, want a failed call past its window", err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("took %v, want about the window", took)
+	}
+	if n := f.caller.pace.inProgress(f.session); n != 0 {
+		t.Errorf("%d calls still in progress, want the place given back", n)
+	}
+	if got := f.called(t); len(got) != 1 || got[0].Status != stream.AppFailed {
+		t.Errorf("recorded %+v, want one failed call", got)
+	}
+}
+
 // unrecorded is the brain's store with nothing it writes in a transaction
 // committed.
 type unrecorded struct{ *store.Store }
@@ -568,9 +604,9 @@ func TestAnIdleConversationsPaceIsForgotten(t *testing.T) {
 	for range paceKept {
 		take(uuid.New())()
 	}
-	now = now.Add(appPaceIdle / 2)
+	now = now.Add(paceIdle / 2)
 	take(used)()
-	now = now.Add(appPaceIdle/2 + time.Second)
+	now = now.Add(paceIdle/2 + time.Second)
 	take(uuid.New())()
 	if len(p.bySession) != 3 {
 		t.Errorf("kept %d paces, want the used, the open and the newest", len(p.bySession))
@@ -585,7 +621,7 @@ func TestAnIdleConversationsPaceIsForgotten(t *testing.T) {
 	}
 	now = now.Add(paceSweep / 2)
 	for _, q := range p.bySession {
-		q.used = now.Add(-2 * appPaceIdle)
+		q.used = now.Add(-2 * paceIdle)
 	}
 	kept := len(p.bySession)
 	take(uuid.New())()
@@ -620,8 +656,7 @@ func TestAnAppsFailedCallNotRecordedIsAFailedCall(t *testing.T) {
 }
 
 // An app's call reads its answer as a run's does: a large one waits for
-// the process's one slot, so one held elsewhere holds the call to its
-// timeout.
+// the API's one slot, so one held elsewhere holds the call to its timeout.
 func TestAnAppsLargeAnswerWaitsForTheSlot(t *testing.T) {
 	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)

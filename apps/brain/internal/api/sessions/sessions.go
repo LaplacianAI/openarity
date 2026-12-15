@@ -281,7 +281,7 @@ func (h *handler) owned(
 
 	owner, err := teamOf(id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return uuid.Nil, false
 	}
 	if err != nil {
@@ -290,7 +290,7 @@ func (h *handler) owned(
 	}
 
 	if owner != teamID {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return uuid.Nil, false
 	}
 
@@ -392,7 +392,7 @@ func (h *handler) visible(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 
 	row, err := h.store.GetSession(r.Context(), id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return db.Session{}, false
 	}
 	if err != nil {
@@ -401,14 +401,14 @@ func (h *handler) visible(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 	}
 
 	if row.TeamID != teamID {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return db.Session{}, false
 	}
 
 	if row.Kind == "direct" &&
 		(row.UserID == nil || *row.UserID != u.ID) &&
 		!h.moderates(r, u, teamID) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return db.Session{}, false
 	}
 
@@ -423,4 +423,10 @@ func (h *handler) moderates(r *http.Request, u *auth.User, teamID uuid.UUID) boo
 		return false
 	}
 	return ok
+}
+
+// notFound is the package's 404: the same words whatever was not found, as
+// what is hidden is not told from what is missing.
+func notFound(w http.ResponseWriter) {
+	http.Error(w, "not found", http.StatusNotFound)
 }

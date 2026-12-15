@@ -835,8 +835,9 @@ func (b *Builder) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) 
 }
 
 // A dialer opens MCP servers: through what may reach each, its answers
-// capped and a large one read in large, the process's one slot for it, each
-// connection given timeout to open.
+// capped and a large one read in large, its owner's one slot for it (the
+// worker's runs and the API's apps each have their own), each connection
+// given timeout to open once its server is reached.
 type dialer struct {
 	mcp     MCPClients
 	large   chan struct{}
