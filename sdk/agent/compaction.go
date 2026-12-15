@@ -605,9 +605,9 @@ func summaryInstruction(again bool) string {
 }
 
 // keepFrom is the first message of the recent part kept word for word: about
-// KeepTokens of the latest messages, in the provider's tokens, and with a message count set at most
-// half of it, so many small messages still fold. It never starts on a tool
-// result, so a call and its results stay together.
+// KeepTokens of the latest messages, in the provider's tokens, and with a
+// message count set at most half of it, so many small messages still fold. It
+// never starts on a tool result, so a call and its results stay together.
 func (c *compactingClient) keepFrom(msgs []Message) int {
 	most := len(msgs)
 	if c.cfg.AfterMessages > 0 {
