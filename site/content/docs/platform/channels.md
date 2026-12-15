@@ -704,7 +704,7 @@ behind 3 runs. I'll start as soon as a slot frees." It quotes the message
 (`in_reply_to`), comes before the run's opening line and answer, and its
 `id` is `<run id>:queued`. A line that fails is given up, never retried,
 so the answer never waits for a retry of it. Like any reply, it can come
-twice if the brain stops while sending it: drop a repeat by its `id`.
+twice if sending it is cut short: drop a repeat by its `id`.
 Show it as the brain's word, not as the answer; a receiver written before
 this kind existed gets it too.
 

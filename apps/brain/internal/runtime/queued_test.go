@@ -488,6 +488,14 @@ func (s *flakyQueued) InsertQueuedReply(ctx context.Context, arg db.InsertQueued
 	return s.SweepStore.InsertQueuedReply(ctx, arg)
 }
 
+// checkWait is how long a test waits for a check that retries: its waits of
+// 1 s, 2 s and 4 s, with room for a slow runner.
+const checkWait = 30 * time.Second
+
+// jitterFloor is the shortest a retry's wait d can be: DBOS shortens it by up
+// to 5%, so 90% of it.
+func jitterFloor(d time.Duration) time.Duration { return d * 9 / 10 }
+
 // On a worker: a check whose write fails is tried again, a second apart and
 // doubling, up to queuedRetries times; past that it gives up, writes
 // nothing, and leaves the run waiting in the queue.
@@ -518,8 +526,7 @@ func TestACheckThatFailsIsTriedAgain(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Enqueue the check: %v", err)
 			}
-			// Retries wait 1 s, 2 s and 4 s: room for all three on a slow runner.
-			_, err = h.GetResult(dbos.WithHandleTimeout(30 * time.Second))
+			_, err = h.GetResult(dbos.WithHandleTimeout(checkWait))
 			store.mu.Lock()
 			tries, at := store.tries, slices.Clone(store.at)
 			store.mu.Unlock()
@@ -529,16 +536,19 @@ func TestACheckThatFailsIsTriedAgain(t *testing.T) {
 			if tries != tc.tries {
 				t.Fatalf("tried %d times, want %d", tries, tc.tries)
 			}
-			// Each wait doubles the last, from queuedRetryAfter; DBOS jitters it
-			// by up to 5%, so 90% of it. Its own default starts at 100 ms.
+			// Each wait doubles the last, from queuedRetryAfter.
 			for i := 1; i < len(at); i++ {
 				want := queuedRetryAfter << (i - 1)
-				if gap := at[i].Sub(at[i-1]); gap < want*9/10 {
+				if gap := at[i].Sub(at[i-1]); gap < jitterFloor(want) {
 					t.Errorf("try %d came %v after the last, want about %v", i+1, gap, want)
 				}
 			}
-			if texts, _ := f.queuedReplies(t); (len(texts) == 1) != tc.written || len(texts) > 1 {
-				t.Errorf("queued lines %q, want written %v, once at most", texts, tc.written)
+			want := 0
+			if tc.written {
+				want = 1
+			}
+			if texts, _ := f.queuedReplies(t); len(texts) != want {
+				t.Errorf("queued lines %q, want %d", texts, want)
 			}
 			if _, waiting, err := aheadOf(c, f.run); err != nil || !waiting {
 				t.Errorf("the run waiting in the queue: %v (%v), want it still there", waiting, err)
