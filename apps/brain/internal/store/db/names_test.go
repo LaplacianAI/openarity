@@ -27,6 +27,7 @@ func TestNames(t *testing.T) {
 		{"Y\u200bou", "Y\u200bou", "Y\u200bou", "Y\u200bou (a person)"},
 		{"Raj (agent)", "Raj (agent)", "Raj (agent)", "Raj (agent) (a person)"},
 		{"a\x05b\x1fc\u00a0d", "a b c d", "a b c d", "a b c d"},
+		{"a\u0085b", "a b", "a b", "a b"},
 		{"\u180e", "\u180e", "unnamed", "someone"},
 		{"a\u061cb", "a\u061cb", "a\u061cb", "a\u061cb"},
 		{"a\U000E0080\U000E01F0\U000E0FFFb", "ab", "ab", "ab"},
@@ -102,9 +103,42 @@ func TestCut(t *testing.T) {
 		{"a\u200b\u200dbc", 3, "a"},
 		{"a\u2764\ufe0fb", 3, "a\u2764\ufe0f"},
 		{"\u200b\u200bab", 2, ""},
+		// A selector after what shows nothing goes with it; a run of them
+		// keeps the one after the character.
+		{"ab\u200d\ufe0fc", 4, "ab"},
+		{"a\ufe0f\ufe0e\ufe0fb", 3, "a\ufe0f"},
+		{"a \ufe0fb", 3, "a "},
+		{"\ufe0fab", 1, ""},
+		{"ab\u200b\u200ec", 4, "ab"},
+		// Cut keeps a space it ends on; CutName does not, nor the joiner
+		// before it.
+		{"a\u200d b", 3, "a\u200d "},
+		{"y\n y\n", 3, "y\n "},
+		{"abc", -1, ""},
 	} {
 		if got := Cut(c.in, c.n); got != c.want {
 			t.Errorf("Cut(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+	}
+}
+
+// CutName trims the spaces a cut ends on, and what shows nothing before
+// them.
+func TestCutName(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"a\u200d b", 3, "a"},
+		{"a\u200c \u200d b", 5, "a"},
+		{"a\u2764\ufe0f b", 4, "a\u2764\ufe0f"},
+		{"a b ", 4, "a b "},
+	} {
+		if got := CutName(c.in, c.n); got != c.want {
+			t.Errorf("CutName(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
 		}
 	}
 }
@@ -113,7 +147,10 @@ func TestCut(t *testing.T) {
 func TestShown(t *testing.T) {
 	t.Parallel()
 
-	for in, want := range map[string]string{"Raj\u202e": "Raj", "\u200b\U000E0041": "", " ": "", "a\nb": "a b"} {
+	for in, want := range map[string]string{
+		"Raj\u202e": "Raj", "\u200b\U000E0041": "", " ": "", "a\nb": "a b",
+		"\ufe0f": "", "a\u200d": "a\u200d", "a\u0085b": "a b",
+	} {
 		if got := Shown(in); got != want {
 			t.Errorf("Shown(%q) = %q, want %q", in, got, want)
 		}

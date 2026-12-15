@@ -148,8 +148,8 @@ func fileNames(files []string) string {
 	}
 	var names []string
 	for _, f := range files[:min(len(files), catchUpFiles)] {
-		name := db.Name(f)
-		if db.Blank(name) {
+		name := db.Shown(f)
+		if name == "" {
 			name = "unnamed file"
 		}
 		names = append(names, cutAt(name, catchUpFileName))

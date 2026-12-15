@@ -337,14 +337,23 @@ func TestCleanNameCutToNothingIsEmpty(t *testing.T) {
 	}
 }
 
-// A cut leaves no joiner or non-joiner with nothing after it.
+// A cut leaves no joiner or non-joiner with nothing after it, nor a space,
+// also where the cut ends on a space after one.
 func TestCleanNameCutLeavesNoJoiner(t *testing.T) {
 	t.Parallel()
 
-	for _, j := range []string{"\u200c", "\u200d"} {
-		raw := strings.Repeat("a", displayNameMax-1) + j + "b"
-		if got := CleanName(raw); got != strings.Repeat("a", displayNameMax-1) {
-			t.Errorf("CleanName cut %U to %q", []rune(j)[0], got)
+	for _, c := range []struct{ raw, want string }{
+		{strings.Repeat("a", 63) + "\u200db", strings.Repeat("a", 63)},
+		{strings.Repeat("a", 63) + "\u200cb", strings.Repeat("a", 63)},
+		{strings.Repeat("a", 62) + "\u200d b", strings.Repeat("a", 62)},
+		{strings.Repeat("a", 62) + "\u200c b", strings.Repeat("a", 62)},
+		{strings.Repeat("a", 61) + "\u200d \u200c b", strings.Repeat("a", 61)},
+		{strings.Repeat("a", 61) + "\u2764\ufe0f b", strings.Repeat("a", 61) + "\u2764\ufe0f"},
+		// Within the limit nothing is cut, so nothing is trimmed.
+		{"Asha\u200d", "Asha\u200d"},
+	} {
+		if got := CleanName(c.raw); got != c.want {
+			t.Errorf("CleanName(%q) = %q, want %q", c.raw, got, c.want)
 		}
 	}
 }

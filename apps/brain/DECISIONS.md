@@ -729,14 +729,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   to the session when the run is built and to the top-level run alone. A
   message keeps its sender's cleaned display name (`messages.sender_name`), so
   a group read back has speakers: `gateway.CleanName` is a `db.Name` too, cut
-  by `db.Cut` and empty when the cut leaves nothing that shows, so a name a
-  channel gives keeps its joiners and selectors from the way in. Other
-  characters that show as nothing (a zero-width space) are kept too and not
-  made spaces: a sender is their ref, not their name, and anyone can take any
-  name written plainly, so they let a stranger pass for no one they could not
-  already; and a mention's name is shown through `db.Name` however old its
-  row. What a mention's name is checked as, a number or `you`, ignores what
-  shows as nothing.
+  by `db.CutName` (no space, joiner or stray selector left at its end) and
+  empty when the cut leaves nothing that shows, so a name a channel gives
+  keeps its joiners and selectors from the way in. Other characters that show
+  as nothing (a zero-width space) are kept too and not made spaces: a sender
+  is their ref, not their name, and anyone can take any name written plainly,
+  so they let a stranger pass for no one they could not already; and a
+  mention's name is shown through `db.Name` however old its row. What a
+  mention's name is checked as, a number or `you`, ignores what shows as
+  nothing.
 
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an

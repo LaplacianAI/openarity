@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -63,14 +62,16 @@ func ResolveSender(
 //
 // What does not decode becomes a space, and the rest a db.Name: on one line,
 // nothing in it that hides text, a joiner or a selector it is written with
-// kept (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by db.Cut to
-// displayNameMax characters, so it never ends in a joiner left with nothing
-// to join. Blank is asked last, as the cut can leave only what shows as
-// nothing: such a name is empty, so a caller's word for nobody is used.
+// kept (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by db.CutName to
+// displayNameMax characters, so it never ends in a space, or in a joiner
+// left with nothing to join. Blank is asked last, as the cut can leave only
+// what shows as nothing: such a name is empty, so a caller's word for nobody
+// is used.
 //
-// Other characters that show as nothing, a zero-width space, stay. A name is
-// not who sent it, its ref is, and anyone can take any name written plainly,
-// so they let a stranger pass for nobody they could not pass for already.
+// Other characters that show as nothing, a zero-width space, stay inside a
+// name. A sender is told apart by their ref, not their name, and anyone can
+// take any name by writing it plainly, so an invisible character lets a
+// stranger pass for no one they could not pass for already.
 func CleanName(raw string) string {
 	cleaned := db.Name(strings.Map(func(r rune) rune {
 		if r == utf8.RuneError {
@@ -78,7 +79,7 @@ func CleanName(raw string) string {
 		}
 		return r
 	}, raw))
-	cleaned = strings.TrimRightFunc(db.Cut(cleaned, displayNameMax), unicode.IsSpace)
+	cleaned = db.CutName(cleaned, displayNameMax)
 	if db.Blank(cleaned) {
 		return ""
 	}

@@ -74,18 +74,52 @@ func PersonName(who string) string {
 	return who
 }
 
-// Cut is text cut at n characters, on a character, without what the cut
-// left showing nothing at its end: a joiner or a non-joiner with nothing
-// after it to join. A selector stays, as it belongs to the character before
-// it.
+// Cut is text cut at n characters (none when n is below zero), on a
+// character, without what the cut left at its end that shows nothing and
+// belongs to nothing: a character that shows as nothing (a joiner, a
+// non-joiner, a zero-width space), or a selector after one. A selector right
+// after a character that shows stays, as it says how that one is drawn.
 func Cut(text string, n int) string {
+	return cut(text, n, false)
+}
+
+// CutName is a name cut as Cut cuts, its spaces at the end trimmed with
+// what shows nothing, so a joiner before a space the cut ends on goes too.
+func CutName(text string, n int) string {
+	return cut(text, n, true)
+}
+
+// cut is Cut, trimming spaces at the end too when spaces is set. Text
+// within n characters is not cut, and nothing of it is trimmed.
+func cut(text string, n int, spaces bool) string {
 	runes := []rune(text)
 	if len(runes) <= n {
 		return text
 	}
-	return strings.TrimRightFunc(string(runes[:n]), func(r rune) bool {
-		return Invisible(r) && !unicode.Is(unicode.Variation_Selector, r)
-	})
+	runes = runes[:max(n, 0)]
+	for len(runes) > 0 && dangles(runes, spaces) {
+		runes = runes[:len(runes)-1]
+	}
+	return string(runes)
+}
+
+// dangles is whether the last of runes is what a cut must not end on: a
+// character that shows as nothing, a selector after one or after a space
+// (or first), and a space when spaces is set. A selector after a character
+// that shows belongs to it.
+func dangles(runes []rune, spaces bool) bool {
+	last := runes[len(runes)-1]
+	switch {
+	case spaces && unicode.IsSpace(last):
+		return true
+	case unicode.Is(unicode.Variation_Selector, last):
+		if len(runes) == 1 {
+			return true
+		}
+		before := runes[len(runes)-2]
+		return Invisible(before) || unicode.IsSpace(before)
+	}
+	return Invisible(last)
 }
 
 // ignorableTags are the tag characters (U+E0000 to U+E007F), which spell
