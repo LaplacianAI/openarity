@@ -846,6 +846,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   takes the root at work). A custom or dashboard channel has no bot and
   answers everything it is sent, as all of them did. A bot that cannot be
   read is a retry, never a message answered by the hub in its place.
+  A run records the bot it answers through (`runs.bot_id`, nulled when the
+  bot goes, held to the run's team), so a run started for what arrived as it
+  finished goes through the same bot, to the same agent, in its transcript,
+  rather than falling to the hub. Deleting an agent a bot or a channel's
+  default names stays refused by the database until the API that sets them
+  maps that `23503` to a 409 naming the bots.
   Rejected: passing the agent id from Go into `CreateChannelRun`, which would
   trust the caller with the team; reading the bot by the channel's id in SQL,
   which stops being one bot once a channel holds several.

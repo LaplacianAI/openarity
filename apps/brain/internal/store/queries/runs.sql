@@ -242,7 +242,7 @@ RETURNING id;
 -- last is a hub run. A builder conversation is the builder's.
 -- name: CreateChannelRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, message_id, reply_to_channel, transcript)
+                  token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
 SELECT sqlc.arg('id')::uuid, t.id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        CASE WHEN ss.builder THEN NULL ELSE a.id END,
        CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
@@ -254,7 +254,9 @@ SELECT sqlc.arg('id')::uuid, t.id, sqlc.arg('session_id')::uuid, sqlc.arg('id'):
        ch.provider <> 'dashboard',
        agent_transcript(sqlc.arg('session_id')::uuid,
                         CASE WHEN ss.builder THEN NULL ELSE a.id END,
-                        NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder)
+                        NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder),
+       -- The bot it answers through, only one of this conversation's channel.
+       b.id
 FROM teams t
 JOIN sessions ss ON ss.id = sqlc.arg('session_id')::uuid
 JOIN channels ch ON ch.id = ss.channel_id

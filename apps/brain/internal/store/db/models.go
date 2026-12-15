@@ -689,6 +689,7 @@ type Run struct {
 	WaitingFor        *string
 	Background        bool
 	ToldAt            *time.Time
+	BotID             *uuid.UUID
 }
 
 type RunDigest struct {

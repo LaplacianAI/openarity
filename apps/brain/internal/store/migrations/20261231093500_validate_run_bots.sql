@@ -1,0 +1,9 @@
+-- +goose Up
+-- Proven on the rows already there under a lock that lets writes through.
+SET LOCAL lock_timeout = '3s';
+ALTER TABLE runs VALIDATE CONSTRAINT runs_bot_fkey;
+ALTER TABLE runs VALIDATE CONSTRAINT runs_bot_in_team;
+
+-- +goose Down
+-- Validating leaves nothing to undo; the keys go with the migration before.
+SELECT 1;

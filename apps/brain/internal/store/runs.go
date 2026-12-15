@@ -146,8 +146,10 @@ func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.Tak
 	id := uuid.New()
 	var err error
 	if run.ReplyToChannel {
+		// Through the same bot, so the same agent answers what came after it,
+		// in its own transcript.
 		_, err = q.CreateChannelRun(ctx, db.CreateChannelRunParams{
-			ID: id, TeamID: run.TeamID, SessionID: run.SessionID, UserID: run.UserID, Input: input,
+			ID: id, TeamID: run.TeamID, SessionID: run.SessionID, UserID: run.UserID, Input: input, BotID: run.BotID,
 		})
 	} else {
 		_, err = q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input})
