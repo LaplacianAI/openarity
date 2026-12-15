@@ -119,8 +119,11 @@ LEFT JOIN runs root ON root.id = pr.root_run_id
 LEFT JOIN messages m ON m.id = c.message_id
 LEFT JOIN runs taker ON taker.id = m.consumed_by
 WHERE c.session_seq IS NOT NULL
-  AND c.at >= coalesce((SELECT created_at FROM prev), '-infinity'::timestamptz)
-  AND c.at < me.created_at
+  -- The window's ends are values too, not me's column, so the planner reads
+  -- them as a range on the session's (session_id, received_at) index, in a
+  -- generic plan as in a custom one, instead of reading every message.
+  AND c.at >= (SELECT coalesce(max(created_at), '-infinity'::timestamptz) FROM prev)
+  AND c.at < (SELECT r.created_at FROM runs r WHERE r.id = $1::uuid)
   AND (c.message_id IS NULL OR (
         c.message_id IS DISTINCT FROM me.message_id
         AND (taker.id IS NULL OR taker.status = 'cancelled'
