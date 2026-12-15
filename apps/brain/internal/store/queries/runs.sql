@@ -635,3 +635,22 @@ WHERE transcript = sqlc.arg('transcript')::text
   AND transcript_from <= sqlc.arg('position')::int
 ORDER BY transcript_from DESC, created_at DESC, id DESC
 LIMIT 1;
+
+-- Where a run goes in the run queue (runtime.place): how many root runs its
+-- team has queued or running besides it, so a team with nothing going is
+-- taken before another team's fifth, and whether it may say it is waiting
+-- (a run a person's message started, answering a channel), so its queued
+-- check is queued only then. A run waiting on a person holds no slot and is
+-- not counted. No row for a run that is not there.
+-- name: QueuePlace :one
+SELECT (SELECT count(*) FROM runs o
+        WHERE o.team_id = r.team_id AND o.id = o.root_run_id AND o.id <> r.id
+          AND o.status IN ('queued', 'running'))::bigint AS load,
+       -- InsertQueuedReply's own rule, so a check is queued only where its
+       -- line could be written: a custom channel needs a reply URL.
+       coalesce(r.reply_to_channel AND r.message_id IS NOT NULL
+                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says
+FROM runs r
+JOIN sessions s ON s.id = r.session_id
+LEFT JOIN channels ch ON ch.id = s.channel_id
+WHERE r.id = sqlc.arg('run_id')::uuid;

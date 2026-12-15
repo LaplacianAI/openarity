@@ -353,6 +353,29 @@ func TestARefusedReplyIsRetriedLaterEachTime(t *testing.T) {
 	}
 }
 
+// A queued line that fails its first and only attempt is given up, never
+// resent: a resend would hold the conversation's opening and answer behind
+// it for the resend's wait.
+func TestAQueuedLineThatFailsIsGivenUpAtOnce(t *testing.T) {
+	t.Parallel()
+
+	s := newSending(t)
+	rcv := newReceiver(t, http.StatusServiceUnavailable)
+	row := due(rcv.URL, 1)
+	row.Kind = "queued"
+	s.store.due = []db.ClaimDueRepliesRow{row}
+	if _, err := s.sender.Drain(t.Context()); err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	if len(s.store.gaveUp) != 1 || len(s.store.retried) != 0 {
+		t.Errorf("a queued line's first failure: gave up %d, retried %d; want given up at once",
+			len(s.store.gaveUp), len(s.store.retried))
+	}
+	if want := row.RunID.String() + ":queued"; len(s.relay.outs) != 1 || s.relay.outs[0].ID != want {
+		t.Errorf("sent %+v, want one line with id %s", s.relay.outs, want)
+	}
+}
+
 // The last attempt's failure is the end: failed, logged, and never the text.
 func TestTheLastFailedAttemptGivesUp(t *testing.T) {
 	t.Parallel()
@@ -793,6 +816,7 @@ func TestOnlyARunsAnswerCarriesItsID(t *testing.T) {
 		{"event", row(115, "event", &seq), run.String() + ":13", eventAttempts},
 		{"approval of no event", row(116, "approval", nil), run.String() + ":approval:116", replyAttempts},
 		{"file", row(118, "file", nil), run.String() + ":file:118", eventAttempts},
+		{"queued", row(119, "queued", nil), run.String() + ":queued", 1},
 		{"no kind", row(117, "", nil), run.String() + "::117", replyAttempts},
 	} {
 		t.Run(c.name, func(t *testing.T) {

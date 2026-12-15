@@ -250,6 +250,16 @@ follows no redirect. So an adapter still holds no HTTP client, and:
   event `<run id>:<seq>`, and anything else, such as the notice that an
   answer in the chat was taken, `<run id>:<kind>:<reply id>`: under the run's
   id it would be taken for the answer, and the answer dropped as its repeat.
+  A run's queued line, one at most, carries `<run id>:queued`.
+- **A run still waiting for a slot says so.** A run a person's message
+  started, still in the run queue 5 s after it was queued, writes a reply of
+  kind `queued` (the runtime's queued check): how many runs are ahead, never
+  a guess at how long. A line that fails to send is given up, never resent
+  (the check that writes it is what retries), so the opening line and the
+  answer behind it wait only while it is being sent.
+  Like any reply, one its sender never finished with (a crash, a failed
+  mark, a send past the lease) is taken again when its lease runs out. A
+  `custom` receiver sees `kind: "queued"`.
 - **A finished channel run kicks the queue**, so a reply goes out at once; the
   sweep every minute is for retries and lost kicks.
 
