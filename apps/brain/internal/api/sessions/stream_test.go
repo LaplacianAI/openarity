@@ -286,8 +286,8 @@ func TestFollowingASessionReplaysItAndResumes(t *testing.T) {
 	if all[0].Seq != -1 || all[3].Seq != 2 || all[3].RunID != run.String() {
 		t.Fatalf("replayed %+v", all)
 	}
-	if f.store.eventArgs[0].After != stream.Start || f.store.eventArgs[0].SessionID != f.sessionID {
-		t.Fatalf("read the log as %+v", f.store.eventArgs[0])
+	if read := f.store.reads()[0]; read.After != stream.Start || read.SessionID != f.sessionID {
+		t.Fatalf("read the log as %+v", read)
 	}
 
 	later := f.follow(t, "0", 2)
@@ -326,7 +326,7 @@ func TestFollowingIsRefused(t *testing.T) {
 			if rec.Code != c.status {
 				t.Fatalf("status %d, want %d", rec.Code, c.status)
 			}
-			if len(f.store.eventArgs) != 0 {
+			if len(f.store.reads()) != 0 {
 				t.Fatal("read the log on a refusal")
 			}
 		})
@@ -345,8 +345,8 @@ func TestALogThatFailsEndsTheStream(t *testing.T) {
 	req = req.WithContext(auth.WithUser(req.Context(), f.caller))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || len(f.store.eventArgs) != 1 {
-		t.Fatalf("status %d after %d reads", rec.Code, len(f.store.eventArgs))
+	if rec.Code != http.StatusOK || len(f.store.reads()) != 1 {
+		t.Fatalf("status %d after %d reads", rec.Code, len(f.store.reads()))
 	}
 }
 
@@ -356,7 +356,9 @@ func TestALogThatFailsEndsTheStream(t *testing.T) {
 func TestAnEventTooLongToSendIsPassedOverAndLogged(t *testing.T) {
 	f := newFixture(t)
 	f.store.events = []db.ListSessionEventsRow{
-		eventRow(1, "message", nil, `{"id":"m1","user_id":"u","text":"`+strings.Repeat("x", stream.MaxFrame)+`","asks":true}`),
+		// JSON writes each < as \u003c, six bytes, so a sixth of MaxFrame
+		// of them is a line too long to send at a sixth of the cost.
+		eventRow(1, "message", nil, `{"id":"m1","user_id":"u","text":"`+strings.Repeat("<", stream.MaxFrame/6+1)+`","asks":true}`),
 		eventRow(2, "message", nil, `{"id":"m2","user_id":"u","text":"next","asks":true}`),
 	}
 	logs := &lockedBuffer{}

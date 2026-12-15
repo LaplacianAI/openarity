@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,10 +61,19 @@ type fakeStore struct {
 	attachmentListArgs []db.ListAttachmentsBySessionParams
 	getAttachmentArgs  []db.GetAttachmentInSessionParams
 
-	// events is a session's stream, as ListSessionEvents reads it.
+	// events is a session's stream, as ListSessionEvents reads it. A client
+	// that has left may still be reading it, so eventArgs is under eventsMu.
 	events    []db.ListSessionEventsRow
 	eventsErr error
+	eventsMu  sync.Mutex
 	eventArgs []db.ListSessionEventsParams
+}
+
+// reads is a copy of what ListSessionEvents was asked so far.
+func (f *fakeStore) reads() []db.ListSessionEventsParams {
+	f.eventsMu.Lock()
+	defer f.eventsMu.Unlock()
+	return slices.Clone(f.eventArgs)
 }
 
 func (f *fakeStore) ListAttachmentsBySession(
@@ -111,7 +121,9 @@ func (f *fakeStore) GetMessageByExternalID(_ context.Context, arg db.GetMessageB
 }
 
 func (f *fakeStore) ListSessionEvents(_ context.Context, arg db.ListSessionEventsParams) ([]db.ListSessionEventsRow, error) {
+	f.eventsMu.Lock()
 	f.eventArgs = append(f.eventArgs, arg)
+	f.eventsMu.Unlock()
 	if f.eventsErr != nil {
 		return nil, f.eventsErr
 	}
