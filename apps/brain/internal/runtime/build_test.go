@@ -496,7 +496,7 @@ func (f *fixture) buildErr(t *testing.T) error {
 func toolNames(built Built) []string {
 	out := make([]string, 0, len(built.Spec.Tools))
 	for _, tl := range heldTools(built) {
-		if tl.Description != graphDescription && tl.Description != delegateDescription && tl.Description != planDescription {
+		if !slices.Contains([]string{graphDescription, delegateDescription, rootDelegateDescription, planDescription}, tl.Description) {
 			out = append(out, tl.Name)
 		}
 	}
@@ -1577,7 +1577,7 @@ func TestATeamSettingGetsTheToolWithoutReadingAList(t *testing.T) {
 	ds := f.withDelegates("team")
 
 	got := delegateTools(f.build(t))
-	if len(got) != 1 || got[0].Description != delegateDescription {
+	if len(got) != 1 || (got[0].Description != delegateDescription && got[0].Description != rootDelegateDescription) {
 		t.Fatalf("delegate tools = %d, want the brain's one", len(got))
 	}
 	if ds.listReads != 0 {

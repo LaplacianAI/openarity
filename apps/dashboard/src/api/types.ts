@@ -1208,7 +1208,11 @@ export type ToolApproval = {
   id: string;
   /** The run that asked, which may be a delegate's. */
   run_id: string;
-  /** The top-level run its tree waits under. */
+  /**
+   * The run that waits for the answer: the top-level run of the tree, or, for
+   * a run working in the background, the delegate started in the background
+   * it works under, which waits in place.
+   */
   root_run_id: string;
   call_id: string;
   /** `<server>__<tool>`, or a built-in's own name. */

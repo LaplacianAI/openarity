@@ -260,6 +260,7 @@ type Superseding interface {
 	EndTreeRoomWaits(ctx context.Context, arg db.EndTreeRoomWaitsParams) (int64, error)
 	AppendDecidedEvents(ctx context.Context, ids []uuid.UUID) error
 	RequeueAnswered(ctx context.Context, id uuid.UUID) (db.RequeueAnsweredRow, error)
+	WakeParked(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, bool, error)
 }
 
 // Supersede is a person writing to a run that waits on them: writing again
@@ -281,7 +282,7 @@ func Supersede(ctx context.Context, q Superseding, runID, userID uuid.UUID, via 
 		return nil, fmt.Errorf("give up what run %s waits for in the sandbox: %w", runID, err)
 	}
 	if len(ended) == 0 && waits == 0 {
-		return nil, nil
+		return wakeParkedForDelegates(ctx, q, runID)
 	}
 	if len(ended) > 0 {
 		ids := make([]uuid.UUID, len(ended))
@@ -302,6 +303,21 @@ func Supersede(ctx context.Context, q Superseding, runID, userID uuid.UUID, via 
 		return nil, fmt.Errorf("queue run %s again: %w", runID, err)
 	}
 	return &row, nil
+}
+
+// wakeParkedForDelegates queues runID again if it parked to wait for its
+// delegates in the background, so the message is read now rather than at
+// their next report. Its row is locked first, as every wake of such a run
+// locks it (Queries.WakeParked). Nil when it is not parked so.
+func wakeParkedForDelegates(ctx context.Context, q Superseding, runID uuid.UUID) (*db.RequeueAnsweredRow, error) {
+	woke, ok, err := q.WakeParked(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("queue run %s again: %w", runID, err)
+	}
+	if !ok {
+		return nil, nil
+	}
+	return &db.RequeueAnsweredRow{ID: woke.ID, Attempt: woke.Attempt}, nil
 }
 
 // typedAnswer reads a typed message as an answer, as answerTyped does, and

@@ -142,12 +142,17 @@ func (b *Builder) WithQuestions(s QuestionStore) *Builder {
 // as its root's, or why it cannot have it: a pattern that plans every call
 // before making one cannot wait for an answer. A replay holds a stand-in
 // wherever a run might, as it has nobody to ask.
-func (b *Builder) askFor(run db.Run, l Lineage, reach db.GetReplyReachRow, ttl time.Duration, pattern agent.PatternName) (agent.Tool, bool, *Unavailable) {
+func (b *Builder) askFor(run db.Run, l Lineage, reach db.GetReplyReachRow, ttl time.Duration, pattern agent.PatternName, inBackground bool) (agent.Tool, bool, *Unavailable) {
 	if b.replay {
 		return (&askTool{run: run}).tool(), true, nil
 	}
 	if b.questions == nil || b.noteSeq == nil || !reach.Asks {
 		return agent.Tool{}, false, nil
+	}
+	if inBackground {
+		// As Claude Code's background agents: a question needs a turn the
+		// person reads, and nobody reads this run's.
+		return agent.Tool{}, false, &Unavailable{Name: AskToolName, Reason: "it runs in the background, where nobody reads its turn to answer"}
 	}
 	if pattern == agent.PatternReWOO {
 		return agent.Tool{}, false, &Unavailable{Name: AskToolName, Reason: "it waits for the person's answer, which this pattern cannot wait for"}

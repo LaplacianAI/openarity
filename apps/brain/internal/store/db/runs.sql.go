@@ -282,6 +282,27 @@ func (q *Queries) AnnotateSteers(ctx context.Context, arg AnnotateSteersParams) 
 	return result.RowsAffected(), nil
 }
 
+const backgroundRunOf = `-- name: BackgroundRunOf :one
+WITH RECURSIVE up AS (
+    SELECT id, parent_run_id, background, 0 AS lvl FROM runs WHERE id = $1::uuid
+    UNION ALL
+    SELECT r.id, r.parent_run_id, r.background, up.lvl + 1
+    FROM runs r JOIN up ON r.id = up.parent_run_id
+)
+SELECT id FROM up WHERE background ORDER BY lvl LIMIT 1
+`
+
+// The background delegate a run works under: the run itself when it is one,
+// else the nearest above it that is. No row: the run is not in the
+// background. A run in the background asks a person in place, under this
+// run rather than its root (runtime/gate.go), and asks no questions.
+func (q *Queries) BackgroundRunOf(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, backgroundRunOf, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const builderCanRun = `-- name: BuilderCanRun :one
 SELECT EXISTS (
     SELECT 1 FROM team_settings s WHERE s.team_id = $1 AND s.model_name IS NOT NULL
@@ -929,6 +950,18 @@ func (q *Queries) HandSteersUp(ctx context.Context, arg HandSteersUpParams) erro
 	return err
 }
 
+const hasSteers = `-- name: HasSteers :one
+SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = $1::text) AS waiting
+`
+
+// Whether a message waits for the run reading this transcript.
+func (q *Queries) HasSteers(ctx context.Context, session string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasSteers, session)
+	var waiting bool
+	err := row.Scan(&waiting)
+	return waiting, err
+}
+
 const heartbeatRun = `-- name: HeartbeatRun :one
 UPDATE runs SET heartbeat_at = now()
 WHERE id = $1 AND worker = $2::text AND status = 'running'
@@ -1075,14 +1108,17 @@ WHERE p.status = 'waiting' AND p.waiting_for = 'delegates'
 ORDER BY p.id
 `
 
-// Runs parked for their background children that nothing else will wake: one
-// has finished with its report untold, as when the process died between the
-// finish and its wake; none is unfinished, or it has none at all, which no
-// park leaves but a resume then sets right; or one has stopped beating for
-// stale_seconds, its worker gone. A child waiting on a person is unfinished
-// and beats no more, and its person's answer wakes the root. The sweep wakes
-// each, and its resume reads the reports or carries the child on; a run woken
-// meanwhile is pgx.ErrNoRows from WakeForReport, and fine.
+// Runs parked for their background children that nothing else will wake:
+//  1. one has finished with its report untold, as when the process died
+//     between the finish and its wake;
+//  2. none is unfinished, or it has none at all, which no park leaves but a
+//     resume sets right;
+//  3. one has stopped beating for stale_seconds, its worker gone.
+//
+// A child waiting (for sandbox room) is unfinished and beats no more, and
+// that wait's wake wakes the root. The sweep wakes each, and its resume reads
+// the reports or carries the child on; a run woken meanwhile is
+// pgx.ErrNoRows from WakeForReport, and fine.
 func (q *Queries) ListParkedWithLostDelegates(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listParkedWithLostDelegates, staleSeconds)
 	if err != nil {
@@ -1527,11 +1563,12 @@ type ParkForDelegatesParams struct {
 // A run whose turn ended with a background child still at work parks to wait
 // for it, holding no worker. Not when a background child has finished and its
 // report is untold, as the run reads that instead, nor once none is at work:
-// no row either way, and the caller carries on. A background child waiting on
-// a person is not at work here: the tree awaits that person (RunAwaits.awaits)
-// and parks for them instead, and their answer queues the root again
-// (RequeueAnswered). Store.ParkForDelegates and
-// Store.WakeForReport each lock the run's row first (LockRunRow), so a park
+// no row either way, and the caller carries on. A background child waiting
+// in place for a person's approval is at work here: it runs on, beating, and
+// only its call waits. One parked for sandbox room is not: the tree awaits
+// the room (RunAwaits.awaits) and parks for it instead, and the room's end
+// queues the root again (RequeueAnswered). Queries.ParkForDelegatesLocked and
+// Queries.WakeParked each lock the run's row first (LockRunRow), so a park
 // and the wake of a child that finished meanwhile never miss each other.
 func (q *Queries) ParkForDelegates(ctx context.Context, arg ParkForDelegatesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, parkForDelegates, arg.Said, arg.ID, arg.Worker)
@@ -1602,6 +1639,7 @@ func (q *Queries) QueuePlace(ctx context.Context, runID uuid.UUID) (QueuePlaceRo
 const reapChildren = `-- name: ReapChildren :many
 WITH RECURSIVE below AS (
     SELECT id FROM runs WHERE parent_run_id = $3::uuid
+                          AND NOT (background AND $4::bool)
     UNION ALL
     SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
 )
@@ -1616,15 +1654,23 @@ type ReapChildrenParams struct {
 	Reason         string
 	IncludeWaiting bool
 	ParentID       uuid.UUID
+	KeepBackground bool
 }
 
 // After a crash the resumed parent carries on the children its worker left
 // (AdoptOrphan); whatever is still running beneath it then fails, at any
 // depth, and its model asks again. A child waiting for a person stopped
 // cleanly and is taken up again by the resume, so it is left; a parent that
-// ends takes its waiting children with it (include_waiting).
+// ends takes its waiting children with it (include_waiting). A resume leaves
+// a background child and all beneath it too (keep_background): it runs on in
+// a goroutine of its own, and carryOn took up one whose worker stopped.
 func (q *Queries) ReapChildren(ctx context.Context, arg ReapChildrenParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, reapChildren, arg.Reason, arg.IncludeWaiting, arg.ParentID)
+	rows, err := q.db.Query(ctx, reapChildren,
+		arg.Reason,
+		arg.IncludeWaiting,
+		arg.ParentID,
+		arg.KeepBackground,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1783,8 +1829,8 @@ type RequeueAnsweredRow struct {
 // next attempt: a finished DBOS workflow id never runs again, so each resume
 // is a workflow of its own. The time spent waiting for a person is not the
 // run's. A root parked for its background children is woken too, with no
-// guard against it: a background child waiting on a person has no other wake
-// than this one on its root, whose resume carries the child on and parks
+// guard against it: a background child parked for sandbox room has no other
+// wake than this one on its root, whose resume carries the child on and parks
 // again if it must. That wait stays the task's, as WakeForReport keeps it.
 func (q *Queries) RequeueAnswered(ctx context.Context, id uuid.UUID) (RequeueAnsweredRow, error) {
 	row := q.db.QueryRow(ctx, requeueAnswered, id)
@@ -1966,7 +2012,7 @@ WITH RECURSIVE path AS (
   UNION ALL
     SELECT c.id, path.lvl + 1
     FROM path
-    JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running'
+    JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running' AND NOT c.background
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
 INSERT INTO agent_steers (session, text)
@@ -1995,7 +2041,9 @@ type SteerTreeParams struct {
 // The dashboard names the run a waiting message is left for by this same
 // walk (readerOf, session-stream.ts), from the root a chat message is left
 // for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
-// which the dashboard does not tell apart. Keep the two in step.
+// which the dashboard does not tell apart. Keep the two in step. A
+// background delegate is never steered: the walk stops at its parent, which
+// reads the message now, as its own delegate reads only its brief.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {
 	row := q.db.QueryRow(ctx, steerTree, arg.Text, arg.RootID)
 	var session string
@@ -2213,6 +2261,7 @@ func (q *Queries) TranscriptRunAt(ctx context.Context, arg TranscriptRunAtParams
 
 const treeUsage = `-- name: TreeUsage :one
 SELECT count(*)::bigint AS runs,
+       count(*) FILTER (WHERE r.background AND r.finished_at IS NULL)::bigint AS background,
        coalesce((SELECT extract(epoch FROM now() - root.started_at) - root.waited_seconds
                  FROM runs root WHERE root.id = $1::uuid), 0)::float8 AS elapsed_seconds
 FROM runs r
@@ -2221,16 +2270,19 @@ WHERE r.root_run_id = $1::uuid
 
 type TreeUsageRow struct {
 	Runs           int64
+	Background     int64
 	ElapsedSeconds float64
 }
 
 // What a tree has spent, for the delegate tool's budget check. Elapsed is on
 // the database's clock, from when the root first started, less the time the
-// tree spent waiting for a person: that time is not the task's.
+// tree spent waiting for a person: that time is not the task's. background
+// is how many of the root's background delegates are unfinished, held under
+// the same lock as runs by StartBackgroundChild.
 func (q *Queries) TreeUsage(ctx context.Context, rootID uuid.UUID) (TreeUsageRow, error) {
 	row := q.db.QueryRow(ctx, treeUsage, rootID)
 	var i TreeUsageRow
-	err := row.Scan(&i.Runs, &i.ElapsedSeconds)
+	err := row.Scan(&i.Runs, &i.Background, &i.ElapsedSeconds)
 	return i, err
 }
 
@@ -2315,6 +2367,16 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 	return items, nil
 }
 
+const untellReports = `-- name: UntellReports :exec
+UPDATE runs SET told_at = NULL WHERE id = ANY($1::uuid[]) AND background
+`
+
+// Reports taken and then not passed on, given back to be taken again.
+func (q *Queries) UntellReports(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, untellReports, ids)
+	return err
+}
+
 const wakeForReport = `-- name: WakeForReport :one
 UPDATE runs SET status = 'queued', attempt = attempt + 1, waiting_since = NULL, waiting_for = NULL
 WHERE id = $1::uuid AND status = 'waiting' AND waiting_for = 'delegates'
@@ -2331,7 +2393,7 @@ type WakeForReportRow struct {
 // waited stays the task's, as its children worked through it. No row: the run
 // is not parked for its children, as one still running reads the report at
 // its next request, and one already woken has nothing to wake. Called through
-// Store.WakeForReport, which locks the row first.
+// Queries.WakeParked, which locks the row first.
 func (q *Queries) WakeForReport(ctx context.Context, id uuid.UUID) (WakeForReportRow, error) {
 	row := q.db.QueryRow(ctx, wakeForReport, id)
 	var i WakeForReportRow

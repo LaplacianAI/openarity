@@ -73,12 +73,33 @@ func eachAtOnce(ctx context.Context, what string, n int, each func(i int) error)
 // could not be carried on, is left to the reap. A store that fails one
 // carries on no more: those started end, what they reported in their calls
 // is kept, and the error ends the run.
-func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message, l Lineage) ([]agent.Message, []string, error) {
-	orphans, err := e.store.ListOrphanedChildren(ctx, db.ListOrphanedChildrenParams{
+// carried is what carrying on left the run to read: its transcript with the
+// reports written into their calls, the reports for the catch-up, and
+// whether any was written into a call, which tells the run something new.
+type carried struct {
+	msgs    []agent.Message
+	reports []string
+	inCalls bool
+}
+
+func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message, l Lineage) (carried, error) {
+	listed, err := e.store.ListOrphanedChildren(ctx, db.ListOrphanedChildrenParams{
 		ParentID: row.ID, StaleSeconds: e.lostAfter.Seconds(),
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading which of run %s's delegates its worker left: %w", row.ID, err)
+		return carried{}, fmt.Errorf("reading which of run %s's delegates its worker left: %w", row.ID, err)
+	}
+	// One in the background carries on in the background: its call was
+	// answered at its start, and its report comes as a note.
+	orphans := make([]db.Run, 0, len(listed))
+	for _, c := range listed {
+		if !c.Background {
+			orphans = append(orphans, c)
+			continue
+		}
+		if err := e.carryInBackground(ctx, row, c, l); err != nil {
+			return carried{}, err
+		}
 	}
 	// The message each orphan's report goes in, if its call is open: one
 	// child per call, the first by row.
@@ -117,13 +138,43 @@ func (e *Executor) carryOn(ctx context.Context, row db.Run, msgs []agent.Message
 		// Kept even when the run ends here: a child carried on to its end
 		// is never listed again, so a report not kept is lost.
 		if err := e.saveFrom(context.WithoutCancel(ctx), transcriptOf(row), slices.Min(written), msgs); err != nil {
-			return nil, nil, errors.Join(failed, fmt.Errorf("keeping what run %s's delegates reported: %w", row.ID, err))
+			return carried{}, errors.Join(failed, fmt.Errorf("keeping what run %s's delegates reported: %w", row.ID, err))
 		}
 	}
 	if failed != nil {
-		return nil, nil, failed
+		return carried{}, failed
 	}
-	return msgs, slices.DeleteFunc(reports, func(r string) bool { return r == "" }), nil
+	return carried{
+		msgs:    msgs,
+		reports: slices.DeleteFunc(reports, func(r string) bool { return r == "" }),
+		inCalls: len(written) > 0,
+	}, nil
+}
+
+// carryInBackground takes up a background delegate its worker left, and
+// runs it on in the background again. One that beat since, or that another
+// worker took, is not this run's to carry: no row, nothing done. A store
+// that fails to hand it over fails the run, as carry's does.
+func (e *Executor) carryInBackground(ctx context.Context, row, c db.Run, l Lineage) error {
+	taken, err := e.store.AdoptOrphan(ctx, db.AdoptOrphanParams{
+		ID: c.ID, ParentID: row.ID, Worker: l.Worker, StaleSeconds: e.lostAfter.Seconds(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("taking up %s's run %s: %w", c.AgentName, c.ID, err)
+	}
+	return e.runInBackground(ctx, taken, childLineage(taken, l))
+}
+
+// childLineage is l as child's own: its agent added to the chain, as takeUp
+// adds it.
+func childLineage(child db.Run, l Lineage) Lineage {
+	if child.AgentID != nil {
+		l.Chain = append(slices.Clone(l.Chain), *child.AgentID)
+	}
+	return l
 }
 
 // carry takes up one child its worker left and runs it to its report: false
@@ -209,9 +260,29 @@ func startingCall(child db.Run) string {
 func (e *Executor) catchUp(ctx context.Context, row db.Run, built Built, l Lineage) (caught, error) {
 	var told caught
 
-	children, err := e.store.ListWaitingChildren(ctx, row.ID)
+	listed, err := e.store.ListWaitingChildren(ctx, row.ID)
 	if err != nil {
 		return caught{}, fmt.Errorf("reading which of run %s's delegates wait: %w", row.ID, err)
+	}
+	// One in the background that waited, for sandbox room, carries on in
+	// the background: its report comes as a note, never in this catch-up.
+	children := make([]db.Run, 0, len(listed))
+	for _, c := range listed {
+		if !c.Background {
+			children = append(children, c)
+			continue
+		}
+		// One another worker took first is not this run's, as in carryOn.
+		taken, err := e.store.AdoptChild(ctx, db.AdoptChildParams{ID: c.ID, Worker: l.Worker})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return caught{}, fmt.Errorf("taking up %s's run %s: %w", c.AgentName, c.ID, err)
+		}
+		if err := e.runInBackground(ctx, taken, childLineage(taken, l)); err != nil {
+			return caught{}, err
+		}
 	}
 	reports := make([]string, len(children)) // by child, not by which ends first
 	err = eachAtOnce(ctx, fmt.Sprintf("taking back run %s's delegates", row.ID), len(children), func(i int) error {
@@ -304,37 +375,61 @@ func caughtUp(parts []string, files []agent.Content) []agent.Content {
 	return append([]agent.Content{said}, files...)
 }
 
+// verdict is what an answer says to the run that asked: yes, to make the call,
+// or what the model reads of why it was not made. A request with no answer
+// yet has none to act on. Shared by a resume's catch-up and a call waiting in
+// place, so the two never say it differently.
+func verdict(run db.Run, a db.Approval) (said string, yes bool, err error) {
+	switch a.Status {
+	case "approved":
+		return "", true, nil
+	case "denied":
+		return declinedWith(a.Reason), false, nil
+	case "expired":
+		return expiredCall, false, nil
+	case "cancelled":
+		switch {
+		case a.DecidedBy == nil:
+			return cancelledCall, false, nil
+		case !isTopLevel(run):
+			return supersededDeep, false, nil
+		}
+		return supersededCall, false, nil
+	}
+	return "", false, fmt.Errorf("request %s is %s, which has no answer to act on", a.ID, a.Status)
+}
+
+// spender is what spends an approval: the executor's store, or a wait's.
+type spender interface {
+	ClaimApprovalUse(ctx context.Context, id uuid.UUID) (db.Approval, error)
+}
+
+// spend spends a's approval before its call is made, so a crash during the
+// call never makes it twice: used is one spent already, whose call was made.
+func spend(ctx context.Context, s spender, a db.Approval) (used bool, err error) {
+	_, err = s.ClaimApprovalUse(ctx, a.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("spending the approval for %s: %w", a.Tool, err)
+	}
+	return false, nil
+}
+
 // answered acts on one answer and says what came of it. An approved call is
 // recorded as any call is, a tool_call and its tool_result, so the trace
 // shows it was made, when, and what it returned.
 func (e *Executor) answered(ctx context.Context, row db.Run, built Built, worker string, a db.Approval) (string, []agent.Content, error) {
-	switch a.Status {
-	case "denied":
-		return declinedWith(a.Reason), nil, nil
-	case "expired":
-		return expiredCall, nil, nil
-	case "cancelled":
-		switch {
-		case a.DecidedBy == nil:
-			return cancelledCall, nil, nil
-		case !isTopLevel(row):
-			return supersededDeep, nil, nil
-		}
-		return supersededCall, nil, nil
-	case "approved":
-	default:
-		return "", nil, fmt.Errorf("request %s is %s, which has no answer to act on", a.ID, a.Status)
+	if no, yes, err := verdict(row, a); err != nil || !yes {
+		return no, nil, err
 	}
-
 	tool, ok := built.answerable[a.Tool]
 	if !ok {
 		return "It was approved, but this run no longer has " + a.Tool + ", so it was not made.", nil, nil
 	}
-	// Spent before it is made: a crash during the call never makes it twice.
-	if _, err := e.store.ClaimApprovalUse(ctx, a.ID); errors.Is(err, pgx.ErrNoRows) {
-		return usedCall, nil, nil
-	} else if err != nil {
-		return "", nil, fmt.Errorf("spending the approval for %s: %w", a.Tool, err)
+	if used, err := spend(ctx, e.store, a); err != nil || used {
+		return usedCall, nil, err
 	}
 	// A script's call is recorded under its script, as the call that asked was.
 	parent, err := e.store.ToolCallParent(ctx, db.ToolCallParentParams{RunID: a.RunID, CallID: a.CallID})

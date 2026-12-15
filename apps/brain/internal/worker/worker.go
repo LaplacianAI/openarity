@@ -53,6 +53,14 @@ type Job interface {
 	Register(d dbos.Context) ([]dbos.ScheduleSpec, error)
 }
 
+// Drainer is a job with work of its own beside its workflows, such as
+// goroutines a workflow started and did not wait for. Drain stops it and
+// waits, for at most within, once the durable runtime has shut down: false
+// is work still stopping.
+type Drainer interface {
+	Drain(within time.Duration) bool
+}
+
 type Worker struct {
 	dsn    string
 	logger *slog.Logger
@@ -91,6 +99,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		if err := dbos.Shutdown(d, shutdownGrace); err != nil {
 			w.logger.Warn("The durable runtime did not shut down cleanly", "error", err)
 		}
+		w.drain(shutdownGrace)
 	}()
 
 	schedules, err := w.register(d)
@@ -123,6 +132,15 @@ func (w *Worker) Run(ctx context.Context) error {
 	<-ctx.Done()
 	w.logger.Info("Worker stopping")
 	return nil
+}
+
+// drain stops each job's own work after its workflows (Drainer).
+func (w *Worker) drain(within time.Duration) {
+	for _, j := range w.jobs {
+		if d, ok := j.(Drainer); ok && !d.Drain(within) {
+			w.logger.Warn("A job's work did not stop in time; what it left is carried on elsewhere", "job", j.Name())
+		}
+	}
 }
 
 func (w *Worker) register(d dbos.Context) ([]dbos.ScheduleSpec, error) {

@@ -172,7 +172,11 @@ func (f *delegateFixture) refused(t *testing.T, args, want string) {
 // --- the tool ---
 
 func TestDelegateToolIsNamedAndDescribed(t *testing.T) {
-	tool := newDelegateFixture().tool()
+	f := newDelegateFixture()
+	root := f.tool()
+	parent := uuid.New()
+	f.parent.ParentRunID = &parent
+	tool := f.tool()
 
 	if tool.Name != DelegateToolName || DelegateToolName != "delegate" {
 		t.Errorf("name = %q, want delegate", tool.Name)
@@ -188,6 +192,13 @@ func TestDelegateToolIsNamedAndDescribed(t *testing.T) {
 		"give two of them the same files or branch to change."
 	if tool.Description != want {
 		t.Errorf("description =\n%s\nwant\n%s", tool.Description, want)
+	}
+	// A root's says it may also hand the task to the background, and the rest
+	// is the same.
+	rootWant := strings.Replace(want, "wait for its report.", "wait for its report, or, with background, "+
+		"carry on while it works and read its report when it comes.", 1)
+	if root.Description != rootWant {
+		t.Errorf("a root's description =\n%s\nwant\n%s", root.Description, rootWant)
 	}
 	if !tool.Concurrent {
 		t.Error("delegate is not Concurrent: a turn's delegates would run one by one")

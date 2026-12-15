@@ -63,9 +63,13 @@ func TestAskingTwiceAboutOneCallKeepsTheFirstRequest(t *testing.T) {
 		t.Fatalf("asking again: err = %v, want pgx.ErrNoRows", err)
 	}
 
-	got, err := s.GetApprovalByCall(t.Context(), db.GetApprovalByCallParams{RunID: r, CallID: "call_1"})
+	got, err := s.GetApprovalByCall(t.Context(), db.GetApprovalByCallParams{RunID: r, CallID: "call_1", TeamID: f.team})
 	if err != nil {
 		t.Fatalf("GetApprovalByCall: %v", err)
+	}
+	// Another team's is a request not there.
+	if _, err := s.GetApprovalByCall(t.Context(), db.GetApprovalByCallParams{RunID: r, CallID: "call_1", TeamID: uuid.New()}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("GetApprovalByCall under another team: %v, want no row", err)
 	}
 	if got.ID != first.ID || got.Code != "ABCD" || got.Status != "pending" {
 		t.Errorf("found %s code %s %s, want the first request, ABCD, pending", got.ID, got.Code, got.Status)

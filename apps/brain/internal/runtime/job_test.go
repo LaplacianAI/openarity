@@ -488,6 +488,14 @@ func (*sweepRows) ListDueRoomWaits(context.Context, db.ListDueRoomWaitsParams) (
 
 func (*sweepRows) PushRoomWait(context.Context, db.PushRoomWaitParams) (int64, error) { return 0, nil }
 
+func (*sweepRows) ListParkedWithLostDelegates(context.Context, float64) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (*sweepRows) WakeParked(context.Context, uuid.UUID) (db.WakeForReportRow, bool, error) {
+	return db.WakeForReportRow{}, false, nil
+}
+
 func (s *sweepRows) ListDueQuestions(context.Context, int32) ([]db.ListDueQuestionsRow, error) {
 	return s.dueQuestions, s.dueErr
 }
