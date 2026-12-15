@@ -273,3 +273,43 @@ func TestTheZeroFollowerHasItsDefaults(t *testing.T) {
 		t.Fatal("or does not fall back on a duration that is not positive")
 	}
 }
+
+// big is a custom event whose data line is n bytes.
+func big(n int) Custom {
+	const around = len(`data: {"name":"x","value":""}`)
+	return Custom{Name: "x", Value: []byte(`"` + strings.Repeat("x", n-around) + `"`)}
+}
+
+// Frame refuses an event no Reader would take, measured as encoded, and
+// writes the longest one a Reader does.
+func TestFrameRefusesAnEventNoReaderTakes(t *testing.T) {
+	if _, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame)}); !errors.Is(err, ErrFrameTooLong) {
+		t.Errorf("a line of MaxFrame: %v, want ErrFrameTooLong", err)
+	}
+	frame, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame - 1)})
+	if err != nil {
+		t.Fatalf("a line one byte short: %v", err)
+	}
+	if _, err := NewReader(strings.NewReader(frame)).Next(); err != nil {
+		t.Errorf("the Reader refused what Frame wrote: %v", err)
+	}
+	// Escapes grow it: a value of < under MaxFrame as written is past it
+	// encoded.
+	lt := Custom{Name: "x", Value: []byte(`"` + strings.Repeat("<", MaxFrame/4) + `"`)}
+	if _, err := Frame(Envelope{Seq: 1, Event: lt}); !errors.Is(err, ErrFrameTooLong) {
+		t.Errorf("escaped past it: %v, want ErrFrameTooLong", err)
+	}
+}
+
+// An event too long to send is passed over, named in a comment, and the
+// stream goes on to the next, rather than ending at it on every reconnect.
+func TestFollowPassesOverAnEventTooLongToSend(t *testing.T) {
+	var m Memory
+	m.Append("r", big(MaxFrame))
+	m.Append("r", StepStarted{Step: 2})
+	body, _ := follow(t, Follower{Log: &m, Poll: 5 * time.Millisecond}, "")
+	r := NewReader(body)
+	if env := next(t, r); env.Seq != 2 || env.Event.Kind() != KindStepStarted {
+		t.Fatalf("read %+v, want the event after the long one", env)
+	}
+}

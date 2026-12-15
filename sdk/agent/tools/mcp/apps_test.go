@@ -223,10 +223,8 @@ func TestCallToolRefusesWhatCannotBeCalled(t *testing.T) {
 // An answer past MaxRawBytes is not handed back, an error's or a success's,
 // and none of its files is kept.
 func TestAnAnswerTooLargeIsNotHandedBack(t *testing.T) {
-	t.Parallel()
 	for name, isError := range map[string]bool{"a success": false, "an error": true} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			k := &fakeKeeper{}
 			s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(viewOpts{isError: isError, pad: MaxRawBytes})}), Keep: k})
 			c, err := s.CallTool(t.Context(), "big", nil)
@@ -248,7 +246,6 @@ func TestAnAnswerTooLargeIsNotHandedBack(t *testing.T) {
 
 // A run's call hands back no raw answer, so it is not held to MaxRawBytes.
 func TestARunsCallIsNotHeldToTheRawCap(t *testing.T) {
-	t.Parallel()
 	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "big", handler: viewAnswer(viewOpts{pad: MaxRawBytes})})})
 	got, err := find(t, s, "s__big")(t.Context(), nil)
 	if err != nil {
@@ -259,24 +256,26 @@ func TestARunsCallIsNotHeldToTheRawCap(t *testing.T) {
 	}
 }
 
-// A file a run's call passes on is handed back whole to CallTool too: the
-// cap is above the most a run's call passes on, once base64 has grown it.
+// All a run's call passes on of a tool's files, BytesPerCall of them, is
+// handed back whole to CallTool too: the cap is above it once base64 has
+// grown it.
 func TestWhatARunsCallPassesOnIsHandedBackWhole(t *testing.T) {
-	big := make([]byte, MaxImageBytes)
-	copy(big, pngBytes)
-	image := func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.ImageContent{Data: big, MIMEType: "image/png"}}}, nil
+	images := func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{
+			&sdk.ImageContent{Data: sized(pngBytes, BytesPerCall/2), MIMEType: "image/png"},
+			&sdk.ImageContent{Data: sized(pngBytes, BytesPerCall/2), MIMEType: "image/png"},
+		}}, nil
 	}
-	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "snap", handler: image})})
+	s := connect(t, Server{Name: "s", URL: serve(t, tool{name: "snap", handler: images})})
 	c, err := s.CallTool(t.Context(), "snap", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Result.Attach) != 1 {
-		t.Errorf("attached %d, want the image", len(c.Result.Attach))
+	if len(c.Result.Attach) != 2 {
+		t.Errorf("attached %d, want both images", len(c.Result.Attach))
 	}
-	if len(c.Raw) < MaxImageBytes {
-		t.Errorf("Raw is %d bytes, under the image", len(c.Raw))
+	if len(c.Raw) < BytesPerCall {
+		t.Errorf("Raw is %d bytes, under the images", len(c.Raw))
 	}
 }
 
@@ -355,7 +354,7 @@ func TestANullContentIsSkipped(t *testing.T) {
 		t.Fatalf("read %d contents, want the one that is not null", len(got))
 	}
 	if got[0].Text != "x" {
-		t.Errorf("read %+v", got[0])
+		t.Errorf("Text = %q, want x", got[0].Text)
 	}
 }
 

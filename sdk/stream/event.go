@@ -314,8 +314,9 @@ type UI struct {
 // CSP is what the server's page asks to reach, as it asked: a request, not a
 // grant, which a client allows only as far as its own rules do. It is an
 // object or absent: a writer must leave out one the server sent as anything
-// else, and must leave out what of Input, CSP and Result would take the
-// frame past MaxFrame.
+// else, and must leave out whichever of Input, CSP and Result would take the
+// frame to MaxFrame, measured encoded, where Frame refuses it
+// (ErrFrameTooLong).
 type App struct {
 	ToolCallID string          `json:"tool_call_id"`
 	Agent      string          `json:"agent"`

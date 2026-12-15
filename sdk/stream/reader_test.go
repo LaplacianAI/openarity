@@ -69,33 +69,52 @@ func TestReaderBeforeAnyEventHasNoLast(t *testing.T) {
 	}
 }
 
-// customLine is a custom event's data line of exactly n bytes, its data a
-// JSON object.
-func customLine(n int) string {
-	const head, tail = `data: {"name":"x","value":"`, `"}`
-	return head + strings.Repeat("x", n-len(head)-len(tail)) + tail
+// customHead and customTail are a custom event's data line around its
+// value, a string of x.
+const customHead, customTail = `data: {"name":"x","value":"`, `"}`
+
+// customFrame is a custom event whose data line is exactly n bytes, its data
+// a JSON object, read as it is written, without building it whole.
+func customFrame(n int) io.Reader {
+	return io.MultiReader(
+		strings.NewReader("id: 1\nevent: custom\n"+customHead),
+		io.LimitReader(xs{}, int64(n-len(customHead)-len(customTail))),
+		strings.NewReader(customTail+"\n\n"),
+	)
 }
 
-// The longest line a Reader takes is one byte short of MaxFrame; a line of
-// MaxFrame is refused as too long, the event's data a JSON object either
-// way, so it is the length that is refused.
-func TestReaderTakesLinesShorterThanMaxFrame(t *testing.T) {
-	in := "id: 1\nevent: custom\n" + customLine(MaxFrame-1) + "\n\n"
-	env, err := NewReader(strings.NewReader(in)).Next()
-	if err != nil {
-		t.Fatalf("the longest line: %v", err)
+// xs reads as x without end.
+type xs struct{}
+
+func (xs) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
 	}
-	c, ok := env.Event.(Custom)
-	if !ok {
-		t.Fatalf("read %T, want the custom event", env.Event)
-	}
-	if want := MaxFrame - 1 - len(`data: {"name":"x","value":}`); len(c.Value) != want {
-		t.Errorf("its value is %d bytes, want %d", len(c.Value), want)
-	}
-	in = "id: 1\nevent: custom\n" + customLine(MaxFrame) + "\n\n"
-	if _, err := NewReader(strings.NewReader(in)).Next(); !errors.Is(err, bufio.ErrTooLong) {
-		t.Errorf("a line of MaxFrame: %v, want bufio.ErrTooLong", err)
-	}
+	return len(p), nil
+}
+
+// A Reader takes a line one byte short of MaxFrame and refuses one of
+// MaxFrame, its data a JSON object either way, so it is the length that
+// is refused.
+func TestReaderLineLimitIsMaxFrame(t *testing.T) {
+	t.Run("one byte short", func(t *testing.T) {
+		env, err := NewReader(customFrame(MaxFrame - 1)).Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := env.Event.(Custom)
+		if !ok {
+			t.Fatalf("read %T, want the custom event", env.Event)
+		}
+		if want := MaxFrame - 1 - len(customHead) - len(customTail) + 2; len(c.Value) != want {
+			t.Errorf("its value is %d bytes, want %d", len(c.Value), want)
+		}
+	})
+	t.Run("MaxFrame", func(t *testing.T) {
+		if _, err := NewReader(customFrame(MaxFrame)).Next(); !errors.Is(err, bufio.ErrTooLong) {
+			t.Errorf("err = %v, want bufio.ErrTooLong", err)
+		}
+	})
 }
 
 func TestReaderRefuses(t *testing.T) {

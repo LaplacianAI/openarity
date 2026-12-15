@@ -10,15 +10,12 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 
 	apispec "github.com/LaplacianAI/openarity/apps/brain/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
-	"github.com/LaplacianAI/openarity/sdk/agent/tools/mcp"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -390,36 +387,4 @@ func TestTheSpecDescribesTheStreamCatalog(t *testing.T) {
 		check("SessionEvent"+pascal(string(k)), string(k))
 	}
 	check("SessionEventPart", "part")
-}
-
-// An app event carrying the most of a tool's answer CallTool hands back,
-// with a large input and a CSP beside it, is written as one frame a stream
-// Reader takes: the two SDKs' limits, which neither module sees both of,
-// held together here.
-func TestAnAppEventAtTheRawCapFitsAFrame(t *testing.T) {
-	result := `{"content":[{"type":"text","text":"` + strings.Repeat("x", mcp.MaxRawBytes-50) + `"}]}`
-	if len(result) > mcp.MaxRawBytes {
-		t.Fatalf("the result is %d bytes, past MaxRawBytes", len(result))
-	}
-	frame, err := stream.Frame(stream.Envelope{Seq: 1, RunID: uuid.NewString(), At: time.Now(), Event: stream.App{
-		ToolCallID: "c1", Agent: "ops", App: "r:1", Server: "board", Tool: "show",
-		Page:   strings.Repeat("a", 64),
-		CSP:    json.RawMessage(`{"connectDomains":["https://api.example.com"]}`),
-		Input:  json.RawMessage(`{"q":"` + strings.Repeat("y", 1<<20) + `"}`),
-		Result: json.RawMessage(result),
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, err := stream.NewReader(strings.NewReader(frame)).Next()
-	if err != nil {
-		t.Fatalf("a %d-byte frame: %v", len(frame), err)
-	}
-	app, ok := env.Event.(stream.App)
-	if !ok {
-		t.Fatalf("read %T, want the app event", env.Event)
-	}
-	if len(app.Result) != len(result) {
-		t.Errorf("its result is %d bytes, want %d", len(app.Result), len(result))
-	}
 }

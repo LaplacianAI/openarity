@@ -8,12 +8,12 @@ import (
 	"strings"
 )
 
-// MaxFrame bounds a line a Reader accepts, which is shorter than it: a
-// tool's output can be large, and an app event carries a tool's whole answer
-// (sdk/agent's mcp.MaxRawBytes) with its envelope, which the brain's tests
-// hold under it. A stream that sends a longer line is not one this package
-// wrote; a writer leaves out what would pass it. It holds for every kind, so
-// a Reader of a server it does not trust may hold a line this long.
+// MaxFrame bounds a line: a Reader refuses one of MaxFrame bytes or more,
+// its scanner needing a byte for the newline, and Frame will not write one.
+// It is above sdk/agent's mcp.MaxRawBytes, a tool's whole answer, plus an
+// app event's envelope, so an answer that encodes as written fits. It holds
+// for every kind, so a Reader of a server it does not trust may hold a line
+// this long.
 const MaxFrame = 24 << 20
 
 // Reader reads envelopes from a server-sent event stream, as Follow writes

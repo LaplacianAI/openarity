@@ -63,6 +63,12 @@ func (f Follower) Follow(w http.ResponseWriter, r *http.Request, after int64) er
 		}
 		for _, env := range envs {
 			frame, err := Frame(env)
+			if errors.Is(err, ErrFrameTooLong) {
+				// No Reader takes it, and ending the stream at it would end
+				// every stream that reaches it again: it is passed over, named
+				// in a comment, and the stream goes on.
+				frame, err = fmt.Sprintf(": event %d too long to send\n\n", env.Seq), nil
+			}
 			if err != nil {
 				return err
 			}
@@ -91,11 +97,20 @@ func (f Follower) Follow(w http.ResponseWriter, r *http.Request, after int64) er
 	}
 }
 
-// Frame is one envelope as a server-sent event, ending in its blank line.
+// ErrFrameTooLong is an event whose data line, encoded, is MaxFrame bytes
+// or more, which no Reader takes. Encoding can grow text sixfold (JSON
+// escapes <, > and & as \u003c and its kind), so it is measured encoded.
+var ErrFrameTooLong = errors.New("stream: the event is too long for one frame")
+
+// Frame is one envelope as a server-sent event, ending in its blank line:
+// ErrFrameTooLong for one no Reader would take.
 func Frame(env Envelope) (string, error) {
 	kind, data, err := Encode(env)
 	if err != nil {
 		return "", err
+	}
+	if n := len("data: ") + len(data); n >= MaxFrame {
+		return "", fmt.Errorf("%w: event %d, %s, a line of %d bytes, %d at most", ErrFrameTooLong, env.Seq, kind, n, MaxFrame-1)
 	}
 	// One data line: encoding/json escapes every newline inside a string, and
 	// a JSON object has no other place for one.
