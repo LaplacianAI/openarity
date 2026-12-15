@@ -66,6 +66,8 @@ type runView struct {
 	FinishedAt  *time.Time `json:"finished_at" yaml:"finished_at"`
 	ParentRunID *string    `json:"parent_run_id" yaml:"parent_run_id"`
 	Depth       int32      `json:"depth" yaml:"depth"`
+	Background  bool       `json:"background" yaml:"background"`
+	WaitingFor  *string    `json:"waiting_for" yaml:"waiting_for"`
 	Hub         bool       `json:"hub" yaml:"hub"`
 
 	// Outcome and MyFeedback are on a single run's read, and only once there
@@ -80,7 +82,11 @@ func viewOf(r *client.Run) runView {
 		Input: r.Input, Output: r.Output, Error: r.Error,
 		InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Depth: r.Depth,
-		Hub: r.Hub, Outcome: r.Outcome, MyFeedback: r.MyFeedback,
+		Background: r.Background, Hub: r.Hub, Outcome: r.Outcome, MyFeedback: r.MyFeedback,
+	}
+	// The client holds a null as no reason at all.
+	if why := string(r.WaitingFor); why != "" {
+		v.WaitingFor = &why
 	}
 	if r.TokenBudget > 0 {
 		v.Spent, v.TokenBudget = &r.Spent, &r.TokenBudget
@@ -405,6 +411,25 @@ func parseRun(args []string) (uuid.UUID, error) {
 	return id, nil
 }
 
+// waitingWords says what a waiting run waits for, beside its status; empty
+// for a run not waiting, and a reason this oa does not know is shown as sent.
+func waitingWords(why *string) string {
+	if why == nil {
+		return ""
+	}
+	switch *why {
+	case "approval":
+		return "for a person's approval"
+	case "question":
+		return "for the person's answer"
+	case "sandbox":
+		return "for room in the sandbox"
+	case "delegates":
+		return "for its delegates in the background"
+	}
+	return "for " + cli.Safe(*why)
+}
+
 // teamRef is the team as it was typed, for the command that reads a parent.
 func printRun(opts *cli.Options, r *client.Run, did, teamRef string) error {
 	view := viewOf(r)
@@ -415,7 +440,7 @@ func printRun(opts *cli.Options, r *client.Run, did, teamRef string) error {
 				head = opts.Styles.OK.Render(did)
 			}
 			table.Row(head, opts.Styles.Value.Render(cli.Safe(view.Agent)), opts.Styles.Muted.Render(view.ID))
-			table.Row("status", status(opts, view.Status), "")
+			table.Row("status", status(opts, view.Status), opts.Styles.Muted.Render(waitingWords(view.WaitingFor)))
 			table.Row("session", view.SessionID, "")
 			if view.Hub {
 				table.Row("hub", "answered as the team's hub", "")
@@ -423,6 +448,9 @@ func printRun(opts *cli.Options, r *client.Run, did, teamRef string) error {
 			if view.ParentRunID != nil {
 				table.Row("delegated by", *view.ParentRunID,
 					opts.Styles.Muted.Render("oa runs get "+cli.Safe(teamRef)+" "+*view.ParentRunID))
+			}
+			if view.Background {
+				table.Row("background", "started in the background by its parent", "")
 			}
 			table.Row("input", cli.Safe(view.Input), "")
 			if view.Error != nil {

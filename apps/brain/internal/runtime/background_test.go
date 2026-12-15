@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -305,6 +306,22 @@ func TestDrainStopsTheBackgroundAndWaitsForIt(t *testing.T) {
 	}
 }
 
+// A drain closes the door before it waits, even with no life of its own to
+// end: a delegate asked for after it is refused, so none starts mid-wait.
+func TestADrainRefusesDelegatesAskedForAfterIt(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	life, end := context.WithCancel(context.Background())
+	f.exec.life = life
+	t.Cleanup(end)
+
+	if !(&Job{executor: f.exec}).Drain(time.Second) {
+		t.Fatal("Drain gave up with nothing running")
+	}
+	if err := f.exec.mayRunInBackground(); !errors.Is(err, errStopping) {
+		t.Fatalf("after a drain, err = %v, want the worker stopping", err)
+	}
+}
+
 // failingReported refuses to record a reported event, as a store that fails
 // mid-take does.
 type failingReported struct{ Store }
@@ -535,6 +552,22 @@ func TestABackgroundDelegatesApprovalWaitsInPlace(t *testing.T) {
 	if n := server.calls.Load(); n != 0 {
 		t.Fatalf("made %d time(s) before anyone answered", n)
 	}
+	// Put to the person through the root, saying who asks, for what, and the
+	// code that answers it.
+	var prompted []approvalPromptedPayload
+	waitUntil(t, "billing's prompt", func() bool {
+		prompted = nil
+		for _, e := range f.events(t) {
+			if e.Kind == "approval_prompted" {
+				prompted = append(prompted, payload[approvalPromptedPayload](t, e))
+			}
+		}
+		return len(prompted) > 0
+	})
+	want := approvalPromptedPayload{ApprovalID: req.ID, Run: billing.ID, Agent: billing.AgentName, Tool: "mail__send", Code: req.Code}
+	if len(prompted) != 1 || prompted[0] != want {
+		t.Fatalf("the root's approval_prompted events %+v, want one %+v", prompted, want)
+	}
 
 	r := &resumes{}
 	if _, err := Decide(t.Context(), f.store, r, Answer{
@@ -758,4 +791,176 @@ func jsonEqual(t *testing.T, a, b json.RawMessage) bool {
 		t.Fatal(err)
 	}
 	return fmt.Sprint(x) == fmt.Sprint(y)
+}
+
+// failingOn refuses to record one delegate's reported event, as a store that
+// fails partway through a take does.
+type failingOn struct {
+	Store
+	child uuid.UUID
+}
+
+func (s failingOn) AppendRunEvent(ctx context.Context, arg db.AppendRunEventParams) (int32, error) {
+	if arg.Kind == "reported" && strings.Contains(string(arg.Payload), s.child.String()) {
+		return 0, errors.New("the disk is full")
+	}
+	return s.Store.AppendRunEvent(ctx, arg)
+}
+
+// Two reports, the second failing to record: both are given back, and taken
+// again each is recorded once, the first keeping the event it had.
+func TestAReportGivenBackIsRecordedOnce(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	d := f.delegation(t, "call_1")
+	f.mustExec(t, `UPDATE runs SET status = 'running', worker = $2, heartbeat_at = now() WHERE id = $1`, f.run, worker)
+	parent := f.row(t)
+	var kids []db.Run
+	for i, ago := range []string{"2 minutes", "1 minute"} {
+		c, _, _, err := f.store.StartBackgroundChild(t.Context(), db.StartChildRunParams{
+			ID: uuid.New(), ParentID: parent.ID, AgentID: d.Agent.ID, TeamID: parent.TeamID,
+			ParentToolCall: fmt.Sprintf("call_%d#x", i+1), Input: childBrief, Worker: worker, TokenBudget: 1000,
+		}, parent.RootRunID, maxTreeRuns, maxBackground)
+		if err != nil {
+			t.Fatalf("StartBackgroundChild: %v", err)
+		}
+		f.mustExec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() - $2::interval, worker = NULL,
+			output = 'done' WHERE id = $1`, c.ID, ago)
+		kids = append(kids, c)
+	}
+	kept := f.exec.store
+	f.exec.store = failingOn{kept, kids[1].ID}
+
+	if _, err := f.exec.reportNotes(t.Context(), parent, worker); err == nil {
+		t.Fatal("reportNotes failed to record one and said nothing went wrong")
+	}
+	for _, c := range kids {
+		if f.runOf(t, c.ID).ToldAt != nil {
+			t.Fatalf("%s's report is told though none was passed on", c.ID)
+		}
+	}
+
+	f.exec.store = kept
+	if notes, err := f.exec.reportNotes(t.Context(), parent, worker); err != nil || len(notes) != 2 {
+		t.Fatalf("reportNotes again = %d notes, %v; want both", len(notes), err)
+	}
+	for _, c := range kids {
+		n := 0
+		for _, e := range f.events(t) {
+			if e.Kind == "reported" && payload[reportedPayload](t, e).RunID == c.ID {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s has %d reported event(s), want 1", c.ID, n)
+		}
+	}
+}
+
+// A delegate asked for in the background once the worker has begun to stop
+// is refused before anything is written: nothing would run it.
+func TestADelegateAskedForAsTheWorkerStopsIsRefused(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	life, end := context.WithCancel(context.Background())
+	f.exec.life = life
+	t.Cleanup(end)
+	f.exec.closeBackground()
+	d := f.delegation(t, "call_1")
+	d.Background = true
+
+	if _, err := f.delegate(t, t.Context(), d); !errors.Is(err, errStopping) {
+		t.Fatalf("err = %v, want the worker stopping", err)
+	}
+	if n := len(f.children(t, f.run)); n != 0 {
+		t.Errorf("%d children, want none", n)
+	}
+}
+
+// A grant for the rest of the run, given to a delegate in the background,
+// is its own: its next call of the tool is made without asking, and its root
+// holds no grant from it.
+func TestAGrantForTheRestOfTheRunIsTheBackgroundDelegates(t *testing.T) {
+	root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
+	child := newScripted(
+		callTool("c1", "mail__send", `{"to":"billing@acme.example"}`),
+		callTool("c2", "mail__send", `{"to":"finance@acme.example"}`),
+		answer("Sent both.", 10, 5),
+	)
+	f, server, sam := treeFixture(t, root)
+	f.routed(t, root, child)
+	f.exec.builder.WithApprovals(f.store)
+
+	f.mustExecute(t)
+	billing := f.onlyChild(t)
+	var req db.Approval
+	waitUntil(t, "billing's request", func() bool {
+		got, err := f.store.ListRunApprovals(t.Context(), billing.ID)
+		if err == nil && len(got) == 1 {
+			req = got[0]
+		}
+		return len(got) == 1
+	})
+	if _, err := Decide(t.Context(), f.store, &resumes{}, Answer{
+		ApprovalID: req.ID, TeamID: f.team, By: sam, Approve: true, Scope: "run", Via: "dashboard", MaySelf: true,
+	}); err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	f.exec.WaitBackground()
+
+	if n := server.calls.Load(); n != 2 {
+		t.Errorf("made %d call(s), want both", n)
+	}
+	if got, _ := f.store.ListRunApprovals(t.Context(), billing.ID); len(got) != 1 {
+		t.Errorf("billing asked %d time(s), want once", len(got))
+	}
+	if _, err := f.store.FindRunScopedApproval(t.Context(), db.FindRunScopedApprovalParams{RootRunID: f.run, Tool: "mail__send"}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("the root holds billing's grant (%v); it would make the call without asking", err)
+	}
+}
+
+// A person writing while a delegate's request waits in place wakes the root
+// and leaves the request: it is the delegate's, which still waits for it.
+func TestAMessageLeavesARequestWaitingInPlace(t *testing.T) {
+	root := newScripted(
+		callTool("call_1", "delegate", toBackground),
+		answer("Billing is on it.", 10, 5),
+		answer("Billing still waits for your approval.", 10, 5),
+	)
+	child := newScripted(callTool("c1", "mail__send", `{"to":"billing@acme.example"}`), answer("Sent.", 10, 5))
+	f, _, sam := treeFixture(t, root)
+	f.routed(t, root, child)
+	f.exec.builder.WithApprovals(f.store)
+
+	f.mustExecute(t)
+	billing := f.onlyChild(t)
+	var req db.Approval
+	waitUntil(t, "billing's request", func() bool {
+		got, err := f.store.ListRunApprovals(t.Context(), billing.ID)
+		if err == nil && len(got) == 1 {
+			req = got[0]
+		}
+		return len(got) == 1
+	})
+
+	var resumed *db.RequeueAnsweredRow
+	if err := f.store.InTx(t.Context(), func(q *db.Queries) error {
+		var err error
+		resumed, err = gateway.Supersede(t.Context(), q, f.run, sam, "dashboard")
+		return err
+	}); err != nil {
+		t.Fatalf("Supersede: %v", err)
+	}
+	if resumed == nil || resumed.ID != f.run {
+		t.Errorf("resumed %+v, want the root", resumed)
+	}
+	if got, err := f.store.GetApproval(t.Context(), db.GetApprovalParams{ID: req.ID, TeamID: f.team}); err != nil || got.Status != "pending" {
+		t.Errorf("billing's request is %s (%v), want still pending", got.Status, err)
+	}
+
+	if _, err := Decide(t.Context(), f.store, &resumes{}, Answer{
+		ApprovalID: req.ID, TeamID: f.team, By: sam, Approve: true, Via: "dashboard", MaySelf: true,
+	}); err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	f.exec.WaitBackground()
+	wantStatus(t, f.runOf(t, billing.ID), "succeeded", "")
 }

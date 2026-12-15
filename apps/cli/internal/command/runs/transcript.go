@@ -205,6 +205,10 @@ func (t *transcript) event(f frame, p payload) error {
 		t.line(t.paint.warn(t.clip("⚠ wrapping up · " + why)))
 	case "approval_requested":
 		t.approvalRequested(p)
+	case "approval_prompted":
+		t.approvalPrompted(p)
+	case "reported":
+		t.reportRead(p)
 	case "approval_decided":
 		t.approvalDecided(p)
 	case "waiting":
@@ -254,14 +258,48 @@ func (t *transcript) approvalRequested(p payload) {
 	}
 }
 
+// approvalPrompted is a request a delegate working in the background put to
+// the person through this run: who asks, for what, and how to answer it. The
+// delegate waits for the answer; this run does not.
+func (t *transcript) approvalPrompted(p payload) {
+	t.block()
+	t.settle()
+	t.line(t.paint.warn(t.clip("? " + cli.Line(p.Agent) + ", in the background, needs approval · " + cli.Line(p.Tool))))
+	if p.Code != "" {
+		t.line(t.paint.muted(t.clip(underElbow + "reply " + cli.Line(p.Code) + " in chat")))
+	}
+	if p.ApprovalID != "" {
+		t.line(t.paint.muted(t.clip(underElbow + "`oa approvals approve " + cli.Line(t.team) + " " + cli.Line(p.ApprovalID) + "`")))
+	}
+}
+
+// reportRead is a delegate's report this run read, the delegate having run in
+// the background: which one, for which call, and where to read its run.
+func (t *transcript) reportRead(p payload) {
+	t.block()
+	line := "read " + cli.Line(p.Agent) + "'s report"
+	if p.CallID != "" {
+		line += " (call " + cli.Line(p.CallID) + ")"
+	}
+	t.line(t.paint.mark("↩") + " " + t.clipAfter("↩ ", line))
+	if p.RunID != "" {
+		t.line(t.paint.muted(t.clip(underElbow + "`oa runs get " + cli.Line(t.team) + " " + cli.Line(p.RunID) + "`")))
+	}
+}
+
 // waiting is the run stopping for an answer, with what the agent said about
 // it in its own words. The stream stays open: the run carries on once the
 // answer is in.
 func (t *transcript) waiting(p payload) {
 	t.block()
-	if p.Reason == "question" {
+	switch p.Reason {
+	case "question":
 		t.line(t.paint.warn("⏸ waiting for the person's answer"))
-	} else {
+	case "sandbox":
+		t.line(t.paint.warn("⏸ waiting for room in the sandbox"))
+	case "delegates":
+		t.line(t.paint.warn("⏸ waiting for its delegates in the background"))
+	default:
 		t.line(t.paint.warn("⏸ waiting for a person to answer"))
 	}
 	for _, l := range answer(t.paint, p.Said) {

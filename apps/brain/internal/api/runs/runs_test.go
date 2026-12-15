@@ -757,17 +757,47 @@ func TestTheRunIsReadAsItIs(t *testing.T) {
 	for _, k := range []string{
 		"id", "session_id", "agent", "status", "input", "output", "error",
 		"input_tokens", "output_tokens", "spent", "token_budget", "created_at", "started_at", "finished_at",
-		"parent_run_id", "depth", "hub", "builder", "message_id", "delegates", "reply",
+		"parent_run_id", "depth", "background", "waiting_for", "hub", "builder", "message_id", "delegates", "reply",
 	} {
 		if _, ok := keys[k]; !ok {
 			t.Errorf("the run has no %q", k)
 		}
 	}
-	if len(keys) != 21 {
-		t.Errorf("the run has %d fields, want the 21 in the contract", len(keys))
+	if len(keys) != 23 {
+		t.Errorf("the run has %d fields, want the 23 in the contract", len(keys))
 	}
 	if keys["parent_run_id"] != nil || keys["depth"] != float64(0) {
 		t.Errorf("a top-level run says parent %v depth %v, want null and 0", keys["parent_run_id"], keys["depth"])
+	}
+	if keys["background"] != false || keys["waiting_for"] != nil {
+		t.Errorf("a finished top-level run says background %v, waiting for %v; want false and null", keys["background"], keys["waiting_for"])
+	}
+}
+
+// A delegate in the background says so, and a root parked for it says what
+// it waits for; a reason a row kept past its wait is never shown.
+func TestARunSaysItIsInTheBackgroundAndWhatItWaitsFor(t *testing.T) {
+	w := newWorld(t)
+	session := w.session("group", nil)
+	delegates := "delegates"
+	root := w.run(session, "waiting")
+	root.WaitingFor = &delegates
+	w.store.runs[root.ID] = root
+	child := w.run(session, "running")
+	child.ParentRunID, child.RootRunID, child.Depth, child.Background = &root.ID, root.ID, 1, true
+	w.store.runs[child.ID] = child
+	stale := w.run(session, "running")
+	stale.WaitingFor = &delegates
+	w.store.runs[stale.ID] = stale
+
+	if got := decodeRun(t, w.call(t, w.me, http.MethodGet, w.one(root.ID), nil)); got.Background || got.WaitingFor == nil || *got.WaitingFor != "delegates" {
+		t.Errorf("the parked root says background %v, waiting for %v; want false and delegates", got.Background, got.WaitingFor)
+	}
+	if got := decodeRun(t, w.call(t, w.me, http.MethodGet, w.one(child.ID), nil)); !got.Background || got.WaitingFor != nil {
+		t.Errorf("the delegate says background %v, waiting for %v; want true and null", got.Background, got.WaitingFor)
+	}
+	if got := decodeRun(t, w.call(t, w.me, http.MethodGet, w.one(stale.ID), nil)); got.WaitingFor != nil {
+		t.Errorf("a running run says it waits for %v, want null", *got.WaitingFor)
 	}
 }
 

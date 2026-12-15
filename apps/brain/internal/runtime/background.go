@@ -25,6 +25,32 @@ var errBackgroundFull = fmt.Errorf("%d delegates are already working in the back
 // Without it a delegate would outlive the worker's shutdown unseen.
 var errNoLife = errors.New("this worker cannot run delegates in the background: its executor has no life of its own")
 
+// errStopping is a delegate asked for in the background once the worker has
+// begun to stop: nothing would run it.
+var errStopping = errors.New("this worker is stopping: no delegate starts in the background now")
+
+// mayRunInBackground is whether a delegate may start in the background now:
+// with a life to run on, and no drain begun.
+func (e *Executor) mayRunInBackground() error {
+	if e.life == nil {
+		return errNoLife
+	}
+	e.closing.Lock()
+	defer e.closing.Unlock()
+	if e.closed || e.life.Err() != nil {
+		return errStopping
+	}
+	return nil
+}
+
+// closeBackground stops new delegates from starting in the background, so a
+// drain can wait for the ones there are.
+func (e *Executor) closeBackground() {
+	e.closing.Lock()
+	defer e.closing.Unlock()
+	e.closed = true
+}
+
 // WaitBackground waits for every delegate this executor runs in the
 // background to stop: each stops once the life it was given ends, its row
 // left running for a resume or the sweep to carry it on.
@@ -56,6 +82,12 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 	if e.life == nil {
 		return errNoLife
 	}
+	e.closing.Lock()
+	defer e.closing.Unlock()
+	if e.closed || e.life.Err() != nil {
+		// Its row stays running: another worker carries it on.
+		return errStopping
+	}
 	var (
 		runCtx context.Context
 		cancel context.CancelFunc
@@ -69,6 +101,13 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 	go func() {
 		defer e.background.Done()
 		defer cancel()
+		// A panic here would take the worker with it; its row stays running
+		// for another worker to carry on, as a stop does.
+		defer func() {
+			if p := recover(); p != nil {
+				e.logger.ErrorContext(runCtx, "A delegate in the background panicked", "run", child.ID, "panic", p)
+			}
+		}()
 		if err := e.hold(runCtx, child, l); err != nil {
 			// Its row stays running: a resume, or the sweep, carries it on.
 			e.logger.WarnContext(runCtx, "A delegate in the background stopped", "run", child.ID, "err", err)
@@ -134,11 +173,15 @@ const reportedNote = "A delegate you started in the background (call %s) has fin
 // cannot record them gives them all back, to be taken again at its next
 // request, rather than lose them: the events are written through the run's
 // recorder, in order with what the run writes, so never in the take's own
-// transaction.
+// transaction. A report taken again keeps the event it had.
 func (e *Executor) reportNotes(ctx context.Context, row db.Run, worker string) ([]string, error) {
 	reports, err := e.store.TakeUntoldReports(ctx, row.ID)
-	if err != nil {
+	if err != nil || len(reports) == 0 {
 		return nil, err
+	}
+	recorded, err := e.recordedReports(ctx, row.ID, reports)
+	if err != nil {
+		return nil, errors.Join(err, e.untell(ctx, row.ID, reports))
 	}
 	notes := make([]string, 0, len(reports))
 	for _, r := range reports {
@@ -147,21 +190,41 @@ func (e *Executor) reportNotes(ctx context.Context, row db.Run, worker string) (
 			Input: r.Input, Status: r.Status, Output: r.Output, Error: r.Error, FinishedAt: &r.FinishedAt,
 		}
 		call := startingCall(child)
-		if err := e.note(ctx, row.ID, worker, "reported", reportedPayload{RunID: r.ID, Agent: r.AgentName, CallID: call}); err != nil {
-			return nil, errors.Join(err, e.untell(ctx, reports))
+		if !recorded[r.ID] {
+			if err := e.note(ctx, row.ID, worker, "reported", reportedPayload{RunID: r.ID, Agent: r.AgentName, CallID: call}); err != nil {
+				return nil, errors.Join(err, e.untell(ctx, row.ID, reports))
+			}
 		}
 		notes = append(notes, fmt.Sprintf(reportedNote, call, reportOf(ctx, e.store, child)))
 	}
 	return notes, nil
 }
 
+// recordedReports is which of reports run has a reported event for already:
+// taken before, and given back.
+func (e *Executor) recordedReports(ctx context.Context, run uuid.UUID, reports []db.TakeUntoldReportsRow) (map[uuid.UUID]bool, error) {
+	children := make([]string, len(reports))
+	for i, r := range reports {
+		children[i] = r.ID.String()
+	}
+	ids, err := e.store.ReportedAlready(ctx, db.ReportedAlreadyParams{RunID: run, Children: children})
+	if err != nil {
+		return nil, fmt.Errorf("reading which reports run %s recorded: %w", run, err)
+	}
+	recorded := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		recorded[id] = true
+	}
+	return recorded, nil
+}
+
 // untell gives back reports taken and not passed on.
-func (e *Executor) untell(ctx context.Context, reports []db.TakeUntoldReportsRow) error {
+func (e *Executor) untell(ctx context.Context, parent uuid.UUID, reports []db.TakeUntoldReportsRow) error {
 	ids := make([]uuid.UUID, len(reports))
 	for i, r := range reports {
 		ids[i] = r.ID
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
-	return e.store.UntellReports(ctx, ids)
+	return e.store.UntellReports(ctx, parent, ids)
 }

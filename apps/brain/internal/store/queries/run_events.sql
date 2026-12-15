@@ -108,3 +108,11 @@ LIMIT 1;
 SELECT coalesce(max((payload->>'step')::int), 0)::int AS step FROM run_events
 WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'step'
   AND jsonb_typeof(payload->'step') = 'number' AND (payload->>'step') ~ '^[0-9]{1,9}$';
+
+-- Which of these background delegates' reports run_id has a reported event
+-- for already: a report given back and taken again is recorded once.
+-- name: ReportedAlready :many
+SELECT DISTINCT (payload->>'run_id')::uuid AS child
+FROM run_events
+WHERE run_id = sqlc.arg('run_id')::uuid AND kind = 'reported'
+  AND payload->>'run_id' = ANY(sqlc.arg('children')::text[]);

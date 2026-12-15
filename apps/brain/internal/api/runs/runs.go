@@ -465,9 +465,18 @@ func view(r db.Run, delegates []string, rp *reply) run {
 		Spent:       harness.Spent(r.InputTokens, r.CachedInputTokens, r.OutputTokens),
 		TokenBudget: harness.BudgetOf(r.TokenBudget),
 		CreatedAt:   r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
-		ParentRunID: r.ParentRunID, Depth: r.Depth, Hub: r.Hub,
-		Builder: r.Builder, MessageID: r.MessageID, Delegates: delegates, Reply: rp,
+		ParentRunID: r.ParentRunID, Depth: r.Depth, Background: r.Background, WaitingFor: waitingFor(r),
+		Hub: r.Hub, Builder: r.Builder, MessageID: r.MessageID, Delegates: delegates, Reply: rp,
 	}
+}
+
+// waitingFor is what r waits for, while it waits: a row keeps no reason
+// once it is woken, and this never shows one for a run at work or done.
+func waitingFor(r db.Run) *string {
+	if r.Status != "waiting" {
+		return nil
+	}
+	return r.WaitingFor
 }
 
 // repliesOf reads the replies of the runs that answer a channel, once for the

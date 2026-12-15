@@ -7401,7 +7401,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like.
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
       required: [name]
       properties:
         at:
@@ -11146,6 +11146,8 @@ components:
         - token_budget
         - created_at
         - depth
+        - background
+        - waiting_for
         - hub
         - builder
         - delegates
@@ -11184,6 +11186,20 @@ components:
           type: integer
           format: int32
           description: 0 for a run a person started, one more for each delegation beneath it
+        background:
+          type: boolean
+          description: |
+            Whether the run is a delegate started in the background: its
+            parent's call answered at once, and the parent reads its report
+            as a message later rather than waiting for it.
+        waiting_for:
+          type: string
+          nullable: true
+          enum: [approval, question, sandbox, delegates]
+          description: |
+            What a `waiting` run waits for: a person's approval, the person's
+            answer to a question, room in the sandbox, or its delegates
+            working in the background. Null for a run that is not waiting.
         builder:
           type: boolean
           description: Whether the run is the team's builder, which proposes and writes nothing.

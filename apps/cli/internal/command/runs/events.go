@@ -89,6 +89,13 @@ type payload struct {
 
 	// A question the run asked its person.
 	Question string `json:"question"`
+
+	// A report read (reported) and a request put to the person for a run
+	// in the background (approval_prompted): the delegate's run, the call
+	// that started it, and the run that asks.
+	RunID  string `json:"run_id"`
+	CallID string `json:"call_id"`
+	Run    string `json:"run"`
 }
 
 // sentFile is a file_sent event's file.

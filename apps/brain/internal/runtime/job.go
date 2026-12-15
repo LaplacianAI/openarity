@@ -167,6 +167,7 @@ func (*Job) schedule() dbos.ScheduleSpec {
 // ends: false is one still stopping. The worker calls it once its workflows
 // have stopped (worker.Drainer).
 func (j *Job) Drain(within time.Duration) bool {
+	j.executor.closeBackground()
 	if j.stopBackground != nil {
 		j.stopBackground()
 	}
