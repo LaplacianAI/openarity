@@ -77,8 +77,15 @@ const (
 // AppCallWindow is the longest an app's call waits on its server, all of
 // it together: the server reached (a command server's room started), the
 // connection opened, then the tool called. The API holds its answer open
-// this long (AppCaller.Window).
+// this long (AppCaller.Window). Reaching the server comes out of the
+// tool's time, so a slow room start leaves the tool less; a tool still
+// running when the window ends is a failed call, recorded and answered as
+// one, though its server may yet finish it.
 const AppCallWindow = connectTimeout + toolCallTimeout
+
+// appRecordTime is how long a call's record may take: well inside the
+// budget the API gives its answer once the call is over.
+const appRecordTime = 5 * time.Second
 
 // Consent is a person's yes to an app's call.
 type Consent string
@@ -131,8 +138,11 @@ type AppCaller struct {
 	// callTimeout is how long a call may take once its server is open.
 	callTimeout time.Duration
 	// window is how long a call may take in all, its server's reaching
-	// included.
+	// included: at least the time to connect and callTimeout, which
+	// NewAppCaller's AppCallWindow is.
 	window time.Duration
+	// recordTime is how long its record may take.
+	recordTime time.Duration
 	// dial has the API's own slot for reading a large answer, apart from a
 	// worker's runs' (a process serving both has two): what bounds the
 	// memory a decoded answer takes, so a large answer waits while another
@@ -144,7 +154,7 @@ type AppCaller struct {
 // NewAppCaller makes the calls of apps' pages on servers reached through m.
 func NewAppCaller(s AppCallStore, m MCPClients, logger *slog.Logger) *AppCaller {
 	return &AppCaller{
-		store: s, logger: logger, callTimeout: toolCallTimeout, window: AppCallWindow,
+		store: s, logger: logger, callTimeout: toolCallTimeout, window: AppCallWindow, recordTime: appRecordTime,
 		dial: dialer{mcp: m, large: make(chan struct{}, 1), timeout: connectTimeout},
 		pace: newPaces(time.Now),
 	}
@@ -181,6 +191,7 @@ func (c *AppCaller) Call(ctx context.Context, call AppCall) (json.RawMessage, er
 	// that makes it twice.
 	held, cancel := context.WithTimeout(ctx, c.window)
 	raw, callErr := c.callServer(held, server, call)
+	// Ended now, not deferred: the record below is no part of the window.
 	cancel()
 	status := stream.AppDone
 	if callErr != nil {
@@ -342,8 +353,10 @@ func (c *AppCaller) record(ctx context.Context, call AppCall, status stream.AppS
 	if err != nil {
 		return fmt.Errorf("encoding the call: %w", err)
 	}
-	// Made, so recorded, even when the person has gone.
-	ctx = context.WithoutCancel(ctx)
+	// Made, so recorded, even when the person has gone; but within its
+	// time, so a slow database does not cut the answer it is written for.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.recordTime)
+	defer cancel()
 	return c.store.InTx(ctx, func(q *db.Queries) error {
 		if _, err := q.LockRunSession(ctx, call.RunID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", call.RunID, err)

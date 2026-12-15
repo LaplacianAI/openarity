@@ -1708,7 +1708,12 @@ paths:
               schema:
                 type: string
         "502":
-          description: The server did not answer the call. It is recorded as a failed `app_called`.
+          description: |
+            The server did not answer the call within 5 minutes 30 seconds,
+            or could not be reached or started. It is recorded as a failed
+            `app_called`. Reaching the server comes out of the tool's time,
+            so a tool cut off at the end may still be finished by its
+            server: calling again may make it twice.
           content:
             text/plain:
               schema:

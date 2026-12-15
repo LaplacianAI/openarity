@@ -286,8 +286,8 @@ func TestAnAttachmentInAnotherSessionIsNotFound(t *testing.T) {
 	f.store.attachments[0].SessionID = uuid.New()
 
 	rec := f.get(t, f.attachmentAt(row.ID))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404: %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusNotFound || rec.Body.String() != "not found\n" {
+		t.Fatalf("status = %d, want 404, not found: %q", rec.Code, rec.Body)
 	}
 	if len(f.objects.keys) != 0 {
 		t.Errorf("the bucket was read anyway: %v", f.objects.keys)

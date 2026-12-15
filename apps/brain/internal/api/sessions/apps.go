@@ -41,6 +41,13 @@ type AppCall struct {
 	Consent string
 }
 
+// AppEvent is an app event as the runtime writes it: the app, and the
+// server it is of. cmd/brain pins the two alike.
+type AppEvent struct {
+	stream.App
+	ServerID uuid.UUID `json:"server_id"`
+}
+
 // A person's yes to an app's call, as the request names it: to this call
 // alone, or to the tool for the rest of the conversation.
 const (
@@ -197,13 +204,6 @@ func (h *handler) shownApp(w http.ResponseWriter, r *http.Request, teamID uuid.U
 		return stream.App{}, false
 	}
 	return e.App, true
-}
-
-// AppEvent is an app event as the runtime writes it: the app, and the
-// server it is of. cmd/brain pins the two alike.
-type AppEvent struct {
-	stream.App
-	ServerID uuid.UUID `json:"server_id"`
 }
 
 // cachedPage is how a page may be kept: by its hash, which it never

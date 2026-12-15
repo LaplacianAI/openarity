@@ -256,8 +256,8 @@ func TestAnAppsPageHadIsKeptLongerThoughItsClientLeft(t *testing.T) {
 }
 
 // A call asked for in another team's conversation, or another person's the
-// caller may not read, is not found: none is made, and the answer keeps
-// the server's own deadline. (Nobody signed in is the authentication
+// caller may not read, is not found, and one by a ref that is not one is
+// refused: none is made, and the answer keeps the server's own deadline. (Nobody signed in is the authentication
 // middleware's 401, before any route.)
 func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
 	for _, c := range []struct {
@@ -272,6 +272,7 @@ func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
 		{"another person's", func(f *fixture, ref string) string { return f.app(ref, "calls") }, func(f *fixture) {
 			f.store.sessions[0].UserID = new(uuid.New())
 		}, http.StatusNotFound},
+		{"a ref that is not one", func(f *fixture, _ string) string { return f.app("x:1", "calls") }, func(*fixture) {}, http.StatusBadRequest},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -409,6 +410,14 @@ func TestAnAppsCallIsRefusedBeforeItIsMade(t *testing.T) {
 			f.authz.moderator = true // reads every conversation, and still may not act
 		}, map[string]any{"name": "chart"}, http.StatusForbidden},
 		"not on the dashboard": {func(*fixture) {}, map[string]any{"name": "chart"}, http.StatusConflict},
+		"a schedule's": {func(f *fixture) {
+			f.dashboardSession()
+			f.store.sessions[0].ScheduleID = new(uuid.New())
+		}, map[string]any{"name": "chart"}, http.StatusConflict},
+		"a watcher's": {func(f *fixture) {
+			f.dashboardSession()
+			f.store.sessions[0].WatcherID = new(uuid.New())
+		}, map[string]any{"name": "chart"}, http.StatusConflict},
 		"no run:write": {func(f *fixture) {
 			f.dashboardSession()
 			f.authz.noRunWrite = true

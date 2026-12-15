@@ -343,6 +343,10 @@ func TestSendingIsRefused(t *testing.T) {
 			if rec.Code != c.status {
 				t.Fatalf("status %d, want %d: %s", rec.Code, c.status, rec.Body)
 			}
+			// Hidden or missing, the same words.
+			if c.status == http.StatusNotFound && rec.Body.String() != "not found\n" {
+				t.Errorf("a 404 said %q", rec.Body)
+			}
 			if len(f.inbox.got) != 0 {
 				t.Fatalf("delivered %+v on a refusal", f.inbox.got)
 			}

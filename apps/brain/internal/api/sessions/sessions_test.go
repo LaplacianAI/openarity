@@ -778,8 +778,8 @@ func TestASessionInAnotherTeamIsNotFound(t *testing.T) {
 	f := newFixture(t)
 	f.store.sessions[0].TeamID = uuid.New()
 
-	if rec := f.get(t, f.sessionMessages()); rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", rec.Code)
+	if rec := f.get(t, f.sessionMessages()); rec.Code != http.StatusNotFound || rec.Body.String() != "not found\n" {
+		t.Errorf("status = %d, body %q; want 404, not found", rec.Code, rec.Body)
 	}
 	if len(f.store.listArgs) != 0 {
 		t.Error("the conversation was read anyway")

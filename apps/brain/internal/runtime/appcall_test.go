@@ -105,7 +105,10 @@ func (f *appFixture) showApp(t *testing.T, run uuid.UUID) int32 {
 
 func (f *appFixture) call(t *testing.T, tool string, consent Consent) (json.RawMessage, error) {
 	t.Helper()
-	return f.caller.Call(t.Context(), AppCall{
+	// Bounded, so a call that never ends fails its test rather than hangs.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	return f.caller.Call(ctx, AppCall{
 		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
 		Tool: tool, Arguments: json.RawMessage(`{}`), Consent: consent,
 	})
@@ -340,6 +343,10 @@ func TestAnAppsCallIsHeldToItsWindowWhileItsServerIsReached(t *testing.T) {
 	if w := f.caller.Window(); w != AppCallWindow {
 		t.Fatalf("a caller's window is %v, want %v", w, AppCallWindow)
 	}
+	// The spec tells clients 5 minutes 30 seconds.
+	if got := AppCallWindow.String(); got != "5m30s" {
+		t.Errorf("the window is %s, the spec says 5m30s", got)
+	}
 	f.caller.dial.mcp = stalledClients{}
 	f.caller.window = 200 * time.Millisecond
 	began := time.Now()
@@ -355,6 +362,70 @@ func TestAnAppsCallIsHeldToItsWindowWhileItsServerIsReached(t *testing.T) {
 	}
 	if got := f.called(t); len(got) != 1 || got[0].Status != stream.AppFailed {
 		t.Errorf("recorded %+v, want one failed call", got)
+	}
+}
+
+// slowClients reach each server after delay: a command server whose room
+// starts slowly.
+type slowClients struct {
+	next  MCPClients
+	delay time.Duration
+}
+
+func (s slowClients) Reach(ctx context.Context, srv db.McpServer) (string, *http.Client, error) {
+	select {
+	case <-ctx.Done():
+		return "", nil, ctx.Err()
+	case <-time.After(s.delay):
+	}
+	return s.next.Reach(ctx, srv)
+}
+
+// A server reached slowly, within the window, is called as any other.
+func TestAnAppsCallToAServerReachedSlowlyIsMade(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t, serveApp(t).url)
+	f.caller.dial.mcp = slowClients{next: f.caller.dial.mcp, delay: 300 * time.Millisecond}
+	f.caller.window = 10 * time.Second
+	if _, err := f.call(t, "chart", ConsentOnce); err != nil {
+		t.Fatalf("%v, want the call made", err)
+	}
+	if got := f.called(t); len(got) != 1 || got[0].Status != stream.AppDone {
+		t.Errorf("recorded %+v, want one done call", got)
+	}
+}
+
+// stalledRecord is the brain's store with a database that does not finish
+// a transaction until it is given up, or 10 seconds pass, so a record that
+// is never given up fails its test rather than hangs it.
+type stalledRecord struct{ *store.Store }
+
+func (stalledRecord) InTx(ctx context.Context, _ func(*db.Queries) error) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(10 * time.Second):
+		return errors.New("the transaction was never given up")
+	}
+}
+
+// A record that does not finish is given up within its time, and the call
+// answered all the same.
+func TestAnAppsCallIsAnsweredThoughItsRecordStalls(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t, serveApp(t).url)
+	caller := NewAppCaller(stalledRecord{f.store}, &fakeClients{client: testhttp.IsolatedClient(t)}, quietLogger())
+	caller.recordTime = 200 * time.Millisecond
+	began := time.Now()
+	raw, err := caller.Call(t.Context(), AppCall{
+		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
+		Tool: "chart", Arguments: json.RawMessage(`{}`), Consent: ConsentOnce,
+	})
+	if err != nil || len(raw) == 0 {
+		t.Fatalf("%s, %v; want the answer", raw, err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("took %v, want about the record's time", took)
 	}
 }
 
