@@ -4,69 +4,100 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 )
 
-// ScriptTool finds a script's tool, and nothing else: not a direct one, not
-// run_code, not a name no tool has, and nothing outside code mode.
-func TestScriptToolIsAScriptsToolOnly(t *testing.T) {
+// echoes is a tool that answers its own name.
+func echoes(name string) Tool {
+	return Tool{Name: name, Invoke: func(context.Context, json.RawMessage) (string, error) { return name, nil }}
+}
+
+// noteFor is the line a direct call to name ends with.
+func noteFor(name string) string {
+	return fmt.Sprintf(directNote, name, RunCodeToolName, "tools."+name+"(args)")
+}
+
+// ScriptTool finds a script's tool, and nothing else.
+func TestScriptToolFindsAScriptsToolOnly(t *testing.T) {
 	t.Parallel()
 
-	answers := func(name string) Tool {
-		return Tool{Name: name, Invoke: func(context.Context, json.RawMessage) (string, error) { return name, nil }}
+	plain := Spec{
+		Tools: []Tool{echoes("delegate"), echoes("list")},
+		Code:  &CodeMode{Limits: testLimits(), Direct: []string{"delegate"}},
 	}
-	s := Spec{Tools: []Tool{answers("delegate"), answers("list")}, Code: &CodeMode{Limits: testLimits(), Direct: []string{"delegate"}}}
-	coded, err := withCode(s, "", funcRuntime(nil), func(Event) {}, func(ts []Tool) []Tool { return ts })
+	coded, err := withCode(plain, "", funcRuntime(nil), func(Event) {}, func(ts []Tool) []Tool { return ts })
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"delegate", RunCodeToolName, "nope"} {
-		if _, ok := coded.ScriptTool(name); ok {
-			t.Errorf("ScriptTool(%q) found a tool", name)
-		}
+	searching := Spec{
+		Tools: []Tool{echoes("graph"), echoes(DescribeToolsName), echoes(CallToolName), echoes("list")},
+		Code:  &CodeMode{Limits: testLimits(), Direct: []string{"graph"}},
 	}
-	if _, ok := s.ScriptTool("list"); ok {
-		t.Error("ScriptTool found a tool outside code mode")
+	found, err := withCode(searching, "graph", funcRuntime(nil), func(Event) {}, func(ts []Tool) []Tool { return ts })
+	if err != nil {
+		t.Fatal(err)
 	}
-	step := coded
-	step.Tools = []Tool{answers("delegate")}
-	if _, ok := step.ScriptTool("list"); ok {
-		t.Error("ScriptTool found a tool in a step without run_code")
-	}
-	list, ok := coded.ScriptTool("list")
-	if !ok || list.Name != "list" {
-		t.Fatalf("ScriptTool(list) = %+v, %v", list, ok)
-	}
-	r, callable, err := list.Call(t.Context(), json.RawMessage(`{}`))
-	want := "list\n\n(list is a script's tool, called here directly. From run_code a script calls it as tools.list(args), " +
-		"and can chain it with other calls.)"
-	if !callable || err != nil || r.Output != want {
-		t.Errorf("Call = %q, %v, %v; want %q", r.Output, callable, err, want)
+	noScripts := coded
+	noScripts.Tools = []Tool{echoes("delegate")}
+
+	for _, tc := range []struct {
+		name string
+		spec Spec
+		tool string
+		want bool
+	}{
+		{"a script's tool", coded, "list", true},
+		{"a script's tool, in a run that finds tools", found, "list", true},
+		{"a direct tool", coded, "delegate", false},
+		{"run_code", coded, RunCodeToolName, false},
+		{"a name no tool has", coded, "nope", false},
+		{"outside code mode", plain, "list", false},
+		{"a step without run_code", noScripts, "list", false},
+		{"describe_tools", found, DescribeToolsName, false},
+		{"call_tool", found, CallToolName, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, ok := tc.spec.ScriptTool(tc.tool); ok != tc.want {
+				t.Errorf("ScriptTool(%q) = %v, want %v", tc.tool, ok, tc.want)
+			}
+		})
 	}
 }
 
-// A suspension passes through as it came, with no line; a failure keeps the
-// tool's own error under the line; a tool with nothing to run stays so.
-func TestADirectlyRunToolPassesOnWhatItIsNotTheLineFor(t *testing.T) {
+// What a direct call reads: a result or a failure with the line after it, a
+// silent failure said as one, a suspension as it came, and a tool with
+// nothing to run still with nothing to run.
+func TestADirectToolEndsWhatItSaysWithTheLine(t *testing.T) {
 	t.Parallel()
 
-	wait := Suspend("waiting for a person")
-	waiting := ranDirectly(Tool{Name: "send", Invoke: func(context.Context, json.RawMessage) (string, error) {
-		return "", wait
-	}}, "tools.send(args)")
-	if _, _, err := waiting.Call(t.Context(), nil); !errors.Is(err, ErrSuspended) || err.Error() != wait.Error() {
-		t.Errorf("a suspension came back as %v, want it as it came", err)
+	call := func(invoke InvokeFunc) (ToolResult, bool, error) {
+		return directTool(Tool{Name: "read", Invoke: invoke}, "tools.read(args)").Call(context.Background(), nil)
+	}
+
+	if r, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "text", nil }); err != nil || r.Output != "text"+noteFor("read") {
+		t.Errorf("a result = %q, %v", r.Output, err)
 	}
 
 	gone := errors.New("no repo")
-	failing := ranDirectly(Tool{Name: "read", Invoke: func(context.Context, json.RawMessage) (string, error) {
-		return "", gone
-	}}, "tools.read(args)")
-	if _, _, err := failing.Call(t.Context(), nil); !errors.Is(err, gone) || err.Error() == gone.Error() {
-		t.Errorf("a failure came back as %v, want the tool's own with the line", err)
+	if _, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "", gone }); !errors.Is(err, gone) ||
+		err.Error() != "no repo"+noteFor("read") {
+		t.Errorf("a failure = %v", err)
 	}
 
-	if _, callable, _ := ranDirectly(Tool{Name: "bare"}, "tools.bare(args)").Call(t.Context(), nil); callable {
+	if _, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "", errors.New("") }); err == nil ||
+		err.Error() != silentFailure+noteFor("read") {
+		t.Errorf("a silent failure = %v", err)
+	}
+
+	wait := Suspend("waiting for a person")
+	if _, _, err := call(func(context.Context, json.RawMessage) (string, error) { return "", wait }); !errors.Is(err, ErrSuspended) ||
+		err.Error() != wait.Error() {
+		t.Errorf("a suspension = %v, want it as it came", err)
+	}
+
+	if _, callable, _ := directTool(Tool{Name: "bare"}, "tools.bare(args)").Call(context.Background(), nil); callable {
 		t.Error("a tool with nothing to run became callable")
 	}
 }

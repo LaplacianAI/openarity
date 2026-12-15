@@ -238,7 +238,7 @@ func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string
 			s := plan[i]
 			return byName[s.Tool].RunsConcurrently(s.Args) && !readsStep(s.Args, first+1, i)
 		})
-		steps := prepare(plan[first:last], first, evidence)
+		steps := prepare(in.Spec, byName, plan[first:last], first, evidence)
 		outcomes := runSteps(ctx, in, byName, steps)
 
 		var suspended error
@@ -279,12 +279,16 @@ type prepared struct {
 }
 
 // prepare fills in the evidence the steps of a batch read; the first of
-// them is step first+1.
-func prepare(steps []step, first int, evidence []string) []prepared {
+// them is step first+1. A step whose tool the plan was not offered runs
+// nothing, and says where the tool is: a plan is not a direct call, so a
+// script's tool is not run from one, and its evidence carries no note.
+func prepare(spec agent.Spec, byName map[string]agent.Tool, steps []step, first int, evidence []string) []prepared {
 	out := make([]prepared, len(steps))
 	for k, s := range steps {
 		p := prepared{id: "#E" + strconv.Itoa(first+k+1), tool: s.Tool, args: s.Args}
-		if args, err := substitute(s.Args, evidence); err != nil {
+		if _, ok := byName[s.Tool]; !ok {
+			p.unfilled = errors.New(spec.NoSuchTool(s.Tool))
+		} else if args, err := substitute(s.Args, evidence); err != nil {
 			p.unfilled = err
 		} else {
 			p.args = args

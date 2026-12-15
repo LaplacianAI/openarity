@@ -81,7 +81,7 @@ func dispatch(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 	var results []agent.Message
 	attached := map[string][]agent.Content{}
 	for start := 0; start < len(calls); {
-		end := batchEnd(start, len(calls), func(i int) bool { return runsConcurrently(byName, calls[i]) })
+		end := batchEnd(start, len(calls), func(i int) bool { return runsConcurrently(in.Spec, byName, calls[i]) })
 		batch := calls[start:end]
 		start = end
 
@@ -130,9 +130,18 @@ func batchEnd(start, n int, joins func(i int) bool) int {
 }
 
 // runsConcurrently is whether call's tool lets it run beside others.
-func runsConcurrently(byName map[string]agent.Tool, call agent.ToolCall) bool {
-	t, ok := byName[call.Name]
+func runsConcurrently(spec agent.Spec, byName map[string]agent.Tool, call agent.ToolCall) bool {
+	t, ok := toolFor(spec, byName, call.Name)
 	return ok && t.RunsConcurrently(call.Arguments)
+}
+
+// toolFor is the tool a call by name runs: the step's, or in code mode a
+// script's tool the model called directly (Spec.ScriptTool).
+func toolFor(spec agent.Spec, byName map[string]agent.Tool, name string) (agent.Tool, bool) {
+	if t, ok := byName[name]; ok {
+		return t, true
+	}
+	return spec.ScriptTool(name)
 }
 
 // outcome is what one call came to: its result, or that a cancel interrupted
@@ -292,15 +301,12 @@ func (p toolPanic) Unwrap() error {
 
 // invoke makes one call. A tool's failure is text the model reads; a
 // suspension is not a failure, and comes back as an error of its own so that
-// no pattern turns it into a result. In code mode a call to a script's tool,
-// made directly, runs that tool rather than be refused; any other tool the
+// no pattern turns it into a result. In code mode a script's tool that the
+// model called directly runs, rather than being refused. Any other tool the
 // step lacks is told as the spec says.
 func invoke(ctx context.Context, spec agent.Spec, byName map[string]agent.Tool, call agent.ToolCall,
 ) (out, failure string, attach []agent.Content, suspended error) {
-	t, ok := byName[call.Name]
-	if !ok {
-		t, ok = spec.ScriptTool(call.Name)
-	}
+	t, ok := toolFor(spec, byName, call.Name)
 	if !ok {
 		return spec.NoSuchTool(call.Name), "unknown tool", nil, nil
 	}

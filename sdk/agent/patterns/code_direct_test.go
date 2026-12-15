@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/agent/codetest"
@@ -147,5 +149,146 @@ func TestADirectCallToAScriptsToolRefusesAfterAWrapUp(t *testing.T) {
 	}
 	if got, want := toolText(result.Messages, "call_2"), "time is up"+directNote("second"); got != want || after.n() != 0 {
 		t.Errorf("second read %q after %d calls, want %q, unrun", got, after.n(), want)
+	}
+}
+
+// A turn of several calls, each to its own id.
+func callingMany(calls ...agent.ToolCall) agent.Message {
+	return agent.Message{Role: agent.RoleAssistant, ToolCalls: calls}
+}
+
+// Two direct calls in one turn both run, each with its own line; two of a
+// script's tools that run concurrently run beside each other, as they would
+// if the model had them.
+func TestTwoDirectCallsInOneTurnRunAndCanRunTogether(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan string, 2)
+	both := make(chan struct{})
+	together := func(name string) agent.Tool {
+		return agent.Tool{Name: name, Concurrent: true, Invoke: func(ctx context.Context, _ json.RawMessage) (string, error) {
+			started <- name
+			select {
+			case <-both:
+				return name + " ran", nil
+			case <-time.After(5 * time.Second):
+				return "", errors.New(name + " ran alone")
+			}
+		}}
+	}
+	go func() { <-started; <-started; close(both) }()
+	run := runCode(t, &codetest.Runtime{}, codeSpec(agent.PatternReAct, together("Read"), together("Grep")), ask("look"),
+		answered(callingMany(
+			agent.ToolCall{ID: "c1", Name: "Read", Arguments: json.RawMessage(`{}`)},
+			agent.ToolCall{ID: "c2", Name: "Grep", Arguments: json.RawMessage(`{}`)},
+		)), answered(text("done")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	for id, name := range map[string]string{"c1": "Read", "c2": "Grep"} {
+		if got, want := toolText(run.result.Messages, id), name+" ran"+directNote(name); got != want {
+			t.Errorf("%s read %q, want %q", id, got, want)
+		}
+	}
+}
+
+// What a script's tool attaches when called directly reaches the model, as
+// a direct tool's does; the line goes on its text only.
+func TestADirectCallKeepsWhatTheToolAttaches(t *testing.T) {
+	t.Parallel()
+
+	run := runCode(t, &codetest.Runtime{},
+		codeSpec(agent.PatternReAct, attaching("read_attachment", "screen.png, 300 KB", image("a2"))), ask("look"),
+		answered(callingAs("c1", "read_attachment", `{}`)), answered(text("done")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	if got, want := toolText(run.result.Messages, "c1"), "screen.png, 300 KB"+directNote("read_attachment"); got != want {
+		t.Errorf("read %q, want %q", got, want)
+	}
+	msgs := run.model.calls[1].Messages
+	files := msgs[len(msgs)-1]
+	if files.Role != agent.RoleUser || len(files.Content) != 2 || files.Content[1].Blob == nil || files.Content[1].Blob.Ref != "a2" {
+		t.Errorf("the files went as %+v", files)
+	}
+}
+
+// A direct call whose arguments are not JSON runs nothing, and reads as any
+// such call does, with no line.
+func TestADirectCallWithBrokenArgumentsRunsNothing(t *testing.T) {
+	t.Parallel()
+
+	var c counted
+	run := runCode(t, &codetest.Runtime{}, codeSpec(agent.PatternReAct, c.tool("lookup", "found")), ask("look"),
+		answered(calling("lookup", `{bad`)), answered(text("done")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	if got := toolText(run.result.Messages, "call_1"); got != "the arguments were not valid JSON; call the tool again with corrected arguments" || c.n() != 0 {
+		t.Errorf("read %q after %d calls", got, c.n())
+	}
+}
+
+// Direct calls are not a script's: a run whose scripts may make one call
+// makes two directly, and its script still makes its one.
+func TestDirectCallsDoNotCountTowardsAScriptsCalls(t *testing.T) {
+	t.Parallel()
+
+	var c counted
+	s := codeSpec(agent.PatternReAct, c.tool("lookup", "found"))
+	s.Code.Limits.CallsPerRun = 1
+	rt := &codetest.Runtime{Scripts: map[string]codetest.Script{"go": func(_ context.Context, g codetest.Guest) (any, error) {
+		return g.Call("lookup", map[string]any{"repo": "x"})
+	}}}
+	run := runCode(t, rt, s, ask("look"),
+		answered(callingAs("d1", "lookup", `{"repo":"x"}`)), answered(callingAs("d2", "lookup", `{"repo":"x"}`)),
+		answered(cell("c1", "go")), answered(text("done")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	if got := cellResult(t, run.result.Messages, "c1"); got["status"] != "ok" || c.n() != 3 {
+		t.Errorf("the script read %v after %d calls, want ok after 3", got, c.n())
+	}
+}
+
+// A run parked on a direct call to a script's tool makes that call again
+// on resume, and reads its result with the line.
+func TestADirectCallThatParkedIsMadeOnResume(t *testing.T) {
+	t.Parallel()
+
+	gate := &waiting{}
+	s := codeSpec(agent.PatternReAct, gate.tool("send"))
+	parked := runCode(t, &codetest.Runtime{}, s, ask("send it"), answered(calling("send", `{}`)))
+	if !errors.Is(parked.err, agent.ErrSuspended) {
+		t.Fatalf("err = %v, want a suspension", parked.err)
+	}
+	gate.through = true
+	resumed := runCode(t, &codetest.Runtime{}, s, parked.result.Messages, answered(text("sent it")))
+	if resumed.err != nil {
+		t.Fatalf("resume: %v", resumed.err)
+	}
+	if got, want := toolText(resumed.result.Messages, "call_1"), "sent"+directNote("send"); got != want {
+		t.Errorf("read %q, want %q", got, want)
+	}
+	if !slices.Equal(gate.asked, []string{"call_1", "call_1"}) {
+		t.Errorf("send was asked %v, want once before the park and once after", gate.asked)
+	}
+}
+
+// A ReWOO plan is not a direct call: a step naming a script's tool runs
+// nothing, and its evidence says where the tool is, with no line.
+func TestAPlanStepNamingAScriptsToolRunsNothing(t *testing.T) {
+	t.Parallel()
+
+	var c counted
+	run := runCode(t, &codetest.Runtime{}, codeSpec(agent.PatternReWOO, c.tool("lookup", "found")), ask("look"),
+		submitted(`[{"tool":"lookup","args":{"repo":"x"},"why":"a"}]`), answered(text("could not")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	evidence := lastToolMessage(t, run.model.calls[1].Messages)
+	if c.n() != 0 || !strings.Contains(evidence, "lookup is not called directly here: call it from run_code") ||
+		strings.Contains(evidence, "called here directly") {
+		t.Errorf("lookup ran %d times; evidence:\n%s", c.n(), evidence)
 	}
 }

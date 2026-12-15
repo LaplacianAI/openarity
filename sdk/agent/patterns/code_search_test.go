@@ -179,3 +179,30 @@ func TestADirectSearchToolInARunThatSendsEveryToolIsPlain(t *testing.T) {
 		t.Errorf("graph answered %q after %d calls", got, c.n())
 	}
 }
+
+// describe_tools and call_tool reach tools found by search, which only a
+// script calls: called directly, they are told how a script calls them, and
+// nothing is run.
+func TestADirectCallToTheFindingHelpersIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ tool, args, want string }{
+		"call_tool":      {agent.CallToolName, `{"name":"refund","args":{"repo":"x"}}`, "call_tool is not called directly here: call it from run_code, in a script, as tools.call(name, args)"},
+		"describe_tools": {agent.DescribeToolsName, `{"names":["refund"]}`, "describe_tools is not called directly here: call it from run_code, in a script, as tools.describe(names)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var c counted
+			s := discoveryCode(&c)
+			s.Discovery.Search = "graph"
+			run := runCode(t, &codetest.Runtime{}, s, ask("refund"),
+				answered(calling(tc.tool, tc.args)), answered(text("done")))
+			if run.err != nil {
+				t.Fatalf("Run: %v", run.err)
+			}
+			if got := toolText(run.result.Messages, "call_1"); got != tc.want || c.n() != 0 {
+				t.Errorf("read %q after %d calls, want %q", got, c.n(), tc.want)
+			}
+		})
+	}
+}

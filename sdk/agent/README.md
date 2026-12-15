@@ -477,16 +477,20 @@ tool's description says a tool it finds is called from a script
 (`tools.call(name, args)`). Not named, it is a script's alone. In a run that
 sends every tool, it is a direct tool like any other.
 
-Models call the tools they know by name, such as `Bash` and `Read`, directly
-whatever the prompt says. So a direct call to a tool that is a script's runs
-that tool, as the run wrapped it, rather than be refused: one step, under its
-own name, held to what a script's call is held to, and not counted towards the
-script limits (`MaxSteps` bounds it). Its result, or its failure, ends with a
-line on how a script calls it, so the model still learns the script form. The
-shipped patterns do this; a pattern of your own finds the tool with
-`Spec.ScriptTool`, which is false in a step without `run_code`. A call to a
-tool found by search, or to a name no script has, is told how a script calls
-one (`Spec.NoSuchTool`), not just that there is none.
+Models call the tools they know by name, such as `Bash` and `Read`, directly,
+whatever the prompt says. So a direct call to one of a script's tools runs that
+tool rather than being refused. It runs as the run wrapped it, so the client's
+grants and approvals hold as they do for a script's call. A script's own limits
+do not: the call is not counted in `CallsPerCell` or `CallsPerRun`, and the
+bridge's size and the cell's time don't apply. It is one tool call of its turn,
+under its own name. Its result, or its failure, ends with a line on how a
+script calls it, so the model still learns the script form.
+
+The shipped patterns do this, except ReWOO, whose plan names only the tools it
+was offered. A pattern of your own finds the tool with `Spec.ScriptTool`, which
+is false in a step without `run_code`. A call to `describe_tools`, `call_tool`
+or a tool found by search, or to a name no script has, is told how a script
+calls it (`Spec.NoSuchTool`), not just that there is none.
 Without a journal a script cannot wait: a call that asks to fails the script
 rather than being made twice on a resume, so a gated tool parks the run from a
 script only when there is one; name it in `Direct` otherwise. The JavaScript that defines `tools`

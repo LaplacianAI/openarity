@@ -261,7 +261,12 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 	for _, t := range guest {
 		c.byName[t.Name] = t
 		sc.access[t.Name] = scriptCall(t.Name, search)
-		sc.tools[t.Name] = t
+		// describe_tools and call_tool reach tools found by search, which
+		// only a script calls: called directly, they are told where they are.
+		if search != "" && (t.Name == DescribeToolsName || t.Name == CallToolName) {
+			continue
+		}
+		sc.tools[t.Name] = directTool(t, sc.access[t.Name])
 	}
 	if searchDirect {
 		c.byName[finder.Name] = finder
