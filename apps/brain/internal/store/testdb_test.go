@@ -48,7 +48,7 @@ func open(t *testing.T, dsn string) *Store {
 
 // rawRun makes a top-level run of f's agent on transcript, for a migration
 // test at an older schema: written and read without the generated queries,
-// which name columns later migrations add. Its id only.
+// which name columns later migrations add. It returns the run's id.
 func rawRun(t *testing.T, s *Store, f runFixture, transcript string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID

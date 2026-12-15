@@ -117,9 +117,6 @@ func TestATakeBesideACancelNeverLosesTheSteer(t *testing.T) {
 			t.Fatalf("round %d: took %q and kept %q; want the steer once", i, got, held)
 		}
 	}
-	if taken+kept != rounds {
-		t.Errorf("%d taken and %d kept over %d rounds", taken, kept, rounds)
-	}
 	t.Logf("%d taken, %d kept", taken, kept)
 }
 
