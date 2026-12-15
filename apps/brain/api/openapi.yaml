@@ -1493,11 +1493,16 @@ paths:
         cannot go on without says so in `asked`, waits in `run_waiting`, its
         `reason` `question`, and hears how it ended in `answered`. Something
         it shows them beyond words, a table, a chart, a list, a choice or a field, is
-        `ui`: one A2UI 1.0 message.
+        `ui`: one A2UI 1.0 message. A call to an MCP tool with a screen of
+        its own (an MCP App) is `app`, naming the page a client frames, and
+        a tool the app then calls for the conversation's person is
+        `app_called`.
         Events the catalog has no kind for are `custom`, named by the kind
         the run recorded. The stream does not end: it follows the
         conversation until the client leaves, with a `: keep-alive` comment
-        every 15 seconds while nothing happens.
+        every 15 seconds while nothing happens. An event whose encoded line
+        would be 24 MiB or more is passed over: `: event N too long to send`
+        stands in its place, with no `id`.
 
         Visible where the conversation is.
       parameters:
@@ -7283,6 +7288,75 @@ components:
         surface:
           type: string
           description: The surface's name, `<run id>:<seq>`, by which a `choice` answers it and a message's `choice` names it.
+    SessionEventApp:
+      type: object
+      description: |
+        The data of an `app` frame on a session's stream. A run calling an MCP tool with a screen of its own (an MCP App, `io.modelcontextprotocol/ui`): its server's page, read after the call and kept by its SHA-256, for a client to frame, with the call's input and the server's answer as it sent it, which the page is handed. `csp` is what the page asks to reach, as its server asked: a request, not a grant, which a client allows only as far as its own rules do. `agent` is the agent of the run that called it.
+      required: [tool_call_id, agent, app, server, tool, page]
+      properties:
+        at:
+          type: string
+          format: date-time
+        run_id:
+          type: string
+          format: uuid
+        tool_call_id:
+          type: string
+          description: The run's call to the tool.
+        agent:
+          type: string
+        app:
+          type: string
+          description: The ref a client names it by, to fetch its page and call its server's tools.
+        server:
+          type: string
+          description: The MCP server, by name.
+        tool:
+          type: string
+          description: The tool, by the server's own name.
+        page:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The page's SHA-256, hex.
+        csp:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: What the page asks to reach (MCP Apps' `_meta.ui.csp`), as asked.
+        input:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: The call's arguments.
+        result:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: The server's `CallToolResult` as it sent it.
+    SessionEventAppCalled:
+      type: object
+      description: |
+        The data of an `app_called` frame on a session's stream. A tool an app called on its server for the conversation's person, and how it went: `done`, the server answered (its tool's own error included), or `failed`. The call is the person's, not a run's, so it may come after the run ended and may name no run.
+      required: [app, tool, by, status]
+      properties:
+        at:
+          type: string
+          format: date-time
+        run_id:
+          type: string
+          format: uuid
+        app:
+          type: string
+          description: The app's ref.
+        tool:
+          type: string
+          description: The tool it called, by the server's own name.
+        by:
+          type: string
+          description: The person it called it for, a user id.
+        status:
+          type: string
+          enum: [done, failed]
     SessionEventAsked:
       type: object
       description: |

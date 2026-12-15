@@ -2520,6 +2520,63 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     call to be reply was turned down: the API's tool choice is refused while
     a model thinks.
 
+- **A run waiting for a slot says so, and teams take turns.**
+  - *Why.* On staging, 12 Dec at 11:33 IST, a person's message waited about
+    5 minutes in the run queue behind four long runs of another team, and
+    nothing said so: the opening line goes out only once a run starts. A
+    worker runs 4 root runs (`runsPerWorker`), and the queue was first come,
+    first served.
+  - *Order.* A new root run is enqueued at priority 1 plus its team's other
+    root runs queued or running (`QueuePlace`; one waiting on a person holds
+    no slot), so a team with nothing going is taken before another team's
+    fifth. The load counts at most 8 (`maxTeamLoad`): priority never ages,
+    so past the cap a busy team's runs tie and go oldest first rather than
+    sinking for good. The cap bounds the rank, not the wait: a steady stream
+    from lighter teams still goes first, and aging would need a job that
+    re-ranks the queue. A resume (attempt > 0) has 0: it holds work already
+    started, and goes first. A run the sweep enqueues again at attempt 0
+    keeps the priority of its first enqueue if DBOS has it, as DBOS's enqueue
+    is `ON CONFLICT` and never changes a priority. DBOS v1.2.0 takes a queue
+    `ORDER BY priority, created_at` whether or not priority is enabled, and
+    0 is what every run had before; the queue is registered
+    `WithPriorityEnabled()` all the same, which DBOS stores and does not read.
+    A test pins the order on DBOS itself. A place that cannot be read puts
+    the run at 1, with a warning: fairness is not a reason to refuse it.
+  - *The line.* Enqueuing the first attempt of a run a person's message
+    started on a channel also queues its check (`openarity.runtime.queued`,
+    a queue of its own) with a 5 s delay, which waits in the database and
+    holds no slot; a durable sleep in a workflow would hold one of its
+    queue's slots for the 5 s. Other runs (schedules, the dashboard, the API)
+    queue none. If the run is still in the run queue then, its check counts
+    the runs DBOS takes before it (lower priority, or equal and older; the
+    backlog, read once per check) and writes a reply of kind `queued`:
+    "You're in line behind N runs. I'll start as soon as a slot frees.", or
+    "You're next in line…". Only while the run is still queued, once
+    (`replies_one_queued_per_run`), in reply to its message, and kicked
+    under its own workflow (`reply:<run>:queued`): under the run's, the
+    answer's kick after it would be a repeat and wait for the sweep. The
+    line that fails to send is given up, never resent: a resend would hold
+    the conversation's later replies for its wait, so a failed line holds
+    them only while it is being sent. Like any reply, one its sender never
+    finished with (a crash, a failed mark, a send past the lease) is taken
+    again when its lease runs out.
+    The check that writes it is retried up to 3 times, a second apart and
+    doubling; a check not queued at all loses its line, never the run.
+    The line is not a `said` event, so it is not one of the tree's replies
+    and the opening line still follows. The count, never a guess at the
+    wait. The retention job prunes the checks with the rest of its batches.
+  - *Which runs.* Only a run that a person's message started, on a channel
+    that can be posted to, whatever its `reply_mode`: a line about a wait is
+    as welcome to a channel that sees only the answer. A follow-up run (one
+    started for messages the run before it never read) has no message of its
+    own to answer, so it says nothing of a queue.
+  - *Turned down.* A DBOS queue partition per team: each team gets its own 4,
+    so five teams could run 20 at once on a box already short of disk. More
+    slots alone: capacity, not fairness, though worth adding when the box
+    allows. The line from the minute sweep: too slow. A line always, at once:
+    noise for a run that starts a second later. A notice in the `notices`
+    outbox: that is a stranger's, addressed by sender; this is the run's.
+
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer
   went to the root's transcript, and the root makes no request while it is

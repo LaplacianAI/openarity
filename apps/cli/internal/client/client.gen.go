@@ -8937,11 +8937,16 @@ type ClientInterface interface {
 	// cannot go on without says so in `asked`, waits in `run_waiting`, its
 	// `reason` `question`, and hears how it ended in `answered`. Something
 	// it shows them beyond words, a table, a chart, a list, a choice or a field, is
-	// `ui`: one A2UI 1.0 message.
+	// `ui`: one A2UI 1.0 message. A call to an MCP tool with a screen of
+	// its own (an MCP App) is `app`, naming the page a client frames, and
+	// a tool the app then calls for the conversation's person is
+	// `app_called`.
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
 	// conversation until the client leaves, with a `: keep-alive` comment
-	// every 15 seconds while nothing happens.
+	// every 15 seconds while nothing happens. An event whose encoded line
+	// would be 24 MiB or more is passed over: `: event N too long to send`
+	// stands in its place, with no `id`.
 	//
 	// Visible where the conversation is.
 	//
@@ -12935,11 +12940,16 @@ func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID 
 // cannot go on without says so in `asked`, waits in `run_waiting`, its
 // `reason` `question`, and hears how it ended in `answered`. Something
 // it shows them beyond words, a table, a chart, a list, a choice or a field, is
-// `ui`: one A2UI 1.0 message.
+// `ui`: one A2UI 1.0 message. A call to an MCP tool with a screen of
+// its own (an MCP App) is `app`, naming the page a client frames, and
+// a tool the app then calls for the conversation's person is
+// `app_called`.
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the
 // conversation until the client leaves, with a `: keep-alive` comment
-// every 15 seconds while nothing happens.
+// every 15 seconds while nothing happens. An event whose encoded line
+// would be 24 MiB or more is passed over: `: event N too long to send`
+// stands in its place, with no `id`.
 //
 // Visible where the conversation is.
 //
@@ -23195,11 +23205,16 @@ type ClientWithResponsesInterface interface {
 	// cannot go on without says so in `asked`, waits in `run_waiting`, its
 	// `reason` `question`, and hears how it ended in `answered`. Something
 	// it shows them beyond words, a table, a chart, a list, a choice or a field, is
-	// `ui`: one A2UI 1.0 message.
+	// `ui`: one A2UI 1.0 message. A call to an MCP tool with a screen of
+	// its own (an MCP App) is `app`, naming the page a client frames, and
+	// a tool the app then calls for the conversation's person is
+	// `app_called`.
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
 	// conversation until the client leaves, with a `: keep-alive` comment
-	// every 15 seconds while nothing happens.
+	// every 15 seconds while nothing happens. An event whose encoded line
+	// would be 24 MiB or more is passed over: `: event N too long to send`
+	// stands in its place, with no `id`.
 	//
 	// Visible where the conversation is.
 	//
@@ -33080,11 +33095,16 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 // cannot go on without says so in `asked`, waits in `run_waiting`, its
 // `reason` `question`, and hears how it ended in `answered`. Something
 // it shows them beyond words, a table, a chart, a list, a choice or a field, is
-// `ui`: one A2UI 1.0 message.
+// `ui`: one A2UI 1.0 message. A call to an MCP tool with a screen of
+// its own (an MCP App) is `app`, naming the page a client frames, and
+// a tool the app then calls for the conversation's person is
+// `app_called`.
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the
 // conversation until the client leaves, with a `: keep-alive` comment
-// every 15 seconds while nothing happens.
+// every 15 seconds while nothing happens. An event whose encoded line
+// would be 24 MiB or more is passed over: `: event N too long to send`
+// stands in its place, with no `id`.
 //
 // Visible where the conversation is.
 //

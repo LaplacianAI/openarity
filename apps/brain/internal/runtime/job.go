@@ -39,7 +39,15 @@ type SweepStore interface {
 	ExpireQuestionOf(ctx context.Context, id, root uuid.UUID) (bool, *db.RequeueAnsweredRow, error)
 	ListDueRoomWaits(ctx context.Context, arg db.ListDueRoomWaitsParams) ([]db.ListDueRoomWaitsRow, error)
 	PushRoomWait(ctx context.Context, arg db.PushRoomWaitParams) (int64, error)
+	InsertQueuedReply(ctx context.Context, arg db.InsertQueuedReplyParams) (int64, error)
+	Places
 	TxStore
+}
+
+// Places reads where a new run goes in the run queue: its team's root runs
+// queued or running besides it, and whether it may say it is waiting.
+type Places interface {
+	QueuePlace(ctx context.Context, runID uuid.UUID) (db.QueuePlaceRow, error)
 }
 
 type Job struct {
@@ -49,9 +57,14 @@ type Job struct {
 	dbos      dbos.Context
 	restart   func(uuid.UUID, int32) error
 	resume    func(uuid.UUID, int32) error
+	queue     runQueue
 	kick      func(dbos.Client, uuid.UUID) error
 	kickEvent func(dbos.Client, uuid.UUID, int32) error
-	kickFile  func(dbos.Client, uuid.UUID, string) error
+	// kickQueued has a run's queued line sent now. Not kick: that is the
+	// answer's workflow, keyed by the run, and a line sent through it first
+	// would leave the answer's kick a repeat of a finished workflow.
+	kickQueued func(dbos.Client, uuid.UUID) error
+	kickFile   func(dbos.Client, uuid.UUID, string) error
 	// kickMemory has a run's memory request sorted now (RemembersWith).
 	kickMemory func(dbos.Client, uuid.UUID) error
 	// wakeBudget is how long a sweep starts tries for room: roomWakeBudget.
@@ -59,22 +72,31 @@ type Job struct {
 }
 
 func RunJob(e *Executor, s SweepStore, logger *slog.Logger) *Job {
-	j := &Job{executor: e, store: s, logger: logger, wakeBudget: roomWakeBudget}
+	j := &Job{executor: e, store: s, logger: logger, wakeBudget: roomWakeBudget, queue: runQueue{places: s, logger: logger}}
 	j.restart = j.restartRun
-	j.resume = func(id uuid.UUID, attempt int32) error { return enqueue(j.dbos, id, attempt) }
+	j.resume = func(id uuid.UUID, attempt int32) error { return j.queue.put(j.dbos, j.dbos, id, attempt) }
 	return j
 }
 
-// SendsReplies has a channel run's reply sent as soon as the run finishes,
-// through kick, each step it tells as soon as it is told, through
-// kickEvent, and each file it sends as it sends it, through kickFile. Without
-// them replies wait for their sweep.
-func (j *Job) SendsReplies(
-	kick func(dbos.Client, uuid.UUID) error,
-	kickEvent func(dbos.Client, uuid.UUID, int32) error,
-	kickFile func(dbos.Client, uuid.UUID, string) error,
-) *Job {
-	j.kick, j.kickEvent, j.kickFile = kick, kickEvent, kickFile
+// ReplyKicks has a channel run's replies sent as soon as they are written,
+// each through a workflow of its own kind: named, as Answer and Queued have
+// one type, and the queued line kicked as the answer would hold the answer
+// back to the reply sweep.
+type ReplyKicks struct {
+	// Answer, once the run finishes.
+	Answer func(dbos.Client, uuid.UUID) error
+	// Event, each step the run tells, as it is told.
+	Event func(dbos.Client, uuid.UUID, int32) error
+	// File, each file the run sends, as it sends it.
+	File func(dbos.Client, uuid.UUID, string) error
+	// Queued, the run's queued line, as it is written.
+	Queued func(dbos.Client, uuid.UUID) error
+}
+
+// SendsReplies has a channel run's replies sent through k as they are
+// written. Without it replies wait for their sweep.
+func (j *Job) SendsReplies(k ReplyKicks) *Job {
+	j.kick, j.kickEvent, j.kickFile, j.kickQueued = k.Answer, k.Event, k.File, k.Queued
 	return j
 }
 
@@ -92,13 +114,19 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 		return nil, errors.New("the runtime job has no executor or no store, so every run it dequeued would fail")
 	}
 
-	if _, err := dbos.RegisterQueue(d, RunQueue, dbos.WithWorkerConcurrency(runsPerWorker)); err != nil {
+	// DBOS takes a queue's lowest priority first, then its oldest, whether
+	// or not priority is enabled (priority); enabled, it says so.
+	if _, err := dbos.RegisterQueue(d, RunQueue, dbos.WithWorkerConcurrency(runsPerWorker), dbos.WithPriorityEnabled()); err != nil {
 		return nil, fmt.Errorf("registering the run queue: %w", err)
 	}
+	if _, err := dbos.RegisterQueue(d, queuedQueue, dbos.WithWorkerConcurrency(queuedPerWorker)); err != nil {
+		return nil, fmt.Errorf("registering the queued-line queue: %w", err)
+	}
 	dbos.RegisterWorkflow(d, j.run, dbos.WithWorkflowName(RunWorkflow))
+	dbos.RegisterWorkflow(d, j.queued, dbos.WithWorkflowName(QueuedWorkflow))
 	dbos.RegisterWorkflow(d, j.sweep, dbos.WithWorkflowName(sweepWorkflow))
 	j.dbos = d
-	j.executor.enqueue = func(id uuid.UUID, attempt int32) error { return enqueue(d, id, attempt) }
+	j.executor.enqueue = func(id uuid.UUID, attempt int32) error { return j.queue.put(d, d, id, attempt) }
 	if j.kick != nil {
 		j.executor.kickReply = func(id uuid.UUID) error { return j.kick(d, id) }
 	}
@@ -244,7 +272,7 @@ func (j *Job) expireQuestions(ctx context.Context) []error {
 }
 
 func (j *Job) restartRun(id uuid.UUID, attempt int32) error {
-	if err := enqueue(j.dbos, id, attempt); err != nil {
+	if err := j.queue.put(j.dbos, j.dbos, id, attempt); err != nil {
 		return err
 	}
 	if _, err := dbos.ResumeWorkflow[string](j.dbos, workflowID(id, attempt), dbos.WithResumeQueue(RunQueue)); err != nil {
@@ -262,31 +290,4 @@ func workflowID(id uuid.UUID, attempt int32) string {
 		return id.String()
 	}
 	return fmt.Sprintf("%s:%d", id, attempt)
-}
-
-func enqueue(c dbos.Client, id uuid.UUID, attempt int32) error {
-	_, err := dbos.Enqueue[string](c, RunQueue, RunWorkflow, id.String(), dbos.WithEnqueueWorkflowID(workflowID(id, attempt)))
-	if err != nil {
-		return fmt.Errorf("enqueuing run %s: %w", id, err)
-	}
-	return nil
-}
-
-// EnqueueRun hands a new run to the workers, as its first attempt: how
-// another job's run (a schedule's) reaches the run queue.
-func EnqueueRun(c dbos.Client, id uuid.UUID) error { return enqueue(c, id, 0) }
-
-type Enqueuer struct {
-	client dbos.Client
-}
-
-func NewEnqueuer(c dbos.Client) *Enqueuer { return &Enqueuer{client: c} }
-
-func (q *Enqueuer) Enqueue(_ context.Context, runID uuid.UUID) error {
-	return enqueue(q.client, runID, 0)
-}
-
-// Resume hands a run that waited back to the workers, as its next attempt.
-func (q *Enqueuer) Resume(_ context.Context, runID uuid.UUID, attempt int32) error {
-	return enqueue(q.client, runID, attempt)
 }

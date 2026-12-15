@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,10 +61,19 @@ type fakeStore struct {
 	attachmentListArgs []db.ListAttachmentsBySessionParams
 	getAttachmentArgs  []db.GetAttachmentInSessionParams
 
-	// events is a session's stream, as ListSessionEvents reads it.
-	events    []db.ListSessionEventsRow
-	eventsErr error
-	eventArgs []db.ListSessionEventsParams
+	// events is a session's stream, as ListSessionEvents reads it. A client
+	// that has left may still be reading it, so eventArgs is under eventArgsMu.
+	events      []db.ListSessionEventsRow
+	eventsErr   error
+	eventArgsMu sync.Mutex
+	eventArgs   []db.ListSessionEventsParams
+}
+
+// reads is a copy of what ListSessionEvents was asked so far.
+func (f *fakeStore) reads() []db.ListSessionEventsParams {
+	f.eventArgsMu.Lock()
+	defer f.eventArgsMu.Unlock()
+	return slices.Clone(f.eventArgs)
 }
 
 func (f *fakeStore) ListAttachmentsBySession(
@@ -111,7 +121,9 @@ func (f *fakeStore) GetMessageByExternalID(_ context.Context, arg db.GetMessageB
 }
 
 func (f *fakeStore) ListSessionEvents(_ context.Context, arg db.ListSessionEventsParams) ([]db.ListSessionEventsRow, error) {
+	f.eventArgsMu.Lock()
 	f.eventArgs = append(f.eventArgs, arg)
+	f.eventArgsMu.Unlock()
 	if f.eventsErr != nil {
 		return nil, f.eventsErr
 	}
@@ -311,6 +323,12 @@ func (f *fakeAuthz) CanInAnyTeam(context.Context, *auth.User, authz.Action) (boo
 // --- the harness ---
 
 type fixture struct {
+	// logger is the handler's, discarded unless a test sets it.
+	logger *slog.Logger
+	// srv is the server follow streams from, so later calls are other
+	// clients of the same handler. It is built at the first call with logger
+	// as it is then, so a test sets logger first.
+	srv       *httptest.Server
 	teamID    uuid.UUID
 	channelID uuid.UUID
 	sessionID uuid.UUID
