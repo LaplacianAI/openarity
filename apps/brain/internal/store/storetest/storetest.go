@@ -207,26 +207,26 @@ type Execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// Park sets a run waiting as a run waiting on a person is parked: off its
-// worker, waiting since now, as runs_waiting_shape requires. It fails the
-// test unless it parked exactly that run.
+// Park puts a run in the shape a run waiting on a person has: status
+// waiting, no worker, no heartbeat, waiting_since now (runs_waiting_shape).
+// It fails the test unless it changed exactly that run.
 func Park(t testing.TB, db Execer, id uuid.UUID) {
 	t.Helper()
-	park(t, db, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-		waiting_since = now() WHERE id = $1`, id)
+	park(t, db, id, nil)
 }
 
-// ParkFor parks a run as Park does, waiting for one thing: approval, sandbox
-// or question (runs_waiting_for_known).
+// ParkFor parks a run as Park does, waiting for one thing: approval,
+// sandbox, question or delegates (runs_waiting_for_known).
 func ParkFor(t testing.TB, db Execer, id uuid.UUID, waitingFor string) {
 	t.Helper()
-	park(t, db, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-		waiting_since = now(), waiting_for = $2 WHERE id = $1`, id, waitingFor)
+	park(t, db, id, &waitingFor)
 }
 
-func park(t testing.TB, db Execer, sql string, id uuid.UUID, args ...any) {
+// park sets waiting_for only when given one, as Park leaves it as it was.
+func park(t testing.TB, db Execer, id uuid.UUID, waitingFor *string) {
 	t.Helper()
-	tag, err := db.Exec(t.Context(), sql, append([]any{id}, args...)...)
+	tag, err := db.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
+		waiting_since = now(), waiting_for = coalesce($2, waiting_for) WHERE id = $1`, id, waitingFor)
 	if err != nil {
 		t.Fatalf("park %s: %v", id, err)
 	}

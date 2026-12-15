@@ -10,8 +10,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// A run's steer key is its transcript, or its own id for a run with none: the
-// same key the loop takes steers under (transcriptOf, internal/runtime).
+// A run's steer key is its transcript, or its own id for a run with none.
+// That it is the loop's key too is tested beside transcriptOf
+// (internal/runtime).
 func TestARunsSteerKeyIsItsTranscriptOrItsID(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
@@ -64,6 +65,19 @@ func TestATakeBesideACancelNeverLosesTheSteer(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A cancel committed first is seen: nothing is taken, the steer is kept.
+	root, child, _ = treeOf(t, s, "cancelled-first")
+	addSteer(t, s, child.ID, "status?")
+	if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if got := takeSteers(t, s, child.ID.String(), child.ID); len(got) != 0 {
+		t.Errorf("after a committed cancel the delegate took %q, want none", got)
+	}
+	if got := steersAt(t, s, child.ID.String()); !slices.Equal(got, []string{"status?"}) {
+		t.Errorf("after a committed cancel the delegate holds %q, want the steer kept", got)
+	}
+
 	// At once, many times over: whichever comes first, the steer is taken
 	// or kept, never both and never neither.
 	const rounds = 50
@@ -103,6 +117,9 @@ func TestATakeBesideACancelNeverLosesTheSteer(t *testing.T) {
 			t.Fatalf("round %d: took %q and kept %q; want the steer once", i, got, held)
 		}
 	}
+	if taken+kept != rounds {
+		t.Errorf("%d taken and %d kept over %d rounds", taken, kept, rounds)
+	}
 	t.Logf("%d taken, %d kept", taken, kept)
 }
 
@@ -115,7 +132,7 @@ func TestASideAnswerUnmarksAfterACancel(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	const suffix = " [answered]"
-	mark := func(root db.Run) []int64 {
+	mark := func(t *testing.T, root db.Run) []int64 {
 		t.Helper()
 		got, err := s.UnreadSteers(t.Context(), db.UnreadSteersParams{RootID: root.ID})
 		if err != nil {
@@ -130,7 +147,7 @@ func TestASideAnswerUnmarksAfterACancel(t *testing.T) {
 		}
 		return ids
 	}
-	unmark := func(root db.Run, ids []int64) int64 {
+	unmark := func(t *testing.T, root db.Run, ids []int64) int64 {
 		t.Helper()
 		n, err := s.UnannotateSteers(t.Context(), db.UnannotateSteersParams{RootID: root.ID, Ids: ids, Suffix: suffix})
 		if err != nil {
@@ -143,11 +160,11 @@ func TestASideAnswerUnmarksAfterACancel(t *testing.T) {
 		root, child, _ := treeOf(t, s, "flagged")
 		addSteer(t, s, root.ID, "first")
 		addSteer(t, s, child.ID, "second")
-		ids := mark(root)
+		ids := mark(t, root)
 		if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
-		if n := unmark(root, ids); n != 2 {
+		if n := unmark(t, root, ids); n != 2 {
 			t.Errorf("unmarked %d after the cancel, want both", n)
 		}
 		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"first"}) {
@@ -162,14 +179,14 @@ func TestASideAnswerUnmarksAfterACancel(t *testing.T) {
 		root, child, _ := treeOf(t, s, "taken")
 		addSteer(t, s, root.ID, "first")
 		addSteer(t, s, child.ID, "second")
-		ids := mark(root)
+		ids := mark(t, root)
 		if got := takeSteers(t, s, child.ID.String(), child.ID); len(got) != 1 {
 			t.Fatalf("the delegate took %q, want its one", got)
 		}
 		if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
-		if n := unmark(root, ids); n != 1 {
+		if n := unmark(t, root, ids); n != 1 {
 			t.Errorf("unmarked %d, want only the one not taken", n)
 		}
 		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"first"}) {
@@ -180,12 +197,12 @@ func TestASideAnswerUnmarksAfterACancel(t *testing.T) {
 	t.Run("handed up by a cancelled delegate", func(t *testing.T) {
 		root, child, _ := treeOf(t, s, "handed")
 		addSteer(t, s, child.ID, "second")
-		ids := mark(root)
+		ids := mark(t, root)
 		if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
 		endRun(t, s, child.ID, "cancelled")
-		if n := unmark(root, ids); n != 1 {
+		if n := unmark(t, root, ids); n != 1 {
 			t.Errorf("unmarked %d after the hand-up, want the one", n)
 		}
 		if got := steersAt(t, s, *root.Transcript); !slices.Equal(got, []string{"second"}) {
@@ -196,7 +213,7 @@ func TestASideAnswerUnmarksAfterACancel(t *testing.T) {
 	t.Run("dropped with the ended tree", func(t *testing.T) {
 		root, child, _ := treeOf(t, s, "dropped")
 		addSteer(t, s, child.ID, "second")
-		ids := mark(root)
+		ids := mark(t, root)
 		backdateSteers(t, s, child.ID.String(), sentBefore)
 		if _, err := s.RequestRunCancel(t.Context(), root.ID); err != nil {
 			t.Fatalf("cancel: %v", err)
@@ -206,7 +223,7 @@ func TestASideAnswerUnmarksAfterACancel(t *testing.T) {
 		if got := steersAt(t, s, *root.Transcript); len(got) != 0 {
 			t.Fatalf("the ended root holds %q, want its tree's dropped", got)
 		}
-		if n := unmark(root, ids); n != 0 {
+		if n := unmark(t, root, ids); n != 0 {
 			t.Errorf("unmarked %d from a dropped tree, want none", n)
 		}
 	})

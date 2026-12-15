@@ -9,9 +9,9 @@ SET LOCAL lock_timeout = '3s';
 -- (transcriptOf, internal/runtime). A SQL function with a RETURN body is
 -- inlined by the planner, so each query plans as it did with the coalesce
 -- written out.
-CREATE FUNCTION run_steer_key(transcript text, id uuid) RETURNS text
+CREATE FUNCTION run_steer_key(run_transcript text, run_id uuid) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    RETURN coalesce(transcript, id::text);
+    RETURN coalesce(run_transcript, run_id::text);
 
 -- +goose Down
 SET LOCAL lock_timeout = '3s';

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // validateBackgroundDelegates is
@@ -544,8 +545,7 @@ func TestARunParkedWithNothingToWakeItIsListed(t *testing.T) {
 		t.Parallel()
 		s := queryStore(t)
 		root, _ := parentWithAgent(t, s)
-		exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-			waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+		storetest.ParkFor(t, s.pool, root.ID, "delegates")
 
 		ids, err := s.ListParkedWithLostDelegates(t.Context(), 60)
 		if err != nil {

@@ -467,7 +467,7 @@ describe("readerOf", () => {
   it("takes a run whose parent was never shown as top-level", () => {
     expect(ran(frames(started("r5", "ledger", "gone")))?.agent).toBe("ledger");
   });
-  it("ends on a run that is its own parent", () => {
+  it("never starts from, or loops on, a run that is its own parent", () => {
     // Its parent is shown, so it is not top-level, and no other run leads
     // down to it: the walk never starts from it, and cannot go round on it.
     const alone = frames(started("r1", "hub", "r1"));
