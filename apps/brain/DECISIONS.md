@@ -2554,13 +2554,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     "You're next in line…". Only while the run is still queued, once
     (`replies_one_queued_per_run`), in reply to its message, and kicked
     under its own workflow (`reply:<run>:queued`): under the run's, the
-    answer's kick after it would be a repeat and wait for the sweep. Tried
-    once, as a retry would hold the conversation's later replies behind it
-    for the retry's wait; a check that fails is tried three times, and
-    a check not queued at all loses its line, never the run. It is not a
-    `said` event, so it is not one of the tree's replies and the opening line
-    still follows. The count, never a guess at the wait. The retention job
-    prunes the checks with the rest of its batches.
+    answer's kick after it would be a repeat and wait for the sweep. The
+    line is sent once, never retried: a retry would hold the conversation's
+    later replies for its wait, so a failed line holds them only while it is
+    being sent. The check that writes it is retried up to 3 times, a second
+    apart and doubling; a check not queued at all loses its line, never the
+    run. The line is not a `said` event, so it is not one of the tree's
+    replies and the opening line still follows. The count, never a guess at
+    the wait. The retention job prunes the checks with the rest of its
+    batches.
+  - *Which runs.* Only a run that a person's message started, on a channel
+    that can be posted to, whatever its `reply_mode`: a line about a wait is
+    as welcome to a channel that sees only the answer. A follow-up run (one
+    started for messages the run before it never read) has no message of its
+    own to answer, so it says nothing of a queue.
   - *Turned down.* A DBOS queue partition per team: each team gets its own 4,
     so five teams could run 20 at once on a box already short of disk. More
     slots alone: capacity, not fairness, though worth adding when the box

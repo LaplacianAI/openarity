@@ -277,9 +277,9 @@ func TestARunInTheQueueCountsOnlyTheRunsAheadOfIt(t *testing.T) {
 	}
 }
 
-// queuedOnAChannel makes the fixture's run one a person's message on a
-// channel started, still queued in DBOS (no worker), with a job to say so.
-func (f *execFixture) queuedOnAChannel(t *testing.T) (*Job, dbos.Client, *kicks) {
+// channelRun makes the fixture's run one a person's message on a channel
+// started.
+func (f *execFixture) channelRun(t *testing.T) {
 	t.Helper()
 	var session, channel, user, message uuid.UUID
 	f.mustScan(t, `SELECT session_id FROM runs WHERE id = $1`, []any{f.run}, &session)
@@ -290,7 +290,13 @@ func (f *execFixture) queuedOnAChannel(t *testing.T) (*Job, dbos.Client, *kicks)
 	f.mustScan(t, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text)
 		VALUES ($1, $2, $3, 'ext-1', 'status?') RETURNING id`, []any{channel, session, user}, &message)
 	f.mustExec(t, `UPDATE runs SET reply_to_channel = true, message_id = $2 WHERE id = $1`, f.run, message)
+}
 
+// queuedOnAChannel makes the fixture's run a channel run, still queued in
+// DBOS (no worker), with a job to say so.
+func (f *execFixture) queuedOnAChannel(t *testing.T) (*Job, dbos.Client, *kicks) {
+	t.Helper()
+	f.channelRun(t)
 	c := f.dbosClient(t)
 	if err := (runQueue{places: f.store}).put(t.Context(), c, f.run, 0); err != nil {
 		t.Fatalf("enqueue: %v", err)
@@ -456,5 +462,72 @@ func TestACheckNotQueuedLeavesTheRunQueued(t *testing.T) {
 	}
 	if !strings.Contains(logged.String(), "queued check not queued") {
 		t.Errorf("logged %q, want a warning that the check was lost", logged.String())
+	}
+}
+
+// flakyQueued is a store whose queued-line write fails its first fails
+// times, as a store unreachable for a moment does.
+type flakyQueued struct {
+	SweepStore
+	mu    sync.Mutex
+	fails int
+	tries int
+	at    []time.Time // when each try came
+}
+
+func (s *flakyQueued) InsertQueuedReply(ctx context.Context, arg db.InsertQueuedReplyParams) (int64, error) {
+	s.mu.Lock()
+	s.tries++
+	s.at = append(s.at, time.Now())
+	failing := s.tries <= s.fails
+	s.mu.Unlock()
+	if failing {
+		return 0, errors.New("the store is down")
+	}
+	return s.SweepStore.InsertQueuedReply(ctx, arg)
+}
+
+// On a worker: a check whose write fails twice is tried again, a second
+// apart and more, and the third try writes the line.
+func TestACheckThatFailsIsTriedAgain(t *testing.T) {
+	f := newJobFixture(t, nil)
+	f.channelRun(t)
+	// Queued for another version of the app, so this worker leaves it waiting.
+	c := f.dbosClient(t)
+	if _, err := dbos.Enqueue[string](c, RunQueue, RunWorkflow, f.run.String(),
+		dbos.WithEnqueueWorkflowID(workflowID(f.run, 0)), dbos.WithEnqueueApplicationVersion("another")); err != nil {
+		t.Fatalf("Enqueue the run: %v", err)
+	}
+
+	store := &flakyQueued{SweepStore: f.store, fails: 2}
+	d, err := dbos.NewContext(context.WithoutCancel(t.Context()), f.dbosConfig(t, "w1"))
+	if err != nil {
+		t.Fatalf("dbos.NewContext: %v", err)
+	}
+	if _, err := RunJob(f.exec, store, quietLogger()).Register(d); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := d.Launch(); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	t.Cleanup(func() { _ = dbos.Shutdown(d, 5*time.Second) })
+
+	h, err := dbos.Enqueue[string](c, queuedQueue, QueuedWorkflow, f.run.String())
+	if err != nil {
+		t.Fatalf("Enqueue the check: %v", err)
+	}
+	if _, err := h.GetResult(dbos.WithHandleTimeout(callWait)); err != nil {
+		t.Fatalf("the check, after %d tries: %v", store.tries, err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.tries != 3 {
+		t.Fatalf("written on try %d, want the third", store.tries)
+	}
+	if gap := store.at[1].Sub(store.at[0]); gap < queuedRetryAfter {
+		t.Errorf("tried again %v after the first failure, want %v at least: a blip, not a moment", gap, queuedRetryAfter)
+	}
+	if texts, _ := f.queuedReplies(t); len(texts) != 1 {
+		t.Errorf("queued lines %q, want the one the third try wrote", texts)
 	}
 }

@@ -353,6 +353,26 @@ func TestARefusedReplyIsRetriedLaterEachTime(t *testing.T) {
 	}
 }
 
+// A queued line that fails its first and only attempt is given up, never
+// retried: a retry would hold the conversation's opening and answer behind
+// it for the retry's wait.
+func TestAQueuedLineThatFailsIsGivenUpAtOnce(t *testing.T) {
+	t.Parallel()
+
+	s := newSending(t)
+	rcv := newReceiver(t, http.StatusServiceUnavailable)
+	row := due(rcv.URL, 1)
+	row.Kind = "queued"
+	s.store.due = []db.ClaimDueRepliesRow{row}
+	if _, err := s.sender.Drain(t.Context()); err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	if len(s.store.gaveUp) != 1 || len(s.store.retried) != 0 {
+		t.Errorf("a queued line's first failure: gave up %d, retried %d; want given up at once",
+			len(s.store.gaveUp), len(s.store.retried))
+	}
+}
+
 // The last attempt's failure is the end: failed, logged, and never the text.
 func TestTheLastFailedAttemptGivesUp(t *testing.T) {
 	t.Parallel()

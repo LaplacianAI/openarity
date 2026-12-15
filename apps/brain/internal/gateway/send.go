@@ -302,8 +302,8 @@ func replyID(row db.ClaimDueRepliesRow) (string, int32) {
 		// behind it for hours.
 		return run + ":file:" + strconv.FormatInt(row.ID, 10), eventAttempts
 	case row.Kind == "queued":
-		// Once: a line that cannot go is given up, never retried behind the
-		// opening and the answer (queuedAttempts).
+		// Once: a line that cannot go is given up, so the opening and the
+		// answer behind it never wait for a retry (queuedAttempts).
 		return run + ":queued", queuedAttempts
 	default:
 		return run + ":" + row.Kind + ":" + strconv.FormatInt(row.ID, 10), replyAttempts
