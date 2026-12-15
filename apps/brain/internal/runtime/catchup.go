@@ -29,7 +29,8 @@ const (
 	// posts, the newest; the rest are counted and named for history.
 	catchUpRows = 400
 	// participantsWindow is how far back "lately" is for who is here: the
-	// conversation's newest 5,000 stream numbers (messages, posts and events).
+	// conversation's newest stream numbers, this many (messages, posts and
+	// events).
 	participantsWindow = 5000
 	// participantPerson and participantAgent are the kinds the Participants
 	// query gives.
@@ -202,15 +203,20 @@ func participantsText(who []db.ParticipantsRow) string {
 }
 
 // participantName is how one participant is named: a person by
-// db.PersonName, an agent on one line, this run's own "(you)".
+// db.PersonName, an agent by db.AgentName, this run's own "(you)". Another
+// agent whose name reads as this one's form, "... (you)", is marked
+// "(agent)", as its lines are, so it never reads as this run's agent.
 func participantName(w db.ParticipantsRow) string {
+	name := db.AgentName(w.Name)
 	switch {
 	case w.Kind == participantPerson:
 		return db.PersonName(w.Name)
 	case w.Mine:
-		return db.AgentName(w.Name) + " (you)"
+		return name + " (you)"
+	case strings.HasSuffix(db.ReadsAs(name), "(you)"):
+		return name + " (agent)"
 	}
-	return db.AgentName(w.Name)
+	return name
 }
 
 // plural is n of a thing, by its word for one or for many.

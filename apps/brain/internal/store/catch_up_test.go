@@ -368,6 +368,69 @@ func TestACatchUpLeavesOutPostsAfterTheRunWasMade(t *testing.T) {
 	}
 }
 
+// The window is closed at the previous run's making and open at this run's:
+// a line made the moment the previous run was is this catch-up's, one made
+// the moment this run was is not, and a microsecond either side of each
+// falls as it should, a message by when it was received and a post by when
+// it was made.
+func TestACatchUpWindowsToTheMicrosecond(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	prev := createRun(t, s, f.runFixture)
+	worked(t, s, prev.ID, "w1")
+	f.ended(t, s, prev, "w1", "succeeded", "done")
+	other := beside(t, s, f.runFixture)
+	claim(t, s, other.ID, "w2")
+	edges := map[string]string{
+		"before prev": "-1 microsecond", "at prev": "0", "after prev": "1 microsecond",
+		"before run": "1 hour - 1 microsecond", "at run": "1 hour", "after run": "1 hour 1 microsecond",
+	}
+	for edge := range edges {
+		f.sayAs(t, s, "Priya", "", "m "+edge)
+		posted(t, s, other, "w2", "said", "p "+edge)
+	}
+	next := createRun(t, s, f.runFixture)
+
+	const t0 = "2030-01-01 00:00:00+00"
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET created_at = $2::timestamptz WHERE id = $1`, prev.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET created_at = $2::timestamptz + interval '1 hour' WHERE id = $1`, next.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	for edge, off := range edges {
+		if _, err := s.pool.Exec(t.Context(), `UPDATE messages SET received_at = $2::timestamptz + $3::interval WHERE session_id = $1 AND text = 'm ' || $4`, f.session, t0, off, edge); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(t.Context(), `UPDATE posts SET created_at = $2::timestamptz + $3::interval WHERE session_id = $1 AND text = 'p ' || $4`, f.session, t0, off, edge); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, total := catchUpOf(t, s, next.ID)
+	slices.Sort(got)
+	want := []string{
+		other.AgentName + ": p after prev", other.AgentName + ": p at prev", other.AgentName + ": p before run",
+		"Priya: m after prev", "Priya: m at prev", "Priya: m before run",
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) || total != 6 {
+		t.Errorf("catch-up = %q (total %d), want %q", got, total, want)
+	}
+}
+
+// A run that is not there has no catch-up, and asking is no error.
+func TestACatchUpOfNoRunIsNothing(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	if got, total := catchUpOf(t, s, uuid.New()); len(got) != 0 || total != 0 {
+		t.Errorf("catch-up = %q (total %d), want nothing", got, total)
+	}
+}
+
 // At most 400 rows come back, the newest, and total says how many there are.
 func TestACatchUpReturnsTheNewest400AndHowManyThereAre(t *testing.T) {
 	t.Parallel()

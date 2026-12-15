@@ -120,8 +120,9 @@ LEFT JOIN messages m ON m.id = c.message_id
 LEFT JOIN runs taker ON taker.id = m.consumed_by
 WHERE c.session_seq IS NOT NULL
   -- The window's ends are values too, not me's column, so the planner reads
-  -- them as a range on the session's (session_id, received_at) index, in a
-  -- generic plan as in a custom one, instead of reading every message.
+  -- the messages' half as a range on messages_session_received_idx, in a
+  -- generic plan as in a custom one, instead of reading every message. Posts
+  -- have no such index; theirs is filtered within the session's posts.
   AND c.at >= (SELECT coalesce(max(created_at), '-infinity'::timestamptz) FROM prev)
   AND c.at < (SELECT r.created_at FROM runs r WHERE r.id = $1::uuid)
   AND (c.message_id IS NULL OR (

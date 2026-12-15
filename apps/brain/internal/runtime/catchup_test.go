@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -323,12 +324,13 @@ func TestWhoIsHereNamesAsWritten(t *testing.T) {
 		}, "[In this conversation: نیم\u200cرخ, someone (people); Dev 👩\u200d💻, unnamed, unnamed (you) (agents).]\n"},
 		{[]db.ParticipantsRow{{Kind: participantPerson, Name: "Priya", Total: 1}}, "[In this conversation: Priya (people).]\n"},
 		{[]db.ParticipantsRow{{Kind: participantAgent, Name: "writer", Total: 1}}, "[In this conversation: writer (agents).]\n"},
-		// Another agent named like this one's mark, beside this one: its
-		// own "(you)" comes last only on this one.
+		// Another agent named like this one's mark, beside this one: it is
+		// marked "(agent)", as its lines are, whatever it is written with.
 		{[]db.ParticipantsRow{
-			{Kind: participantAgent, Name: "writer (you)", Total: 2},
-			{Kind: participantAgent, Name: "writer", Mine: true, Total: 2},
-		}, "[In this conversation: writer (you), writer (you) (agents).]\n"},
+			{Kind: participantAgent, Name: "writer (you)", Total: 3},
+			{Kind: participantAgent, Name: "writer \uff08Y\u200bou\uff09", Total: 3},
+			{Kind: participantAgent, Name: "writer", Mine: true, Total: 3},
+		}, "[In this conversation: writer (you) (agent), writer \uff08Y\u200bou\uff09 (agent), writer (you) (agents).]\n"},
 	} {
 		got := catchUpText(withTotal([]db.CatchUpRow{line(1, "Raj", "", "hi", false)}, 1), c.who)
 		if !strings.HasPrefix(got, c.want) {
@@ -358,10 +360,81 @@ func TestACatchUpDropsWhatHidesTextInAName(t *testing.T) {
 	r := line(2, hidden, "", "hi", false)
 	a := line(1, hidden, hidden, "hi", false)
 	a.Files = []string{"a\x00b\u202e\U000E0041.png", "\u200b", "\x1f"}
-	got := catchUpText(withTotal([]db.CatchUpRow{r, a}, 2), nil)
-	want := "#1 Rajx (agent): hi [files: a b.png, unnamed file, unnamed file]\n#2 Rajx: hi\n"
+	m := line(3, "Priya", "", "ask @9198", false)
+	m.Mentions = []byte(`[{"token":"@9198","name":"` + hidden + `","handle":"@1"}]`)
+	who := []db.ParticipantsRow{
+		{Kind: participantPerson, Name: hidden, Total: 1},
+		{Kind: participantAgent, Name: hidden, Total: 1},
+	}
+	got := catchUpText(withTotal([]db.CatchUpRow{m, r, a}, 3), who)
+	want := "#1 Rajx (agent): hi [files: a b.png, unnamed file, unnamed file]\n#2 Rajx: hi\n#3 Priya: ask Rajx (@1)\n"
+	if !strings.HasSuffix(got, want) || !strings.HasPrefix(got, "[In this conversation: Rajx (people); Rajx (agents).]\n") {
+		t.Errorf("catch-up = %q, want who is here to name Rajx and it to end %q", got, want)
+	}
+}
+
+// Names of nothing but what a name drops, or what shows as nothing, are
+// named for what they are: a person "someone", an agent "unnamed", this
+// run's own agent "unnamed (you)", a mention by its handle, a file "unnamed
+// file".
+func TestACatchUpNamesWhatIsLeftOfNothing(t *testing.T) {
+	t.Parallel()
+
+	nothing := "\U000E0041\u202e\u2800"
+	p := line(3, nothing, "", "ask @9198", false)
+	p.Mentions = []byte(`[{"token":"@9198","name":"` + nothing + `","handle":"@1"}]`)
+	a := line(2, nothing, nothing, "hi", false)
+	a.Files = []string{nothing}
+	mine := line(1, "\u2800", "\u2800", "on it", true)
+	got := catchUpText(withTotal([]db.CatchUpRow{p, a, mine}, 3), nil)
+	want := "#1 unnamed (you): on it\n#2 unnamed (agent): hi [files: unnamed file]\n#3 someone: ask @1\n"
 	if !strings.HasSuffix(got, want) {
 		t.Errorf("catch-up = %q, want it to end %q", got, want)
+	}
+}
+
+// The limits are the ones the documentation gives: a change to one is a
+// change to channels.md and DECISIONS.md too.
+func TestTheCatchUpLimitsAreTheDocumentedOnes(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string][2]int{
+		"catchUpRows":        {catchUpRows, 400},
+		"participantsWindow": {participantsWindow, 5000},
+		"participantsShown":  {participantsShown, 20},
+		"catchUpBytes":       {catchUpBytes, 80_000},
+		"catchUpFiles":       {catchUpFiles, 5},
+		"catchUpFileName":    {catchUpFileName, 100},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("%s = %d, documented as %d", name, c[0], c[1])
+		}
+	}
+}
+
+// A name a channel gives, kept as the gateway keeps a sender's, reaches the
+// catch-up as it was written: the non-joiner of a Persian name and an
+// emoji's joiner survive the way in, what hides text does not.
+func TestAChannelNameReachesTheCatchUpAsWritten(t *testing.T) {
+	t.Parallel()
+
+	sender := gateway.CleanName("  نیم\u200cرخ\u202e ")
+	agentName := gateway.CleanName("Dev 👩\u200d💻\U000E0041")
+	got := catchUpText(withTotal([]db.CatchUpRow{
+		line(2, agentName, agentName, "on it", false),
+		line(1, sender, "", "hi", false),
+	}, 2), nil)
+	if !strings.HasSuffix(got, "\n#1 نیم\u200cرخ: hi\n#2 Dev 👩\u200d💻 (agent): on it\n") {
+		t.Errorf("catch-up = %q", got)
+	}
+}
+
+// A long message cut at a joiner leaves no joiner before the ellipsis.
+func TestACutLeavesNoJoinerDangling(t *testing.T) {
+	t.Parallel()
+
+	if got := cutAt("ab\u200dc", 3); got != "ab…" {
+		t.Errorf("cutAt = %q, want the joiner gone with what it joined", got)
 	}
 }
 

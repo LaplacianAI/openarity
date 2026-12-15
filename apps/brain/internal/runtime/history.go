@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -215,10 +216,12 @@ func rowAt(rows []db.ListSessionHistoryRow, n int64) time.Time {
 	return time.Time{}
 }
 
-// cutAt cuts text at n characters, on a character, saying it was cut.
+// cutAt cuts text at n characters, on a character, saying it was cut. A
+// joiner the cut left with nothing after it to join goes too, so it joins
+// nothing to the ellipsis.
 func cutAt(text string, n int) string {
 	if utf8.RuneCountInString(text) <= n {
 		return text
 	}
-	return string([]rune(text)[:n]) + "…"
+	return strings.TrimRight(string([]rune(text)[:n]), "\u200d") + "…"
 }

@@ -271,26 +271,57 @@ func TestCleanNameRemovesControlCharacters(t *testing.T) {
 
 // U+202E reverses everything after it, so "alice‮" can be made to render
 // as a name already in the approved list. An admin reading the row cannot see
-// the difference; the bytes are what decide, and they are not the same.
-func TestCleanNameRemovesBidiOverrides(t *testing.T) {
+// the difference; the bytes are what decide, and they are not the same. A tag
+// character spells letters nobody sees.
+func TestCleanNameRemovesWhatHidesText(t *testing.T) {
 	t.Parallel()
 
 	for name, raw := range map[string]string{
 		"right-to-left override": "alice\u202egnitekram",
 		"left-to-right override": "alice\u202dsomething",
-		"zero width space":       "al\u200bice",
-		"zero width joiner":      "al\u200dice",
+		"right-to-left isolate":  "alice\u2067gnitekram",
+		"tag characters":         "alice\U000E0069\U000E0067\U000E006E",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			got := CleanName(raw)
-			for _, r := range []rune{'\u202e', '\u202d', '\u200b', '\u200d'} {
-				if strings.ContainsRune(got, r) {
+			for _, r := range got {
+				if (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || (r >= 0xe0000 && r <= 0xe007f) {
 					t.Errorf("CleanName(%q) = %q, which still holds %U", raw, got, r)
 				}
 			}
 		})
+	}
+}
+
+// A name keeps the joiners and selectors it is written with: a Persian name
+// its non-joiner, an emoji its joiner and its selector. Nothing a stranger
+// gains by them: a display name is not who they are (their ref is), and the
+// same name can be written plainly.
+func TestCleanNameKeepsHowANameIsWritten(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{"نیم\u200cرخ", "Dev 👩\u200d💻", "Asha \u2764\ufe0f", "葛\U000E0100城"} {
+		if got := CleanName(raw); got != raw {
+			t.Errorf("CleanName(%q) = %q, want it as written", raw, got)
+		}
+	}
+}
+
+// A name of nothing that shows is no name, and a cut never leaves a joiner
+// with nothing to join.
+func TestCleanNameOfNothingShownIsEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{"\u200b", "\u200d\u200c", "\u2800", "\U000E0041\u202e"} {
+		if got := CleanName(raw); got != "" {
+			t.Errorf("CleanName(%q) = %q, want empty", raw, got)
+		}
+	}
+	long := strings.Repeat("a", displayNameMax-1) + "\u200d💻"
+	if got := CleanName(long); got != strings.Repeat("a", displayNameMax-1) {
+		t.Errorf("CleanName cut to %q, want the joiner gone with what it joined", got)
 	}
 }
 

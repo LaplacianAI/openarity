@@ -687,29 +687,35 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   `transcript_from`, before its first message, so a crash between the two
   writes it once. Every top-level run starts with a catch-up
   (`runtime/catchup.go`, the `CatchUp` and `Participants` queries): who is in
-  the conversation lately (its newest 5,000 stream numbers,
-  `participantsWindow`), at most 20 people and 20 agents (`participantsShown`)
-  and then how many more, then what was said there since its agent's previous
-  run on its transcript that started was made (one cancelled while queued read
-  nothing), until it was made, read from the `conversation` view, so people's
-  messages and every agent's posts, numbered, its own agent's marked by
-  `run_agent`. Of that, what the previous run read is in its transcript and
-  left out: messages a run on the transcript took, and posts of a tree whose
-  root is on it (the run's own on a resume included). Chatter that asked
-  nobody, other agents' posts while it worked, and messages a cancelled run
-  took (the cancel ends them unread; one it read before it stopped is shown
-  again) stay, which a cursor at its last event would have skipped. The
-  window's ends are times, and a row's is when its transaction began: one
-  begun before a run was made and committed after its catch-up was read is in
-  no catch-up, only in `history`. The newest are kept up to 400 lines
-  (messages and posts, `catchUpRows`) and 80,000 bytes (`catchUpBytes`) and
-  the rest named as `history(before=n)`; its own message and any that came
-  after it was made (they reach it as steers) are left out, and a delegate
-  gets none, its brief being its input. Only lines the brain writes start with
-  `#` or `[`: a message's line breaks are indented, and names and file names
-  are kept on one line (`db.Name`: whitespace and control characters fold to
-  one space, tag characters and direction overrides are dropped, joiners and
-  selectors stay), `someone`, `unnamed` or `unnamed file` when nothing of one
+  the conversation lately (its newest `participantsWindow` stream numbers), at
+  most `participantsShown` people and as many agents, then how many more,
+  another agent named like this one's `(you)` marked `(agent)`, then what was
+  said there since its agent's previous run on its transcript that started was
+  made (one cancelled while queued read nothing), until it was made, read from
+  the `conversation` view, so people's messages and every agent's posts,
+  numbered, its own agent's marked by `run_agent`. Of that, what the previous
+  run read is in its transcript and left out: messages a run on the transcript
+  took, and posts of a tree whose root is on it (the run's own on a resume
+  included). Chatter that asked nobody, other agents' posts while it worked,
+  and messages a cancelled run took (the cancel ends them unread; one it read
+  before it stopped is shown again) stay, which a cursor at its last event
+  would have skipped. The window's ends are times, and a row's is when its
+  transaction began: one begun before a run was made and committed after its
+  catch-up was read is in no catch-up, only in `history`. Both ends are scalar
+  subqueries, not the run's row joined, so the planner bounds the messages'
+  `(session_id, received_at)` index with them in a generic plan too: on
+  100,000 messages a catch-up after a previous run read in 6-11 ms against 950
+  ms (PR #442), the three lookups of the run's row costing nothing beside
+  that. Posts have no such index and filter by time within the session's
+  posts. The newest are kept up to `catchUpRows` lines (messages and posts)
+  and `catchUpBytes` bytes and the rest named as `history(before=n)`; its own
+  message and any that came after it was made (they reach it as steers) are
+  left out, and a delegate gets none, its brief being its input. Only lines
+  the brain writes start with `#` or `[`: a message's line breaks are
+  indented, and names and file names are kept on one line (`db.Name`:
+  whitespace and control characters fold to one space, tag characters and
+  direction overrides are dropped, joiners and selectors stay, one selector to
+  a character), `someone`, `unnamed` or `unnamed file` when nothing of one
   shows, and a person's marked when it reads as `you`, `(you)` or `(agent)`
   (`db.PersonName`, by its letters, digits and brackets after NFKC, so no
   invisible character or lookalike bracket hides the form; letters of another
@@ -721,7 +727,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   and its top-level runs' answers, by `session_seq`, bound to the session when
   the run is built and to the top-level run alone. A message keeps its
   sender's cleaned display name (`messages.sender_name`), so a group read back
-  has speakers.
+  has speakers: `gateway.CleanName` is a `db.Name` too, so a name a channel
+  gives keeps its joiners and selectors from the way in, and a mention's name
+  is shown through `db.Name` however old its row. What a mention's name is
+  checked as, a number or `you`, ignores what shows as nothing.
 
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an

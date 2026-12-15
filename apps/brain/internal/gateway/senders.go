@@ -58,22 +58,26 @@ func ResolveSender(
 	return uuid.Nil, false, nil
 }
 
+// CleanName is a name as a channel gives it, a sender's or a mention's,
+// made one to keep and show: what does not decode made a space, then a
+// db.Name, so it is on one line and holds nothing that hides text while a
+// joiner or a selector it is written with stays (a Persian "نیم‌رخ" keeps its
+// non-joiner); empty when nothing of it shows; at most displayNameMax
+// characters, never ending in a joiner the cut left with nothing to join.
 func CleanName(raw string) string {
-	cleaned := strings.Map(func(r rune) rune {
-		switch {
-		case r == utf8.RuneError:
+	cleaned := db.Name(strings.Map(func(r rune) rune {
+		if r == utf8.RuneError {
 			return ' '
-		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
-			return ' '
-		default:
-			return r
 		}
-	}, raw)
-
-	cleaned = strings.Join(strings.Fields(cleaned), " ")
-
+		return r
+	}, raw))
+	if db.Blank(cleaned) {
+		return ""
+	}
 	if utf8.RuneCountInString(cleaned) > displayNameMax {
-		cleaned = string([]rune(cleaned)[:displayNameMax])
+		cleaned = strings.TrimRightFunc(string([]rune(cleaned)[:displayNameMax]), func(r rune) bool {
+			return unicode.IsSpace(r) || r == '\u200d'
+		})
 	}
 	return cleaned
 }

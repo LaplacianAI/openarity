@@ -48,19 +48,42 @@ func AgentName(name string) string {
 }
 
 // Name is a name, a person's, an agent's or a file's, as it is shown in a
-// line the model reads: on one line (OneLine), and without the characters
-// that have no place in a name and can hide text in it, the tag characters
-// U+E0000 to U+E007F, which spell letters a reader cannot see, and the
-// overrides and isolates that reorder how text is drawn (U+202A to U+202E,
-// U+2066 to U+2069). A joiner or a selector stays: it is part of how a word
-// or an emoji is written.
+// line the model reads: on one line (OneLine), without what hidesText says
+// has no place in a name, and with one variation selector at most after a
+// character, as a sequence is written: one says how its character is drawn,
+// and the rest of a run shows as nothing and could carry anything. A joiner
+// or a selector otherwise stays: it is part of how a word or an emoji is
+// written.
 func Name(text string) string {
-	return OneLine(strings.Map(func(r rune) rune {
-		if (r >= 0xE0000 && r <= 0xE007F) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
-			return -1
+	var b strings.Builder
+	afterSelector := false
+	for _, r := range text {
+		selector := unicode.Is(unicode.Variation_Selector, r)
+		if hidesText(r) || (selector && afterSelector) {
+			continue
 		}
-		return r
-	}, text))
+		afterSelector = selector
+		b.WriteRune(r)
+	}
+	return OneLine(b.String())
+}
+
+// tagCharacters spell letters a reader cannot see (U+E0000 to U+E007F).
+var tagCharacters = &unicode.RangeTable{R32: []unicode.Range32{{Lo: 0xE0000, Hi: 0xE007F, Stride: 1}}}
+
+// directionControls are the embeddings, overrides and isolates that reorder
+// how the text after them is drawn (U+202A to U+202E, U+2066 to U+2069). The
+// marks U+200E and U+200F are not among them: they reorder nothing, and a
+// name written right to left may need them.
+var directionControls = &unicode.RangeTable{R16: []unicode.Range16{
+	{Lo: 0x202A, Hi: 0x202E, Stride: 1},
+	{Lo: 0x2066, Hi: 0x2069, Stride: 1},
+}}
+
+// hidesText is whether a character has no place in a name and can hide text
+// in it: a tag character or a direction control.
+func hidesText(r rune) bool {
+	return unicode.Is(tagCharacters, r) || unicode.Is(directionControls, r)
 }
 
 // PersonName is a person's name as an agent reading the conversation is
@@ -75,21 +98,22 @@ func PersonName(who string) string {
 	if Blank(who) {
 		return "someone"
 	}
-	if reads := readsAs(who); reads == "you" || strings.HasSuffix(reads, "(you)") || strings.HasSuffix(reads, "(agent)") {
+	if reads := ReadsAs(who); reads == "you" || strings.HasSuffix(reads, "(you)") || strings.HasSuffix(reads, "(agent)") {
 		return who + " (a person)"
 	}
 	return who
 }
 
-// readsAs is what a name reads as, to compare with the forms an agent is
-// shown as: without what shows as nothing, lookalikes made plain by NFKC (a
-// fullwidth "（you）"), lower case, and only its letters, digits and
-// brackets, so no mark, blank, filler or space sits between them. Letters of
+// ReadsAs is what a name reads as, to compare with the forms an agent or a
+// mention is shown as ("you", "... (you)", "... (agent)"): without what
+// shows as nothing, lookalikes made plain by NFKC (a fullwidth "（you）"),
+// lower case, and only its letters, digits and brackets, so no mark, blank,
+// filler or space sits between them. Letters of
 // other scripts that look like Latin ones (a Cyrillic "у") are still other
 // letters.
-func readsAs(name string) string {
+func ReadsAs(name string) string {
 	return strings.Map(func(r rune) rune {
-		if !invisible(r) && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '(' || r == ')') {
+		if !Invisible(r) && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '(' || r == ')') {
 			return r
 		}
 		return -1
@@ -99,16 +123,17 @@ func readsAs(name string) string {
 // Blank is whether nothing of a text shows: it is empty, or only spaces and
 // characters that show as nothing.
 func Blank(text string) bool {
-	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || invisible(r) }) == ""
+	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || Invisible(r) }) == ""
 }
 
-// invisible is whether a character shows as nothing: a format character
+// Invisible is whether a character shows as nothing: a format character
 // (a zero-width space, a direction mark), a variation selector, or another
 // that Unicode says to ignore when drawing (a filler, a combining joiner),
 // or the blank Braille pattern, which draws as a space.
 // Text keeps them, since a joiner or a selector is part of how a word or an
-// emoji is written; only what a name is compared as leaves them out.
-func invisible(r rune) bool {
+// emoji is written; only what a name is compared or checked as leaves them
+// out.
+func Invisible(r rune) bool {
 	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) ||
 		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == '\u2800'
 }

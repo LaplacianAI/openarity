@@ -214,6 +214,38 @@ func TestANameThatHoldsANumberOrPosesAsYouIsNoName(t *testing.T) {
 	}
 }
 
+// What shows as nothing, and a mark drawn on a digit, neither splits a
+// number nor makes "you" another word: a name kept with its joiners still
+// cannot carry a number in or pose as the account.
+func TestANameKeptAsWrittenStillCannotHoldANumberOrPoseAsYou(t *testing.T) {
+	for _, name := range []string{
+		"Asha 98765\u200b43210", "Asha 98765\u200d43210", "Asha 9\ufe0f8765 43210",
+		"Asha 98765\u0301 43210", "Asha 98765\u2060 43210",
+		"Y\u200bou", "y\u200do\u200du", "\uff39\uff4f\uff55", "(you)",
+	} {
+		if got := Keep("@1001", []Named{{Token: "@1001", Name: name}}); len(got) != 1 || got[0].Name != "" {
+			t.Errorf("Keep(%q) = %+v, want no name", name, got)
+		}
+	}
+	for _, name := range []string{"نیم\u200cرخ", "Dev 👩\u200d💻", "Agent 007", "Yousef"} {
+		if got := Keep("@1001", []Named{{Token: "@1001", Name: name}}); len(got) != 1 || got[0].Name != name {
+			t.Errorf("Keep(%q) = %+v, want the name as written", name, got)
+		}
+	}
+}
+
+// A mention is shown by its name as db.Name has it, whenever it was kept:
+// nothing in it that hides text, and by its handle when nothing of it shows.
+func TestAMentionsNameIsShownWithNothingHidden(t *testing.T) {
+	kept := Mentions{
+		{Token: "@1001", Name: "Raj\U000E0069\u202ex", Handle: "@1"},
+		{Token: "@1002", Name: "\U000E0041\u2800", Handle: "@2"},
+	}
+	if got := Show("@1001 @1002", kept); got != "Rajx (@1) @2" {
+		t.Errorf("Show = %q", got)
+	}
+}
+
 // Keep reads no more than readMax mentions of one message.
 func TestKeepReadsABoundedNumberOfMentions(t *testing.T) {
 	var named []Named
