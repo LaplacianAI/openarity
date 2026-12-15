@@ -211,7 +211,7 @@ ORDER BY r.finished_at DESC
 LIMIT sqlc.arg('page_size');
 
 -- A top-level run's catch-up: what was said in its conversation since its
--- agent last worked there, newest first, at most 400 rows; total is how many
+-- agent last worked there, newest first, at most max_rows rows; total is how many
 -- there are, not only those returned. In short, a row is kept when it is in
 -- the window and the previous run did not read it: not taken by a run on the
 -- transcript, and not posted by a tree whose root is on it.
@@ -277,14 +277,15 @@ WHERE c.session_seq IS NOT NULL
              OR coalesce(taker.transcript, taker.id::text) <> me.reads)))
   AND (c.run_id IS NULL OR coalesce(root.transcript, root.id::text) IS DISTINCT FROM me.reads)
 ORDER BY c.session_seq DESC
-LIMIT 400;
+LIMIT sqlc.arg('max_rows');
 
 -- Who is in a run's conversation lately: the people who wrote and the agents
--- that posted within its newest 5,000 stream numbers (sessions.event_seq is
+-- that posted within its newest window stream numbers (sessions.event_seq is
 -- the last given out), each kind newest first, at most per_kind of each.
 -- Bounded by a range the session's indexes read, so a long conversation
--- costs what a short one does. An agent is known by run_agent, named as its newest post names it;
--- mine is the run's own agent. total is how many of that kind there are.
+-- costs what a short one does. An agent is known by run_agent, named as its
+-- newest post names it; mine is the run's own agent. total is how many of
+-- that kind there are.
 -- name: Participants :many
 WITH me AS (
     SELECT r.session_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
@@ -293,7 +294,7 @@ WITH me AS (
     SELECT c.session_seq, c.at, c.agent, c.who, c.run_id
     FROM conversation c
     WHERE c.session_id = (SELECT r.session_id FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
-      AND c.session_seq > (SELECT ss.event_seq - 5000 FROM runs r JOIN sessions ss ON ss.id = r.session_id
+      AND c.session_seq > (SELECT ss.event_seq - sqlc.arg('window')::bigint FROM runs r JOIN sessions ss ON ss.id = r.session_id
                            WHERE r.id = sqlc.arg('run_id')::uuid)
 ), people AS (
     SELECT 'person'::text AS kind, r.who AS name, false AS mine, max(r.at) AS last

@@ -749,7 +749,7 @@ func TestAnAnswerTappedOrTypedIsKeptOutOfTheConversation(t *testing.T) {
 		VALUES ($1, $2, $3, $1, 'hub', 'and now?', true, true, $4)`, next, w.team, w.session, w.user); err != nil {
 		t.Fatal(err)
 	}
-	since, err := w.store.CatchUp(ctx, next)
+	since, err := w.store.CatchUp(ctx, db.CatchUpParams{RunID: next, MaxRows: 400})
 	if err != nil {
 		t.Fatalf("CatchUp: %v", err)
 	}

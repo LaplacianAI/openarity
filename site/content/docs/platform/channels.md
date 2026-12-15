@@ -342,10 +342,10 @@ how many more) and what was said there since its agent's last run began that
 the run never read: people's messages, in a group the many that started no
 run, and what other agents posted, each numbered and with who said it. A
 message is shown up to 2,000 characters. The newest are kept, at most 400
-messages and about 80,000 bytes in all (20,000 tokens or so), and the rest
-are named for the `history` tool to read. An agent new to the conversation,
-such as a hub the team has just changed to, is caught up the same way, newest
-first, from the start.
+lines (messages and posts) and about 80,000 bytes in all (20,000 tokens or
+so), and the rest are named for the `history` tool to read. An agent new to
+the conversation, such as a hub the team has just changed to, is caught up the
+same way, newest first, from the start.
 
 To go further back, the run reads the conversation with its `history` tool:
 what people wrote and what the bot answered, oldest first, a page at a time

@@ -25,6 +25,12 @@ const (
 	// participantsShown is how many people, and how many agents, a catch-up
 	// names before "and N more".
 	participantsShown = 20
+	// catchUpRows is how many lines a catch-up reads at most, messages and
+	// posts, the newest; the rest are counted and named for history.
+	catchUpRows = 400
+	// participantsWindow is how far back "lately" is for who is here: the
+	// conversation's newest 5,000 stream numbers (messages, posts and events).
+	participantsWindow = 5000
 	// participantPerson and participantAgent are the kinds the Participants
 	// query gives.
 	participantPerson = "person"
@@ -40,7 +46,7 @@ const (
 // catchUpStore is what a catch-up is read from: the conversation view, so it
 // holds what people wrote and what every agent posted.
 type catchUpStore interface {
-	CatchUp(ctx context.Context, runID uuid.UUID) ([]db.CatchUpRow, error)
+	CatchUp(ctx context.Context, arg db.CatchUpParams) ([]db.CatchUpRow, error)
 	Participants(ctx context.Context, arg db.ParticipantsParams) ([]db.ParticipantsRow, error)
 }
 
@@ -65,14 +71,14 @@ func withCatchUpRule(system []agent.Content) []agent.Content {
 // oldest first and numbered, the newest kept when it does not all fit and the
 // rest named for history. Empty when nothing was said since.
 func catchUp(ctx context.Context, s catchUpStore, runID uuid.UUID) (string, error) {
-	rows, err := s.CatchUp(ctx, runID)
+	rows, err := s.CatchUp(ctx, db.CatchUpParams{RunID: runID, MaxRows: catchUpRows})
 	if err != nil {
 		return "", fmt.Errorf("reading what run %s's conversation said since its agent last worked there: %w", runID, err)
 	}
 	if len(rows) == 0 {
 		return "", nil
 	}
-	who, err := s.Participants(ctx, db.ParticipantsParams{RunID: runID, PerKind: participantsShown})
+	who, err := s.Participants(ctx, db.ParticipantsParams{RunID: runID, PerKind: participantsShown, Window: participantsWindow})
 	if err != nil {
 		return "", fmt.Errorf("reading who is in run %s's conversation: %w", runID, err)
 	}
@@ -120,8 +126,10 @@ func catchUpHeader(total, shown, oldest int64) string {
 }
 
 // lineBreaks makes every kind of line break a "\n".
+// The separators U+001C to U+001E are among them: Python's splitlines
+// breaks a line at each.
 var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n",
-	"\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+	"\x1c", "\n", "\x1d", "\n", "\x1e", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
 
 // indented keeps a message's line breaks, every kind of them, as indented
 // continuation lines of its own line. It comes before the message is cut, so
@@ -154,9 +162,9 @@ func fileNames(files []string) string {
 func catchUpSpeaker(r db.CatchUpRow) string {
 	switch {
 	case r.Agent != "" && r.Mine:
-		return db.OneLine(r.Agent) + " (you)"
+		return agentName(r.Agent) + " (you)"
 	case r.Agent != "":
-		return db.OneLine(r.Agent) + " (agent)"
+		return agentName(r.Agent) + " (agent)"
 	}
 	return db.PersonName(r.Who)
 }
@@ -169,10 +177,13 @@ func participantsText(who []db.ParticipantsRow) string {
 		var names []string
 		var total int64
 		for _, w := range who {
-			if w.Kind == kind.kind {
-				names = append(names, participantName(w))
+			if w.Kind != kind.kind {
+				continue
+			}
+			if names == nil {
 				total = w.Total
 			}
+			names = append(names, participantName(w))
 		}
 		if len(names) == 0 {
 			continue
@@ -193,9 +204,18 @@ func participantName(w db.ParticipantsRow) string {
 	case w.Kind == participantPerson:
 		return db.PersonName(w.Name)
 	case w.Mine:
-		return db.OneLine(w.Name) + " (you)"
+		return agentName(w.Name) + " (you)"
 	}
-	return db.OneLine(w.Name)
+	return agentName(w.Name)
+}
+
+// agentName is an agent's name on one line, and "unnamed" when nothing of it
+// shows, so a line never reads as one with no speaker.
+func agentName(name string) string {
+	if name = db.OneLine(name); !db.Blank(name) {
+		return name
+	}
+	return "unnamed"
 }
 
 // plural is n of a thing, plural unless one.

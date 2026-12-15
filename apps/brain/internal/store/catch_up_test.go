@@ -13,7 +13,7 @@ import (
 
 func catchUpOf(t *testing.T, s *Store, run uuid.UUID) ([]string, int64) {
 	t.Helper()
-	rows, err := s.CatchUp(t.Context(), run)
+	rows, err := s.CatchUp(t.Context(), db.CatchUpParams{RunID: run, MaxRows: 400})
 	if err != nil {
 		t.Fatalf("CatchUp: %v", err)
 	}
@@ -42,7 +42,8 @@ func worked(t *testing.T, s *Store, id uuid.UUID, worker string) {
 
 // A run is caught up on what was said since its agent last worked in the
 // conversation: other people's messages and other agents' posts since its
-// agent's previous run there was made, never what that run already saw. An agent new to the conversation reads it from the start.
+// agent's previous run there was made, never what that run already saw. An
+// agent new to the conversation reads it from the start.
 func TestACatchUpIsWhatWasSaidSinceTheAgentLastWorkedHere(t *testing.T) {
 	t.Parallel()
 
@@ -187,16 +188,20 @@ func TestACatchUpLeavesOutTheRunsOwnTree(t *testing.T) {
 	}
 }
 
-// legacy makes a run one from before transcripts were kept, with none, and
-// ended when it is done.
-func legacy(t *testing.T, s *Store, r db.Run, done bool) {
+// legacy makes a run one from before transcripts were kept: it has none.
+func legacy(t *testing.T, s *Store, r db.Run) {
 	t.Helper()
-	if _, err := s.pool.Exec(t.Context(), `
-		UPDATE runs SET transcript = NULL,
-		       status = CASE WHEN $2 THEN 'succeeded' ELSE status END,
-		       finished_at = CASE WHEN $2 THEN now() ELSE finished_at END
-		WHERE id = $1`, r.ID, done); err != nil {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET transcript = NULL WHERE id = $1`, r.ID); err != nil {
 		t.Fatalf("make run %s a legacy one: %v", r.ID, err)
+	}
+}
+
+// legacyDone is legacy for a run that has ended.
+func legacyDone(t *testing.T, s *Store, r db.Run) {
+	t.Helper()
+	legacy(t, s, r)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, r.ID); err != nil {
+		t.Fatalf("end legacy run %s: %v", r.ID, err)
 	}
 }
 
@@ -209,10 +214,10 @@ func TestACatchUpWithNoTranscriptIsTheWholeConversation(t *testing.T) {
 	f := newStreamFixture(t, s)
 	f.sayAs(t, s, "Priya", "", "first")
 	old := runBefore(t, s, f.runFixture)
-	legacy(t, s, old, true)
+	legacyDone(t, s, old)
 	f.sayAs(t, s, "Raj", "", "second")
 	r := runBefore(t, s, f.runFixture)
-	legacy(t, s, r, false)
+	legacy(t, s, r)
 
 	if got, total := catchUpOf(t, s, r.ID); !slices.Equal(got, []string{"Raj: second", "Priya: first"}) || total != 2 {
 		t.Errorf("catch-up = %q (total %d), want the whole conversation", got, total)
@@ -233,9 +238,9 @@ func TestACatchUpWithNoTranscriptKeepsWhatOtherSuchRunsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	posted(t, s, old, "w1", "said", "the old run's post")
-	legacy(t, s, old, true)
+	legacyDone(t, s, old)
 	r := runBefore(t, s, f.runFixture)
-	legacy(t, s, r, false)
+	legacy(t, s, r)
 
 	got, total := catchUpOf(t, s, r.ID)
 	if total != 2 || len(got) != 2 || !strings.HasSuffix(got[0], ": the old run's post") || !strings.HasSuffix(got[1], ": the old run's question") {
@@ -443,7 +448,7 @@ func TestParticipantsAreWhoWroteAndPosted(t *testing.T) {
 	f.ended(t, s, impostor, "w2", "succeeded", "me too")
 
 	next := hubRun(t, s, f.runFixture)
-	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: next.ID, PerKind: 2})
+	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: next.ID, PerKind: 2, Window: 5000})
 	if err != nil {
 		t.Fatalf("Participants: %v", err)
 	}
@@ -479,7 +484,7 @@ func TestParticipantsAreCappedAndRecent(t *testing.T) {
 		posted(t, s, other, "w", "said", "hi")
 	}
 
-	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: createRun(t, s, f.runFixture).ID, PerKind: 20})
+	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: createRun(t, s, f.runFixture).ID, PerKind: 20, Window: 5000})
 	if err != nil {
 		t.Fatalf("Participants: %v", err)
 	}
@@ -492,5 +497,34 @@ func TestParticipantsAreCappedAndRecent(t *testing.T) {
 	}
 	if kinds["person"] != 20 || kinds["agent"] != 20 {
 		t.Errorf("participants = %v, want 20 of each", kinds)
+	}
+}
+
+// Lately is a half-open range: someone whose last line is the window's
+// oldest stream number is out, and one a number newer is in.
+func TestParticipantsWindowEdge(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	f.sayAs(t, s, "Out", "", "on the edge")
+	f.sayAs(t, s, "In", "", "just inside")
+	r := createRun(t, s, f.runFixture)
+	if _, err := s.pool.Exec(t.Context(), `
+		UPDATE sessions SET event_seq = (SELECT session_seq FROM messages WHERE session_id = $1 AND text = 'on the edge') + 5000
+		WHERE id = $1`, f.session); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: r.ID, PerKind: 20, Window: 5000})
+	if err != nil {
+		t.Fatalf("Participants: %v", err)
+	}
+	var names []string
+	for _, p := range rows {
+		names = append(names, p.Name)
+	}
+	if !slices.Equal(names, []string{"In"}) {
+		t.Errorf("participants = %q, want only the one a number inside the window", names)
 	}
 }

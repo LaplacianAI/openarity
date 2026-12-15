@@ -37,7 +37,7 @@ func (r ListSessionHistoryRow) Speaker(self uuid.UUID) string {
 }
 
 // PersonName is a person's name as an agent reading the conversation is
-// told it: on one line, "someone" when they have none, and marked "(a
+// told it: on one line, "someone" when nothing of it shows, and marked "(a
 // person)" when it reads as one of the forms an agent is shown as ("you",
 // "... (you)", "... (agent)"). A person's name is theirs to choose, so it
 // must not pass for the agent itself or for another agent. The mark is a
@@ -45,7 +45,7 @@ func (r ListSessionHistoryRow) Speaker(self uuid.UUID) string {
 // only the brain starts one.
 func PersonName(who string) string {
 	who = OneLine(who)
-	if who == "" {
+	if Blank(who) {
 		return "someone"
 	}
 	if reads := readsAs(who); reads == "you" || strings.HasSuffix(reads, "(you)") || strings.HasSuffix(reads, "(agent)") {
@@ -54,24 +54,32 @@ func PersonName(who string) string {
 	return who
 }
 
-// readsAs is what a name on one line (OneLine, so with nothing invisible
-// left) reads as, to compare with the forms an agent is shown as: lookalikes
-// made plain by NFKC (a fullwidth "（you）"), lower case, and only its
-// letters, digits and brackets, so no mark, blank or space sits between them.
-// Letters of other scripts that look like Latin ones (a Cyrillic "у") are
-// still other letters.
+// readsAs is what a name reads as, to compare with the forms an agent is
+// shown as: without what shows as nothing, lookalikes made plain by NFKC (a
+// fullwidth "（you）"), lower case, and only its letters, digits and
+// brackets, so no mark, blank, filler or space sits between them. Letters of
+// other scripts that look like Latin ones (a Cyrillic "у") are still other
+// letters.
 func readsAs(name string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '(' || r == ')' {
+		if !invisible(r) && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '(' || r == ')') {
 			return r
 		}
 		return -1
 	}, strings.ToLower(norm.NFKC.String(name)))
 }
 
+// Blank is whether nothing of a text shows: it is empty, or only spaces and
+// characters that show as nothing.
+func Blank(text string) bool {
+	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || invisible(r) }) == ""
+}
+
 // invisible is whether a character shows as nothing: a format character
 // (a zero-width space, a direction mark), a variation selector, or another
 // that Unicode says to ignore when drawing (a filler, a combining joiner).
+// Text keeps them, since a joiner or a selector is part of how a word or an
+// emoji is written; only what a name is compared as leaves them out.
 func invisible(r rune) bool {
 	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) ||
 		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
@@ -80,14 +88,9 @@ func invisible(r rune) bool {
 // OneLine is text on one line, as a name or a file's name is shown in a line
 // the model reads, which must not start a line of its own: every run of
 // whitespace and control characters, line breaks and the separators U+001C
-// to U+001F included, made one space, and what shows as nothing dropped.
+// to U+001F included, made one space.
 func OneLine(text string) string {
-	return strings.Join(strings.FieldsFunc(strings.Map(func(r rune) rune {
-		if invisible(r) {
-			return -1
-		}
-		return r
-	}, text), func(r rune) bool {
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}), " ")
 }

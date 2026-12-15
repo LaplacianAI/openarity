@@ -127,8 +127,13 @@ WHERE c.session_seq IS NOT NULL
              OR coalesce(taker.transcript, taker.id::text) <> me.reads)))
   AND (c.run_id IS NULL OR coalesce(root.transcript, root.id::text) IS DISTINCT FROM me.reads)
 ORDER BY c.session_seq DESC
-LIMIT 400
+LIMIT $2
 `
+
+type CatchUpParams struct {
+	RunID   uuid.UUID
+	MaxRows int32
+}
 
 type CatchUpRow struct {
 	Seq      int64
@@ -143,7 +148,7 @@ type CatchUpRow struct {
 }
 
 // A top-level run's catch-up: what was said in its conversation since its
-// agent last worked there, newest first, at most 400 rows; total is how many
+// agent last worked there, newest first, at most max_rows rows; total is how many
 // there are, not only those returned. In short, a row is kept when it is in
 // the window and the previous run did not read it: not taken by a run on the
 // transcript, and not posted by a tree whose root is on it.
@@ -170,8 +175,8 @@ type CatchUpRow struct {
 //
 // The run's own message is its input. mine is a post by the run's agent,
 // known by run_agent, so the built-in orchestrator's are its own too.
-func (q *Queries) CatchUp(ctx context.Context, runID uuid.UUID) ([]CatchUpRow, error) {
-	rows, err := q.db.Query(ctx, catchUp, runID)
+func (q *Queries) CatchUp(ctx context.Context, arg CatchUpParams) ([]CatchUpRow, error) {
+	rows, err := q.db.Query(ctx, catchUp, arg.RunID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +619,7 @@ WITH me AS (
     SELECT c.session_seq, c.at, c.agent, c.who, c.run_id
     FROM conversation c
     WHERE c.session_id = (SELECT r.session_id FROM runs r WHERE r.id = $2::uuid)
-      AND c.session_seq > (SELECT ss.event_seq - 5000 FROM runs r JOIN sessions ss ON ss.id = r.session_id
+      AND c.session_seq > (SELECT ss.event_seq - $3::bigint FROM runs r JOIN sessions ss ON ss.id = r.session_id
                            WHERE r.id = $2::uuid)
 ), people AS (
     SELECT 'person'::text AS kind, r.who AS name, false AS mine, max(r.at) AS last
@@ -649,6 +654,7 @@ ORDER BY kind DESC, last DESC, name
 type ParticipantsParams struct {
 	PerKind int32
 	RunID   uuid.UUID
+	Window  int64
 }
 
 type ParticipantsRow struct {
@@ -659,13 +665,14 @@ type ParticipantsRow struct {
 }
 
 // Who is in a run's conversation lately: the people who wrote and the agents
-// that posted within its newest 5,000 stream numbers (sessions.event_seq is
+// that posted within its newest window stream numbers (sessions.event_seq is
 // the last given out), each kind newest first, at most per_kind of each.
 // Bounded by a range the session's indexes read, so a long conversation
-// costs what a short one does. An agent is known by run_agent, named as its newest post names it;
-// mine is the run's own agent. total is how many of that kind there are.
+// costs what a short one does. An agent is known by run_agent, named as its
+// newest post names it; mine is the run's own agent. total is how many of
+// that kind there are.
 func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]ParticipantsRow, error) {
-	rows, err := q.db.Query(ctx, participants, arg.PerKind, arg.RunID)
+	rows, err := q.db.Query(ctx, participants, arg.PerKind, arg.RunID, arg.Window)
 	if err != nil {
 		return nil, err
 	}
