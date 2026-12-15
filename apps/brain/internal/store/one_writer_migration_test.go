@@ -3,6 +3,8 @@ package store
 import (
 	"strings"
 	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 const (
@@ -26,8 +28,8 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 		t.Fatalf("UpTo(%d): %v", agentTranscripts, err)
 	}
 	f := newRunFixture(t, s, "platform")
-	first := runOf(t, s, f, f.agent)
-	second := runOf(t, s, f, f.agent)
+	first := runBeforeOneWriter(t, s, f)
+	second := runBeforeOneWriter(t, s, f)
 	if first.Transcript == nil || second.Transcript == nil || *first.Transcript != *second.Transcript {
 		t.Fatalf("transcripts %v and %v; want one, to clash", deref(first.Transcript), deref(second.Transcript))
 	}
@@ -78,4 +80,20 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 	if exists, valid, _ := index("runs_transcript_newest"); !exists || !valid {
 		t.Errorf("runs_transcript_newest exists=%v valid=%v; want a valid index", exists, valid)
 	}
+}
+
+// runBeforeOneWriter makes a top-level run as CreateRun does, read without
+// the generated queries, which name columns later migrations add: its id and
+// transcript only.
+func runBeforeOneWriter(t *testing.T, s *Store, f runFixture) db.Run {
+	t.Helper()
+	var r db.Run
+	if err := s.pool.QueryRow(t.Context(), `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, transcript)
+		SELECT g, a.team_id, $2, g, a.id, a.name, 'look into it', agent_transcript($2, a.id, false, false)
+		FROM agents a, gen_random_uuid() g WHERE a.id = $1
+		RETURNING id, transcript`, f.agent, f.session).Scan(&r.ID, &r.Transcript); err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	return r
 }

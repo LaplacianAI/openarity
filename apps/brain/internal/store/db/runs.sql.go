@@ -134,7 +134,7 @@ UPDATE runs SET
     waiting_since  = NULL,
     waiting_for    = NULL
 WHERE id = $2::uuid AND status = 'waiting' AND parent_run_id IS NOT NULL
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
 `
 
 type AdoptChildParams struct {
@@ -183,6 +183,8 @@ func (q *Queries) AdoptChild(ctx context.Context, arg AdoptChildParams) (Run, er
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -191,7 +193,7 @@ const adoptOrphan = `-- name: AdoptOrphan :one
 UPDATE runs SET worker = $1::text, heartbeat_at = now()
 WHERE id = $2::uuid AND status = 'running' AND parent_run_id = $3::uuid
   AND heartbeat_at < now() - make_interval(secs => $4::float8)
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
 `
 
 type AdoptOrphanParams struct {
@@ -248,6 +250,8 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -303,7 +307,7 @@ UPDATE runs SET
     started_at   = coalesce(started_at, now())
 WHERE id = $2
   AND (status = 'queued' OR (status = 'running' AND worker = $1::text))
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for,
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at,
     extract(epoch FROM started_at
         + make_interval(secs => $3::float8 + waited_seconds) - now())::float8
         AS remaining_seconds
@@ -351,6 +355,8 @@ type ClaimRunRow struct {
 	WaitingSince      *time.Time
 	CachedInputTokens int64
 	WaitingFor        *string
+	Background        bool
+	ToldAt            *time.Time
 	RemainingSeconds  float64
 }
 
@@ -396,6 +402,8 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (ClaimRunRow
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 		&i.RemainingSeconds,
 	)
 	return i, err
@@ -423,7 +431,7 @@ WHERE t.id = $6::uuid
   AND ($5::uuid IS NULL OR EXISTS (
         SELECT 1 FROM messages m
         WHERE m.id = $5::uuid AND m.session_id = $2::uuid))
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
 `
 
 type CreateChannelRunParams struct {
@@ -489,6 +497,8 @@ func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunPara
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -500,7 +510,7 @@ SELECT $1::uuid, p.team_id, p.session_id, $1::uuid, p.agent_id, p.agent_name,
        p.user_id, $2::text, p.token_budget, p.hub, p.builder, p.transcript
 FROM runs p
 WHERE p.id = $3::uuid
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
 `
 
 type CreateFollowUpRunParams struct {
@@ -553,6 +563,8 @@ func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunPa
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -566,7 +578,7 @@ FROM teams t
 LEFT JOIN team_settings s ON s.team_id = t.id
 LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
 WHERE t.id = $5::uuid
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
 `
 
 type CreateHubRunParams struct {
@@ -625,6 +637,8 @@ func (q *Queries) CreateHubRun(ctx context.Context, arg CreateHubRunParams) (Run
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -636,7 +650,7 @@ SELECT $1::uuid, a.team_id, $2::uuid, $1::uuid,
        agent_transcript($2::uuid, a.id, false, false)
 FROM agents a
 WHERE a.id = $5 AND a.team_id = $6
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
 `
 
 type CreateRunParams struct {
@@ -696,6 +710,8 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -754,7 +770,7 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (int64, er
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for FROM runs WHERE id = $1
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs WHERE id = $1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
@@ -796,12 +812,14 @@ func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
 
 const getRunVisible = `-- name: GetRunVisible :one
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for FROM runs r
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs r
 WHERE r.id = $1 AND r.team_id = $2
   AND EXISTS (
     SELECT 1 FROM sessions s
@@ -863,6 +881,8 @@ func (q *Queries) GetRunVisible(ctx context.Context, arg GetRunVisibleParams) (R
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -1043,7 +1063,7 @@ func (q *Queries) ListMessagesSinceLastRun(ctx context.Context, arg ListMessages
 }
 
 const listOrphanedChildren = `-- name: ListOrphanedChildren :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for FROM runs
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs
 WHERE parent_run_id = $1::uuid AND status = 'running'
   AND heartbeat_at < now() - make_interval(secs => $2::float8)
 ORDER BY created_at, id
@@ -1102,10 +1122,44 @@ func (q *Queries) ListOrphanedChildren(ctx context.Context, arg ListOrphanedChil
 			&i.WaitingSince,
 			&i.CachedInputTokens,
 			&i.WaitingFor,
+			&i.Background,
+			&i.ToldAt,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listParkedWithLostDelegates = `-- name: ListParkedWithLostDelegates :many
+SELECT DISTINCT p.id FROM runs p
+JOIN runs c ON c.parent_run_id = p.id
+WHERE p.status = 'waiting' AND p.waiting_for = 'delegates'
+  AND c.background AND c.status = 'running'
+  AND c.heartbeat_at < now() - make_interval(secs => $1::float8)
+ORDER BY p.id
+`
+
+// Runs parked for their background children of which one has stopped
+// beating for stale_seconds: its worker is gone, and nothing will report.
+// The sweep wakes each, and its resume carries the child on.
+func (q *Queries) ListParkedWithLostDelegates(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listParkedWithLostDelegates, staleSeconds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1153,7 +1207,7 @@ func (q *Queries) ListRunDelegates(ctx context.Context, runIds []uuid.UUID) ([]L
 }
 
 const listRunsBySession = `-- name: ListRunsBySession :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for FROM runs
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs
 WHERE session_id = $1
   AND id = root_run_id
   AND (NOT $2::bool
@@ -1222,6 +1276,8 @@ func (q *Queries) ListRunsBySession(ctx context.Context, arg ListRunsBySessionPa
 			&i.WaitingSince,
 			&i.CachedInputTokens,
 			&i.WaitingFor,
+			&i.Background,
+			&i.ToldAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1234,7 +1290,7 @@ func (q *Queries) ListRunsBySession(ctx context.Context, arg ListRunsBySessionPa
 }
 
 const listRunsByTeam = `-- name: ListRunsByTeam :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for FROM runs r
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs r
 WHERE r.team_id = $1
   AND r.id = r.root_run_id
   AND EXISTS (
@@ -1333,6 +1389,8 @@ func (q *Queries) ListRunsByTeam(ctx context.Context, arg ListRunsByTeamParams) 
 			&i.WaitingSince,
 			&i.CachedInputTokens,
 			&i.WaitingFor,
+			&i.Background,
+			&i.ToldAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1378,7 +1436,7 @@ func (q *Queries) ListUnstartedRuns(ctx context.Context, olderThanSeconds float6
 }
 
 const listWaitingChildren = `-- name: ListWaitingChildren :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for FROM runs
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs
 WHERE parent_run_id = $1::uuid AND status = 'waiting'
 ORDER BY created_at, id
 `
@@ -1431,6 +1489,8 @@ func (q *Queries) ListWaitingChildren(ctx context.Context, parentID uuid.UUID) (
 			&i.WaitingSince,
 			&i.CachedInputTokens,
 			&i.WaitingFor,
+			&i.Background,
+			&i.ToldAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1440,6 +1500,17 @@ func (q *Queries) ListWaitingChildren(ctx context.Context, parentID uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockRunRow = `-- name: LockRunRow :exec
+SELECT 1 FROM runs WHERE id = $1::uuid FOR NO KEY UPDATE
+`
+
+// A run's row, locked against another writer of it until the transaction
+// ends, without holding off a child's reference to it.
+func (q *Queries) LockRunRow(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockRunRow, id)
+	return err
 }
 
 const memberMay = `-- name: MemberMay :one
@@ -1495,6 +1566,36 @@ func (q *Queries) ParkChild(ctx context.Context, arg ParkChildParams) (int64, er
 		arg.ID,
 		arg.Worker,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const parkForDelegates = `-- name: ParkForDelegates :execrows
+UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(),
+                output = $1, waiting_for = 'delegates'
+WHERE id = $2::uuid AND worker = $3::text AND status = 'running'
+  AND EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = runs.id AND c.background
+              AND c.status = 'running')
+  AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = runs.id AND c.background
+                  AND c.told_at IS NULL AND c.finished_at IS NOT NULL)
+`
+
+type ParkForDelegatesParams struct {
+	Said   *string
+	ID     uuid.UUID
+	Worker string
+}
+
+// A run whose turn ended with a background child still at work parks to wait
+// for it, holding no worker. Not when a background child has finished and its
+// report is untold, as the run reads that instead, nor once none is at work:
+// no row either way, and the caller carries on. Store.ParkForDelegates and
+// Store.WakeForReport each lock the run's row first (LockRunRow), so a park
+// and the wake of a child that finished meanwhile never miss each other.
+func (q *Queries) ParkForDelegates(ctx context.Context, arg ParkForDelegatesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, parkForDelegates, arg.Said, arg.ID, arg.Worker)
 	if err != nil {
 		return 0, err
 	}
@@ -1589,7 +1690,7 @@ UPDATE runs SET
     status      = CASE WHEN status IN ('queued', 'waiting') THEN 'cancelled' ELSE status END,
     finished_at = CASE WHEN status IN ('queued', 'waiting') THEN now() ELSE finished_at END
 WHERE runs.id = $1::uuid AND runs.status IN ('queued', 'running', 'waiting')
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, (SELECT coalesce(array_agg(ended.id), '{}') FROM ended)::uuid[] AS ended_children
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, (SELECT coalesce(array_agg(ended.id), '{}') FROM ended)::uuid[] AS ended_children
 `
 
 type RequestRunCancelRow struct {
@@ -1628,6 +1729,8 @@ type RequestRunCancelRow struct {
 	WaitingSince      *time.Time
 	CachedInputTokens int64
 	WaitingFor        *string
+	Background        bool
+	ToldAt            *time.Time
 	EndedChildren     []uuid.UUID
 }
 
@@ -1677,6 +1780,8 @@ func (q *Queries) RequestRunCancel(ctx context.Context, id uuid.UUID) (RequestRu
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 		&i.EndedChildren,
 	)
 	return i, err
@@ -1721,18 +1826,26 @@ WITH w AS (
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = $1::uuid AND c.status = 'waiting'
                    AND c.waiting_for IS DISTINCT FROM 'sandbox' AND c.waiting_for IS DISTINCT FROM 'question') AS child_approval,
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = $1::uuid AND c.status = 'waiting'
-                   AND c.waiting_for = 'question') AS child_question
+                   AND c.waiting_for = 'question') AS child_question,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = $1::uuid AND c.background
+                   AND c.status = 'running') AS delegates,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = $1::uuid AND c.background
+                   AND c.told_at IS NULL AND c.finished_at IS NOT NULL) AS reported
 )
 SELECT (asked OR questioned OR room OR child)::bool AS awaits,
        (asked OR questioned OR child_approval OR child_question)::bool AS person,
-       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question
+       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question,
+       delegates::bool AS delegates,
+       reported::bool AS reported
 FROM w
 `
 
 type RunAwaitsRow struct {
-	Awaits   bool
-	Person   bool
-	Question bool
+	Awaits    bool
+	Person    bool
+	Question  bool
+	Delegates bool
+	Reported  bool
 }
 
 // Whether a run whose turn has ended is waiting rather than finished: a
@@ -1740,11 +1853,19 @@ type RunAwaitsRow struct {
 // the answer to, a wait for sandbox room it has not been told the end of, or
 // a child that waits. person is whether any of that is a person's to answer,
 // here or below; question is whether all of a person's part is questions,
-// no approval among it.
+// no approval among it. delegates is whether a background child is still at
+// work, and reported whether one has finished and its report is untold:
+// neither is in awaits, which is what the run waits for as before.
 func (q *Queries) RunAwaits(ctx context.Context, id uuid.UUID) (RunAwaitsRow, error) {
 	row := q.db.QueryRow(ctx, runAwaits, id)
 	var i RunAwaitsRow
-	err := row.Scan(&i.Awaits, &i.Person, &i.Question)
+	err := row.Scan(
+		&i.Awaits,
+		&i.Person,
+		&i.Question,
+		&i.Delegates,
+		&i.Reported,
+	)
 	return i, err
 }
 
@@ -1780,15 +1901,15 @@ func (q *Queries) SetTranscriptFrom(ctx context.Context, arg SetTranscriptFromPa
 const startChildRun = `-- name: StartChildRun :one
 INSERT INTO runs (id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth,
                   agent_id, agent_name, user_id, status, input, token_budget,
-                  worker, heartbeat_at, started_at)
+                  worker, heartbeat_at, started_at, background)
 SELECT $1::uuid, p.team_id, p.session_id, p.id, p.root_run_id,
        $2::text, p.depth + 1,
        a.id, a.name, p.user_id, 'running', $3::text, $4::bigint,
-       $5::text, now(), now()
+       $5::text, now(), now(), $6::bool
 FROM runs p
-JOIN agents a ON a.id = $6::uuid AND a.team_id = p.team_id
-WHERE p.id = $7::uuid AND p.team_id = $8::uuid
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for
+JOIN agents a ON a.id = $7::uuid AND a.team_id = p.team_id
+WHERE p.id = $8::uuid AND p.team_id = $9::uuid
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
 `
 
 type StartChildRunParams struct {
@@ -1797,6 +1918,7 @@ type StartChildRunParams struct {
 	Input          string
 	TokenBudget    int64
 	Worker         string
+	Background     bool
 	AgentID        uuid.UUID
 	ParentID       uuid.UUID
 	TeamID         uuid.UUID
@@ -1805,7 +1927,8 @@ type StartChildRunParams struct {
 // A child is born running and held by its parent's worker: never queued, so
 // the sweep never starts it as a run of its own. Session, root and user come
 // from the parent; the agent is selected within the team, so another team's
-// agent writes nothing.
+// agent writes nothing. A background child's report reaches its parent as a
+// note rather than as its call's result.
 func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, startChildRun,
 		arg.ID,
@@ -1813,6 +1936,7 @@ func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (R
 		arg.Input,
 		arg.TokenBudget,
 		arg.Worker,
+		arg.Background,
 		arg.AgentID,
 		arg.ParentID,
 		arg.TeamID,
@@ -1854,6 +1978,8 @@ func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (R
 		&i.WaitingSince,
 		&i.CachedInputTokens,
 		&i.WaitingFor,
+		&i.Background,
+		&i.ToldAt,
 	)
 	return i, err
 }
@@ -2024,6 +2150,76 @@ func (q *Queries) TakeSteersUnlessCancelled(ctx context.Context, arg TakeSteersU
 	return items, nil
 }
 
+const takeUntoldReports = `-- name: TakeUntoldReports :many
+UPDATE runs SET told_at = now()
+WHERE parent_run_id = $1::uuid AND background AND told_at IS NULL
+  AND finished_at IS NOT NULL
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+`
+
+// The reports of a run's background children that have finished and that it
+// has not been told, each marked told as it is taken. A report is taken once,
+// even by two takes at once: the second waits for the first's lock on the row
+// and then finds it told. In no order: Store.TakeUntoldReports puts them in
+// the order they finished.
+func (q *Queries) TakeUntoldReports(ctx context.Context, parentID uuid.UUID) ([]Run, error) {
+	rows, err := q.db.Query(ctx, takeUntoldReports, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Run
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeamID,
+			&i.SessionID,
+			&i.ParentRunID,
+			&i.RootRunID,
+			&i.ParentToolCall,
+			&i.Depth,
+			&i.AgentID,
+			&i.AgentName,
+			&i.UserID,
+			&i.Status,
+			&i.Input,
+			&i.Output,
+			&i.Error,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.Worker,
+			&i.HeartbeatAt,
+			&i.CancelRequestedAt,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.TokenBudget,
+			&i.Hub,
+			&i.MessageID,
+			&i.ReplyToChannel,
+			&i.Builder,
+			&i.Transcript,
+			&i.TranscriptFrom,
+			&i.Attempt,
+			&i.Unattended,
+			&i.WaitedSeconds,
+			&i.WaitingSince,
+			&i.CachedInputTokens,
+			&i.WaitingFor,
+			&i.Background,
+			&i.ToldAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const transcriptRunAt = `-- name: TranscriptRunAt :one
 SELECT id FROM runs
 WHERE transcript = $1::text
@@ -2146,4 +2342,28 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 		return nil, err
 	}
 	return items, nil
+}
+
+const wakeForReport = `-- name: WakeForReport :one
+UPDATE runs SET status = 'queued', attempt = attempt + 1, waiting_since = NULL, waiting_for = NULL
+WHERE id = $1::uuid AND status = 'waiting' AND waiting_for = 'delegates'
+RETURNING id, attempt
+`
+
+type WakeForReportRow struct {
+	ID      uuid.UUID
+	Attempt int32
+}
+
+// A run parked for its background children is queued again, under its next
+// attempt: one of them finished, or was lost, or a person wrote. The time it
+// waited stays the task's, as its children worked through it. No row: the run
+// is not parked for its children, as one still running reads the report at
+// its next request, and one already woken has nothing to wake. Called through
+// Store.WakeForReport, which locks the row first.
+func (q *Queries) WakeForReport(ctx context.Context, id uuid.UUID) (WakeForReportRow, error) {
+	row := q.db.QueryRow(ctx, wakeForReport, id)
+	var i WakeForReportRow
+	err := row.Scan(&i.ID, &i.Attempt)
+	return i, err
 }

@@ -178,15 +178,16 @@ ORDER BY root_run_id, min(created_at), agent_name;
 -- A child is born running and held by its parent's worker: never queued, so
 -- the sweep never starts it as a run of its own. Session, root and user come
 -- from the parent; the agent is selected within the team, so another team's
--- agent writes nothing.
+-- agent writes nothing. A background child's report reaches its parent as a
+-- note rather than as its call's result.
 -- name: StartChildRun :one
 INSERT INTO runs (id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth,
                   agent_id, agent_name, user_id, status, input, token_budget,
-                  worker, heartbeat_at, started_at)
+                  worker, heartbeat_at, started_at, background)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, p.id, p.root_run_id,
        sqlc.arg('parent_tool_call')::text, p.depth + 1,
        a.id, a.name, p.user_id, 'running', sqlc.arg('input')::text, sqlc.arg('token_budget')::bigint,
-       sqlc.arg('worker')::text, now(), now()
+       sqlc.arg('worker')::text, now(), now(), sqlc.arg('background')::bool
 FROM runs p
 JOIN agents a ON a.id = sqlc.arg('agent_id')::uuid AND a.team_id = p.team_id
 WHERE p.id = sqlc.arg('parent_id')::uuid AND p.team_id = sqlc.arg('team_id')::uuid
@@ -571,7 +572,9 @@ ORDER BY created_at, id;
 -- the answer to, a wait for sandbox room it has not been told the end of, or
 -- a child that waits. person is whether any of that is a person's to answer,
 -- here or below; question is whether all of a person's part is questions,
--- no approval among it.
+-- no approval among it. delegates is whether a background child is still at
+-- work, and reported whether one has finished and its report is untold:
+-- neither is in awaits, which is what the run waits for as before.
 -- name: RunAwaits :one
 WITH w AS (
     SELECT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = sqlc.arg('id')::uuid AND a.told_at IS NULL) AS asked,
@@ -581,17 +584,76 @@ WITH w AS (
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.status = 'waiting'
                    AND c.waiting_for IS DISTINCT FROM 'sandbox' AND c.waiting_for IS DISTINCT FROM 'question') AS child_approval,
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.status = 'waiting'
-                   AND c.waiting_for = 'question') AS child_question
+                   AND c.waiting_for = 'question') AS child_question,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.background
+                   AND c.status = 'running') AS delegates,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.background
+                   AND c.told_at IS NULL AND c.finished_at IS NOT NULL) AS reported
 )
 SELECT (asked OR questioned OR room OR child)::bool AS awaits,
        (asked OR questioned OR child_approval OR child_question)::bool AS person,
-       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question
+       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question,
+       delegates::bool AS delegates,
+       reported::bool AS reported
 FROM w;
 
 -- name: ParkRun :execrows
 UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(),
                 output = sqlc.narg('said'), waiting_for = sqlc.arg('waiting_for')::text
 WHERE id = sqlc.arg('id') AND worker = sqlc.arg('worker')::text AND status = 'running';
+
+-- A run's row, locked against another writer of it until the transaction
+-- ends, without holding off a child's reference to it.
+-- name: LockRunRow :exec
+SELECT 1 FROM runs WHERE id = sqlc.arg('id')::uuid FOR NO KEY UPDATE;
+
+-- A run whose turn ended with a background child still at work parks to wait
+-- for it, holding no worker. Not when a background child has finished and its
+-- report is untold, as the run reads that instead, nor once none is at work:
+-- no row either way, and the caller carries on. Store.ParkForDelegates and
+-- Store.WakeForReport each lock the run's row first (LockRunRow), so a park
+-- and the wake of a child that finished meanwhile never miss each other.
+-- name: ParkForDelegates :execrows
+UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(),
+                output = sqlc.narg('said'), waiting_for = 'delegates'
+WHERE id = sqlc.arg('id')::uuid AND worker = sqlc.arg('worker')::text AND status = 'running'
+  AND EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = runs.id AND c.background
+              AND c.status = 'running')
+  AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = runs.id AND c.background
+                  AND c.told_at IS NULL AND c.finished_at IS NOT NULL);
+
+-- A run parked for its background children is queued again, under its next
+-- attempt: one of them finished, or was lost, or a person wrote. The time it
+-- waited stays the task's, as its children worked through it. No row: the run
+-- is not parked for its children, as one still running reads the report at
+-- its next request, and one already woken has nothing to wake. Called through
+-- Store.WakeForReport, which locks the row first.
+-- name: WakeForReport :one
+UPDATE runs SET status = 'queued', attempt = attempt + 1, waiting_since = NULL, waiting_for = NULL
+WHERE id = sqlc.arg('id')::uuid AND status = 'waiting' AND waiting_for = 'delegates'
+RETURNING id, attempt;
+
+-- The reports of a run's background children that have finished and that it
+-- has not been told, each marked told as it is taken. A report is taken once,
+-- even by two takes at once: the second waits for the first's lock on the row
+-- and then finds it told. In no order: Store.TakeUntoldReports puts them in
+-- the order they finished.
+-- name: TakeUntoldReports :many
+UPDATE runs SET told_at = now()
+WHERE parent_run_id = sqlc.arg('parent_id')::uuid AND background AND told_at IS NULL
+  AND finished_at IS NOT NULL
+RETURNING *;
+
+-- Runs parked for their background children of which one has stopped
+-- beating for stale_seconds: its worker is gone, and nothing will report.
+-- The sweep wakes each, and its resume carries the child on.
+-- name: ListParkedWithLostDelegates :many
+SELECT DISTINCT p.id FROM runs p
+JOIN runs c ON c.parent_run_id = p.id
+WHERE p.status = 'waiting' AND p.waiting_for = 'delegates'
+  AND c.background AND c.status = 'running'
+  AND c.heartbeat_at < now() - make_interval(secs => sqlc.arg('stale_seconds')::float8)
+ORDER BY p.id;
 
 -- A parked run whose tree waits on nothing more (no person to answer, no
 -- question still asked, no room still waited for) is queued again, under its

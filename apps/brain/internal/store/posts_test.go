@@ -474,7 +474,9 @@ const (
 
 // runBefore makes a top-level run as runs were made before this migration:
 // under the conversation's one transcript, with no later function to name it.
-func runBefore(t *testing.T, s *Store, f runFixture) db.Run {
+// Its id only, read without the generated queries, which name columns later
+// migrations add.
+func runBefore(t *testing.T, s *Store, f runFixture) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
 	if err := s.pool.QueryRow(t.Context(), `
@@ -483,11 +485,7 @@ func runBefore(t *testing.T, s *Store, f runFixture) db.Run {
 		FROM gen_random_uuid() g RETURNING id`, f.team, f.session, f.agent).Scan(&id); err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
-	r, err := s.GetRun(t.Context(), id)
-	if err != nil {
-		t.Fatalf("GetRun: %v", err)
-	}
-	return r
+	return id
 }
 
 // What agents said before the table is recovered where the event holds it:
@@ -506,8 +504,13 @@ func TestPostsAreBackfilledAndRollBack(t *testing.T) {
 	}
 	f := newStreamFixture(t, s)
 	root := runBefore(t, s, f.runFixture)
-	claim(t, s, root.ID, "w1")
-	child := mustStartChild(t, s, root, f.agent, "c1")
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'running', worker = 'w1',
+		heartbeat_at = now(), started_at = now() WHERE id = $1`, root); err != nil {
+		t.Fatal(err)
+	}
+	child := f.child(root, "c1")
+	child.status, child.worker, child.heartbeat = "running", ptr("w1"), true
+	mustInsertRun(t, s, child)
 	quiet := runBefore(t, s, f.runFixture)
 	event := func(run uuid.UUID, kind, payload string) {
 		t.Helper()
@@ -516,20 +519,20 @@ func TestPostsAreBackfilledAndRollBack(t *testing.T) {
 			t.Fatalf("event %s: %v", kind, err)
 		}
 	}
-	event(root.ID, "said", `{"text":"on it"}`)
-	event(root.ID, "said", `{"text":"  \n"}`)
-	event(root.ID, "asked", `{"question":"which region?"}`)
-	event(root.ID, "ui", `{"spec":{}}`)
-	event(child.ID, "finished", `{"status":"succeeded"}`)
-	event(root.ID, "finished", `{"status":"succeeded"}`)
-	event(quiet.ID, "finished", `{"status":"succeeded"}`)
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'succeeded', finished_at = now(), output = 'eu-west' WHERE id = $1`, root.ID); err != nil {
+	event(root, "said", `{"text":"on it"}`)
+	event(root, "said", `{"text":"  \n"}`)
+	event(root, "asked", `{"question":"which region?"}`)
+	event(root, "ui", `{"spec":{}}`)
+	event(child.id, "finished", `{"status":"succeeded"}`)
+	event(root, "finished", `{"status":"succeeded"}`)
+	event(quiet, "finished", `{"status":"succeeded"}`)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'succeeded', finished_at = now(), output = 'eu-west' WHERE id = $1`, root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'succeeded', finished_at = now(), output = 'CHILD' WHERE id = $1`, child.ID); err != nil {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'succeeded', finished_at = now(), output = 'CHILD' WHERE id = $1`, child.id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'succeeded', finished_at = now(), output = '[silent]' WHERE id = $1`, quiet.ID); err != nil {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'succeeded', finished_at = now(), output = '[silent]' WHERE id = $1`, quiet); err != nil {
 		t.Fatal(err)
 	}
 
