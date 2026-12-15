@@ -489,18 +489,18 @@ func (s *flakyQueued) InsertQueuedReply(ctx context.Context, arg db.InsertQueued
 }
 
 // On a worker: a check whose write fails is tried again, a second apart and
-// more, up to queuedRetries times; past that it gives up, writes nothing,
-// and leaves the run waiting in the queue.
+// doubling, up to queuedRetries times; past that it gives up, writes
+// nothing, and leaves the run waiting in the queue.
 func TestACheckThatFailsIsTriedAgain(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		fails int
-		tries int
-		lines int
+		name    string
+		fails   int
+		tries   int
+		written bool
 	}{
-		{name: "written on the third try", fails: 2, tries: 3, lines: 1},
+		{name: "written on the third try", fails: 2, tries: 3, written: true},
 		// Literal, so a change to queuedRetries shows here: 1 try and 3 retries.
-		{name: "given up after the third retry", fails: 4, tries: 4, lines: 0},
+		{name: "given up after the third retry", fails: 4, tries: 4, written: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newJobFixture(t, nil)
@@ -518,22 +518,27 @@ func TestACheckThatFailsIsTriedAgain(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Enqueue the check: %v", err)
 			}
-			_, err = h.GetResult(dbos.WithHandleTimeout(callWait))
+			// Retries wait 1 s, 2 s and 4 s: room for all three on a slow runner.
+			_, err = h.GetResult(dbos.WithHandleTimeout(30 * time.Second))
 			store.mu.Lock()
 			tries, at := store.tries, slices.Clone(store.at)
 			store.mu.Unlock()
-			if (err == nil) != (tc.lines == 1) {
+			if (err == nil) != tc.written {
 				t.Fatalf("the check, after %d tries: %v", tries, err)
 			}
 			if tries != tc.tries {
 				t.Fatalf("tried %d times, want %d", tries, tc.tries)
 			}
-			// DBOS jitters a retry's wait, so half of it: its own default is 100 ms.
-			if gap := at[1].Sub(at[0]); gap < queuedRetryAfter/2 {
-				t.Errorf("tried again %v after the first failure, want about %v: a moment, not a blip", gap, queuedRetryAfter)
+			// Each wait doubles the last, from queuedRetryAfter; DBOS jitters it
+			// by up to 5%, so 90% of it. Its own default starts at 100 ms.
+			for i := 1; i < len(at); i++ {
+				want := queuedRetryAfter << (i - 1)
+				if gap := at[i].Sub(at[i-1]); gap < want*9/10 {
+					t.Errorf("try %d came %v after the last, want about %v", i+1, gap, want)
+				}
 			}
-			if texts, _ := f.queuedReplies(t); len(texts) != tc.lines {
-				t.Errorf("queued lines %q, want %d", texts, tc.lines)
+			if texts, _ := f.queuedReplies(t); (len(texts) == 1) != tc.written || len(texts) > 1 {
+				t.Errorf("queued lines %q, want written %v, once at most", texts, tc.written)
 			}
 			if _, waiting, err := aheadOf(c, f.run); err != nil || !waiting {
 				t.Errorf("the run waiting in the queue: %v (%v), want it still there", waiting, err)
