@@ -228,17 +228,20 @@ func TestARowThatCannotBeReadIsAnError(t *testing.T) {
 // when one is given, until want have arrived.
 func (f *fixture) follow(t *testing.T, after string, want int) []stream.Envelope {
 	t.Helper()
-	logger := f.logger
-	if logger == nil {
-		logger = discardLogger()
+	if f.srv == nil {
+		logger := f.logger
+		if logger == nil {
+			logger = discardLogger()
+		}
+		mux := http.NewServeMux()
+		New(logger, f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+			Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
+		f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), f.caller)))
+		}))
+		t.Cleanup(f.srv.Close)
 	}
-	mux := http.NewServeMux()
-	New(logger, f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
-		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), f.caller)))
-	}))
-	t.Cleanup(srv.Close)
+	srv := f.srv
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -367,6 +370,33 @@ func TestAnEventTooLongToSendIsPassedOverAndLogged(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Errorf("logged %q, want %q in it", line, want)
 		}
+	}
+
+	// A second client, or the first one reconnecting, passes it over too,
+	// and it is not said again.
+	if again := f.follow(t, "", 1); again[0].Seq != 2 {
+		t.Fatalf("the second client read event %d, want 2", again[0].Seq)
+	}
+	if n := strings.Count(logs.String(), "too long to send"); n != 1 {
+		t.Errorf("logged the skip %d times, want once:\n%s", n, logs.String())
+	}
+}
+
+// An event is told once, and the record of them is bounded.
+func TestASkippedEventIsToldOnce(t *testing.T) {
+	var o toldOnce
+	a, b := uuid.New(), uuid.New()
+	if !o.first(a, 1) || o.first(a, 1) {
+		t.Fatal("event 1 was not told exactly once")
+	}
+	if !o.first(a, 2) || !o.first(b, 1) {
+		t.Fatal("another event, or the same seq in another session, was taken as told")
+	}
+	for seq := range int64(maxTold) {
+		o.first(b, 100+seq)
+	}
+	if len(o.seen) > maxTold {
+		t.Errorf("kept %d events, want at most %d", len(o.seen), maxTold)
 	}
 }
 

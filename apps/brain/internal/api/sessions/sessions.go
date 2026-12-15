@@ -53,10 +53,13 @@ type handler struct {
 	objects Objects
 	inbox   Deliverer
 	files   Files
+	// skipped keeps an event too long to send from being logged by every
+	// client that passes it over.
+	skipped *toldOnce
 }
 
 func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Deliverer, files Files) *api.Router {
-	h := &handler{logger: logger, store: s, authz: a, objects: o, inbox: inbox, files: files}
+	h := &handler{logger: logger, store: s, authz: a, objects: o, inbox: inbox, files: files, skipped: &toldOnce{}}
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/channels/{channelID}/sessions", h.listByChannel)

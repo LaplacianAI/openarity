@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -33,8 +34,12 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 	}
 	log := sessionLog{store: h.store, session: session.ID}
 	// A client sees an event too long to send only as a gap, so it is said
-	// here, where its kind and size are known.
+	// here, where its kind and size are known: once, though every client of
+	// the conversation, and every reconnect from before it, passes it over.
 	skip := func(env stream.Envelope, err error) {
+		if !h.skipped.first(session.ID, env.Seq) {
+			return
+		}
 		h.logger.WarnContext(r.Context(), "An event too long to send was passed over",
 			"session_id", session.ID, "seq", env.Seq, "error", err)
 	}
@@ -251,4 +256,33 @@ func decode[T stream.Event](payload []byte) (T, error) {
 	var e T
 	err := json.Unmarshal(payload, &e)
 	return e, err
+}
+
+// toldOnce is the events already logged as passed over. It forgets them all
+// at maxTold, which bounds it at the cost of a line said again.
+type toldOnce struct {
+	mu   sync.Mutex
+	seen map[toldEvent]struct{}
+}
+
+type toldEvent struct {
+	session uuid.UUID
+	seq     int64
+}
+
+const maxTold = 1024
+
+// first reports whether this is the first time the event is told.
+func (o *toldOnce) first(session uuid.UUID, seq int64) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	key := toldEvent{session, seq}
+	if _, ok := o.seen[key]; ok {
+		return false
+	}
+	if o.seen == nil || len(o.seen) >= maxTold {
+		o.seen = make(map[toldEvent]struct{})
+	}
+	o.seen[key] = struct{}{}
+	return true
 }

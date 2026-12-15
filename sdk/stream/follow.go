@@ -28,7 +28,10 @@ type Follower struct {
 	// OnSkip, when set, is told of each event passed over as too long to
 	// send (ErrFrameTooLong, which names its kind and size): a Reader drops
 	// the comment that stands in for it, so a client sees only a gap in the
-	// sequence, and the server is the one that can say why.
+	// sequence, and the server is the one that can say why. It is called on
+	// the stream's own goroutine, before the comment is sent, so it must
+	// return quickly: while it runs, the client gets neither events nor
+	// keep-alives.
 	OnSkip func(env Envelope, err error)
 }
 

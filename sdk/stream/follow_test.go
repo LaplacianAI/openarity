@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -280,11 +281,14 @@ func big(n int) Custom {
 	return Custom{Name: "x", Value: []byte(`"` + strings.Repeat("x", n-len(customHead)-len(customTail)) + `"`)}
 }
 
+// tooBig is the smallest event Frame refuses, built once: it is 24 MiB.
+var tooBig = sync.OnceValue(func() Custom { return big(MaxFrame) })
+
 // Frame refuses an event no Reader would take, measured as encoded, and
 // writes the longest one a Reader does.
 func TestFrameRefusesAnEventNoReaderTakes(t *testing.T) {
 	t.Run("a line of MaxFrame", func(t *testing.T) {
-		if _, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame)}); !errors.Is(err, ErrFrameTooLong) {
+		if _, err := Frame(Envelope{Seq: 1, Event: tooBig()}); !errors.Is(err, ErrFrameTooLong) {
 			t.Errorf("err = %v, want ErrFrameTooLong", err)
 		}
 	})
@@ -312,13 +316,20 @@ func TestFrameRefusesAnEventNoReaderTakes(t *testing.T) {
 // the server told through OnSkip, and the stream goes on to the next.
 func TestFollowPassesOverAnEventTooLongToSend(t *testing.T) {
 	var m Memory
-	m.Append("r", big(MaxFrame))
+	m.Append("r", tooBig())
 	m.Append("r", StepStarted{Step: 2})
-	skips := make(chan int64, 2)
+	// Every call is kept, whatever its error, and read once the stream has
+	// gone past the skip: OnSkip returns before the comment is sent.
+	type skip struct {
+		seq int64
+		err error
+	}
+	var mu sync.Mutex
+	var skips []skip
 	f := Follower{Log: &m, Poll: 5 * time.Millisecond, OnSkip: func(env Envelope, err error) {
-		if errors.Is(err, ErrFrameTooLong) {
-			skips <- env.Seq
-		}
+		mu.Lock()
+		defer mu.Unlock()
+		skips = append(skips, skip{env.Seq, err})
 	}}
 	body, _ := follow(t, f, "")
 	raw := bufio.NewReader(body)
@@ -341,12 +352,9 @@ func TestFollowPassesOverAnEventTooLongToSend(t *testing.T) {
 	if last := lines[len(lines)-1]; !strings.Contains(last, `"step":2`) {
 		t.Errorf("the next event's data is %q, want step 2", last)
 	}
-	select {
-	case seq := <-skips:
-		if seq != 1 {
-			t.Errorf("OnSkip was told of event %d, want 1", seq)
-		}
-	default:
-		t.Error("OnSkip was not told")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(skips) != 1 || skips[0].seq != 1 || !errors.Is(skips[0].err, ErrFrameTooLong) {
+		t.Errorf("OnSkip was told %v, want event 1 once, with ErrFrameTooLong", skips)
 	}
 }

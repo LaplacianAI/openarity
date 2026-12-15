@@ -8944,9 +8944,9 @@ type ClientInterface interface {
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
 	// conversation until the client leaves, with a `: keep-alive` comment
-	// every 15 seconds while nothing happens. An event too long for one
-	// line (24 MiB) is passed over: `: event N too long to send` stands in
-	// its place, with no `id`, and the server logs it.
+	// every 15 seconds while nothing happens. An event whose encoded line
+	// would be 24 MiB or more is passed over: `: event N too long to send`
+	// stands in its place, with no `id`, and the server logs it once.
 	//
 	// Visible where the conversation is.
 	//
@@ -12947,9 +12947,9 @@ func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID 
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the
 // conversation until the client leaves, with a `: keep-alive` comment
-// every 15 seconds while nothing happens. An event too long for one
-// line (24 MiB) is passed over: `: event N too long to send` stands in
-// its place, with no `id`, and the server logs it.
+// every 15 seconds while nothing happens. An event whose encoded line
+// would be 24 MiB or more is passed over: `: event N too long to send`
+// stands in its place, with no `id`, and the server logs it once.
 //
 // Visible where the conversation is.
 //
@@ -23212,9 +23212,9 @@ type ClientWithResponsesInterface interface {
 	// Events the catalog has no kind for are `custom`, named by the kind
 	// the run recorded. The stream does not end: it follows the
 	// conversation until the client leaves, with a `: keep-alive` comment
-	// every 15 seconds while nothing happens. An event too long for one
-	// line (24 MiB) is passed over: `: event N too long to send` stands in
-	// its place, with no `id`, and the server logs it.
+	// every 15 seconds while nothing happens. An event whose encoded line
+	// would be 24 MiB or more is passed over: `: event N too long to send`
+	// stands in its place, with no `id`, and the server logs it once.
 	//
 	// Visible where the conversation is.
 	//
@@ -33102,9 +33102,9 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 // Events the catalog has no kind for are `custom`, named by the kind
 // the run recorded. The stream does not end: it follows the
 // conversation until the client leaves, with a `: keep-alive` comment
-// every 15 seconds while nothing happens. An event too long for one
-// line (24 MiB) is passed over: `: event N too long to send` stands in
-// its place, with no `id`, and the server logs it.
+// every 15 seconds while nothing happens. An event whose encoded line
+// would be 24 MiB or more is passed over: `: event N too long to send`
+// stands in its place, with no `id`, and the server logs it once.
 //
 // Visible where the conversation is.
 //
