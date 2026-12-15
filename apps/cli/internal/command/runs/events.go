@@ -195,8 +195,11 @@ func followRun(ctx context.Context, opts *cli.Options, team, run uuid.UUID, team
 		}
 
 		if f.event == endEvent {
+			if client.RunStatus(p.Status) == client.RunStatusWaiting && waited == "" {
+				waited = waitingNow(ctx, api, team, run)
+			}
 			if shown != nil {
-				if err := finish(ctx, shown, api, team, run, teamRef, p.Status, failure); err != nil {
+				if err := finish(ctx, shown, api, team, run, teamRef, p.Status, failure, waited); err != nil {
 					return err
 				}
 			}
@@ -210,17 +213,28 @@ func followRun(ctx context.Context, opts *cli.Options, team, run uuid.UUID, team
 // Not being able to read it costs the answer on screen, not the exit status:
 // the run still succeeded.
 func finish(ctx context.Context, shown *transcript, api *client.ClientWithResponses,
-	team, run uuid.UUID, teamRef, status, failure string,
+	team, run uuid.UUID, teamRef, status, failure, waited string,
 ) error {
 	if client.RunStatus(status) != client.RunStatusSucceeded {
-		return shown.finish(status, failure, nil, "")
+		return shown.finish(status, failure, waited, nil, "")
 	}
 	got, err := cli.Result(api.GetRunWithResponse(ctx, team, run))
 	if err != nil {
-		return shown.finish(status, failure, nil,
+		return shown.finish(status, failure, waited, nil,
 			"the answer could not be read — `oa runs get "+cli.Line(teamRef)+" "+run.String()+"` shows it")
 	}
-	return shown.finish(status, failure, got, "")
+	return shown.finish(status, failure, waited, got, "")
+}
+
+// waitingNow is what a run waits for, read off the run: for a stream picked
+// up after its wait was said. Empty when it cannot be read, which reads as a
+// person's.
+func waitingNow(ctx context.Context, api *client.ClientWithResponses, team, run uuid.UUID) string {
+	got, err := cli.Result(api.GetRunWithResponse(ctx, team, run))
+	if err != nil {
+		return ""
+	}
+	return string(got.WaitingFor)
 }
 
 func stopped(teamRef string, run uuid.UUID, last string) error {

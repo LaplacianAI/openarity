@@ -411,38 +411,44 @@ func parseRun(args []string) (uuid.UUID, error) {
 	return id, nil
 }
 
+// waits is what a run waits for, by its reason, in the words every command
+// shows it in, and whether a person answers it: one that does is shown by
+// its requests, one that does not by the run itself.
+var waits = map[client.RunWaitingFor]struct {
+	words    string
+	byPerson bool
+}{
+	client.RunWaitingForApproval:  {"for a person's approval", true},
+	client.RunWaitingForQuestion:  {"for the person's answer", false},
+	client.RunWaitingForSandbox:   {"for room in the sandbox", false},
+	client.RunWaitingForDelegates: {"for its delegates in the background", false},
+}
+
 // waitingWords says what a waiting run waits for, beside its status; empty
-// for a run not waiting.
+// for a run not waiting, and a reason this oa does not know as sent.
 func waitingWords(why *string) string {
 	if why == nil {
 		return ""
 	}
-	return waitedFor(*why)
+	if w, ok := waits[client.RunWaitingFor(*why)]; ok {
+		return w.words
+	}
+	return "for " + cli.Safe(*why)
 }
 
-// waitedFor is what a run waiting for why waits for, in the words every
-// command shows it in. A reason this oa does not know, or none, as an older
-// brain sends, is a person's answer: what every wait once was.
+// waitedFor is what a run waiting for why waits for, as a stream shows it.
+// A reason this oa does not know, or none, as an older brain sends, is a
+// person's answer: what every wait once was.
 func waitedFor(why string) string {
-	switch why {
-	case string(client.RunWaitingForApproval):
-		return "for a person's approval"
-	case string(client.RunWaitingForQuestion):
-		return "for the person's answer"
-	case string(client.RunWaitingForSandbox):
-		return "for room in the sandbox"
-	case string(client.RunWaitingForDelegates):
-		return "for its delegates in the background"
+	if w, ok := waits[client.RunWaitingFor(why)]; ok {
+		return w.words
 	}
 	return "for a person to answer"
 }
 
-// waitedHow is the command that shows what a run waiting for why waits on:
-// the requests a person may answer, or the run itself for a wait no person
-// answers.
+// waitedHow is the command that shows what a run waiting for why waits on.
 func waitedHow(why, teamRef string, run uuid.UUID) string {
-	switch why {
-	case string(client.RunWaitingForQuestion), string(client.RunWaitingForSandbox), string(client.RunWaitingForDelegates):
+	if w, ok := waits[client.RunWaitingFor(why)]; ok && !w.byPerson {
 		return "oa runs get " + teamRef + " " + run.String()
 	}
 	return "oa approvals list " + teamRef + " --run " + run.String()

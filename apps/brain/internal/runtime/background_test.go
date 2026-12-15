@@ -1,10 +1,12 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -379,17 +381,38 @@ func (s panicsReading) Messages(ctx context.Context, session string) ([]agent.Me
 	return s.Store.Messages(ctx, session)
 }
 
+// logBook is a log written from more than one goroutine, read once they end.
+type logBook struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBook) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBook) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // A delegate in the background that panics while it runs is failed, its
-// place freed and its parent woken to read why; what it panicked with stays
-// in the log, never on the run. (A panic inside the SDK's own run goroutine,
-// as a model or a tool's, is not caught here.)
+// place freed and its parent woken to read why, even when the worker began
+// to stop meanwhile, as one carried on would only panic again. What it
+// panicked with, and where, is in the log, never on the run. (A panic inside
+// the SDK's own run goroutine, as a model or a tool's, is not caught here.)
 func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		with any
+		name     string
+		with     any
+		stopping bool
 	}{
-		{"a string", "boom: secret-token-123"},
-		{"an error", errors.New("boom: secret-token-123")},
+		{"a string", "boom: secret-token-123", false},
+		{"an error", errors.New("boom: secret-token-123"), false},
+		{"as the worker stops", "boom: secret-token-123", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
@@ -398,9 +421,18 @@ func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 			f.routed(t, root, newScripted())
 			gate := make(chan struct{})
 			f.exec.sessions = panicsReading{Store: f.exec.sessions, root: transcriptOf(f.row(t)), gate: gate, with: tc.with}
+			var logged logBook
+			f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+			life, end := context.WithCancel(context.Background())
+			f.exec.life = life
+			t.Cleanup(end)
 
 			f.mustExecute(t)
 			billing := f.onlyChild(t)
+			if tc.stopping {
+				f.exec.closeBackground()
+				end()
+			}
 			close(gate)
 			f.exec.WaitBackground()
 
@@ -409,7 +441,44 @@ func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 				t.Fatalf("billing is %s with %q, want failed with %q", got.Status, deref(got.Error), panicked)
 			}
 			waitUntil(t, "the root's wake", func() bool { return f.row(t).Status == "queued" })
+			log := logged.String()
+			if !strings.Contains(log, "A delegate in the background panicked") || !strings.Contains(log, "secret-token-123") ||
+				!strings.Contains(log, "panicsReading.Messages") {
+				t.Errorf("the log does not hold the panic and where it was:\n%s", log)
+			}
 		})
+	}
+}
+
+// A drain whose time is up with a delegate still at work says so; once it
+// has ended, none is left.
+func TestADrainWhoseTimeIsUpSaysADelegateIsStillAtWork(t *testing.T) {
+	release := make(chan struct{})
+	root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
+	child := newScripted(turn{resp: answer("re_118", 2, 2).resp, release: release})
+	f := newExecFixture(t, root)
+	f.teamLead(t)
+	f.routed(t, root, child)
+	f.mustExecute(t)
+
+	if f.exec.waitBackgroundFor(50 * time.Millisecond) {
+		t.Fatal("waitBackgroundFor said none is left with billing still at work")
+	}
+	close(release)
+	f.exec.WaitBackground()
+	if !f.exec.waitBackgroundFor(0) {
+		t.Fatal("waitBackgroundFor(0) said one stalled after billing ended")
+	}
+}
+
+// A drain whose time is up with nothing in the background says none is
+// left, though the goroutine that waits may not have said so yet.
+func TestADrainWithNothingInTheBackgroundIsDoneAtOnce(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	for range 50 {
+		if !f.exec.waitBackgroundFor(0) {
+			t.Fatal("waitBackgroundFor(0) with nothing in the background said one stalled")
+		}
 	}
 }
 

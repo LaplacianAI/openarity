@@ -124,14 +124,14 @@ func TestARunSaysItIsInTheBackgroundAndWhatItWaitsFor(t *testing.T) {
 func TestAStreamEndingOnAWaitSaysWhatItWaitsFor(t *testing.T) {
 	approvals := "`oa approvals list platform --run " + runID + "`"
 	run := "`oa runs get platform " + runID + "`"
-	for _, c := range []struct{ reason, words, how string }{
-		{"approval", "for a person's approval", approvals},
-		{"question", "for the person's answer", run},
-		{"sandbox", "for room in the sandbox", run},
-		{"delegates", "for its delegates in the background", run},
-		{"later\u001b[31m", "for a person to answer", approvals},
+	for _, c := range []struct{ name, reason, words, how string }{
+		{"approval", "approval", "for a person's approval", approvals},
+		{"question", "question", "for the person's answer", run},
+		{"sandbox", "sandbox", "for room in the sandbox", run},
+		{"delegates", "delegates", "for its delegates in the background", run},
+		{"unknown with an escape", "later\u001b[31m", "for a person to answer", approvals},
 	} {
-		t.Run(c.reason, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			stream := frameOf("1", "waiting", `{"reason":"`+c.reason+`"}`) + frameOf("", "end", `{"status":"waiting"}`)
 			routes := eventsRoute(http.StatusOK, stream)
 			routes["GET /teams/{id}/runs/{runID}"] = clitest.Reply{Status: http.StatusOK, Body: runJSON(runID, "waiting", "")}
@@ -180,5 +180,60 @@ func TestARequestOrReportWithoutItsNamesStillReads(t *testing.T) {
 	}
 	if strings.Contains(out, "approval ·") || strings.Contains(out, "? ,") {
 		t.Errorf("a missing name left a gap:\n%s", out)
+	}
+}
+
+// A stream picked up after its wait was said, as with --after, reads what
+// the run waits for off the run; and a run that waited twice ends on its
+// last wait.
+func TestAStreamEndingOnAWaitItDidNotSeeAsksTheRun(t *testing.T) {
+	for _, c := range []struct{ name, stream, waitingFor, words, how string }{
+		{
+			"picked up after the wait", frameOf("", "end", `{"status":"waiting"}`), "delegates",
+			"for its delegates in the background", "`oa runs get platform " + runID + "`",
+		},
+		{
+			"waited twice",
+			frameOf("6", "waiting", `{"reason":"approval"}`) + frameOf("7", "waiting", `{"reason":"sandbox"}`) +
+				frameOf("", "end", `{"status":"waiting"}`),
+			"sandbox", "for room in the sandbox", "`oa runs get platform " + runID + "`",
+		},
+		{
+			"none said anywhere", frameOf("", "end", `{"status":"waiting"}`), "",
+			"for a person to answer", "`oa approvals list platform --run " + runID + "`",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			routes := eventsRoute(http.StatusOK, c.stream)
+			extra := ""
+			if c.waitingFor != "" {
+				extra = `,"waiting_for":"` + c.waitingFor + `"`
+			}
+			routes["GET /teams/{id}/runs/{runID}"] = clitest.Reply{Status: http.StatusOK, Body: runJSON(runID, "waiting", extra)}
+			clitest.Routes(t, routes)
+
+			out, err := clitest.Execute(t, commands, "runs", "events", "platform", runID, "--after", "5")
+			if err == nil || err.Error() != "the run is waiting "+c.words+" — "+c.how+" shows what" {
+				t.Errorf("err = %v; want it waiting %s, %s", err, c.words, c.how)
+			}
+			if !strings.Contains(out, "⏸ the run is waiting "+c.words) {
+				t.Errorf("the transcript does not end waiting %s:\n%s", c.words, out)
+			}
+		})
+	}
+}
+
+// oa runs get shows a reason a newer brain sends as sent, made safe, rather
+// than guessing what it is.
+func TestARunWaitingForAReasonThisOaDoesNotKnowSaysIt(t *testing.T) {
+	clitest.Routes(t, with("GET /teams/{id}/runs/{runID}", clitest.Reply{
+		Status: http.StatusOK, Body: runJSON(runID, "waiting", `,"waiting_for":"a lock\u001b[31m"`),
+	}))
+	out, err := clitest.Execute(t, commands, "runs", "get", "platform", runID)
+	if err != nil {
+		t.Fatalf("runs get: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `for "a lock`) || strings.Contains(out, "\x1b") || strings.Contains(out, "a person") {
+		t.Errorf("the table does not show the reason as sent, made safe:\n%q", out)
 	}
 }

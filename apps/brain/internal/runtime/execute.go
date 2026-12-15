@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -161,6 +162,9 @@ type Executor struct {
 	// as a WaitGroup may not grow from zero while it is waited on.
 	mu       sync.Mutex
 	draining bool
+	// inBackground counts what background holds, for a drain whose time
+	// is up to tell none left from one stalled.
+	inBackground atomic.Int64
 }
 
 func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,

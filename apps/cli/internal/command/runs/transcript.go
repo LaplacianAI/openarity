@@ -76,8 +76,6 @@ type transcript struct {
 	err     error
 
 	awaiting bool
-	// waited is the reason of the run's last wait, for how it ends.
-	waited   string
 	lastCall string
 	calls    map[string]string
 
@@ -249,7 +247,7 @@ func (t *transcript) approvalRequested(p payload) {
 	if p.Summary != "" {
 		t.line(elbow + t.clipAfter(elbow, cli.Line(p.Summary)))
 	}
-	t.approvalHow(p)
+	t.howToAnswer(p)
 	if at, err := time.Parse(time.RFC3339, p.ExpiresAt); err == nil {
 		t.line(t.paint.muted(underElbow + "expires " + at.UTC().Format("2006-01-02 15:04 UTC")))
 	}
@@ -261,21 +259,26 @@ func (t *transcript) approvalRequested(p payload) {
 func (t *transcript) approvalPrompted(p payload) {
 	t.block()
 	t.settle()
-	who := cli.Line(p.Agent)
-	if who == "" {
-		who = "a delegate"
-	}
-	head := "? " + who + ", in the background, needs approval"
+	head := "? " + delegate(p.Agent) + ", in the background, needs approval"
 	if tool := cli.Line(p.Tool); tool != "" {
 		head += " · " + tool
 	}
 	t.line(t.paint.warn(t.clip(head)))
-	t.approvalHow(p)
+	t.howToAnswer(p)
 }
 
-// approvalHow is how a request is answered: the four characters in a chat,
+// delegate names a delegate in the background by its agent, safe to print;
+// a brain that sent none names it plainly.
+func delegate(agent string) string {
+	if who := cli.Line(agent); who != "" {
+		return who
+	}
+	return "a delegate"
+}
+
+// howToAnswer is how a request is answered: the four characters in a chat,
 // and the command.
-func (t *transcript) approvalHow(p payload) {
+func (t *transcript) howToAnswer(p payload) {
 	if p.Code != "" {
 		t.line(t.paint.muted(t.clip(underElbow + "reply " + cli.Line(p.Code) + " in chat")))
 	}
@@ -288,11 +291,7 @@ func (t *transcript) approvalHow(p payload) {
 // the background: which one, for which call, and where to read its run.
 func (t *transcript) reportRead(p payload) {
 	t.block()
-	who := cli.Line(p.Agent)
-	if who == "" {
-		who = "a delegate"
-	}
-	line := "read " + who + "'s report"
+	line := "read " + delegate(p.Agent) + "'s report"
 	if p.CallID != "" {
 		line += " (call " + cli.Line(p.CallID) + ")"
 	}
@@ -307,7 +306,6 @@ func (t *transcript) reportRead(p payload) {
 // answer is in.
 func (t *transcript) waiting(p payload) {
 	t.block()
-	t.waited = p.Reason
 	t.line(t.paint.warn("⏸ waiting " + waitedFor(p.Reason)))
 	for _, l := range answer(t.paint, p.Said) {
 		t.line(strings.TrimRight("  "+l, " "))
@@ -933,8 +931,9 @@ func sizeOf(n int) string {
 }
 
 // finish prints the answer, when there is one, and how the run ended.
-// unread is what to say when the run could not be read for its answer.
-func (t *transcript) finish(status, failure string, run *client.Run, unread string) error {
+// waited is the reason of the run's last wait, for one that waits. unread is
+// what to say when the run could not be read for its answer.
+func (t *transcript) finish(status, failure, waited string, run *client.Run, unread string) error {
 	t.block()
 
 	switch client.RunStatus(status) {
@@ -967,7 +966,7 @@ func (t *transcript) finish(status, failure string, run *client.Run, unread stri
 	case client.RunStatusQueued, client.RunStatusRunning:
 		t.line(t.paint.warn("? the stream ended with the run still " + status))
 	case client.RunStatusWaiting:
-		t.line(t.paint.warn(t.clip("⏸ the run is waiting " + waitedFor(t.waited))))
+		t.line(t.paint.warn(t.clip("⏸ the run is waiting " + waitedFor(waited))))
 	default:
 		t.line(t.paint.warn(t.clip("? the run ended as " + cli.Line(status))))
 	}

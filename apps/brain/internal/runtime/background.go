@@ -87,13 +87,9 @@ func (e *Executor) waitBackgroundFor(within time.Duration) bool {
 	case <-done:
 		return true
 	case <-t.C:
-		// A wait already over when it began is no reason to say one stalled.
-		select {
-		case <-done:
-			return true
-		default:
-			return false
-		}
+		// Counted rather than read off done, which its goroutine may not
+		// have closed yet: a wait over before it began is no stalled delegate.
+		return e.inBackground.Load() == 0
 	}
 }
 
@@ -107,7 +103,7 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 	defer e.mu.Unlock()
 	if err := e.admitLocked(); err != nil {
 		// Its row stays running: another worker carries it on.
-		return fmt.Errorf("%w: %w", errLeftForAnother, err)
+		return errLeftForAnother
 	}
 	var (
 		runCtx context.Context
@@ -119,8 +115,10 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 		runCtx, cancel = context.WithCancel(e.life)
 	}
 	e.background.Add(1)
+	e.inBackground.Add(1)
 	go func() {
 		defer e.background.Done()
+		defer e.inBackground.Add(-1)
 		defer cancel()
 		// A panic here would take the worker with it. One inside hold fails
 		// the run, so it frees its place and its parent reads why; one after
