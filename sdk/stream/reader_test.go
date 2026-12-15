@@ -70,8 +70,11 @@ func TestReaderBeforeAnyEventHasNoLast(t *testing.T) {
 }
 
 // customHead and customTail are a custom event's data line around its
-// value, a string of x.
-const customHead, customTail = `data: {"name":"x","value":"`, `"}`
+// value, a string of x; quotes are the two bytes of that string's own.
+const (
+	customHead, customTail = `data: {"name":"x","value":"`, `"}`
+	quotes                 = 2
+)
 
 // customFrame is a custom event whose data line is exactly n bytes, its data
 // a JSON object, read as it is written, without building it whole.
@@ -106,7 +109,7 @@ func TestReaderLineLimitIsMaxFrame(t *testing.T) {
 		if !ok {
 			t.Fatalf("read %T, want the custom event", env.Event)
 		}
-		if want := MaxFrame - 1 - len(customHead) - len(customTail) + 2; len(c.Value) != want {
+		if want := MaxFrame - 1 - len(customHead) - len(customTail) + quotes; len(c.Value) != want {
 			t.Errorf("its value is %d bytes, want %d", len(c.Value), want)
 		}
 	})

@@ -25,6 +25,11 @@ type Follower struct {
 	WriteTimeout time.Duration
 	// Page is the most events read from the log at once: 100.
 	Page int
+	// OnSkip, when set, is told of each event passed over as too long to
+	// send (ErrFrameTooLong, which names its kind and size): a Reader drops
+	// the comment that stands in for it, so a client sees only a gap in the
+	// sequence, and the server is the one that can say why.
+	OnSkip func(env Envelope, err error)
 }
 
 // Follow writes the stream to w, starting after the cursor, until r's context
@@ -64,12 +69,13 @@ func (f Follower) Follow(w http.ResponseWriter, r *http.Request, after int64) er
 		for _, env := range envs {
 			frame, err := Frame(env)
 			if errors.Is(err, ErrFrameTooLong) {
-				// No Reader takes it, and ending the stream at it would end
-				// every stream that reaches it again: it is passed over, named
-				// in a comment, and the stream goes on.
-				frame, err = fmt.Sprintf(": event %d too long to send\n\n", env.Seq), nil
-			}
-			if err != nil {
+				// No Reader takes it. Ending the stream here would end it on
+				// every reconnect, so it is passed over, named in a comment.
+				if f.OnSkip != nil {
+					f.OnSkip(env, err)
+				}
+				frame = skipped(env)
+			} else if err != nil {
 				return err
 			}
 			if !out.send(frame) {
@@ -115,6 +121,12 @@ func Frame(env Envelope) (string, error) {
 	// One data line: encoding/json escapes every newline inside a string, and
 	// a JSON object has no other place for one.
 	return fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", env.Seq, kind, data), nil
+}
+
+// skipped is the comment that stands in for an event too long to send. It
+// carries no id, so a client's Last-Event-ID stays on the event before.
+func skipped(env Envelope) string {
+	return fmt.Sprintf(": event %d too long to send\n\n", env.Seq)
 }
 
 // ErrBadCursor is a Last-Event-ID, or an after parameter, that is not a

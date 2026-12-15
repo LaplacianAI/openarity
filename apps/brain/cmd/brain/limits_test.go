@@ -16,7 +16,8 @@ import (
 // The two SDKs' limits, which neither module sees both of, held together
 // here, where both are built in.
 
-// appInput and appPage are an app event's large input and its page's hash.
+// appInput is the size of an app event's large input, and appPage its
+// page's hash.
 const appInput = 1 << 20
 
 var appPage = strings.Repeat("a", 64)
@@ -66,9 +67,14 @@ func TestAnAppEventAtTheRawCapFitsAFrame(t *testing.T) {
 
 // An answer under the raw cap as written can pass the frame limit encoded,
 // as JSON escapes < sixfold: Frame refuses it, so the writer leaves the
-// answer out rather than send a frame no Reader takes.
-func TestAnAppEventPastAFrameEncodedIsRefused(t *testing.T) {
-	_, err := appFrame(rawAnswer(t, "<", mcp.MaxRawBytes))
+// answer out rather than send a frame no Reader takes. A fifth of a frame
+// of < is under the raw cap and past a frame once escaped.
+func TestAnAppEventEscapedPastAFrameIsRefused(t *testing.T) {
+	size := stream.MaxFrame / 5
+	if size > mcp.MaxRawBytes {
+		t.Fatalf("%d bytes is past the raw cap; the case is CallTool's, not the frame's", size)
+	}
+	_, err := appFrame(rawAnswer(t, "<", size))
 	if !errors.Is(err, stream.ErrFrameTooLong) {
 		t.Errorf("err = %v, want stream.ErrFrameTooLong", err)
 	}

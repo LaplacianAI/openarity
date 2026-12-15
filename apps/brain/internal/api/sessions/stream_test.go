@@ -1,12 +1,16 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -224,8 +228,12 @@ func TestARowThatCannotBeReadIsAnError(t *testing.T) {
 // when one is given, until want have arrived.
 func (f *fixture) follow(t *testing.T, after string, want int) []stream.Envelope {
 	t.Helper()
+	logger := f.logger
+	if logger == nil {
+		logger = discardLogger()
+	}
 	mux := http.NewServeMux()
-	New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+	New(logger, f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
 		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), f.caller)))
@@ -337,4 +345,46 @@ func TestALogThatFailsEndsTheStream(t *testing.T) {
 	if rec.Code != http.StatusOK || len(f.store.eventArgs) != 1 {
 		t.Fatalf("status %d after %d reads", rec.Code, len(f.store.eventArgs))
 	}
+}
+
+// An event too long to send is passed over, the stream going on to the
+// next, and logged as a warning naming the session and the event, since a
+// client sees only a gap.
+func TestAnEventTooLongToSendIsPassedOverAndLogged(t *testing.T) {
+	f := newFixture(t)
+	f.store.events = []db.ListSessionEventsRow{
+		eventRow(1, "message", nil, `{"id":"m1","user_id":"u","text":"`+strings.Repeat("x", stream.MaxFrame)+`","asks":true}`),
+		eventRow(2, "message", nil, `{"id":"m2","user_id":"u","text":"next","asks":true}`),
+	}
+	logs := &lockedBuffer{}
+	f.logger = slog.New(slog.NewTextHandler(logs, nil))
+	got := f.follow(t, "", 1)
+	if got[0].Seq != 2 {
+		t.Fatalf("read event %d, want 2 after the one passed over", got[0].Seq)
+	}
+	line := logs.String()
+	for _, want := range []string{"level=WARN", "too long to send", "session_id=" + f.sessionID.String(), "seq=1"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("logged %q, want %q in it", line, want)
+		}
+	}
+}
+
+// lockedBuffer is a log written by the server's goroutine and read by the
+// test's.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

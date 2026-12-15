@@ -38,6 +38,12 @@ http.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
 log.Append("", stream.Message{ID: "m1", Parts: []stream.Part{{Type: stream.PartText, Text: "hi"}}})
 ```
 
+A line is under `stream.MaxFrame` (24 MiB) or a Reader refuses it, so
+`Frame` returns `ErrFrameTooLong` for an event that would reach it, measured
+encoded. `Follow` passes such an event over, sending `: event N too long to
+send` in its place with no id, and tells `Follower.OnSkip`, when set, so the
+server can log what a client sees only as a gap in the sequence.
+
 A run of `sdk/agent` streams into the same log with `agentstream.Pipe`: hand
 `Runner.Run` an events channel, pipe it into the log under the run's id, and
 close it when `Run` returns.

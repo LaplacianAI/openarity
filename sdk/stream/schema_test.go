@@ -158,9 +158,9 @@ func TestTheSamplesHoldToTheirSchema(t *testing.T) {
 	}
 }
 
-// The value checks refuse what they should: an app_called status not in its
-// enum, a page not a SHA-256, an object or a null where a string belongs,
-// a string where an object belongs.
+// The value checks refuse what they should, a case each: a status not in
+// its enum, a page not a SHA-256, an object where a string belongs, a null
+// where a string belongs, and a string where an object belongs.
 func TestTheSchemaChecksRefuseWhatTheSchemaDoes(t *testing.T) {
 	all := defs(t)
 	for name, tc := range map[string]struct {

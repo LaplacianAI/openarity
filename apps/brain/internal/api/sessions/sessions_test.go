@@ -311,6 +311,8 @@ func (f *fakeAuthz) CanInAnyTeam(context.Context, *auth.User, authz.Action) (boo
 // --- the harness ---
 
 type fixture struct {
+	// logger is the handler's, discarded unless a test sets it.
+	logger    *slog.Logger
 	teamID    uuid.UUID
 	channelID uuid.UUID
 	sessionID uuid.UUID

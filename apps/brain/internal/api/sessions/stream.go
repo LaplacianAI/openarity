@@ -32,7 +32,13 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log := sessionLog{store: h.store, session: session.ID}
-	if err := (stream.Follower{Log: log}).Follow(w, r, after); err != nil {
+	// A client sees an event too long to send only as a gap, so it is said
+	// here, where its kind and size are known.
+	skip := func(env stream.Envelope, err error) {
+		h.logger.WarnContext(r.Context(), "An event too long to send was passed over",
+			"session_id", session.ID, "seq", env.Seq, "error", err)
+	}
+	if err := (stream.Follower{Log: log, OnSkip: skip}).Follow(w, r, after); err != nil {
 		h.logger.ErrorContext(r.Context(), "Following a session", "session_id", session.ID, "error", err)
 	}
 }

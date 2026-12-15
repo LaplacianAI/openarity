@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -276,40 +277,76 @@ func TestTheZeroFollowerHasItsDefaults(t *testing.T) {
 
 // big is a custom event whose data line is n bytes.
 func big(n int) Custom {
-	const around = len(`data: {"name":"x","value":""}`)
-	return Custom{Name: "x", Value: []byte(`"` + strings.Repeat("x", n-around) + `"`)}
+	return Custom{Name: "x", Value: []byte(`"` + strings.Repeat("x", n-len(customHead)-len(customTail)) + `"`)}
 }
 
 // Frame refuses an event no Reader would take, measured as encoded, and
 // writes the longest one a Reader does.
 func TestFrameRefusesAnEventNoReaderTakes(t *testing.T) {
-	if _, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame)}); !errors.Is(err, ErrFrameTooLong) {
-		t.Errorf("a line of MaxFrame: %v, want ErrFrameTooLong", err)
-	}
-	frame, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame - 1)})
-	if err != nil {
-		t.Fatalf("a line one byte short: %v", err)
-	}
-	if _, err := NewReader(strings.NewReader(frame)).Next(); err != nil {
-		t.Errorf("the Reader refused what Frame wrote: %v", err)
-	}
-	// Escapes grow it: a value of < under MaxFrame as written is past it
-	// encoded.
-	lt := Custom{Name: "x", Value: []byte(`"` + strings.Repeat("<", MaxFrame/4) + `"`)}
-	if _, err := Frame(Envelope{Seq: 1, Event: lt}); !errors.Is(err, ErrFrameTooLong) {
-		t.Errorf("escaped past it: %v, want ErrFrameTooLong", err)
-	}
+	t.Run("a line of MaxFrame", func(t *testing.T) {
+		if _, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame)}); !errors.Is(err, ErrFrameTooLong) {
+			t.Errorf("err = %v, want ErrFrameTooLong", err)
+		}
+	})
+	t.Run("a line one byte short", func(t *testing.T) {
+		frame, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame - 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewReader(strings.NewReader(frame)).Next(); err != nil {
+			t.Errorf("the Reader refused what Frame wrote: %v", err)
+		}
+	})
+	t.Run("short as written, past it escaped", func(t *testing.T) {
+		// Each < is six bytes encoded, so a sixth of MaxFrame of them, and
+		// one more, is past it.
+		lt := Custom{Name: "x", Value: []byte(`"` + strings.Repeat("<", MaxFrame/6+1) + `"`)}
+		if _, err := Frame(Envelope{Seq: 1, Event: lt}); !errors.Is(err, ErrFrameTooLong) {
+			t.Errorf("err = %v, want ErrFrameTooLong", err)
+		}
+	})
 }
 
-// An event too long to send is passed over, named in a comment, and the
-// stream goes on to the next, rather than ending at it on every reconnect.
+// An event too long to send is passed over: in its place a comment naming
+// it and no id, so a reconnect does not resume past the event before it,
+// the server told through OnSkip, and the stream goes on to the next.
 func TestFollowPassesOverAnEventTooLongToSend(t *testing.T) {
 	var m Memory
 	m.Append("r", big(MaxFrame))
 	m.Append("r", StepStarted{Step: 2})
-	body, _ := follow(t, Follower{Log: &m, Poll: 5 * time.Millisecond}, "")
-	r := NewReader(body)
-	if env := next(t, r); env.Seq != 2 || env.Event.Kind() != KindStepStarted {
-		t.Fatalf("read %+v, want the event after the long one", env)
+	skips := make(chan int64, 2)
+	f := Follower{Log: &m, Poll: 5 * time.Millisecond, OnSkip: func(env Envelope, err error) {
+		if errors.Is(err, ErrFrameTooLong) {
+			skips <- env.Seq
+		}
+	}}
+	body, _ := follow(t, f, "")
+	raw := bufio.NewReader(body)
+	var lines []string
+	for {
+		line, err := raw.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading after %q: %v", lines, err)
+		}
+		lines = append(lines, strings.TrimSuffix(line, "\n"))
+		if strings.HasPrefix(line, "data: ") {
+			break
+		}
+	}
+	want := []string{": following", "", ": event 1 too long to send", "", "id: 2", "event: step_started"}
+	if got := lines[:len(lines)-1]; !slices.Equal(got, want) {
+		t.Errorf("the stream began\n%q\nwant\n%q", got, want)
+	}
+	// The data line names step 2, whatever else the envelope adds.
+	if last := lines[len(lines)-1]; !strings.Contains(last, `"step":2`) {
+		t.Errorf("the next event's data is %q, want step 2", last)
+	}
+	select {
+	case seq := <-skips:
+		if seq != 1 {
+			t.Errorf("OnSkip was told of event %d, want 1", seq)
+		}
+	default:
+		t.Error("OnSkip was not told")
 	}
 }
