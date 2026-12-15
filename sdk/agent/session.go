@@ -26,6 +26,32 @@ type SavingFrom interface {
 	SaveFrom(ctx context.Context, session string, from int, msgs []Message) error
 }
 
+// NoteTaking is a Store that also holds notes for a session's run: text for
+// the model that is not the user's, left by something that holds no handle
+// to the run, such as work the run handed off reporting back. Before every
+// model request the loop takes the session's notes, after its steers, and
+// sends each word for word, as Run.Note does.
+//
+// The loop finds it by a type assertion, so a Store that wraps another and
+// embeds it hides TakeNotes: the wrapper must forward it, as it forwards
+// SavingFrom.
+type NoteTaking interface {
+	// TakeNotes hands over the notes held for session, oldest first, and
+	// forgets them: a note is handed over once, and a note taken by a run
+	// that then fails before its transcript is saved is lost, as a steer
+	// is. A session it holds nothing for has none and no error. It may be
+	// called from more than one run at once.
+	TakeNotes(ctx context.Context, session string) ([]string, error)
+}
+
+// NoteTakingSession is a Session that hands over notes for its run, as
+// NoteTaking does for a Store; a Session that Open made is one, and asks its
+// store. A Session of the caller's own without it hands over none.
+type NoteTakingSession interface {
+	// TakeNotes is NoteTaking.TakeNotes for this session's own run.
+	TakeNotes(ctx context.Context) ([]string, error)
+}
+
 type Session interface {
 	Save(ctx context.Context, msgs []Message) error
 	Messages(ctx context.Context) ([]Message, error)
@@ -108,4 +134,17 @@ func (s *session) TakeSteers(ctx context.Context) ([]string, error) {
 	return s.store.TakeSteers(ctx, s.id)
 }
 
-var _ Session = (*session)(nil)
+// TakeNotes hands over the notes its store holds for it, if the store holds
+// notes at all.
+func (s *session) TakeNotes(ctx context.Context) ([]string, error) {
+	n, ok := s.store.(NoteTaking)
+	if !ok {
+		return nil, nil
+	}
+	return n.TakeNotes(ctx, s.id)
+}
+
+var (
+	_ Session           = (*session)(nil)
+	_ NoteTakingSession = (*session)(nil)
+)

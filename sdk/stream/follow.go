@@ -25,6 +25,14 @@ type Follower struct {
 	WriteTimeout time.Duration
 	// Page is the most events read from the log at once: 100.
 	Page int
+	// OnSkip, when set, is told of each event passed over as too long to
+	// send (ErrFrameTooLong, which names its kind and size): a Reader drops
+	// the comment that stands in for it, so a client sees only a gap in the
+	// sequence, and the server is the one that can say why. It is called on
+	// the stream's own goroutine, before the comment is sent, so it must
+	// return quickly: while it runs, the client gets neither events nor
+	// keep-alives.
+	OnSkip func(env Envelope, err error)
 }
 
 // Follow writes the stream to w, starting after the cursor, until r's context
@@ -63,7 +71,14 @@ func (f Follower) Follow(w http.ResponseWriter, r *http.Request, after int64) er
 		}
 		for _, env := range envs {
 			frame, err := Frame(env)
-			if err != nil {
+			if errors.Is(err, ErrFrameTooLong) {
+				// No Reader takes it. Ending the stream here would end it on
+				// every reconnect, so it is passed over, named in a comment.
+				if f.OnSkip != nil {
+					f.OnSkip(env, err)
+				}
+				frame = skipped(env)
+			} else if err != nil {
 				return err
 			}
 			if !out.send(frame) {
@@ -91,15 +106,30 @@ func (f Follower) Follow(w http.ResponseWriter, r *http.Request, after int64) er
 	}
 }
 
-// Frame is one envelope as a server-sent event, ending in its blank line.
+// ErrFrameTooLong is an event whose data line, encoded, is MaxFrame bytes
+// or more, which no Reader takes. Encoding can grow text sixfold (JSON
+// escapes <, > and & as \u003c and its kind), so it is measured encoded.
+var ErrFrameTooLong = errors.New("stream: the event is too long for one frame")
+
+// Frame is one envelope as a server-sent event, ending in its blank line:
+// ErrFrameTooLong for one no Reader would take.
 func Frame(env Envelope) (string, error) {
 	kind, data, err := Encode(env)
 	if err != nil {
 		return "", err
 	}
+	if n := len("data: ") + len(data); n >= MaxFrame {
+		return "", fmt.Errorf("%w: event %d, %s, a line of %d bytes, %d at most", ErrFrameTooLong, env.Seq, kind, n, MaxFrame-1)
+	}
 	// One data line: encoding/json escapes every newline inside a string, and
 	// a JSON object has no other place for one.
 	return fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", env.Seq, kind, data), nil
+}
+
+// skipped is the comment that stands in for an event too long to send. It
+// carries no id, so a client's Last-Event-ID stays on the event before.
+func skipped(env Envelope) string {
+	return fmt.Sprintf(": event %d too long to send\n\n", env.Seq)
 }
 
 // ErrBadCursor is a Last-Event-ID, or an after parameter, that is not a

@@ -1,12 +1,17 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,13 +229,20 @@ func TestARowThatCannotBeReadIsAnError(t *testing.T) {
 // when one is given, until want have arrived.
 func (f *fixture) follow(t *testing.T, after string, want int) []stream.Envelope {
 	t.Helper()
-	mux := http.NewServeMux()
-	New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
-		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), f.caller)))
-	}))
-	t.Cleanup(srv.Close)
+	if f.srv == nil {
+		logger := f.logger
+		if logger == nil {
+			logger = discardLogger()
+		}
+		mux := http.NewServeMux()
+		New(logger, f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+			Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
+		f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), f.caller)))
+		}))
+		t.Cleanup(f.srv.Close)
+	}
+	srv := f.srv
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -275,8 +287,8 @@ func TestFollowingASessionReplaysItAndResumes(t *testing.T) {
 	if all[0].Seq != -1 || all[3].Seq != 2 || all[3].RunID != run.String() {
 		t.Fatalf("replayed %+v", all)
 	}
-	if f.store.eventArgs[0].After != stream.Start || f.store.eventArgs[0].SessionID != f.sessionID {
-		t.Fatalf("read the log as %+v", f.store.eventArgs[0])
+	if reads := f.store.reads(); len(reads) == 0 || reads[0].After != stream.Start || reads[0].SessionID != f.sessionID {
+		t.Fatalf("read the log as %+v", reads)
 	}
 
 	later := f.follow(t, "0", 2)
@@ -315,7 +327,7 @@ func TestFollowingIsRefused(t *testing.T) {
 			if rec.Code != c.status {
 				t.Fatalf("status %d, want %d", rec.Code, c.status)
 			}
-			if len(f.store.eventArgs) != 0 {
+			if len(f.store.reads()) != 0 {
 				t.Fatal("read the log on a refusal")
 			}
 		})
@@ -334,7 +346,101 @@ func TestALogThatFailsEndsTheStream(t *testing.T) {
 	req = req.WithContext(auth.WithUser(req.Context(), f.caller))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || len(f.store.eventArgs) != 1 {
-		t.Fatalf("status %d after %d reads", rec.Code, len(f.store.eventArgs))
+	if rec.Code != http.StatusOK || len(f.store.reads()) != 1 {
+		t.Fatalf("status %d after %d reads", rec.Code, len(f.store.reads()))
 	}
+}
+
+// An event too long to send is passed over, the stream going on to the
+// next, and logged as a warning naming the session and the event, since a
+// client sees only a gap.
+func TestAnEventTooLongToSendIsPassedOverAndLogged(t *testing.T) {
+	f := newFixture(t)
+	f.store.events = []db.ListSessionEventsRow{
+		// JSON writes each < as \u003c, six bytes, so a sixth of MaxFrame
+		// of them is a line too long to send at a sixth of the cost.
+		eventRow(1, "message", nil, `{"id":"m1","user_id":"u","text":"`+strings.Repeat("<", stream.MaxFrame/6+1)+`","asks":true}`),
+		eventRow(2, "message", nil, `{"id":"m2","user_id":"u","text":"next","asks":true}`),
+	}
+	logs := &lockedBuffer{}
+	f.logger = slog.New(slog.NewTextHandler(logs, nil))
+	got := f.follow(t, "", 1)
+	if got[0].Seq != 2 {
+		t.Fatalf("read event %d, want 2 after the one passed over", got[0].Seq)
+	}
+	line := logs.String()
+	for _, want := range []string{"level=WARN", "too long to send", "session_id=" + f.sessionID.String(), "seq=1"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("logged %q, want %q in it", line, want)
+		}
+	}
+
+	// A second client, or the first one reconnecting, passes it over too,
+	// and it is not logged again.
+	if again := f.follow(t, "", 1); again[0].Seq != 2 {
+		t.Fatalf("the second client read event %d, want 2", again[0].Seq)
+	}
+	if n := strings.Count(logs.String(), "too long to send"); n != 1 {
+		t.Errorf("logged the skip %d times, want once:\n%s", n, logs.String())
+	}
+}
+
+// An event is logged once; the record of them is bounded, and an event is
+// logged again once the record has been cleared.
+func TestASkippedEventIsLoggedOnce(t *testing.T) {
+	var l loggedSkips
+	a, b := uuid.New(), uuid.New()
+	if !l.add(a, 1) || l.add(a, 1) {
+		t.Fatal("event 1 was not new the first time, or was new again the second")
+	}
+	if !l.add(a, 2) || !l.add(b, 1) {
+		t.Fatal("another event, or the same seq in another session, was taken as logged")
+	}
+	for seq := range int64(maxLoggedSkips) {
+		l.add(b, 100+seq)
+	}
+	if len(l.seen) > maxLoggedSkips {
+		t.Errorf("kept %d events, want at most %d", len(l.seen), maxLoggedSkips)
+	}
+	if !l.add(a, 1) {
+		t.Error("event 1 was still taken as logged after the record was cleared")
+	}
+}
+
+// Clients of one conversation add the same event at once; one of them logs it.
+func TestASkippedEventIsLoggedOnceByConcurrentClients(t *testing.T) {
+	var l loggedSkips
+	session := uuid.New()
+	var wg sync.WaitGroup
+	var logged atomic.Int32
+	for range 16 {
+		wg.Go(func() {
+			if l.add(session, 1) {
+				logged.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := logged.Load(); n != 1 {
+		t.Errorf("logged %d times, want once", n)
+	}
+}
+
+// lockedBuffer is a log written by the server's goroutine and read by the
+// test's.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

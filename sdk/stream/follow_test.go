@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -271,5 +273,88 @@ func TestResume(t *testing.T) {
 func TestTheZeroFollowerHasItsDefaults(t *testing.T) {
 	if or(0, time.Second) != time.Second || or(-1, time.Second) != time.Second || or(time.Minute, time.Second) != time.Minute {
 		t.Fatal("or does not fall back on a duration that is not positive")
+	}
+}
+
+// big is a custom event whose data line is n bytes.
+func big(n int) Custom {
+	return Custom{Name: "x", Value: []byte(`"` + strings.Repeat("x", n-len(customHead)-len(customTail)) + `"`)}
+}
+
+// tooBig is the smallest event Frame refuses, built once: it is 24 MiB.
+var tooBig = sync.OnceValue(func() Custom { return big(MaxFrame) })
+
+// Frame refuses an event no Reader would take, measured as encoded, and
+// writes the longest one a Reader does.
+func TestFrameRefusesAnEventNoReaderTakes(t *testing.T) {
+	t.Run("a line of MaxFrame", func(t *testing.T) {
+		if _, err := Frame(Envelope{Seq: 1, Event: tooBig()}); !errors.Is(err, ErrFrameTooLong) {
+			t.Errorf("err = %v, want ErrFrameTooLong", err)
+		}
+	})
+	t.Run("a line one byte short", func(t *testing.T) {
+		frame, err := Frame(Envelope{Seq: 1, Event: big(MaxFrame - 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewReader(strings.NewReader(frame)).Next(); err != nil {
+			t.Errorf("the Reader refused what Frame wrote: %v", err)
+		}
+	})
+	t.Run("short as written, past it escaped", func(t *testing.T) {
+		// Each < is six bytes encoded, so a sixth of MaxFrame of them, and
+		// one more, is past it.
+		lt := Custom{Name: "x", Value: []byte(`"` + strings.Repeat("<", MaxFrame/6+1) + `"`)}
+		if _, err := Frame(Envelope{Seq: 1, Event: lt}); !errors.Is(err, ErrFrameTooLong) {
+			t.Errorf("err = %v, want ErrFrameTooLong", err)
+		}
+	})
+}
+
+// An event too long to send is passed over: in its place a comment naming
+// it and no id, so a reconnect does not resume past the event before it,
+// the server told through OnSkip, and the stream goes on to the next.
+func TestFollowPassesOverAnEventTooLongToSend(t *testing.T) {
+	var m Memory
+	m.Append("r", tooBig())
+	m.Append("r", StepStarted{Step: 2})
+	// Every call is kept, whatever its error, and read once the stream has
+	// gone past the skip: OnSkip returns before the comment is sent.
+	type skip struct {
+		seq int64
+		err error
+	}
+	var mu sync.Mutex
+	var skips []skip
+	f := Follower{Log: &m, Poll: 5 * time.Millisecond, OnSkip: func(env Envelope, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		skips = append(skips, skip{env.Seq, err})
+	}}
+	body, _ := follow(t, f, "")
+	raw := bufio.NewReader(body)
+	var lines []string
+	for {
+		line, err := raw.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading after %q: %v", lines, err)
+		}
+		lines = append(lines, strings.TrimSuffix(line, "\n"))
+		if strings.HasPrefix(line, "data: ") {
+			break
+		}
+	}
+	want := []string{": following", "", ": event 1 too long to send", "", "id: 2", "event: step_started"}
+	if got := lines[:len(lines)-1]; !slices.Equal(got, want) {
+		t.Errorf("the stream began\n%q\nwant\n%q", got, want)
+	}
+	// The data line names step 2, whatever else the envelope adds.
+	if last := lines[len(lines)-1]; !strings.Contains(last, `"step":2`) {
+		t.Errorf("the next event's data is %q, want step 2", last)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(skips) != 1 || skips[0].seq != 1 || !errors.Is(skips[0].err, ErrFrameTooLong) {
+		t.Errorf("OnSkip was told %v, want event 1 once, with ErrFrameTooLong", skips)
 	}
 }
