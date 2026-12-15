@@ -72,15 +72,16 @@ UPDATE whatsapp_accounts a
 SET held_by = $1::text, heartbeat_at = now()
 FROM channels c
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+JOIN bots b ON b.id = c.id
 WHERE a.channel_id = c.id
   AND (a.held_by = $1::text OR a.held_by IS NULL
        OR a.heartbeat_at < now() - make_interval(secs => $2::float8))
-RETURNING a.channel_id, c.team_id, c.notify_strangers, c.answers_in, c.trigger_word,
+RETURNING a.channel_id, c.team_id, c.notify_strangers, b.answers_in, b.trigger_word, b.agent_id,
           a.state, a.jid, a.pair_seq, a.pair_seen, a.pair_method, a.pair_phone,
           -- The words of the other channels linked to this number, '' for one
           -- with none: every message reaches each, so the words decide which.
-          ARRAY(SELECT coalesce(oc.trigger_word, '')
-                FROM whatsapp_accounts o JOIN channels oc ON oc.id = o.channel_id
+          ARRAY(SELECT coalesce(ob.trigger_word, '')
+                FROM whatsapp_accounts o JOIN bots ob ON ob.id = o.channel_id
                 WHERE o.phone = a.phone AND o.channel_id <> a.channel_id)::text[] AS shared_words
 `
 
@@ -95,6 +96,7 @@ type LeaseWhatsAppAccountsRow struct {
 	NotifyStrangers bool
 	AnswersIn       string
 	TriggerWord     *string
+	AgentID         *uuid.UUID
 	State           string
 	Jid             *string
 	PairSeq         int64
@@ -123,6 +125,7 @@ func (q *Queries) LeaseWhatsAppAccounts(ctx context.Context, arg LeaseWhatsAppAc
 			&i.NotifyStrangers,
 			&i.AnswersIn,
 			&i.TriggerWord,
+			&i.AgentID,
 			&i.State,
 			&i.Jid,
 			&i.PairSeq,
@@ -167,10 +170,11 @@ func (q *Queries) ListWhatsAppJIDs(ctx context.Context) ([]string, error) {
 }
 
 const listWhatsAppSharers = `-- name: ListWhatsAppSharers :many
-SELECT o.channel_id, oc.team_id, oc.name, oc.trigger_word
+SELECT o.channel_id, oc.team_id, oc.name, ob.trigger_word
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
 JOIN channels oc ON oc.id = o.channel_id
+JOIN bots ob ON ob.id = o.channel_id
 WHERE a.channel_id = $1
 ORDER BY oc.name, o.channel_id
 `
@@ -407,10 +411,10 @@ func (q *Queries) WhatsAppPollPart(ctx context.Context, arg WhatsAppPollPartPara
 }
 
 const whatsAppSharedWords = `-- name: WhatsAppSharedWords :many
-SELECT coalesce(oc.trigger_word, '')::text
+SELECT coalesce(ob.trigger_word, '')::text
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
-JOIN channels oc ON oc.id = o.channel_id
+JOIN bots ob ON ob.id = o.channel_id
 WHERE a.channel_id = $1
 `
 

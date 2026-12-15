@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
 
@@ -31,6 +33,10 @@ type Session struct {
 	// place of the hub. Only the dashboard starts one, and only when it
 	// begins: a session never changes who answers it.
 	Builder bool
+	// Agent starts the conversation as this agent's, which answers it in
+	// place of the channel's. Only the dashboard names one, when it begins,
+	// and only one of the channel's team; nil is the channel's agent.
+	Agent *uuid.UUID
 }
 
 type Author struct {

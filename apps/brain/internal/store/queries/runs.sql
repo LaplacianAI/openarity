@@ -234,6 +234,12 @@ RETURNING id;
 -- runs_one_writer never refuses it: a message's run starts only when
 -- ActiveSessionRun, asked under the session's lock, finds none working, and a
 -- follow-up is made in the transaction that finishes the run before it.
+--
+-- Who answers: the agent the conversation was started with, else the agent
+-- of the bot the message came in on (bot_id, a bot of this conversation's
+-- channel), else the team's hub (its chosen agent, or the built-in
+-- orchestrator), read in this statement as CreateHubRun reads it. Only the
+-- last is a hub run. A builder conversation is the builder's.
 -- name: CreateChannelRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, message_id, reply_to_channel, transcript)
@@ -242,16 +248,19 @@ SELECT sqlc.arg('id')::uuid, t.id, sqlc.arg('session_id')::uuid, sqlc.arg('id'):
        CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
        sqlc.narg('user_id')::uuid, sqlc.arg('input')::text,
        CASE WHEN ss.builder THEN NULL ELSE a.token_budget END,
-       NOT ss.builder, ss.builder, sqlc.narg('message_id')::uuid,
+       NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder,
+       sqlc.narg('message_id')::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
        agent_transcript(sqlc.arg('session_id')::uuid,
-                        CASE WHEN ss.builder THEN NULL ELSE a.id END, NOT ss.builder, ss.builder)
+                        CASE WHEN ss.builder THEN NULL ELSE a.id END,
+                        NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder)
 FROM teams t
 JOIN sessions ss ON ss.id = sqlc.arg('session_id')::uuid
 JOIN channels ch ON ch.id = ss.channel_id
+LEFT JOIN bots b ON b.id = sqlc.narg('bot_id')::uuid AND b.channel_id = ch.id
 LEFT JOIN team_settings s ON s.team_id = t.id
-LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
+LEFT JOIN agents a ON a.id = coalesce(ss.agent_id, b.agent_id, s.hub_agent_id) AND a.team_id = t.id
 WHERE t.id = sqlc.arg('team_id')::uuid
   AND (sqlc.narg('message_id')::uuid IS NULL OR EXISTS (
         SELECT 1 FROM messages m

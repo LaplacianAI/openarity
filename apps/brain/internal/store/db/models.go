@@ -154,8 +154,6 @@ type Channel struct {
 	ReplyUrl        *string
 	NotifyStrangers bool
 	ReplyMode       string
-	AnswersIn       string
-	TriggerWord     *string
 	AccountRef      *string
 	DefaultAgentID  *uuid.UUID
 }

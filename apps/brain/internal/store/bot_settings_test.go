@@ -1,0 +1,200 @@
+package store
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// botSettings is 20261231093300_bot_settings.sql, which moves where a channel
+// answers and its trigger word onto its bot; indexSessionAgents
+// (channel_bots_test.go) is the migration before it.
+const botSettings = 20261231093300
+
+// settingsChannels are the channels a store at indexSessionAgents holds.
+type settingsChannels struct {
+	copied, made, changed, custom, dashboard uuid.UUID
+}
+
+// migrateToBeforeBotSettings brings a fresh store to indexSessionAgents and
+// adds, with raw SQL since the generated queries name the newest columns, a
+// channel the first copy gave a bot, one it gave a bot whose settings
+// changed after it, one made after it (so with no bot), and a custom channel
+// and the team's dashboard channel.
+func migrateToBeforeBotSettings(t *testing.T) (*Store, settingsChannels) {
+	t.Helper()
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), beforeChannelBots); err != nil {
+		t.Fatalf("UpTo(%d): %v", beforeChannelBots, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('platform') RETURNING id`)
+	channel := `INSERT INTO channels (team_id, provider, name, answers_in, trigger_word)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`
+	var c settingsChannels
+	c.copied = scalar[uuid.UUID](t, s, channel, team, "whatsapp", "copied", "groups", "bill")
+	c.changed = scalar[uuid.UUID](t, s, channel, team, "whatsapp", "changed", "everywhere", nil)
+	if _, err := p.UpTo(t.Context(), channelBots); err != nil {
+		t.Fatalf("UpTo(%d): %v", channelBots, err)
+	}
+	// After the first copy: a change to a channel it copied, and a channel it
+	// never saw.
+	exec(t, s, `UPDATE channels SET answers_in = 'direct', trigger_word = 'amy' WHERE id = $1`, c.changed)
+	if answers, _ := botSettingsOf(t, s, c.changed); answers != "everywhere" {
+		t.Fatalf("the changed channel's bot already reads %q before the move", answers)
+	}
+	c.made = scalar[uuid.UUID](t, s, channel, team, "slack", "made", "direct", "joe")
+	c.custom = scalar[uuid.UUID](t, s, channel, team, "custom", "orders", "everywhere", nil)
+	// A team is made with its dashboard channel.
+	c.dashboard = scalar[uuid.UUID](t, s, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'dashboard'`, team)
+	if _, err := p.UpTo(t.Context(), indexSessionAgents); err != nil {
+		t.Fatalf("UpTo(%d): %v", indexSessionAgents, err)
+	}
+	return s, c
+}
+
+func botSettingsOf(t *testing.T, s *Store, id uuid.UUID) (answers string, word *string) {
+	t.Helper()
+	if err := s.pool.QueryRow(t.Context(),
+		`SELECT answers_in, trigger_word FROM bots WHERE id = $1`, id).Scan(&answers, &word); err != nil {
+		t.Fatalf("the bot %s: %v", id, err)
+	}
+	return answers, word
+}
+
+func channelsHaveSettings(t *testing.T, s *Store) bool {
+	t.Helper()
+	return scalar[int](t, s, `SELECT count(*) FROM information_schema.columns
+		WHERE table_name = 'channels' AND column_name IN ('answers_in', 'trigger_word')`) == 2
+}
+
+// A channel made after the first copy, and one whose settings changed after
+// it, end with a bot that carries the channel's settings as they are now;
+// custom and dashboard channels still get none; the columns leave channels.
+func TestBotSettingsMoveToTheBotWhateverChangedSinceTheFirstCopy(t *testing.T) {
+	s, c := migrateToBeforeBotSettings(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM bots WHERE id = $1`, c.made); n != 0 {
+		t.Fatalf("the channel made after the first copy has %d bots before the move, want none", n)
+	}
+	if _, err := p.UpTo(t.Context(), botSettings); err != nil {
+		t.Fatalf("UpTo(%d): %v", botSettings, err)
+	}
+
+	for _, w := range []struct {
+		name    string
+		id      uuid.UUID
+		answers string
+		word    *string
+	}{
+		{"copied", c.copied, "groups", ptr("bill")},
+		{"changed", c.changed, "direct", ptr("amy")},
+		{"made", c.made, "direct", ptr("joe")},
+	} {
+		answers, word := botSettingsOf(t, s, w.id)
+		if answers != w.answers || deref(word) != deref(w.word) {
+			t.Errorf("the bot of the %s channel = %q, %q; want %q, %q", w.name, answers, deref(word), w.answers, deref(w.word))
+		}
+		if ch := scalar[uuid.UUID](t, s, `SELECT channel_id FROM bots WHERE id = $1`, w.id); ch != w.id {
+			t.Errorf("the bot of the %s channel is on channel %s, want its own", w.name, ch)
+		}
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id IN ($1, $2)`, c.custom, c.dashboard); n != 0 {
+		t.Errorf("%d bots on the custom and dashboard channels, want none", n)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM information_schema.columns
+		WHERE table_name = 'channels' AND column_name IN ('answers_in', 'trigger_word')`); n != 0 {
+		t.Error("channels still has answers_in or trigger_word")
+	}
+}
+
+// Rolled back, each channel takes its settings from the bot of its id, and a
+// channel with no bot keeps the defaults.
+func TestBotSettingsRollBackOntoTheirChannels(t *testing.T) {
+	s, c := migrateToBeforeBotSettings(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), botSettings); err != nil {
+		t.Fatalf("UpTo(%d): %v", botSettings, err)
+	}
+	exec(t, s, `UPDATE bots SET answers_in = 'groups', trigger_word = 'eve' WHERE id = $1`, c.copied)
+
+	downTo(t, s, indexSessionAgents)
+	if !channelsHaveSettings(t, s) {
+		t.Fatal("rolled back, channels lacks answers_in or trigger_word")
+	}
+	for _, w := range []struct {
+		name    string
+		id      uuid.UUID
+		answers string
+		word    *string
+	}{
+		{"copied", c.copied, "groups", ptr("eve")},
+		{"made", c.made, "direct", ptr("joe")},
+		{"custom", c.custom, "everywhere", nil},
+	} {
+		var answers string
+		var word *string
+		if err := s.pool.QueryRow(t.Context(),
+			`SELECT answers_in, trigger_word FROM channels WHERE id = $1`, w.id).Scan(&answers, &word); err != nil {
+			t.Fatalf("the %s channel: %v", w.name, err)
+		}
+		if answers != w.answers || deref(word) != deref(w.word) {
+			t.Errorf("the %s channel = %q, %q; want %q, %q", w.name, answers, deref(word), w.answers, deref(w.word))
+		}
+	}
+}
+
+// A channel that holds two bots, or one whose bot has another id, cannot take
+// its settings back from a single bot, so the rollback is refused and changes
+// nothing.
+func TestBotSettingsRollBackIsRefusedForABotNotOfTheChannelsOwnID(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// extra adds the bot that makes the rollback ambiguous.
+		extra string
+	}{
+		{"a second bot", `WITH a AS (
+			INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+			SELECT team_id, 'second', 'test/model', 1024, 'react', 5 FROM channels WHERE id = $1
+			RETURNING id, team_id)
+			INSERT INTO bots (team_id, channel_id, agent_id, name) SELECT a.team_id, $1, a.id, 'second' FROM a`},
+		{"a bot of another id", `UPDATE bots SET id = gen_random_uuid() WHERE id = $1`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, ch := migrateToBeforeBotSettings(t)
+			p, err := s.provider()
+			if err != nil {
+				t.Fatalf("provider: %v", err)
+			}
+			if _, err := p.UpTo(t.Context(), botSettings); err != nil {
+				t.Fatalf("UpTo(%d): %v", botSettings, err)
+			}
+			exec(t, s, c.extra, ch.copied)
+			bots := scalar[int](t, s, `SELECT count(*) FROM bots`)
+
+			_, err = p.DownTo(t.Context(), indexSessionAgents)
+			if err == nil || !strings.Contains(err.Error(), "remove the extra bots first") {
+				t.Fatalf("rolling back = %v, want a refusal naming the extra bots", err)
+			}
+			if channelsHaveSettings(t, s) {
+				t.Error("the refused rollback gave channels its columns back")
+			}
+			if n := scalar[int](t, s, `SELECT count(*) FROM bots`); n != bots {
+				t.Errorf("the refused rollback changed the bots, %d before and %d after", bots, n)
+			}
+			if v := scalar[int64](t, s, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`); v != botSettings {
+				t.Errorf("the schema is at %d after the refusal, want %d", v, botSettings)
+			}
+		})
+	}
+}

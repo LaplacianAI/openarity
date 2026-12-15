@@ -358,7 +358,7 @@ func onNumber(t *testing.T, s *Store, ch db.Channel, phone string, device int, w
 		`UPDATE whatsapp_accounts SET state = 'connected', jid = $2, phone = $3 WHERE channel_id = $1`, ch.ID, jid, phone); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE channels SET trigger_word = $2 WHERE id = $1`, ch.ID, word); err != nil {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE bots SET trigger_word = $2 WHERE id = $1`, ch.ID, word); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -404,12 +404,12 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 	onNumber(t, s, b, phone, 2, nil)
 
 	refused := errors.New("refused")
-	_, err := s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID, TriggerWord: new("@Dhars")},
+	_, _, err := s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID}, db.UpdateBotParams{TriggerWord: new("@Dhars")},
 		func([]db.ListWhatsAppSharersRow) error { return refused })
 	if !errors.Is(err, refused) {
 		t.Fatalf("err = %v", err)
 	}
-	if n := count(t, s, `SELECT count(*) FROM channels WHERE id = '`+a.ID.String()+`' AND trigger_word IS NOT NULL`); n != 0 {
+	if n := count(t, s, `SELECT count(*) FROM bots WHERE id = '`+a.ID.String()+`' AND trigger_word IS NOT NULL`); n != 0 {
 		t.Error("a refused change was written")
 	}
 
@@ -418,13 +418,13 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 	inside, release := make(chan struct{}), make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		_, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID, TriggerWord: new("@Dhars")},
+		_, _, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID}, db.UpdateBotParams{TriggerWord: new("@Dhars")},
 			func([]db.ListWhatsAppSharersRow) error { close(inside); <-release; return nil })
 	})
 	<-inside
 	seen := make(chan []db.ListWhatsAppSharersRow, 1)
 	wg.Go(func() {
-		_, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: b.ID, TeamID: b.TeamID, TriggerWord: new("@Fduv")},
+		_, _, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: b.ID, TeamID: b.TeamID}, db.UpdateBotParams{TriggerWord: new("@Fduv")},
 			func(others []db.ListWhatsAppSharersRow) error { seen <- others; return nil })
 	})
 	// b must wait while a holds the number: a check that runs now reads the

@@ -831,6 +831,24 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     insert for channels made since, an update for settings changed since),
     and drops the two columns from `channels`. The first part's Down is
     lossless only before the second part has run.
+- **A message is its bot's agent's to answer.** A hook's path names a bot,
+  whose id is its channel's; the gateway reads the bot with the channel
+  (`gateway.Target`) and answers by the bot's settings, `answers_in` and its
+  trigger word, read from `bots` alone once `channels` dropped them. Who
+  answers is, in this order, the agent the conversation was started with,
+  the agent of the bot the message came in on, the team's hub: the gateway
+  computes it to find that agent's run at work (`ActiveAgentRun`, so two
+  agents work in one conversation at once, and a message never steers
+  another agent's run), and `CreateChannelRun` reads the same from the
+  database, taking the bot by id and only a bot of the conversation's own
+  channel, so a bot id from elsewhere names no agent. A question a run asked
+  is answered only by a message for that run's agent (`PendingSessionQuestion`
+  takes the root at work). A custom or dashboard channel has no bot and
+  answers everything it is sent, as all of them did. A bot that cannot be
+  read is a retry, never a message answered by the hub in its place.
+  Rejected: passing the agent id from Go into `CreateChannelRun`, which would
+  trust the caller with the team; reading the bot by the channel's id in SQL,
+  which stops being one bot once a channel holds several.
 - **The dashboard is a channel.** Every team has one dashboard channel, made
   with the team and never deleted, and what a person types there is a message
   on it, delivered through the same inbox as a webhook's (`Inbox.DeliverOne`,

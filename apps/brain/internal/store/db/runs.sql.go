@@ -438,17 +438,20 @@ SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
        CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
        $3::uuid, $4::text,
        CASE WHEN ss.builder THEN NULL ELSE a.token_budget END,
-       NOT ss.builder, ss.builder, $5::uuid,
+       NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder,
+       $5::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        ch.provider <> 'dashboard',
        agent_transcript($2::uuid,
-                        CASE WHEN ss.builder THEN NULL ELSE a.id END, NOT ss.builder, ss.builder)
+                        CASE WHEN ss.builder THEN NULL ELSE a.id END,
+                        NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder)
 FROM teams t
 JOIN sessions ss ON ss.id = $2::uuid
 JOIN channels ch ON ch.id = ss.channel_id
+LEFT JOIN bots b ON b.id = $6::uuid AND b.channel_id = ch.id
 LEFT JOIN team_settings s ON s.team_id = t.id
-LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
-WHERE t.id = $6::uuid
+LEFT JOIN agents a ON a.id = coalesce(ss.agent_id, b.agent_id, s.hub_agent_id) AND a.team_id = t.id
+WHERE t.id = $7::uuid
   AND ($5::uuid IS NULL OR EXISTS (
         SELECT 1 FROM messages m
         WHERE m.id = $5::uuid AND m.session_id = $2::uuid))
@@ -461,6 +464,7 @@ type CreateChannelRunParams struct {
 	UserID    *uuid.UUID
 	Input     string
 	MessageID *uuid.UUID
+	BotID     *uuid.UUID
 	TeamID    uuid.UUID
 }
 
@@ -472,6 +476,12 @@ type CreateChannelRunParams struct {
 // runs_one_writer never refuses it: a message's run starts only when
 // ActiveSessionRun, asked under the session's lock, finds none working, and a
 // follow-up is made in the transaction that finishes the run before it.
+//
+// Who answers: the agent the conversation was started with, else the agent
+// of the bot the message came in on (bot_id, a bot of this conversation's
+// channel), else the team's hub (its chosen agent, or the built-in
+// orchestrator), read in this statement as CreateHubRun reads it. Only the
+// last is a hub run. A builder conversation is the builder's.
 func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createChannelRun,
 		arg.ID,
@@ -479,6 +489,7 @@ func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunPara
 		arg.UserID,
 		arg.Input,
 		arg.MessageID,
+		arg.BotID,
 		arg.TeamID,
 	)
 	var i Run

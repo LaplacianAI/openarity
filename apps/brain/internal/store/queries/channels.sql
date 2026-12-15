@@ -1,24 +1,42 @@
 -- name: CreateChannel :one
-INSERT INTO channels (team_id, provider, name, reply_url, answers_in, notify_strangers, trigger_word)
+INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers)
 VALUES (sqlc.arg('team_id'), sqlc.arg('provider'), sqlc.arg('name'), sqlc.narg('reply_url'),
+        COALESCE(sqlc.narg('notify_strangers')::bool, true))
+RETURNING *;
+
+-- A channel's bot, made with it and with its id, so the hook URL and the
+-- secret path, which carry the channel's id, name the bot too.
+-- name: CreateBot :one
+INSERT INTO bots (id, team_id, channel_id, agent_id, name, answers_in, trigger_word)
+VALUES (sqlc.arg('id'), sqlc.arg('team_id'), sqlc.arg('channel_id'), sqlc.narg('agent_id'), sqlc.arg('name'),
         COALESCE(sqlc.narg('answers_in')::text, 'everywhere'),
-        COALESCE(sqlc.narg('notify_strangers')::bool, true),
         NULLIF(sqlc.narg('trigger_word')::text, ''))
 RETURNING *;
 
 -- Each field changes only when it was sent. A null reply_url stops replies
--- from being sent; the ones already waiting fail. An empty trigger_word
--- takes the word away.
+-- from being sent; the ones already waiting fail.
 -- name: UpdateChannel :one
 UPDATE channels
 SET reply_url = CASE WHEN sqlc.arg('set_reply_url')::bool THEN sqlc.narg('reply_url') ELSE reply_url END,
     notify_strangers = COALESCE(sqlc.narg('notify_strangers')::bool, notify_strangers),
     reply_mode = COALESCE(sqlc.narg('reply_mode')::text, reply_mode),
-    answers_in = COALESCE(sqlc.narg('answers_in')::text, answers_in),
-    trigger_word = CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN trigger_word
-                        ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END
+    updated_at = now()
 WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id')
 RETURNING *;
+
+-- Each field changes only when it was sent; an empty trigger_word takes the
+-- word away.
+-- name: UpdateBot :one
+UPDATE bots
+SET answers_in = COALESCE(sqlc.narg('answers_in')::text, answers_in),
+    trigger_word = CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN trigger_word
+                        ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END,
+    updated_at = now()
+WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id')
+RETURNING *;
+
+-- name: GetBot :one
+SELECT * FROM bots WHERE id = $1;
 
 -- name: GetChannel :one
 -- A deleted team's channel answers as an unknown one, so its webhooks are
@@ -56,6 +74,7 @@ ORDER BY cs.user_id;
 -- as NULL; sessions_channel_recent_idx serves both reads.
 -- name: ListChannelsByTeam :many
 SELECT sqlc.embed(c),
+    b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
     latest.last_message_at,
     (SELECT count(*) FROM sessions s
      WHERE s.channel_id = c.id
@@ -64,6 +83,7 @@ SELECT sqlc.embed(c),
         OR sqlc.arg('moderator')::bool
         OR s.user_id = sqlc.arg('viewer')::uuid)) AS sessions_24h
 FROM channels c
+LEFT JOIN bots b ON b.id = c.id
 LEFT JOIN sessions latest ON latest.id = (
     SELECT s.id FROM sessions s
     WHERE s.channel_id = c.id

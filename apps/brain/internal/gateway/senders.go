@@ -86,11 +86,29 @@ func CleanName(raw string) string {
 	return cleaned
 }
 
-// AnsweringOf is what a stored channel says about which messages ask it.
-func AnsweringOf(ch db.Channel) Answering {
-	a := Answering{Where: AnswersIn(ch.AnswersIn)}
-	if ch.TriggerWord != nil {
-		a.Trigger = *ch.TriggerWord
+// HasBots is whether a channel of provider holds bots: every provider but
+// custom, whose caller names the agent, and the dashboard, where a person
+// picks it.
+func HasBots(provider string) bool {
+	return provider != "custom" && provider != "dashboard"
+}
+
+// Target is where messages came in: their channel, and the bot they were
+// sent to, nil on a channel with no bots (custom, the dashboard).
+type Target struct {
+	Channel db.Channel
+	Bot     *db.Bot
+}
+
+// AnsweringOf is what a bot says about which messages ask it. A channel
+// with no bot answers everything it is sent.
+func AnsweringOf(b *db.Bot) Answering {
+	if b == nil {
+		return Answering{Where: AnswersEverywhere}
+	}
+	a := Answering{Where: AnswersIn(b.AnswersIn)}
+	if b.TriggerWord != nil {
+		a.Trigger = *b.TriggerWord
 	}
 	return a
 }
@@ -99,8 +117,9 @@ func AnsweringOf(ch db.Channel) Answering {
 // are waiting, the first time in this wait that they ask the bot. It is
 // called after ResolveSender queued them: a sender dropped at the cap has no
 // pending row, and so no notice. Reports the notice written, if one was.
-func TellWaiting(ctx context.Context, s Senders, ch db.Channel, in Inbound) (int64, bool, error) {
-	if !ch.NotifyStrangers || !addressed(AnsweringOf(ch), in.Session.Kind, in) {
+func TellWaiting(ctx context.Context, s Senders, t Target, in Inbound) (int64, bool, error) {
+	ch := t.Channel
+	if !ch.NotifyStrangers || !addressed(AnsweringOf(t.Bot), in.Session.Kind, in) {
 		return 0, false, nil
 	}
 	id, err := s.NoteWaitingSender(ctx, db.NoteWaitingSenderParams{

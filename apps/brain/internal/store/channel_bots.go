@@ -1,0 +1,66 @@
+package store
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// CreateChannelWithBot makes a channel and, when bot is given, its bot, in
+// one transaction: the bot takes the channel's id, team and name, so the
+// hook URL and the secret path, which carry the channel's id, name the bot
+// too. A channel with no bots (custom, the dashboard) is given none.
+func (s *Store) CreateChannelWithBot(
+	ctx context.Context, ch db.CreateChannelParams, bot *db.CreateBotParams,
+) (db.Channel, *db.Bot, error) {
+	var out db.Channel
+	var made *db.Bot
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		var err error
+		if out, err = q.CreateChannel(ctx, ch); err != nil || bot == nil {
+			return err
+		}
+		arg := *bot
+		arg.ID, arg.TeamID, arg.ChannelID, arg.Name = out.ID, out.TeamID, out.ID, out.Name
+		b, err := q.CreateBot(ctx, arg)
+		made = &b
+		return err
+	})
+	return out, made, err
+}
+
+// UpdateChannelAndBot changes a channel and the bot of its id together. A
+// channel with no bot changes alone, and the bot it returns is nil.
+func (s *Store) UpdateChannelAndBot(
+	ctx context.Context, ch db.UpdateChannelParams, bot db.UpdateBotParams,
+) (db.Channel, *db.Bot, error) {
+	var out db.Channel
+	var got *db.Bot
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		var err error
+		out, got, err = updateChannelAndBot(ctx, q, ch, bot)
+		return err
+	})
+	return out, got, err
+}
+
+func updateChannelAndBot(
+	ctx context.Context, q *db.Queries, ch db.UpdateChannelParams, bot db.UpdateBotParams,
+) (db.Channel, *db.Bot, error) {
+	out, err := q.UpdateChannel(ctx, ch)
+	if err != nil {
+		return out, nil, err
+	}
+	bot.ID, bot.TeamID = out.ID, out.TeamID
+	b, err := q.UpdateBot(ctx, bot)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return out, nil, nil
+	case err != nil:
+		return out, nil, err
+	}
+	return out, &b, nil
+}

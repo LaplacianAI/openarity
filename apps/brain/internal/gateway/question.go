@@ -25,13 +25,18 @@ type Questions interface {
 // oldest question still waiting in this conversation for its sender, as a
 // run asks the person it runs for and nobody else in a group answers it, or, in a person's own
 // chat with none, the oldest their schedules or watchers ask there, whose
-// runs are in conversations of their own. The message is the answer, not a
+// runs are in conversations of their own. A conversation's question is only
+// the one root's that works for the agent the message is for; root is nil
+// when that agent has none at work. The message is the answer, not a
 // steer and not a run's input, and gives up nothing else the tree waits for.
 // It is left unmarked, neither asking nor a tap's answer, so it stays in the
 // conversation as what they wrote, and no run takes it. false is no question
 // it answers.
-func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID) (outcome, bool, error) {
-	asked, err := q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{SessionID: s.ID, UserID: m.UserID})
+func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID, root *uuid.UUID) (outcome, bool, error) {
+	asked, err := db.Question{}, pgx.ErrNoRows
+	if root != nil {
+		asked, err = q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{SessionID: s.ID, UserID: m.UserID, RootRunID: *root})
+	}
 	if errors.Is(err, pgx.ErrNoRows) && s.ScheduleID == nil && s.WatcherID == nil && s.ProviderRef != nil {
 		asked, err = q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
 			ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,

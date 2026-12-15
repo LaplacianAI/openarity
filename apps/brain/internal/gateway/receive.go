@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // Files keeps the files a message named, saying each one not kept.
@@ -34,11 +32,11 @@ func NewReceiver(logger *slog.Logger, s Senders, reg Registry, sink Sink, kick K
 // user between being resolved and delivered (ErrSenderGone) is resolved and
 // delivered again once here, since some platforms never retry (a Slack tap
 // is not sent twice); each message's files are fetched once.
-func (r *Receiver) Receive(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound, files Files) error {
+func (r *Receiver) Receive(ctx context.Context, p Provider, t Target, msgs []Inbound, files Files) error {
 	fetched := map[string]fetchedFiles{}
 	var err error
 	for range 2 {
-		if err = r.deliver(ctx, p, ch, msgs, files, fetched); !errors.Is(err, ErrSenderGone) {
+		if err = r.deliver(ctx, p, t, msgs, files, fetched); !errors.Is(err, ErrSenderGone) {
 			return err
 		}
 	}
@@ -54,8 +52,8 @@ type fetchedFiles struct {
 
 // deliver is one try of Receive: the senders resolved, each message's files
 // fetched unless an earlier try did, and the messages handed to the inbox.
-func (r *Receiver) deliver(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound, files Files, fetched map[string]fetchedFiles) error {
-	deliveries, err := r.resolve(ctx, p, ch, msgs)
+func (r *Receiver) deliver(ctx context.Context, p Provider, t Target, msgs []Inbound, files Files, fetched map[string]fetchedFiles) error {
+	deliveries, err := r.resolve(ctx, p, t, msgs)
 	if err != nil || len(deliveries) == 0 {
 		return err
 	}
@@ -68,11 +66,16 @@ func (r *Receiver) deliver(ctx context.Context, p Provider, ch db.Channel, msgs 
 		}
 		deliveries[i].Files, deliveries[i].Missed = f.files, f.missed
 	}
-	a := AnsweringOf(ch)
-	return r.sink.Deliver(ctx, Channel{ID: ch.ID, TeamID: ch.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}, deliveries)
+	a := AnsweringOf(t.Bot)
+	c := Channel{ID: t.Channel.ID, TeamID: t.Channel.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}
+	if t.Bot != nil {
+		c.BotID, c.AgentID = &t.Bot.ID, t.Bot.AgentID
+	}
+	return r.sink.Deliver(ctx, c, deliveries)
 }
 
-func (r *Receiver) resolve(ctx context.Context, p Provider, ch db.Channel, msgs []Inbound) ([]Delivery, error) {
+func (r *Receiver) resolve(ctx context.Context, p Provider, t Target, msgs []Inbound) ([]Delivery, error) {
+	ch := t.Channel
 	_, notifies := r.reg.Notifier(p.Name())
 	deliveries := make([]Delivery, 0, len(msgs))
 	for _, in := range msgs {
@@ -82,13 +85,13 @@ func (r *Receiver) resolve(ctx context.Context, p Provider, ch db.Channel, msgs 
 			continue
 		}
 
-		userID, linked, err := ResolveSender(ctx, r.store, ch.ID, AnsweringOf(ch), in)
+		userID, linked, err := ResolveSender(ctx, r.store, ch.ID, AnsweringOf(t.Bot), in)
 		if err != nil {
 			return nil, err
 		}
 		if !linked {
 			if notifies {
-				r.tellWaiting(ctx, ch, in)
+				r.tellWaiting(ctx, t, in)
 			}
 			continue
 		}
@@ -99,8 +102,9 @@ func (r *Receiver) resolve(ctx context.Context, p Provider, ch db.Channel, msgs 
 
 // tellWaiting is best effort: a notice that could not be written is logged,
 // and the stranger stays queued, which is what they came for.
-func (r *Receiver) tellWaiting(ctx context.Context, ch db.Channel, in Inbound) {
-	id, ok, err := TellWaiting(ctx, r.store, ch, in)
+func (r *Receiver) tellWaiting(ctx context.Context, t Target, in Inbound) {
+	ch := t.Channel
+	id, ok, err := TellWaiting(ctx, r.store, t, in)
 	switch {
 	case err != nil:
 		r.logger.Error("gateway: notice for a waiting sender", "channel_id", ch.ID, "error", err)

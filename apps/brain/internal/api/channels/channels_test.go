@@ -41,10 +41,14 @@ type fakeStore struct {
 	err       error
 	deleteErr error
 
-	created  []db.CreateChannelParams
-	deleted  []uuid.UUID
-	listArgs []db.ListChannelsByTeamParams
-	updates  []db.UpdateChannelParams
+	// bots are the bots by channel id; created and createdBots are the
+	// arguments of each channel made, the bot's nil when it was made with none.
+	bots        map[uuid.UUID]*db.Bot
+	created     []db.CreateChannelParams
+	createdBots []*db.CreateBotParams
+	deleted     []uuid.UUID
+	listArgs    []db.ListChannelsByTeamParams
+	updates     []db.UpdateChannelParams
 
 	senders senderState
 
@@ -62,31 +66,71 @@ func (f *fakeStore) KickNotice(_ context.Context, id int64) error {
 // answer: the caller is told to try again and the detail goes to the log.
 var errAny = errors.New("connection reset by peer")
 
-func (f *fakeStore) CreateChannel(_ context.Context, arg db.CreateChannelParams) (db.Channel, error) {
+func (f *fakeStore) CreateChannelWithBot(_ context.Context, arg db.CreateChannelParams, bot *db.CreateBotParams) (db.Channel, *db.Bot, error) {
 	f.created = append(f.created, arg)
+	f.createdBots = append(f.createdBots, bot)
 	if f.err != nil {
-		return db.Channel{}, f.err
+		return db.Channel{}, nil, f.err
 	}
 	row := db.Channel{
 		ID: uuid.New(), TeamID: arg.TeamID, Provider: arg.Provider, Name: arg.Name, ReplyUrl: arg.ReplyUrl,
-		AnswersIn: "everywhere", NotifyStrangers: true,
-	}
-	if arg.AnswersIn != nil {
-		row.AnswersIn = *arg.AnswersIn
+		NotifyStrangers: true,
 	}
 	if arg.NotifyStrangers.Valid {
 		row.NotifyStrangers = arg.NotifyStrangers.Bool
 	}
-	if arg.TriggerWord != nil && *arg.TriggerWord != "" { // NULLIF(..., '')
-		row.TriggerWord = arg.TriggerWord
-	}
 	f.channels = append(f.channels, row)
-	return row, nil
+	if bot == nil {
+		return row, nil, nil
+	}
+	made := &db.Bot{ID: row.ID, TeamID: row.TeamID, ChannelID: row.ID, Name: row.Name, AnswersIn: "everywhere"}
+	if bot.AnswersIn != nil {
+		made.AnswersIn = *bot.AnswersIn
+	}
+	if bot.TriggerWord != nil && *bot.TriggerWord != "" { // NULLIF(..., '')
+		made.TriggerWord = bot.TriggerWord
+	}
+	f.keep(made)
+	return row, made, nil
 }
 
-func (f *fakeStore) UpdateChannel(_ context.Context, arg db.UpdateChannelParams) (db.Channel, error) {
+// bot is the bot of a channel, as the fake holds it: one a test seeded, or
+// else a plain one for a channel of a provider that has bots, and none for
+// custom and the dashboard.
+func (f *fakeStore) bot(channel uuid.UUID) *db.Bot {
+	if b, ok := f.bots[channel]; ok {
+		return b
+	}
+	for _, c := range f.channels {
+		if c.ID == channel && gateway.HasBots(c.Provider) {
+			b := &db.Bot{ID: c.ID, TeamID: c.TeamID, ChannelID: c.ID, Name: c.Name, AnswersIn: "everywhere"}
+			f.keep(b)
+			return b
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) keep(b *db.Bot) {
+	if f.bots == nil {
+		f.bots = map[uuid.UUID]*db.Bot{}
+	}
+	f.bots[b.ID] = b
+}
+
+func (f *fakeStore) GetBot(_ context.Context, id uuid.UUID) (db.Bot, error) {
 	if f.err != nil {
-		return db.Channel{}, f.err
+		return db.Bot{}, f.err
+	}
+	if b := f.bot(id); b != nil {
+		return *b, nil
+	}
+	return db.Bot{}, pgx.ErrNoRows
+}
+
+func (f *fakeStore) UpdateChannelAndBot(_ context.Context, arg db.UpdateChannelParams, bot db.UpdateBotParams) (db.Channel, *db.Bot, error) {
+	if f.err != nil {
+		return db.Channel{}, nil, f.err
 	}
 	f.updates = append(f.updates, arg)
 	for i, c := range f.channels {
@@ -100,19 +144,24 @@ func (f *fakeStore) UpdateChannel(_ context.Context, arg db.UpdateChannelParams)
 			if arg.ReplyMode != nil {
 				f.channels[i].ReplyMode = *arg.ReplyMode
 			}
-			if arg.AnswersIn != nil {
-				f.channels[i].AnswersIn = *arg.AnswersIn
+			b := f.bot(c.ID)
+			if b == nil {
+				return f.channels[i], nil, nil
 			}
-			if arg.TriggerWord != nil {
-				f.channels[i].TriggerWord = arg.TriggerWord
-				if *arg.TriggerWord == "" {
-					f.channels[i].TriggerWord = nil
+			if bot.AnswersIn != nil {
+				b.AnswersIn = *bot.AnswersIn
+			}
+			if bot.TriggerWord != nil {
+				b.TriggerWord = bot.TriggerWord
+				if *bot.TriggerWord == "" {
+					b.TriggerWord = nil
 				}
 			}
-			return f.channels[i], nil
+			out := *b
+			return f.channels[i], &out, nil
 		}
 	}
-	return db.Channel{}, pgx.ErrNoRows
+	return db.Channel{}, nil, pgx.ErrNoRows
 }
 
 func (f *fakeStore) GetChannel(_ context.Context, id uuid.UUID) (db.Channel, error) {
@@ -139,6 +188,9 @@ func (f *fakeStore) ListChannelsByTeam(_ context.Context, arg db.ListChannelsByT
 			continue
 		}
 		row := db.ListChannelsByTeamRow{Channel: c, Sessions24h: f.recent[c.ID]}
+		if b := f.bot(c.ID); b != nil {
+			row.BotAnswersIn, row.BotTriggerWord = &b.AnswersIn, b.TriggerWord
+		}
 		if at, ok := f.lastUsed[c.ID]; ok {
 			row.LastMessageAt = &at
 		}
@@ -978,7 +1030,7 @@ func pairingOf(s any) PairingStore {
 		return p
 	}
 	up, _ := s.(interface {
-		UpdateChannel(context.Context, db.UpdateChannelParams) (db.Channel, error)
+		UpdateChannelAndBot(context.Context, db.UpdateChannelParams, db.UpdateBotParams) (db.Channel, *db.Bot, error)
 	})
 	return noPairing{store: up}
 }
@@ -987,7 +1039,7 @@ func pairingOf(s any) PairingStore {
 // is the plain update.
 type noPairing struct {
 	store interface {
-		UpdateChannel(context.Context, db.UpdateChannelParams) (db.Channel, error)
+		UpdateChannelAndBot(context.Context, db.UpdateChannelParams, db.UpdateBotParams) (db.Channel, *db.Bot, error)
 	}
 }
 
@@ -996,12 +1048,12 @@ func (noPairing) ListWhatsAppSharers(context.Context, uuid.UUID) ([]db.ListWhats
 }
 
 func (n noPairing) UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams,
-	check func([]db.ListWhatsAppSharersRow) error,
-) (db.Channel, error) {
+	bot db.UpdateBotParams, check func([]db.ListWhatsAppSharersRow) error,
+) (db.Channel, *db.Bot, error) {
 	if err := check(nil); err != nil {
-		return db.Channel{}, err
+		return db.Channel{}, nil, err
 	}
-	return n.store.UpdateChannel(ctx, arg)
+	return n.store.UpdateChannelAndBot(ctx, arg, bot)
 }
 
 func (noPairing) RequestWhatsAppPairing(context.Context, db.RequestWhatsAppPairingParams) error {

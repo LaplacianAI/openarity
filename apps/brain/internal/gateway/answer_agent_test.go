@@ -1,0 +1,201 @@
+package gateway
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// A bot's message is its agent's: that agent's run is looked up, and a run
+// of another agent at work in the conversation is left alone, the message
+// starting a run of its own rather than steering someone else's. The run is
+// started with the bot, which names its agent.
+func TestAChannelsMessageIsForItsAgentNotTheRunAtWork(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	agent, bot := uuid.New(), uuid.New()
+	a.ch.AgentID, a.ch.BotID = &agent, &bot
+	if err := a.deliver(t, delivery("m-1", "why did the export fail?")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.created[0].BotID; got == nil || *got != bot {
+		t.Errorf("the run was started with bot %v; want the bot the message was sent to", got)
+	}
+	// Another agent's run is at work in the conversation now.
+	session := a.store.created[0].SessionID
+	other := uuid.New()
+	a.store.active[session] = other
+
+	if err := a.deliver(t, delivery("m-2", "and the nightly one?")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(a.store.steers[other]) != 0 {
+		t.Errorf("another agent's run was steered: %q", a.store.steers[other])
+	}
+	if len(a.store.created) != 2 {
+		t.Errorf("started %d runs, want a second one for the channel's agent", len(a.store.created))
+	}
+	if len(a.store.agentAsked) == 0 {
+		t.Error("looked up no agent's run")
+	}
+	for _, asked := range a.store.agentAsked {
+		if asked.AgentID == nil || *asked.AgentID != agent || asked.SessionID != session {
+			t.Errorf("looked up %+v, want the channel's agent in its conversation", asked)
+		}
+	}
+}
+
+// The channel's agent's own run at work takes the message as a steer.
+func TestAMessageSteersItsAgentsRun(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	agent := uuid.New()
+	a.ch.AgentID = &agent
+	if err := a.deliver(t, delivery("m-1", "render the episodes")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	session := a.store.created[0].SessionID
+	mine := uuid.New()
+	a.store.agentActive = map[agentRun]uuid.UUID{{session, agent}: mine}
+
+	if err := a.deliver(t, delivery("m-2", "use the darker theme")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.steers[mine]; len(got) != 1 || got[0] != "Asha: use the darker theme" {
+		t.Errorf("the agent's run was steered %q, want the message", got)
+	}
+	if len(a.store.created) != 1 {
+		t.Errorf("started %d runs, want none beside the first", len(a.store.created))
+	}
+}
+
+// A conversation started with an agent is that agent's whatever the
+// channel's: the lookup names the conversation's agent.
+func TestAConversationsAgentComesBeforeTheChannels(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	channelAgent, picked := uuid.New(), uuid.New()
+	a.ch.AgentID = &channelAgent
+	d := delivery("m-1", "draft the reply")
+	d.Session.Agent = &picked
+	if err := a.deliver(t, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.sessionCalls; len(got) != 1 || got[0].AgentID == nil || *got[0].AgentID != picked {
+		t.Fatalf("EnsureSession %+v, want the picked agent", got)
+	}
+	if got := a.store.agentAsked; len(got) == 0 || got[0].AgentID == nil || *got[0].AgentID != picked {
+		t.Errorf("looked up %+v, want the conversation's agent", got)
+	}
+}
+
+// A question waits for the root of the agent the message is for: one asked
+// by another agent's run is not this message's answer, and with no run at
+// work for this agent none is looked up at all.
+func TestAMessageAnswersOnlyItsAgentsQuestion(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	agent := uuid.New()
+	a.ch.AgentID = &agent
+	if err := a.deliver(t, delivery("m-1", "release it")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	session := a.store.created[0].SessionID
+	// Another agent's run asked; this agent has none at work.
+	theirs := uuid.New()
+	a.store.active[session] = theirs
+	a.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: theirs, Status: "pending"}
+
+	if err := a.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(a.store.answered) != 0 || len(a.store.sessionAsked) != 0 {
+		t.Errorf("answered %+v after asking %+v, want another agent's question left alone",
+			a.store.answered, a.store.sessionAsked)
+	}
+
+	// This agent's run asked: the message answers it.
+	mine := uuid.New()
+	a.store.agentActive = map[agentRun]uuid.UUID{{session, agent}: mine}
+	a.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: mine, Status: "pending"}
+	if err := a.deliver(t, delivery("m-3", "v1.0.1")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if got := a.store.sessionAsked; len(got) != 1 || got[0].RootRunID != mine {
+		t.Errorf("looked up %+v, want the agent's root", got)
+	}
+	if got := a.store.answered; len(got) != 1 || got[0].ID != a.store.sessionQuestion.ID {
+		t.Errorf("answered %+v, want the agent's question", got)
+	}
+}
+
+// An agent named for the channel runs on its own model: a team with no model
+// set still answers there, where its hub could not.
+func TestAnAgentsChannelAnswersWithoutATeamModel(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.store.noModel = true
+	agent := uuid.New()
+	a.ch.AgentID = &agent
+	if err := a.deliver(t, delivery("m-1", "why did the export fail?")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(a.store.created) != 1 {
+		t.Errorf("started %d runs, want the agent's", len(a.store.created))
+	}
+}
+
+// A builder's conversation has the builder alone: it keeps the
+// conversation-wide lookup and asks for no agent's run.
+func TestABuildersConversationKeepsItsOneRun(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	d := delivery("m-1", "make me an agent")
+	d.Session.Builder = true
+	if err := a.deliver(t, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	running := a.store.created[0].ID
+	d2 := delivery("m-2", "call it triage")
+	d2.Session.Builder = true
+	if err := a.deliver(t, d2); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(a.store.agentAsked) != 0 {
+		t.Errorf("looked up %+v, want no agent's run in a builder's conversation", a.store.agentAsked)
+	}
+	if got := a.store.steers[running]; len(got) != 1 {
+		t.Errorf("steers = %q, want the builder's run steered", got)
+	}
+}
+
+// A tap asks the agent it is for whether it can start: another agent's run at
+// work in the conversation is not one that would read it. A hub that cannot
+// run leaves the surface open, whatever else works there.
+func TestATapIsForItsAgentNotTheRunAtWork(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.store.noModel = true
+	d := delivery("tap-1", "")
+	_, ref := a.show(t, d, false)
+	for _, s := range a.store.sessions {
+		a.store.active[s.ID] = uuid.New() // another agent's
+	}
+	a.store.hubIdle = true
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.store.stored) != 0 || !strings.Contains(a.log.String(), "no model") {
+		t.Errorf("stored %d (%s); want the tap refused as the hub cannot run", len(a.store.stored), a.log.String())
+	}
+}

@@ -33,8 +33,8 @@ type PairingStore interface {
 	ListWhatsAppSharers(ctx context.Context, channelID uuid.UUID) ([]db.ListWhatsAppSharersRow, error)
 	// UpdateChannelOnItsNumber changes a channel's word with every account
 	// on its number held, check deciding on the others' words first.
-	UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams,
-		check func(others []db.ListWhatsAppSharersRow) error) (db.Channel, error)
+	UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams, bot db.UpdateBotParams,
+		check func(others []db.ListWhatsAppSharersRow) error) (db.Channel, *db.Bot, error)
 }
 
 // pair asks for the channel's number to be linked, by QR or by a code for a
@@ -153,7 +153,15 @@ func (h *handler) sharing(w http.ResponseWriter, r *http.Request, row db.Channel
 		}
 		out.SharedWith[i] = sharer{ChannelID: o.ChannelID, TeamID: o.TeamID, Name: o.Name, TriggerWord: words[i], Editable: editable}
 	}
-	out.NeedsTriggerWord = !gateway.SharedAnswers(deref(row.TriggerWord), words)
+	var own *string
+	switch bot, err := h.store.GetBot(r.Context(), row.ID); {
+	case err == nil:
+		own = bot.TriggerWord
+	case !errors.Is(err, pgx.ErrNoRows):
+		api.Fail(w, h.logger, api.Caller(r), "failed to read the channel's bot", err)
+		return false
+	}
+	out.NeedsTriggerWord = !gateway.SharedAnswers(deref(own), words)
 	return true
 }
 

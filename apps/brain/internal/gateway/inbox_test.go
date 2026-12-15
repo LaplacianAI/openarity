@@ -57,6 +57,14 @@ type inboxStore struct {
 	// shown is each surface a run showed, by "<run>:<seq>/<session>";
 	// notices, each notice queued.
 	shown map[string]db.GetShownReplyRow
+
+	// agentActive is the run at work for an agent in a conversation, beside
+	// the conversation's own in active; agentAsked, each lookup.
+	agentActive map[agentRun]uuid.UUID
+	agentAsked  []db.ActiveAgentRunParams
+	// hubIdle is a hub with no run at work whatever active says: the run
+	// there is another agent's.
+	hubIdle bool
 	// events are the surfaces runs showed by their ui event alone, as a
 	// conversation read on its stream has them: ref/session to spec.
 	events  map[string][]byte
@@ -168,6 +176,27 @@ func (f *inboxStore) ActiveSessionRun(_ context.Context, sessionID uuid.UUID) (u
 	return uuid.Nil, pgx.ErrNoRows
 }
 
+// agentRun is a conversation and an agent in it; uuid.Nil is the hub.
+type agentRun struct{ session, agent uuid.UUID }
+
+// ActiveAgentRun is the run at work for one agent: one set in agentActive,
+// else, for the hub, the conversation's in active, which is where the fake
+// puts every run CreateChannelRun makes. Each lookup is kept in agentAsked.
+func (f *inboxStore) ActiveAgentRun(_ context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error) {
+	f.agentAsked = append(f.agentAsked, arg)
+	agent := uuid.Nil
+	if arg.AgentID != nil {
+		agent = *arg.AgentID
+	}
+	if id, ok := f.agentActive[agentRun{arg.SessionID, agent}]; ok {
+		return id, nil
+	}
+	if arg.AgentID == nil && !f.hubIdle {
+		return f.ActiveSessionRun(context.Background(), arg.SessionID)
+	}
+	return uuid.Nil, pgx.ErrNoRows
+}
+
 // SteerTree steers the run of the root's tree at work, as the query does:
 // the one in working, else the root.
 func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (string, error) {
@@ -207,7 +236,8 @@ func (f *inboxStore) AppendDecidedEvents(_ context.Context, ids []uuid.UUID) err
 
 func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSessionQuestionParams) (db.Question, error) {
 	f.sessionAsked = append(f.sessionAsked, arg)
-	if f.sessionQuestion == nil {
+	// As the query: only a question of the root it is asked about.
+	if f.sessionQuestion == nil || f.sessionQuestion.RootRunID != arg.RootRunID {
 		return db.Question{}, pgx.ErrNoRows
 	}
 	return *f.sessionQuestion, nil
@@ -368,6 +398,7 @@ func (f *inboxStore) EnsureSession(_ context.Context, arg db.EnsureSessionParams
 	session := db.Session{
 		ID: uuid.New(), TeamID: arg.TeamID, ChannelID: &arg.ChannelID,
 		ProviderRef: &arg.ProviderRef, Kind: arg.Kind, Status: "open", Builder: arg.Builder,
+		AgentID: arg.AgentID,
 	}
 	f.sessions[key] = session
 	return session, nil

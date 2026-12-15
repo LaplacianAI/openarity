@@ -414,14 +414,14 @@ func (s *fakeStore) snapshot() fakeStore {
 // fakeReceiver keeps what it was handed, and answers errs in turn.
 type fakeReceiver struct {
 	mu    sync.Mutex
-	chans []db.Channel
+	chans []gateway.Target
 	got   [][]gateway.Inbound
 	files [][]gateway.Stored
 	errs  []error
 	calls int
 }
 
-func (r *fakeReceiver) Receive(ctx context.Context, _ gateway.Provider, ch db.Channel, msgs []gateway.Inbound, files gateway.Files) error {
+func (r *fakeReceiver) Receive(ctx context.Context, _ gateway.Provider, ch gateway.Target, msgs []gateway.Inbound, files gateway.Files) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++

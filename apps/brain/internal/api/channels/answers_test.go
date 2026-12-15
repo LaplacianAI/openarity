@@ -40,9 +40,9 @@ func TestAChannelIsMadeWithWhereItAnswersAndItsNotices(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
-	arg := s.created[0]
-	if arg.AnswersIn == nil || *arg.AnswersIn != "groups" || !arg.NotifyStrangers.Valid || arg.NotifyStrangers.Bool {
-		t.Fatalf("created %+v; want groups, notices off", arg)
+	arg, bot := s.created[0], s.createdBots[0]
+	if bot == nil || bot.AnswersIn == nil || *bot.AnswersIn != "groups" || !arg.NotifyStrangers.Valid || arg.NotifyStrangers.Bool {
+		t.Fatalf("created %+v with bot %+v; want groups, notices off", arg, bot)
 	}
 	if c := decodeChannel(t, rec.Body.Bytes()); c.AnswersIn != "groups" || c.NotifyStrangers {
 		t.Errorf("the channel = %+v; want it to say groups, notices off", c)
@@ -60,8 +60,8 @@ func TestAChannelMadeWithoutThemAnswersEverywhere(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
-	if arg := s.created[0]; arg.AnswersIn != nil || arg.NotifyStrangers.Valid {
-		t.Errorf("created %+v; want both left to the defaults", arg)
+	if arg, bot := s.created[0], s.createdBots[0]; bot == nil || bot.AnswersIn != nil || arg.NotifyStrangers.Valid {
+		t.Errorf("created %+v with bot %+v; want both left to the defaults", arg, bot)
 	}
 	if c := decodeChannel(t, rec.Body.Bytes()); c.AnswersIn != "everywhere" || !c.NotifyStrangers {
 		t.Errorf("the channel = %+v; want everywhere, notices on", c)
@@ -95,7 +95,7 @@ func TestWhereAChannelAnswersCanBeChanged(t *testing.T) {
 	t.Parallel()
 
 	teamID := uuid.New()
-	ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "mine", AnswersIn: "everywhere"}
+	ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "mine"}
 	s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
 	rec := callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPatch, channelPath(teamID, ch.ID), `{"answers_in":"direct"}`)
@@ -108,7 +108,7 @@ func TestWhereAChannelAnswersCanBeChanged(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "everywhere") {
 		t.Errorf("PATCH Groups = %d %q, want 400 naming the places", rec.Code, rec.Body)
 	}
-	if got := s.channels[0].AnswersIn; got != "direct" {
+	if got := s.bot(ch.ID).AnswersIn; got != "direct" {
 		t.Errorf("a refused change left %q, want direct", got)
 	}
 }
@@ -126,8 +126,8 @@ func TestAWhatsAppChannelIsMadeWithItsTriggerWord(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
-	if arg := s.created[0]; arg.TriggerWord == nil || *arg.TriggerWord != "@Fduv" {
-		t.Fatalf("created with %v; want @Fduv, trimmed", arg.TriggerWord)
+	if bot := s.createdBots[0]; bot == nil || bot.TriggerWord == nil || *bot.TriggerWord != "@Fduv" {
+		t.Fatalf("created with %+v; want @Fduv, trimmed", bot)
 	}
 	c := decodeChannel(t, rec.Body.Bytes())
 	if !c.CanTriggerWord || c.TriggerWord == nil || *c.TriggerWord != "@Fduv" {
@@ -138,6 +138,9 @@ func TestAWhatsAppChannelIsMadeWithItsTriggerWord(t *testing.T) {
 		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"provider":"custom","name":"hook"}`)
 	if c := decodeChannel(t, rec.Body.Bytes()); c.CanTriggerWord || c.TriggerWord != nil {
 		t.Errorf("a custom channel = %+v; want no word, and none offered", c)
+	}
+	if got := s.createdBots[1]; got != nil {
+		t.Errorf("a custom channel was made with bot %+v; want none", got)
 	}
 }
 
@@ -170,7 +173,7 @@ func TestATriggerWordCanBeChangedAndTakenAway(t *testing.T) {
 	t.Parallel()
 
 	teamID := uuid.New()
-	ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "mine", AnswersIn: "everywhere"}
+	ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "mine"}
 	s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
 	patch := func(body string) channel {
 		t.Helper()
@@ -193,7 +196,7 @@ func TestATriggerWordCanBeChangedAndTakenAway(t *testing.T) {
 
 	rec := callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPatch, channelPath(teamID, ch.ID), `{"trigger_word":"two words"}`)
-	if rec.Code != http.StatusBadRequest || s.channels[0].TriggerWord != nil {
-		t.Errorf("a refused word = %d, left %v; want 400 and nothing changed", rec.Code, s.channels[0].TriggerWord)
+	if rec.Code != http.StatusBadRequest || s.bot(ch.ID).TriggerWord != nil {
+		t.Errorf("a refused word = %d, left %v; want 400 and nothing changed", rec.Code, s.bot(ch.ID).TriggerWord)
 	}
 }

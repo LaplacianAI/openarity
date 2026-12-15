@@ -36,13 +36,13 @@ func (p *pairStore) ListWhatsAppSharers(context.Context, uuid.UUID) ([]db.ListWh
 }
 
 func (p *pairStore) UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams,
-	check func([]db.ListWhatsAppSharersRow) error,
-) (db.Channel, error) {
+	bot db.UpdateBotParams, check func([]db.ListWhatsAppSharersRow) error,
+) (db.Channel, *db.Bot, error) {
 	p.held++
 	if err := check(p.sharers); err != nil {
-		return db.Channel{}, err
+		return db.Channel{}, nil, err
 	}
-	return p.UpdateChannel(ctx, arg)
+	return p.UpdateChannelAndBot(ctx, arg, bot)
 }
 
 func (p *pairStore) RequestWhatsAppPairing(_ context.Context, arg db.RequestWhatsAppPairingParams) error {

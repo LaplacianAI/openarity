@@ -12,9 +12,15 @@ import (
 func mustCreateChannel(t *testing.T, s *Store, teamID uuid.UUID, provider, name string) db.Channel {
 	t.Helper()
 
-	ch, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
+	// Every provider but custom and the dashboard gets a bot, as the API
+	// gives it one.
+	var bot *db.CreateBotParams
+	if provider != "custom" && provider != "dashboard" {
+		bot = &db.CreateBotParams{}
+	}
+	ch, _, err := s.CreateChannelWithBot(t.Context(), db.CreateChannelParams{
 		TeamID: teamID, Provider: provider, Name: name,
-	})
+	}, bot)
 	if err != nil {
 		t.Fatalf("CreateChannel(%s, %q, %q): %v", teamID, provider, name, err)
 	}

@@ -45,9 +45,14 @@ const (
 const dashboardProvider = "dashboard"
 
 type Store interface {
-	CreateChannel(ctx context.Context, arg db.CreateChannelParams) (db.Channel, error)
-	UpdateChannel(ctx context.Context, arg db.UpdateChannelParams) (db.Channel, error)
+	// CreateChannelWithBot makes the channel and, when bot is given, its bot
+	// with the channel's id, in one transaction.
+	CreateChannelWithBot(ctx context.Context, ch db.CreateChannelParams, bot *db.CreateBotParams) (db.Channel, *db.Bot, error)
+	// UpdateChannelAndBot changes the channel and the bot of its id together;
+	// the bot is nil for a channel with none.
+	UpdateChannelAndBot(ctx context.Context, ch db.UpdateChannelParams, bot db.UpdateBotParams) (db.Channel, *db.Bot, error)
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
+	GetBot(ctx context.Context, id uuid.UUID) (db.Bot, error)
 	ListChannelsByTeam(ctx context.Context, arg db.ListChannelsByTeamParams) ([]db.ListChannelsByTeamRow, error)
 	DeleteChannel(ctx context.Context, id uuid.UUID) error
 
@@ -189,14 +194,15 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	creds[gateway.KeySigning] = secret
 
-	params := db.CreateChannelParams{
-		TeamID: teamID, Provider: req.Provider, Name: name, ReplyUrl: replyURL, AnswersIn: req.AnswersIn,
-		TriggerWord: trigger,
-	}
+	params := db.CreateChannelParams{TeamID: teamID, Provider: req.Provider, Name: name, ReplyUrl: replyURL}
 	if req.NotifyStrangers != nil {
 		params.NotifyStrangers = pgtype.Bool{Bool: *req.NotifyStrangers, Valid: true}
 	}
-	row, err := h.store.CreateChannel(r.Context(), params)
+	var botParams *db.CreateBotParams
+	if gateway.HasBots(req.Provider) {
+		botParams = &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger}
+	}
+	row, bot, err := h.store.CreateChannelWithBot(r.Context(), params, botParams)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
@@ -222,7 +228,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := created{channel: h.view(row), Warnings: warnings}
+	out := created{channel: h.view(row, bot), Warnings: warnings}
 	if generated {
 		out.SigningSecret = secret
 	}
@@ -550,16 +556,16 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		params.NotifyStrangers = pgtype.Bool{Bool: *req.NotifyStrangers, Valid: true}
 	}
 	params.ReplyMode = req.ReplyMode
-	params.AnswersIn = req.AnswersIn
-	params.TriggerWord = trigger
+	botParams := db.UpdateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger}
 	var updated db.Channel
+	var bot *db.Bot
 	var err error
 	if trigger != nil {
 		// A word on a number other channels link must stay one each, so the
 		// change is checked with the number held.
-		updated, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), params, sharedWordCheck(*trigger))
+		updated, bot, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), params, botParams, sharedWordCheck(*trigger))
 	} else {
-		updated, err = h.store.UpdateChannel(r.Context(), params)
+		updated, bot, err = h.store.UpdateChannelAndBot(r.Context(), params, botParams)
 	}
 	var shared *errWordShared
 	if errors.As(err, &shared) {
@@ -574,7 +580,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, u, "failed to update channel", err)
 		return
 	}
-	api.WriteJSON(w, h.logger, http.StatusOK, h.view(updated))
+	api.WriteJSON(w, h.logger, http.StatusOK, h.view(updated, bot))
 }
 
 func (h *handler) replyURLOK(w http.ResponseWriter, provider, raw string) bool {
@@ -679,7 +685,10 @@ func (h *handler) notifyOK(w http.ResponseWriter, provider string, v *bool) bool
 	return false
 }
 
-func (h *handler) view(row db.Channel) channel {
+// view is a channel as the API shows it, with the settings of its bot, the
+// one with its id; a channel with none (custom, the dashboard) answers
+// everywhere and has no word.
+func (h *handler) view(row db.Channel, bot *db.Bot) channel {
 	c := channel{ID: row.ID, TeamID: row.TeamID, Provider: row.Provider, Name: row.Name}
 	if row.ReplyUrl != nil {
 		c.ReplyURL = *row.ReplyUrl
@@ -690,11 +699,14 @@ func (h *handler) view(row db.Channel) channel {
 	c.TakesReplyURL = h.providers.TakesReplyURL(row.Provider)
 	c.CanShowEvents = h.providers.RepliesWithEvents(row.Provider)
 	c.CanPair = h.providers.HoldsConnection(row.Provider)
-	c.AnswersIn = row.AnswersIn
+	a := gateway.AnsweringOf(bot)
+	c.AnswersIn = string(a.Where)
 	// A word calls a number that is someone's own, which only a linked
 	// device is: the adapter that holds its connection sees the owner's own.
 	c.CanTriggerWord = c.CanPair
-	c.TriggerWord = row.TriggerWord
+	if bot != nil {
+		c.TriggerWord = bot.TriggerWord
+	}
 	c.ReplyMode = replyFinal
 	if c.CanShowEvents {
 		c.ReplyMode = row.ReplyMode
@@ -713,7 +725,7 @@ func (h *handler) view(row db.Channel) channel {
 
 func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
 	return listedChannel{
-		channel: h.view(row.Channel), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
+		channel: h.view(row.Channel, listedBot(row)), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
 	}
 }
 
@@ -726,4 +738,16 @@ func (h *handler) readsEveryConversation(r *http.Request, u *auth.User, teamID u
 		return false
 	}
 	return ok
+}
+
+// listedBot is the bot settings a listed channel was read with, nil for a
+// channel with no bot.
+func listedBot(row db.ListChannelsByTeamRow) *db.Bot {
+	if row.BotAnswersIn == nil {
+		return nil
+	}
+	return &db.Bot{
+		ID: row.Channel.ID, ChannelID: row.Channel.ID, TeamID: row.Channel.TeamID,
+		AnswersIn: *row.BotAnswersIn, TriggerWord: row.BotTriggerWord,
+	}
 }

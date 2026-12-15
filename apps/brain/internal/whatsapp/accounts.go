@@ -46,7 +46,7 @@ type Store interface {
 
 // Receiver is the gateway's: what a webhook's handler hands its messages to.
 type Receiver interface {
-	Receive(ctx context.Context, p gateway.Provider, ch db.Channel, msgs []gateway.Inbound, files gateway.Files) error
+	Receive(ctx context.Context, p gateway.Provider, t gateway.Target, msgs []gateway.Inbound, files gateway.Files) error
 }
 
 // Keeper keeps a message's files under the gateway's checks.
@@ -229,7 +229,7 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 		if c == nil {
 			c = a.open(ctx, r)
 		}
-		c.setSettings(settings{notifyStrangers: r.NotifyStrangers, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, sharedWords: r.SharedWords})
+		c.setSettings(settings{notifyStrangers: r.NotifyStrangers, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords})
 		if r.PairSeq > r.PairSeen {
 			c.pair(ctx, r)
 		}
@@ -239,7 +239,7 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 // open starts holding a channel, connecting the device it was linked to.
 func (a *Accounts) open(ctx context.Context, r db.LeaseWhatsAppAccountsRow) *conn {
 	c := a.newConn(ctx, db.Channel{ID: r.ChannelID, TeamID: r.TeamID})
-	c.setSettings(settings{notifyStrangers: r.NotifyStrangers, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, sharedWords: r.SharedWords})
+	c.setSettings(settings{notifyStrangers: r.NotifyStrangers, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords})
 	a.mu.Lock()
 	a.conns[r.ChannelID] = c
 	a.mu.Unlock()

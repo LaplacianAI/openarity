@@ -63,15 +63,25 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 	}
 
+	// The run at work for the agent this message is for: another agent's in
+	// the conversation is not this message's to answer, steer or start.
+	active, err := activeRun(ctx, q, ch, s)
+	working := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
+	}
+
 	// A run that asked its person something is waiting on this: the
 	// message is their answer, never a steer that would give it up.
-	if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID); answered || err != nil {
+	var root *uuid.UUID
+	if working {
+		root = &active
+	}
+	if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
 		return out, err
 	}
 
-	active, err := q.ActiveSessionRun(ctx, s.ID)
-	switch {
-	case err == nil:
+	if working {
 		if err := q.MarkMessageAsks(ctx, messageID); err != nil {
 			return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 		}
@@ -83,18 +93,16 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 			return outcome{}, err
 		}
 		return outcome{steered: active, resumed: resumed}, nil
-	case !errors.Is(err, pgx.ErrNoRows):
-		return outcome{}, fmt.Errorf("active run in session %s: %w", s.ID, err)
 	}
 
-	if why, err := cannotRun(ctx, q, ch.TeamID, s.Builder); err != nil || why != "" {
+	if why, err := cannotRun(ctx, q, ch.TeamID, s.Builder, answerer(ch, s)); err != nil || why != "" {
 		return outcome{unanswered: why}, err
 	}
 
 	id := uuid.New()
 	if _, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
 		ID: id, TeamID: ch.TeamID, SessionID: s.ID, UserID: &m.UserID,
-		Input: inputOf(m), MessageID: &messageID,
+		Input: inputOf(m), MessageID: &messageID, BotID: ch.BotID,
 	}); err != nil {
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
 	}
@@ -136,10 +144,32 @@ func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string,
 	return "", nil
 }
 
+// answerer is the agent a message in s on ch is for: the one the
+// conversation was started with, else the agent of the bot it was sent to;
+// nil is the team's hub. CreateChannelRun reads the same, in the same order.
+func answerer(ch Channel, s db.Session) *uuid.UUID {
+	if s.AgentID != nil {
+		return s.AgentID
+	}
+	return ch.AgentID
+}
+
+// activeRun is the top-level run at work for the agent a message in s is
+// for: the builder's in a builder's conversation, which has no other, and
+// otherwise its answerer's, one writer to a transcript. pgx.ErrNoRows is none.
+// Read under the session's lock, as ActiveSessionRun says.
+func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session) (uuid.UUID, error) {
+	if s.Builder {
+		return q.ActiveSessionRun(ctx, s.ID)
+	}
+	return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: answerer(ch, s), TeamID: ch.TeamID})
+}
+
 // cannotRun is why the agent that answers this conversation cannot run, or
 // "" when it can: the builder needs the team's model, the hub that or an
-// agent chosen to be it.
-func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, builder bool) (string, error) {
+// agent chosen to be it, and a named agent nothing (its row is held by the
+// conversation's or the bot's key).
+func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, builder bool, agent *uuid.UUID) (string, error) {
 	if builder {
 		can, err := q.BuilderCanRun(ctx, teamID)
 		if err != nil {
@@ -148,6 +178,9 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, builder bool) (
 		if !can {
 			return "the team has no model set, so its builder cannot run", nil
 		}
+		return "", nil
+	}
+	if agent != nil {
 		return "", nil
 	}
 	can, err := q.HubCanRun(ctx, teamID)

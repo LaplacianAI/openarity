@@ -17,28 +17,31 @@ func TestAChannelsTriggerWordIsSetKeptAndTakenAway(t *testing.T) {
 	team := mustCreate(t, s, "trigger "+uuid.NewString()[:8])
 
 	for name, word := range map[string]*string{"none": nil, "empty": new("")} {
-		ch, err := s.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: name, TriggerWord: word})
+		_, bot, err := s.CreateChannelWithBot(t.Context(),
+			db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: name}, &db.CreateBotParams{TriggerWord: word})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ch.TriggerWord != nil {
-			t.Errorf("made with %s = %q; want no word", name, *ch.TriggerWord)
+		if bot.TriggerWord != nil {
+			t.Errorf("made with %s = %q; want no word", name, *bot.TriggerWord)
 		}
 	}
 
-	ch, err := s.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine", TriggerWord: new("@Fduv")})
-	if err != nil || ch.TriggerWord == nil || *ch.TriggerWord != "@Fduv" {
-		t.Fatalf("CreateChannel = %v, %v; want @Fduv", ch.TriggerWord, err)
+	ch, bot, err := s.CreateChannelWithBot(t.Context(),
+		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine"}, &db.CreateBotParams{TriggerWord: new("@Fduv")})
+	if err != nil || bot.TriggerWord == nil || *bot.TriggerWord != "@Fduv" {
+		t.Fatalf("CreateChannelWithBot = %v, %v; want @Fduv", bot.TriggerWord, err)
 	}
-	kept, err := s.UpdateChannel(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team.ID, AnswersIn: new("groups")})
+	update := db.UpdateChannelParams{ID: ch.ID, TeamID: team.ID}
+	_, kept, err := s.UpdateChannelAndBot(t.Context(), update, db.UpdateBotParams{AnswersIn: new("groups")})
 	if err != nil || kept.TriggerWord == nil || *kept.TriggerWord != "@Fduv" {
-		t.Fatalf("a change of answers_in left %v, %v; want the word kept", kept.TriggerWord, err)
+		t.Fatalf("a change of answers_in left %v, %v; want the word kept", kept, err)
 	}
-	gone, err := s.UpdateChannel(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team.ID, TriggerWord: new("")})
+	_, gone, err := s.UpdateChannelAndBot(t.Context(), update, db.UpdateBotParams{TriggerWord: new("")})
 	if err != nil || gone.TriggerWord != nil {
-		t.Fatalf("an empty word left %v, %v; want none", gone.TriggerWord, err)
+		t.Fatalf("an empty word left %v, %v; want none", gone, err)
 	}
-	if _, err := s.UpdateChannel(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team.ID, TriggerWord: new(strings.Repeat("a", 33))}); err == nil {
+	if _, _, err := s.UpdateChannelAndBot(t.Context(), update, db.UpdateBotParams{TriggerWord: new(strings.Repeat("a", 33))}); err == nil {
 		t.Error("the table took a word of 33 characters")
 	}
 }
@@ -48,7 +51,8 @@ func TestALeaseCarriesTheTriggerWord(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	team := mustCreate(t, s, "trigger-lease "+uuid.NewString()[:8])
-	ch, err := s.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine", TriggerWord: new("@Fduv")})
+	ch, _, err := s.CreateChannelWithBot(t.Context(),
+		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine"}, &db.CreateBotParams{TriggerWord: new("@Fduv")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,34 +14,37 @@ func TestAChannelAnswersEverywhereAndTellsStrangersUnlessMadeOtherwise(t *testin
 	s := queryStore(t)
 	team := mustCreate(t, s, "answers "+uuid.NewString()[:8])
 
-	plain, err := s.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "bot"})
+	plain, plainBot, err := s.CreateChannelWithBot(t.Context(),
+		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "bot"}, &db.CreateBotParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plain.AnswersIn != "everywhere" || !plain.NotifyStrangers {
-		t.Errorf("a channel made plainly = %q, notices %v; want everywhere, on", plain.AnswersIn, plain.NotifyStrangers)
+	if plainBot.AnswersIn != "everywhere" || !plain.NotifyStrangers {
+		t.Errorf("a channel made plainly = %q, notices %v; want everywhere, on", plainBot.AnswersIn, plain.NotifyStrangers)
 	}
 
 	groups := "groups"
-	mine, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
-		TeamID: team.ID, Provider: "whatsapp", Name: "mine", AnswersIn: &groups,
+	mine, mineBot, err := s.CreateChannelWithBot(t.Context(), db.CreateChannelParams{
+		TeamID: team.ID, Provider: "whatsapp", Name: "mine",
 		NotifyStrangers: pgtype.Bool{Bool: false, Valid: true},
-	})
+	}, &db.CreateBotParams{AnswersIn: &groups})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mine.AnswersIn != "groups" || mine.NotifyStrangers {
-		t.Errorf("a channel made for a person's number = %q, notices %v; want groups, off", mine.AnswersIn, mine.NotifyStrangers)
+	if mineBot.AnswersIn != "groups" || mine.NotifyStrangers {
+		t.Errorf("a channel made for a person's number = %q, notices %v; want groups, off", mineBot.AnswersIn, mine.NotifyStrangers)
 	}
 
 	direct := "direct"
-	changed, err := s.UpdateChannel(t.Context(), db.UpdateChannelParams{ID: mine.ID, TeamID: team.ID, AnswersIn: &direct})
-	if err != nil || changed.AnswersIn != "direct" || changed.NotifyStrangers {
-		t.Errorf("UpdateChannel = %+v, %v; want direct, notices still off", changed, err)
+	changed, changedBot, err := s.UpdateChannelAndBot(t.Context(),
+		db.UpdateChannelParams{ID: mine.ID, TeamID: team.ID}, db.UpdateBotParams{AnswersIn: &direct})
+	if err != nil || changedBot == nil || changedBot.AnswersIn != "direct" || changed.NotifyStrangers {
+		t.Errorf("UpdateChannelAndBot = %+v, %+v, %v; want direct, notices still off", changed, changedBot, err)
 	}
 
 	nowhere := "nowhere"
-	if _, err := s.UpdateChannel(t.Context(), db.UpdateChannelParams{ID: mine.ID, TeamID: team.ID, AnswersIn: &nowhere}); err == nil {
+	if _, _, err := s.UpdateChannelAndBot(t.Context(),
+		db.UpdateChannelParams{ID: mine.ID, TeamID: team.ID}, db.UpdateBotParams{AnswersIn: &nowhere}); err == nil {
 		t.Error("the table took a place no channel answers")
 	}
 }
@@ -52,10 +55,10 @@ func TestALeaseCarriesTheChannelsSettings(t *testing.T) {
 	s := queryStore(t)
 	team := mustCreate(t, s, "answers-lease "+uuid.NewString()[:8])
 	groups := "groups"
-	ch, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
-		TeamID: team.ID, Provider: "whatsapp", Name: "mine", AnswersIn: &groups,
+	ch, _, err := s.CreateChannelWithBot(t.Context(), db.CreateChannelParams{
+		TeamID: team.ID, Provider: "whatsapp", Name: "mine",
 		NotifyStrangers: pgtype.Bool{Bool: false, Valid: true},
-	})
+	}, &db.CreateBotParams{AnswersIn: &groups})
 	if err != nil {
 		t.Fatal(err)
 	}

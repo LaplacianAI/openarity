@@ -31,11 +31,15 @@ ORDER BY q.created_at, q.id;
 -- group nobody else's message answers it. A run whose person was deleted
 -- asks nobody, and its question only expires. Read without a lock: it is
 -- answered under its root's session, as the sweep expires it, so the two
--- never deadlock.
+-- never deadlock. root_run_id is the run at work for the agent the message is
+-- for (ActiveAgentRun): another agent's question in the conversation is not
+-- this message's to answer. A question waits only while its root does, so an
+-- agent with no run at work has none.
 -- name: PendingSessionQuestion :one
 SELECT q.* FROM questions q
 JOIN runs r ON r.id = q.run_id
 WHERE q.session_id = sqlc.arg('session_id')::uuid AND r.user_id = sqlc.arg('user_id')::uuid
+  AND q.root_run_id = sqlc.arg('root_run_id')::uuid
   AND q.status = 'pending' AND q.expires_at > now()
 ORDER BY q.created_at, q.id
 LIMIT 1;

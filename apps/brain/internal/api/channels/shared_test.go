@@ -36,8 +36,7 @@ func (teamAuthz) CanInAnyTeam(context.Context, *auth.User, authz.Action) (bool, 
 func sharedTeam(t *testing.T, word, other *string) (uuid.UUID, db.Channel, *pairStore, uuid.UUID) {
 	t.Helper()
 	teamID, ch, s := waTeam(t)
-	ch.TriggerWord = word
-	s.channels[0] = ch
+	s.bot(ch.ID).TriggerWord = word
 	s.account = &db.GetWhatsAppAccountRow{State: "connected", Phone: new("918939512050"), UpdatedAt: time.Now(), Held: true}
 	otherTeam := uuid.New()
 	s.sharers = []db.ListWhatsAppSharersRow{{ChannelID: uuid.New(), TeamID: otherTeam, Name: "shrijeeth-personal", TriggerWord: other}}
@@ -70,7 +69,7 @@ func TestAWordOnASharedNumberMustBeItsOwn(t *testing.T) {
 			if code != http.StatusConflict || !strings.Contains(body, c.says) || !strings.Contains(body, "shrijeeth-personal") {
 				t.Fatalf("PATCH = %d %q; want 409 naming the other channel and why", code, body)
 			}
-			if got := s.channels[0].TriggerWord; got == nil || *got != "@Dhars" {
+			if got := s.bot(ch.ID).TriggerWord; got == nil || *got != "@Dhars" {
 				t.Errorf("the word is %v; a refused change wrote it", got)
 			}
 		})
@@ -83,7 +82,7 @@ func TestAWordOfItsOwnOnASharedNumberIsTaken(t *testing.T) {
 	if code, body := patchWord(t, s, teamID, ch.ID, `{"trigger_word":"@Dharshini"}`); code != http.StatusOK {
 		t.Fatalf("PATCH = %d %s", code, body)
 	}
-	if got := s.channels[0].TriggerWord; got == nil || *got != "@Dharshini" || s.held != 1 {
+	if got := s.bot(ch.ID).TriggerWord; got == nil || *got != "@Dharshini" || s.held != 1 {
 		t.Errorf("word %v, number held %d times; want it written with the number held", got, s.held)
 	}
 }
