@@ -88,6 +88,30 @@ holding the run; use the session when you are not.
     is no longer the complete list of what is undelivered — a steer still sitting
     in the store was never taken, so it stays there and the next run collects it.
 
+### Notes from somewhere else
+
+A store can hold notes for a run as well as steers: text for the model that
+is not the user's, such as the report of work the run handed off and carried
+on without. A store that implements `agent.NoteTaking` has its notes taken
+before every request, after the steers, and each goes out as `run.Note`'s
+does: word for word, with no `SteerEvent`, once, pinned where it arrived.
+
+```go
+type NoteTaking interface {
+	// TakeNotes hands over the notes held for session, oldest first, and
+	// forgets them.
+	TakeNotes(ctx context.Context, session string) ([]string, error)
+}
+
+var _ agent.NoteTaking = (*MyStore)(nil)
+```
+
+Taking a note forgets it, so a note taken by a run that fails before its
+transcript is saved is lost, as a steer is. A `Session` of your own hands notes
+over by implementing `agent.NoteTakingSession`. The loop finds both by a type
+assertion, so a store that wraps another must forward `TakeNotes`, as it
+forwards `SaveFrom`. No shipped store holds notes.
+
 ## Resuming
 
 There is no resume call, because `Runner.Run` has always taken messages:
