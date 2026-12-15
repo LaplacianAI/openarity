@@ -185,6 +185,13 @@ func TestEveryRecordedKindBecomesItsEvent(t *testing.T) {
 			},
 		},
 		{
+			// An app event with no seq names no app: told as a kind the
+			// client does not draw, carrying nothing.
+			eventRow(31, "app", &run, `{"tool_call_id":"c15","agent":"charts","server":"charts","tool":"chart","page":"`+
+				strings.Repeat("a", 64)+`","server_id":"`+uuid.NewString()+`"}`),
+			stream.Custom{Name: "app"},
+		},
+		{
 			// As the app caller writes it (appcall.go), on the run that
 			// showed the app.
 			eventRow(30, "app_called", &run, `{"app":"`+run.String()+`:11","tool":"chart","by":"`+user.String()+`","status":"done"}`),

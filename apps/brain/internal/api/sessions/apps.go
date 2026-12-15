@@ -32,9 +32,16 @@ type AppCall struct {
 	By                       uuid.UUID
 	Tool                     string
 	Arguments                json.RawMessage
-	// Consent is "", "once" or "conversation".
+	// Consent is "", ConsentOnce or ConsentConversation.
 	Consent string
 }
+
+// A person's yes to an app's call, as the request names it: to this call
+// alone, or to the tool for the rest of the conversation.
+const (
+	ConsentOnce         = "once"
+	ConsentConversation = "conversation"
+)
 
 var (
 	// ErrAppGone is a ref that names no app in the conversation, or one
@@ -44,7 +51,13 @@ var (
 	ErrConsentRequired = errors.New("consent_required")
 	// ErrAppUnanswered is a call its server did not answer.
 	ErrAppUnanswered = errors.New("the server did not answer the call")
+	// ErrAppBusy is a call past the pace a conversation's apps are held to.
+	ErrAppBusy = errors.New("this conversation's apps are calling too often")
 )
+
+// appBusyWait is how long a page is told to wait after ErrAppBusy, in
+// seconds: the pace lets one more call through each second.
+const appBusyWait = "1"
 
 // AppRefused is a call the server is never asked, and why, in words for the
 // person.
@@ -75,10 +88,20 @@ func parseAppRef(ref string) (uuid.UUID, int32, bool) {
 	return id, int32(n), true
 }
 
+// appRef is the ref the request names, or false with the 400 written.
+func appRef(w http.ResponseWriter, r *http.Request) (uuid.UUID, int32, bool) {
+	run, seq, ok := parseAppRef(r.PathValue("ref"))
+	if !ok {
+		http.Error(w, "ref must be <run id>:<seq>, as the app event names it", http.StatusBadRequest)
+	}
+	return run, seq, ok
+}
+
 // appPage is the page an app event names, as the run's call read it, and
-// what it asked to reach: for anyone who reads the conversation. It is the
-// same page however often it is asked for, as the event names it by its
-// hash.
+// what it asked to reach then: for anyone who reads the conversation, while
+// the server's apps are on. It is the same page however often it is asked
+// for, as the event names it by its hash, so a client that has it is told
+// so (304). Either way it is kept 30 days more.
 func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 	u := api.Caller(r)
 	teamID, ok := api.RequireTeam(w, r, h.logger)
@@ -89,9 +112,8 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, seq, ok := parseAppRef(r.PathValue("ref"))
+	run, seq, ok := appRef(w, r)
 	if !ok {
-		http.Error(w, "ref must be <run id>:<seq>, as the app event names it", http.StatusBadRequest)
 		return
 	}
 	row, err := h.store.GetAppEvent(r.Context(), db.GetAppEventParams{RunID: run, Seq: seq, SessionID: session.ID})
@@ -103,13 +125,38 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, u, "failed to read the app", err)
 		return
 	}
-	var e stream.App
+	var e struct {
+		stream.App
+		ServerID uuid.UUID `json:"server_id"`
+	}
 	if err := json.Unmarshal(row.Payload, &e); err != nil {
 		api.Fail(w, h.logger, u, "failed to read the app", err)
 		return
 	}
-	page, err := h.store.GetAppPage(r.Context(), db.GetAppPageParams{TeamID: teamID, Sha256: e.Page})
+	// A server deleted, or its apps turned off, shows no page: every app
+	// already shown refuses its calls too.
+	server, err := h.store.GetMCPServer(r.Context(), e.ServerID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (server.TeamID != teamID || !server.Apps)) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read the app's server", err)
+		return
+	}
+	key := db.GetAppPageParams{TeamID: teamID, Sha256: e.Page}
+	etag := `"` + e.Page + `"`
+	// The page never changes under its hash; who may read it can.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		h.touchAppPage(r.Context(), key)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	html, err := h.store.GetAppPage(r.Context(), key)
 	if errors.Is(err, pgx.ErrNoRows) {
+		w.Header().Del("ETag")
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -117,10 +164,16 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, u, "failed to read the app's page", err)
 		return
 	}
-	// The page never changes under its hash; who may read it can.
-	w.Header().Set("Cache-Control", "private, no-cache")
-	w.Header().Set("ETag", `"`+e.Page+`"`)
-	api.WriteJSON(w, h.logger, http.StatusOK, appPage{HTML: page.Html, CSP: page.Csp, Page: e.Page})
+	h.touchAppPage(r.Context(), key)
+	api.WriteJSON(w, h.logger, http.StatusOK, appPageBody{HTML: html, CSP: e.CSP, Page: e.Page})
+}
+
+// touchAppPage starts a page's 30 days over. Best effort: the page is read
+// either way, and a missed day is made up by the next read.
+func (h *handler) touchAppPage(ctx context.Context, key db.GetAppPageParams) {
+	if err := h.store.TouchAppPage(ctx, db.TouchAppPageParams(key)); err != nil {
+		h.logger.WarnContext(ctx, "An app's page was read but not kept longer", "sha256", key.Sha256, "error", err)
+	}
 }
 
 // appCall is a call an app's page asks for, made for the conversation's
@@ -144,9 +197,8 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 	if !h.ownDashboardConversation(w, r, teamID, session, "act through an app in it") {
 		return
 	}
-	run, seq, ok := parseAppRef(r.PathValue("ref"))
+	run, seq, ok := appRef(w, r)
 	if !ok {
-		http.Error(w, "ref must be <run id>:<seq>, as the app event names it", http.StatusBadRequest)
 		return
 	}
 	var req appCallRequest
@@ -169,6 +221,9 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "consent_required", http.StatusConflict)
 	case errors.As(err, &refused):
 		http.Error(w, refused.Reason, http.StatusForbidden)
+	case errors.Is(err, ErrAppBusy):
+		w.Header().Set("Retry-After", appBusyWait)
+		http.Error(w, "this conversation's apps are calling too often; wait a moment", http.StatusTooManyRequests)
 	case errors.Is(err, ErrAppUnanswered):
 		h.logger.WarnContext(r.Context(), "An app's call was not answered",
 			"session_id", session.ID, "tool", req.Name, "error", err)

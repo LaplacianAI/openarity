@@ -149,8 +149,9 @@ apps/brain/
     reply.go           reply(text): telling the person something mid-run, a said event and, on a channel, a step; a delegate's too, under its name
     show.go            show(components, dataModel?): a table, chart, list, choice or field shown to the person, a ui event (A2UI 1.0), which the dashboard draws, and, on a channel, a reply carrying its text and the surface a provider may draw; counted with reply
     picture.go         a chart's picture for a chat that shows pictures: drawn, kept as the conversation's file, queued as a file reply marked a picture before the words; best effort
-    apps.go            a tool's own page (MCP Apps), on a server whose apps are on: read after the call (2 MB, 10 s), kept by its SHA-256, an app event with as much of its input, result and CSP as one stream line holds; best effort
-    appcall.go         an app's call for its conversation's person: the app's own server, a tool offered to pages, the team's approval rules, the person's yes (once, or kept for the conversation), a connection of its own, an app_called event
+    apps.go            a tool's own page (MCP Apps), on a server whose apps are on: read after the call (2 MB, 10 s), kept by its SHA-256, an app event with its CSP (64 KiB at most) and as much of its input and result as one stream line holds, NULs written U+FFFD; best effort
+    apppages.go        the daily job deleting pages no app event has named, kept or read, for 30 days
+    appcall.go         an app's call for its conversation's person: the app's own server, a tool offered to pages, the team's approval rules, the person's yes (once, or kept for the conversation), 20 at once then one a second, a connection of its own (capped as a run's), an app_called event; answered even when not recorded. Modelled again in api/sessions, which cannot import runtime: cmd/brain/apps.go maps the two, and its test pins what they share
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
     aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one short request of its own
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one

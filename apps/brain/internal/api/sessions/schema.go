@@ -107,17 +107,20 @@ type said struct {
 	Unanswered string     `json:"unanswered,omitempty"`
 }
 
-// appPage is an app's page and what it asked to reach.
-type appPage struct {
+// appPageBody is an app's page and what it asked to reach.
+type appPageBody struct {
 	// Page is the page's SHA-256, as the app event names it.
 	Page string `json:"page"`
 	HTML string `json:"html"`
-	// CSP is the page's _meta.ui.csp as it asked, a request: absent when it
-	// asked for nothing.
+	// CSP is the page's _meta.ui.csp as it asked when its event was
+	// written, a request: absent when it asked for nothing.
 	CSP json.RawMessage `json:"csp,omitempty"`
 }
 
-// appCallRequest is a call an app's page asks for.
+// appCallRequest is a call an app's page asks for. The dashboard builds it,
+// never the page: a page's message names the tool and its arguments, and
+// Consent is the answer to the dashboard's own question, which a page's
+// message never carries.
 type appCallRequest struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
@@ -135,7 +138,7 @@ func (r appCallRequest) invalid() string {
 		return "name is required: the tool, as its server names it"
 	case len(r.Name) > maxAppToolName:
 		return "name is a tool's name, at most 128 bytes"
-	case r.Consent != "" && r.Consent != "once" && r.Consent != "conversation":
+	case r.Consent != "" && r.Consent != ConsentOnce && r.Consent != ConsentConversation:
 		return "consent is once or conversation"
 	}
 	if len(r.Arguments) > 0 && string(r.Arguments) != "null" {

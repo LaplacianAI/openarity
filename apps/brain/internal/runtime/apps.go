@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -42,11 +43,18 @@ func (b *Builder) WithApps(a AppPages) *Builder {
 	return b
 }
 
-// The most of a page kept, and how long its server has to hand it over.
+// The most of a page kept, and how long its server has to hand it over;
+// and the most of what it asks to reach that is passed on, which always
+// fits a stream line with the rest of its event.
 const (
 	MaxAppPageBytes = 2 << 20
 	appPageTimeout  = 10 * time.Second
+	maxCSPBytes     = 64 << 10
 )
+
+// MaxAppRefBytes is the longest ref the stream names an app by,
+// <run id>:<seq> (the API's AppRef), which an event is measured with.
+const MaxAppRefBytes = 36 + 1 + 10
 
 // showingApps writes one run's app events.
 type showingApps struct {
@@ -79,43 +87,57 @@ type AppEvent struct {
 func (l *lazyServer) callShowing(ctx context.Context, live *mcp.Session, row db.ListGrantedMCPToolsRow, args json.RawMessage) (agent.ToolResult, error) {
 	res, err := live.CallTool(ctx, row.Name, args)
 	if res.Raw != nil {
-		l.run.apps.show(ctx, live, l.server, row.Name, *row.UiResource, args, res.Raw)
+		l.run.apps.show(ctx, live, shown{
+			server: l.server, tool: row.Name, uri: *row.UiResource, input: args, result: res.Raw,
+		})
 	}
 	return res.Result, err
 }
 
-// show reads the page uri names, keeps it, and writes the app event. Best
-// effort, as a chart's picture is: what fails is logged, and the person sees
-// the call's words alone.
-func (a *showingApps) show(ctx context.Context, live *mcp.Session, s db.McpServer, tool, uri string, input, result json.RawMessage) {
-	if err := a.write(ctx, live, s, tool, uri, input, result); err != nil {
+// shown is a run's call to a tool with a page, as the page is shown after
+// it: the server and tool, the page's address, and the call's input and
+// answer, which the page is handed.
+type shown struct {
+	server        db.McpServer
+	tool, uri     string
+	input, result json.RawMessage
+}
+
+// show reads the page the call names, keeps it, and writes the app event.
+// Best effort, as a chart's picture is: what fails is logged, and the
+// person sees the call's words alone.
+func (a *showingApps) show(ctx context.Context, live *mcp.Session, c shown) {
+	if err := a.write(ctx, live, c); err != nil {
 		a.pages.Logger.WarnContext(ctx, "a tool's page was not shown; its words were",
-			"run_id", a.run.ID, "server", s.Name, "tool", tool, "error", err)
+			"run_id", a.run.ID, "server", c.server.Name, "tool", c.tool, "error", err)
 	}
 }
 
-func (a *showingApps) write(ctx context.Context, live *mcp.Session, s db.McpServer, tool, uri string, input, result json.RawMessage) error {
+func (a *showingApps) write(ctx context.Context, live *mcp.Session, c shown) error {
 	call, err := callOf(ctx)
 	if err != nil {
 		return err
 	}
-	html, csp, err := readPage(ctx, live, uri)
+	html, csp, err := readPage(ctx, live, c.uri)
 	if err != nil {
 		return err
 	}
 	sum := sha256.Sum256([]byte(html))
 	page := hex.EncodeToString(sum[:])
-	if err := a.pages.Store.KeepAppPage(ctx, db.KeepAppPageParams{TeamID: a.run.TeamID, Sha256: page, Html: html, Csp: csp}); err != nil {
+	if err := a.pages.Store.KeepAppPage(ctx, db.KeepAppPageParams{TeamID: a.run.TeamID, Sha256: page, Html: html}); err != nil {
 		return fmt.Errorf("keeping its page: %w", err)
 	}
+	input := c.input
 	if !isObject(input) {
 		input = nil
 	}
+	// Stored as jsonb, which refuses a NUL in a string: the run's own
+	// events clip one to U+FFFD, and so does this.
 	e := fitFrame(stream.App{
-		ToolCallID: call, Agent: a.run.AgentName, Server: s.Name, Tool: tool,
-		Page: page, CSP: csp, Input: input, Result: result,
+		ToolCallID: call, Agent: a.run.AgentName, Server: c.server.Name, Tool: c.tool,
+		Page: page, CSP: noNUL(csp), Input: noNUL(input), Result: noNUL(c.result),
 	})
-	if _, err := a.note(ctx, string(stream.KindApp), AppEvent{App: e, ServerID: s.ID}); err != nil {
+	if _, err := a.note(ctx, string(stream.KindApp), AppEvent{App: e, ServerID: c.server.ID}); err != nil {
 		return fmt.Errorf("writing its event: %w", err)
 	}
 	return nil
@@ -172,18 +194,44 @@ func isAppType(t string) bool {
 	return strings.EqualFold(strings.ReplaceAll(t, " ", ""), discovery.AppMIMEType)
 }
 
-// cspOf is a page's _meta.ui.csp when it is an object, and nothing
-// otherwise: what the stream carries is an object or absent.
+// cspOf is a page's _meta.ui.csp when it is an object of maxCSPBytes at
+// most, and nothing otherwise: what the stream carries is an object or
+// absent, and a page that asks for more is framed as one that asks for
+// nothing.
 func cspOf(meta json.RawMessage) json.RawMessage {
 	var m struct {
 		UI struct {
 			CSP json.RawMessage `json:"csp"`
 		} `json:"ui"`
 	}
-	if json.Unmarshal(meta, &m) != nil || !isObject(m.UI.CSP) {
+	if json.Unmarshal(meta, &m) != nil || !isObject(m.UI.CSP) || len(m.UI.CSP) > maxCSPBytes {
 		return nil
 	}
 	return m.UI.CSP
+}
+
+// noNUL is raw with every \u0000 in its strings written \ufffd, as clip does
+// a run's text. JSON escapes nothing outside a string, so each backslash met
+// here begins an escape of two characters, or six for \u.
+func noNUL(raw json.RawMessage) json.RawMessage {
+	if !bytes.Contains(raw, []byte(`\u0000`)) {
+		return raw
+	}
+	out := make(json.RawMessage, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' || i+1 >= len(raw) {
+			out = append(out, raw[i])
+			continue
+		}
+		if bytes.HasPrefix(raw[i:], []byte(`\u0000`)) {
+			out = append(out, `\ufffd`...)
+			i += 5
+			continue
+		}
+		out = append(out, raw[i], raw[i+1])
+		i++
+	}
+	return out
 }
 
 func isObject(raw json.RawMessage) bool {
@@ -212,7 +260,7 @@ func fitFrame(e stream.App) stream.App {
 }
 
 func fits(e stream.App) bool {
-	e.App = fmt.Sprintf("%s:%d", uuid.Max, math.MaxInt32)
+	e.App = strings.Repeat("0", MaxAppRefBytes)
 	_, err := stream.Frame(stream.Envelope{Seq: math.MaxInt64, RunID: uuid.Max.String(), At: time.Now(), Event: e})
 	return !errors.Is(err, stream.ErrFrameTooLong)
 }

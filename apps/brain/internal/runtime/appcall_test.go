@@ -1,17 +1,21 @@
 package runtime
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
+	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -59,7 +63,7 @@ func newAppFixture(t *testing.T, url string) *appFixture {
 	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'chart'), ($1, $2, 'broken')`, f.server, f.team)
 	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name, ui_visibility) VALUES ($1, $2, 'model_only', '{model}')`, f.server, f.team)
 	f.seq = f.showApp(t, f.run)
-	f.caller = NewAppCaller(s, &fakeClients{client: &http.Client{}})
+	f.caller = NewAppCaller(s, &fakeClients{client: testhttp.IsolatedClient(t)}, quietLogger())
 	return f
 }
 
@@ -300,12 +304,113 @@ func TestAnAppsCallIsRecordedHoweverItWent(t *testing.T) {
 		t.Fatalf("a tool's own error: %s, %v; want it handed back", raw, err)
 	}
 	f.exec(t, `UPDATE mcp_servers SET url = $2 WHERE id = $1`, f.server, unreachable(t))
+	// unreachable accepts and never answers: the connection's own wait.
+	f.caller.connect = 200 * time.Millisecond
 	if _, err := f.call(t, "chart", ConsentOnce); !errors.Is(err, ErrAppCallFailed) {
 		t.Fatalf("an unreachable server: %v, want a failed call", err)
 	}
 	got := f.called(t)
 	if len(got) != 2 || got[0].Status != stream.AppDone || got[1].Status != stream.AppFailed {
 		t.Errorf("recorded %+v, want done then failed", got)
+	}
+}
+
+// unrecorded is the brain's store with nothing it writes in a transaction
+// committed.
+type unrecorded struct{ *store.Store }
+
+func (unrecorded) InTx(context.Context, func(*db.Queries) error) error {
+	return errors.New("the database went read-only")
+}
+
+// A call made and not recorded is answered all the same, and the failure
+// logged: told it failed, its person would make it twice.
+func TestAnAppsCallMadeButNotRecordedIsAnswered(t *testing.T) {
+	f := newAppFixture(t, serveApp(t).url)
+	var log bytes.Buffer
+	caller := NewAppCaller(unrecorded{f.store}, &fakeClients{client: testhttp.IsolatedClient(t)}, slog.New(slog.NewTextHandler(&log, nil)))
+
+	raw, err := caller.Call(t.Context(), AppCall{
+		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
+		Tool: "chart", Arguments: json.RawMessage(`{}`), Consent: ConsentOnce,
+	})
+	if err != nil || !strings.Contains(string(raw), "chart ran") {
+		t.Fatalf("answered %s, %v; want the server's answer", raw, err)
+	}
+	if !strings.Contains(log.String(), "made but not recorded") {
+		t.Errorf("logged %q, want the failure", log.String())
+	}
+	if got := f.called(t); len(got) != 0 {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+// A conversation whose apps call past their pace is refused before the
+// server is asked, and nothing is recorded; another conversation's are not.
+func TestAnAppsCallsPastTheirPaceAreRefused(t *testing.T) {
+	f := newAppFixture(t, serveApp(t).url)
+	now := time.Now()
+	f.caller.pace = newPaces(func() time.Time { return now })
+	for range appCallBurst {
+		if !f.caller.pace.allow(f.session) {
+			t.Fatal("refused within the burst")
+		}
+	}
+	if _, err := f.call(t, "chart", ConsentOnce); !errors.Is(err, ErrAppBusy) {
+		t.Fatalf("past the pace: %v, want ErrAppBusy", err)
+	}
+	if got := f.called(t); len(got) != 0 {
+		t.Errorf("recorded %+v", got)
+	}
+	if !f.caller.pace.allow(uuid.New()) {
+		t.Error("another conversation was refused")
+	}
+	now = now.Add(appCallEvery)
+	if _, err := f.call(t, "chart", ConsentOnce); err != nil {
+		t.Errorf("a second later: %v, want the call made", err)
+	}
+}
+
+// A conversation's pace is forgotten once it is idle and many are kept, and
+// kept while it is in use.
+func TestAnIdleConversationsPaceIsForgotten(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	p := newPaces(func() time.Time { return now })
+	busy := uuid.New()
+	for range appCallBurst {
+		p.allow(busy)
+	}
+	for range paceKept {
+		p.allow(uuid.New())
+	}
+	now = now.Add(appPaceIdle / 2)
+	p.allow(busy)
+	now = now.Add(appPaceIdle/2 + time.Second)
+	p.allow(uuid.New())
+	if len(p.pace) != 2 {
+		t.Errorf("kept %d paces, want the busy one and the newest", len(p.pace))
+	}
+	if _, ok := p.pace[busy]; !ok {
+		t.Error("forgot the busy conversation's pace")
+	}
+}
+
+// An app's call reads its answer as a run's does: a large one waits for
+// the process's one slot, so one held elsewhere holds the call to its
+// timeout.
+func TestAnAppsLargeAnswerWaitsForTheSlot(t *testing.T) {
+	f := newAppFixture(t, serveApp(t).url)
+	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'big')`, f.server, f.team)
+	f.caller.timeout = time.Second
+	f.caller.large <- struct{}{}
+	if _, err := f.call(t, "big", ConsentOnce); !errors.Is(err, ErrAppCallFailed) {
+		t.Fatalf("with the slot held: %v, want the call to time out", err)
+	}
+	<-f.caller.large
+	f.caller.timeout = toolCallTimeout
+	if raw, err := f.call(t, "big", ConsentOnce); err != nil || len(raw) <= largeAnswer {
+		t.Errorf("with the slot free: %d bytes, %v; want the whole answer", len(raw), err)
 	}
 }
 

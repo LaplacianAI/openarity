@@ -26,18 +26,29 @@ func (f *fakeAppCalls) Call(_ context.Context, c AppCall) (json.RawMessage, erro
 
 const appHash = "5f0c8b4ad7e3b7c1c0de4a7b5a1f8e2d9c6b3a0f1e2d3c4b5a69788766554433"
 
+const appCSP = `{"connectDomains":["https://api.example"]}`
+
 // withApp gives the fixture's conversation an app event, shown by run at
-// seq 4, and its kept page; it returns the app's ref.
+// seq 4 with what it asked to reach, its server (apps on) and its kept
+// page; it returns the app's ref.
 func (f *fixture) withApp(run uuid.UUID) string {
-	payload, _ := json.Marshal(map[string]any{
-		"tool_call_id": "c1", "agent": "charts", "server": "charts", "tool": "chart", "page": appHash,
-		"server_id": uuid.NewString(),
-	})
-	f.store.apps = map[appKey]db.GetAppEventRow{{run, 4, f.sessionID}: {RunID: run, Seq: 4, Payload: payload}}
-	f.store.pages = map[string]db.GetAppPageRow{
-		f.teamID.String() + ":" + appHash: {Html: "<p>a chart</p>", Csp: []byte(`{"connectDomains":["https://api.example"]}`)},
-	}
+	server := uuid.New()
+	f.store.servers = map[uuid.UUID]db.McpServer{server: {ID: server, TeamID: f.teamID, Name: "charts", Apps: true}}
+	f.store.apps = map[appKey]db.GetAppEventRow{{run, 4, f.sessionID}: {RunID: run, Seq: 4, Payload: appEvent(server, appCSP)}}
+	f.store.pages = map[string]string{f.teamID.String() + ":" + appHash: "<p>a chart</p>"}
 	return AppRef(run, 4)
+}
+
+func appEvent(server uuid.UUID, csp string) []byte {
+	e := map[string]any{
+		"tool_call_id": "c1", "agent": "charts", "server": "charts", "tool": "chart", "page": appHash,
+		"server_id": server.String(),
+	}
+	if csp != "" {
+		e["csp"] = json.RawMessage(csp)
+	}
+	payload, _ := json.Marshal(e)
+	return payload
 }
 
 func (f *fixture) app(ref, what string) string {
@@ -54,15 +65,74 @@ func TestAnAppsPageIsHandedToWhoeverReadsTheConversation(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	var got appPage
+	var got appPageBody
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.HTML != "<p>a chart</p>" || got.Page != appHash || string(got.CSP) != `{"connectDomains":["https://api.example"]}` {
+	if got.HTML != "<p>a chart</p>" || got.Page != appHash || string(got.CSP) != appCSP {
 		t.Errorf("handed %+v", got)
 	}
 	if rec.Header().Get("ETag") != `"`+appHash+`"` {
 		t.Errorf("ETag %q, want the page's hash", rec.Header().Get("ETag"))
+	}
+	if len(f.store.touched) != 1 || f.store.touched[0] != (db.TouchAppPageParams{TeamID: f.teamID, Sha256: appHash}) {
+		t.Errorf("touched %+v, want the page read kept longer", f.store.touched)
+	}
+}
+
+// The same page shown by two events, each asking to reach somewhere else,
+// is handed with what its own event asked for: the page is kept once, what
+// it asks is its event's.
+func TestAnAppsPageIsHandedWithItsOwnEventsCSP(t *testing.T) {
+	f := newFixture(t)
+	run := uuid.New()
+	f.withApp(run)
+	var server uuid.UUID
+	for id := range f.store.servers {
+		server = id
+	}
+	f.store.apps[appKey{run, 5, f.sessionID}] = db.GetAppEventRow{RunID: run, Seq: 5, Payload: appEvent(server, `{"connectDomains":["https://other.example"]}`)}
+	f.store.apps[appKey{run, 6, f.sessionID}] = db.GetAppEventRow{RunID: run, Seq: 6, Payload: appEvent(server, "")}
+
+	for seq, want := range map[int32]string{4: appCSP, 5: `{"connectDomains":["https://other.example"]}`, 6: ""} {
+		rec := f.get(t, f.app(AppRef(run, seq), "page"))
+		var got appPageBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("seq %d: status %d, %v", seq, rec.Code, err)
+		}
+		if string(got.CSP) != want {
+			t.Errorf("seq %d handed csp %s, want %s", seq, got.CSP, want)
+		}
+	}
+}
+
+// A client that has the page is told so, and the page is kept longer all
+// the same: it is in use.
+func TestAnAppsPageAClientHasIsNotSentAgain(t *testing.T) {
+	f := newFixture(t)
+	ref := f.withApp(uuid.New())
+
+	rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, map[string]string{"If-None-Match": `"` + appHash + `"`})
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("status %d, body %q; want 304 and nothing", rec.Code, rec.Body)
+	}
+	if len(f.store.touched) != 1 {
+		t.Errorf("touched %d times, want once", len(f.store.touched))
+	}
+	other := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, map[string]string{"If-None-Match": `"another"`})
+	if other.Code != http.StatusOK {
+		t.Errorf("another etag: status %d, want the page", other.Code)
+	}
+}
+
+// A page that cannot be kept longer is handed all the same.
+func TestAnAppsPageIsHandedWhenItCannotBeKeptLonger(t *testing.T) {
+	f := newFixture(t)
+	ref := f.withApp(uuid.New())
+	f.store.touchErr = errors.New("the database is read-only")
+
+	if rec := f.get(t, f.app(ref, "page")); rec.Code != http.StatusOK {
+		t.Errorf("status %d, want the page", rec.Code)
 	}
 }
 
@@ -81,6 +151,19 @@ func TestAnAppsPageIsFoundOnlyInItsConversation(t *testing.T) {
 		"another run":         {func(*fixture) string { return AppRef(uuid.New(), 4) }, nil, http.StatusNotFound},
 		"its page not kept":   {func(f *fixture) string { return AppRef(run, 4) }, func(f *fixture) { f.store.pages = nil }, http.StatusNotFound},
 		"someone else's chat": {func(f *fixture) string { return AppRef(run, 4) }, func(f *fixture) { f.store.sessions[0].UserID = new(uuid.New()) }, http.StatusNotFound},
+		"its server's apps off": {func(*fixture) string { return AppRef(run, 4) }, func(f *fixture) {
+			for id, s := range f.store.servers {
+				s.Apps = false
+				f.store.servers[id] = s
+			}
+		}, http.StatusNotFound},
+		"its server deleted": {func(*fixture) string { return AppRef(run, 4) }, func(f *fixture) { f.store.servers = nil }, http.StatusNotFound},
+		"its server another team's": {func(*fixture) string { return AppRef(run, 4) }, func(f *fixture) {
+			for id, s := range f.store.servers {
+				s.TeamID = uuid.New()
+				f.store.servers[id] = s
+			}
+		}, http.StatusNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -190,6 +273,7 @@ func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
 		"not yet":      {errors.Join(ErrConsentRequired, errors.New("x")), http.StatusConflict, "consent_required"},
 		"refused":      {&AppRefused{Reason: "this server's apps are turned off"}, http.StatusForbidden, "this server's apps are turned off"},
 		"not answered": {errors.Join(ErrAppUnanswered, errors.New("dial")), http.StatusBadGateway, "the server did not answer the call"},
+		"too often":    {errors.Join(ErrAppBusy, errors.New("pace")), http.StatusTooManyRequests, "calling too often"},
 		"broken":       {errors.New("the database went away"), http.StatusInternalServerError, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -200,6 +284,9 @@ func TestAnAppsCallSaysWhatBecameOfIt(t *testing.T) {
 			rec := f.do(t, http.MethodPost, f.app(ref, "calls"), map[string]any{"name": "chart"})
 			if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.body) {
 				t.Errorf("status %d, body %q; want %d, %q", rec.Code, rec.Body, c.want, c.body)
+			}
+			if c.want == http.StatusTooManyRequests && rec.Header().Get("Retry-After") != appBusyWait {
+				t.Errorf("Retry-After %q, want %q", rec.Header().Get("Retry-After"), appBusyWait)
 			}
 			if c.want == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "database") {
 				t.Errorf("a broken call told the caller %q", rec.Body)

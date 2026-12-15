@@ -1546,17 +1546,35 @@ paths:
         An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
         read it from its server, kept by its SHA-256: the same page however
         often it is asked for, and after the server's changes. With it, what
-        the page asked to reach (`_meta.ui.csp`), a request a client allows
-        only as far as its own rules do.
+        the page asked to reach (`_meta.ui.csp`) when its event was written,
+        a request a client allows only as far as its own rules do.
 
-        Visible where the conversation is.
+        Visible where the conversation is, while the server's apps are on:
+        a server deleted or its apps turned off shows no page. The `ETag` is
+        the page's hash; a request whose `If-None-Match` names it answers
+        304. A page no event has named, kept or read, for 30 days is
+        deleted, and its app shows the call's words alone.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The ETag of the page the client has.
+          schema:
+            type: string
       responses:
         "200":
           description: The page
+          headers:
+            ETag:
+              description: The page's SHA-256, quoted.
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppPage"
+        "304":
+          description: The client has the page.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1600,8 +1618,15 @@ paths:
         about every time answers 409 until a call carries `consent`, and no
         yes is kept.
 
+        The dashboard builds this request, never the page: a page's message
+        names the tool and its arguments, and `consent` is the answer to the
+        dashboard's own question, which a page's message never carries.
+
+        A conversation's apps may make 20 calls at once, then one a second;
+        past that a call answers 429.
+
         Every call made is an `app_called` event on the conversation's
-        stream.
+        stream, and is answered even when it could not be recorded.
       requestBody:
         required: true
         content:
@@ -1645,6 +1670,17 @@ paths:
               schema:
                 type: string
                 examples: ["consent_required"]
+        "429":
+          description: The conversation's apps are calling too often; wait as `Retry-After` says. Nothing was called.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+          content:
+            text/plain:
+              schema:
+                type: string
         "502":
           description: The server did not answer the call. It is recorded as a failed `app_called`.
           content:
@@ -7868,8 +7904,9 @@ components:
           type: object
           additionalProperties: true
           description: |
-            What the page asked to reach (`_meta.ui.csp`), as it asked: a
-            request, not a grant. Absent when it asked for nothing.
+            What the page asked to reach (`_meta.ui.csp`) when its event was
+            written, as it asked: a request, not a grant. Absent when it
+            asked for nothing, or for more than 64 KiB.
 
     AppCallRequest:
       type: object
@@ -7885,7 +7922,9 @@ components:
         consent:
           type: string
           enum: [once, conversation]
-          description: The person's yes. Absent until they have said it.
+          description: |
+            The person's yes, to the dashboard's own question. Absent until
+            they have said it; never taken from a page's message.
 
     MCPServer:
       type: object

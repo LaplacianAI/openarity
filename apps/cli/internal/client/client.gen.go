@@ -2335,20 +2335,23 @@ type AnswersIn string
 type AppCallRequest struct {
 	Arguments *map[string]interface{} `json:"arguments,omitempty" yaml:"arguments,omitempty"`
 
-	// Consent The person's yes. Absent until they have said it.
+	// Consent The person's yes, to the dashboard's own question. Absent until
+	// they have said it; never taken from a page's message.
 	Consent *AppCallRequestConsent `json:"consent,omitempty" yaml:"consent,omitempty"`
 
 	// Name The tool, as its server names it.
 	Name string `json:"name" yaml:"name"`
 }
 
-// AppCallRequestConsent The person's yes. Absent until they have said it.
+// AppCallRequestConsent The person's yes, to the dashboard's own question. Absent until
+// they have said it; never taken from a page's message.
 type AppCallRequestConsent string
 
 // AppPage defines model for AppPage.
 type AppPage struct {
-	// Csp What the page asked to reach (`_meta.ui.csp`), as it asked: a
-	// request, not a grant. Absent when it asked for nothing.
+	// Csp What the page asked to reach (`_meta.ui.csp`) when its event was
+	// written, as it asked: a request, not a grant. Absent when it
+	// asked for nothing, or for more than 64 KiB.
 	Csp *map[string]interface{} `json:"csp,omitempty" yaml:"csp,omitempty"`
 
 	// HTML The page, `text/html;profile=mcp-app`, 2 MB at most.
@@ -6591,6 +6594,12 @@ type ListSessionsParams struct {
 	RunStatus *[]RunStatus `form:"run_status,omitempty" json:"run_status,omitempty" yaml:"run_status,omitempty"`
 }
 
+// GetSessionAppPageParams defines parameters for GetSessionAppPage.
+type GetSessionAppPageParams struct {
+	// IfNoneMatch The ETag of the page the client has.
+	IfNoneMatch *string `json:"If-None-Match,omitempty" yaml:"If-None-Match,omitempty"`
+}
+
 // ListSessionAttachmentsParams defines parameters for ListSessionAttachments.
 type ListSessionAttachmentsParams struct {
 	// Limit Rows per page. A value above the maximum is clamped rather than
@@ -8968,8 +8977,15 @@ type ClientInterface interface {
 	// about every time answers 409 until a call carries `consent`, and no
 	// yes is kept.
 	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second;
+	// past that a call answers 429.
+	//
 	// Every call made is an `app_called` event on the conversation's
-	// stream.
+	// stream, and is answered even when it could not be recorded.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8998,8 +9014,15 @@ type ClientInterface interface {
 	// about every time answers 409 until a call carries `consent`, and no
 	// yes is kept.
 	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second;
+	// past that a call answers 429.
+	//
 	// Every call made is an `app_called` event on the conversation's
-	// stream.
+	// stream, and is answered even when it could not be recorded.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9011,13 +9034,17 @@ type ClientInterface interface {
 	// An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
 	// read it from its server, kept by its SHA-256: the same page however
 	// often it is asked for, and after the server's changes. With it, what
-	// the page asked to reach (`_meta.ui.csp`), a request a client allows
-	// only as far as its own rules do.
+	// the page asked to reach (`_meta.ui.csp`) when its event was written,
+	// a request a client allows only as far as its own rules do.
 	//
-	// Visible where the conversation is.
+	// Visible where the conversation is, while the server's apps are on:
+	// a server deleted or its apps turned off shows no page. The `ETag` is
+	// the page's hash; a request whose `If-None-Match` names it answers
+	// 304. A page no event has named, kept or read, for 30 days is
+	// deleted, and its app shows the call's words alone.
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
-	GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSessionAttachments List the files in a conversation
 	//
@@ -13070,8 +13097,15 @@ func (c *Client) GetSession(ctx context.Context, id TeamID, sessionID openapi_ty
 // about every time answers 409 until a call carries `consent`, and no
 // yes is kept.
 //
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second;
+// past that a call answers 429.
+//
 // Every call made is an `app_called` event on the conversation's
-// stream.
+// stream, and is answered even when it could not be recorded.
 //
 // Takes any type of body and a specified content type.
 //
@@ -13110,8 +13144,15 @@ func (c *Client) CallSessionAppWithBody(ctx context.Context, id TeamID, sessionI
 // about every time answers 409 until a call carries `consent`, and no
 // yes is kept.
 //
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second;
+// past that a call answers 429.
+//
 // Every call made is an `app_called` event on the conversation's
-// stream.
+// stream, and is answered even when it could not be recorded.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13133,14 +13174,18 @@ func (c *Client) CallSessionApp(ctx context.Context, id TeamID, sessionID openap
 // An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
 // read it from its server, kept by its SHA-256: the same page however
 // often it is asked for, and after the server's changes. With it, what
-// the page asked to reach (`_meta.ui.csp`), a request a client allows
-// only as far as its own rules do.
+// the page asked to reach (`_meta.ui.csp`) when its event was written,
+// a request a client allows only as far as its own rules do.
 //
-// Visible where the conversation is.
+// Visible where the conversation is, while the server's apps are on:
+// a server deleted or its apps turned off shows no page. The `ETag` is
+// the page's hash; a request whose `If-None-Match` names it answers
+// 304. A page no event has named, kept or read, for 30 days is
+// deleted, and its app shows the call's words alone.
 //
 // Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
-func (c *Client) GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetSessionAppPageRequest(c.Server, id, sessionID, ref)
+func (c *Client) GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionAppPageRequest(c.Server, id, sessionID, ref, params)
 	if err != nil {
 		return nil, err
 	}
@@ -19738,7 +19783,7 @@ func NewCallSessionAppRequestWithBody(server string, id TeamID, sessionID openap
 }
 
 // NewGetSessionAppPageRequest constructs an http.Request for the GetSessionAppPage method
-func NewGetSessionAppPageRequest(server string, id TeamID, sessionID openapi_types.UUID, ref AppRef) (*http.Request, error) {
+func NewGetSessionAppPageRequest(server string, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -19780,6 +19825,21 @@ func NewGetSessionAppPageRequest(server string, id TeamID, sessionID openapi_typ
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IfNoneMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-None-Match", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -23643,8 +23703,15 @@ type ClientWithResponsesInterface interface {
 	// about every time answers 409 until a call carries `consent`, and no
 	// yes is kept.
 	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second;
+	// past that a call answers 429.
+	//
 	// Every call made is an `app_called` event on the conversation's
-	// stream.
+	// stream, and is answered even when it could not be recorded.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -23673,8 +23740,15 @@ type ClientWithResponsesInterface interface {
 	// about every time answers 409 until a call carries `consent`, and no
 	// yes is kept.
 	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second;
+	// past that a call answers 429.
+	//
 	// Every call made is an `app_called` event on the conversation's
-	// stream.
+	// stream, and is answered even when it could not be recorded.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -23686,15 +23760,19 @@ type ClientWithResponsesInterface interface {
 	// An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
 	// read it from its server, kept by its SHA-256: the same page however
 	// often it is asked for, and after the server's changes. With it, what
-	// the page asked to reach (`_meta.ui.csp`), a request a client allows
-	// only as far as its own rules do.
+	// the page asked to reach (`_meta.ui.csp`) when its event was written,
+	// a request a client allows only as far as its own rules do.
 	//
-	// Visible where the conversation is.
+	// Visible where the conversation is, while the server's apps are on:
+	// a server deleted or its apps turned off shows no page. The `ETag` is
+	// the page's hash; a request whose `If-None-Match` names it answers
+	// 304. A page no event has named, kept or read, for 30 days is
+	// deleted, and its app shows the call's words alone.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
-	GetSessionAppPageWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, reqEditors ...RequestEditorFn) (*GetSessionAppPageResponse, error)
+	GetSessionAppPageWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*GetSessionAppPageResponse, error)
 
 	// ListSessionAttachmentsWithResponse List the files in a conversation
 	//
@@ -29153,6 +29231,11 @@ type CallSessionAppResponse401Headers struct {
 	WWWAuthenticate *string
 }
 
+// CallSessionAppResponse429Headers the declared response headers of an HTTP 429 response for CallSessionApp
+type CallSessionAppResponse429Headers struct {
+	RetryAfter *int
+}
+
 type CallSessionAppResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -29160,6 +29243,8 @@ type CallSessionAppResponse struct {
 	JSON200 *map[string]interface{}
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *CallSessionAppResponse401Headers
+	// Headers429 the parsed response headers for an HTTP 429 response
+	Headers429 *CallSessionAppResponse429Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -29196,6 +29281,11 @@ func (r CallSessionAppResponse) ContentType() string {
 	return ""
 }
 
+// GetSessionAppPageResponse200Headers the declared response headers of an HTTP 200 response for GetSessionAppPage
+type GetSessionAppPageResponse200Headers struct {
+	ETag *string
+}
+
 // GetSessionAppPageResponse401Headers the declared response headers of an HTTP 401 response for GetSessionAppPage
 type GetSessionAppPageResponse401Headers struct {
 	WWWAuthenticate *string
@@ -29206,6 +29296,8 @@ type GetSessionAppPageResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *AppPage
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetSessionAppPageResponse200Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *GetSessionAppPageResponse401Headers
 }
@@ -33778,8 +33870,15 @@ func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, id Tea
 // about every time answers 409 until a call carries `consent`, and no
 // yes is kept.
 //
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second;
+// past that a call answers 429.
+//
 // Every call made is an `app_called` event on the conversation's
-// stream.
+// stream, and is answered even when it could not be recorded.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33814,8 +33913,15 @@ func (c *ClientWithResponses) CallSessionAppWithBodyWithResponse(ctx context.Con
 // about every time answers 409 until a call carries `consent`, and no
 // yes is kept.
 //
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second;
+// past that a call answers 429.
+//
 // Every call made is an `app_called` event on the conversation's
-// stream.
+// stream, and is answered even when it could not be recorded.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33833,16 +33939,20 @@ func (c *ClientWithResponses) CallSessionAppWithResponse(ctx context.Context, id
 // An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
 // read it from its server, kept by its SHA-256: the same page however
 // often it is asked for, and after the server's changes. With it, what
-// the page asked to reach (`_meta.ui.csp`), a request a client allows
-// only as far as its own rules do.
+// the page asked to reach (`_meta.ui.csp`) when its event was written,
+// a request a client allows only as far as its own rules do.
 //
-// Visible where the conversation is.
+// Visible where the conversation is, while the server's apps are on:
+// a server deleted or its apps turned off shows no page. The `ETag` is
+// the page's hash; a request whose `If-None-Match` names it answers
+// 304. A page no event has named, kept or read, for 30 days is
+// deleted, and its app shows the call's words alone.
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
-func (c *ClientWithResponses) GetSessionAppPageWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, reqEditors ...RequestEditorFn) (*GetSessionAppPageResponse, error) {
-	rsp, err := c.GetSessionAppPage(ctx, id, sessionID, ref, reqEditors...)
+func (c *ClientWithResponses) GetSessionAppPageWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*GetSessionAppPageResponse, error) {
+	rsp, err := c.GetSessionAppPage(ctx, id, sessionID, ref, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -38551,6 +38661,16 @@ func ParseCallSessionAppResponse(rsp *http.Response) (*CallSessionAppResponse, e
 			headers.WWWAuthenticate = &value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 429:
+		var headers CallSessionAppResponse429Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers429 = &headers
 	}
 
 	return response, nil
@@ -38577,9 +38697,22 @@ func ParseGetSessionAppPageResponse(rsp *http.Response) (*GetSessionAppPageRespo
 		}
 		response.JSON200 = &dest
 
+	case rsp.StatusCode == 304:
+		break // No content-type
+
 	}
 
 	switch {
+	case rsp.StatusCode == 200:
+		var headers GetSessionAppPageResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
 	case rsp.StatusCode == 401:
 		var headers GetSessionAppPageResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {

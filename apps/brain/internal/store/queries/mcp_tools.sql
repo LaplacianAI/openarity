@@ -28,3 +28,8 @@ WHERE (mcp_tools.description, mcp_tools.input_schema, mcp_tools.annotations,
 DELETE FROM mcp_tools
 WHERE mcp_server_id = sqlc.arg('mcp_server_id')
   AND name <> ALL(sqlc.arg('names')::text[]);
+
+-- A tool of a server by its name, as an app's call names it.
+-- name: GetMCPToolByName :one
+SELECT * FROM mcp_tools
+WHERE mcp_server_id = sqlc.arg('mcp_server_id') AND name = sqlc.arg('name');

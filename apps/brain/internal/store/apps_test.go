@@ -1,11 +1,15 @@
 package store
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -156,34 +160,119 @@ func TestAPageIsKeptOnceByItsHash(t *testing.T) {
 	s := queryStore(t)
 	team := mustCreate(t, s, "apps-pages")
 	hash := strings.Repeat("ab", 32)
-	keep := func(sha, html string, csp []byte) error {
-		return s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: sha, Html: html, Csp: csp})
+	keep := func(sha, html string) error {
+		return s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: sha, Html: html})
 	}
-	if err := keep(hash, "<p>first</p>", []byte(`{"connectDomains":[]}`)); err != nil {
+	if err := keep(hash, "<p>first</p>"); err != nil {
 		t.Fatal(err)
 	}
-	if err := keep(hash, "<p>first</p>", nil); err != nil {
+	if err := keep(hash, "<p>first</p>"); err != nil {
 		t.Fatalf("the same page again: %v", err)
 	}
-	page, err := s.GetAppPage(t.Context(), db.GetAppPageParams{TeamID: team.ID, Sha256: hash})
-	if err != nil || page.Html != "<p>first</p>" || string(page.Csp) != `{"connectDomains": []}` {
-		t.Errorf("read %+v, %v; want the first as kept", page, err)
+	html, err := s.GetAppPage(t.Context(), db.GetAppPageParams{TeamID: team.ID, Sha256: hash})
+	if err != nil || html != "<p>first</p>" {
+		t.Errorf("read %q, %v; want the page as kept", html, err)
 	}
 	if _, err := s.GetAppPage(t.Context(), db.GetAppPageParams{TeamID: mustCreate(t, s, "apps-other").ID, Sha256: hash}); err == nil {
 		t.Error("another team read the page")
 	}
-	for name, c := range map[string]struct {
-		sha, html string
-		csp       []byte
-	}{
-		"a hash not hex":         {strings.Repeat("Z", 64), "<p></p>", nil},
-		"a hash too short":       {"abc", "<p></p>", nil},
-		"a page over 2 MB":       {strings.Repeat("cd", 32), strings.Repeat("a", 2<<20+1), nil},
-		"a policy not an object": {strings.Repeat("ef", 32), "<p></p>", []byte(`["*"]`)},
+	for name, c := range map[string]struct{ sha, html string }{
+		"a hash not hex":   {strings.Repeat("Z", 64), "<p></p>"},
+		"a hash too short": {"abc", "<p></p>"},
+		"a page over 2 MB": {strings.Repeat("cd", 32), strings.Repeat("a", 2<<20+1)},
 	} {
-		if err := keep(c.sha, c.html, c.csp); err == nil {
+		if err := keep(c.sha, c.html); err == nil {
 			t.Errorf("%s was kept", name)
 		}
+	}
+}
+
+// A page no event has named for 30 days is deleted; one kept again, or
+// read, in that time is not, and reading one named within the day writes
+// nothing.
+func TestAPageUnreadFor30DaysIsDeleted(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "apps-unread")
+	page := func(n int) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) }
+	age := func(sha string, ago time.Duration) {
+		t.Helper()
+		if _, err := s.pool.Exec(t.Context(), `UPDATE app_pages SET read_at = now() - $3::interval WHERE team_id = $1 AND sha256 = $2`,
+			team.ID, sha, fmt.Sprintf("%d seconds", int(ago.Seconds()))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readAt := func(sha string) time.Time {
+		t.Helper()
+		var at time.Time
+		if err := s.pool.QueryRow(t.Context(), `SELECT read_at FROM app_pages WHERE team_id = $1 AND sha256 = $2`, team.ID, sha).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	for n := 1; n <= 4; n++ {
+		if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: page(n), Html: "<p></p>"}); err != nil {
+			t.Fatal(err)
+		}
+		age(page(n), 40*24*time.Hour)
+	}
+	age(page(4), time.Hour)
+	// Kept again by a run, and read by a person: both start over.
+	if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: page(2), Html: "<p></p>"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: page(3)}); err != nil {
+		t.Fatal(err)
+	}
+	// Named an hour ago: a read writes nothing.
+	before := readAt(page(4))
+	if err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: page(4)}); err != nil {
+		t.Fatal(err)
+	}
+	if !readAt(page(4)).Equal(before) {
+		t.Error("a page named within the day was written again")
+	}
+
+	n, err := s.DeleteUnreadAppPages(t.Context(), db.DeleteUnreadAppPagesParams{Before: time.Now().Add(-30 * 24 * time.Hour), Batch: 10})
+	if err != nil || n != 1 {
+		t.Fatalf("deleted %d, %v; want the one unread page", n, err)
+	}
+	if _, err := s.GetAppPage(t.Context(), db.GetAppPageParams{TeamID: team.ID, Sha256: page(1)}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("the unread page is still read: %v", err)
+	}
+	for n := 2; n <= 4; n++ {
+		if _, err := s.GetAppPage(t.Context(), db.GetAppPageParams{TeamID: team.ID, Sha256: page(n)}); err != nil {
+			t.Errorf("page %d was deleted: %v", n, err)
+		}
+	}
+}
+
+// A batch deletes no more than it is given, and the next takes the rest.
+func TestUnreadPagesAreDeletedABatchAtATime(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "apps-batches")
+	for n := 1; n <= 3; n++ {
+		if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: strings.Repeat(fmt.Sprintf("%02x", n), 32), Html: "<p></p>"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.pool.Exec(t.Context(), `UPDATE app_pages SET read_at = now() - interval '40 days' WHERE team_id = $1`, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	arg := db.DeleteUnreadAppPagesParams{Before: time.Now().Add(-30 * 24 * time.Hour), Batch: 2}
+	first, err := s.DeleteUnreadAppPages(t.Context(), arg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.DeleteUnreadAppPages(t.Context(), arg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != 2 || second != 1 {
+		t.Errorf("deleted %d then %d, want 2 then 1", first, second)
 	}
 }
 
@@ -254,5 +343,26 @@ func TestMCPAppsRollBack(t *testing.T) {
 	}
 	if _, err := s.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate after rolling back: %v", err)
+	}
+}
+
+// A yes names a tool as the API takes one: present, 128 bytes at most.
+func TestAnAppsYesNamesAToolAsTheAPITakesOne(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "apps-yes-name")
+	url := "https://charts.example/mcp"
+	server := mustCreateServer(t, s, db.CreateMCPServerParams{TeamID: c.team, Name: "charts", Url: &url, Env: []byte(`{}`)})
+	grant := func(tool string) error {
+		return s.GrantApp(t.Context(), db.GrantAppParams{SessionID: c.session.ID, McpServerID: server.ID, Tool: tool})
+	}
+	if err := grant(strings.Repeat("t", 128)); err != nil {
+		t.Errorf("a 128-byte name: %v", err)
+	}
+	for _, tool := range []string{"", strings.Repeat("t", 129)} {
+		if err := grant(tool); err == nil {
+			t.Errorf("a %d-byte name was kept", len(tool))
+		}
 	}
 }

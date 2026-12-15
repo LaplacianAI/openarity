@@ -110,21 +110,36 @@ func (b *Builder) policyFor(ctx context.Context, run db.Run, s db.TeamSetting, p
 	if b.approvals == nil || b.replay || mode == approval.Off || mode == "" {
 		return nil, nil
 	}
-	rows, err := b.approvals.ListApprovalRules(ctx, run.TeamID)
-	if err != nil {
-		return nil, fmt.Errorf("reading the team's approval rules: %w", err)
-	}
-	rules := rulesOf(rows)
-	canSelf, err := canApproveOwn(ctx, b.approvals, run)
+	team, err := readTeamApprovals(ctx, b.approvals, run)
 	if err != nil {
 		return nil, err
 	}
 	return &policy{
 		store: b.approvals, note: b.note, run: run, worker: l.Worker,
-		mode: mode, rules: rules, ttl: time.Duration(s.ApprovalTtlMinutes) * time.Minute,
-		actor:   approval.Actor{CanSelf: canSelf, Unattended: run.Unattended},
+		mode: mode, rules: team.rules, ttl: time.Duration(s.ApprovalTtlMinutes) * time.Minute,
+		actor:   approval.Actor{CanSelf: team.canSelf, Unattended: run.Unattended},
 		pattern: pattern, now: time.Now, waits: waits,
 	}, nil
+}
+
+// teamApprovals is what a team's approvals decide a call for a run's person
+// by: the team's rules, and whether that person may approve their own
+// calls. A run's gate and an app's call both read it so.
+type teamApprovals struct {
+	rules   []approval.Rule
+	canSelf bool
+}
+
+func readTeamApprovals(ctx context.Context, s ReplayRules, run db.Run) (teamApprovals, error) {
+	rows, err := s.ListApprovalRules(ctx, run.TeamID)
+	if err != nil {
+		return teamApprovals{}, fmt.Errorf("reading the team's approval rules: %w", err)
+	}
+	canSelf, err := canApproveOwn(ctx, s, run)
+	if err != nil {
+		return teamApprovals{}, err
+	}
+	return teamApprovals{rules: rulesOf(rows), canSelf: canSelf}, nil
 }
 
 func rulesOf(rows []db.ApprovalRule) []approval.Rule {

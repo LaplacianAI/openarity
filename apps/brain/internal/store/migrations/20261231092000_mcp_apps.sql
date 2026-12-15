@@ -21,20 +21,22 @@ ALTER TABLE mcp_tools
         ui_visibility IS NULL OR ui_visibility <@ ARRAY['model', 'app']::text[]) NOT VALID;
 
 -- A page as a run's call read it, kept by its SHA-256 so the event that names
--- it draws the same page on every reload, however the server's changes.
+-- it draws the same page on every reload, however the server's changes. What
+-- the page asks to reach is its event's, not the page's: the same bytes may
+-- come with different requests. read_at is when an event last named it, kept
+-- or read; a page no event has named for 30 days is deleted.
 CREATE TABLE app_pages (
     team_id uuid NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
     sha256  text NOT NULL,
     html    text NOT NULL,
-    -- What the page asks to reach (_meta.ui.csp), as it asked: a request.
-    csp     jsonb,
     read_at timestamptz NOT NULL DEFAULT now(),
 
     PRIMARY KEY (team_id, sha256),
     CONSTRAINT app_pages_sha256_hex CHECK (sha256 ~ '^[0-9a-f]{64}$'),
-    CONSTRAINT app_pages_html_size CHECK (octet_length(html) <= 2097152),
-    CONSTRAINT app_pages_csp_object CHECK (csp IS NULL OR jsonb_typeof(csp) = 'object')
+    CONSTRAINT app_pages_html_size CHECK (octet_length(html) <= 2097152)
 );
+
+CREATE INDEX app_pages_read_at_idx ON app_pages (read_at);
 
 -- "Always in this conversation": the conversation's person's yes to an app
 -- calling one tool of its server, for the rest of it. Only that person says
@@ -46,7 +48,7 @@ CREATE TABLE app_grants (
     created_at    timestamptz NOT NULL DEFAULT now(),
 
     PRIMARY KEY (session_id, mcp_server_id, tool),
-    CONSTRAINT app_grants_tool_present CHECK (tool <> '')
+    CONSTRAINT app_grants_tool_size CHECK (tool <> '' AND octet_length(tool) <= 128)
 );
 
 CREATE INDEX app_grants_server_idx ON app_grants (mcp_server_id);

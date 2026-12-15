@@ -833,7 +833,15 @@ func reserved(name string, r reservedFor) bool {
 }
 
 func (b *Builder) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) (*mcp.Session, error) {
-	address, client, err := b.mcp.Reach(ctx, s)
+	return connectServer(ctx, b.mcp, s, keep, b.large, b.connectTimeout)
+}
+
+// connectServer opens s through what may reach it, its answers capped and a
+// large one read in large, the process's one slot for it. It is told of MCP
+// Apps only where the team has turned the server's apps on: a server that
+// knows its host frames a page may say less in words.
+func connectServer(ctx context.Context, m MCPClients, s db.McpServer, keep mcp.Keeper, large chan struct{}, timeout time.Duration) (*mcp.Session, error) {
+	address, client, err := m.Reach(ctx, s)
 	if err != nil {
 		return nil, fmt.Errorf("the MCP server %q: %w", s.Name, err)
 	}
@@ -841,14 +849,12 @@ func (b *Builder) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) 
 		client = &http.Client{}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, b.connectTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	server := mcp.Server{
-		Name: s.Name, URL: address, HTTPClient: cappedClient(client, b.large), Bare: s.Bare, Keep: keep,
+		Name: s.Name, URL: address, HTTPClient: cappedClient(client, large), Bare: s.Bare, Keep: keep,
 	}
-	// Told only where the team has turned the server's apps on: a server
-	// that knows its host frames a page may say less in words.
 	if s.Apps {
 		server.Extensions = discovery.AppsSettings()
 	}

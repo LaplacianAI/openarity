@@ -91,7 +91,6 @@ type AppPage struct {
 	TeamID uuid.UUID
 	Sha256 string
 	Html   string
-	Csp    []byte
 	ReadAt time.Time
 }
 

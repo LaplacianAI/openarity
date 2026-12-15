@@ -7,9 +7,35 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const deleteUnreadAppPages = `-- name: DeleteUnreadAppPages :execrows
+DELETE FROM app_pages d
+WHERE (d.team_id, d.sha256) IN (
+    SELECT o.team_id, o.sha256 FROM app_pages o
+    WHERE o.read_at < $1
+    LIMIT $2
+    FOR UPDATE SKIP LOCKED)
+  AND d.read_at < $1
+`
+
+type DeleteUnreadAppPagesParams struct {
+	Before time.Time
+	Batch  int32
+}
+
+// Pages no event has named since before, a batch at a time. A page kept or
+// read while it waits for its lock is read again and kept.
+func (q *Queries) DeleteUnreadAppPages(ctx context.Context, arg DeleteUnreadAppPagesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnreadAppPages, arg.Before, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const getAppEvent = `-- name: GetAppEvent :one
 SELECT e.run_id, e.seq, e.payload
@@ -40,7 +66,7 @@ func (q *Queries) GetAppEvent(ctx context.Context, arg GetAppEventParams) (GetAp
 }
 
 const getAppPage = `-- name: GetAppPage :one
-SELECT html, csp FROM app_pages
+SELECT html FROM app_pages
 WHERE team_id = $1 AND sha256 = $2
 `
 
@@ -49,45 +75,11 @@ type GetAppPageParams struct {
 	Sha256 string
 }
 
-type GetAppPageRow struct {
-	Html string
-	Csp  []byte
-}
-
-func (q *Queries) GetAppPage(ctx context.Context, arg GetAppPageParams) (GetAppPageRow, error) {
+func (q *Queries) GetAppPage(ctx context.Context, arg GetAppPageParams) (string, error) {
 	row := q.db.QueryRow(ctx, getAppPage, arg.TeamID, arg.Sha256)
-	var i GetAppPageRow
-	err := row.Scan(&i.Html, &i.Csp)
-	return i, err
-}
-
-const getMCPToolByName = `-- name: GetMCPToolByName :one
-SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations, ui_resource, ui_visibility FROM mcp_tools
-WHERE mcp_server_id = $1 AND name = $2
-`
-
-type GetMCPToolByNameParams struct {
-	McpServerID uuid.UUID
-	Name        string
-}
-
-func (q *Queries) GetMCPToolByName(ctx context.Context, arg GetMCPToolByNameParams) (McpTool, error) {
-	row := q.db.QueryRow(ctx, getMCPToolByName, arg.McpServerID, arg.Name)
-	var i McpTool
-	err := row.Scan(
-		&i.ID,
-		&i.McpServerID,
-		&i.TeamID,
-		&i.Name,
-		&i.Description,
-		&i.InputSchema,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Annotations,
-		&i.UiResource,
-		&i.UiVisibility,
-	)
-	return i, err
+	var html string
+	err := row.Scan(&html)
+	return html, err
 }
 
 const grantApp = `-- name: GrantApp :exec
@@ -129,27 +121,41 @@ func (q *Queries) HasAppGrant(ctx context.Context, arg HasAppGrantParams) (bool,
 
 const keepAppPage = `-- name: KeepAppPage :exec
 
-INSERT INTO app_pages (team_id, sha256, html, csp)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (team_id, sha256) DO NOTHING
+INSERT INTO app_pages (team_id, sha256, html)
+VALUES ($1, $2, $3)
+ON CONFLICT (team_id, sha256) DO UPDATE SET read_at = now()
 `
 
 type KeepAppPageParams struct {
 	TeamID uuid.UUID
 	Sha256 string
 	Html   string
-	Csp    []byte
 }
 
 // MCP Apps: a tool's page kept as a run's call read it, and what the page
 // may do for the conversation's person.
-// A page is kept once: the same bytes are the same page.
+// A page is kept once: the same bytes are the same page. Kept again, it is
+// named again, and its 30 days start over.
 func (q *Queries) KeepAppPage(ctx context.Context, arg KeepAppPageParams) error {
-	_, err := q.db.Exec(ctx, keepAppPage,
-		arg.TeamID,
-		arg.Sha256,
-		arg.Html,
-		arg.Csp,
-	)
+	_, err := q.db.Exec(ctx, keepAppPage, arg.TeamID, arg.Sha256, arg.Html)
+	return err
+}
+
+const touchAppPage = `-- name: TouchAppPage :exec
+UPDATE app_pages SET read_at = now()
+WHERE team_id = $1 AND sha256 = $2
+  AND read_at < now() - interval '1 day'
+`
+
+type TouchAppPageParams struct {
+	TeamID uuid.UUID
+	Sha256 string
+}
+
+// A page an app event was read by, its 30 days started over when it was
+// last named more than a day ago: a page in use is never deleted, and
+// reading it writes at most once a day.
+func (q *Queries) TouchAppPage(ctx context.Context, arg TouchAppPageParams) error {
+	_, err := q.db.Exec(ctx, touchAppPage, arg.TeamID, arg.Sha256)
 	return err
 }

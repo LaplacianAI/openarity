@@ -11,7 +11,8 @@ import (
 
 // appCalls is the runtime's AppCaller behind the sessions API: its refusals
 // named in the API's own words, which is all the handler knows of the
-// runtime.
+// runtime. The call is modelled on both sides of it because neither package
+// imports the other; apps_test.go pins what they must agree on.
 type appCalls struct{ caller *runtime.AppCaller }
 
 func (a appCalls) Call(ctx context.Context, c sessions.AppCall) (json.RawMessage, error) {
@@ -32,6 +33,8 @@ func named(err error) error {
 	case errors.Is(err, runtime.ErrAppsOff), errors.Is(err, runtime.ErrNotForApps),
 		errors.Is(err, runtime.ErrAppDenied), errors.Is(err, runtime.ErrAppNeedsOther):
 		return &sessions.AppRefused{Reason: err.Error()}
+	case errors.Is(err, runtime.ErrAppBusy):
+		return errors.Join(sessions.ErrAppBusy, err)
 	case errors.Is(err, runtime.ErrAppCallFailed):
 		return errors.Join(sessions.ErrAppUnanswered, err)
 	}

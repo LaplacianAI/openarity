@@ -105,7 +105,7 @@ func newRouters(
 			gateway.NewIngest(attachments, dbStore, nil, logger),
 			// An app's calls are the conversation's person's, made through
 			// the brain on a connection of their own.
-			appCalls{runtime.NewAppCaller(dbStore, reach)}),
+			appCalls{runtime.NewAppCaller(dbStore, reach, logger)}),
 		authconfig.New(logger, cfg),
 		ui.New(logger),
 	}

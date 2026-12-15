@@ -52,6 +52,36 @@ func (q *Queries) GetMCPTool(ctx context.Context, id uuid.UUID) (McpTool, error)
 	return i, err
 }
 
+const getMCPToolByName = `-- name: GetMCPToolByName :one
+SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations, ui_resource, ui_visibility FROM mcp_tools
+WHERE mcp_server_id = $1 AND name = $2
+`
+
+type GetMCPToolByNameParams struct {
+	McpServerID uuid.UUID
+	Name        string
+}
+
+// A tool of a server by its name, as an app's call names it.
+func (q *Queries) GetMCPToolByName(ctx context.Context, arg GetMCPToolByNameParams) (McpTool, error) {
+	row := q.db.QueryRow(ctx, getMCPToolByName, arg.McpServerID, arg.Name)
+	var i McpTool
+	err := row.Scan(
+		&i.ID,
+		&i.McpServerID,
+		&i.TeamID,
+		&i.Name,
+		&i.Description,
+		&i.InputSchema,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Annotations,
+		&i.UiResource,
+		&i.UiVisibility,
+	)
+	return i, err
+}
+
 const listMCPToolsByServer = `-- name: ListMCPToolsByServer :many
 SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations, ui_resource, ui_visibility FROM mcp_tools WHERE mcp_server_id = $1 ORDER BY name
 `

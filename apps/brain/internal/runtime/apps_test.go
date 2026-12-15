@@ -56,6 +56,14 @@ func serveApp(t *testing.T) *appServer {
 				StructuredContent: map[string]any{"rows": 3},
 			}, nil
 		})
+	server.AddTool(&sdk.Tool{Name: "big", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: strings.Repeat("a", largeAnswer+1)}}}, nil
+		})
+	server.AddTool(&sdk.Tool{Name: "nul", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "a\x00b"}}}, nil
+		})
 	server.AddTool(&sdk.Tool{Name: "broken", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "no data"}}}, nil
@@ -71,6 +79,9 @@ func serveApp(t *testing.T) *appServer {
 	page("ui://chart/plain", "text/html", chartPage, nil)
 	page("ui://chart/big", "text/html;profile=mcp-app", strings.Repeat("a", MaxAppPageBytes+1), nil)
 	page("ui://chart/odd-csp", "text/html;profile=mcp-app", chartPage, sdk.Meta{"ui": map[string]any{"csp": "everything"}})
+	page("ui://chart/huge-csp", "text/html;profile=mcp-app", chartPage, sdk.Meta{"ui": map[string]any{"csp": map[string]any{
+		"connectDomains": []any{strings.Repeat("a", maxCSPBytes)},
+	}}})
 
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
 	h := httptest.NewServer(handler)
@@ -94,9 +105,9 @@ func (f *fakeAppPages) KeepAppPage(_ context.Context, arg db.KeepAppPageParams) 
 	return nil
 }
 
-// shown is what a call showed: the pages kept, the events written, and what
+// showedApps is what a call showed: the pages kept, the events written, and what
 // was logged.
-type shown struct {
+type showedApps struct {
 	pages  []db.KeepAppPageParams
 	events []AppEvent
 	kinds  []string
@@ -105,14 +116,14 @@ type shown struct {
 
 // callApp has a run call tool on srv, which names uri as its page (none
 // when empty), on a server whose apps are on or off.
-func callApp(t *testing.T, srv *appServer, apps bool, tool, uri, args string) (agent.ToolResult, shown, error) {
+func callApp(t *testing.T, srv *appServer, apps bool, tool, uri, args string) (agent.ToolResult, showedApps, error) {
 	t.Helper()
 
 	f := newFixture()
 	pages := &fakeAppPages{}
 	var log bytes.Buffer
 	var mu sync.Mutex
-	var out shown
+	var out showedApps
 	run := &runServers{b: f.builder, apps: &showingApps{
 		pages: AppPages{Store: pages, Logger: slog.New(slog.NewTextHandler(&log, nil))},
 		run:   f.run,
@@ -158,15 +169,12 @@ func TestAToolsPageIsKeptAndShown(t *testing.T) {
 	if len(got.pages) != 1 || got.pages[0].Sha256 != hash || got.pages[0].Html != chartPage {
 		t.Fatalf("kept %+v, want the page once by its hash", got.pages)
 	}
-	if string(got.pages[0].Csp) != `{"connectDomains":["https://api.example"]}` {
-		t.Errorf("kept csp %s", got.pages[0].Csp)
-	}
 	if len(got.events) != 1 || got.kinds[0] != string(stream.KindApp) {
 		t.Fatalf("wrote %v, want one app event", got.kinds)
 	}
 	e := got.events[0]
 	if e.ToolCallID != "c1" || e.Server != "charts" || e.Tool != "chart" || e.Page != hash || e.App.App != "" ||
-		e.ServerID == uuid.Nil || string(e.Input) != `{"q":"spend"}` || string(e.CSP) != string(got.pages[0].Csp) {
+		e.ServerID == uuid.Nil || string(e.Input) != `{"q":"spend"}` || string(e.CSP) != `{"connectDomains":["https://api.example"]}` {
 		t.Errorf("event %+v", e)
 	}
 	var result struct {
@@ -208,7 +216,7 @@ func TestAToolWithNoPageShowsNone(t *testing.T) {
 	}
 }
 
-// A tool's own error is the run's, and its page is still shown: the page is
+// A tool's own error is the run's, and its page is still showedApps: the page is
 // handed the answer, error and all.
 func TestAToolsOwnErrorStillShowsItsPage(t *testing.T) {
 	t.Parallel()
@@ -259,8 +267,8 @@ func TestWhatIsNotAnObjectIsLeftOut(t *testing.T) {
 	if err != nil || len(got.events) != 1 {
 		t.Fatalf("err %v, %d events", err, len(got.events))
 	}
-	if e := got.events[0]; e.CSP != nil || e.Input != nil || got.pages[0].Csp != nil {
-		t.Errorf("event csp %s, input %s, kept csp %s; want none", e.CSP, e.Input, got.pages[0].Csp)
+	if e := got.events[0]; e.CSP != nil || e.Input != nil {
+		t.Errorf("event csp %s, input %s; want none", e.CSP, e.Input)
 	}
 }
 
@@ -308,4 +316,51 @@ func TestAnAppEventLeavesOutWhatTheStreamCannotSend(t *testing.T) {
 func with(e stream.App, csp, input, result json.RawMessage) stream.App {
 	e.CSP, e.Input, e.Result = csp, input, result
 	return e
+}
+
+// A page that asks to reach more than maxCSPBytes is shown as one that asks
+// for nothing: framed, reaching nowhere.
+func TestAPageAskingTooMuchIsShownAskingNothing(t *testing.T) {
+	_, got, err := callApp(t, serveApp(t), true, "chart", "ui://chart/huge-csp", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.events) != 1 || got.events[0].CSP != nil {
+		t.Fatalf("wrote %+v, want one app event asking for nothing", got.events)
+	}
+}
+
+// A NUL in a call's answer, which jsonb refuses, is written U+FFFD, as a
+// run's own text is, so the page is still shown.
+func TestANULInACallsAnswerIsShownAsAReplacement(t *testing.T) {
+	_, got, err := callApp(t, serveApp(t), true, "nul", "ui://chart/view", `{"q":"a\u0000"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.events) != 1 {
+		t.Fatalf("wrote %d events, want 1", len(got.events))
+	}
+	e := got.events[0]
+	for what, raw := range map[string]json.RawMessage{"result": e.Result, "input": e.Input} {
+		if bytes.Contains(raw, []byte(`\u0000`)) || !bytes.Contains(raw, []byte(`\ufffd`)) {
+			t.Errorf("%s %s, want its NUL replaced", what, raw)
+		}
+	}
+}
+
+func TestNoNULLeavesEverythingElseAsItWas(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		`{"a":"x\u0000y"}`:   `{"a":"x\ufffdy"}`,
+		`{"a":"\\u0000"}`:    `{"a":"\\u0000"}`,  // a backslash, then the text u0000
+		`{"a":"\\\u0000"}`:   `{"a":"\\\ufffd"}`, // a backslash, then a NUL
+		`{"a":"\u00001"}`:    `{"a":"\ufffd1"}`,
+		`{"a":"\"\u0000\""}`: `{"a":"\"\ufffd\""}`,
+		`{"a":"plain"}`:      `{"a":"plain"}`,
+		``:                   ``,
+	} {
+		if got := string(noNUL(json.RawMessage(in))); got != want {
+			t.Errorf("noNUL(%s) = %s, want %s", in, got, want)
+		}
+	}
 }

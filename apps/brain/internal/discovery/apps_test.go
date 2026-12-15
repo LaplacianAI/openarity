@@ -76,15 +76,35 @@ func TestAToolsPageAndVisibilityAreRead(t *testing.T) {
 		{"a page not ui://", sdk.Meta{"ui": map[string]any{"resourceUri": "https://evil.example/page"}}, nil},
 		{"a page too long", sdk.Meta{"ui": map[string]any{"resourceUri": long}}, nil},
 		{
-			"someone unknown is the default",
+			"someone unknown is left out",
 			sdk.Meta{"ui": map[string]any{
 				"resourceUri": "ui://a", "visibility": []any{"app", "everyone"},
 			}},
-			&ToolUI{ResourceURI: "ui://a"},
+			&ToolUI{ResourceURI: "ui://a", Visibility: []string{"app"}},
 		},
 		{
-			"a visibility not a list",
+			"a known one with another case is nobody",
+			sdk.Meta{"ui": map[string]any{"resourceUri": "ui://a", "visibility": []any{"App"}}},
+			&ToolUI{ResourceURI: "ui://a", Visibility: []string{}},
+		},
+		{
+			"an empty list is nobody",
+			sdk.Meta{"ui": map[string]any{"visibility": []any{}}},
+			&ToolUI{Visibility: []string{}},
+		},
+		{
+			"the model and someone unknown is the model alone",
+			sdk.Meta{"ui": map[string]any{"visibility": []any{"model", "bogus"}}},
+			&ToolUI{Visibility: []string{"model"}},
+		},
+		{
+			"a visibility not a list is nobody",
 			sdk.Meta{"ui": map[string]any{"resourceUri": "ui://a", "visibility": "app"}},
+			&ToolUI{ResourceURI: "ui://a", Visibility: []string{}},
+		},
+		{
+			"a null visibility is the default",
+			sdk.Meta{"ui": map[string]any{"resourceUri": "ui://a", "visibility": nil}},
 			&ToolUI{ResourceURI: "ui://a"},
 		},
 	}

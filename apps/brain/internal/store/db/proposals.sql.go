@@ -182,6 +182,8 @@ const listTeamToolNames = `-- name: ListTeamToolNames :many
 SELECT s.name AS server, t.name AS tool FROM mcp_tools t
 JOIN mcp_servers s ON s.id = t.mcp_server_id
 WHERE s.team_id = $1
+  -- A tool only an app calls is never a run's, so never proposed for one.
+  AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY s.name, t.name
 `
 

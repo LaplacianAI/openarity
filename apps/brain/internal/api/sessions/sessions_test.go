@@ -69,9 +69,13 @@ type fakeStore struct {
 	eventArgs   []db.ListSessionEventsParams
 
 	// apps are the app events by run and seq, each with its session; pages
-	// the kept pages by hash.
-	apps  map[appKey]db.GetAppEventRow
-	pages map[string]db.GetAppPageRow
+	// the kept pages by team and hash, touched those started over, and
+	// servers the MCP servers by id.
+	apps     map[appKey]db.GetAppEventRow
+	pages    map[string]string
+	touched  []db.TouchAppPageParams
+	touchErr error
+	servers  map[uuid.UUID]db.McpServer
 }
 
 type appKey struct {
@@ -88,12 +92,25 @@ func (f *fakeStore) GetAppEvent(_ context.Context, arg db.GetAppEventParams) (db
 	return row, nil
 }
 
-func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (db.GetAppPageRow, error) {
-	row, ok := f.pages[arg.TeamID.String()+":"+arg.Sha256]
+func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (string, error) {
+	html, ok := f.pages[arg.TeamID.String()+":"+arg.Sha256]
 	if !ok {
-		return db.GetAppPageRow{}, pgx.ErrNoRows
+		return "", pgx.ErrNoRows
 	}
-	return row, nil
+	return html, nil
+}
+
+func (f *fakeStore) TouchAppPage(_ context.Context, arg db.TouchAppPageParams) error {
+	f.touched = append(f.touched, arg)
+	return f.touchErr
+}
+
+func (f *fakeStore) GetMCPServer(_ context.Context, id uuid.UUID) (db.McpServer, error) {
+	s, ok := f.servers[id]
+	if !ok {
+		return db.McpServer{}, pgx.ErrNoRows
+	}
+	return s, nil
 }
 
 // reads is a copy of what ListSessionEvents was asked so far.

@@ -64,7 +64,7 @@ func AppsSettings() map[string]map[string]any {
 
 // ToolUI is a tool's _meta.ui: its page (empty for none), and who may call
 // it, "model" (a run) and "app" (a page of its server's). Visibility nil is
-// the extension's default, both.
+// the extension's default, both; empty is nobody.
 type ToolUI struct {
 	ResourceURI string
 	Visibility  []string
@@ -268,8 +268,10 @@ func (d *Discoverer) Discover(ctx context.Context, s db.McpServer) ([]Tool, erro
 		return nil, err
 	}
 
-	// Told the extension, so a server lists its tools' pages as a run's
-	// connection, which says the same, will be offered them.
+	// Told the extension whether or not the team has turned the server's
+	// apps on, so its tools' pages and visibility are known before they are:
+	// turning apps on needs no discovery again. A run's connection, and an
+	// app's call, tell it only where apps are on (runtime's connectServer).
 	caps := &sdk.ClientCapabilities{}
 	for id, settings := range AppsSettings() {
 		caps.AddExtension(id, settings)
@@ -401,9 +403,7 @@ func convert(t *sdk.Tool) (Tool, error) {
 // uiOf is a tool's _meta.ui, or nil when it says nothing this brain reads.
 // The page and the visibility are read apart: a tool only an app calls
 // often has no page of its own. A resourceUri not ui:// is no page, as a
-// tool is still a tool to a host that cannot draw it. A visibility that is
-// not a list of "model" and "app" is the default, both: the server still
-// refuses a call it did not want.
+// tool is still a tool to a host that cannot draw it.
 func uiOf(meta sdk.Meta) *ToolUI {
 	ui, ok := meta["ui"].(map[string]any)
 	if !ok {
@@ -421,18 +421,20 @@ func uiOf(meta sdk.Meta) *ToolUI {
 	return &out
 }
 
+// visibilityOf is who a tool's visibility names, failing closed: absent is
+// the extension's default, both (nil); present, it is the names it lists
+// that this brain knows, in their case, so a list of none it knows, or
+// anything but a list, is nobody (empty, not nil). A tool kept from the
+// model by a list this brain misread is never offered to a run.
 func visibilityOf(v any) []string {
-	list, ok := v.([]any)
-	if !ok {
+	if v == nil {
 		return nil
 	}
-	var out []string
+	list, _ := v.([]any)
+	out := []string{}
 	for _, item := range list {
 		who, _ := item.(string)
-		if who != VisibleToModel && who != VisibleToApp {
-			return nil
-		}
-		if !slices.Contains(out, who) {
+		if (who == VisibleToModel || who == VisibleToApp) && !slices.Contains(out, who) {
 			out = append(out, who)
 		}
 	}

@@ -28,7 +28,9 @@ type Store interface {
 	GetMessageByExternalID(ctx context.Context, arg db.GetMessageByExternalIDParams) (db.Message, error)
 	ListSessionEvents(ctx context.Context, arg db.ListSessionEventsParams) ([]db.ListSessionEventsRow, error)
 	GetAppEvent(ctx context.Context, arg db.GetAppEventParams) (db.GetAppEventRow, error)
-	GetAppPage(ctx context.Context, arg db.GetAppPageParams) (db.GetAppPageRow, error)
+	GetAppPage(ctx context.Context, arg db.GetAppPageParams) (string, error)
+	TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) error
+	GetMCPServer(ctx context.Context, id uuid.UUID) (db.McpServer, error)
 }
 
 const readEveryConversation = authz.Action("session:read_all")
