@@ -11,6 +11,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// maxTeamLoad caps what a team's runs going add to a new run's priority.
+// Priority never ages: without a cap, a run queued behind twenty of its
+// team's would sit at 21 and lose to every later run of a lighter team. At
+// the cap a busy team's runs tie and go oldest first. It caps the rank, not
+// the wait: a steady stream from lighter teams still goes first.
+const maxTeamLoad = 8
+
 // runQueue puts runs in the run queue, each in its place.
 type runQueue struct {
 	places Places

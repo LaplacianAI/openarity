@@ -254,8 +254,8 @@ follows no redirect. So an adapter still holds no HTTP client, and:
 - **A run still waiting for a slot says so.** A run a person's message
   started, still in the run queue 5 s after it was queued, writes a reply of
   kind `queued` (the runtime's queued check): how many runs are ahead, never
-  a guess at how long. It is sent like a step, twice at most, so it never
-  holds back the opening line and the answer behind it. A `custom` receiver
+  a guess at how long. It is tried once and given up if it fails, so it
+  never holds back the opening line and the answer behind it. A `custom` receiver
   sees `kind: "queued"`.
 - **A finished channel run kicks the queue**, so a reply goes out at once; the
   sweep every minute is for retries and lost kicks.

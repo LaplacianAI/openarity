@@ -4,11 +4,29 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+const (
+	// A run still waiting for a slot this long after it was queued says so
+	// (queuedLine), through a check on a queue of its own: the check is
+	// quick, and must not wait behind the runs it reports on.
+	QueuedWorkflow = "openarity.runtime.queued"
+	queuedQueue    = "openarity-queued"
+	// queuedPerWorker is as many checks as a worker runs at once: each is
+	// one read of the queue and one insert, so a few keep up with a burst.
+	queuedPerWorker = 4
+	queuedAfter     = 5 * time.Second
+	// A check that failed (the store or DBOS unreachable for a moment) is
+	// tried again queuedRetries times, queuedRetryAfter apart and doubling:
+	// about 7 s in all, past which the line would be stale anyway.
+	queuedRetries    = 3
+	queuedRetryAfter = time.Second
 )
 
 // queued says, once, that a run is still waiting for a slot, with how many

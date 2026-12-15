@@ -2554,8 +2554,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     "You're next in line…". Only while the run is still queued, once
     (`replies_one_queued_per_run`), in reply to its message, and kicked
     under its own workflow (`reply:<run>:queued`): under the run's, the
-    answer's kick after it would be a repeat and wait for the sweep. Sent
-    like a step, twice at most; a check that fails is tried three times, and
+    answer's kick after it would be a repeat and wait for the sweep. Tried
+    once, as a retry would hold the conversation's later replies behind it
+    for the retry's wait; a check that fails is tried three times, and
     a check not queued at all loses its line, never the run. It is not a
     `said` event, so it is not one of the tree's replies and the opening line
     still follows. The count, never a guess at the wait. The retention job

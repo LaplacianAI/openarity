@@ -644,6 +644,8 @@ type InsertQueuedReplyParams struct {
 // like every reply. Written only while the run is queued, so a run that
 // started meanwhile says nothing; only for a run that answers a channel which
 // can be posted back to, as InsertReply. A second write does nothing.
+// QueuePlace (runs.sql) holds the same rule, so a check is queued only where
+// this could write: change the two together.
 func (q *Queries) InsertQueuedReply(ctx context.Context, arg InsertQueuedReplyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertQueuedReply, arg.Text, arg.RunID)
 	if err != nil {

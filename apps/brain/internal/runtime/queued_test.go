@@ -1,8 +1,11 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -201,8 +204,13 @@ func TestARunsPlaceCountsItsTeamsRunsQueuedOrRunning(t *testing.T) {
 	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || !p.Says {
 		t.Errorf("a channel run a message started: %+v (%v), want it to say", p, err)
 	}
-	// InsertQueuedReply's rule: a custom channel with no reply URL has
-	// nowhere to post the line, so no check is queued for it.
+	// InsertQueuedReply's rule: a custom channel with a reply URL says; one
+	// with none has nowhere to post the line, so no check is queued for it.
+	f.mustExec(t, `UPDATE channels SET provider = 'custom', reply_url = 'https://example.test/hook'
+		WHERE id = (SELECT channel_id FROM sessions WHERE id = (SELECT session_id FROM runs WHERE id = $1))`, f.run)
+	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || !p.Says {
+		t.Errorf("a custom channel with a reply URL: %+v (%v), want it to say", p, err)
+	}
 	f.mustExec(t, `UPDATE channels SET provider = 'custom', reply_url = NULL
 		WHERE id = (SELECT channel_id FROM sessions WHERE id = (SELECT session_id FROM runs WHERE id = $1))`, f.run)
 	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || p.Says {
@@ -414,5 +422,39 @@ func TestAQueuedLinesKickLeavesTheAnswersKickItsOwn(t *testing.T) {
 			ids[i] = w.ID
 		}
 		t.Errorf("kicks %q, want two workflows: the line's and the answer's", ids)
+	}
+}
+
+// refusingQueue is a DBOS client that refuses to enqueue on one queue, and
+// enqueues on the rest as its client does.
+type refusingQueue struct {
+	dbos.Client
+	queue string
+}
+
+func (r refusingQueue) Enqueue(c dbos.Client, queue, workflow string, input any, opts ...dbos.EnqueueOption) (dbos.WorkflowHandle[any], error) {
+	if queue == r.queue {
+		return nil, errors.New("the queue is down")
+	}
+	return r.Client.Enqueue(c, queue, workflow, input, opts...)
+}
+
+// A check that cannot be queued loses its line, never the run: the run is
+// queued, the call succeeds (so no caller logs the run lost), and the loss
+// is warned of.
+func TestACheckNotQueuedLeavesTheRunQueued(t *testing.T) {
+	f := newJobFixture(t, nil)
+	c := refusingQueue{Client: f.dbosClient(t), queue: queuedQueue}
+	var logged bytes.Buffer
+	q := runQueue{places: places{n: map[uuid.UUID]int64{f.run: 0}}, logger: slog.New(slog.NewTextHandler(&logged, nil))}
+
+	if err := q.put(t.Context(), c, f.run, 0); err != nil {
+		t.Fatalf("put = %v, want nil: the run itself is queued", err)
+	}
+	if _, waiting, err := aheadOf(c, f.run); err != nil || !waiting {
+		t.Errorf("the run waiting in the queue: %v (%v), want it there", waiting, err)
+	}
+	if !strings.Contains(logged.String(), "queued check not queued") {
+		t.Errorf("logged %q, want a warning that the check was lost", logged.String())
 	}
 }

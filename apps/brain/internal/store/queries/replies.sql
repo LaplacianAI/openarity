@@ -479,6 +479,8 @@ WHERE id = ANY(sqlc.arg('ids')::bigint[]) AND status = 'pending';
 -- like every reply. Written only while the run is queued, so a run that
 -- started meanwhile says nothing; only for a run that answers a channel which
 -- can be posted back to, as InsertReply. A second write does nothing.
+-- QueuePlace (runs.sql) holds the same rule, so a check is queued only where
+-- this could write: change the two together.
 -- name: InsertQueuedReply :execrows
 INSERT INTO replies (team_id, run_id, session_id, channel_id, in_reply_to, kind, text)
 SELECT r.team_id, r.id, r.session_id, s.channel_id, r.message_id, 'queued', sqlc.arg('text')::text

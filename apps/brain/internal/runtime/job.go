@@ -19,28 +19,6 @@ const (
 	RunQueue      = "openarity-runs"
 	runsPerWorker = 4
 
-	// A run still waiting for a slot this long after it was queued says so
-	// (queuedLine), through a check on a queue of its own: the check is
-	// quick, and must not wait behind the runs it reports on.
-	QueuedWorkflow = "openarity.runtime.queued"
-	queuedQueue    = "openarity-queued"
-	// queuedPerWorker is as many checks as a worker runs at once: each is
-	// one read of the queue and one insert, so a few keep up with a burst.
-	queuedPerWorker = 4
-	queuedAfter     = 5 * time.Second
-	// A check that failed (the store or DBOS unreachable for a moment) is
-	// tried again queuedRetries times, queuedRetryAfter apart and doubling:
-	// about 7 s in all, past which the line would be stale anyway.
-	queuedRetries    = 3
-	queuedRetryAfter = time.Second
-
-	// maxTeamLoad caps what a team's runs going add to a new run's priority.
-	// Priority never ages: without a cap, a run queued behind twenty of its
-	// team's would sit at 21 and lose to every later run of a lighter team.
-	// At the cap a busy team's runs tie and go oldest first. It caps the
-	// rank, not the wait: a steady stream from lighter teams still goes first.
-	maxTeamLoad = 8
-
 	sweepWorkflow  = "openarity.runtime.sweep"
 	sweepSchedule  = "runtime-sweep"
 	sweepCron      = "0 * * * * *"
