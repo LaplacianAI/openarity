@@ -92,6 +92,25 @@ the child's report. Tokens are not shared across a task. What a task does
 share is a limit for a runaway: at most 50 runs and six hours, not counting
 time spent waiting for a person.
 
+### In the background
+
+The agent a person is talking to can hand a task to the background:
+`delegate` with `background: true` answers at once, and the agent keeps
+working while the delegate runs. The delegate's report reaches the agent
+as a message before its next step. An agent with nothing left to do ends its
+turn and waits, holding no worker, and the next report wakes it. So does a
+person writing to it meanwhile, and it answers them first. At most four of a
+task's delegates work in the background at once, inside the task's 50 runs
+and six hours. A delegate's own delegates cannot use the background.
+
+A delegate in the background works the way Claude Code's background agents
+do. A call that needs a person's approval asks them at once, and only that
+call waits: the agent the person is talking to never waits for it. The
+request shows in the conversation and the approvals queue like any other,
+with a line saying which agent asks. It gets no `ask` tool, as nobody reads
+its turn. If its worker stops, the agent it works for carries it on, still in
+the background.
+
 ## Not built
 
 - **A run's tools are its agent's grants**, not chosen per task by walking the

@@ -24,13 +24,12 @@ const validateBackgroundDelegates = 20261231091100
 func backgroundChild(t *testing.T, s *Store, parent db.Run, agentID uuid.UUID, call string) db.Run {
 	t.Helper()
 
-	c, full, err := s.StartChild(t.Context(), db.StartChildRunParams{
+	c, full, busy, err := s.StartBackgroundChild(t.Context(), db.StartChildRunParams{
 		ID: uuid.New(), ParentID: parent.ID, AgentID: agentID, TeamID: parent.TeamID,
 		ParentToolCall: call, Input: "reconcile last month", Worker: "w1", TokenBudget: 1_000_000,
-		Background: true,
-	}, parent.RootRunID, maxTreeRunsForTests)
-	if err != nil || full {
-		t.Fatalf("StartChild: full %v, %v", full, err)
+	}, parent.RootRunID, maxTreeRunsForTests, maxTreeRunsForTests)
+	if err != nil || full || busy {
+		t.Fatalf("StartBackgroundChild: full %v, busy %v, %v", full, busy, err)
 	}
 	return c
 }
@@ -188,8 +187,10 @@ func TestReportsFinishedTogetherAreTakenByID(t *testing.T) {
 
 	s := queryStore(t)
 	root, clerk := parentWithAgent(t, s)
+	// Eight, so a take in any other order passes 1 time in 8! (40,320).
+	const tied = 8
 	var want []uuid.UUID
-	for i := range 8 {
+	for i := range tied {
 		c := backgroundChild(t, s, root, clerk, fmt.Sprintf("c%d", i))
 		finishAs(t, s, c.ID, "succeeded")
 		want = append(want, c.ID)
@@ -439,12 +440,12 @@ func TestAnAnswerWakesARunParkedForItsDelegates(t *testing.T) {
 	if got := statusOf(t, s, asked.ID); got.Status != "queued" || got.WaitedSeconds < 120 {
 		t.Errorf("parked for a person: %s, waited %ds; want queued, the wait taken off", got.Status, got.WaitedSeconds)
 	}
-	before := statusOf(t, s, parked.ID).Attempt
+	attemptAfterAnswer := statusOf(t, s, parked.ID).Attempt
 	if _, err := s.RequeueAnswered(t.Context(), parked.ID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("a second answer: %v, want no row", err)
 	}
-	if after := statusOf(t, s, parked.ID).Attempt; after != before {
-		t.Errorf("a second answer moved the attempt from %d to %d", before, after)
+	if after := statusOf(t, s, parked.ID).Attempt; after != attemptAfterAnswer {
+		t.Errorf("a second answer moved the attempt from %d to %d", attemptAfterAnswer, after)
 	}
 }
 
@@ -479,9 +480,9 @@ func TestATakeRolledBackLeavesTheReportsUntold(t *testing.T) {
 }
 
 // A run parked for its delegates is listed when nothing else will wake it:
-// one finished with its report untold, none unfinished, or one stopped
-// beating for stale_seconds. Not while each beats, nor while one waits on a
-// person, whose answer wakes the root; nor a run not parked for them.
+// one finished with its report untold, none unfinished (or none at all), or
+// one stopped beating for stale_seconds. Not while each beats, nor while one
+// waits, whose wake wakes the root; nor a run not parked for them.
 func TestARunParkedWithNothingToWakeItIsListed(t *testing.T) {
 	t.Parallel()
 
@@ -544,6 +545,8 @@ func TestARunParkedWithNothingToWakeItIsListed(t *testing.T) {
 		t.Parallel()
 		s := queryStore(t)
 		root, _ := parentWithAgent(t, s)
+		// No park leaves this: ParkForDelegates needs one at work. Set by
+		// hand, to pin that the sweep still wakes it.
 		exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
 			waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
 
@@ -747,5 +750,242 @@ func TestAWakeDuringAParkWaitsForItAndWakesTheRun(t *testing.T) {
 	}
 	if got := statusOf(t, s, root.ID); got.Status != "queued" {
 		t.Errorf("the run is %s after the wake, want queued", got.Status)
+	}
+}
+
+// validateBackgroundEvents is
+// 20261231091300_validate_background_events.sql.
+const validateBackgroundEvents = 20261231091300
+
+// A background delegate counts against its tree's runs and against its
+// root's background ones, under one lock: at the limit it is refused, busy,
+// and nothing is written; one that finished frees its place; a full tree
+// refuses before the background is looked at.
+func TestABackgroundDelegatePastTheLimitIsRefusedBusy(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	start := func(call string, most int64) (db.Run, bool, bool) {
+		t.Helper()
+		c, full, busy, err := s.StartBackgroundChild(t.Context(), db.StartChildRunParams{
+			ID: uuid.New(), ParentID: root.ID, AgentID: clerk, TeamID: root.TeamID,
+			ParentToolCall: call, Input: "reconcile", Worker: "w1", TokenBudget: 1000,
+		}, root.RootRunID, most, 2)
+		if err != nil {
+			t.Fatalf("StartBackgroundChild: %v", err)
+		}
+		return c, full, busy
+	}
+	first, _, _ := start("c1", maxTreeRunsForTests)
+	start("c2", maxTreeRunsForTests)
+	mustStartChild(t, s, root, clerk, "c3") // not in the background: counts as a run only
+
+	if _, full, busy := start("c4", maxTreeRunsForTests); full || !busy {
+		t.Fatalf("a third in the background at a limit of two: full %v, busy %v; want busy", full, busy)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE parent_run_id = $1`, root.ID); n != 3 {
+		t.Errorf("%d children, want the 3 started: a refused start writes nothing", n)
+	}
+	finishAs(t, s, first.ID, "succeeded")
+	if c, full, busy := start("c5", maxTreeRunsForTests); full || busy || !c.Background {
+		t.Errorf("one finished frees its place: full %v, busy %v, background %v", full, busy, c.Background)
+	}
+	if _, full, busy := start("c6", 1); !full || busy {
+		t.Errorf("a full tree: full %v, busy %v; want full", full, busy)
+	}
+}
+
+// A resume's reap fails what ran beneath the run but a background delegate
+// and everything beneath it, which runs on elsewhere; the reap at a run's
+// end takes them too.
+func TestAResumesReapLeavesTheBackgroundAlone(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	bg := backgroundChild(t, s, root, clerk, "c1")
+	fg := mustStartChild(t, s, root, clerk, "c2")
+	beneath := mustStartChild(t, s, bg, clerk, "c3")
+
+	reaped, err := s.ReapChildren(t.Context(), db.ReapChildrenParams{ParentID: root.ID, Reason: "resumed", KeepBackground: true})
+	if err != nil {
+		t.Fatalf("ReapChildren: %v", err)
+	}
+	if !slices.Equal(reaped, []uuid.UUID{fg.ID}) {
+		t.Errorf("reaped %v, want only the delegate in the foreground %s", reaped, fg.ID)
+	}
+	for _, id := range []uuid.UUID{bg.ID, beneath.ID} {
+		if got := statusOf(t, s, id).Status; got != "running" {
+			t.Errorf("run %s is %s after a resume's reap, want running", id, got)
+		}
+	}
+	reaped, err = s.ReapChildren(t.Context(), db.ReapChildrenParams{ParentID: root.ID, Reason: "ended", IncludeWaiting: true})
+	if err != nil || len(reaped) != 2 {
+		t.Errorf("the reap at the end took %v (%v), want the background delegate and its child", reaped, err)
+	}
+}
+
+// A person's message is never left for a background delegate: with only one
+// running it is the root's; beside one in the foreground, still the root's,
+// as two running; one in the foreground alone reads it, as before.
+func TestAMessageIsNeverLeftForABackgroundDelegate(t *testing.T) {
+	t.Parallel()
+
+	steered := func(t *testing.T, s *Store, root db.Run) string {
+		t.Helper()
+		got, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: root.ID, Text: "is it done?"})
+		if err != nil {
+			t.Fatalf("SteerTree: %v", err)
+		}
+		return got
+	}
+	keyOf := func(t *testing.T, s *Store, id uuid.UUID) string {
+		t.Helper()
+		r := statusOf(t, s, id)
+		if r.Transcript != nil {
+			return *r.Transcript
+		}
+		return id.String()
+	}
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	backgroundChild(t, s, root, clerk, "c1")
+	if got := steered(t, s, root); got != keyOf(t, s, root.ID) {
+		t.Errorf("with one in the background, left for %q; want the root's", got)
+	}
+	mustStartChild(t, s, root, clerk, "c2")
+	if got := steered(t, s, root); got != keyOf(t, s, root.ID) {
+		t.Errorf("beside one in the foreground, left for %q; want the root's", got)
+	}
+
+	other, otherClerk := parentWithAgent(t, s)
+	fg := mustStartChild(t, s, other, otherClerk, "c1")
+	if got := steered(t, s, other); got != keyOf(t, s, fg.ID) {
+		t.Errorf("with one in the foreground alone, left for %q; want the delegate's", got)
+	}
+}
+
+// The background run a run works under is itself when it is one, else the
+// nearest above it; a root, and a delegate in the foreground, have none.
+func TestARunKnowsTheBackgroundRunItWorksUnder(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	bg := backgroundChild(t, s, root, clerk, "c1")
+	beneath := mustStartChild(t, s, bg, clerk, "c2")
+	fg := mustStartChild(t, s, root, clerk, "c3")
+
+	for _, c := range []struct {
+		name string
+		id   uuid.UUID
+		want uuid.UUID
+	}{
+		{"a background delegate", bg.ID, bg.ID},
+		{"a delegate beneath one", beneath.ID, bg.ID},
+		{"a delegate in the foreground", fg.ID, uuid.Nil},
+		{"the root", root.ID, uuid.Nil},
+	} {
+		got, err := s.BackgroundRunOf(t.Context(), c.id)
+		if c.want == uuid.Nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				t.Errorf("%s: %s (%v), want none", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%s: %s (%v), want %s", c.name, got, err, c.want)
+		}
+	}
+}
+
+// A message waiting for a transcript is known without taking it.
+func TestWhetherAMessageWaitsIsKnownWithoutTakingIt(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, _ := parentWithAgent(t, s)
+	session, err := s.SteerTree(t.Context(), db.SteerTreeParams{RootID: root.ID, Text: "is it done?"})
+	if err != nil {
+		t.Fatalf("SteerTree: %v", err)
+	}
+	for range 2 {
+		if waiting, err := s.HasSteers(t.Context(), session); err != nil || !waiting {
+			t.Fatalf("HasSteers = %v, %v; want one waiting, still there", waiting, err)
+		}
+	}
+	if waiting, err := s.HasSteers(t.Context(), "another"); err != nil || waiting {
+		t.Errorf("HasSteers for another transcript = %v, %v; want none", waiting, err)
+	}
+}
+
+// A request a run stops waiting for is cancelled; one answered first stays
+// answered.
+func TestARequestTakenBackIsCancelledUnlessAnswered(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	bg := backgroundChild(t, s, root, clerk, "c1")
+	ask := func(call string) db.Approval {
+		t.Helper()
+		a, err := s.InsertApproval(t.Context(), db.InsertApprovalParams{
+			TeamID: root.TeamID, RunID: bg.ID, RootRunID: bg.ID, CallID: call, Tool: "mail__send",
+			Class: "write", Arguments: []byte(`{}`), Summary: "to: a", Code: map[string]string{"c1": "K2FA", "c2": "K2FB"}[call],
+			ExpiresAt: time.Now().Add(time.Hour),
+		})
+		if err != nil {
+			t.Fatalf("InsertApproval: %v", err)
+		}
+		return a
+	}
+	pending, answered := ask("c1"), ask("c2")
+	exec(t, s, `UPDATE approvals SET status = 'denied', decided_at = now(), decided_via = 'dashboard' WHERE id = $1`, answered.ID)
+
+	for _, c := range []struct {
+		a    db.Approval
+		n    int64
+		want string
+	}{{pending, 1, "cancelled"}, {answered, 0, "denied"}} {
+		n, err := s.CancelPendingApproval(t.Context(), c.a.ID)
+		if err != nil || n != c.n {
+			t.Errorf("CancelPendingApproval(%s) = %d, %v; want %d", c.a.CallID, n, err, c.n)
+		}
+		if got := scalar[string](t, s, `SELECT status FROM approvals WHERE id = $1`, c.a.ID); got != c.want {
+			t.Errorf("%s is %s, want %s", c.a.CallID, got, c.want)
+		}
+	}
+}
+
+// The two new event kinds are taken after the migration, and a roll back
+// drops the events of them and refuses them again.
+func TestBackgroundEventsMigrateAndRollBack(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), validateBackgroundEvents); err != nil {
+		t.Fatalf("UpTo(%d): %v", validateBackgroundEvents, err)
+	}
+	f := newRunFixture(t, s, "platform")
+	run := mustInsertRun(t, s, f.root())
+	for i, kind := range []string{"reported", "approval_prompted", "started"} {
+		exec(t, s, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, '{}')`, run, i+1, kind)
+	}
+
+	if _, err := p.DownTo(t.Context(), validateBackgroundDelegates); err != nil {
+		t.Fatalf("DownTo(%d): %v", validateBackgroundDelegates, err)
+	}
+	if got := scalar[int](t, s, `SELECT count(*) FROM run_events WHERE run_id = $1`, run); got != 1 {
+		t.Errorf("%d events left, want only started", got)
+	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 9, 'reported', '{}')`, run); constraintName(err) != "run_events_kind_known" {
+		t.Errorf("after the Down a reported event is taken: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), validateBackgroundEvents); err != nil {
+		t.Fatalf("UpTo(%d) again: %v", validateBackgroundEvents, err)
 	}
 }

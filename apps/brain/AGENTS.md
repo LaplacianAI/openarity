@@ -157,12 +157,14 @@ apps/brain/
     history.go         history(before, limit): the conversation read back, its people and the top-level runs' answers
     compaction.go      when a run compacts, and the budget's soft lines (compact, then wrap up)
     gate.go            tool-call approvals: each MCP and built-in tool's verdict when the run is built; a call that asks makes nothing, and the model says so in its own words
+    gate_inplace.go    a run in the background asks in place: its request kept under its background run, put to the conversation at once, and only the call waits
     answers.go         a resume's catch-up: waiting children carried on, each answer acted on (an approved call made then) and told to the model; children a stopped worker left carried on, each report its open call's result
     approvals.go       answering a request: one transaction, the session taken first, the root queued again when nothing waits
     decide.go          Decide: the one way a request is answered, from the API or the chat; who may answer
-    park.go            a turn that ended waiting for a person or for sandbox room, parked with what it said in one transaction: its conversation asked or told, a root queued again if its answer came first, a delegate left for its parent's resume
+    park.go            a turn that ended waiting for a person or for sandbox room, parked with what it said in one transaction: its conversation asked or told, a root queued again if its answer came first, a delegate left for its parent's resume; a root parked for its delegates in the background, queued again at once if a report is in
     roomwait.go        a workspace call the sandbox had no room for: the run's wait kept, the sweep making the room and queuing the root, or giving up after an hour
-    delegate.go        delegate(agent, objective, output, boundaries): the checks, then a child run; one that waits reported as waiting
+    delegate.go        delegate(agent, objective, output, boundaries, background?): the checks, then a child run; one that waits reported as waiting
+    background.go      a root's delegate in the background: started under the lock (at most 4), run in a goroutine on the worker's life, its end waking a root parked for it, its report read as a note
     events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered
     execute.go         one run: claim, heartbeat, run to the end, finish
     transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record

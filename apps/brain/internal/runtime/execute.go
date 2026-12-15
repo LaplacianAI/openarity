@@ -35,6 +35,11 @@ type Store interface {
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
+	StartBackgroundChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (db.Run, bool, bool, error)
+	WakeForReport(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, error)
+	TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.TakeUntoldReportsRow, error)
+	HasSteers(ctx context.Context, session string) (bool, error)
+	InPlaceStore
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
 	TakeSteersUnlessCancelled(ctx context.Context, arg db.TakeSteersUnlessCancelledParams) ([]string, error)
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
@@ -92,6 +97,9 @@ type Delegation struct {
 	Lineage Lineage
 	// Budget is the child's token budget: its agent's, or the default.
 	Budget int64
+	// Background answers the call at once and runs the child on beside its
+	// parent, its report a note to it (background.go).
+	Background bool
 }
 
 type Executor struct {
@@ -142,6 +150,11 @@ type Executor struct {
 	// quiet is when each tree rooted here last spoke to its person, which
 	// nudges a quiet one (nudge.go), on the executor's clock.
 	quiet *quietBook
+
+	// life is the worker's own context, which delegates in the background
+	// run on (WithLife), and background the goroutines they run in.
+	life       context.Context
+	background sync.WaitGroup
 }
 
 func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
@@ -156,6 +169,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 	// The book reads the executor's clock, so WithClock moves both.
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
 	b.delegates = &DelegateDeps{Store: s, Run: e}
+	b.inPlace = &inPlace{store: s, prompt: e.promptInPlace}
 	b.quiet = e.quiet
 	b.note = e.note
 	b.noteSeq = e.noteSeq
@@ -240,6 +254,8 @@ type delegatedPayload struct {
 	Agent  string    `json:"agent"`
 	RunID  uuid.UUID `json:"run_id"`
 	Depth  int32     `json:"depth"`
+	// Background is a delegate whose call was answered at once.
+	Background bool `json:"background,omitempty"`
 }
 
 func (e *Executor) Execute(ctx context.Context, runID uuid.UUID, worker string) error {
@@ -281,6 +297,9 @@ func (e *Executor) takeUp(ctx context.Context, row db.Run, l Lineage) (db.Run, e
 }
 
 func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
+	if d.Background {
+		return e.startBackground(ctx, d)
+	}
 	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID)}
 
 	id := uuid.New()
@@ -349,6 +368,9 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 	if errors.Is(cause, ErrLostRun) {
 		return nil
 	}
+	if errors.Is(runErr, errNothingNew) && cause == nil {
+		return e.parkForDelegates(ctx, row, l, outputOf(row), true)
+	}
 	status, failure := outcome(runErr, cause)
 	// A turn that ended with a person still to answer, or with an answer the
 	// model has not been told, or with a child that waits, is the run
@@ -367,6 +389,10 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 				why = waitsForPerson
 			}
 			return e.park(ctx, row, l, output, why)
+		}
+		// Only a root hands work to the background (q7).
+		if row.ParentRunID == nil && (awaits.Delegates || awaits.Reported) {
+			return e.parkForDelegates(ctx, row, l, output, false)
 		}
 	}
 	if status == "failed" {
@@ -422,12 +448,17 @@ func chainOf(agentID *uuid.UUID) []uuid.UUID {
 func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	stop context.CancelCauseFunc, model *string,
 ) (output, summary string, err error) {
-	session, err := agent.Open(transcriptOf(row), cancelAwareStore{
+	sessionStore := cancelAwareStore{
 		Store: e.sessions,
 		take: func(ctx context.Context, key string) ([]string, error) {
 			return e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
 		},
-	})
+	}
+	// Only a root hands work to the background (q7).
+	if row.ParentRunID == nil {
+		sessionStore.notes = func(ctx context.Context) ([]string, error) { return e.reportNotes(ctx, row, l.Worker) }
+	}
+	session, err := agent.Open(transcriptOf(row), sessionStore)
 	if err != nil {
 		return "", "", err
 	}
@@ -488,10 +519,20 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 		}
 		built.Spec.MaxSteps = remainingSteps(built.Spec.MaxSteps, stepsBefore, leastSteps(built.Spec.Pattern))
 		release := rec.calls.hold()
-		msgs, err = e.resume(ctx, row, built, l, msgs)
+		var told bool
+		msgs, told, err = e.resume(ctx, row, built, l, msgs)
 		release()
 		if err != nil {
 			return "", "", err
+		}
+		if !told {
+			quiet, err := e.wokenForNothing(ctx, row)
+			if err != nil {
+				return "", "", err
+			}
+			if quiet {
+				return "", "", errNothingNew
+			}
 		}
 	} else if err := e.note(ctx, row.ID, l.Worker, "started", startedOf(built.Agent, built.Spec)); err != nil {
 		return "", "", err
@@ -595,38 +636,72 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 // resume is a resumed run's catch-up: what happened while it waited told,
 // its children carried on, and what is left cut off. It returns the
 // messages the loop goes on from.
-func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineage, msgs []agent.Message) ([]agent.Message, error) {
+func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineage, msgs []agent.Message) (_ []agent.Message, told bool, err error) {
 	// While it waited: each child carries on, and each answer is acted
 	// on, then told to the model as its next message. First, so a child
 	// carried on below that waits is not taken up twice.
 	c, err := e.catchUp(ctx, row, built, l)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// What ran beneath the run when its worker stopped carries on, its
 	// report its call's result, or a part of the catch-up when its call
-	// was answered already; what is left running is cut off.
-	var reports []string
-	if msgs, reports, err = e.carryOn(ctx, row, msgs, l); err != nil {
-		return nil, err
+	// was answered already; what is left running is cut off. One in the
+	// background carries on in the background, and reports as a note.
+	var (
+		reports []string
+		inCalls bool
+	)
+	if msgs, reports, inCalls, err = e.carryOn(ctx, row, msgs, l); err != nil {
+		return nil, false, err
 	}
+	told = inCalls
 	if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
+		told = true
 		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
 		// Kept before the reap and the marks: a child carried on to its
 		// end is never listed again, and an answer marked told is never
 		// read again, so a telling held only in memory would be lost
 		// with the worker.
 		if err := e.saveFrom(ctx, transcriptOf(row), len(msgs)-1, msgs); err != nil {
-			return nil, fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
+			return nil, false, fmt.Errorf("keeping what run %s caught up on: %w", row.ID, err)
 		}
 	}
 	if err := e.marked(ctx, row, c); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason}); err != nil {
-		return nil, fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
+	if _, err := e.store.ReapChildren(ctx, db.ReapChildrenParams{ParentID: row.ID, Reason: reapReason, KeepBackground: true}); err != nil {
+		return nil, false, fmt.Errorf("reaping what the run started before its worker stopped: %w", err)
 	}
-	return msgs, nil
+	return msgs, told, nil
+}
+
+// errNothingNew ends a root's attempt before its model is asked anything: it
+// was woken with nothing to read, and parks again quietly (parkForDelegates).
+var errNothingNew = errors.New("the run was woken with nothing new to read")
+
+// wokenForNothing is whether a resumed root has nothing for its model: its
+// catch-up told it nothing (the caller knows), no report of a delegate in
+// the background is untold, no message waits for it, nothing else of its
+// tree waits, and a delegate of its is still at work in the background, as
+// when the sweep woke it to carry a lost one on. Such a root waits again
+// without a request its person would hear about.
+func (e *Executor) wokenForNothing(ctx context.Context, row db.Run) (bool, error) {
+	if row.ParentRunID != nil {
+		return false, nil
+	}
+	awaits, err := e.store.RunAwaits(ctx, row.ID)
+	if err != nil {
+		return false, fmt.Errorf("reading whether run %s has anything to read: %w", row.ID, err)
+	}
+	if awaits.Awaits || awaits.Reported || !awaits.Delegates {
+		return false, nil
+	}
+	waiting, err := e.store.HasSteers(ctx, transcriptOf(row))
+	if err != nil {
+		return false, fmt.Errorf("reading whether a message waits for run %s: %w", row.ID, err)
+	}
+	return !waiting, nil
 }
 
 // nudgerFor is the run's nudge, and what leaves its tree's book once the run

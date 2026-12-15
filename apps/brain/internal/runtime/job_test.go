@@ -13,6 +13,7 @@ import (
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/robfig/cron/v3"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -487,6 +488,14 @@ func (*sweepRows) ListDueRoomWaits(context.Context, db.ListDueRoomWaitsParams) (
 }
 
 func (*sweepRows) PushRoomWait(context.Context, db.PushRoomWaitParams) (int64, error) { return 0, nil }
+
+func (*sweepRows) ListParkedWithLostDelegates(context.Context, float64) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (*sweepRows) WakeForReport(context.Context, uuid.UUID) (db.WakeForReportRow, error) {
+	return db.WakeForReportRow{}, pgx.ErrNoRows
+}
 
 func (s *sweepRows) ListDueQuestions(context.Context, int32) ([]db.ListDueQuestionsRow, error) {
 	return s.dueQuestions, s.dueErr

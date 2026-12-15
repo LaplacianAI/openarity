@@ -34,9 +34,10 @@ type waitingPayload struct {
 type waitsFor string
 
 const (
-	waitsForPerson   waitsFor = "approval"
-	waitsForQuestion waitsFor = "question"
-	waitsForRoom     waitsFor = "sandbox"
+	waitsForPerson    waitsFor = "approval"
+	waitsForQuestion  waitsFor = "question"
+	waitsForRoom      waitsFor = "sandbox"
+	waitsForDelegates waitsFor = "delegates"
 )
 
 // errNotHeld rolls back a park that finds the run no longer its worker's to
@@ -64,9 +65,16 @@ func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string,
 	if err != nil {
 		return fmt.Errorf("parking run %s: %w", row.ID, err)
 	}
-	// A delegate leaves nothing to do, and so does a run no longer held.
+	e.afterParking(ctx, row, after)
+	return nil
+}
+
+// afterParking kicks the reply a root's park queued and enqueues it if the
+// park queued it again. A delegate leaves nothing to do, and so does a run no
+// longer held (nil).
+func (e *Executor) afterParking(ctx context.Context, row db.Run, after *afterPark) {
 	if after == nil {
-		return nil
+		return
 	}
 	// Kicked by the waiting event, as a step is: kicked by the run, it would
 	// take the run's own kick, and its answer would wait for the sweep.
@@ -76,12 +84,76 @@ func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string,
 		}
 	}
 	if after.again == nil || e.enqueue == nil {
-		return nil
+		return
 	}
 	if err := e.enqueue(after.again.ID, after.again.Attempt); err != nil {
 		e.logger.WarnContext(ctx, "run not enqueued; the sweep will start it", "run", after.again.ID, "err", err)
 	}
+}
+
+// parkForDelegates parks a root whose turn ended with a delegate still at
+// work in the background: it holds no worker, and the next report, a
+// person's message or the sweep wakes it (WakeForReport). What it said goes
+// to its conversation, as any park's does, but never through requeueOrAsk,
+// whose RequeueAnswered would queue it again at once: nothing of its tree is
+// pending. quiet parks it again saying nothing new, as a root woken with
+// nothing to read does.
+//
+// The run's row is locked before the park, as WakeForReport locks it, so a
+// delegate finishing meanwhile is never missed: one that finished first
+// leaves a report the park sees, and then the run is parked and queued again
+// in the same step, to read it on a new attempt.
+func (e *Executor) parkForDelegates(ctx context.Context, row db.Run, l Lineage, said string, quiet bool) error {
+	ctx = context.WithoutCancel(ctx)
+	p := parking{runID: row.ID, worker: l.Worker, why: waitsForDelegates, said: said}
+	var after afterPark
+	err := e.store.InTx(ctx, func(q *db.Queries) error {
+		seq, err := recordWaiting(ctx, q, p)
+		if err != nil {
+			return err
+		}
+		if err := q.LockRunRow(ctx, p.runID); err != nil {
+			return fmt.Errorf("lock it: %w", err)
+		}
+		parked, err := q.ParkForDelegates(ctx, db.ParkForDelegatesParams{ID: p.runID, Worker: p.worker, Said: p.output()})
+		if err != nil {
+			return fmt.Errorf("set it waiting for its delegates: %w", err)
+		}
+		if parked == 0 {
+			// A report is in: parked and queued again at once.
+			if err := notHeldIfNone(q.ParkRun(ctx, db.ParkRunParams{
+				ID: p.runID, Worker: p.worker, Said: p.output(), WaitingFor: string(waitsForDelegates),
+			})); err != nil {
+				return err
+			}
+			woke, err := q.WakeForReport(ctx, p.runID)
+			if err != nil {
+				return fmt.Errorf("queue it again for a report: %w", err)
+			}
+			after.again = &Resumed{ID: woke.ID, Attempt: woke.Attempt}
+		}
+		if quiet || blank(said) {
+			return nil
+		}
+		after.reply, err = sendSaid(ctx, q, waitEvent{runID: p.runID, seq: seq}, said)
+		return err
+	})
+	if errors.Is(err, errNotHeld) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("parking run %s for its delegates: %w", row.ID, err)
+	}
+	e.afterParking(ctx, row, &after)
 	return nil
+}
+
+// outputOf is what a run last said, kept as its output; empty for none.
+func outputOf(row db.Run) string {
+	if row.Output == nil {
+		return ""
+	}
+	return *row.Output
 }
 
 // parking is a run's park as its turn ended: the run, the worker that holds

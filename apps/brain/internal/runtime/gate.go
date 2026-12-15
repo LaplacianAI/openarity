@@ -98,9 +98,12 @@ type policy struct {
 	// step: two identical calls of a Concurrent tool reach ask together, and
 	// would each find none and each ask a person.
 	asking sync.Mutex
+	// waits is how a run in the background asks: under its background run,
+	// in place (gate_inplace.go). Nil for any other run, which parks.
+	waits *waitInPlace
 }
 
-func (b *Builder) policyFor(ctx context.Context, run db.Run, s db.TeamSetting, pattern agent.PatternName, l Lineage) (*policy, error) {
+func (b *Builder) policyFor(ctx context.Context, run db.Run, s db.TeamSetting, pattern agent.PatternName, l Lineage, waits *waitInPlace) (*policy, error) {
 	mode := approval.Mode(s.ApprovalMode)
 	// A replay asks no person anything: nothing it holds that is not a read
 	// is made.
@@ -120,7 +123,7 @@ func (b *Builder) policyFor(ctx context.Context, run db.Run, s db.TeamSetting, p
 		store: b.approvals, note: b.note, run: run, worker: l.Worker,
 		mode: mode, rules: rules, ttl: time.Duration(s.ApprovalTtlMinutes) * time.Minute,
 		actor:   approval.Actor{CanSelf: canSelf, Unattended: run.Unattended},
-		pattern: pattern, now: time.Now,
+		pattern: pattern, now: time.Now, waits: waits,
 	}, nil
 }
 
@@ -298,7 +301,7 @@ func (p *policy) ask(ctx context.Context, at target, requireOther bool, args jso
 		return agent.ToolResult{}, errors.New("the call has no id to be approved by, so it was not made")
 	}
 
-	granted, err := p.store.FindRunScopedApproval(ctx, db.FindRunScopedApprovalParams{RootRunID: p.run.RootRunID, Tool: at.name})
+	granted, err := p.store.FindRunScopedApproval(ctx, db.FindRunScopedApprovalParams{RootRunID: p.root(), Tool: at.name})
 	switch {
 	case err == nil && granted.ID != uuid.Nil:
 		return call()
@@ -306,22 +309,62 @@ func (p *policy) ask(ctx context.Context, at target, requireOther bool, args jso
 		return agent.ToolResult{}, fmt.Errorf("reading whether %s is approved for this run: %w", at.name, err)
 	}
 
-	p.asking.Lock()
-	defer p.asking.Unlock()
-	if _, err := p.store.FindPendingRequest(ctx, db.FindPendingRequestParams{
-		RunID: p.run.ID, Tool: at.name, Arguments: args,
-	}); err == nil {
-		return agent.ToolResult{}, toModel(askedAgain)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return agent.ToolResult{}, fmt.Errorf("reading whether %s is already asked about: %w", at.name, err)
-	}
-	if err := p.request(ctx, at, requireOther, callID, args); err != nil {
+	req, err := p.askOnce(ctx, at, requireOther, callID, args)
+	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	if p.run.ParentRunID != nil {
+	switch {
+	case p.waits != nil:
+		return p.waits.wait(ctx, req, call)
+	case req.again:
+		return agent.ToolResult{}, toModel(askedAgain)
+	case p.run.ParentRunID != nil:
 		return agent.ToolResult{}, toModel(askedDeep)
 	}
 	return agent.ToolResult{}, toModel(askedTop)
+}
+
+// root is the run a request is asked under: the run's root, whose park asks
+// its conversation and whose resume acts on the answer; or, for a run in
+// the background, its background run, which waits for the answer in place.
+func (p *policy) root() uuid.UUID {
+	if p.waits != nil {
+		return p.waits.under
+	}
+	return p.run.RootRunID
+}
+
+// request is the request a call waits for: again when the same call, with the
+// same arguments, was asked about already and still waits; id is uuid.Nil
+// when a gate that did not live to suspend made it, which a wait in place
+// finds by its call.
+type request struct {
+	id     uuid.UUID
+	teamID uuid.UUID
+	callID string
+	again  bool
+}
+
+// askOnce makes the request for a call, or finds the one it made already,
+// as one step (asking): only the looking and the making are held, never a
+// wait in place for the answer.
+func (p *policy) askOnce(ctx context.Context, at target, requireOther bool, callID string, args json.RawMessage) (request, error) {
+	p.asking.Lock()
+	defer p.asking.Unlock()
+	found, err := p.store.FindPendingRequest(ctx, db.FindPendingRequestParams{
+		RunID: p.run.ID, Tool: at.name, Arguments: args,
+	})
+	switch {
+	case err == nil:
+		return request{id: found.ID, teamID: found.TeamID, callID: found.CallID, again: true}, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return request{}, fmt.Errorf("reading whether %s is already asked about: %w", at.name, err)
+	}
+	id, err := p.request(ctx, at, requireOther, callID, args)
+	if err != nil {
+		return request{}, err
+	}
+	return request{id: id, teamID: p.run.TeamID, callID: callID}, nil
 }
 
 type approvalRequestedPayload struct {
@@ -337,7 +380,7 @@ type approvalRequestedPayload struct {
 
 // request records a call for a person to answer, with a code they can type
 // back into a chat, and says so in the run's events.
-func (p *policy) request(ctx context.Context, at target, requireOther bool, callID string, args json.RawMessage) error {
+func (p *policy) request(ctx context.Context, at target, requireOther bool, callID string, args json.RawMessage) (uuid.UUID, error) {
 	fields := approval.Summary(args)
 	if at.also != "" {
 		fields = append(fields, approval.Field{Name: "and", Value: at.also})
@@ -346,10 +389,10 @@ func (p *policy) request(ctx context.Context, at target, requireOther bool, call
 	for range codeTries {
 		code, err := approval.NewCode()
 		if err != nil {
-			return err
+			return uuid.Nil, err
 		}
 		a, err := p.store.InsertApproval(ctx, db.InsertApprovalParams{
-			TeamID: p.run.TeamID, RunID: p.run.ID, RootRunID: p.run.RootRunID, CallID: callID,
+			TeamID: p.run.TeamID, RunID: p.run.ID, RootRunID: p.root(), CallID: callID,
 			Tool: at.name, Class: string(at.class), Arguments: args, Summary: summary, Code: code,
 			RequestedFor: p.run.UserID, ExpiresAt: p.now().Add(p.ttl), RequireOther: requireOther,
 		})
@@ -360,19 +403,19 @@ func (p *policy) request(ctx context.Context, at target, requireOther bool, call
 		case errors.Is(err, pgx.ErrNoRows):
 			// Asked already, by a gate that did not live to suspend: that
 			// request stands.
-			return nil
+			return uuid.Nil, nil
 		case err != nil:
-			return fmt.Errorf("recording the request to approve %s: %w", at.name, err)
+			return uuid.Nil, fmt.Errorf("recording the request to approve %s: %w", at.name, err)
 		}
 		if p.note == nil {
-			return nil
+			return a.ID, nil
 		}
-		return p.note(ctx, p.run.ID, p.worker, "approval_requested", approvalRequestedPayload{
+		return a.ID, p.note(ctx, p.run.ID, p.worker, "approval_requested", approvalRequestedPayload{
 			ApprovalID: a.ID, CallID: callID, Tool: at.name, Class: string(at.class),
 			Summary: summary, Code: code, ExpiresAt: a.ExpiresAt, Run: p.run.ID,
 		})
 	}
-	return fmt.Errorf("could not draw an unused code for the request to approve %s", at.name)
+	return uuid.Nil, fmt.Errorf("could not draw an unused code for the request to approve %s", at.name)
 }
 
 func approvalSummary(fields []approval.Field) string {

@@ -195,9 +195,12 @@ RETURNING *;
 
 -- What a tree has spent, for the delegate tool's budget check. Elapsed is on
 -- the database's clock, from when the root first started, less the time the
--- tree spent waiting for a person: that time is not the task's.
+-- tree spent waiting for a person: that time is not the task's. background
+-- is how many of the root's background delegates are unfinished, held under
+-- the same lock as runs by StartBackgroundChild.
 -- name: TreeUsage :one
 SELECT count(*)::bigint AS runs,
+       count(*) FILTER (WHERE r.background AND r.finished_at IS NULL)::bigint AS background,
        coalesce((SELECT extract(epoch FROM now() - root.started_at) - root.waited_seconds
                  FROM runs root WHERE root.id = sqlc.arg('root_id')::uuid), 0)::float8 AS elapsed_seconds
 FROM runs r
@@ -207,10 +210,13 @@ WHERE r.root_run_id = sqlc.arg('root_id')::uuid;
 -- (AdoptOrphan); whatever is still running beneath it then fails, at any
 -- depth, and its model asks again. A child waiting for a person stopped
 -- cleanly and is taken up again by the resume, so it is left; a parent that
--- ends takes its waiting children with it (include_waiting).
+-- ends takes its waiting children with it (include_waiting). A resume leaves
+-- a background child and all beneath it too (keep_background): it runs on in
+-- a goroutine of its own, and carryOn took up one whose worker stopped.
 -- name: ReapChildren :many
 WITH RECURSIVE below AS (
     SELECT id FROM runs WHERE parent_run_id = sqlc.arg('parent_id')::uuid
+                          AND NOT (background AND sqlc.arg('keep_background')::bool)
     UNION ALL
     SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
 )
@@ -312,14 +318,16 @@ SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.
 -- The dashboard names the run a waiting message is left for by this same
 -- walk (readerOf, session-stream.ts), from the root a chat message is left
 -- for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
--- which the dashboard does not tell apart. Keep the two in step.
+-- which the dashboard does not tell apart. Keep the two in step. A
+-- background delegate is never steered: the walk stops at its parent, which
+-- reads the message now, as its own delegate reads only its brief.
 -- name: SteerTree :one
 WITH RECURSIVE path AS (
     SELECT sqlc.arg('root_id')::uuid AS id, 0 AS lvl
   UNION ALL
     SELECT c.id, path.lvl + 1
     FROM path
-    JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running'
+    JOIN runs c ON c.parent_run_id = path.id AND c.status = 'running' AND NOT c.background
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
 INSERT INTO agent_steers (session, text)
@@ -653,14 +661,16 @@ SELECT id, agent_id, agent_name, parent_tool_call, input, status, output, error,
        finished_at::timestamptz AS finished_at, told_at::timestamptz AS told_at
 FROM taken ORDER BY finished_at, id;
 
--- Runs parked for their background children that nothing else will wake: one
--- has finished with its report untold, as when the process died between the
--- finish and its wake; none is unfinished, or it has none at all, which no
--- park leaves but a resume then sets right; or one has stopped beating for
--- stale_seconds, its worker gone. A child waiting on a person is unfinished
--- and beats no more, and its person's answer wakes the root. The sweep wakes
--- each, and its resume reads the reports or carries the child on; a run woken
--- meanwhile is pgx.ErrNoRows from WakeForReport, and fine.
+-- Runs parked for their background children that nothing else will wake:
+--   1. one has finished with its report untold, as when the process died
+--      between the finish and its wake;
+--   2. none is unfinished, or it has none at all, which no park leaves but a
+--      resume sets right;
+--   3. one has stopped beating for stale_seconds, its worker gone.
+-- A child waiting (for sandbox room) is unfinished and beats no more, and
+-- that wait's wake wakes the root. The sweep wakes each, and its resume reads
+-- the reports or carries the child on; a run woken meanwhile is
+-- pgx.ErrNoRows from WakeForReport, and fine.
 -- name: ListParkedWithLostDelegates :many
 SELECT p.id FROM runs p
 WHERE p.status = 'waiting' AND p.waiting_for = 'delegates'
@@ -741,3 +751,20 @@ FROM runs r
 JOIN sessions s ON s.id = r.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
 WHERE r.id = sqlc.arg('run_id')::uuid;
+
+-- The background delegate a run works under: the run itself when it is one,
+-- else the nearest above it that is. No row: the run is not in the
+-- background. A run in the background asks a person in place, under this
+-- run rather than its root (runtime/gate.go), and asks no questions.
+-- name: BackgroundRunOf :one
+WITH RECURSIVE up AS (
+    SELECT id, parent_run_id, background, 0 AS lvl FROM runs WHERE id = sqlc.arg('id')::uuid
+    UNION ALL
+    SELECT r.id, r.parent_run_id, r.background, up.lvl + 1
+    FROM runs r JOIN up ON r.id = up.parent_run_id
+)
+SELECT id FROM up WHERE background ORDER BY lvl LIMIT 1;
+
+-- Whether a message waits for the run reading this transcript.
+-- name: HasSteers :one
+SELECT EXISTS (SELECT 1 FROM agent_steers WHERE session = sqlc.arg('session')::text) AS waiting;

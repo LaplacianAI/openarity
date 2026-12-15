@@ -312,12 +312,12 @@ func TestATeamWithApprovalsOffReadsNoRules(t *testing.T) {
 
 	b := (&Builder{}).WithApprovals(broken{&desk{}})
 	for _, mode := range []string{"off", ""} {
-		p, err := b.policyFor(t.Context(), db.Run{}, db.TeamSetting{ApprovalMode: mode}, agent.PatternReAct, Lineage{})
+		p, err := b.policyFor(t.Context(), db.Run{}, db.TeamSetting{ApprovalMode: mode}, agent.PatternReAct, Lineage{}, nil)
 		if err != nil || p != nil {
 			t.Errorf("mode %q: policy %v, %v; want none, and nothing read", mode, p, err)
 		}
 	}
-	if _, err := b.policyFor(t.Context(), db.Run{}, db.TeamSetting{ApprovalMode: "writes"}, agent.PatternReAct, Lineage{}); err == nil {
+	if _, err := b.policyFor(t.Context(), db.Run{}, db.TeamSetting{ApprovalMode: "writes"}, agent.PatternReAct, Lineage{}, nil); err == nil {
 		t.Error("with approvals on, a failure to read the rules was not reported")
 	}
 }

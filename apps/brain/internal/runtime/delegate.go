@@ -51,6 +51,26 @@ var delegateSchema = json.RawMessage(`{
   "additionalProperties": false
 }`)
 
+// rootDelegateSchema is a root's: it may also hand a task to the background,
+// which a delegate's own delegates may not (q7, approved 15 Dec).
+var rootDelegateSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "agent": {"type": "string", "description": "the name of the agent to hand the task to"},
+    "objective": {"type": "string", "description": "What the agent should achieve, with everything it needs to know"},
+    "output": {"type": "string", "description": "What to return, and in what form"},
+    "boundaries": {"type": "string", "description": "What not to do, and where to stop"},
+    "background": {"type": "boolean", "description": "true to keep working while it runs: the call answers at once, and its report comes to you as a message before a later step. If you have nothing else to do, end your turn; its report wakes you. Leave it out to wait for the report here. At most 4 at a time."}
+  },
+  "required": ["agent", "objective", "output"],
+  "additionalProperties": false
+}`)
+
+// startedInBackground is a background delegate's call's answer.
+const startedInBackground = "Started %s in the background as run %s. Its report comes to you as a message " +
+	"once it finishes; carry on meanwhile, and do not ask for the same work again. If you have nothing else " +
+	"to do, end your turn: its report wakes you."
+
 type DelegateStore interface {
 	GetAgent(ctx context.Context, id uuid.UUID) (db.Agent, error)
 	GetAgentByName(ctx context.Context, arg db.GetAgentByNameParams) (db.Agent, error)
@@ -73,20 +93,28 @@ type delegateRequest struct {
 	Objective  string `json:"objective"`
 	Output     string `json:"output"`
 	Boundaries string `json:"boundaries"`
+	Background bool   `json:"background"`
 }
 
 func DelegateTool(deps DelegateDeps, caller db.Agent, run db.Run, l Lineage) agent.Tool {
+	schema := delegateSchema
+	if run.ParentRunID == nil {
+		schema = rootDelegateSchema
+	}
 	return agent.Tool{
 		Name:        DelegateToolName,
 		Description: delegateDescription,
-		Schema:      delegateSchema,
+		Schema:      schema,
 		// Siblings asked for in one turn run at once: the tree's run limit,
 		// steering and the catch-up of waiting children all allow for it.
 		Concurrent: true,
 		Invoke: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			name, brief, err := parseDelegateArgs(raw)
+			name, brief, background, err := parseDelegateArgs(raw)
 			if err != nil {
 				return "", err
+			}
+			if background && run.ParentRunID != nil {
+				return "", errors.New("only the agent the person is talking to may hand work to the background")
 			}
 			target, err := checkDelegation(ctx, deps.Store, caller, run, l, name)
 			if err != nil {
@@ -98,10 +126,14 @@ func DelegateTool(deps DelegateDeps, caller db.Agent, run db.Run, l Lineage) age
 				// A child starts from nothing on its own budget: what it
 				// spends is its own, and the parent pays only for reading
 				// its report.
-				Budget: harness.BudgetOf(target.TokenBudget),
+				Budget:     harness.BudgetOf(target.TokenBudget),
+				Background: background,
 			})
 			if err != nil {
 				return "", err
+			}
+			if background {
+				return fmt.Sprintf(startedInBackground, child.AgentName, child.ID), nil
 			}
 			return reportOf(ctx, deps.Store, child), nil
 		},
@@ -142,19 +174,21 @@ func waitingReport(child db.Run, t toldPerson) string {
 			"is sent to them as it wrote it. Say at most a line of why it asks, without asking it again, "+
 			"then end your turn; its next report comes to you when it carries on.\n\n%s",
 			child.AgentName, report(child, reportEnd(), t))
-	case waitsForPerson:
+	case waitsForPerson, waitsForDelegates:
+		// Only a root parks for its delegates, so a delegate's report never
+		// says so: it falls to the approval wording with a person's wait.
 	}
 	return fmt.Sprintf("%s is waiting for a person's approval and carries on once they answer. "+
 		"Tell them in your own words what it needs and why, then end your turn; its next report "+
 		"comes to you when it carries on.\n\n%s", child.AgentName, report(child, reportEnd(), t))
 }
 
-func parseDelegateArgs(raw json.RawMessage) (string, string, error) {
+func parseDelegateArgs(raw json.RawMessage) (string, string, bool, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var a delegateRequest
 	if err := dec.Decode(&a); err != nil {
-		return "", "", fmt.Errorf("the arguments are not the JSON the schema asks for: %w", err)
+		return "", "", false, fmt.Errorf("the arguments are not the JSON the schema asks for: %w", err)
 	}
 
 	fields := []struct{ name, value string }{
@@ -162,10 +196,10 @@ func parseDelegateArgs(raw json.RawMessage) (string, string, error) {
 	}
 	for _, f := range fields {
 		if strings.ContainsRune(f.value, 0) {
-			return "", "", fmt.Errorf("%s contains a NUL character", f.name)
+			return "", "", false, fmt.Errorf("%s contains a NUL character", f.name)
 		}
 		if f.name != "boundaries" && strings.TrimSpace(f.value) == "" {
-			return "", "", fmt.Errorf("%s is required and may not be empty", f.name)
+			return "", "", false, fmt.Errorf("%s is required and may not be empty", f.name)
 		}
 	}
 
@@ -174,9 +208,9 @@ func parseDelegateArgs(raw json.RawMessage) (string, string, error) {
 		brief += "\n\nBoundaries: " + b
 	}
 	if len(brief) > maxBrief {
-		return "", "", fmt.Errorf("the brief is %d bytes as written, over its 100 KiB", len(brief))
+		return "", "", false, fmt.Errorf("the brief is %d bytes as written, over its 100 KiB", len(brief))
 	}
-	return strings.TrimSpace(a.Agent), brief, nil
+	return strings.TrimSpace(a.Agent), brief, a.Background, nil
 }
 
 // checkDelegation returns the agent to start, within what a task may do: its

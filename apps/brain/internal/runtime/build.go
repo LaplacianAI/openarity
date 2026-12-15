@@ -116,6 +116,9 @@ type Builder struct {
 	// the memory job sort a request now, rather than at its sweep.
 	memoryRequests MemoryRequestStore
 	kickMemory     func(id uuid.UUID)
+	// inPlace is how a run in the background asks a person (gate_inplace.go);
+	// without it every run asks as a root's tree does.
+	inPlace *inPlace
 }
 
 func NewBuilder(s BuildStore, o Objects, m MCPClients, g *GraphDeps, search *SearchDeps, fetch *FetchDeps) *Builder {
@@ -261,7 +264,11 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	// stopped worker left open (closeCalls closes them, carryOn takes up the
 	// children they started) rather than asking again.
 	built.Spec.SaveCalls = true
-	gates, err := b.policyFor(ctx, run, settings, built.Spec.Pattern, l)
+	waits, err := b.backgroundOf(ctx, run)
+	if err != nil {
+		return Built{}, err
+	}
+	gates, err := b.policyFor(ctx, run, settings, built.Spec.Pattern, l, waits)
 	if err != nil {
 		return Built{}, err
 	}
@@ -298,7 +305,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	built.saying = saying
 	files := b.fileReachFor(ctx, run)
 	show, shows := b.showFor(ctx, run, saying, files)
-	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern)
+	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern, waits != nil)
 	if cannotAsk != nil {
 		built.Unavailable = append(built.Unavailable, *cannotAsk)
 	}

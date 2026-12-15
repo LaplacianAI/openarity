@@ -40,6 +40,8 @@ type SweepStore interface {
 	ListDueRoomWaits(ctx context.Context, arg db.ListDueRoomWaitsParams) ([]db.ListDueRoomWaitsRow, error)
 	PushRoomWait(ctx context.Context, arg db.PushRoomWaitParams) (int64, error)
 	InsertQueuedReply(ctx context.Context, arg db.InsertQueuedReplyParams) (int64, error)
+	ListParkedWithLostDelegates(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error)
+	WakeForReport(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, error)
 	Places
 	TxStore
 }
@@ -126,6 +128,11 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	dbos.RegisterWorkflow(d, j.queued, dbos.WithWorkflowName(QueuedWorkflow))
 	dbos.RegisterWorkflow(d, j.sweep, dbos.WithWorkflowName(sweepWorkflow))
 	j.dbos = d
+	// A delegate in the background runs on the worker's own context, which
+	// ends as the worker shuts down; its row is then carried on elsewhere.
+	if j.executor.life == nil {
+		j.executor.life = d
+	}
 	j.executor.enqueue = func(id uuid.UUID, attempt int32) error { return j.queue.put(d, d, id, attempt) }
 	if j.kick != nil {
 		j.executor.kickReply = func(id uuid.UUID) error { return j.kick(d, id) }
@@ -193,10 +200,39 @@ func (j *Job) sweepOnce(ctx context.Context) error {
 		}
 	}
 
+	failed = append(failed, j.wakeParkedForLostDelegates(ctx)...)
+
 	// Last: a try may wait on a provider for minutes, and runs already
 	// queued should not wait behind it. A run a wake queues is enqueued
 	// here, and one whose enqueue fails is restarted by a later sweep.
 	return errors.Join(append(failed, j.wakeRoomWaits(ctx)...)...)
+}
+
+// wakeParkedForLostDelegates queues again each root parked for its
+// delegates that nothing else will wake: a report whose wake was lost with
+// its worker, no delegate left at work, or one whose worker stopped beating.
+// Its resume reads the reports, or carries the lost one on. One woken
+// meanwhile is no row, and fine.
+func (j *Job) wakeParkedForLostDelegates(ctx context.Context) []error {
+	parked, err := j.store.ListParkedWithLostDelegates(ctx, staleAfter.Seconds())
+	if err != nil {
+		return []error{fmt.Errorf("listing runs parked for lost delegates: %w", err)}
+	}
+	var failed []error
+	for _, id := range parked {
+		woke, err := j.store.WakeForReport(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("waking run %s for its lost delegates: %w", id, err))
+			continue
+		}
+		if err := j.resume(woke.ID, woke.Attempt); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return failed
 }
 
 // expire ends the requests nobody answered in time, each as a late answer

@@ -172,3 +172,10 @@ WHERE id = ANY(sqlc.arg('ids')::uuid[]) AND status <> 'pending' AND told_at IS N
 SELECT * FROM approvals
 WHERE root_run_id = $1 AND status = 'pending'
 ORDER BY created_at, id;
+
+-- A request a run waiting in place for stops waiting for, as it was
+-- cancelled or lost its worker: the person is no longer asked. No row: it was
+-- answered first.
+-- name: CancelPendingApproval :execrows
+UPDATE approvals SET status = 'cancelled', decided_via = 'sweep', decided_at = now()
+WHERE id = $1 AND status = 'pending';

@@ -12,6 +12,22 @@ import (
 	"github.com/google/uuid"
 )
 
+const cancelPendingApproval = `-- name: CancelPendingApproval :execrows
+UPDATE approvals SET status = 'cancelled', decided_via = 'sweep', decided_at = now()
+WHERE id = $1 AND status = 'pending'
+`
+
+// A request a run waiting in place for stops waiting for, as it was
+// cancelled or lost its worker: the person is no longer asked. No row: it was
+// answered first.
+func (q *Queries) CancelPendingApproval(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelPendingApproval, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelRunApprovals = `-- name: CancelRunApprovals :many
 UPDATE approvals SET status = 'cancelled', decided_via = 'sweep', decided_at = now()
 WHERE root_run_id = $1 AND status = 'pending'

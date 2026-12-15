@@ -19,6 +19,21 @@ import (
 // AskQuestion says a run has asked enough. pgx.ErrNoRows is a parent, or an
 // agent in its team, that is not there.
 func (s *Store) StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (child db.Run, full bool, err error) {
+	arg.Background = false
+	child, full, _, err = s.startChild(ctx, arg, root, most, 0)
+	return child, full, err
+}
+
+// StartBackgroundChild starts a delegate in the background as StartChild
+// starts one, under the same lock: full as there, and busy, nothing written,
+// once mostBackground of root's background delegates are unfinished, so two
+// asked for at once never both pass the last place.
+func (s *Store) StartBackgroundChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (child db.Run, full, busy bool, err error) {
+	arg.Background = true
+	return s.startChild(ctx, arg, root, most, mostBackground)
+}
+
+func (s *Store) startChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (child db.Run, full, busy bool, err error) {
 	err = s.InTx(ctx, func(q *db.Queries) error {
 		if _, err := q.LockRunSession(ctx, arg.ParentID); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", arg.ParentID, err)
@@ -27,14 +42,18 @@ func (s *Store) StartChild(ctx context.Context, arg db.StartChildRunParams, root
 		if err != nil {
 			return fmt.Errorf("count the runs of tree %s: %w", root, err)
 		}
-		if used.Runs >= most {
+		switch {
+		case used.Runs >= most:
 			full = true
+			return nil
+		case arg.Background && used.Background >= mostBackground:
+			busy = true
 			return nil
 		}
 		child, err = q.StartChildRun(ctx, arg)
 		return err
 	})
-	return child, full, err
+	return child, full, busy, err
 }
 
 // TakeUntoldReports takes the reports of parent's background children that
