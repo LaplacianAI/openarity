@@ -236,6 +236,22 @@ saved or read, and every shipped store implements `agent.SavingFrom`, so the
 store keeps the unchanged messages and writes the rest. A store of your own
 needs only `Save`.
 
+A store can also hold notes for a run: text for the model that is not the
+user's, left by something that holds no handle to the run, such as work the
+run handed off reporting back. A store that implements `agent.NoteTaking` has
+them taken before every request, after the steers, and each goes out as
+`run.Note`'s do: word for word, with no `SteerEvent`, once, and pinned where
+it arrived. Taking a note forgets it, so delivery is at most once, as a
+steer's is. A `Session` of your own hands notes over by implementing
+`agent.NoteTakingSession`. The loop finds either by a type assertion, so a
+store that wraps another must forward `TakeNotes`, as it forwards `SaveFrom`:
+
+```go
+var _ agent.NoteTaking = (*MyStore)(nil)
+```
+
+No shipped store holds notes, and a store without them is asked for none.
+
 Every store passes the same conformance suite, `stores/storetest`, which is
 what caught MySQL's `JSON` column and Postgres's `jsonb` silently reordering a
 model's tool arguments and dropping a duplicate key — on those backends only.
