@@ -318,7 +318,7 @@ func (p *policy) ask(ctx context.Context, at target, requireOther bool, args jso
 		return p.waits.wait(ctx, req, call)
 	case req.again:
 		return agent.ToolResult{}, toModel(askedAgain)
-	case p.run.ParentRunID != nil:
+	case !isTopLevel(p.run):
 		return agent.ToolResult{}, toModel(askedDeep)
 	}
 	return agent.ToolResult{}, toModel(askedTop)
@@ -334,11 +334,11 @@ func (p *policy) root() uuid.UUID {
 	return p.run.RootRunID
 }
 
-// request is the request a call waits for: again when the same call, with the
+// askedFor is the request a call waits for: again when the same call, with the
 // same arguments, was asked about already and still waits; id is uuid.Nil
 // when a gate that did not live to suspend made it, which a wait in place
 // finds by its call.
-type request struct {
+type askedFor struct {
 	id     uuid.UUID
 	teamID uuid.UUID
 	callID string
@@ -348,7 +348,7 @@ type request struct {
 // askOnce makes the request for a call, or finds the one it made already,
 // as one step (asking): only the looking and the making are held, never a
 // wait in place for the answer.
-func (p *policy) askOnce(ctx context.Context, at target, requireOther bool, callID string, args json.RawMessage) (request, error) {
+func (p *policy) askOnce(ctx context.Context, at target, requireOther bool, callID string, args json.RawMessage) (askedFor, error) {
 	p.asking.Lock()
 	defer p.asking.Unlock()
 	found, err := p.store.FindPendingRequest(ctx, db.FindPendingRequestParams{
@@ -356,15 +356,15 @@ func (p *policy) askOnce(ctx context.Context, at target, requireOther bool, call
 	})
 	switch {
 	case err == nil:
-		return request{id: found.ID, teamID: found.TeamID, callID: found.CallID, again: true}, nil
+		return askedFor{id: found.ID, teamID: found.TeamID, callID: found.CallID, again: true}, nil
 	case !errors.Is(err, pgx.ErrNoRows):
-		return request{}, fmt.Errorf("reading whether %s is already asked about: %w", at.name, err)
+		return askedFor{}, fmt.Errorf("reading whether %s is already asked about: %w", at.name, err)
 	}
 	id, err := p.request(ctx, at, requireOther, callID, args)
 	if err != nil {
-		return request{}, err
+		return askedFor{}, err
 	}
-	return request{id: id, teamID: p.run.TeamID, callID: callID}, nil
+	return askedFor{id: id, teamID: p.run.TeamID, callID: callID}, nil
 }
 
 type approvalRequestedPayload struct {

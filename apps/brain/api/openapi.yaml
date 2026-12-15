@@ -9535,7 +9535,10 @@ components:
         root_run_id:
           type: string
           format: uuid
-          description: The top-level run its tree waits under.
+          description: >-
+            The run that waits for the answer: the top-level run of the
+            tree, or, for a run working in the background, the delegate
+            started in the background it works under, which waits in place.
         call_id:
           type: string
         tool:

@@ -88,6 +88,127 @@ func (q *Queries) BackfillSessionSeq(ctx context.Context, sessionID uuid.UUID) (
 	return i, err
 }
 
+const catchUp = `-- name: CatchUp :many
+WITH me AS (
+    SELECT r.id, r.session_id, r.transcript, coalesce(r.transcript, r.id::text) AS reads,
+           r.created_at, r.message_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
+    FROM runs r WHERE r.id = $1::uuid
+), prev AS (
+    SELECT p.created_at
+    FROM me
+    JOIN runs p ON p.transcript = me.transcript AND p.parent_run_id IS NULL
+               AND p.transcript_from IS NOT NULL
+               AND (p.created_at, p.id) < (me.created_at, me.id)
+    ORDER BY p.created_at DESC, p.id DESC
+    LIMIT 1
+)
+SELECT c.session_seq::bigint AS seq, c.at::timestamptz AS at,
+       c.agent::text AS agent, c.who::text AS who, c.text::text AS text,
+       c.mentions::jsonb AS mentions,
+       (SELECT coalesce(array_agg(a.filename ORDER BY a.created_at, a.id), '{}')
+          FROM attachments a WHERE a.message_id = c.message_id)::text[] AS files,
+       (c.run_id IS NOT NULL AND run_agent(pr.agent_id, pr.hub, pr.builder) IS NOT DISTINCT FROM me.agent)::bool AS mine,
+       count(*) OVER ()::bigint AS total
+FROM me
+JOIN conversation c
+  -- A value, not the join's column, so the view's indexes on the session
+  -- are used and only this conversation's rows are read.
+  ON c.session_id = (SELECT r.session_id FROM runs r WHERE r.id = $1::uuid)
+LEFT JOIN runs pr ON pr.id = c.run_id
+LEFT JOIN runs root ON root.id = pr.root_run_id
+LEFT JOIN messages m ON m.id = c.message_id
+LEFT JOIN runs taker ON taker.id = m.consumed_by
+WHERE c.session_seq IS NOT NULL
+  -- The window's ends are values too, not me's column, so the planner reads
+  -- the messages' half as a range on messages_session_received_idx, in a
+  -- generic plan as in a custom one, instead of reading every message. Posts
+  -- have no such index; theirs is filtered within the session's posts.
+  AND c.at >= (SELECT coalesce(max(created_at), '-infinity'::timestamptz) FROM prev)
+  AND c.at < (SELECT r.created_at FROM runs r WHERE r.id = $1::uuid)
+  AND (c.message_id IS NULL OR (
+        c.message_id IS DISTINCT FROM me.message_id
+        AND (taker.id IS NULL OR taker.status = 'cancelled'
+             OR coalesce(taker.transcript, taker.id::text) <> me.reads)))
+  AND (c.run_id IS NULL OR coalesce(root.transcript, root.id::text) IS DISTINCT FROM me.reads)
+ORDER BY c.session_seq DESC
+LIMIT $2
+`
+
+type CatchUpParams struct {
+	RunID   uuid.UUID
+	MaxRows int32
+}
+
+type CatchUpRow struct {
+	Seq      int64
+	At       time.Time
+	Agent    string
+	Who      string
+	Text     string
+	Mentions []byte
+	Files    []string
+	Mine     bool
+	Total    int64
+}
+
+// A top-level run's catch-up: what was said in its conversation since its
+// agent last worked there, newest first, at most max_rows rows; total is how many
+// there are, not only those returned. In short, a row is kept when it is in
+// the window and the previous run did not read it: not taken by a run on the
+// transcript, and not posted by a tree whose root is on it.
+//
+// The window starts when the previous top-level run on the run's transcript
+// that started (it has a place, transcript_from) was made: its own catch-up
+// read what came before; one cancelled while queued read nothing. It ends
+// when this run was made: what came after reaches it as steers, or the next
+// run's catch-up. Both ends are times, and a row's time is when its
+// transaction began, not when it committed: a row begun before a run was
+// made, and committed after that run's catch-up was read, is in neither that
+// catch-up nor the next. history still reads it.
+//
+// Of the window, what the previous run read is in the transcript and left
+// out: messages a run on the transcript took as its input or a steer, and
+// posts of a tree whose root is on it, this run's own on a resume included.
+// A message a cancelled run took stays: the cancel ends what was sent to it
+// unread, so no run answers it, and one it read before it stopped is better
+// shown twice than lost. What it never read stays too: chatter in a group
+// that asked nobody, and other agents' posts while it worked, which a cursor
+// at its last event would have skipped. No previous run: the start. A run
+// with no transcript (made before transcripts were kept) is its own
+// transcript, so no other such run's reads count as its.
+//
+// The run's own message is its input. mine is a post by the run's agent,
+// known by run_agent, so the built-in orchestrator's are its own too.
+func (q *Queries) CatchUp(ctx context.Context, arg CatchUpParams) ([]CatchUpRow, error) {
+	rows, err := q.db.Query(ctx, catchUp, arg.RunID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatchUpRow
+	for rows.Next() {
+		var i CatchUpRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.At,
+			&i.Agent,
+			&i.Who,
+			&i.Text,
+			&i.Mentions,
+			&i.Files,
+			&i.Mine,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const consumeMessages = `-- name: ConsumeMessages :execrows
 WITH taken AS (
     UPDATE messages m SET consumed_by = $1::uuid
@@ -492,4 +613,89 @@ UPDATE messages SET asks = true WHERE id = $1
 func (q *Queries) MarkMessageAsks(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, markMessageAsks, id)
 	return err
+}
+
+const participants = `-- name: Participants :many
+WITH me AS (
+    SELECT r.session_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
+    FROM runs r WHERE r.id = $2::uuid
+), recent AS (
+    SELECT c.session_seq, c.at, c.agent, c.who, c.run_id
+    FROM conversation c
+    WHERE c.session_id = (SELECT r.session_id FROM runs r WHERE r.id = $2::uuid)
+      AND c.session_seq > (SELECT ss.event_seq - $3::bigint FROM runs r JOIN sessions ss ON ss.id = r.session_id
+                           WHERE r.id = $2::uuid)
+), people AS (
+    SELECT 'person'::text AS kind, r.who AS name, false AS mine, max(r.at) AS last
+    FROM recent r
+    WHERE r.agent = '' AND r.who <> ''
+    GROUP BY r.who
+), agents AS (
+    SELECT DISTINCT ON (k.agent) 'agent'::text AS kind, k.name, k.mine, k.last
+    FROM (
+        SELECT run_agent(pr.agent_id, pr.hub, pr.builder) AS agent, r.agent AS name,
+               run_agent(pr.agent_id, pr.hub, pr.builder) IS NOT DISTINCT FROM me.agent AS mine,
+               max(r.at) OVER (PARTITION BY run_agent(pr.agent_id, pr.hub, pr.builder)) AS last, r.at
+        FROM me, recent r
+        JOIN runs pr ON pr.id = r.run_id
+        WHERE r.agent <> ''
+    ) k
+    WHERE k.agent IS NOT NULL
+    ORDER BY k.agent, k.at DESC
+), everyone AS (
+    SELECT kind, name, mine, last FROM people UNION ALL SELECT kind, name, mine, last FROM agents
+), ranked AS (
+    SELECT e.kind, e.name, e.mine, e.last, row_number() OVER (PARTITION BY e.kind ORDER BY e.last DESC, e.name) AS n,
+           count(*) OVER (PARTITION BY e.kind) AS total
+    FROM everyone e
+)
+SELECT kind::text AS kind, name::text AS name, mine::bool AS mine, total::bigint AS total
+FROM ranked
+WHERE n <= $1::int
+ORDER BY kind DESC, last DESC, name
+`
+
+type ParticipantsParams struct {
+	PerKind int32
+	RunID   uuid.UUID
+	Window  int64
+}
+
+type ParticipantsRow struct {
+	Kind  string
+	Name  string
+	Mine  bool
+	Total int64
+}
+
+// Who is in a run's conversation lately: the people who wrote and the agents
+// that posted within its newest window stream numbers (sessions.event_seq is
+// the last given out), each kind newest first, at most per_kind of each.
+// Bounded by a range the session's indexes read, so a long conversation
+// costs what a short one does. An agent is known by run_agent, named as its
+// newest post names it; mine is the run's own agent. total is how many of
+// that kind there are.
+func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]ParticipantsRow, error) {
+	rows, err := q.db.Query(ctx, participants, arg.PerKind, arg.RunID, arg.Window)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ParticipantsRow
+	for rows.Next() {
+		var i ParticipantsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Name,
+			&i.Mine,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

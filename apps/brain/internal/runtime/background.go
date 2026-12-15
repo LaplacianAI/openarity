@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -21,58 +20,50 @@ const maxBackground = 4
 var errBackgroundFull = fmt.Errorf("%d delegates are already working in the background: wait for a report, "+
 	"or ask for this one without background", maxBackground)
 
+// errNoLife is an executor asked to run a delegate in the background with no
+// life of its own to run it on: Job.Register gives a worker's executor one.
+// Without it a delegate would outlive the worker's shutdown unseen.
+var errNoLife = errors.New("this worker cannot run delegates in the background: its executor has no life of its own")
+
 // WaitBackground waits for every delegate this executor runs in the
 // background to stop: each stops once the life it was given ends, its row
 // left running for a resume or the sweep to carry it on.
 func (e *Executor) WaitBackground() { e.background.Wait() }
 
-// startBackground starts d's child in the background: counted and written as
-// any delegate is, under its session's lock, then run in a goroutine of its
-// own, on the executor's life rather than the call's, to the call's deadline,
-// which is the task's. Its parent's call is answered at once with the child
-// as it started; its report reaches the parent as a note (TakeNotes), and
-// its end wakes the parent if it parked to wait for it (wakeForReport).
-func (e *Executor) startBackground(ctx context.Context, d Delegation) (db.Run, error) {
-	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID)}
-
-	id := uuid.New()
-	child, full, busy, err := e.store.StartBackgroundChild(ctx, db.StartChildRunParams{
-		ID: id, ParentID: d.Parent.ID, AgentID: d.Agent.ID, TeamID: d.Parent.TeamID,
-		ParentToolCall: d.CallID + "#" + id.String(), Input: d.Brief, Worker: d.Lineage.Worker,
-		TokenBudget: d.Budget,
-	}, d.Parent.RootRunID, maxTreeRuns, maxBackground)
-	switch {
-	case err != nil:
-		return db.Run{}, fmt.Errorf("starting %s under run %s: %w", d.Agent.Name, d.Parent.ID, err)
-	case full:
-		return db.Run{}, errTreeFull
-	case busy:
-		return db.Run{}, errBackgroundFull
+// waitBackgroundFor is WaitBackground, giving up after within: false is a
+// delegate still stopping, whose last writes may not land; its row is
+// carried on elsewhere all the same.
+func (e *Executor) waitBackgroundFor(within time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		e.background.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(within):
+		return false
 	}
-
-	err = e.note(ctx, d.Parent.ID, d.Lineage.Worker, "delegated", delegatedPayload{
-		CallID: d.CallID, Agent: child.AgentName, RunID: child.ID, Depth: child.Depth, Background: true,
-	})
-	if err != nil {
-		_, failed := e.finish(ctx, child.ID, d.Lineage.Worker, "failed", "", "its parent could not record it: "+err.Error())
-		return db.Run{}, errors.Join(err, failed)
-	}
-
-	e.runInBackground(ctx, child, l)
-	return child, nil
 }
 
 // runInBackground runs child, held by l's worker, in a goroutine of its own
-// to its end or its wait, on the executor's life and to ctx's deadline, the
-// task's; then wakes its parent if it parked for it.
-func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage) {
-	life := e.life
-	if life == nil {
-		life = context.WithoutCancel(ctx)
+// to its end or its wait: on the executor's life rather than the call's, to
+// ctx's deadline, which is the task's. Then it wakes its parent if it parked
+// for it (wakeForReport). Its parent's call was answered with its start; its
+// report reaches the parent as a note (reportNotes).
+func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage) error {
+	if e.life == nil {
+		return errNoLife
 	}
-	runCtx, cancel := context.WithCancel(life)
+	var (
+		runCtx context.Context
+		cancel context.CancelFunc
+	)
 	if until, ok := ctx.Deadline(); ok {
-		runCtx, cancel = context.WithDeadlineCause(life, until, errWallClock)
+		runCtx, cancel = context.WithDeadlineCause(e.life, until, errWallClock)
+	} else {
+		runCtx, cancel = context.WithCancel(e.life)
 	}
 	e.background.Add(1)
 	go func() {
@@ -83,8 +74,9 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 			e.logger.WarnContext(runCtx, "A delegate in the background stopped", "run", child.ID, "err", err)
 			return
 		}
-		e.wakeForReport(context.WithoutCancel(runCtx), child)
+		e.wakeForReport(runCtx, child)
 	}()
+	return nil
 }
 
 // wakeForReport queues child's parent again if it parked to wait for its
@@ -92,10 +84,14 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 // still working reads it as a note at its next request, and one parked for
 // anything else is woken by that; neither is a row here. A child that parked
 // in turn has no report yet: its parent is woken with the rest of its tree.
+// Written as the child's end is, past its life, but never for longer than
+// finishTimeout.
 func (e *Executor) wakeForReport(ctx context.Context, child db.Run) {
 	if child.ParentRunID == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
 	got, err := e.store.GetRun(ctx, child.ID)
 	if err != nil {
 		e.logger.WarnContext(ctx, "A delegate's end was not read; the sweep will wake its parent", "run", child.ID, "err", err)
@@ -104,16 +100,13 @@ func (e *Executor) wakeForReport(ctx context.Context, child db.Run) {
 	if got.FinishedAt == nil {
 		return
 	}
-	woke, err := e.store.WakeForReport(ctx, *child.ParentRunID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return
-	}
+	woke, ok, err := e.store.WakeParked(ctx, *child.ParentRunID)
 	if err != nil {
 		e.logger.WarnContext(ctx, "A parent was not woken for its delegate's report; the sweep will wake it",
 			"run", *child.ParentRunID, "delegate", child.ID, "err", err)
 		return
 	}
-	if e.enqueue == nil {
+	if !ok || e.enqueue == nil {
 		return
 	}
 	if err := e.enqueue(woke.ID, woke.Attempt); err != nil {
@@ -136,8 +129,12 @@ const reportedNote = "A delegate you started in the background (call %s) has fin
 
 // reportNotes takes row's untold reports, each once and in the order they
 // finished, as the notes its loop reads before its next request, each
-// recorded as a reported event as it is taken. Taken is told (q11): a run
-// that fails before its transcript is kept does not read them again.
+// recorded as a reported event as it is taken. Taken is told: a run that
+// fails before its transcript is kept does not read them again. One that
+// cannot record them gives them all back, to be taken again at its next
+// request, rather than lose them: the events are written through the run's
+// recorder, in order with what the run writes, so never in the take's own
+// transaction.
 func (e *Executor) reportNotes(ctx context.Context, row db.Run, worker string) ([]string, error) {
 	reports, err := e.store.TakeUntoldReports(ctx, row.ID)
 	if err != nil {
@@ -151,9 +148,20 @@ func (e *Executor) reportNotes(ctx context.Context, row db.Run, worker string) (
 		}
 		call := startingCall(child)
 		if err := e.note(ctx, row.ID, worker, "reported", reportedPayload{RunID: r.ID, Agent: r.AgentName, CallID: call}); err != nil {
-			return nil, err
+			return nil, errors.Join(err, e.untell(ctx, reports))
 		}
 		notes = append(notes, fmt.Sprintf(reportedNote, call, reportOf(ctx, e.store, child)))
 	}
 	return notes, nil
+}
+
+// untell gives back reports taken and not passed on.
+func (e *Executor) untell(ctx context.Context, reports []db.TakeUntoldReportsRow) error {
+	ids := make([]uuid.UUID, len(reports))
+	for i, r := range reports {
+		ids[i] = r.ID
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
+	return e.store.UntellReports(ctx, ids)
 }

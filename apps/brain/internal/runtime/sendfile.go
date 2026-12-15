@@ -340,7 +340,7 @@ func postsFiles(run db.Run, reach db.GetSessionFileReachRow, maxFile int64) bool
 // read on its stream or whose channel posts files back. A replay holds a
 // stand-in wherever a top-level run might, as it has no channel to ask.
 func (b *Builder) sendFileFor(ctx context.Context, run db.Run, l Lineage, files fileReach) (agent.Tool, bool, error) {
-	if run.ParentRunID != nil {
+	if !isTopLevel(run) {
 		return agent.Tool{}, false, nil
 	}
 	if b.replay {

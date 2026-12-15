@@ -100,9 +100,7 @@ func TestAParkWaitsForABindHoldingItsRunsUser(t *testing.T) {
 func TestAWaitEndedWaitsForABindHoldingItsRunsUser(t *testing.T) {
 	a := waitingIn(t, "member", false)
 	a.answered(t)
-	if _, err := a.raw.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, a.run.ID); err != nil {
-		t.Fatal(err)
-	}
+	storetest.Park(t, a.raw, a.run.ID)
 	var wait uuid.UUID
 	if err := a.raw.QueryRow(t.Context(), `INSERT INTO room_waits (team_id, run_id, root_run_id, session_id, reason, retry_at)
 		VALUES ($1, $2, $2, $3, 'full', now()) RETURNING id`, a.run.TeamID, a.run.ID, a.run.SessionID).Scan(&wait); err != nil {

@@ -31,13 +31,14 @@ type Store interface {
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
-	ListMessagesSinceLastRun(ctx context.Context, arg db.ListMessagesSinceLastRunParams) ([]db.ListMessagesSinceLastRunRow, error)
+	catchUpStore
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
 	StartBackgroundChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (db.Run, bool, bool, error)
-	WakeForReport(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, error)
+	WakeParked(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, bool, error)
 	TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.TakeUntoldReportsRow, error)
+	UntellReports(ctx context.Context, ids []uuid.UUID) error
 	HasSteers(ctx context.Context, session string) (bool, error)
 	InPlaceStore
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
@@ -152,7 +153,8 @@ type Executor struct {
 	quiet *quietBook
 
 	// life is the worker's own context, which delegates in the background
-	// run on (WithLife), and background the goroutines they run in.
+	// run on, given by Job.Register; background is the goroutines they run
+	// in, which the job drains as the worker stops.
 	life       context.Context
 	background sync.WaitGroup
 }
@@ -169,7 +171,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 	// The book reads the executor's clock, so WithClock moves both.
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
 	b.delegates = &DelegateDeps{Store: s, Run: e}
-	b.inPlace = &inPlace{store: s, prompt: e.promptInPlace}
+	b.inPlace = &inPlace{store: s, prompt: e.promptInPlace, logger: logger}
 	b.quiet = e.quiet
 	b.note = e.note
 	b.noteSeq = e.noteSeq
@@ -296,38 +298,67 @@ func (e *Executor) takeUp(ctx context.Context, row db.Run, l Lineage) (db.Run, e
 	return e.held(ctx, row, l)
 }
 
+// Delegate starts d's child and runs it to its end, or to its wait, as one of
+// the parent's own delegates; or, asked for in the background, answers at once
+// with the child as it started, which runs on alone (runInBackground).
 func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
-	if d.Background {
-		return e.startBackground(ctx, d)
+	if d.Background && e.life == nil {
+		return db.Run{}, errNoLife
 	}
+	child, l, err := e.startDelegate(ctx, d)
+	if err != nil {
+		return db.Run{}, err
+	}
+	if !d.Background {
+		return e.held(ctx, child, l)
+	}
+	if err := e.runInBackground(ctx, child, l); err != nil {
+		return db.Run{}, err
+	}
+	return child, nil
+}
+
+// startDelegate writes d's child and the delegated event its parent shows it
+// by. The tree's runs, and its runs in the background, are counted where the
+// child is started, under its session's lock: delegates asked for in one
+// turn start at once, and an earlier count lets them all pass the limit.
+func (e *Executor) startDelegate(ctx context.Context, d Delegation) (db.Run, Lineage, error) {
 	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID)}
 
 	id := uuid.New()
-	// The tree's runs are counted where the child is started, under its
-	// session's lock: delegates asked for in one turn start at once, and an
-	// earlier count lets them all pass the limit.
-	child, full, err := e.store.StartChild(ctx, db.StartChildRunParams{
+	arg := db.StartChildRunParams{
 		ID: id, ParentID: d.Parent.ID, AgentID: d.Agent.ID, TeamID: d.Parent.TeamID,
 		ParentToolCall: d.CallID + "#" + id.String(), Input: d.Brief, Worker: d.Lineage.Worker,
 		TokenBudget: d.Budget,
-	}, d.Parent.RootRunID, maxTreeRuns)
-	if err != nil {
-		return db.Run{}, fmt.Errorf("starting %s under run %s: %w", d.Agent.Name, d.Parent.ID, err)
 	}
-	if full {
-		return db.Run{}, errTreeFull
+	var (
+		child      db.Run
+		full, busy bool
+		err        error
+	)
+	if d.Background {
+		child, full, busy, err = e.store.StartBackgroundChild(ctx, arg, d.Parent.RootRunID, maxTreeRuns, maxBackground)
+	} else {
+		child, full, err = e.store.StartChild(ctx, arg, d.Parent.RootRunID, maxTreeRuns)
+	}
+	switch {
+	case err != nil:
+		return db.Run{}, l, fmt.Errorf("starting %s under run %s: %w", d.Agent.Name, d.Parent.ID, err)
+	case full:
+		return db.Run{}, l, errTreeFull
+	case busy:
+		return db.Run{}, l, errBackgroundFull
 	}
 
 	err = e.note(ctx, d.Parent.ID, d.Lineage.Worker, "delegated", delegatedPayload{
-		CallID: d.CallID, Agent: child.AgentName, RunID: child.ID, Depth: child.Depth,
+		CallID: d.CallID, Agent: child.AgentName, RunID: child.ID, Depth: child.Depth, Background: d.Background,
 	})
 	if err != nil {
 		// Its parent runs, so the session is not idle: nothing to stop.
 		_, failed := e.finish(ctx, child.ID, d.Lineage.Worker, "failed", "", "its parent could not record it: "+err.Error())
-		return db.Run{}, errors.Join(err, failed)
+		return db.Run{}, l, errors.Join(err, failed)
 	}
-
-	return e.held(ctx, child, l)
+	return child, l, nil
 }
 
 // held runs a delegate to its end, or to its wait, and reads what it left:
@@ -390,8 +421,8 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 			}
 			return e.park(ctx, row, l, output, why)
 		}
-		// Only a root hands work to the background (q7).
-		if row.ParentRunID == nil && (awaits.Delegates || awaits.Reported) {
+		// Only a root hands work to the background, so only a root parks for it.
+		if isTopLevel(row) && (awaits.Delegates || awaits.Reported) {
 			return e.parkForDelegates(ctx, row, l, output, false)
 		}
 	}
@@ -454,8 +485,8 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 			return e.store.TakeSteersUnlessCancelled(ctx, db.TakeSteersUnlessCancelledParams{Session: key, RunID: row.ID})
 		},
 	}
-	// Only a root hands work to the background (q7).
-	if row.ParentRunID == nil {
+	// Only a root hands work to the background, so only a root reads reports.
+	if isTopLevel(row) {
 		sessionStore.notes = func(ctx context.Context) ([]string, error) { return e.reportNotes(ctx, row, l.Worker) }
 	}
 	session, err := agent.Open(transcriptOf(row), sessionStore)
@@ -648,15 +679,12 @@ func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineag
 	// report its call's result, or a part of the catch-up when its call
 	// was answered already; what is left running is cut off. One in the
 	// background carries on in the background, and reports as a note.
-	var (
-		reports []string
-		inCalls bool
-	)
-	if msgs, reports, inCalls, err = e.carryOn(ctx, row, msgs, l); err != nil {
+	got, err := e.carryOn(ctx, row, msgs, l)
+	if err != nil {
 		return nil, false, err
 	}
-	told = inCalls
-	if said := caughtUp(append(c.parts, reports...), c.files); len(said) > 0 {
+	msgs, told = got.msgs, got.inCalls
+	if said := caughtUp(append(c.parts, got.reports...), c.files); len(said) > 0 {
 		told = true
 		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
 		// Kept before the reap and the marks: a child carried on to its
@@ -687,7 +715,7 @@ var errNothingNew = errors.New("the run was woken with nothing new to read")
 // when the sweep woke it to carry a lost one on. Such a root waits again
 // without a request its person would hear about.
 func (e *Executor) wokenForNothing(ctx context.Context, row db.Run) (bool, error) {
-	if row.ParentRunID != nil {
+	if !isTopLevel(row) {
 		return false, nil
 	}
 	awaits, err := e.store.RunAwaits(ctx, row.ID)
@@ -714,7 +742,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	if e.quiet == nil || built.saying == nil {
 		return nil, leave
 	}
-	if row.ParentRunID == nil {
+	if isTopLevel(row) {
 		if stepsShown || !modeKnown {
 			return nil, leave
 		}
@@ -722,7 +750,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
 		return nil, leave
 	}
-	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: row.ParentRunID == nil}, leave
+	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: isTopLevel(row)}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its
@@ -806,7 +834,7 @@ type beside struct {
 // startAside starts a root's side answers, when it answers a person and
 // there is a client to ask with.
 func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, lines *softLines) *beside {
-	if e.asides == nil || built.saying == nil || row.ParentRunID != nil {
+	if e.asides == nil || built.saying == nil || !isTopLevel(row) {
 		return nil
 	}
 	client, err := e.asides(e.endpoint)
@@ -1032,9 +1060,15 @@ func runOf(r db.ClaimRunRow) db.Run {
 	}
 }
 
+// isTopLevel is whether a run is the root of its tree: one a person, a
+// channel or a trigger started, not a delegate.
+func isTopLevel(run db.Run) bool {
+	return run.ParentRunID == nil
+}
+
 // streamsText is whether a run's text and reasoning are recorded as they are
 // written: a run a person is waiting on, the builder or any top-level run. A
 // delegated run's are its parent's to report.
 func streamsText(row db.Run) bool {
-	return row.Builder || row.ParentRunID == nil
+	return row.Builder || isTopLevel(row)
 }

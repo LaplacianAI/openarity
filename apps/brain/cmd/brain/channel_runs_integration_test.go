@@ -245,9 +245,11 @@ func TestAnAnswerIsPostedBackToTheChannel(t *testing.T) {
 	if got := hook(t, webhook, ch.ID, ch.SigningSecret, asks("m-1", "Why did the export fail?")); got != http.StatusOK {
 		t.Fatalf("the message was answered %d, want 200", got)
 	}
+	// Until the post arrives and its sender has marked it sent: the channel
+	// has the post a moment before the reply's row says so.
 	deadline := time.Now().Add(90 * time.Second)
 	for {
-		if got, _ := rcv.received(); len(got) > 0 {
+		if got, _ := rcv.received(); len(got) > 0 && b.count(t, `SELECT count(*) FROM replies WHERE status = 'sent'`) > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -255,7 +257,7 @@ func TestAnAnswerIsPostedBackToTheChannel(t *testing.T) {
 			var att int
 			_ = b.raw.QueryRow(t.Context(), `SELECT status, attempts, coalesce(last_error,'') FROM replies`).Scan(&st, &att, &le)
 			_, f := rcv.received()
-			t.Fatalf("no reply reached the channel within 90s: reply %s attempts %d err %q forged %d", st, att, le, f)
+			t.Fatalf("no reply was sent to the channel within 90s: reply %s attempts %d err %q forged %d", st, att, le, f)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

@@ -14,14 +14,19 @@ import (
 
 const cancelPendingApproval = `-- name: CancelPendingApproval :execrows
 UPDATE approvals SET status = 'cancelled', decided_via = 'sweep', decided_at = now()
-WHERE id = $1 AND status = 'pending'
+WHERE id = $1 AND team_id = $2 AND status = 'pending'
 `
+
+type CancelPendingApprovalParams struct {
+	ID     uuid.UUID
+	TeamID uuid.UUID
+}
 
 // A request a run waiting in place for stops waiting for, as it was
 // cancelled or lost its worker: the person is no longer asked. No row: it was
 // answered first.
-func (q *Queries) CancelPendingApproval(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, cancelPendingApproval, id)
+func (q *Queries) CancelPendingApproval(ctx context.Context, arg CancelPendingApprovalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelPendingApproval, arg.ID, arg.TeamID)
 	if err != nil {
 		return 0, err
 	}
@@ -30,11 +35,16 @@ func (q *Queries) CancelPendingApproval(ctx context.Context, id uuid.UUID) (int6
 
 const cancelRunApprovals = `-- name: CancelRunApprovals :many
 UPDATE approvals SET status = 'cancelled', decided_via = 'sweep', decided_at = now()
-WHERE root_run_id = $1 AND status = 'pending'
+WHERE approvals.status = 'pending'
+  AND (approvals.root_run_id = $1::uuid
+       OR approvals.root_run_id IN (SELECT r.id FROM runs r
+                                    WHERE r.root_run_id = $1::uuid AND r.background))
 RETURNING id, team_id, run_id, root_run_id, call_id, tool, class, arguments, summary, status, code, requested_for, decided_by, decided_via, decision_scope, reason, expires_at, decided_at, used_at, created_at, require_other, told_at
 `
 
-// A run that ended, however it ended, leaves nothing to answer.
+// A run that ended, however it ended, leaves nothing to answer: nor do the
+// runs of its tree working in the background, whose requests wait in place
+// under them rather than under it.
 func (q *Queries) CancelRunApprovals(ctx context.Context, rootRunID uuid.UUID) ([]Approval, error) {
 	rows, err := q.db.Query(ctx, cancelRunApprovals, rootRunID)
 	if err != nil {
@@ -321,16 +331,17 @@ func (q *Queries) GetApproval(ctx context.Context, arg GetApprovalParams) (Appro
 }
 
 const getApprovalByCall = `-- name: GetApprovalByCall :one
-SELECT id, team_id, run_id, root_run_id, call_id, tool, class, arguments, summary, status, code, requested_for, decided_by, decided_via, decision_scope, reason, expires_at, decided_at, used_at, created_at, require_other, told_at FROM approvals WHERE run_id = $1 AND call_id = $2
+SELECT id, team_id, run_id, root_run_id, call_id, tool, class, arguments, summary, status, code, requested_for, decided_by, decided_via, decision_scope, reason, expires_at, decided_at, used_at, created_at, require_other, told_at FROM approvals WHERE run_id = $1 AND call_id = $2 AND team_id = $3
 `
 
 type GetApprovalByCallParams struct {
 	RunID  uuid.UUID
 	CallID string
+	TeamID uuid.UUID
 }
 
 func (q *Queries) GetApprovalByCall(ctx context.Context, arg GetApprovalByCallParams) (Approval, error) {
-	row := q.db.QueryRow(ctx, getApprovalByCall, arg.RunID, arg.CallID)
+	row := q.db.QueryRow(ctx, getApprovalByCall, arg.RunID, arg.CallID, arg.TeamID)
 	var i Approval
 	err := row.Scan(
 		&i.ID,
@@ -840,7 +851,9 @@ WHERE a.team_id = $1
   AND (s.kind <> 'direct' OR $2::bool OR s.user_id = $3::uuid)
   AND (COALESCE(cardinality($4::text[]), 0) = 0
    OR a.status = ANY($4::text[]))
-  AND ($5::uuid IS NULL OR a.root_run_id = $5::uuid)
+  AND ($5::uuid IS NULL OR a.root_run_id = $5::uuid
+       OR a.root_run_id IN (SELECT t.id FROM runs t
+                            WHERE t.root_run_id = $5::uuid AND t.background))
   AND (NOT $6::bool
    OR (a.created_at, a.id) < ($7::timestamptz, $8::uuid))
 ORDER BY a.created_at DESC, a.id DESC
@@ -863,7 +876,8 @@ type ListVisibleApprovalsParams struct {
 // whose run they may read, by the rule GetRunVisible keeps (a direct
 // conversation's are its person's, and a moderator's). A request's summary
 // and arguments quote the call, so they reach no further than the run does.
-// Filtered by status, and by the run tree they were asked under.
+// Filtered by status, and by the run tree they were asked under, its runs in
+// the background included, whose requests wait under them.
 func (q *Queries) ListVisibleApprovals(ctx context.Context, arg ListVisibleApprovalsParams) ([]Approval, error) {
 	rows, err := q.db.Query(ctx, listVisibleApprovals,
 		arg.TeamID,

@@ -17,6 +17,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // places is a Places by run, for placing runs in the queue at will: a run
@@ -169,7 +170,7 @@ func (f *execFixture) rootRun(t *testing.T, status string) uuid.UUID {
 	case "running":
 		f.mustExec(t, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now(), started_at = now() WHERE id = $1`, run.ID)
 	case "waiting":
-		f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, run.ID)
+		storetest.Park(t, f.raw, run.ID)
 	case "succeeded":
 		f.mustExec(t, `UPDATE runs SET status = 'succeeded', started_at = now(), finished_at = now() WHERE id = $1`, run.ID)
 	}

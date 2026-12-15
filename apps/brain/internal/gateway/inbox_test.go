@@ -255,10 +255,8 @@ func (f *inboxStore) RequeueAnswered(context.Context, uuid.UUID) (db.RequeueAnsw
 
 // Not parked for delegates: the gateway's own tests park for people, and
 // store tests cover the wake (TestAMessageWakesARunParkedForItsDelegates).
-func (f *inboxStore) LockRunRow(context.Context, uuid.UUID) error { return nil }
-
-func (f *inboxStore) WakeForReport(context.Context, uuid.UUID) (db.WakeForReportRow, error) {
-	return db.WakeForReportRow{}, pgx.ErrNoRows
+func (f *inboxStore) WakeParked(context.Context, uuid.UUID) (db.WakeForReportRow, bool, error) {
+	return db.WakeForReportRow{}, false, nil
 }
 
 func (f *inboxStore) HubCanRun(context.Context, uuid.UUID) (bool, error) {

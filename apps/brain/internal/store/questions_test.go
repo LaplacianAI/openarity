@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 func ask(t *testing.T, s *Store, run uuid.UUID, call, question string) db.InsertQuestionRow {
@@ -79,7 +80,7 @@ func TestARunWaitsOnItsQuestion(t *testing.T) {
 	if got := awaitsOf(t, s, root); !got.Awaits || !got.Person || !got.Question {
 		t.Fatalf("a run that asked = %+v, want it waiting on a question", got)
 	}
-	exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = '`+root.String()+`'`)
+	storetest.Park(t, s.pool, root)
 	if _, err := s.RequeueAnswered(t.Context(), root); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("a run with a question pending was queued: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestARunWaitsOnItsQuestion(t *testing.T) {
 	f2 := newRunFixture(t, s, "ask-awaits-child")
 	parent := mustInsertRun(t, s, inState(f2.root(), "running"))
 	child := mustInsertRun(t, s, inState(f2.child(parent, "call_1#c"), "running"))
-	exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(), waiting_for = 'question' WHERE id = '`+child.String()+`'`)
+	storetest.ParkFor(t, s.pool, child, "question")
 	if got := awaitsOf(t, s, parent); !got.Awaits || !got.Person || !got.Question {
 		t.Fatalf("a child waiting on a question = %+v", got)
 	}
@@ -195,7 +196,7 @@ func TestAQuestionExpiresAndATreeEndingCancelsIt(t *testing.T) {
 	f := newRunFixture(t, s, "ask-expire")
 	root := mustInsertRun(t, s, inState(f.root(), "running"))
 	q := ask(t, s, root, "c1", "Which tag?")
-	exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = '`+root.String()+`'`)
+	storetest.Park(t, s.pool, root)
 
 	if ok, _, err := s.ExpireQuestionOf(t.Context(), q.ID, root); err != nil || ok {
 		t.Fatalf("a question in time expired: %v, %v", ok, err)

@@ -378,7 +378,7 @@ func TestHistoryTellsWhoSpokeByWhoTheyAre(t *testing.T) {
 	}, historyPage, self)
 	want := []string{
 		"asha: hi", "you: before the rename", "researcher (agent): a namesake",
-		" You  (a person): that was me", "Billing (agent) (a person): refund me",
+		"You (a person): that was me", "Billing (agent) (a person): refund me",
 	}
 	if got := pageLines(page); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("history = %q; want %q", got, want)

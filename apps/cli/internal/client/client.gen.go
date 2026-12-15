@@ -2340,7 +2340,7 @@ type Approval struct {
 	// RequireOther A rule wants someone other than `requested_for` to answer.
 	RequireOther bool `json:"require_other" yaml:"require_other"`
 
-	// RootRunID The top-level run its tree waits under.
+	// RootRunID The run that waits for the answer: the top-level run of the tree, or, for a run working in the background, the delegate started in the background it works under, which waits in place.
 	RootRunID openapi_types.UUID `json:"root_run_id" yaml:"root_run_id"`
 
 	// RunID The run that asked, which may be a delegate's.

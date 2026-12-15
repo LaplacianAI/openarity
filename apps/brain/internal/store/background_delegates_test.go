@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // validateBackgroundDelegates is
@@ -50,11 +52,20 @@ func parentWithAgent(t *testing.T, s *Store) (db.Run, uuid.UUID) {
 func parkForDelegates(t *testing.T, s *Store, id uuid.UUID) int64 {
 	t.Helper()
 
-	n, err := s.ParkForDelegates(t.Context(), db.ParkForDelegatesParams{ID: id, Worker: "w1", Said: ptr("I'll wait for the clerk.")})
+	n, err := parkLocked(t.Context(), s, db.ParkForDelegatesParams{ID: id, Worker: "w1", Said: ptr("I'll wait for the clerk.")})
 	if err != nil {
-		t.Fatalf("ParkForDelegates: %v", err)
+		t.Fatalf("ParkForDelegatesLocked: %v", err)
 	}
 	return n
+}
+
+// parkLocked parks as the runtime does, in a transaction of its own.
+func parkLocked(ctx context.Context, s *Store, arg db.ParkForDelegatesParams) (n int64, err error) {
+	err = s.InTx(ctx, func(q *db.Queries) error {
+		n, err = q.ParkForDelegatesLocked(ctx, arg)
+		return err
+	})
+	return n, err
 }
 
 // A delegate is in the background only when started so, and says so on its
@@ -354,7 +365,7 @@ func TestARunParksForItsDelegatesOnlyWhenItHasNothingToRead(t *testing.T) {
 			root, clerk := parentWithAgent(t, s)
 			c.setUp(t, s, root, clerk)
 
-			n, err := s.ParkForDelegates(t.Context(), db.ParkForDelegatesParams{ID: root.ID, Worker: c.by})
+			n, err := parkLocked(t.Context(), s, db.ParkForDelegatesParams{ID: root.ID, Worker: c.by})
 			if err != nil || n != 0 {
 				t.Errorf("ParkForDelegates: %d rows, %v; want none", n, err)
 			}
@@ -374,8 +385,8 @@ func TestOnlyARunParkedForItsDelegatesIsWoken(t *testing.T) {
 	s := queryStore(t)
 	root, clerk := parentWithAgent(t, s)
 	backgroundChild(t, s, root, clerk, "c1")
-	if _, err := s.WakeForReport(t.Context(), root.ID); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("waking a running run: %v, want no row", err)
+	if _, ok, err := s.WakeParked(t.Context(), root.ID); ok || err != nil {
+		t.Errorf("waking a running run: %v, %v; want not woken", ok, err)
 	}
 	if n := parkForDelegates(t, s, root.ID); n != 1 {
 		t.Fatalf("parked %d rows, want 1", n)
@@ -383,9 +394,9 @@ func TestOnlyARunParkedForItsDelegatesIsWoken(t *testing.T) {
 	age(t, s, root.ID, "waiting_since", 120)
 	before := statusOf(t, s, root.ID)
 
-	woke, err := s.WakeForReport(t.Context(), root.ID)
-	if err != nil {
-		t.Fatalf("WakeForReport: %v", err)
+	woke, ok, err := s.WakeParked(t.Context(), root.ID)
+	if err != nil || !ok {
+		t.Fatalf("WakeParked: %v, %v", ok, err)
 	}
 	got := statusOf(t, s, root.ID)
 	if got.Status != "queued" || woke.Attempt != before.Attempt+1 || got.WaitingFor != nil || got.WaitingSince != nil {
@@ -395,8 +406,8 @@ func TestOnlyARunParkedForItsDelegatesIsWoken(t *testing.T) {
 	if got.WaitedSeconds != before.WaitedSeconds {
 		t.Errorf("waited_seconds went from %d to %d; a wait for delegates is the task's own time", before.WaitedSeconds, got.WaitedSeconds)
 	}
-	if _, err := s.WakeForReport(t.Context(), root.ID); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("waking a run already woken: %v, want no row", err)
+	if _, ok, err := s.WakeParked(t.Context(), root.ID); ok || err != nil {
+		t.Errorf("waking a run already woken: %v, %v; want not woken", ok, err)
 	}
 	if again := statusOf(t, s, root.ID); again.Attempt != woke.Attempt {
 		t.Errorf("a second wake moved the attempt from %d to %d", woke.Attempt, again.Attempt)
@@ -406,8 +417,8 @@ func TestOnlyARunParkedForItsDelegatesIsWoken(t *testing.T) {
 	if n, err := s.ParkRun(t.Context(), db.ParkRunParams{ID: other.ID, Worker: "w1", WaitingFor: "approval"}); err != nil || n != 1 {
 		t.Fatalf("ParkRun: %d, %v", n, err)
 	}
-	if _, err := s.WakeForReport(t.Context(), other.ID); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("waking a run parked for a person: %v, want no row", err)
+	if _, ok, err := s.WakeParked(t.Context(), other.ID); ok || err != nil {
+		t.Errorf("waking a run parked for a person: %v, %v; want not woken", ok, err)
 	}
 }
 
@@ -547,8 +558,7 @@ func TestARunParkedWithNothingToWakeItIsListed(t *testing.T) {
 		root, _ := parentWithAgent(t, s)
 		// No park leaves this: ParkForDelegates needs one at work. Set by
 		// hand, to pin that the sweep still wakes it.
-		exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-			waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+		storetest.ParkFor(t, s.pool, root.ID, "delegates")
 
 		ids, err := s.ListParkedWithLostDelegates(t.Context(), 60)
 		if err != nil {
@@ -596,8 +606,8 @@ func TestAReportNeverWaitsForAParentParkedPastIt(t *testing.T) {
 		go func() {
 			defer done.Done()
 			start.Wait()
-			if _, err := s.ParkForDelegates(t.Context(), db.ParkForDelegatesParams{ID: root.ID, Worker: "w1"}); err != nil {
-				t.Errorf("ParkForDelegates: %v", err)
+			if _, err := parkLocked(t.Context(), s, db.ParkForDelegatesParams{ID: root.ID, Worker: "w1"}); err != nil {
+				t.Errorf("ParkForDelegatesLocked: %v", err)
 			}
 		}()
 		go func() {
@@ -607,8 +617,8 @@ func TestAReportNeverWaitsForAParentParkedPastIt(t *testing.T) {
 				t.Errorf("FinishRun: %d, %v", n, err)
 				return
 			}
-			if _, err := s.WakeForReport(t.Context(), root.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				t.Errorf("WakeForReport: %v", err)
+			if _, _, err := s.WakeParked(t.Context(), root.ID); err != nil {
+				t.Errorf("WakeParked: %v", err)
 			}
 		}()
 		start.Done()
@@ -713,17 +723,14 @@ func TestAWakeDuringAParkWaitsForItAndWakesTheRun(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(t.Context()) }()
 	q := db.New(tx)
-	if err := q.LockRunRow(t.Context(), root.ID); err != nil {
-		t.Fatalf("LockRunRow: %v", err)
-	}
-	if n, err := q.ParkForDelegates(t.Context(), db.ParkForDelegatesParams{ID: root.ID, Worker: "w1"}); err != nil || n != 1 {
-		t.Fatalf("ParkForDelegates: %d, %v", n, err)
+	if n, err := q.ParkForDelegatesLocked(t.Context(), db.ParkForDelegatesParams{ID: root.ID, Worker: "w1"}); err != nil || n != 1 {
+		t.Fatalf("ParkForDelegatesLocked: %d, %v", n, err)
 	}
 	finishAs(t, s, child.ID, "succeeded")
 
 	woke := make(chan error, 1)
 	go func() {
-		_, err := s.WakeForReport(t.Context(), root.ID)
+		_, _, err := s.WakeParked(t.Context(), root.ID)
 		woke <- err
 	}()
 	// The wake is seen waiting on a lock before the park commits; one that
@@ -746,7 +753,7 @@ func TestAWakeDuringAParkWaitsForItAndWakesTheRun(t *testing.T) {
 		t.Fatalf("commit the park: %v", err)
 	}
 	if err := <-woke; err != nil {
-		t.Fatalf("WakeForReport: %v", err)
+		t.Fatalf("WakeParked: %v", err)
 	}
 	if got := statusOf(t, s, root.ID); got.Status != "queued" {
 		t.Errorf("the run is %s after the wake, want queued", got.Status)
@@ -754,8 +761,12 @@ func TestAWakeDuringAParkWaitsForItAndWakesTheRun(t *testing.T) {
 }
 
 // validateBackgroundEvents is
-// 20261231091300_validate_background_events.sql.
-const validateBackgroundEvents = 20261231091300
+// 20261231091400_validate_background_events.sql.
+const validateBackgroundEvents = 20261231091400
+
+// runSteerKey is 20261231091200_run_steer_key.sql, the one before the
+// background events.
+const runSteerKey = 20261231091200
 
 // A background delegate counts against its tree's runs and against its
 // root's background ones, under one lock: at the limit it is refused, busy,
@@ -944,17 +955,83 @@ func TestARequestTakenBackIsCancelledUnlessAnswered(t *testing.T) {
 	pending, answered := ask("c1"), ask("c2")
 	exec(t, s, `UPDATE approvals SET status = 'denied', decided_at = now(), decided_via = 'dashboard' WHERE id = $1`, answered.ID)
 
+	// Another team's id for it is a request not there: nothing changes, and
+	// the query holds to that on its own, not only the read before it.
+	if n, err := s.CancelPendingApproval(t.Context(), pending.ID, uuid.New()); err != nil || n != 0 {
+		t.Errorf("CancelPendingApproval under another team = %d, %v; want 0", n, err)
+	}
+	if n, err := s.Queries.CancelPendingApproval(t.Context(), db.CancelPendingApprovalParams{ID: pending.ID, TeamID: uuid.New()}); err != nil || n != 0 {
+		t.Errorf("the query under another team = %d, %v; want 0", n, err)
+	}
 	for _, c := range []struct {
-		a    db.Approval
-		n    int64
-		want string
-	}{{pending, 1, "cancelled"}, {answered, 0, "denied"}} {
-		n, err := s.CancelPendingApproval(t.Context(), c.a.ID)
+		a      db.Approval
+		n      int64
+		want   string
+		closed int
+	}{{pending, 1, "cancelled", 1}, {answered, 0, "denied", 0}} {
+		n, err := s.CancelPendingApproval(t.Context(), c.a.ID, root.TeamID)
 		if err != nil || n != c.n {
 			t.Errorf("CancelPendingApproval(%s) = %d, %v; want %d", c.a.CallID, n, err, c.n)
 		}
 		if got := scalar[string](t, s, `SELECT status FROM approvals WHERE id = $1`, c.a.ID); got != c.want {
 			t.Errorf("%s is %s, want %s", c.a.CallID, got, c.want)
+		}
+		// Its end is said where it was asked, so the prompt closes.
+		if got := scalar[int](t, s, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'approval_decided'
+			AND payload->>'approval_id' = $2::text`, bg.ID, c.a.ID); got != c.closed {
+			t.Errorf("%s has %d approval_decided event(s), want %d", c.a.CallID, got, c.closed)
+		}
+	}
+}
+
+// A request waiting in place under a background delegate belongs to its
+// tree as the root's own do: listed with the tree, and taken back, its
+// prompt closed, when the root ends however it ends, as when it fails or
+// runs out of time with the delegate still waiting.
+func TestARootsEndTakesBackItsBackgroundDelegatesRequests(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	bg := backgroundChild(t, s, root, clerk, "c1")
+	other, _ := parentWithAgent(t, s)
+	ask := func(run, under db.Run, call, code string) db.Approval {
+		t.Helper()
+		a, err := s.InsertApproval(t.Context(), db.InsertApprovalParams{
+			TeamID: run.TeamID, RunID: run.ID, RootRunID: under.ID, CallID: call, Tool: "mail__send",
+			Class: "write", Arguments: []byte(`{}`), Summary: "to: a", Code: code, ExpiresAt: time.Now().Add(time.Hour),
+		})
+		if err != nil {
+			t.Fatalf("InsertApproval: %v", err)
+		}
+		return a
+	}
+	inPlace, own, elsewhere := ask(bg, bg, "c1", "K3FA"), ask(root, root, "c2", "K3FB"), ask(other, other, "c3", "K3FC")
+
+	listed, err := s.ListVisibleApprovals(t.Context(), db.ListVisibleApprovalsParams{
+		TeamID: root.TeamID, Moderator: true, RootRunID: &root.ID, PageSize: 10,
+	})
+	if err != nil {
+		t.Fatalf("ListVisibleApprovals: %v", err)
+	}
+	if len(listed) != 2 {
+		t.Errorf("the tree lists %d requests, want its own and its background delegate's", len(listed))
+	}
+
+	if err := s.InTx(t.Context(), func(q *db.Queries) error { return endApprovals(t.Context(), q, root.ID) }); err != nil {
+		t.Fatalf("endApprovals: %v", err)
+	}
+	for _, c := range []struct {
+		a      db.Approval
+		want   string
+		closed int
+	}{{inPlace, "cancelled", 1}, {own, "cancelled", 1}, {elsewhere, "pending", 0}} {
+		if got := scalar[string](t, s, `SELECT status FROM approvals WHERE id = $1`, c.a.ID); got != c.want {
+			t.Errorf("%s is %s, want %s", c.a.CallID, got, c.want)
+		}
+		if got := scalar[int](t, s, `SELECT count(*) FROM run_events WHERE kind = 'approval_decided'
+			AND payload->>'approval_id' = $1::text`, c.a.ID); got != c.closed {
+			t.Errorf("%s has %d approval_decided event(s), want %d", c.a.CallID, got, c.closed)
 		}
 	}
 }
@@ -976,8 +1053,8 @@ func TestBackgroundEventsMigrateAndRollBack(t *testing.T) {
 		exec(t, s, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, '{}')`, run, i+1, kind)
 	}
 
-	if _, err := p.DownTo(t.Context(), validateBackgroundDelegates); err != nil {
-		t.Fatalf("DownTo(%d): %v", validateBackgroundDelegates, err)
+	if _, err := p.DownTo(t.Context(), runSteerKey); err != nil {
+		t.Fatalf("DownTo(%d): %v", runSteerKey, err)
 	}
 	if got := scalar[int](t, s, `SELECT count(*) FROM run_events WHERE run_id = $1`, run); got != 1 {
 		t.Errorf("%d events left, want only started", got)

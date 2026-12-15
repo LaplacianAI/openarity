@@ -108,7 +108,7 @@ func (q *Queries) AddRunUsage(ctx context.Context, arg AddRunUsageParams) (int64
 
 const addSteer = `-- name: AddSteer :exec
 INSERT INTO agent_steers (session, text)
-SELECT coalesce(r.transcript, r.id::text), $1 FROM runs r WHERE r.id = $2::uuid
+SELECT run_steer_key(r.transcript, r.id), $1 FROM runs r WHERE r.id = $2::uuid
 `
 
 type AddSteerParams struct {
@@ -118,8 +118,8 @@ type AddSteerParams struct {
 
 // A message for a run that is already working, under the transcript its loop
 // takes steers from before every request: the session's, or a run from before
-// shared transcripts its own id. Every steer query keys a run so,
-// coalesce(transcript, id::text): keep them in step.
+// shared transcripts its own id. Every steer query keys a run so, by
+// run_steer_key, as the loop does by transcriptOf (internal/runtime).
 func (q *Queries) AddSteer(ctx context.Context, arg AddSteerParams) error {
 	_, err := q.db.Exec(ctx, addSteer, arg.Text, arg.RunID)
 	return err
@@ -259,7 +259,7 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 const annotateSteers = `-- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || $1::text
 WHERE id = ANY($2::bigint[])
-  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $3::uuid)
+  AND session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = $3::uuid)
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = $3::uuid AND c.cancel_requested_at IS NOT NULL)
 `
 
@@ -739,7 +739,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 
 const deleteTreeSteers = `-- name: DeleteTreeSteers :exec
 DELETE FROM agent_steers
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r
                   WHERE r.root_run_id = $1::uuid)
   AND ($2::timestamptz IS NULL OR created_at <= $2::timestamptz)
 `
@@ -916,10 +916,10 @@ WITH RECURSIVE below AS (
     UNION ALL
     SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
 ), target AS (
-    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = $4::uuid
+    SELECT run_steer_key(transcript, id) AS session FROM runs WHERE id = $4::uuid
 )
 UPDATE agent_steers SET session = (SELECT session FROM target)
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id
+WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r JOIN below b ON b.id = r.id
                   WHERE $1::uuid[] IS NULL OR r.id = ANY($1::uuid[]))
   AND session <> (SELECT session FROM target)
 `
@@ -938,9 +938,8 @@ type HandSteersUpParams struct {
 // parent; a root that ends takes its delegates'; a reap hands the reaped
 // runs' to the run carrying on. A message sent to the run doing the work is
 // so never lost to that run ending first, and keeps its place: the steer
-// keeps its id. The key is AddSteer's, coalesce(transcript, id::text); a
-// delegate has no transcript of its own, so its key is its id, never its
-// root's.
+// keeps its id. The key is run_steer_key, as AddSteer's is; a delegate has
+// no transcript of its own, so its key is its id, never its root's.
 func (q *Queries) HandSteersUp(ctx context.Context, arg HandSteersUpParams) error {
 	_, err := q.db.Exec(ctx, handSteersUp,
 		arg.OnlyIds,
@@ -1019,80 +1018,6 @@ func (q *Queries) IdleSessionOf(ctx context.Context, id uuid.UUID) (IdleSessionO
 	var i IdleSessionOfRow
 	err := row.Scan(&i.SessionID, &i.TeamID)
 	return i, err
-}
-
-const listMessagesSinceLastRun = `-- name: ListMessagesSinceLastRun :many
-SELECT m.text, m.received_at AS at,
-       coalesce(nullif(m.sender_name, ''), u.email, '')::text AS author,
-       m.mentions
-FROM messages m
-LEFT JOIN users u ON u.id = m.user_id
-WHERE m.session_id = $1::uuid
-  AND m.received_at < $2::timestamptz
-  AND NOT m.answer
-  AND m.id IS DISTINCT FROM $3::uuid
-  AND m.received_at > coalesce((
-        SELECT coalesce(p.finished_at, p.created_at) FROM runs p
-        WHERE p.session_id = $1::uuid AND p.parent_run_id IS NULL
-          AND p.id <> $4::uuid AND p.created_at < $2::timestamptz
-          AND p.transcript IS NOT DISTINCT FROM
-              (SELECT c.transcript FROM runs c WHERE c.id = $4::uuid)
-        ORDER BY p.created_at DESC LIMIT 1), '-infinity'::timestamptz)
-ORDER BY m.received_at DESC
-LIMIT $5::int
-`
-
-type ListMessagesSinceLastRunParams struct {
-	SessionID  uuid.UUID
-	Before     time.Time
-	OwnMessage *uuid.UUID
-	RunID      uuid.UUID
-	Turns      int32
-}
-
-type ListMessagesSinceLastRunRow struct {
-	Text     string
-	At       time.Time
-	Author   string
-	Mentions []byte
-}
-
-// What a session's people said since the previous top-level run on this run's
-// transcript finished, for this one: every message but one read as an answer
-// (a tap, or a typed reply to an approval request) and this run's own, which
-// is its input. A typed answer to a run's question is not one of those: it
-// stays. In a group most of them started no run at all. Another agent's run
-// does not cut it short, since what that one read is in its transcript, not
-// in this one. Newest first, at most turns; with no previous run, the latest.
-func (q *Queries) ListMessagesSinceLastRun(ctx context.Context, arg ListMessagesSinceLastRunParams) ([]ListMessagesSinceLastRunRow, error) {
-	rows, err := q.db.Query(ctx, listMessagesSinceLastRun,
-		arg.SessionID,
-		arg.Before,
-		arg.OwnMessage,
-		arg.RunID,
-		arg.Turns,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListMessagesSinceLastRunRow
-	for rows.Next() {
-		var i ListMessagesSinceLastRunRow
-		if err := rows.Scan(
-			&i.Text,
-			&i.At,
-			&i.Author,
-			&i.Mentions,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listOrphanedChildren = `-- name: ListOrphanedChildren :many
@@ -1638,11 +1563,12 @@ type ParkForDelegatesParams struct {
 // A run whose turn ended with a background child still at work parks to wait
 // for it, holding no worker. Not when a background child has finished and its
 // report is untold, as the run reads that instead, nor once none is at work:
-// no row either way, and the caller carries on. A background child waiting on
-// a person is not at work here: the tree awaits that person (RunAwaits.awaits)
-// and parks for them instead, and their answer queues the root again
-// (RequeueAnswered). Store.ParkForDelegates and
-// Store.WakeForReport each lock the run's row first (LockRunRow), so a park
+// no row either way, and the caller carries on. A background child waiting
+// in place for a person's approval is at work here: it runs on, beating, and
+// only its call waits. One parked for sandbox room is not: the tree awaits
+// the room (RunAwaits.awaits) and parks for it instead, and the room's end
+// queues the root again (RequeueAnswered). Queries.ParkForDelegatesLocked and
+// Queries.WakeParked each lock the run's row first (LockRunRow), so a park
 // and the wake of a child that finished meanwhile never miss each other.
 func (q *Queries) ParkForDelegates(ctx context.Context, arg ParkForDelegatesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, parkForDelegates, arg.Said, arg.ID, arg.Worker)
@@ -1903,8 +1829,8 @@ type RequeueAnsweredRow struct {
 // next attempt: a finished DBOS workflow id never runs again, so each resume
 // is a workflow of its own. The time spent waiting for a person is not the
 // run's. A root parked for its background children is woken too, with no
-// guard against it: a background child waiting on a person has no other wake
-// than this one on its root, whose resume carries the child on and parks
+// guard against it: a background child parked for sandbox room has no other
+// wake than this one on its root, whose resume carries the child on and parks
 // again if it must. That wait stays the task's, as WakeForReport keeps it.
 func (q *Queries) RequeueAnswered(ctx context.Context, id uuid.UUID) (RequeueAnsweredRow, error) {
 	row := q.db.QueryRow(ctx, requeueAnswered, id)
@@ -2090,7 +2016,7 @@ WITH RECURSIVE path AS (
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
 INSERT INTO agent_steers (session, text)
-SELECT coalesce(r.transcript, r.id::text), $1 FROM runs r
+SELECT run_steer_key(r.transcript, r.id), $1 FROM runs r
 WHERE r.id = (SELECT id FROM path ORDER BY lvl DESC LIMIT 1)
 RETURNING session
 `
@@ -2128,7 +2054,7 @@ func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, e
 const takeLeftoverSteers = `-- name: TakeLeftoverSteers :many
 WITH gone AS (
     DELETE FROM agent_steers
-    WHERE session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = $1::uuid)
+    WHERE session = (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.id = $1::uuid)
     RETURNING id, text, created_at
 )
 SELECT text, created_at FROM gone ORDER BY id
@@ -2364,7 +2290,7 @@ const unannotateSteers = `-- name: UnannotateSteers :execrows
 UPDATE agent_steers SET text = left(text, length(text) - length($1::text))
 WHERE id = ANY($2::bigint[])
   AND right(text, length($1::text)) = $1::text
-  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $3::uuid)
+  AND session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = $3::uuid)
 `
 
 type UnannotateSteersParams struct {
@@ -2374,7 +2300,10 @@ type UnannotateSteersParams struct {
 }
 
 // AnnotateSteers undone, for an answer not sent: only where the text still
-// ends with the suffix.
+// ends with the suffix. No cancel guard, unlike AnnotateSteers: a cancel
+// between the marks and the sending only flags a running root, and what was
+// marked waits for the run after it, which must read it as it was sent. A
+// message taken or dropped since is no row, so there is nothing to undo.
 func (q *Queries) UnannotateSteers(ctx context.Context, arg UnannotateSteersParams) (int64, error) {
 	result, err := q.db.Exec(ctx, unannotateSteers, arg.Suffix, arg.Ids, arg.RootID)
 	if err != nil {
@@ -2388,11 +2317,11 @@ SELECT st.id, st.text,
        -- The run that reads it: the one its key is, by depth first, as a
        -- root's key is the session's and its delegates' their own ids.
        (SELECT r.id FROM runs r
-        WHERE r.root_run_id = $1::uuid AND coalesce(r.transcript, r.id::text) = st.session
+        WHERE r.root_run_id = $1::uuid AND run_steer_key(r.transcript, r.id) = st.session
         ORDER BY r.depth, r.created_at, r.id
         LIMIT 1)::uuid AS owner
 FROM agent_steers st
-WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = $1::uuid)
+WHERE st.session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = $1::uuid)
   AND st.id > $2::bigint
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = $1::uuid AND c.cancel_requested_at IS NOT NULL)
 ORDER BY st.id
@@ -2438,6 +2367,16 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 	return items, nil
 }
 
+const untellReports = `-- name: UntellReports :exec
+UPDATE runs SET told_at = NULL WHERE id = ANY($1::uuid[]) AND background
+`
+
+// Reports taken and then not passed on, given back to be taken again.
+func (q *Queries) UntellReports(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, untellReports, ids)
+	return err
+}
+
 const wakeForReport = `-- name: WakeForReport :one
 UPDATE runs SET status = 'queued', attempt = attempt + 1, waiting_since = NULL, waiting_for = NULL
 WHERE id = $1::uuid AND status = 'waiting' AND waiting_for = 'delegates'
@@ -2454,7 +2393,7 @@ type WakeForReportRow struct {
 // waited stays the task's, as its children worked through it. No row: the run
 // is not parked for its children, as one still running reads the report at
 // its next request, and one already woken has nothing to wake. Called through
-// Store.WakeForReport, which locks the row first.
+// Queries.WakeParked, which locks the row first.
 func (q *Queries) WakeForReport(ctx context.Context, id uuid.UUID) (WakeForReportRow, error) {
 	row := q.db.QueryRow(ctx, wakeForReport, id)
 	var i WakeForReportRow

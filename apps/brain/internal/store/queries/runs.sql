@@ -297,11 +297,11 @@ LIMIT 1;
 
 -- A message for a run that is already working, under the transcript its loop
 -- takes steers from before every request: the session's, or a run from before
--- shared transcripts its own id. Every steer query keys a run so,
--- coalesce(transcript, id::text): keep them in step.
+-- shared transcripts its own id. Every steer query keys a run so, by
+-- run_steer_key, as the loop does by transcriptOf (internal/runtime).
 -- name: AddSteer :exec
 INSERT INTO agent_steers (session, text)
-SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
+SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
 
 -- A person's message for a tree at work, left for the run doing the work
 -- now: down from the root while a run has exactly one running child, so a
@@ -331,7 +331,7 @@ WITH RECURSIVE path AS (
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
 INSERT INTO agent_steers (session, text)
-SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r
+SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r
 WHERE r.id = (SELECT id FROM path ORDER BY lvl DESC LIMIT 1)
 RETURNING session;
 
@@ -342,9 +342,8 @@ RETURNING session;
 -- parent; a root that ends takes its delegates'; a reap hands the reaped
 -- runs' to the run carrying on. A message sent to the run doing the work is
 -- so never lost to that run ending first, and keeps its place: the steer
--- keeps its id. The key is AddSteer's, coalesce(transcript, id::text); a
--- delegate has no transcript of its own, so its key is its id, never its
--- root's.
+-- keeps its id. The key is run_steer_key, as AddSteer's is; a delegate has
+-- no transcript of its own, so its key is its id, never its root's.
 -- name: HandSteersUp :exec
 WITH RECURSIVE below AS (
     SELECT id FROM runs
@@ -353,10 +352,10 @@ WITH RECURSIVE below AS (
     UNION ALL
     SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
 ), target AS (
-    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = sqlc.arg('to_id')::uuid
+    SELECT run_steer_key(transcript, id) AS session FROM runs WHERE id = sqlc.arg('to_id')::uuid
 )
 UPDATE agent_steers SET session = (SELECT session FROM target)
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id
+WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r JOIN below b ON b.id = r.id
                   WHERE sqlc.narg('only_ids')::uuid[] IS NULL OR r.id = ANY(sqlc.narg('only_ids')::uuid[]))
   AND session <> (SELECT session FROM target);
 
@@ -367,7 +366,7 @@ WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN bel
 -- that answers it next; no up_to drops them all.
 -- name: DeleteTreeSteers :exec
 DELETE FROM agent_steers
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r
                   WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND (sqlc.narg('up_to')::timestamptz IS NULL OR created_at <= sqlc.narg('up_to')::timestamptz);
 
@@ -409,11 +408,11 @@ SELECT st.id, st.text,
        -- The run that reads it: the one its key is, by depth first, as a
        -- root's key is the session's and its delegates' their own ids.
        (SELECT r.id FROM runs r
-        WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND coalesce(r.transcript, r.id::text) = st.session
+        WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND run_steer_key(r.transcript, r.id) = st.session
         ORDER BY r.depth, r.created_at, r.id
         LIMIT 1)::uuid AS owner
 FROM agent_steers st
-WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
+WHERE st.session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND st.id > sqlc.arg('after')::bigint
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL)
 ORDER BY st.id;
@@ -426,16 +425,19 @@ ORDER BY st.id;
 -- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || sqlc.arg('suffix')::text
 WHERE id = ANY(sqlc.arg('ids')::bigint[])
-  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
+  AND session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL);
 
 -- AnnotateSteers undone, for an answer not sent: only where the text still
--- ends with the suffix.
+-- ends with the suffix. No cancel guard, unlike AnnotateSteers: a cancel
+-- between the marks and the sending only flags a running root, and what was
+-- marked waits for the run after it, which must read it as it was sent. A
+-- message taken or dropped since is no row, so there is nothing to undo.
 -- name: UnannotateSteers :execrows
 UPDATE agent_steers SET text = left(text, length(text) - length(sqlc.arg('suffix')::text))
 WHERE id = ANY(sqlc.arg('ids')::bigint[])
   AND right(text, length(sqlc.arg('suffix')::text)) = sqlc.arg('suffix')::text
-  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
+  AND session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
 
 -- Steers written after the run's last request, which nothing will ever read.
 -- Deleted as they are returned, oldest first, so they are answered once. Only
@@ -444,7 +446,7 @@ WHERE id = ANY(sqlc.arg('ids')::bigint[])
 -- name: TakeLeftoverSteers :many
 WITH gone AS (
     DELETE FROM agent_steers
-    WHERE session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
+    WHERE session = (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
     RETURNING id, text, created_at
 )
 SELECT text, created_at FROM gone ORDER BY id;
@@ -468,33 +470,6 @@ RETURNING *;
 -- name: SetTranscriptFrom :exec
 UPDATE runs SET transcript_from = sqlc.arg('position')::int
 WHERE id = sqlc.arg('id')::uuid AND transcript_from IS NULL;
-
--- What a session's people said since the previous top-level run on this run's
--- transcript finished, for this one: every message but one read as an answer
--- (a tap, or a typed reply to an approval request) and this run's own, which
--- is its input. A typed answer to a run's question is not one of those: it
--- stays. In a group most of them started no run at all. Another agent's run
--- does not cut it short, since what that one read is in its transcript, not
--- in this one. Newest first, at most turns; with no previous run, the latest.
--- name: ListMessagesSinceLastRun :many
-SELECT m.text, m.received_at AS at,
-       coalesce(nullif(m.sender_name, ''), u.email, '')::text AS author,
-       m.mentions
-FROM messages m
-LEFT JOIN users u ON u.id = m.user_id
-WHERE m.session_id = sqlc.arg('session_id')::uuid
-  AND m.received_at < sqlc.arg('before')::timestamptz
-  AND NOT m.answer
-  AND m.id IS DISTINCT FROM sqlc.narg('own_message')::uuid
-  AND m.received_at > coalesce((
-        SELECT coalesce(p.finished_at, p.created_at) FROM runs p
-        WHERE p.session_id = sqlc.arg('session_id')::uuid AND p.parent_run_id IS NULL
-          AND p.id <> sqlc.arg('run_id')::uuid AND p.created_at < sqlc.arg('before')::timestamptz
-          AND p.transcript IS NOT DISTINCT FROM
-              (SELECT c.transcript FROM runs c WHERE c.id = sqlc.arg('run_id')::uuid)
-        ORDER BY p.created_at DESC LIMIT 1), '-infinity'::timestamptz)
-ORDER BY m.received_at DESC
-LIMIT sqlc.arg('turns')::int;
 
 -- Whether the team's hub can run: a hub agent that still exists, or a model
 -- for the built-in orchestrator. The same rule the runtime fails a run on, so
@@ -618,11 +593,12 @@ SELECT 1 FROM runs WHERE id = sqlc.arg('id')::uuid FOR NO KEY UPDATE;
 -- A run whose turn ended with a background child still at work parks to wait
 -- for it, holding no worker. Not when a background child has finished and its
 -- report is untold, as the run reads that instead, nor once none is at work:
--- no row either way, and the caller carries on. A background child waiting on
--- a person is not at work here: the tree awaits that person (RunAwaits.awaits)
--- and parks for them instead, and their answer queues the root again
--- (RequeueAnswered). Store.ParkForDelegates and
--- Store.WakeForReport each lock the run's row first (LockRunRow), so a park
+-- no row either way, and the caller carries on. A background child waiting
+-- in place for a person's approval is at work here: it runs on, beating, and
+-- only its call waits. One parked for sandbox room is not: the tree awaits
+-- the room (RunAwaits.awaits) and parks for it instead, and the room's end
+-- queues the root again (RequeueAnswered). Queries.ParkForDelegatesLocked and
+-- Queries.WakeParked each lock the run's row first (LockRunRow), so a park
 -- and the wake of a child that finished meanwhile never miss each other.
 -- name: ParkForDelegates :execrows
 UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(),
@@ -638,7 +614,7 @@ WHERE id = sqlc.arg('id')::uuid AND worker = sqlc.arg('worker')::text AND status
 -- waited stays the task's, as its children worked through it. No row: the run
 -- is not parked for its children, as one still running reads the report at
 -- its next request, and one already woken has nothing to wake. Called through
--- Store.WakeForReport, which locks the row first.
+-- Queries.WakeParked, which locks the row first.
 -- name: WakeForReport :one
 UPDATE runs SET status = 'queued', attempt = attempt + 1, waiting_since = NULL, waiting_for = NULL
 WHERE id = sqlc.arg('id')::uuid AND status = 'waiting' AND waiting_for = 'delegates'
@@ -660,6 +636,10 @@ WITH taken AS (
 SELECT id, agent_id, agent_name, parent_tool_call, input, status, output, error,
        finished_at::timestamptz AS finished_at, told_at::timestamptz AS told_at
 FROM taken ORDER BY finished_at, id;
+
+-- Reports taken and then not passed on, given back to be taken again.
+-- name: UntellReports :exec
+UPDATE runs SET told_at = NULL WHERE id = ANY(sqlc.arg('ids')::uuid[]) AND background;
 
 -- Runs parked for their background children that nothing else will wake:
 --   1. one has finished with its report untold, as when the process died
@@ -690,8 +670,8 @@ ORDER BY p.id;
 -- next attempt: a finished DBOS workflow id never runs again, so each resume
 -- is a workflow of its own. The time spent waiting for a person is not the
 -- run's. A root parked for its background children is woken too, with no
--- guard against it: a background child waiting on a person has no other wake
--- than this one on its root, whose resume carries the child on and parks
+-- guard against it: a background child parked for sandbox room has no other
+-- wake than this one on its root, whose resume carries the child on and parks
 -- again if it must. That wait stays the task's, as WakeForReport keeps it.
 -- name: RequeueAnswered :one
 UPDATE runs SET

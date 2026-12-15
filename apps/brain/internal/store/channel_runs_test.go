@@ -2,7 +2,6 @@ package store
 
 import (
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -353,82 +352,6 @@ func TestTheHubCanRunWithAModelOrAHubAgent(t *testing.T) {
 	}
 	if can(chosen.ID) {
 		t.Error("a team whose hub agent was deleted, with no model, can run its hub")
-	}
-}
-
-// A channel run is told what people said since the session's previous run
-// finished: what reached no run. Not what the previous run read, not its own
-// message, newest first, as many as asked.
-func TestMessagesSinceTheLastRunAreWhatReachedNoRun(t *testing.T) {
-	t.Parallel()
-
-	s := queryStore(t)
-	c := newConversation(t, s, "since")
-	clock := func() time.Time {
-		t.Helper()
-		var now time.Time
-		// The database's clock: received_at is stamped there.
-		if err := s.pool.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&now); err != nil {
-			t.Fatalf("reading the database's clock: %v", err)
-		}
-		return now
-	}
-
-	first := c.says(t, s, "m-1", "is the export done?")
-	r1, err := c.startRun(t, s.Queries, &first, "is the export done?")
-	if err != nil {
-		t.Fatalf("CreateChannelRun: %v", err)
-	}
-	if _, err := s.pool.Exec(t.Context(),
-		`UPDATE runs SET status = 'succeeded', finished_at = clock_timestamp() WHERE id = $1`, r1.ID); err != nil {
-		t.Fatalf("finishing: %v", err)
-	}
-	c.says(t, s, "m-2", "the export is late again")
-	c.says(t, s, "m-3", "it was the cron")
-	own := c.says(t, s, "m-4", "@bot why?")
-	r2, err := c.startRun(t, s.Queries, &own, "@bot why?")
-	if err != nil {
-		t.Fatalf("CreateChannelRun: %v", err)
-	}
-	before := clock()
-
-	said, err := s.ListMessagesSinceLastRun(t.Context(), db.ListMessagesSinceLastRunParams{
-		SessionID: c.session.ID, Before: before, OwnMessage: &own, RunID: r2.ID, Turns: 10,
-	})
-	if err != nil {
-		t.Fatalf("ListMessagesSinceLastRun: %v", err)
-	}
-	var got []string
-	for _, m := range said {
-		got = append(got, m.Text)
-	}
-	if want := []string{"it was the cron", "the export is late again"}; !slices.Equal(got, want) {
-		t.Fatalf("said = %q, want %q: only what came after the last run finished, and not this run's own", got, want)
-	}
-	if said[0].Author == "" {
-		t.Error("a message's author is empty; the model cannot tell who said it")
-	}
-
-	limited, err := s.ListMessagesSinceLastRun(t.Context(), db.ListMessagesSinceLastRunParams{
-		SessionID: c.session.ID, Before: before, OwnMessage: &own, RunID: r2.ID, Turns: 1,
-	})
-	if err != nil || len(limited) != 1 || limited[0].Text != "it was the cron" {
-		t.Errorf("one message = %+v, %v; want only the newest", limited, err)
-	}
-
-	// The first run of a session has no run before it: what was said is the latest.
-	fresh := newConversation(t, s, "fresh")
-	fresh.says(t, s, "f-1", "morning")
-	mine := fresh.says(t, s, "f-2", "@bot status?")
-	r, err := fresh.startRun(t, s.Queries, &mine, "@bot status?")
-	if err != nil {
-		t.Fatalf("CreateChannelRun: %v", err)
-	}
-	said, err = s.ListMessagesSinceLastRun(t.Context(), db.ListMessagesSinceLastRunParams{
-		SessionID: fresh.session.ID, Before: clock(), OwnMessage: &mine, RunID: r.ID, Turns: 10,
-	})
-	if err != nil || len(said) != 1 || said[0].Text != "morning" {
-		t.Errorf("the first run was told %+v, %v; want what was said before it", said, err)
 	}
 }
 

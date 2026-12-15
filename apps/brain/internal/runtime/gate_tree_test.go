@@ -12,6 +12,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // treeFixture is gatedFixture's triage leading billing, and billing, not
@@ -183,7 +184,7 @@ func TestAParentThatEndsTakesItsWaitingChildWithIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartChildRun: %v", err)
 	}
-	f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, child.ID)
+	storetest.Park(t, f.raw, child.ID)
 
 	if _, err := f.exec.finish(t.Context(), f.run, worker, "failed", "", "it broke"); err != nil {
 		t.Fatalf("finish: %v", err)

@@ -406,7 +406,8 @@ describe("what someone who cannot answer reads", () => {
     [
       "the person, when their name is not known",
       { owner: null },
-      "Waiting for the person this conversation is with. It can be answered only in their conversation.",
+      "Waiting for the person this conversation is with. " +
+        "It can be answered only in their conversation.",
     ],
   ])("says %s", (_, r, want) => {
     expect(elsewhereText(reader(r), "run:write")).toBe(want);

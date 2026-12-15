@@ -12,6 +12,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/holds"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // A run that finishes with a message left over starts a follow-up naming its
@@ -273,7 +274,7 @@ func TestAnExpiryWaitsForABindHoldingItsRunsUser(t *testing.T) {
 	running(t, s, r.ID)
 	exec(t, s, `UPDATE sessions SET user_id = $1 WHERE id = $2`, c.user, c.session.ID)
 	q := ask(t, s, r.ID, "c1", "Which tag?")
-	exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, r.ID)
+	storetest.Park(t, s.pool, r.ID)
 	exec(t, s, `UPDATE questions SET expires_at = now() - interval '1 second' WHERE id = $1`, q.ID)
 
 	bind, bq := openBind(t, s, c.user, to)

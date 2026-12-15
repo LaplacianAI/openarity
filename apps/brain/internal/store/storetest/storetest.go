@@ -24,7 +24,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -197,5 +199,38 @@ func WaitBlockedOn(t testing.TB, db Rower, pid int, what string) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: never", what)
 		}
+	}
+}
+
+// Execer is what Park updates with: a pool, a connection or a transaction.
+type Execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// Park puts a run in the shape a run waiting on a person has: status
+// waiting, no worker, no heartbeat, waiting_since now (runs_waiting_shape).
+// It fails the test unless it changed exactly that run.
+func Park(t testing.TB, db Execer, id uuid.UUID) {
+	t.Helper()
+	park(t, db, id, nil)
+}
+
+// ParkFor parks a run as Park does, waiting for one thing: approval,
+// sandbox, question or delegates (runs_waiting_for_known).
+func ParkFor(t testing.TB, db Execer, id uuid.UUID, waitingFor string) {
+	t.Helper()
+	park(t, db, id, &waitingFor)
+}
+
+// park sets waiting_for only when given one, as Park leaves it as it was.
+func park(t testing.TB, db Execer, id uuid.UUID, waitingFor *string) {
+	t.Helper()
+	tag, err := db.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
+		waiting_since = now(), waiting_for = coalesce($2, waiting_for) WHERE id = $1`, id, waitingFor)
+	if err != nil {
+		t.Fatalf("park %s: %v", id, err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("park %s: no such run", id)
 	}
 }

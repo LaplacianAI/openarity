@@ -17,7 +17,7 @@ ON CONFLICT (run_id, call_id) DO NOTHING
 RETURNING *;
 
 -- name: GetApprovalByCall :one
-SELECT * FROM approvals WHERE run_id = $1 AND call_id = $2;
+SELECT * FROM approvals WHERE run_id = $1 AND call_id = $2 AND team_id = $3;
 
 -- Scoped to the team, so an id from another team is a missing row.
 -- name: GetApproval :one
@@ -59,7 +59,8 @@ RETURNING *;
 -- whose run they may read, by the rule GetRunVisible keeps (a direct
 -- conversation's are its person's, and a moderator's). A request's summary
 -- and arguments quote the call, so they reach no further than the run does.
--- Filtered by status, and by the run tree they were asked under.
+-- Filtered by status, and by the run tree they were asked under, its runs in
+-- the background included, whose requests wait under them.
 -- name: ListVisibleApprovals :many
 SELECT a.* FROM approvals a
 JOIN runs r ON r.id = a.root_run_id
@@ -68,7 +69,9 @@ WHERE a.team_id = sqlc.arg('team_id')
   AND (s.kind <> 'direct' OR sqlc.arg('moderator')::bool OR s.user_id = sqlc.arg('viewer')::uuid)
   AND (COALESCE(cardinality(sqlc.arg('statuses')::text[]), 0) = 0
    OR a.status = ANY(sqlc.arg('statuses')::text[]))
-  AND (sqlc.narg('root_run_id')::uuid IS NULL OR a.root_run_id = sqlc.narg('root_run_id')::uuid)
+  AND (sqlc.narg('root_run_id')::uuid IS NULL OR a.root_run_id = sqlc.narg('root_run_id')::uuid
+       OR a.root_run_id IN (SELECT t.id FROM runs t
+                            WHERE t.root_run_id = sqlc.narg('root_run_id')::uuid AND t.background))
   AND (NOT sqlc.arg('use_cursor')::bool
    OR (a.created_at, a.id) < (sqlc.arg('after_created_at')::timestamptz, sqlc.arg('after_id')::uuid))
 ORDER BY a.created_at DESC, a.id DESC
@@ -114,10 +117,15 @@ WHERE status = 'pending' AND expires_at <= now()
 ORDER BY expires_at
 LIMIT sqlc.arg('batch');
 
--- A run that ended, however it ended, leaves nothing to answer.
+-- A run that ended, however it ended, leaves nothing to answer: nor do the
+-- runs of its tree working in the background, whose requests wait in place
+-- under them rather than under it.
 -- name: CancelRunApprovals :many
 UPDATE approvals SET status = 'cancelled', decided_via = 'sweep', decided_at = now()
-WHERE root_run_id = $1 AND status = 'pending'
+WHERE approvals.status = 'pending'
+  AND (approvals.root_run_id = sqlc.arg('root_run_id')::uuid
+       OR approvals.root_run_id IN (SELECT r.id FROM runs r
+                                    WHERE r.root_run_id = sqlc.arg('root_run_id')::uuid AND r.background))
 RETURNING *;
 
 -- A person who writes again before answering has moved on from what they
@@ -178,4 +186,4 @@ ORDER BY created_at, id;
 -- answered first.
 -- name: CancelPendingApproval :execrows
 UPDATE approvals SET status = 'cancelled', decided_via = 'sweep', decided_at = now()
-WHERE id = $1 AND status = 'pending';
+WHERE id = $1 AND team_id = $2 AND status = 'pending';

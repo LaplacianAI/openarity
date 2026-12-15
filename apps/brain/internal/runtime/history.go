@@ -215,10 +215,10 @@ func rowAt(rows []db.ListSessionHistoryRow, n int64) time.Time {
 	return time.Time{}
 }
 
-// cutAt cuts text at n characters, on a character, saying it was cut.
+// cutAt cuts text at n characters, by db.Cut, saying it was cut.
 func cutAt(text string, n int) string {
 	if utf8.RuneCountInString(text) <= n {
 		return text
 	}
-	return string([]rune(text)[:n]) + "…"
+	return db.Cut(text, n) + "…"
 }

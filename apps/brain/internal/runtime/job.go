@@ -41,7 +41,7 @@ type SweepStore interface {
 	PushRoomWait(ctx context.Context, arg db.PushRoomWaitParams) (int64, error)
 	InsertQueuedReply(ctx context.Context, arg db.InsertQueuedReplyParams) (int64, error)
 	ListParkedWithLostDelegates(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error)
-	WakeForReport(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, error)
+	WakeParked(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, bool, error)
 	Places
 	TxStore
 }
@@ -71,6 +71,9 @@ type Job struct {
 	kickMemory func(dbos.Client, uuid.UUID) error
 	// wakeBudget is how long a sweep starts tries for room: roomWakeBudget.
 	wakeBudget time.Duration
+	// stopBackground ends the life the executor's background delegates run
+	// on (Drain); nil when the executor was given its own.
+	stopBackground context.CancelFunc
 }
 
 func RunJob(e *Executor, s SweepStore, logger *slog.Logger) *Job {
@@ -128,10 +131,10 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	dbos.RegisterWorkflow(d, j.queued, dbos.WithWorkflowName(QueuedWorkflow))
 	dbos.RegisterWorkflow(d, j.sweep, dbos.WithWorkflowName(sweepWorkflow))
 	j.dbos = d
-	// A delegate in the background runs on the worker's own context, which
-	// ends as the worker shuts down; its row is then carried on elsewhere.
+	// A delegate in the background runs on a life of the worker's, which
+	// Drain ends as the worker stops; its row is then carried on elsewhere.
 	if j.executor.life == nil {
-		j.executor.life = d
+		j.executor.life, j.stopBackground = context.WithCancel(d)
 	}
 	j.executor.enqueue = func(id uuid.UUID, attempt int32) error { return j.queue.put(d, d, id, attempt) }
 	if j.kick != nil {
@@ -157,6 +160,17 @@ func (*Job) schedule() dbos.ScheduleSpec {
 		WorkflowName:      sweepWorkflow,
 		AutomaticBackfill: false,
 	}
+}
+
+// Drain stops the delegates running in the background here and waits for
+// them, for at most within, so their last writes land before the process
+// ends: false is one still stopping. The worker calls it once its workflows
+// have stopped (worker.Drainer).
+func (j *Job) Drain(within time.Duration) bool {
+	if j.stopBackground != nil {
+		j.stopBackground()
+	}
+	return j.executor.waitBackgroundFor(within)
 }
 
 func (j *Job) run(ctx dbos.Context, runID string) (string, error) {
@@ -220,12 +234,12 @@ func (j *Job) wakeParkedForLostDelegates(ctx context.Context) []error {
 	}
 	var failed []error
 	for _, id := range parked {
-		woke, err := j.store.WakeForReport(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
+		woke, ok, err := j.store.WakeParked(ctx, id)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("waking run %s for its lost delegates: %w", id, err))
+			continue
+		}
+		if !ok {
 			continue
 		}
 		if err := j.resume(woke.ID, woke.Attempt); err != nil {

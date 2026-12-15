@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,12 @@ import (
 // prompts and supersedes, which go by root_run_id, never see it; the
 // conversation lists it, and takes its code, as any other. It asks no
 // questions: a question would need a turn the person reads.
+//
+// The wait counts against the task's hours, as any call in progress does,
+// not as a park's wait, which is credited back: a person slower than the
+// task's deadline finds the request taken back, and the delegate, as its
+// task, ended for its time. A grant "for the rest of the run" is the
+// background run's, which asked, and its own delegates', not its root's.
 
 // inPlaceEvery is how often a call waiting in place reads its request.
 const inPlaceEvery = 2 * time.Second
@@ -39,7 +46,7 @@ type InPlaceStore interface {
 	GetApproval(ctx context.Context, arg db.GetApprovalParams) (db.Approval, error)
 	GetApprovalByCall(ctx context.Context, arg db.GetApprovalByCallParams) (db.Approval, error)
 	ClaimApprovalUse(ctx context.Context, id uuid.UUID) (db.Approval, error)
-	CancelPendingApproval(ctx context.Context, id uuid.UUID) (int64, error)
+	CancelPendingApproval(ctx context.Context, id, team uuid.UUID) (int64, error)
 	MarkApprovalsTold(ctx context.Context, ids []uuid.UUID) error
 }
 
@@ -49,6 +56,7 @@ type inPlace struct {
 	store  InPlaceStore
 	prompt func(ctx context.Context, run db.Run, a db.Approval) error
 	every  time.Duration
+	logger *slog.Logger
 }
 
 // waitInPlace is one run's: the background run it asks under.
@@ -62,7 +70,7 @@ type waitInPlace struct {
 // or nil, as any run does, when it is not in the background. A root never
 // is, and is not asked about.
 func (b *Builder) backgroundOf(ctx context.Context, run db.Run) (*waitInPlace, error) {
-	if b.inPlace == nil || run.ParentRunID == nil {
+	if b.inPlace == nil || isTopLevel(run) {
 		return nil, nil
 	}
 	under, err := b.inPlace.store.BackgroundRunOf(ctx, run.ID)
@@ -80,17 +88,17 @@ func (b *Builder) backgroundOf(ctx context.Context, run db.Run) (*waitInPlace, e
 // arguments approved. Anything else: the model reads why it was not. The
 // answer is marked told either way, so a resume never acts on it again. A
 // run stopped while it waits, cancelled or lost, takes its request back.
-func (w *waitInPlace) wait(ctx context.Context, a request, call func() (agent.ToolResult, error)) (agent.ToolResult, error) {
+func (w *waitInPlace) wait(ctx context.Context, a askedFor, call func() (agent.ToolResult, error)) (agent.ToolResult, error) {
 	req, err := w.read(ctx, a)
 	if err != nil {
 		if a.id != uuid.Nil {
-			w.giveUp(ctx, a.id)
+			w.giveUp(ctx, a.id, a.teamID)
 		}
 		return agent.ToolResult{}, err
 	}
 	if !a.again {
 		if err := w.prompt(ctx, w.run, req); err != nil {
-			w.giveUp(ctx, req.ID)
+			w.giveUp(ctx, req.ID, req.TeamID)
 			return agent.ToolResult{}, fmt.Errorf("asking a person to approve %s: %w", req.Tool, err)
 		}
 	}
@@ -103,7 +111,7 @@ func (w *waitInPlace) wait(ctx context.Context, a request, call func() (agent.To
 	for req.Status == "pending" {
 		select {
 		case <-ctx.Done():
-			w.giveUp(ctx, req.ID)
+			w.giveUp(ctx, req.ID, req.TeamID)
 			return agent.ToolResult{}, context.Cause(ctx)
 		case <-tick.C:
 		}
@@ -111,7 +119,7 @@ func (w *waitInPlace) wait(ctx context.Context, a request, call func() (agent.To
 		if err != nil {
 			// A cancel can win the race with the tick, and fail this read
 			// rather than the select: the request is taken back either way.
-			w.giveUp(ctx, req.ID)
+			w.giveUp(ctx, req.ID, req.TeamID)
 			if ctx.Err() != nil {
 				return agent.ToolResult{}, context.Cause(ctx)
 			}
@@ -122,15 +130,15 @@ func (w *waitInPlace) wait(ctx context.Context, a request, call func() (agent.To
 	return w.answered(ctx, req, call)
 }
 
-// request is the request a request, read whole: by id, or by its call when a
-// gate that did not live to wait made it.
-func (w *waitInPlace) read(ctx context.Context, a request) (db.Approval, error) {
+// read is the request, read whole: by id, or by its call when a gate that did
+// not live to wait made it.
+func (w *waitInPlace) read(ctx context.Context, a askedFor) (db.Approval, error) {
 	var (
 		req db.Approval
 		err error
 	)
 	if a.id == uuid.Nil {
-		req, err = w.store.GetApprovalByCall(ctx, db.GetApprovalByCallParams{RunID: w.run.ID, CallID: a.callID})
+		req, err = w.store.GetApprovalByCall(ctx, db.GetApprovalByCallParams{RunID: w.run.ID, CallID: a.callID, TeamID: w.run.TeamID})
 	} else {
 		req, err = w.store.GetApproval(ctx, db.GetApprovalParams{ID: a.id, TeamID: a.teamID})
 	}
@@ -140,36 +148,39 @@ func (w *waitInPlace) read(ctx context.Context, a request) (db.Approval, error) 
 	return req, nil
 }
 
-// answered acts on an answer, as a resume's catch-up does on a parked run's,
-// and marks it told.
+// answered acts on an answer as a resume's catch-up does (verdict, spend),
+// and marks it told, so a resume never acts on it again: best effort, as a
+// resume that finds an approved one untold finds it spent too.
 func (w *waitInPlace) answered(ctx context.Context, req db.Approval, call func() (agent.ToolResult, error)) (agent.ToolResult, error) {
-	// Best effort: a resume that finds an approved one untold finds it spent
-	// too, and makes nothing again (usedCall).
-	defer func() { _ = w.store.MarkApprovalsTold(context.WithoutCancel(ctx), []uuid.UUID{req.ID}) }()
-	switch req.Status {
-	case "approved":
-	case "denied":
-		return agent.ToolResult{}, toModel(declinedWith(req.Reason))
-	case "expired":
-		return agent.ToolResult{}, toModel(expiredCall)
-	default: // cancelled: nobody behind it any more
-		return agent.ToolResult{}, toModel(cancelledCall)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+		defer cancel()
+		_ = w.store.MarkApprovalsTold(ctx, []uuid.UUID{req.ID})
+	}()
+	said, yes, err := verdict(w.run, req)
+	if err != nil {
+		return agent.ToolResult{}, err
 	}
-	// Spent before it is made: a crash during the call never makes it twice.
-	if _, err := w.store.ClaimApprovalUse(ctx, req.ID); errors.Is(err, pgx.ErrNoRows) {
+	if !yes {
+		return agent.ToolResult{}, toModel(said)
+	}
+	if used, err := spend(ctx, w.store, req); err != nil {
+		return agent.ToolResult{}, err
+	} else if used {
 		return agent.ToolResult{}, toModel(usedCall)
-	} else if err != nil {
-		return agent.ToolResult{}, fmt.Errorf("spending the approval for %s: %w", req.Tool, err)
 	}
 	return call()
 }
 
 // giveUp takes back a request the run no longer waits for, so the person is
-// not asked for a call nobody will make. One answered first stays answered.
-func (w *waitInPlace) giveUp(ctx context.Context, id uuid.UUID) {
+// not asked for a call nobody will make, and their prompt closes. One
+// answered first stays answered.
+func (w *waitInPlace) giveUp(ctx context.Context, id, team uuid.UUID) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
-	_, _ = w.store.CancelPendingApproval(ctx, id)
+	if _, err := w.store.CancelPendingApproval(ctx, id, team); err != nil && w.logger != nil {
+		w.logger.WarnContext(ctx, "A request nobody waits for was not taken back; it expires instead", "approval", id, "err", err)
+	}
 }
 
 // approvalPromptedPayload is the event on the root that a background run's

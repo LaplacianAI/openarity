@@ -96,7 +96,7 @@ apps/brain/
     improvements/      the routes for changes a team's agents propose to their own harness: list, read, approve, reject, revert, and the improver's passes
     teamsummary/       the Home counts: one statement, one snapshot
     memories/          what a team's agents remember, by hand: the team's, an agent's and a group conversation's; and each person's own under /me, which nobody else reads
-  internal/gateway/    a provider's webhook in, normalised messages out; replies back out
+  internal/gateway/    a provider's webhook in, normalised messages out; replies back out; a message to a root parked for its delegates in the background wakes it (Supersede)
     providertest/      the conformance suite every adapter runs
     <provider>/        one package per platform; custom is the reference
   internal/secrets/    the port: Store, Writer, Creator, Prober, secret paths
@@ -155,25 +155,27 @@ apps/brain/
     putfile.go         put_file(id, path?): a file of the conversation, streamed from the store into the workspace (PUT /file)
     capped.go          an MCP client's answers capped at 40 MiB, one large answer read at a time per worker
     history.go         history(before, limit): the conversation read back, its people and the top-level runs' answers
+    catchup.go         the catch-up every top-level run starts with: who is here, what was said since its agent last worked here, newest kept, the rest named for history; the fixed sentence that says to read it
     compaction.go      when a run compacts, and the budget's soft lines (compact, then wrap up)
     gate.go            tool-call approvals: each MCP and built-in tool's verdict when the run is built; a call that asks makes nothing, and the model says so in its own words
     gate_inplace.go    a run in the background asks in place: its request kept under its background run, put to the conversation at once, and only the call waits
-    answers.go         a resume's catch-up: waiting children carried on, each answer acted on (an approved call made then) and told to the model; children a stopped worker left carried on, each report its open call's result
+    answers.go         a resume's catch-up: waiting children carried on, each answer acted on (an approved call made then) and told to the model; children a stopped worker left carried on, each report its open call's result, one in the background carried on in the background (carryInBackground)
     approvals.go       answering a request: one transaction, the session taken first, the root queued again when nothing waits
     decide.go          Decide: the one way a request is answered, from the API or the chat; who may answer
     park.go            a turn that ended waiting for a person or for sandbox room, parked with what it said in one transaction: its conversation asked or told, a root queued again if its answer came first, a delegate left for its parent's resume; a root parked for its delegates in the background, queued again at once if a report is in
     roomwait.go        a workspace call the sandbox had no room for: the run's wait kept, the sweep making the room and queuing the root, or giving up after an hour
-    delegate.go        delegate(agent, objective, output, boundaries, background?): the checks, then a child run; one that waits reported as waiting
-    background.go      a root's delegate in the background: started under the lock (at most 4), run in a goroutine on the worker's life, its end waking a root parked for it, its report read as a note
+    delegate.go        delegate(agent, objective, output, boundaries, background?): the checks, then a child run (started under the lock, at most 4 in the background); one that waits reported as waiting; background a root's only, its schema derived from the delegate's
+    background.go      a root's delegate in the background: run in a goroutine on the worker's life (refused without one), its end waking a root parked for it (Queries.WakeParked), its report read as a note and given back if it cannot be recorded
     events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered
-    execute.go         one run: claim, heartbeat, run to the end, finish
+    execute.go         one run: claim, heartbeat, run to the end, finish; a root woken with nothing new parks again quietly
+    cancel_steers.go   the session store a run reads between steps: its steers, unless it is being cancelled, and a root's reports as notes (TakeNotes)
     transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
     remembertool.go    remember(text, scope, always?, correction?): who may ask for whose memory, at most 10 a run, queued for the memory job and kicked
     remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
-    job.go             the run queue, the sweep that takes over stale runs and expires unanswered requests, the Enqueuer
+    job.go             the run queue, the sweep that takes over stale runs, expires unanswered requests and wakes a root whose background delegates were lost, the Enqueuer; Drain, the background delegates stopped and waited for as the worker stops
     narrow.go          a child built with fewer than its grants, for the outfitter
     plan.go            plan(items), the hub's checklist, each change a run event
     report.go          a child's answer, wrapped as data for the parent to read
@@ -211,7 +213,7 @@ apps/brain/
     workroom/          a session's workspace: the room running the workspace role, public and sized for work, and a client for its API
     contract/          what every provider must do for a workspace, as a test each provider's integration test runs
     sandboxtest/       a provider for tests whose rooms are HTTP servers that answer as the shim does
-  internal/worker/     the background process: a registry of Jobs, and Run
+  internal/worker/     the background process: a registry of Jobs, and Run; a Drainer job's own work stopped and waited for after the workflows
   internal/store/      Postgres: pool, migrations, queries
     migrations/        goose .sql files, embedded into the binary
     rbac.json          the permissions, roles and route mappings we ship

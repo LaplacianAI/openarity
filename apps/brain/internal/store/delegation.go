@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -71,50 +73,57 @@ func (s *Store) TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.T
 	return reports, nil
 }
 
-// ParkForDelegates parks run to wait for its background children, as the
-// query says, with its row locked first; WakeForReport locks it too. An
-// update skips a row that does not match in its snapshot without waiting for
-// its lock, so without them a child finishing during a park could try to wake
-// the run, find it still running, and pass; and the park, its snapshot taken
-// before the finish, would then leave the run waiting for a report already
-// in. Locked, whichever comes second sees what the first did: a park after the
-// finish sees the report and refuses, and a wake after the park finds the run
-// parked.
-func (s *Store) ParkForDelegates(ctx context.Context, arg db.ParkForDelegatesParams) (parked int64, err error) {
+// UntellReports gives back reports a run took and could not pass on, so its
+// next take reads them again: a report taken is told, and one never read
+// would otherwise be lost.
+func (s *Store) UntellReports(ctx context.Context, ids []uuid.UUID) error {
+	if err := s.Queries.UntellReports(ctx, ids); err != nil {
+		return fmt.Errorf("give back %d report(s): %w", len(ids), err)
+	}
+	return nil
+}
+
+// WakeParked queues run again if it is parked for its background delegates,
+// with its row locked (Queries.WakeParked). ok is false for a run not parked
+// for them.
+func (s *Store) WakeParked(ctx context.Context, run uuid.UUID) (woke db.WakeForReportRow, ok bool, err error) {
 	err = s.InTx(ctx, func(q *db.Queries) error {
-		if err := q.LockRunRow(ctx, arg.ID); err != nil {
-			return fmt.Errorf("lock run %s: %w", arg.ID, err)
+		woke, ok, err = q.WakeParked(ctx, run)
+		return err
+	})
+	if err != nil {
+		return db.WakeForReportRow{}, false, err
+	}
+	return woke, ok, nil
+}
+
+// CancelPendingApproval takes back team's request id if nobody has answered
+// it, and says so where it was asked: its approval_decided event closes the
+// prompt in the conversation and the request in a trace, as any request's
+// end does. The session is held first, as every writer of a run's events
+// takes it. 0 is a request answered first, or not there: nothing changes.
+func (s *Store) CancelPendingApproval(ctx context.Context, id, team uuid.UUID) (n int64, err error) {
+	err = s.InTx(ctx, func(q *db.Queries) error {
+		a, err := q.GetApproval(ctx, db.GetApprovalParams{ID: id, TeamID: team})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
 		}
-		n, err := q.ParkForDelegates(ctx, arg)
 		if err != nil {
-			return fmt.Errorf("park run %s for its delegates: %w", arg.ID, err)
+			return fmt.Errorf("read request %s: %w", id, err)
 		}
-		parked = n
+		if _, err := q.LockRunSession(ctx, a.RunID); err != nil {
+			return fmt.Errorf("lock the session of run %s: %w", a.RunID, err)
+		}
+		if n, err = q.CancelPendingApproval(ctx, db.CancelPendingApprovalParams{ID: id, TeamID: team}); err != nil || n == 0 {
+			return err
+		}
+		if err := q.AppendDecidedEvents(ctx, []uuid.UUID{id}); err != nil {
+			return fmt.Errorf("record the end of request %s: %w", id, err)
+		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
-	return parked, nil
-}
-
-// WakeForReport queues run again if it is parked for its background
-// children, as the query says, with its row locked first: see
-// ParkForDelegates. pgx.ErrNoRows is a run not parked for them.
-func (s *Store) WakeForReport(ctx context.Context, run uuid.UUID) (woke db.WakeForReportRow, err error) {
-	err = s.InTx(ctx, func(q *db.Queries) error {
-		if err := q.LockRunRow(ctx, run); err != nil {
-			return fmt.Errorf("lock run %s: %w", run, err)
-		}
-		w, err := q.WakeForReport(ctx, run)
-		if err != nil {
-			return fmt.Errorf("wake run %s for a report: %w", run, err)
-		}
-		woke = w
-		return nil
-	})
-	if err != nil {
-		return db.WakeForReportRow{}, err
-	}
-	return woke, nil
+	return n, nil
 }

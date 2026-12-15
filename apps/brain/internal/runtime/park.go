@@ -57,7 +57,7 @@ func (e *Executor) park(ctx context.Context, row db.Run, l Lineage, said string,
 	p := parking{runID: row.ID, worker: l.Worker, why: why, said: said}
 	var after *afterPark
 	var err error
-	if row.ParentRunID != nil {
+	if !isTopLevel(row) {
 		err = parkChild(ctx, e.store, p)
 	} else {
 		after, err = parkAndReply(ctx, e.store, p)
@@ -93,14 +93,15 @@ func (e *Executor) afterParking(ctx context.Context, row db.Run, after *afterPar
 
 // parkForDelegates parks a root whose turn ended with a delegate still at
 // work in the background: it holds no worker, and the next report, a
-// person's message or the sweep wakes it (WakeForReport). What it said goes
+// person's message or the sweep wakes it (Queries.WakeParked). What it said goes
 // to its conversation, as any park's does, but never through requeueOrAsk,
 // whose RequeueAnswered would queue it again at once: nothing of its tree is
 // pending. quiet parks it again saying nothing new, as a root woken with
 // nothing to read does.
 //
-// The run's row is locked before the park, as WakeForReport locks it, so a
-// delegate finishing meanwhile is never missed: one that finished first
+// The run's row is locked before the park, as the wake locks it
+// (Queries.ParkForDelegatesLocked), so a delegate finishing meanwhile is
+// never missed: one that finished first
 // leaves a report the park sees, and then the run is parked and queued again
 // in the same step, to read it on a new attempt.
 func (e *Executor) parkForDelegates(ctx context.Context, row db.Run, l Lineage, said string, quiet bool) error {
@@ -112,10 +113,7 @@ func (e *Executor) parkForDelegates(ctx context.Context, row db.Run, l Lineage, 
 		if err != nil {
 			return err
 		}
-		if err := q.LockRunRow(ctx, p.runID); err != nil {
-			return fmt.Errorf("lock it: %w", err)
-		}
-		parked, err := q.ParkForDelegates(ctx, db.ParkForDelegatesParams{ID: p.runID, Worker: p.worker, Said: p.output()})
+		parked, err := q.ParkForDelegatesLocked(ctx, db.ParkForDelegatesParams{ID: p.runID, Worker: p.worker, Said: p.output()})
 		if err != nil {
 			return fmt.Errorf("set it waiting for its delegates: %w", err)
 		}
@@ -126,7 +124,8 @@ func (e *Executor) parkForDelegates(ctx context.Context, row db.Run, l Lineage, 
 			})); err != nil {
 				return err
 			}
-			woke, err := q.WakeForReport(ctx, p.runID)
+			// Parked for its delegates just now, under the lock: always woken.
+			woke, _, err := q.WakeParked(ctx, p.runID)
 			if err != nil {
 				return fmt.Errorf("queue it again for a report: %w", err)
 			}

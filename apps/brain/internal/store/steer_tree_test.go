@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // steersAt is what waits under a transcript key, oldest first.
@@ -55,15 +56,6 @@ func endRun(t *testing.T, s *Store, id uuid.UUID, status string) uuid.UUID {
 		t.Fatalf("FinishRunWithEvent(%s) = %d, %v", id, n, err)
 	}
 	return followUp
-}
-
-// makeWaiting parks a run as a run waiting for a person is parked.
-func makeWaiting(t *testing.T, s *Store, id uuid.UUID) {
-	t.Helper()
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
-		waiting_since = now() WHERE id = $1`, id); err != nil {
-		t.Fatalf("park %s: %v", id, err)
-	}
 }
 
 // readerOf is the run a message is read by, or nil.
@@ -185,12 +177,12 @@ func TestAMessageGoesToTheRunDoingTheWork(t *testing.T) {
 	sibling := mustStartChild(t, s, root, clerk, "c3")
 	siblings := steerTree(t, s, root, "siblings")
 
-	makeWaiting(t, s, sibling.ID)
+	storetest.Park(t, s.pool, sibling.ID)
 	mustStartChild(t, s, child, f.agent, "c4")
 	mustStartChild(t, s, child, f.agent, "c5")
 	below := steerTree(t, s, root, "below")
 
-	makeWaiting(t, s, child.ID)
+	storetest.Park(t, s.pool, child.ID)
 	var four []db.Run
 	for i := range 4 {
 		four = append(four, mustStartChild(t, s, root, clerk, fmt.Sprintf("q%d", i)))
@@ -198,11 +190,11 @@ func TestAMessageGoesToTheRunDoingTheWork(t *testing.T) {
 	fourAtOnce := steerTree(t, s, root, "four")
 
 	for _, r := range four[1:] {
-		makeWaiting(t, s, r.ID)
+		storetest.Park(t, s.pool, r.ID)
 	}
 	oneLeft := steerTree(t, s, root, "one left")
 
-	makeWaiting(t, s, four[0].ID)
+	storetest.Park(t, s.pool, four[0].ID)
 	waiting := steerTree(t, s, root, "waiting")
 	held := steersAt(t, s, *root.Transcript)
 
@@ -692,7 +684,7 @@ func TestACancelledDelegateHandsItsSteersToItsParent(t *testing.T) {
 	s := queryStore(t)
 	root, child, grandchild := treeOf(t, s, "platform")
 	endRun(t, s, grandchild.ID, "succeeded")
-	makeWaiting(t, s, child.ID)
+	storetest.Park(t, s.pool, child.ID)
 	addSteer(t, s, child.ID, "not that one")
 
 	if got, err := s.RequestRunCancel(t.Context(), child.ID); err != nil || got.Status != "cancelled" {
@@ -710,7 +702,7 @@ func TestAReapHandsUpOnlyTheReapedRunsSteers(t *testing.T) {
 	s := queryStore(t)
 	root, child, grandchild := treeOf(t, s, "platform")
 	waiting := mustStartChild(t, s, root, *child.AgentID, "c9")
-	makeWaiting(t, s, waiting.ID)
+	storetest.Park(t, s.pool, waiting.ID)
 	addSteer(t, s, waiting.ID, "held")
 	addSteer(t, s, grandchild.ID, "reaped")
 

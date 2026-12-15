@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 )
@@ -249,5 +250,40 @@ func TestTheWorkerKeepsOneVersionAcrossBuilds(t *testing.T) {
 	}
 	if c.ApplicationVersion != appVersion {
 		t.Errorf("ApplicationVersion = %q, want the fixed %q", c.ApplicationVersion, appVersion)
+	}
+}
+
+// drainingJob is a fakeJob with work of its own, drained once.
+type drainingJob struct {
+	fakeJob
+	stopped bool
+	within  time.Duration
+	done    bool
+}
+
+func (j *drainingJob) Drain(within time.Duration) bool {
+	j.within = within
+	j.done = true
+	return j.stopped
+}
+
+// Every job with work of its own is drained, given the grace, and one that
+// does not stop in time is said by name; a job with none is left alone.
+func TestEveryDrainerIsDrainedAndASlowOneNamed(t *testing.T) {
+	var logged strings.Builder
+	quick := &drainingJob{fakeJob: fakeJob{name: "quick"}, stopped: true}
+	slow := &drainingJob{fakeJob: fakeJob{name: "slow"}}
+	plain := &fakeJob{name: "plain"}
+	w := New("", slog.New(slog.NewTextHandler(&logged, nil)), quick, plain, slow)
+
+	w.drain(time.Second)
+
+	for _, j := range []*drainingJob{quick, slow} {
+		if !j.done || j.within != time.Second {
+			t.Errorf("%s drained %v within %v, want drained within 1s", j.name, j.done, j.within)
+		}
+	}
+	if got := logged.String(); !strings.Contains(got, "job=slow") || strings.Contains(got, "job=quick") {
+		t.Errorf("logged %q, want only the slow job named", got)
 	}
 }

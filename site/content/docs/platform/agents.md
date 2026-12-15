@@ -111,6 +111,23 @@ with a line saying which agent asks. It gets no `ask` tool, as nobody reads
 its turn. If its worker stops, the agent it works for carries it on, still in
 the background.
 
+A few things follow from that:
+
+- **"For the rest of the run" covers only the delegate that asked.** An
+  approval given that way lets the background delegate, and the delegates it
+  starts, make the call again. It doesn't reach the agent the person is
+  talking to.
+- **The wait counts against the task's six hours.** If the task's time runs
+  out before a person answers, the request is taken back and the task ends
+  for its time.
+- **When the task ends, so do its requests.** If the agent the person is
+  talking to finishes, fails or is cancelled while a delegate waits, the
+  delegate's request is taken back with the rest of the task's.
+- **A message goes to the agent the person is talking to.** A person writing
+  while a delegate works in the background is read by that agent, never by
+  the delegate. If a delegate is also working in the foreground, the
+  message is still read at the top.
+
 ## Not built
 
 - **A run's tools are its agent's grants**, not chosen per task by walking the
