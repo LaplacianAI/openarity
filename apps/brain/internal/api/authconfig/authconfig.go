@@ -3,6 +3,7 @@ package authconfig
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
@@ -17,6 +18,7 @@ func describe(cfg *config.Config) authConfigResponse {
 	response := authConfigResponse{
 		Environment:      cfg.Environment,
 		DevTokenAccepted: cfg.DevToken != "" && cfg.Environment == config.EnvironmentDevelopment,
+		AppsOrigin:       strings.TrimSuffix(cfg.AppsOrigin, "/"),
 	}
 
 	if cfg.OIDCEnabled {

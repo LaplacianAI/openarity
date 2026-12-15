@@ -11,7 +11,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/appsproxy"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
@@ -113,5 +116,24 @@ func TestAnAppEventIsReadAsTheRuntimeWritesIt(t *testing.T) {
 	}
 	if read.ServerID != written.ServerID || read.Page != written.Page || read.Tool != written.Tool {
 		t.Errorf("read %+v from %s, want %+v", read, raw, written)
+	}
+}
+
+// The apps host is served when APPS_ORIGIN is set, and only then.
+func TestTheAppsHostIsMountedWhenAppsAreOn(t *testing.T) {
+	mounted := func(cfg *config.Config) bool {
+		for _, r := range newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil) {
+			if _, ok := r.(*appsproxy.Router); ok {
+				return true
+			}
+		}
+		return false
+	}
+	on := &config.Config{Environment: config.EnvironmentProduction, AppsOrigin: "https://apps.example.com", PublicURL: "https://openarity.example.com"}
+	if !mounted(on) {
+		t.Error("APPS_ORIGIN is set and the apps host is not served")
+	}
+	if mounted(&config.Config{Environment: config.EnvironmentProduction, PublicURL: "https://openarity.example.com"}) {
+		t.Error("APPS_ORIGIN is empty and the apps host is served")
 	}
 }

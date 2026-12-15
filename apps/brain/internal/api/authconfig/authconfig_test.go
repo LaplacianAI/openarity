@@ -291,3 +291,18 @@ func TestTheResponseIsJSON(t *testing.T) {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
 }
+
+// The apps origin is served, as an origin with no trailing slash, when
+// apps are on, and is absent when they are off.
+func TestTheAppsOriginIsServedWhenAppsAreOn(t *testing.T) {
+	t.Parallel()
+
+	cfg := developmentConfig()
+	cfg.AppsOrigin = "https://apps.openarity.example.com/"
+	if _, body := get(t, cfg); body["apps_origin"] != "https://apps.openarity.example.com" {
+		t.Errorf("apps_origin = %v, want the origin", body["apps_origin"])
+	}
+	if _, body := get(t, developmentConfig()); body["apps_origin"] != nil {
+		t.Errorf("apps_origin = %v with apps off, want it absent", body["apps_origin"])
+	}
+}

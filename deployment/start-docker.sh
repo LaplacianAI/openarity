@@ -673,6 +673,19 @@ Run with PROVIDER=authentik, or take HTTPS_HOST out of deployment/.env."
 	# Into .env, as the webhook URL is, so staging/deploy.sh keeps it: where
 	# an MCP server's sign-in sends the browser back, the dashboard's origin.
 	env_set OPENARITY_PUBLIC_URL "https://$HTTPS_HOST"
+	# MCP Apps' pages are framed from a name of their own, which the brain
+	# answers with the apps' proxy alone. Optional: without it no app is
+	# drawn, and a tool's words stand in. The site file is this script's,
+	# so taking the name out of .env takes the host and the setting away.
+	HTTPS_APPS_HOST=$(env_value HTTPS_APPS_HOST || true)
+	if [ -n "$HTTPS_APPS_HOST" ]; then
+		mkdir -p caddy/sites
+		printf '%s {\n\treverse_proxy brain:21120\n}\n' "$HTTPS_APPS_HOST" > caddy/sites/apps.caddy
+		env_set OPENARITY_APPS_ORIGIN "https://$HTTPS_APPS_HOST"
+	elif [ -f caddy/sites/apps.caddy ]; then
+		rm -f caddy/sites/apps.caddy
+		env_set OPENARITY_APPS_ORIGIN ""
+	fi
 fi
 
 HOOKS_HOST=""

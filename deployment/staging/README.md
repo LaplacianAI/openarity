@@ -124,6 +124,21 @@ printf '%s\n' '<console name> {' '	reverse_proxy omniroute:20128' '}' > caddy/si
 `OMNIROUTE_BIND=127.0.0.1` in `.env` takes its plain-HTTP port off the
 network; the brain reaches OmniRoute inside compose and is unaffected.
 
+MCP Apps, tools that come with a screen of their own, need a name of their
+own too: the dashboard frames each screen from it, so no screen ever runs on
+the dashboard's name beside your sign-in. Add a DNS-only A record for it
+like the others, then in `deployment/.env`:
+
+```sh
+HTTPS_APPS_HOST=<apps name>
+```
+
+and run step 4 again. It writes `caddy/sites/apps.caddy`, which sends the
+name to the brain, and sets `OPENARITY_APPS_ORIGIN`; the brain answers that
+name with the apps' proxy page and nothing else. Taking the line out and
+running step 4 again turns apps off. Without it, a tool's words stand in for
+its screen.
+
 ### Webhooks from the internet
 
 Providers have to reach the webhook listener, which the steps above keep on

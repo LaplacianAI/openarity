@@ -95,6 +95,7 @@ apps/brain/
     approvals/         what agents asked a person: list, read, answer (through the runtime's Decide); a team's approval settings and rules
     improvements/      the routes for changes a team's agents propose to their own harness: list, read, approve, reject, revert, and the improver's passes
     teamsummary/       the Home counts: one statement, one snapshot
+    appsproxy/         the apps host (APPS_ORIGIN, a name of its own): the MCP Apps proxy page at /proxy, under the CSP the app's page declared and framed by the dashboard alone; nothing else, the API least of all, is served on it
     memories/          what a team's agents remember, by hand: the team's, an agent's and a group conversation's; and each person's own under /me, which nobody else reads
   internal/gateway/    a provider's webhook in, normalised messages out; replies back out; a message to a root parked for its delegates in the background wakes it (Supersede)
     providertest/      the conformance suite every adapter runs

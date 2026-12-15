@@ -20,6 +20,10 @@ type Config struct {
 	// is sent back after signing in to an MCP server. Empty, and no server
 	// can be signed in to.
 	PublicURL string `env:"PUBLIC_URL" envDefault:""`
+	// AppsOrigin is the origin the dashboard frames MCP Apps' pages from:
+	// a host of its own, which the brain answers with the apps' proxy page
+	// alone. Empty, and apps are drawn nowhere; their tools' words stand in.
+	AppsOrigin string `env:"APPS_ORIGIN" envDefault:""`
 
 	/* Logging Configuration */
 	LogLevel slog.Level `env:"LOG_LEVEL" envDefault:"info"`
@@ -115,7 +119,7 @@ const NoMCPRegistry = "none"
 
 func (c *Config) String() string {
 	return fmt.Sprintf(
-		"Config{Environment:%s LogLevel:%s APIBind:%s WebhookBind:%s WebhookPublicURL:%s PublicURL:%s "+
+		"Config{Environment:%s LogLevel:%s APIBind:%s WebhookBind:%s WebhookPublicURL:%s PublicURL:%s AppsOrigin:%s "+
 			"PostgresDSN:%s FalkorDBURL:%s RedisURL:%s "+
 			"SecretsBackend:%s SecretsAddr:%s "+
 			"ObjectsBackend:%s ObjectsPath:%s ObjectsEndpoint:%s ObjectsBucket:%s "+
@@ -127,6 +131,7 @@ func (c *Config) String() string {
 		c.WebhookBind,
 		redactURL(c.WebhookPublicURL),
 		redactURL(c.PublicURL),
+		redactURL(c.AppsOrigin),
 		redactURL(c.PostgresDSN),
 		redactURL(c.FalkorDBURL),
 		redactURL(c.RedisURL),

@@ -102,6 +102,38 @@ func checkPublicURL(v string) error {
 	return nil
 }
 
+// checkAppsOrigin allows the setting to be empty, which turns apps off.
+// When set it is an origin, https or http to a loopback host as the
+// dashboard's is, on a host name of its own: the brain tells the apps host
+// from the dashboard's by the name alone, and an app's page on the
+// dashboard's origin could read its token. It frames only the dashboard,
+// so PUBLIC_URL must be set too.
+func checkAppsOrigin(apps, public string) error {
+	if apps == "" {
+		return nil
+	}
+	if err := checkURL("APPS_ORIGIN", apps, httpSchemes...); err != nil {
+		return err
+	}
+	u, _ := url.Parse(apps) // checkURL has just parsed it
+	switch {
+	case u.User != nil:
+		return errors.New("APPS_ORIGIN holds a user or password, and every browser that shows an app is given it — take them out")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Trim(u.Path, "/") != "":
+		return errors.New("APPS_ORIGIN is an origin, such as https://apps.openarity.example.com, so it has no path, query or fragment")
+	case u.Scheme != "https" && !loopback(u.Hostname()):
+		return errors.New("APPS_ORIGIN must be https, or http to localhost, as the dashboard's address is")
+	case public == "":
+		return errors.New("APPS_ORIGIN needs PUBLIC_URL: the apps host lets only the dashboard frame it, and that is its address")
+	}
+	d, err := url.Parse(public)
+	if err == nil && strings.EqualFold(d.Hostname(), u.Hostname()) {
+		return fmt.Errorf("APPS_ORIGIN must have a host name of its own, not %s, which PUBLIC_URL has: "+
+			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)", u.Hostname())
+	}
+	return nil
+}
+
 func loopback(host string) bool {
 	if host == "localhost" {
 		return true
@@ -203,6 +235,10 @@ func (c *Config) Validate() error {
 	}
 
 	if err := checkPublicURL(c.PublicURL); err != nil {
+		errs = append(errs, err)
+	}
+
+	if err := checkAppsOrigin(c.AppsOrigin, c.PublicURL); err != nil {
 		errs = append(errs, err)
 	}
 

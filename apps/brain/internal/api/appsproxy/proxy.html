@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>App</title>
+<style>html,body,iframe{margin:0;border:0;padding:0;width:100%;height:100%;display:block;overflow:hidden;background:transparent}</style>
+</head>
+<body>
+<script>
+// The MCP Apps sandbox proxy. It takes the app's page from the dashboard,
+// once, and writes it into a frame of its own, which keeps this page's CSP;
+// then it passes every message between the two, except its own.
+(() => {
+  "use strict";
+  const dashboard = {{.Dashboard}};
+  if (window.parent === window) return;
+  const own = (m) => m !== null && typeof m === "object" && typeof m.method === "string" && m.method.startsWith("ui/notifications/sandbox-");
+  let app = null;
+  window.addEventListener("message", (e) => {
+    const m = e.data;
+    if (e.source === window.parent && e.origin === dashboard) {
+      if (own(m)) {
+        if (app === null && m.method === "ui/notifications/sandbox-resource-ready" && m.params && typeof m.params.html === "string") {
+          app = document.createElement("iframe");
+          app.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+          app.setAttribute("allow", "");
+          app.setAttribute("title", "App");
+          app.srcdoc = m.params.html;
+          document.body.appendChild(app);
+        }
+        return;
+      }
+      if (app !== null && app.contentWindow !== null) app.contentWindow.postMessage(m, location.origin);
+      return;
+    }
+    if (app !== null && e.source === app.contentWindow && !own(m)) window.parent.postMessage(m, dashboard);
+  });
+  window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} }, dashboard);
+})();
+</script>
+</body>
+</html>

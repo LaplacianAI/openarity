@@ -13,6 +13,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/agents"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/appsproxy"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/authconfig"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/blueprints"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/channels"
@@ -112,6 +113,11 @@ func newRouters(
 
 	if cfg.Environment == config.EnvironmentDevelopment {
 		routers = append(routers, docs.New(logger))
+	}
+
+	// The apps host: a name of its own, which the API is never served on.
+	if cfg.AppsOrigin != "" {
+		routers = append(routers, appsproxy.New(logger, cfg.AppsOrigin, cfg.PublicURL))
 	}
 
 	return routers

@@ -154,6 +154,60 @@ func TestValidateAcceptsAPublicURLASignInCanReturnTo(t *testing.T) {
 	}
 }
 
+// APPS_ORIGIN is an origin, held to what PUBLIC_URL is, on a host name of
+// its own, and only beside a PUBLIC_URL.
+func TestValidateRefusesAnAppsOriginTheDashboardCannotFrame(t *testing.T) {
+	t.Parallel()
+
+	const public = "https://openarity.example.com"
+	for _, tc := range []struct{ apps, public, said string }{
+		{"http://apps.example.com", public, "https"},
+		{"https://u:p@apps.example.com", public, "user or password"},
+		{"https://apps.example.com/proxy", public, "origin"},
+		{"https://apps.example.com/?x=1", public, "origin"},
+		{"ftp://apps.example.com", public, "APPS_ORIGIN"},
+		{"https://apps.example.com", "", "PUBLIC_URL"},
+		{"https://openarity.example.com:8443", public, "host name of its own"},
+		{"https://OPENARITY.example.com", public, "host name of its own"},
+		{"http://localhost:21122", "http://localhost:21120", "host name of its own"},
+	} {
+		err := checkAppsOrigin(tc.apps, tc.public)
+		if err == nil || !strings.Contains(err.Error(), tc.said) {
+			t.Errorf("checkAppsOrigin(%q, %q) = %v, want an error saying %q", tc.apps, tc.public, err, tc.said)
+		}
+	}
+}
+
+func TestValidateAcceptsAnAppsOriginTheDashboardCanFrame(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ apps, public string }{
+		{"", ""},
+		{"", "https://openarity.example.com"},
+		{"https://apps.openarity.example.com", "https://openarity.example.com"},
+		{"https://apps.openarity.example.com/", "https://openarity.example.com"},
+		{"http://127.0.0.1:21120", "http://localhost:21120"},
+	} {
+		if err := checkAppsOrigin(tc.apps, tc.public); err != nil {
+			t.Errorf("checkAppsOrigin(%q, %q) = %v", tc.apps, tc.public, err)
+		}
+	}
+}
+
+func TestValidateChecksTheAppsOrigin(t *testing.T) {
+	t.Parallel()
+
+	if _, err := load(map[string]string{"OPENARITY_APPS_ORIGIN": "https://apps.example.com"}); err == nil {
+		t.Error("an APPS_ORIGIN with no PUBLIC_URL was accepted")
+	}
+	cfg, err := load(map[string]string{
+		"OPENARITY_APPS_ORIGIN": "https://apps.example.com", "OPENARITY_PUBLIC_URL": "https://openarity.example.com",
+	})
+	if err != nil || cfg.AppsOrigin != "https://apps.example.com" {
+		t.Errorf("load = %q, %v; want the apps origin", cfg.AppsOrigin, err)
+	}
+}
+
 func TestValidateChecksThePublicURL(t *testing.T) {
 	t.Parallel()
 
