@@ -354,8 +354,8 @@ func TestARefusedReplyIsRetriedLaterEachTime(t *testing.T) {
 }
 
 // A queued line that fails its first and only attempt is given up, never
-// retried: a retry would hold the conversation's opening and answer behind
-// it for the retry's wait.
+// resent: a resend would hold the conversation's opening and answer behind
+// it for the resend's wait.
 func TestAQueuedLineThatFailsIsGivenUpAtOnce(t *testing.T) {
 	t.Parallel()
 

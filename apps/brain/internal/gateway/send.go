@@ -30,8 +30,8 @@ const (
 	// must not hold its conversation's answer back through the answer's six.
 	eventAttempts = 2
 	// queuedAttempts is one: a line about a wait is stale within a minute,
-	// and a retry would hold the conversation's opening and answer behind it
-	// for the retry's wait.
+	// and a resend would hold the conversation's opening and answer behind
+	// it for the resend's wait.
 	queuedAttempts = 1
 	// replyLease is longer than a whole post's deadline, and than an
 	// upload's (uploadDeadline), so neither outlives the claim it is sent

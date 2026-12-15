@@ -538,9 +538,9 @@ func TestACheckThatFailsIsTriedAgain(t *testing.T) {
 			}
 			// Each wait doubles the last, from queuedRetryAfter.
 			for i := 1; i < len(at); i++ {
-				wantGap := queuedRetryAfter << (i - 1)
-				if gap := at[i].Sub(at[i-1]); gap < jitterFloor(wantGap) {
-					t.Errorf("try %d came %v after the last, want at least %v", i+1, gap, jitterFloor(wantGap))
+				floor := jitterFloor(queuedRetryAfter << (i - 1))
+				if gap := at[i].Sub(at[i-1]); gap < floor {
+					t.Errorf("try %d came %v after the last, want at least %v", i+1, gap, floor)
 				}
 			}
 			wantLines := 0
