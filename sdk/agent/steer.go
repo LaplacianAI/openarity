@@ -96,6 +96,19 @@ func (b *steerBox) fill(texts []string) {
 	b.pending = append(b.pending, texts...)
 }
 
+// fillNotes queues notes taken from a session for the request being made,
+// as note does one from the caller.
+func (b *steerBox) fillNotes(texts []string) {
+	if len(texts) == 0 {
+		return
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.notes = append(b.notes, texts...)
+}
+
 func (b *steerBox) take(at int) (fresh []string, carried []steer) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -177,6 +190,13 @@ func (c *steeringClient) apply(ctx context.Context, msgs []Message) ([]Message, 
 			return nil, fmt.Errorf("collecting the steers left for this session: %w", err)
 		}
 		c.box.fill(elsewhere)
+		if n, ok := c.session.(NoteTaker); ok {
+			notes, err := n.TakeNotes(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("collecting the notes left for this session: %w", err)
+			}
+			c.box.fillNotes(notes)
+		}
 	}
 
 	fresh, carried := c.box.take(len(msgs))

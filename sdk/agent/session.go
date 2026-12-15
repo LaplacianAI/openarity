@@ -26,6 +26,21 @@ type SavingFrom interface {
 	SaveFrom(ctx context.Context, session string, from int, msgs []Message) error
 }
 
+// NoteTaking is a Store that also holds notes left for a session's run from
+// outside it, such as the report of work the run handed off and carried on
+// without. A session uses it when the store has it: the loop takes the notes
+// before every model request, beside the steers, and sends each as it is,
+// the caller's words as Run.Note's are, never the user's.
+type NoteTaking interface {
+	TakeNotes(ctx context.Context, session string) ([]string, error)
+}
+
+// NoteTaker is a Session that hands over notes left for its run, as
+// NoteTaking is for a Store. A Session without it hands over none.
+type NoteTaker interface {
+	TakeNotes(ctx context.Context) ([]string, error)
+}
+
 type Session interface {
 	Save(ctx context.Context, msgs []Message) error
 	Messages(ctx context.Context) ([]Message, error)
@@ -108,4 +123,17 @@ func (s *session) TakeSteers(ctx context.Context) ([]string, error) {
 	return s.store.TakeSteers(ctx, s.id)
 }
 
-var _ Session = (*session)(nil)
+// TakeNotes hands over the notes its store holds for it, if the store holds
+// notes at all.
+func (s *session) TakeNotes(ctx context.Context) ([]string, error) {
+	n, ok := s.store.(NoteTaking)
+	if !ok {
+		return nil, nil
+	}
+	return n.TakeNotes(ctx, s.id)
+}
+
+var (
+	_ Session   = (*session)(nil)
+	_ NoteTaker = (*session)(nil)
+)
