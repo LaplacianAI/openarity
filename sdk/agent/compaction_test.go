@@ -22,6 +22,39 @@ type scripted struct {
 	usage   Usage
 	fail    error // returned to a summary request
 	refuse  int   // refuse this many ordinary requests as too long first
+	// perToken, when set, reports an ordinary request's input as a
+	// provider would: this many tokens for each four bytes of the request
+	// as JSON, its own count, not the estimate's.
+	perToken float64
+	// unseen is input the provider counts that no character estimate sees,
+	// as an image's tokens, added to each ordinary request's report.
+	unseen int
+	// silent reports no input for this many ordinary requests first, as a
+	// provider that counts none, or an answer that broke off.
+	silent int
+	// reported is the input each ordinary request was reported to read.
+	reported []int
+}
+
+// providerCount is the input a perToken provider reports for req.
+func (s *scripted) providerCount(req Request) int {
+	type tool struct {
+		Name, Description string
+		Schema            json.RawMessage
+	}
+	tools := make([]tool, len(req.Tools))
+	for i, t := range req.Tools {
+		tools[i] = tool{t.Name, t.Description, t.Schema}
+	}
+	raw, err := json.Marshal(struct {
+		System   []Content
+		Tools    []tool
+		Messages []Message
+	}{req.System, tools, req.Messages})
+	if err != nil {
+		panic(err) // a test's request that cannot be counted is the test's bug
+	}
+	return int(s.perToken*float64(len(raw))/4) + s.unseen
 }
 
 func isSummaryRequest(req Request) bool {
@@ -47,7 +80,16 @@ func (s *scripted) Complete(_ context.Context, req Request) (Response, error) {
 		s.refuse--
 		return Response{}, &ModelError{Status: 400, Code: "context_length_exceeded"}
 	}
-	return Response{Message: say(RoleAssistant, "ok"), Finish: FinishStop, Usage: s.usage}, nil
+	usage := s.usage
+	if s.perToken > 0 {
+		usage.InputTokens = s.providerCount(req)
+	}
+	if s.silent > 0 {
+		s.silent--
+		usage.InputTokens = 0
+	}
+	s.reported = append(s.reported, usage.InputTokens)
+	return Response{Message: say(RoleAssistant, "ok"), Finish: FinishStop, Usage: usage}, nil
 }
 
 func (s *scripted) Stream(ctx context.Context, req Request) (Stream, error) {
@@ -240,7 +282,7 @@ func TestTheCutNeverStartsOnAToolResult(t *testing.T) {
 }
 
 func TestRecentTurnsAreKeptBySizeNotCount(t *testing.T) {
-	c := &compactingClient{cfg: Compaction{KeepTokens: 1000}}
+	c := newCompactingClient(nil, Compaction{KeepTokens: 1000}, &compactHandle{}, nil, nil)
 	msgs := conversation(6, func(int) string { return strings.Repeat("z", 1600) }) // 400 tokens each
 
 	from := c.keepFrom(msgs)
