@@ -2555,9 +2555,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     (`replies_one_queued_per_run`), in reply to its message, and kicked
     under its own workflow (`reply:<run>:queued`): under the run's, the
     answer's kick after it would be a repeat and wait for the sweep. The
-    line that fails is given up, never retried: a retry would hold the
-    conversation's later replies for its wait, so a failed line holds them
-    only while it is being sent. Like any reply, one its sender never
+    line that fails to send is given up, never resent: a resend would hold
+    the conversation's later replies for its wait, so a failed line holds
+    them only while it is being sent. Like any reply, one its sender never
     finished with (a crash, a failed mark, a send past the lease) is taken
     again when its lease runs out.
     The check that writes it is retried up to 3 times, a second apart and

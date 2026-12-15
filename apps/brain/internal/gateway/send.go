@@ -302,8 +302,8 @@ func replyID(row db.ClaimDueRepliesRow) (string, int32) {
 		// behind it for hours.
 		return run + ":file:" + strconv.FormatInt(row.ID, 10), eventAttempts
 	case row.Kind == "queued":
-		// Once: a line that fails is given up, never retried, so the opening
-		// and the answer behind it never wait for a retry (queuedAttempts).
+		// Once: a line that fails to send is given up, never resent, so the
+		// opening and the answer behind it never wait on it (queuedAttempts).
 		// Like any reply, one its sender never finished with (a crash, a
 		// failed mark, a send past the lease) is taken again when its lease
 		// runs out.

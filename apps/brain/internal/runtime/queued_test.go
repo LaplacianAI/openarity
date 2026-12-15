@@ -492,8 +492,8 @@ func (s *flakyQueued) InsertQueuedReply(ctx context.Context, arg db.InsertQueued
 // 1 s, 2 s and 4 s, with room for a slow runner.
 const checkWait = 30 * time.Second
 
-// jitterFloor is the shortest a retry's wait d can be: DBOS shortens it by up
-// to 5%, so 90% of it.
+// jitterFloor is the shortest a test accepts for a retry's wait d: DBOS
+// shortens it by up to 5%, and the other 5% is margin for the clock.
 func jitterFloor(d time.Duration) time.Duration { return d * 9 / 10 }
 
 // On a worker: a check whose write fails is tried again, a second apart and
@@ -538,17 +538,17 @@ func TestACheckThatFailsIsTriedAgain(t *testing.T) {
 			}
 			// Each wait doubles the last, from queuedRetryAfter.
 			for i := 1; i < len(at); i++ {
-				want := queuedRetryAfter << (i - 1)
-				if gap := at[i].Sub(at[i-1]); gap < jitterFloor(want) {
-					t.Errorf("try %d came %v after the last, want about %v", i+1, gap, want)
+				wantGap := queuedRetryAfter << (i - 1)
+				if gap := at[i].Sub(at[i-1]); gap < jitterFloor(wantGap) {
+					t.Errorf("try %d came %v after the last, want at least %v", i+1, gap, jitterFloor(wantGap))
 				}
 			}
-			want := 0
+			wantLines := 0
 			if tc.written {
-				want = 1
+				wantLines = 1
 			}
-			if texts, _ := f.queuedReplies(t); len(texts) != want {
-				t.Errorf("queued lines %q, want %d", texts, want)
+			if texts, _ := f.queuedReplies(t); len(texts) != wantLines {
+				t.Errorf("queued lines %q, want %d", texts, wantLines)
 			}
 			if _, waiting, err := aheadOf(c, f.run); err != nil || !waiting {
 				t.Errorf("the run waiting in the queue: %v (%v), want it still there", waiting, err)
