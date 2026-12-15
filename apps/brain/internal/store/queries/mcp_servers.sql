@@ -73,3 +73,9 @@ WHERE id = sqlc.arg('id') AND updated_at = sqlc.arg('updated_at');
 -- name: SetServerTrustHints :execrows
 UPDATE mcp_servers SET trust_hints = sqlc.arg('trust_hints')
 WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id');
+
+-- Whether the server's tools may show their own pages. Not an edit of the
+-- server either, for the same reason as SetServerTrustHints.
+-- name: SetServerApps :execrows
+UPDATE mcp_servers SET apps = sqlc.arg('apps')
+WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id');

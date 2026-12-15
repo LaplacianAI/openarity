@@ -511,6 +511,17 @@
     },
     {
       "method": "GET",
+      "path": "/teams/{id}/sessions/{sessionID}/apps/{ref}/page",
+      "scope": "member"
+    },
+    {
+      "method": "POST",
+      "path": "/teams/{id}/sessions/{sessionID}/apps/{ref}/calls",
+      "scope": "team",
+      "permission": "run:write"
+    },
+    {
+      "method": "GET",
       "path": "/teams/{id}/sessions/{sessionID}/messages",
       "scope": "member"
     },
@@ -636,6 +647,12 @@
     {
       "method": "PUT",
       "path": "/teams/{id}/mcp-servers/{serverID}/trust-hints",
+      "scope": "team",
+      "permission": "team:settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/teams/{id}/mcp-servers/{serverID}/apps",
       "scope": "team",
       "permission": "team:settings"
     },

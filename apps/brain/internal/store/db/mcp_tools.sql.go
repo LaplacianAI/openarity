@@ -30,7 +30,7 @@ func (q *Queries) DeleteMCPToolsNotIn(ctx context.Context, arg DeleteMCPToolsNot
 }
 
 const getMCPTool = `-- name: GetMCPTool :one
-SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations FROM mcp_tools WHERE id = $1
+SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations, ui_resource, ui_visibility FROM mcp_tools WHERE id = $1
 `
 
 func (q *Queries) GetMCPTool(ctx context.Context, id uuid.UUID) (McpTool, error) {
@@ -46,12 +46,44 @@ func (q *Queries) GetMCPTool(ctx context.Context, id uuid.UUID) (McpTool, error)
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Annotations,
+		&i.UiResource,
+		&i.UiVisibility,
+	)
+	return i, err
+}
+
+const getMCPToolByName = `-- name: GetMCPToolByName :one
+SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations, ui_resource, ui_visibility FROM mcp_tools
+WHERE mcp_server_id = $1 AND name = $2
+`
+
+type GetMCPToolByNameParams struct {
+	McpServerID uuid.UUID
+	Name        string
+}
+
+// A tool of a server by its name, as an app's call names it.
+func (q *Queries) GetMCPToolByName(ctx context.Context, arg GetMCPToolByNameParams) (McpTool, error) {
+	row := q.db.QueryRow(ctx, getMCPToolByName, arg.McpServerID, arg.Name)
+	var i McpTool
+	err := row.Scan(
+		&i.ID,
+		&i.McpServerID,
+		&i.TeamID,
+		&i.Name,
+		&i.Description,
+		&i.InputSchema,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Annotations,
+		&i.UiResource,
+		&i.UiVisibility,
 	)
 	return i, err
 }
 
 const listMCPToolsByServer = `-- name: ListMCPToolsByServer :many
-SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations FROM mcp_tools WHERE mcp_server_id = $1 ORDER BY name
+SELECT id, mcp_server_id, team_id, name, description, input_schema, created_at, updated_at, annotations, ui_resource, ui_visibility FROM mcp_tools WHERE mcp_server_id = $1 ORDER BY name
 `
 
 func (q *Queries) ListMCPToolsByServer(ctx context.Context, mcpServerID uuid.UUID) ([]McpTool, error) {
@@ -73,6 +105,8 @@ func (q *Queries) ListMCPToolsByServer(ctx context.Context, mcpServerID uuid.UUI
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Annotations,
+			&i.UiResource,
+			&i.UiVisibility,
 		); err != nil {
 			return nil, err
 		}
@@ -85,29 +119,35 @@ func (q *Queries) ListMCPToolsByServer(ctx context.Context, mcpServerID uuid.UUI
 }
 
 const upsertMCPTool = `-- name: UpsertMCPTool :exec
-INSERT INTO mcp_tools (mcp_server_id, team_id, name, description, input_schema, annotations)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO mcp_tools (mcp_server_id, team_id, name, description, input_schema, annotations, ui_resource, ui_visibility)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (mcp_server_id, name) DO UPDATE SET
-    description  = EXCLUDED.description,
-    input_schema = EXCLUDED.input_schema,
-    annotations  = EXCLUDED.annotations,
-    updated_at   = now()
-WHERE (mcp_tools.description, mcp_tools.input_schema, mcp_tools.annotations)
-      IS DISTINCT FROM (EXCLUDED.description, EXCLUDED.input_schema, EXCLUDED.annotations)
+    description   = EXCLUDED.description,
+    input_schema  = EXCLUDED.input_schema,
+    annotations   = EXCLUDED.annotations,
+    ui_resource   = EXCLUDED.ui_resource,
+    ui_visibility = EXCLUDED.ui_visibility,
+    updated_at    = now()
+WHERE (mcp_tools.description, mcp_tools.input_schema, mcp_tools.annotations,
+       mcp_tools.ui_resource, mcp_tools.ui_visibility)
+      IS DISTINCT FROM (EXCLUDED.description, EXCLUDED.input_schema, EXCLUDED.annotations,
+       EXCLUDED.ui_resource, EXCLUDED.ui_visibility)
 `
 
 type UpsertMCPToolParams struct {
-	McpServerID uuid.UUID
-	TeamID      uuid.UUID
-	Name        string
-	Description string
-	InputSchema []byte
-	Annotations []byte
+	McpServerID  uuid.UUID
+	TeamID       uuid.UUID
+	Name         string
+	Description  string
+	InputSchema  []byte
+	Annotations  []byte
+	UiResource   *string
+	UiVisibility []string
 }
 
-// A tool whose description, schema and hints are unchanged is not rewritten, so a
-// discovery that finds nothing new leaves nothing in the outbox and costs the
-// projector nothing.
+// A tool whose description, schema, hints and screen are unchanged is not
+// rewritten, so a discovery that finds nothing new leaves nothing in the
+// outbox and costs the projector nothing.
 func (q *Queries) UpsertMCPTool(ctx context.Context, arg UpsertMCPToolParams) error {
 	_, err := q.db.Exec(ctx, upsertMCPTool,
 		arg.McpServerID,
@@ -116,6 +156,8 @@ func (q *Queries) UpsertMCPTool(ctx context.Context, arg UpsertMCPToolParams) er
 		arg.Description,
 		arg.InputSchema,
 		arg.Annotations,
+		arg.UiResource,
+		arg.UiVisibility,
 	)
 	return err
 }

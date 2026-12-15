@@ -76,7 +76,6 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 // dashboard. Nobody writes in another's, and a channel's conversation is
 // written in on that channel.
 func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
-	u := api.Caller(r)
 	teamID, ok := api.RequireTeam(w, r, h.logger)
 	if !ok {
 		return
@@ -85,21 +84,7 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ch, err := h.store.DashboardChannel(r.Context(), teamID)
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read the dashboard channel", err)
-		return
-	}
-	if session.ChannelID == nil || *session.ChannelID != ch.ID || session.ProviderRef == nil {
-		http.Error(w, "this conversation is not one on the dashboard; write in it where it is held", http.StatusConflict)
-		return
-	}
-	if session.ScheduleID != nil || session.WatcherID != nil {
-		http.Error(w, "this conversation is a schedule's: it is where its runs answer, and nobody writes in it", http.StatusConflict)
-		return
-	}
-	if session.UserID == nil || *session.UserID != u.ID {
-		http.Error(w, "only the person this conversation is with may write in it", http.StatusForbidden)
+	if !h.ownDashboardConversation(w, r, teamID, session, "write in it") {
 		return
 	}
 	req, ok := h.readSay(w, r, teamID)
@@ -138,7 +123,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 		Files:  req.files,
 	})
 	if errors.Is(err, gateway.ErrTeamDeleted) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return
 	}
 	// The caller's own user, deleted while they were sending: who they signed
@@ -172,7 +157,7 @@ func (h *handler) alreadySaid(w http.ResponseWriter, r *http.Request, u *auth.Us
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Stored and gone between the two reads: the conversation was deleted.
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return
 	}
 	if err != nil {
