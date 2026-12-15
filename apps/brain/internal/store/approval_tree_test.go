@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // A delegate parks as its root does, holding nothing, and only while the
@@ -49,7 +50,7 @@ func TestAResumeTakesUpTheChildrenThatWait(t *testing.T) {
 	f := newRunFixture(t, s, "adopt")
 	root := mustInsertRun(t, s, inState(f.root(), "running"))
 	waits := mustInsertRun(t, s, inState(f.child(root, "call_1#a"), "running"))
-	park(t, s, waits)
+	storetest.Park(t, s.pool, waits)
 	exec(t, s, `UPDATE runs SET waiting_since = now() - interval '10 minutes' WHERE id = '`+waits.String()+`'`)
 	runs := mustInsertRun(t, s, inState(f.child(root, "call_2#b"), "running"))
 
@@ -83,7 +84,7 @@ func TestAResumeLeavesWhatWaitsAndAnEndTakesIt(t *testing.T) {
 	f := newRunFixture(t, s, "reap")
 	root := mustInsertRun(t, s, inState(f.root(), "running"))
 	waits := mustInsertRun(t, s, inState(f.child(root, "call_1#a"), "running"))
-	park(t, s, waits)
+	storetest.Park(t, s.pool, waits)
 	running := mustInsertRun(t, s, inState(f.child(root, "call_2#b"), "running"))
 	under := f.child(running, "call_3#c")
 	under.depth, under.root = 2, root
@@ -147,7 +148,7 @@ func TestARunWaitsUntilItIsToldEveryAnswer(t *testing.T) {
 	}
 
 	child := mustInsertRun(t, s, inState(f.child(root, "call_1#a"), "running"))
-	park(t, s, child)
+	storetest.Park(t, s.pool, child)
 	if !awaits() {
 		t.Error("a run whose child waits does not wait")
 	}
@@ -259,8 +260,8 @@ func TestATreeThatEndsLeavesNothingToAnswer(t *testing.T) {
 	waiting := mustInsertRun(t, s, inState(f.root(), "running"))
 	child := mustInsertRun(t, s, inState(f.child(waiting, "call_1#a"), "running"))
 	asked := mustAsk(t, s, asking(f, child, waiting, "c1", "ENDA"))
-	park(t, s, child)
-	park(t, s, waiting)
+	storetest.Park(t, s.pool, child)
+	storetest.Park(t, s.pool, waiting)
 	if _, err := s.RequestRunCancel(t.Context(), waiting); err != nil {
 		t.Fatalf("RequestRunCancel: %v", err)
 	}

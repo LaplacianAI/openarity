@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
@@ -412,7 +413,7 @@ func TestAnOrphanIsAdoptedOnlyWhenItsWorkerIsGone(t *testing.T) {
 	stale := f.orphan(t, f.run, f.agent, "call_1", 120)
 	beating := f.orphan(t, f.run, f.agent, "call_2", 5)
 	waiting := f.orphan(t, f.run, f.agent, "call_3", 120)
-	f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, waiting.ID)
+	storetest.Park(t, f.raw, waiting.ID)
 	f.mustExec(t, `UPDATE runs SET status = 'running', worker = 'w-dead', heartbeat_at = now() - interval '2 minutes' WHERE id = $1`, f.run)
 
 	listed, err := f.store.ListOrphanedChildren(t.Context(), db.ListOrphanedChildrenParams{ParentID: f.run, StaleSeconds: 60})
@@ -642,7 +643,7 @@ func TestWaitingChildrenAreTakenBackTogether(t *testing.T) {
 	one := f.orphan(t, f.run, f.agent, "call_1", 0, userSaid("the first child"))
 	two := f.orphan(t, f.run, f.agent, "call_2", 0, userSaid("the second child"))
 	for _, c := range []uuid.UUID{one.ID, two.ID} {
-		f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, c)
+		storetest.Park(t, f.raw, c)
 	}
 
 	f.mustExecute(t)
@@ -748,7 +749,7 @@ func TestAFailedHandoverTakesBackNoMoreDelegates(t *testing.T) {
 			}
 			if c.waiting {
 				for _, k := range kids {
-					f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, k.ID)
+					storetest.Park(t, f.raw, k.ID)
 				}
 			}
 			// The first is refused once the second is at work; the others'
@@ -900,7 +901,7 @@ func TestAChildThatCannotBeReadAfterItRanIsNamed(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("a report", 1, 1)))
 	f.resumes(t, wokenFromAWait())
 	child := f.orphan(t, f.run, f.agent, "call_1", 0, userSaid("the child"))
-	f.mustExec(t, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now() WHERE id = $1`, child.ID)
+	storetest.Park(t, f.raw, child.ID)
 	f.exec.store = failingRead{Store: f.exec.store, run: child.ID}
 
 	if err := f.execute(t, t.Context()); err != nil {

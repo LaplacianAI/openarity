@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 func openWait(t *testing.T, s *Store, _ runFixture, run, _ uuid.UUID, reason string) db.RoomWait {
@@ -36,7 +37,7 @@ func TestAWaitEndedByAnyoneButTheRoomIsNotReopened(t *testing.T) {
 		}
 	}
 	parked := mustInsertRun(t, s, inState(f.root(), "running"))
-	park(t, s, parked)
+	storetest.Park(t, s.pool, parked)
 	if _, err := s.WaitForRoom(t.Context(), parked, "it is full", 60); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("a run that no longer runs opened a wait: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestRunAwaitsTellsARoomFromAPerson(t *testing.T) {
 	}
 
 	child := mustInsertRun(t, s, inState(f.child(root, "call_1#c"), "running"))
-	exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(), waiting_for = 'sandbox' WHERE id = '`+child.String()+`'`)
+	storetest.ParkFor(t, s.pool, child, "sandbox")
 	if got := awaits(); !got.Awaits || got.Person {
 		t.Fatalf("a child waiting for room = %+v, want no person", got)
 	}
@@ -197,7 +198,7 @@ func TestATreeWaitingOnAPersonAndRoomIsQueuedOnceBothAreDone(t *testing.T) {
 		child := mustInsertRun(t, s, inState(f.child(root, "call_1#c"), "running"))
 		a := mustAsk(t, s, asking(f, root, root, "call_2", "ABCD"))
 		w := openWait(t, s, f, child, root, "it is full")
-		park(t, s, root)
+		storetest.Park(t, s.pool, root)
 
 		endRoom := func() {
 			exec(t, s, `UPDATE room_waits SET ended = 'room', ended_at = now() WHERE id = '`+w.ID.String()+`'`)

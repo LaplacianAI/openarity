@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 func asking(f runFixture, runID, root uuid.UUID, call, code string) db.InsertApprovalParams {
@@ -211,17 +212,7 @@ func TestAWaitingRunHoldsNoWorker(t *testing.T) {
 		`UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL WHERE id = $1`, r)
 	wantConstraint(t, err, "23514", "runs_waiting_shape")
 
-	park(t, s, r)
-}
-
-func park(t *testing.T, s *Store, id uuid.UUID) {
-	t.Helper()
-
-	if _, err := s.pool.Exec(t.Context(), `
-		UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now()
-		WHERE id = $1`, id); err != nil {
-		t.Fatalf("parking %s: %v", id, err)
-	}
+	storetest.Park(t, s.pool, r)
 }
 
 // A waiting run is unfinished: it is still the session's run, and cancelling
@@ -234,8 +225,8 @@ func TestAWaitingRunIsUnfinished(t *testing.T) {
 	root := mustInsertRun(t, s, inState(f.root(), "running"))
 	waitingChild := mustInsertRun(t, s, inState(f.child(root, "call_1"), "running"))
 	runningChild := mustInsertRun(t, s, inState(f.child(root, "call_2"), "running"))
-	park(t, s, waitingChild)
-	park(t, s, root)
+	storetest.Park(t, s.pool, waitingChild)
+	storetest.Park(t, s.pool, root)
 
 	if got, err := s.ActiveSessionRun(t.Context(), f.session); err != nil || got != root {
 		t.Errorf("ActiveSessionRun = %s, %v; want the waiting run %s", got, err, root)
@@ -269,7 +260,7 @@ func TestAWaitingRunKeepsItsTeamFromBeingDeleted(t *testing.T) {
 	s := queryStore(t)
 	f := newRunFixture(t, s, "busy")
 	r := mustInsertRun(t, s, inState(f.root(), "running"))
-	park(t, s, r)
+	storetest.Park(t, s.pool, r)
 
 	if n, err := s.MarkTeamDeleted(t.Context(), f.team); err != nil || n != 0 {
 		t.Errorf("MarkTeamDeleted with a waiting run = %d, %v; want 0", n, err)
@@ -527,7 +518,7 @@ func TestTheApprovalsMigrationRollsBackWithDataInIt(t *testing.T) {
 	f := newRunFixture(t, s, "rollback")
 	r := mustInsertRun(t, s, inState(f.root(), "running"))
 	mustAsk(t, s, asking(f, r, r, "call_1", "ABCD"))
-	park(t, s, r)
+	storetest.Park(t, s.pool, r)
 	if _, err := s.CreateApprovalRule(t.Context(), db.CreateApprovalRuleParams{
 		TeamID: f.team, TargetKind: "server", Target: "github", Mode: "deny",
 	}); err != nil {
@@ -559,7 +550,7 @@ func TestTheApprovalsMigrationRollsBackWithDataInIt(t *testing.T) {
 	if _, err := s.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate again: %v", err)
 	}
-	park(t, s, mustInsertRun(t, s, inState(f.root(), "running")))
+	storetest.Park(t, s.pool, mustInsertRun(t, s, inState(f.root(), "running")))
 }
 
 // A run waiting for an approval is not finished, and every query that means

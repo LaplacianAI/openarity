@@ -481,3 +481,30 @@ func TestARunBegunAgainAfterItsMarkAddsNoSecond(t *testing.T) {
 		t.Errorf("%d marks, place %v; want one mark and the place after it", marks, from)
 	}
 }
+
+// The loop takes a run's steers under transcriptOf, and every steer query
+// leaves them under run_steer_key: the two must give the same key, for a
+// top-level run, a delegate or a run from before shared transcripts (none),
+// and an empty transcript, kept as it is by both.
+func TestTheLoopsSteerKeyIsTheQueries(t *testing.T) {
+	t.Parallel()
+	_, raw, _ := liveSchema(t)
+	shared, empty := "session:s1:agent:a1", ""
+	for _, tc := range []struct {
+		name       string
+		transcript *string
+	}{
+		{"a top-level run", &shared},
+		{"a delegate", nil},
+		{"an empty transcript", &empty},
+	} {
+		row := db.Run{ID: uuid.New(), Transcript: tc.transcript}
+		var got string
+		if err := raw.QueryRow(t.Context(), `SELECT run_steer_key($1::text, $2::uuid)`, tc.transcript, row.ID).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if want := transcriptOf(row); got != want {
+			t.Errorf("%s: run_steer_key is %q, transcriptOf %q", tc.name, got, want)
+		}
+	}
+}
