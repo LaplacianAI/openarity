@@ -290,11 +290,11 @@ LIMIT 1;
 
 -- A message for a run that is already working, under the transcript its loop
 -- takes steers from before every request: the session's, or a run from before
--- shared transcripts its own id. Every steer query keys a run so,
--- coalesce(transcript, id::text): keep them in step.
+-- shared transcripts its own id. Every steer query keys a run so, by
+-- run_steer_key, as the loop does by transcriptOf (internal/runtime).
 -- name: AddSteer :exec
 INSERT INTO agent_steers (session, text)
-SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
+SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid;
 
 -- A person's message for a tree at work, left for the run doing the work
 -- now: down from the root while a run has exactly one running child, so a
@@ -322,7 +322,7 @@ WITH RECURSIVE path AS (
     WHERE (SELECT count(*) FROM runs s WHERE s.parent_run_id = path.id AND s.status = 'running') = 1
 )
 INSERT INTO agent_steers (session, text)
-SELECT coalesce(r.transcript, r.id::text), sqlc.arg('text') FROM runs r
+SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r
 WHERE r.id = (SELECT id FROM path ORDER BY lvl DESC LIMIT 1)
 RETURNING session;
 
@@ -333,9 +333,8 @@ RETURNING session;
 -- parent; a root that ends takes its delegates'; a reap hands the reaped
 -- runs' to the run carrying on. A message sent to the run doing the work is
 -- so never lost to that run ending first, and keeps its place: the steer
--- keeps its id. The key is AddSteer's, coalesce(transcript, id::text); a
--- delegate has no transcript of its own, so its key is its id, never its
--- root's.
+-- keeps its id. The key is run_steer_key, as AddSteer's is; a delegate has
+-- no transcript of its own, so its key is its id, never its root's.
 -- name: HandSteersUp :exec
 WITH RECURSIVE below AS (
     SELECT id FROM runs
@@ -344,10 +343,10 @@ WITH RECURSIVE below AS (
     UNION ALL
     SELECT r.id FROM runs r JOIN below b ON r.parent_run_id = b.id
 ), target AS (
-    SELECT coalesce(transcript, id::text) AS session FROM runs WHERE id = sqlc.arg('to_id')::uuid
+    SELECT run_steer_key(transcript, id) AS session FROM runs WHERE id = sqlc.arg('to_id')::uuid
 )
 UPDATE agent_steers SET session = (SELECT session FROM target)
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN below b ON b.id = r.id
+WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r JOIN below b ON b.id = r.id
                   WHERE sqlc.narg('only_ids')::uuid[] IS NULL OR r.id = ANY(sqlc.narg('only_ids')::uuid[]))
   AND session <> (SELECT session FROM target);
 
@@ -358,7 +357,7 @@ WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r JOIN bel
 -- that answers it next; no up_to drops them all.
 -- name: DeleteTreeSteers :exec
 DELETE FROM agent_steers
-WHERE session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r
+WHERE session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r
                   WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND (sqlc.narg('up_to')::timestamptz IS NULL OR created_at <= sqlc.narg('up_to')::timestamptz);
 
@@ -400,11 +399,11 @@ SELECT st.id, st.text,
        -- The run that reads it: the one its key is, by depth first, as a
        -- root's key is the session's and its delegates' their own ids.
        (SELECT r.id FROM runs r
-        WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND coalesce(r.transcript, r.id::text) = st.session
+        WHERE r.root_run_id = sqlc.arg('root_id')::uuid AND run_steer_key(r.transcript, r.id) = st.session
         ORDER BY r.depth, r.created_at, r.id
         LIMIT 1)::uuid AS owner
 FROM agent_steers st
-WHERE st.session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
+WHERE st.session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND st.id > sqlc.arg('after')::bigint
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL)
 ORDER BY st.id;
@@ -417,16 +416,19 @@ ORDER BY st.id;
 -- name: AnnotateSteers :execrows
 UPDATE agent_steers SET text = text || sqlc.arg('suffix')::text
 WHERE id = ANY(sqlc.arg('ids')::bigint[])
-  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
+  AND session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid)
   AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.id = sqlc.arg('root_id')::uuid AND c.cancel_requested_at IS NOT NULL);
 
 -- AnnotateSteers undone, for an answer not sent: only where the text still
--- ends with the suffix.
+-- ends with the suffix. No cancel guard, unlike AnnotateSteers: a cancel
+-- between the marks and the sending only flags a running root, and what was
+-- marked waits for the run after it, which must read it as it was sent. A
+-- message taken or dropped since is no row, so there is nothing to undo.
 -- name: UnannotateSteers :execrows
 UPDATE agent_steers SET text = left(text, length(text) - length(sqlc.arg('suffix')::text))
 WHERE id = ANY(sqlc.arg('ids')::bigint[])
   AND right(text, length(sqlc.arg('suffix')::text)) = sqlc.arg('suffix')::text
-  AND session IN (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
+  AND session IN (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.root_run_id = sqlc.arg('root_id')::uuid);
 
 -- Steers written after the run's last request, which nothing will ever read.
 -- Deleted as they are returned, oldest first, so they are answered once. Only
@@ -435,7 +437,7 @@ WHERE id = ANY(sqlc.arg('ids')::bigint[])
 -- name: TakeLeftoverSteers :many
 WITH gone AS (
     DELETE FROM agent_steers
-    WHERE session = (SELECT coalesce(r.transcript, r.id::text) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
+    WHERE session = (SELECT run_steer_key(r.transcript, r.id) FROM runs r WHERE r.id = sqlc.arg('run_id')::uuid)
     RETURNING id, text, created_at
 )
 SELECT text, created_at FROM gone ORDER BY id;

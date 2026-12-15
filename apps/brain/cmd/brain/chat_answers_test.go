@@ -16,6 +16,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // A conversation in a channel with a run waiting in it, against Postgres:
@@ -293,9 +294,7 @@ func TestAnOldCodeCannotApproveANewRequest(t *testing.T) {
 	if w.request(t, old).Status != "approved" {
 		t.Fatal("the first request was not approved")
 	}
-	if _, err := w.raw.Exec(t.Context(), `UPDATE runs SET status = 'waiting', waiting_since = now() WHERE id = $1`, w.run); err != nil {
-		t.Fatal(err)
-	}
+	storetest.Park(t, w.raw, w.run)
 	fresh := w.ask(t, "c2", "XYZ3", time.Hour, false)
 
 	w.say(t, w.user, "m-2", "yes PQR2", nil)

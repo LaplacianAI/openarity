@@ -580,9 +580,9 @@ export function readerOf(c: Conversation): RunTurn | undefined {
   // parents never reaches here.
   let reader = active;
   while (reader) {
-    const parent = reader.id;
+    const parentId = reader.id;
     const running = Object.values(c.runs).filter(
-      (r) => r.parent === parent && r.status === "running",
+      (r) => r.parent === parentId && r.status === "running",
     );
     if (running.length !== 1) break;
     reader = running[0];
@@ -601,7 +601,10 @@ function isTopLevel(c: Conversation, run: RunTurn): boolean {
   return !run.parent || !c.runs[run.parent];
 }
 
-/** Whether no run of the conversation is at work or waiting on a person: what it showed asks nobody now. */
+/**
+ * Whether no run of the conversation is at work or waiting on a person: what
+ * it showed asks nobody now.
+ */
 export function atRest(c: Conversation): boolean {
   // Top-level as readerOf has it: a run whose parent the stream never showed counts.
   return !Object.values(c.runs).some(

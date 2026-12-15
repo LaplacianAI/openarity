@@ -298,7 +298,7 @@ describe("fold", () => {
     ]);
   });
 
-  it("keeps what a run said while it worked, each call once, and its delegates' with it, oldest first", () => {
+  it("keeps what a run said at work, each call once, its delegates' too, oldest first", () => {
     const said = (
       run: string,
       call: string,
@@ -355,7 +355,7 @@ describe("readerOf", () => {
     );
     expect(ran(envs)?.agent).toBe("hub");
   });
-  it("is the parent of delegates running side by side, as the brain leaves it for their parent", () => {
+  it("is the parent of delegates running side by side, as the brain leaves it", () => {
     const later = "2026-11-13T10:00:05Z";
     for (const envs of [
       frames(
@@ -467,6 +467,15 @@ describe("readerOf", () => {
   it("takes a run whose parent was never shown as top-level", () => {
     expect(ran(frames(started("r5", "ledger", "gone")))?.agent).toBe("ledger");
   });
+  it("ends on a run that is its own parent", () => {
+    // Its parent is shown, so it is not top-level, and no other run leads
+    // down to it: the walk never starts from it, and cannot go round on it.
+    const alone = frames(started("r1", "hub", "r1"));
+    expect(() => ran(alone)).not.toThrow();
+    expect(ran(alone)).toBeUndefined();
+    const beside = frames(started("r1", "hub"), started("r2", "billing", "r2"));
+    expect(ran(beside)?.agent).toBe("hub");
+  });
 });
 
 describe("atRest", () => {
@@ -477,6 +486,9 @@ describe("atRest", () => {
   });
   it("counts a run whose parent was never shown as top-level, as readerOf does", () => {
     expect(atRest(all(frames(started("r5", "ledger", "gone"))))).toBe(false);
+  });
+  it("passes over a run that is its own parent, as readerOf does", () => {
+    expect(atRest(all(frames(started("r1", "hub", "r1"))))).toBe(true);
   });
 });
 

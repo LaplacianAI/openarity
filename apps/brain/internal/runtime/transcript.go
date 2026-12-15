@@ -21,7 +21,8 @@ const endedMidCall = "The run ended before this call returned; nothing is known 
 // transcriptOf is the SDK session a run's messages and steers are kept under:
 // its agent's in its conversation for a top-level run (agent_transcript), so
 // each agent's runs there continue one transcript; its own id for a delegate,
-// and for a run from before shared transcripts.
+// and for a run from before shared transcripts. The steer queries key a run
+// the same way, by run_steer_key in SQL: keep the two in step.
 func transcriptOf(row db.Run) string {
 	if row.Transcript != nil {
 		return *row.Transcript
