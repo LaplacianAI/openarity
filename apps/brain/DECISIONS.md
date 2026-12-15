@@ -733,8 +733,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   empty when the cut leaves nothing that shows, so a name a channel gives
   keeps its joiners and selectors from the way in. Other characters that show
   as nothing (a zero-width space) are kept too and not made spaces: a sender
-  is their ref, not their name, and anyone can take any name written plainly,
-  so they let a stranger pass for no one they could not already; and a
+  is their ref, not their name, and anyone can already take any name by
+  writing it plainly, so they add no way to pose as someone; and a
   mention's name is shown through `db.Name` however old its row. What a
   mention's name is checked as, a number or `you`, ignores what shows as
   nothing.

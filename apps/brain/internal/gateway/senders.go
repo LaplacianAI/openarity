@@ -57,21 +57,21 @@ func ResolveSender(
 	return uuid.Nil, false, nil
 }
 
-// CleanName is a name as a channel gives it, a sender's or a mention's,
-// made one to keep and show.
+// CleanName turns a name a channel gives, a sender's or a mention's, into one
+// that is safe to keep and show.
 //
-// What does not decode becomes a space, and the rest a db.Name: on one line,
-// nothing in it that hides text, a joiner or a selector it is written with
-// kept (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by db.CutName to
+// Bytes that do not decode become spaces. The rest becomes a db.Name: one
+// line, with nothing that hides text, but with the joiners and selectors it
+// is written with (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by db.CutName to
 // displayNameMax characters, so it never ends in a space, or in a joiner
 // left with nothing to join. Blank is asked last, as the cut can leave only
 // what shows as nothing: such a name is empty, so a caller's word for nobody
 // is used.
 //
-// Other characters that show as nothing, a zero-width space, stay inside a
-// name. A sender is told apart by their ref, not their name, and anyone can
-// take any name by writing it plainly, so an invisible character lets a
-// stranger pass for no one they could not pass for already.
+// Other characters that show as nothing, such as a zero-width space, stay
+// inside a name. They add no way to pose as someone: a sender is told apart
+// by their ref, not their name, and anyone can already take any name by
+// writing it plainly.
 func CleanName(raw string) string {
 	cleaned := db.Name(strings.Map(func(r rune) rune {
 		if r == utf8.RuneError {

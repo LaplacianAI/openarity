@@ -343,12 +343,12 @@ func TestCleanNameCutLeavesNoJoiner(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct{ raw, want string }{
-		{strings.Repeat("a", 63) + "\u200db", strings.Repeat("a", 63)},
-		{strings.Repeat("a", 63) + "\u200cb", strings.Repeat("a", 63)},
-		{strings.Repeat("a", 62) + "\u200d b", strings.Repeat("a", 62)},
-		{strings.Repeat("a", 62) + "\u200c b", strings.Repeat("a", 62)},
-		{strings.Repeat("a", 61) + "\u200d \u200c b", strings.Repeat("a", 61)},
-		{strings.Repeat("a", 61) + "\u2764\ufe0f b", strings.Repeat("a", 61) + "\u2764\ufe0f"},
+		{strings.Repeat("a", displayNameMax-1) + "\u200db", strings.Repeat("a", displayNameMax-1)},
+		{strings.Repeat("a", displayNameMax-1) + "\u200cb", strings.Repeat("a", displayNameMax-1)},
+		{strings.Repeat("a", displayNameMax-2) + "\u200d b", strings.Repeat("a", displayNameMax-2)},
+		{strings.Repeat("a", displayNameMax-2) + "\u200c b", strings.Repeat("a", displayNameMax-2)},
+		{strings.Repeat("a", displayNameMax-3) + "\u200d \u200c b", strings.Repeat("a", displayNameMax-3)},
+		{strings.Repeat("a", displayNameMax-3) + "\u2764\ufe0f b", strings.Repeat("a", displayNameMax-3) + "\u2764\ufe0f"},
 		// Within the limit nothing is cut, so nothing is trimmed.
 		{"Asha\u200d", "Asha\u200d"},
 	} {
@@ -365,7 +365,7 @@ func TestCleanNameTwiceIsCleanNameOnce(t *testing.T) {
 
 	for _, raw := range []string{
 		"Ali\u200bce", "Ali\u00adce", "Ali\u2060ce", "alice\u202egnitekram", "  نیم\u200cرخ  ",
-		strings.Repeat("é", 100), "a\ufe0f\ufe0f b", "Asha\x00Menon", strings.Repeat("a", 63) + " \u200db",
+		strings.Repeat("é", 100), "a\ufe0f\ufe0f b", "Asha\x00Menon", strings.Repeat("a", displayNameMax-1) + " \u200db",
 	} {
 		once := CleanName(raw)
 		if twice := CleanName(once); twice != once {

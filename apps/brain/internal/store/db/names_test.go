@@ -136,6 +136,8 @@ func TestCutName(t *testing.T) {
 		{"a\u200c \u200d b", 5, "a"},
 		{"a\u2764\ufe0f b", 4, "a\u2764\ufe0f"},
 		{"a b ", 4, "a b "},
+		{"a b c", 4, "a b"},
+		{"abc", -1, ""},
 	} {
 		if got := CutName(c.in, c.n); got != c.want {
 			t.Errorf("CutName(%q, %d) = %q, want %q", c.in, c.n, got, c.want)

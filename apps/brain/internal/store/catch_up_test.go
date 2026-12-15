@@ -189,6 +189,19 @@ func TestACatchUpLeavesOutTheRunsOwnTree(t *testing.T) {
 	}
 }
 
+// runBefore makes a top-level run of f's agent on the session's own
+// transcript, the shape runs had before each run kept its own, and reads it
+// back.
+func runBefore(t *testing.T, s *Store, f runFixture) db.Run {
+	t.Helper()
+	id := rawRun(t, s, f, "session:"+f.session.String())
+	r, err := s.GetRun(t.Context(), id)
+	if err != nil {
+		t.Fatalf("GetRun(%s): %v", id, err)
+	}
+	return r
+}
+
 // legacy makes a run one from before transcripts were kept: it has none.
 func legacy(t *testing.T, s *Store, r db.Run) {
 	t.Helper()

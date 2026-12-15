@@ -77,8 +77,9 @@ func PersonName(who string) string {
 // Cut is text cut at n characters (none when n is below zero), on a
 // character, without what the cut left at its end that shows nothing and
 // belongs to nothing: a character that shows as nothing (a joiner, a
-// non-joiner, a zero-width space), or a selector after one. A selector right
-// after a character that shows stays, as it says how that one is drawn.
+// non-joiner, a zero-width space, a direction mark), or a selector after
+// one. A selector right after a character that shows stays, as it says how
+// that one is drawn.
 func Cut(text string, n int) string {
 	return cut(text, n, false)
 }
@@ -89,28 +90,29 @@ func CutName(text string, n int) string {
 	return cut(text, n, true)
 }
 
-// cut is Cut, trimming spaces at the end too when spaces is set. Text
+// cut is Cut, trimming spaces at the end too when trimSpaces is set. Text
 // within n characters is not cut, and nothing of it is trimmed.
-func cut(text string, n int, spaces bool) string {
+func cut(text string, n int, trimSpaces bool) string {
 	runes := []rune(text)
 	if len(runes) <= n {
 		return text
 	}
 	runes = runes[:max(n, 0)]
-	for len(runes) > 0 && dangles(runes, spaces) {
+	for len(runes) > 0 && dangles(runes, trimSpaces) {
 		runes = runes[:len(runes)-1]
 	}
 	return string(runes)
 }
 
 // dangles is whether the last of runes is what a cut must not end on: a
-// character that shows as nothing, a selector after one or after a space
-// (or first), and a space when spaces is set. A selector after a character
+// character that shows as nothing; a selector after a character that shows
+// nothing, after a space, or at the start; and a space when trimSpaces is
+// set. A selector after a character
 // that shows belongs to it.
-func dangles(runes []rune, spaces bool) bool {
+func dangles(runes []rune, trimSpaces bool) bool {
 	last := runes[len(runes)-1]
 	switch {
-	case spaces && unicode.IsSpace(last):
+	case trimSpaces && unicode.IsSpace(last):
 		return true
 	case unicode.Is(unicode.Variation_Selector, last):
 		if len(runes) == 1 {
