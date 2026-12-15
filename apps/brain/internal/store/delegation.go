@@ -36,3 +36,66 @@ func (s *Store) StartChild(ctx context.Context, arg db.StartChildRunParams, root
 	})
 	return child, full, err
 }
+
+// TakeUntoldReports takes the reports of parent's background children that
+// have finished and that it has not been told, in the order they finished
+// (then by id), each taken once and marked told. The take commits at once, so
+// a retry never tells a report twice; a run that takes them and then fails
+// before its transcript is saved loses them instead. A caller that must not
+// lose them takes through Queries.TakeUntoldReports inside the same InTx as
+// its transcript save.
+func (s *Store) TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.TakeUntoldReportsRow, error) {
+	reports, err := s.Queries.TakeUntoldReports(ctx, parent)
+	if err != nil {
+		return nil, fmt.Errorf("take the reports of run %s's background delegates: %w", parent, err)
+	}
+	return reports, nil
+}
+
+// ParkForDelegates parks run to wait for its background children, as the
+// query says, with its row locked first; WakeForReport locks it too. An
+// update skips a row that does not match in its snapshot without waiting for
+// its lock, so without them a child finishing during a park could try to wake
+// the run, find it still running, and pass; and the park, its snapshot taken
+// before the finish, would then leave the run waiting for a report already
+// in. Locked, whichever comes second sees what the first did: a park after the
+// finish sees the report and refuses, and a wake after the park finds the run
+// parked.
+func (s *Store) ParkForDelegates(ctx context.Context, arg db.ParkForDelegatesParams) (parked int64, err error) {
+	err = s.InTx(ctx, func(q *db.Queries) error {
+		if err := q.LockRunRow(ctx, arg.ID); err != nil {
+			return fmt.Errorf("lock run %s: %w", arg.ID, err)
+		}
+		n, err := q.ParkForDelegates(ctx, arg)
+		if err != nil {
+			return fmt.Errorf("park run %s for its delegates: %w", arg.ID, err)
+		}
+		parked = n
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return parked, nil
+}
+
+// WakeForReport queues run again if it is parked for its background
+// children, as the query says, with its row locked first: see
+// ParkForDelegates. pgx.ErrNoRows is a run not parked for them.
+func (s *Store) WakeForReport(ctx context.Context, run uuid.UUID) (woke db.WakeForReportRow, err error) {
+	err = s.InTx(ctx, func(q *db.Queries) error {
+		if err := q.LockRunRow(ctx, run); err != nil {
+			return fmt.Errorf("lock run %s: %w", run, err)
+		}
+		w, err := q.WakeForReport(ctx, run)
+		if err != nil {
+			return fmt.Errorf("wake run %s for a report: %w", run, err)
+		}
+		woke = w
+		return nil
+	})
+	if err != nil {
+		return db.WakeForReportRow{}, err
+	}
+	return woke, nil
+}

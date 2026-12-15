@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
@@ -42,4 +44,19 @@ func open(t *testing.T, dsn string) *Store {
 	}
 	t.Cleanup(s.Close)
 	return s
+}
+
+// rawRun makes a top-level run of f's agent on transcript, for a migration
+// test at an older schema: written and read without the generated queries,
+// which name columns later migrations add. Its id only.
+func rawRun(t *testing.T, s *Store, f runFixture, transcript string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, transcript)
+		SELECT g, $1, $2, g, $3, 'triage', 'look into it', $4
+		FROM gen_random_uuid() g RETURNING id`, f.team, f.session, f.agent, transcript).Scan(&id); err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	return id
 }
