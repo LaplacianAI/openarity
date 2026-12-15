@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { SessionEnvelope, SessionEvent } from "@/api/types";
 
 import {
+  atRest,
   type Conversation,
   compareTimes,
   empty,
   fold,
   questionsIn,
   type RunTurn,
+  readerOf,
   saying,
   shownIn,
   stepOf,
@@ -34,9 +36,9 @@ const said = (id: string, text: string, pending = true): SessionEvent => ({
     ...(pending ? { state: "pending" as const } : {}),
   },
 });
-const started = (run: string, agent = "hub", parent?: string): SessionEvent => ({
+const started = (run: string, agent = "hub", parent?: string, when = at): SessionEvent => ({
   kind: "run_started",
-  data: { at, run_id: run, agent, ...(parent ? { parent_run_id: parent } : {}) },
+  data: { at: when, run_id: run, agent, ...(parent ? { parent_run_id: parent } : {}) },
 });
 const step = (run: string, s: number): SessionEvent => ({
   kind: "step_started",
@@ -325,6 +327,156 @@ describe("fold", () => {
       "release: v0.4.0 is tagged.",
     ]);
     expect(c.runs.r9).toBeUndefined();
+  });
+});
+
+describe("readerOf", () => {
+  const ran = (envs: SessionEnvelope[]) => readerOf(all(envs));
+  it("is nobody while nothing runs", () => {
+    expect(ran(frames())).toBeUndefined();
+    expect(ran(frames(started("r1"), finished("r1", "done")))).toBeUndefined();
+  });
+  it("is the root while it works alone", () => {
+    expect(ran(frames(started("r1", "hub")))?.agent).toBe("hub");
+  });
+  it("is the deepest run at work, as the brain leaves a message for it", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r2"),
+    );
+    expect(ran(envs)?.agent).toBe("ledger");
+  });
+  it("goes back up as the deepest ends", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      finished("r2", "refunded"),
+    );
+    expect(ran(envs)?.agent).toBe("hub");
+  });
+  it("is the parent of delegates running side by side, as the brain leaves it for their parent", () => {
+    const later = "2026-11-13T10:00:05Z";
+    for (const envs of [
+      frames(
+        started("r1", "hub"),
+        started("r2", "billing", "r1"),
+        started("r3", "ledger", "r1", later),
+      ),
+      frames(
+        started("r1", "hub"),
+        started("r3", "ledger", "r1", later),
+        started("r2", "billing", "r1"),
+      ),
+    ]) {
+      expect(ran(envs)?.agent).toBe("hub");
+    }
+  });
+  it("goes down to the one delegate left running once the others end", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r1"),
+      finished("r2", "refunded"),
+    );
+    expect(ran(envs)?.agent).toBe("ledger");
+  });
+  it("stays with a running root whose one delegate waits, as only running children count", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const waiting: SessionEvent = {
+      kind: "run_waiting",
+      data: { at: later, run_id: "r2", reason: "approval" },
+    };
+    const c = all(frames(started("r1", "hub"), started("r2", "billing", "r1"), waiting));
+    expect(c.runs.r2?.status).toBe("waiting");
+    expect(readerOf(c)?.agent).toBe("hub");
+  });
+  it("stops above side-by-side delegates deeper down", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r2"),
+      started("r4", "stripe", "r2"),
+    );
+    expect(ran(envs)?.agent).toBe("billing");
+  });
+  it("is in the tree of the newest root at work, as the brain steers by root", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const envs = frames(
+      started("r1", "hub"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r2"),
+      started("r9", "support", undefined, later),
+    );
+    expect(ran(envs)?.agent).toBe("support");
+  });
+  it("is in the newest root's tree, its delegate if one works", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const envs = frames(
+      started("r1", "hub"),
+      started("r9", "support", undefined, later),
+      started("r10", "billing", "r9", later),
+    );
+    expect(ran(envs)?.agent).toBe("billing");
+  });
+  it("is a waiting root, newer than one running, as the brain steers the newest at work", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const waiting: SessionEvent = {
+      kind: "run_waiting",
+      data: { at: later, run_id: "r9", reason: "approval" },
+    };
+    const c = all(
+      frames(started("r1", "hub"), started("r9", "support", undefined, later), waiting),
+    );
+    expect(c.runs.r9?.status).toBe("waiting");
+    expect(readerOf(c)?.agent).toBe("support");
+  });
+  it("is the running delegate of a waiting root", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const waiting: SessionEvent = {
+      kind: "run_waiting",
+      data: { at: later, run_id: "r1", reason: "approval" },
+    };
+    const c = all(frames(started("r1", "hub"), started("r2", "billing", "r1", later), waiting));
+    expect(c.runs.r1?.status).toBe("waiting");
+    expect(readerOf(c)?.agent).toBe("billing");
+  });
+  it("passes over a newer root that has finished", () => {
+    const later = "2026-11-13T10:00:05Z";
+    const envs = frames(
+      started("r1", "hub"),
+      started("r9", "support", undefined, later),
+      finished("r9", "done"),
+    );
+    expect(ran(envs)?.agent).toBe("hub");
+  });
+  it("is the greatest id of two roots started at once", () => {
+    for (const order of [
+      ["ra", "rb"],
+      ["rb", "ra"],
+    ]) {
+      expect(ran(frames(...order.map((id) => started(id, id))))?.id).toBe("rb");
+    }
+  });
+  it("ends on a parent cycle", () => {
+    const envs = frames(started("r1", "hub", "r2"), started("r2", "billing", "r1"));
+    expect(() => ran(envs)).not.toThrow();
+    // Neither reaches a top-level run, so none is at work.
+    expect(ran(envs)).toBeUndefined();
+  });
+  it("takes a run whose parent was never shown as top-level", () => {
+    expect(ran(frames(started("r5", "ledger", "gone")))?.agent).toBe("ledger");
+  });
+});
+
+describe("atRest", () => {
+  it("is at rest only when no top-level run works or waits", () => {
+    expect(atRest(all(frames()))).toBe(true);
+    expect(atRest(all(frames(started("r1"))))).toBe(false);
+    expect(atRest(all(frames(started("r1"), finished("r1", "done"))))).toBe(true);
+  });
+  it("counts a run whose parent was never shown as top-level, as readerOf does", () => {
+    expect(atRest(all(frames(started("r5", "ledger", "gone"))))).toBe(false);
   });
 });
 

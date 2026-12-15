@@ -136,8 +136,9 @@ type Executor struct {
 	// asides makes the client a side answer asks with (aside.go). Nil, and
 	// a busy run answers nothing until its call returns.
 	asides agent.ClientFactory
-	// asideEvery and asideAfter are aside's timings, shorter in a test.
-	asideEvery, asideAfter time.Duration
+	// asideEvery, asideAfter and asideModelWaitAfter are aside's timings,
+	// shorter in a test.
+	asideEvery, asideAfter, asideModelWaitAfter time.Duration
 	// quiet is when each tree rooted here last spoke to its person, which
 	// nudges a quiet one (nudge.go), on the executor's clock.
 	quiet *quietBook
@@ -150,7 +151,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		store: s, builder: b, runner: r, endpoint: endpoint,
 		sessions: sessions, logger: logger, every: heartbeatEvery,
 		lostAfter: heartbeatLostAfter, now: time.Now,
-		asideEvery: asideEvery, asideAfter: asideAfter,
+		asideEvery: asideEvery, asideAfter: asideAfter, asideModelWaitAfter: asideModelWaitAfter,
 	}
 	// The book reads the executor's clock, so WithClock moves both.
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
@@ -316,7 +317,11 @@ func (e *Executor) held(ctx context.Context, child db.Run, l Lineage) (db.Run, e
 	if err := e.hold(ctx, child, l); err != nil {
 		return db.Run{}, err
 	}
-	return e.store.GetRun(context.WithoutCancel(ctx), child.ID)
+	got, err := e.store.GetRun(context.WithoutCancel(ctx), child.ID)
+	if err != nil {
+		return db.Run{}, fmt.Errorf("reading run %s after it ran: %w", child.ID, err)
+	}
+	return got, nil
 }
 
 func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
@@ -736,7 +741,8 @@ func (e *Executor) startAside(ctx context.Context, row db.Run, built Built, line
 	}
 	s := &beside{aside: &aside{
 		store: e.store, client: client, model: built.Spec.Model, run: row, saying: built.saying,
-		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now, busyFor: e.asideAfter,
+		busyOf: e.busyOf, lines: lines, logger: e.logger, now: time.Now,
+		busyFor: e.asideAfter, modelWaitFor: e.asideModelWaitAfter,
 		spend: func(ctx context.Context, u agent.UsageEvent) error { return e.noteUsage(ctx, row.ID, u) },
 	}}
 	s.ctx, s.stop = context.WithCancel(ctx)

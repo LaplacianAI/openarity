@@ -2637,7 +2637,7 @@ describe("the conversation", () => {
       if (!el) throw new Error("not waiting");
       return el as HTMLElement;
     });
-    expect(waiting).toHaveTextContent("Waiting · read before the run's next step");
+    expect(waiting).toHaveTextContent("Waiting · hub reads it when its current step ends");
 
     f.push(sf("step_started", { run_id: "r1", step: 2 }));
     f.push(sf("message_consumed", { run_id: "r1", message_ids: ["m2"] }));
@@ -2646,6 +2646,62 @@ describe("the conversation", () => {
     expect(within(turn).getByRole("button", { name: /read 1 message/ })).toBeInTheDocument();
     expect(document.querySelector('[data-message="m2"] [data-state="read"]')).toHaveTextContent(
       "Read by hub",
+    );
+  });
+
+  it("says only that a message waits when the run at work has no agent name", async () => {
+    const f = feed();
+    f.push(sf("run_started", { run_id: "r1", agent: "" }));
+    f.push(said("m2", "user-ann", "Status ?", { state: "pending" }));
+    listed({ [CONVO]: () => ({ stream: f.stream }) });
+    await open(CONVERSATION);
+    const waiting = await waitFor(() => {
+      const el = document.querySelector('[data-message="m2"] [data-state="pending"]');
+      if (!el) throw new Error("not waiting");
+      return el as HTMLElement;
+    });
+    expect(waiting.textContent).toBe("Waiting");
+  });
+
+  it("says a run waiting on a person reads a message when it resumes", async () => {
+    const f = feed();
+    f.push(sf("run_started", { run_id: "r1", agent: "hub" }));
+    f.push(sf("run_waiting", { run_id: "r1", reason: "approval" }));
+    f.push(said("m2", "user-ann", "go ahead", { state: "pending" }));
+    listed({ [CONVO]: () => ({ stream: f.stream }) });
+    await open(CONVERSATION);
+    const waiting = await waitFor(() => {
+      const el = document.querySelector('[data-message="m2"] [data-state="pending"]');
+      if (!el) throw new Error("not waiting");
+      return el as HTMLElement;
+    });
+    expect(waiting).toHaveTextContent("Waiting · hub reads it when it resumes");
+  });
+
+  it("names the delegate at work as the one that reads a waiting message", async () => {
+    const f = feed();
+    f.push(sf("run_started", { run_id: "r1", agent: "learnings-director" }));
+    f.push(sf("step_started", { run_id: "r1", step: 1 }));
+    f.push(sf("run_started", { run_id: "r2", agent: "learnings-animator", parent_run_id: "r1" }));
+    f.push(said("m2", "user-ann", "Status ?", { state: "pending" }));
+    listed({ [CONVO]: () => ({ stream: f.stream }) });
+    await open(CONVERSATION);
+
+    const waiting = await waitFor(() => {
+      const el = document.querySelector('[data-message="m2"] [data-state="pending"]');
+      if (!el) throw new Error("not waiting");
+      return el as HTMLElement;
+    });
+    expect(waiting).toHaveTextContent(
+      "Waiting · learnings-animator reads it when its current step ends",
+    );
+
+    // Its delegate done, the message is handed up to the root.
+    f.push(sf("run_finished", { run_id: "r2", status: "succeeded", output: "ep05 drafted" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-message="m2"] [data-state="pending"]'),
+      ).toHaveTextContent("Waiting · learnings-director reads it when its current step ends"),
     );
   });
 
