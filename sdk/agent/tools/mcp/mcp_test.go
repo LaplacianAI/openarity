@@ -1051,6 +1051,11 @@ func TestHelperRawServer(t *testing.T) {
 		case "tools/call":
 			reply(req.ID, `{"content":[{"type":"text","text":"ok"}]}`)
 
+		case "resources/read":
+			// A null content beside a real one, which the SDK's own server
+			// will not send.
+			reply(req.ID, `{"contents":[null,{"uri":"ui://a","text":"x"}]}`)
+
 		default:
 			// Anything else gets method-not-found. The client opens with
 			// server/discover from protocol 2026-07-28 and falls back to

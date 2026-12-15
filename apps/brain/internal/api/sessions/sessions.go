@@ -53,6 +53,9 @@ type handler struct {
 	objects Objects
 	inbox   Deliverer
 	files   Files
+	// skips keeps an event too long to send from being logged by every
+	// client that passes it over.
+	skips loggedSkips
 }
 
 func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Deliverer, files Files) *api.Router {

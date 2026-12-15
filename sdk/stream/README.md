@@ -38,6 +38,14 @@ http.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
 log.Append("", stream.Message{ID: "m1", Parts: []stream.Part{{Type: stream.PartText, Text: "hi"}}})
 ```
 
+A Reader refuses a line of `stream.MaxFrame` (24 MiB) or more, so `Frame`
+returns `ErrFrameTooLong` for an event whose encoded line, `data: ` included,
+would be that long. `Follow` passes such an event over, sending `: event N
+too long to send` in its place with no id, and tells `Follower.OnSkip`, when
+set, so the server can log what a client sees only as a gap in the sequence.
+`OnSkip` runs on the stream's own goroutine before the comment is sent, so it
+must return quickly.
+
 A run of `sdk/agent` streams into the same log with `agentstream.Pipe`: hand
 `Runner.Run` an events channel, pipe it into the log under the run's id, and
 close it when `Run` returns.
@@ -83,6 +91,8 @@ with the envelope's `at` and `run_id` beside the event's own fields.
 | `asked` | a run asking the person something and waiting (`ask`); their next message is the answer |
 | `answered` | how a question ended: `answered`, `expired` or `cancelled` |
 | `ui` | a run showing the person something beyond words (`show`): one A2UI 1.0 message in `spec`, for a client to draw as it can, with the agent that showed it, and the `surface` ref a client answers it by |
+| `app` | a run's call to a tool with a screen of its own (an MCP App): the `app` ref, its `server` and `tool`, the `page`'s SHA-256, the `csp` it asks for (a request, not a grant: a client allows only what its own rules do), and the call's `input` and `result` as the server sent it |
+| `app_called` | a tool an app called on its server for the conversation's person (`by`), `done` or `failed`; the person's call, not a run's, so it may name no run |
 | `custom` | a server's own event, named |
 
 The names follow [AG-UI](https://docs.ag-ui.com/concepts/events)'s, so an

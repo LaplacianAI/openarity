@@ -8,9 +8,13 @@ import (
 	"strings"
 )
 
-// maxFrame is the longest line a Reader accepts: a tool's output can be
-// large, and a stream that sends a longer one is not one this package wrote.
-const maxFrame = 4 << 20
+// MaxFrame bounds a line: a Reader refuses one of MaxFrame bytes or more,
+// its scanner needing a byte for the newline, and Frame will not write one.
+// It is above sdk/agent's mcp.MaxRawBytes, a tool's whole answer, plus an
+// app event's envelope, so an answer that encodes as written fits. It holds
+// for every kind, so a Reader of a server it does not trust may hold a line
+// this long.
+const MaxFrame = 24 << 20
 
 // Reader reads envelopes from a server-sent event stream, as Follow writes
 // it. It keeps the last sequence number it read, to reconnect with.
@@ -22,7 +26,7 @@ type Reader struct {
 
 func NewReader(r io.Reader) *Reader {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), maxFrame)
+	sc.Buffer(make([]byte, 0, 64<<10), MaxFrame)
 	return &Reader{sc: sc}
 }
 

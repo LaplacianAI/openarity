@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -32,7 +33,18 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log := sessionLog{store: h.store, session: session.ID}
-	if err := (stream.Follower{Log: log}).Follow(w, r, after); err != nil {
+	// A client sees an event too long to send only as a gap, so it is logged
+	// here, where its kind and size are known: once, though every client of
+	// the conversation, and every reconnect from before it, passes it over
+	// (again only after this process's record of them is cleared).
+	skip := func(env stream.Envelope, err error) {
+		if !h.skips.add(session.ID, env.Seq) {
+			return
+		}
+		h.logger.WarnContext(r.Context(), "An event too long to send was passed over",
+			"session_id", session.ID, "seq", env.Seq, "error", err)
+	}
+	if err := (stream.Follower{Log: log, OnSkip: skip}).Follow(w, r, after); err != nil {
 		h.logger.ErrorContext(r.Context(), "Following a session", "session_id", session.ID, "error", err)
 	}
 }
@@ -245,4 +257,35 @@ func decode[T stream.Event](payload []byte) (T, error) {
 	var e T
 	err := json.Unmarshal(payload, &e)
 	return e, err
+}
+
+// loggedSkips is the events this process has logged as too long to send, so
+// each is logged once, whichever client passes it over. It forgets them all
+// at maxLoggedSkips, so an event logged before then may be logged again. The
+// zero value is ready to use.
+type loggedSkips struct {
+	mu   sync.Mutex
+	seen map[skippedEvent]struct{}
+}
+
+type skippedEvent struct {
+	session uuid.UUID
+	seq     int64
+}
+
+const maxLoggedSkips = 1024
+
+// add records the event and reports whether it was not recorded already.
+func (l *loggedSkips) add(session uuid.UUID, seq int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := skippedEvent{session, seq}
+	if _, ok := l.seen[key]; ok {
+		return false
+	}
+	if l.seen == nil || len(l.seen) >= maxLoggedSkips {
+		l.seen = make(map[skippedEvent]struct{})
+	}
+	l.seen[key] = struct{}{}
+	return true
 }
