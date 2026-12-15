@@ -34,8 +34,8 @@ type steerBox struct {
 	wrapped  bool
 	wrapText string
 
-	// notes wait for the next request, as a wrap-up does, and refuse
-	// nothing.
+	// notes wait for the next request, as a wrap-up does; unlike a
+	// wrap-up, they leave every tool working.
 	notes []string
 }
 
@@ -85,28 +85,19 @@ func (b *steerBox) add(text string) error {
 	return nil
 }
 
-func (b *steerBox) fill(texts []string) {
-	if len(texts) == 0 {
-		return
-	}
-
+// fill queues what a session handed over for the request being made: its
+// steers as the user's words, its notes as note queues the caller's. An
+// empty note says nothing, and is not sent.
+func (b *steerBox) fill(steers, notes []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	b.pending = append(b.pending, texts...)
-}
-
-// fillNotes queues notes taken from a session for the request being made,
-// as note does one from the caller.
-func (b *steerBox) fillNotes(texts []string) {
-	if len(texts) == 0 {
-		return
+	b.pending = append(b.pending, steers...)
+	for _, n := range notes {
+		if n != "" {
+			b.notes = append(b.notes, n)
+		}
 	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.notes = append(b.notes, texts...)
 }
 
 func (b *steerBox) take(at int) (fresh []string, carried []steer) {
@@ -184,19 +175,8 @@ func (c *steeringClient) Stream(ctx context.Context, req Request) (Stream, error
 }
 
 func (c *steeringClient) apply(ctx context.Context, msgs []Message) ([]Message, error) {
-	if c.session != nil {
-		elsewhere, err := c.session.TakeSteers(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("collecting the steers left for this session: %w", err)
-		}
-		c.box.fill(elsewhere)
-		if n, ok := c.session.(NoteTaker); ok {
-			notes, err := n.TakeNotes(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("collecting the notes left for this session: %w", err)
-			}
-			c.box.fillNotes(notes)
-		}
+	if err := c.collect(ctx); err != nil {
+		return nil, err
 	}
 
 	fresh, carried := c.box.take(len(msgs))
@@ -207,6 +187,28 @@ func (c *steeringClient) apply(ctx context.Context, msgs []Message) ([]Message, 
 		}
 	}
 	return recordSteers(msgs, carried), nil
+}
+
+// collect takes what the session holds for the run, its steers and then its
+// notes, into the box. Steers taken before notes fail are kept in the box, so
+// the run hands them back unapplied rather than losing them.
+func (c *steeringClient) collect(ctx context.Context) error {
+	if c.session == nil {
+		return nil
+	}
+	steers, err := c.session.TakeSteers(ctx)
+	if err != nil {
+		return fmt.Errorf("collecting the steers left for this session: %w", err)
+	}
+	var notes []string
+	if n, ok := c.session.(NoteTakingSession); ok {
+		notes, err = n.TakeNotes(ctx)
+	}
+	c.box.fill(steers, notes)
+	if err != nil {
+		return fmt.Errorf("collecting the notes left for this session: %w", err)
+	}
+	return nil
 }
 
 func steerMessage(s steer) Message {

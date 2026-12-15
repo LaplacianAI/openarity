@@ -26,18 +26,29 @@ type SavingFrom interface {
 	SaveFrom(ctx context.Context, session string, from int, msgs []Message) error
 }
 
-// NoteTaking is a Store that also holds notes left for a session's run from
-// outside it, such as the report of work the run handed off and carried on
-// without. A session uses it when the store has it: the loop takes the notes
-// before every model request, beside the steers, and sends each as it is,
-// the caller's words as Run.Note's are, never the user's.
+// NoteTaking is a Store that also holds notes for a session's run: text for
+// the model that is not the user's, left by something that holds no handle
+// to the run, such as work the run handed off reporting back. Before every
+// model request the loop takes the session's notes, after its steers, and
+// sends each word for word, as Run.Note does.
+//
+// The loop finds it by a type assertion, so a Store that wraps another and
+// embeds it hides TakeNotes: the wrapper must forward it, as it forwards
+// SavingFrom.
 type NoteTaking interface {
+	// TakeNotes hands over the notes held for session, oldest first, and
+	// forgets them: a note is handed over once, and a note taken by a run
+	// that then fails before its transcript is saved is lost, as a steer
+	// is. A session it holds nothing for has none and no error. It may be
+	// called from more than one run at once.
 	TakeNotes(ctx context.Context, session string) ([]string, error)
 }
 
-// NoteTaker is a Session that hands over notes left for its run, as
-// NoteTaking is for a Store. A Session without it hands over none.
-type NoteTaker interface {
+// NoteTakingSession is a Session that hands over notes for its run, as
+// NoteTaking does for a Store; a Session that Open made is one, and asks its
+// store. A Session of the caller's own without it hands over none.
+type NoteTakingSession interface {
+	// TakeNotes is NoteTaking.TakeNotes for this session's own run.
 	TakeNotes(ctx context.Context) ([]string, error)
 }
 
@@ -134,6 +145,6 @@ func (s *session) TakeNotes(ctx context.Context) ([]string, error) {
 }
 
 var (
-	_ Session   = (*session)(nil)
-	_ NoteTaker = (*session)(nil)
+	_ Session           = (*session)(nil)
+	_ NoteTakingSession = (*session)(nil)
 )
