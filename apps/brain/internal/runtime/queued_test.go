@@ -524,8 +524,9 @@ func TestACheckThatFailsIsTriedAgain(t *testing.T) {
 	if store.tries != 3 {
 		t.Fatalf("written on try %d, want the third", store.tries)
 	}
-	if gap := store.at[1].Sub(store.at[0]); gap < queuedRetryAfter {
-		t.Errorf("tried again %v after the first failure, want %v at least: a blip, not a moment", gap, queuedRetryAfter)
+	// DBOS jitters a retry's wait, so half of it: its own default is 100 ms.
+	if gap := store.at[1].Sub(store.at[0]); gap < queuedRetryAfter/2 {
+		t.Errorf("tried again %v after the first failure, want about %v: a moment, not a blip", gap, queuedRetryAfter)
 	}
 	if texts, _ := f.queuedReplies(t); len(texts) != 1 {
 		t.Errorf("queued lines %q, want the one the third try wrote", texts)
