@@ -22,6 +22,13 @@ type scripted struct {
 	usage   Usage
 	fail    error // returned to a summary request
 	refuse  int   // refuse this many ordinary requests as too long first
+	// perToken, when set, reports an ordinary request's input as this many
+	// tokens for each token of its character estimate, as a provider whose
+	// tokenizer counts more than the estimate does.
+	perToken float64
+	// unseen is input the provider counts that no character estimate sees,
+	// as an image's tokens, added to each ordinary request's report.
+	unseen int
 }
 
 func isSummaryRequest(req Request) bool {
@@ -47,7 +54,11 @@ func (s *scripted) Complete(_ context.Context, req Request) (Response, error) {
 		s.refuse--
 		return Response{}, &ModelError{Status: 400, Code: "context_length_exceeded"}
 	}
-	return Response{Message: say(RoleAssistant, "ok"), Finish: FinishStop, Usage: s.usage}, nil
+	usage := s.usage
+	if s.perToken > 0 {
+		usage.InputTokens = int(s.perToken*float64(charTokens(req, req.Messages))) + s.unseen
+	}
+	return Response{Message: say(RoleAssistant, "ok"), Finish: FinishStop, Usage: usage}, nil
 }
 
 func (s *scripted) Stream(ctx context.Context, req Request) (Stream, error) {
@@ -240,7 +251,7 @@ func TestTheCutNeverStartsOnAToolResult(t *testing.T) {
 }
 
 func TestRecentTurnsAreKeptBySizeNotCount(t *testing.T) {
-	c := &compactingClient{cfg: Compaction{KeepTokens: 1000}}
+	c := &compactingClient{cfg: Compaction{KeepTokens: 1000}, scale: 1}
 	msgs := conversation(6, func(int) string { return strings.Repeat("z", 1600) }) // 400 tokens each
 
 	from := c.keepFrom(msgs)

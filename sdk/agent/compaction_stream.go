@@ -6,15 +6,13 @@ import "context"
 // when the model refuses the request as too long, whether the refusal comes
 // from opening the stream or from its first read.
 func (c *compactingClient) Stream(ctx context.Context, req Request) (Stream, error) {
-	sent := c.prepare(ctx, req)
-	n := len(sent.Messages) // messages in the view the current stream was asked with
+	sent := c.prepare(ctx, req) // the request the current stream was asked with
 
 	again := func() (Stream, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		sent.Messages = c.compactForOverflow(ctx, req)
-		n = len(sent.Messages)
 		return c.inner.Stream(ctx, sent)
 	}
 
@@ -27,7 +25,7 @@ func (c *compactingClient) Stream(ctx context.Context, req Request) (Stream, err
 		return nil, err
 	}
 	o := &overflowStream{inner: s, again: again}
-	return &countingStream{inner: o, count: func(u Usage) { c.base, c.baseLen = u.InputTokens, n }}, nil
+	return &countingStream{inner: o, count: func(u Usage) { c.measured(u.InputTokens, sent) }}, nil
 }
 
 // overflowStream asks again, once, when a stream's first read says the request

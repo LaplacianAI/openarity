@@ -33,10 +33,14 @@ spec := agent.Spec{
 Before each request the run estimates its size: what the last call read,
 measured, plus what was added since. The measure is `Usage.InputTokens`, cache
 writes included, so a call that missed the provider's cache counts at its full
-size. Past either threshold it compacts first, cheapest way first:
+size. What was added is counted by its characters, then scaled to the
+provider's tokens by how many each call has been counted at so far: code, logs
+and JSON come to about two characters a token, prose to about four. Past
+either threshold it compacts first, cheapest way first:
 
 1. **Clear.** Tool results older than the latest turns become a one-line
-   handle. No model call. If that is enough, it stops here.
+   handle. No model call. If that brings the request to 60% of the threshold or
+   under, it stops here.
 2. **Summarise.** The older turns are replaced by a summary the run's own
    model writes, with the run's own system prompt, tools and conversation plus
    one instruction, so a provider's prompt cache covers all but that
@@ -65,6 +69,12 @@ more, where the turns it stands for end:
 
 Only the model sees the shorter form, so a transcript stays a complete record
 of what happened and of what the model was told about it.
+
+A run whose request stays near the threshold after a compaction (its system
+prompt and latest turns take most of it) does not compact on every step: it
+compacts for size again once its input has grown a quarter of the threshold
+past what the last compaction left. A request the provider refuses as too
+long, and `CompactNow`, compact at once.
 
 ## What survives a summary
 

@@ -34,7 +34,7 @@ type Compaction struct {
 	// more input tokens than this. Zero leaves it out.
 	AfterInputTokens int
 	// KeepTokens is roughly how much of the latest conversation is kept word
-	// for word; 15,000 when zero.
+	// for word, as the provider counts tokens; 15,000 when zero.
 	KeepTokens int
 	// Preview is how a large tool result is shown, for a tool that sets none
 	// of its own; zero fields take the defaults.
@@ -147,11 +147,24 @@ const (
 	charsPerToken     = 4
 	// An older tool result smaller than this is left alone by clearing.
 	clearOver = 1 << 10
-	// Clearing alone is enough when it brings the estimate this far under the
+	// Clearing alone is enough when it brings the request this far under the
 	// threshold, so the next request does not compact again at once.
 	clearEnough = 0.6
 	// After a failed summary, no new attempt for this many messages.
 	retryGap = 10
+	// scaleMin and scaleMax hold the measured tokens a character-estimated
+	// token is worth: code, logs and JSON run about two characters a token,
+	// prose about four, and one odd usage report must not swing it far.
+	scaleMin = 0.5
+	scaleMax = 4
+	// scaleSample is the least a call must add, by the character estimate,
+	// for the input it adds to measure the scale: less is mostly noise.
+	scaleSample = 250
+	// regrow is the share of AfterInputTokens a run's measured input must
+	// grow past what a compaction left before it compacts for tokens again,
+	// so a run whose kept part is near the threshold compacts once per that
+	// much, not on every step.
+	regrow = 0.25
 	// References kept per kind, and the user's own words kept in all.
 	refsPerKind = 40
 	userBytes   = 32 << 10
@@ -344,6 +357,23 @@ type compactingClient struct {
 	base     int                // input tokens the last call read
 	baseLen  int                // messages in the view that call sent
 	retryAt  int
+
+	// scale is the input tokens the provider counts for one token of the
+	// character estimate. It is measured on what a call added since the call
+	// before, so input no estimate sees (an image, each message's framing)
+	// counts once in the measured base, not again in the scale. Until two
+	// calls have measured it, it is the first call's whole input over its
+	// estimate, and 1 before any. Every estimate is in the provider's tokens
+	// through it, so it compares with AfterInputTokens and a measured base.
+	scale float64
+	// marginal says the scale was measured on what a call added.
+	marginal bool
+	// left is what the last compaction left, measured by the first call
+	// after it (estimated until that call reports); leftMeasured says it
+	// was. A compaction for tokens waits for the input to grow regrow of the
+	// threshold past it.
+	left         int
+	leftMeasured bool
 }
 
 func newCompactingClient(inner ModelClient, cfg Compaction, h *compactHandle,
@@ -352,7 +382,10 @@ func newCompactingClient(inner ModelClient, cfg Compaction, h *compactHandle,
 	if cfg.KeepTokens == 0 {
 		cfg.KeepTokens = defaultKeepTokens
 	}
-	return &compactingClient{inner: inner, cfg: cfg, handle: h, count: count, emit: emit, state: h.current()}
+	return &compactingClient{
+		inner: inner, cfg: cfg, handle: h, count: count, emit: emit,
+		state: h.current(), scale: 1,
+	}
 }
 
 func (c *compactingClient) Complete(ctx context.Context, req Request) (Response, error) {
@@ -362,8 +395,44 @@ func (c *compactingClient) Complete(ctx context.Context, req Request) (Response,
 		sent.Messages = c.compactForOverflow(ctx, req)
 		resp, err = c.inner.Complete(ctx, sent)
 	}
-	c.base, c.baseLen = resp.Usage.InputTokens, len(sent.Messages)
+	c.measured(resp.Usage.InputTokens, sent)
 	return resp, err
+}
+
+// measured keeps what a call read: the base the next estimate builds on, the
+// scale, and, for the first call after a compaction, what that compaction
+// left. A call that reports no input (an error, or a provider that counts
+// none) changes only the base.
+func (c *compactingClient) measured(input int, sent Request) {
+	prev, prevLen := c.base, c.baseLen
+	c.base, c.baseLen = input, len(sent.Messages)
+	if input <= 0 {
+		return
+	}
+	if c.left > 0 && !c.leftMeasured {
+		c.left, c.leftMeasured = input, true
+	}
+	// What was added since a call measured on the same view: the rate a
+	// change is counted at.
+	if prev > 0 && prevLen > 0 && prevLen < len(sent.Messages) {
+		if added := tokensOf(sent.Messages[prevLen:]); added >= scaleSample && input > prev {
+			c.setScale(float64(input-prev) / float64(added))
+			c.marginal = true
+		}
+		return
+	}
+	if chars := charTokens(sent, sent.Messages); chars > 0 && !c.marginal {
+		c.setScale(float64(input) / float64(chars))
+	}
+}
+
+func (c *compactingClient) setScale(s float64) {
+	c.scale = min(scaleMax, max(scaleMin, s))
+}
+
+// scaled is a character estimate in the provider's tokens.
+func (c *compactingClient) scaled(chars int) int {
+	return int(float64(chars) * c.scale)
 }
 
 // overflowed is a gateway refusing a request as longer than the model takes.
@@ -381,6 +450,7 @@ func (c *compactingClient) prepare(ctx context.Context, req Request) Request {
 	if c.state.cleared > 0 && (c.state.cleared > len(msgs) || digest(msgs[:c.state.cleared]) != c.state.prefix) {
 		c.state = compactionState{}
 		c.base, c.baseLen = 0, 0
+		c.left, c.leftMeasured = 0, false
 		c.handle.reset()
 	}
 
@@ -399,8 +469,12 @@ func (c *compactingClient) due(req Request) string {
 		return ""
 	}
 	view := c.view(req.Messages)
-	if c.cfg.AfterInputTokens > 0 && c.estimate(req, view) > c.cfg.AfterInputTokens {
-		return "tokens"
+	if c.cfg.AfterInputTokens > 0 {
+		est := c.estimate(req, view)
+		wait := c.left > 0 && est <= c.left+int(regrow*float64(c.cfg.AfterInputTokens))
+		if est > c.cfg.AfterInputTokens && !wait {
+			return "tokens"
+		}
 	}
 	if c.cfg.AfterMessages > 0 && len(view) > c.cfg.AfterMessages {
 		return "messages"
@@ -408,13 +482,19 @@ func (c *compactingClient) due(req Request) string {
 	return ""
 }
 
-// estimate is the input the request would read: the last call's measured
-// input plus what was added since, or the whole of it by size when there is
-// no measured call to build on.
+// estimate is the input the request would read, in the provider's tokens:
+// the last call's measured input plus what was added since, or the whole of
+// it by size when there is no measured call to build on.
 func (c *compactingClient) estimate(req Request, view []Message) int {
 	if c.baseLen > 0 && c.baseLen <= len(view) {
-		return c.base + tokensOf(view[c.baseLen:])
+		return c.base + c.scaled(tokensOf(view[c.baseLen:]))
 	}
+	return c.scaled(charTokens(req, view))
+}
+
+// charTokens is a request's size by its characters, charsPerToken to a
+// token: its system prompt, its tools and the messages of view.
+func charTokens(req Request, view []Message) int {
 	n := tokensOf(view)
 	for _, s := range req.System {
 		n += len(s.Text) / charsPerToken
@@ -435,7 +515,9 @@ func (c *compactingClient) compactForOverflow(ctx context.Context, req Request) 
 
 func (c *compactingClient) compact(ctx context.Context, req Request, reason string) {
 	msgs := req.Messages
-	before := c.estimate(req, c.view(msgs))
+	shown := c.view(msgs)
+	before := c.estimate(req, shown)
+	beforeChars := charTokens(req, shown)
 	// Never back past a clearing: its mark is already written, and the
 	// marks must stay in order.
 	keep := max(c.keepFrom(msgs), c.state.cleared)
@@ -450,7 +532,7 @@ func (c *compactingClient) compact(ctx context.Context, req Request, reason stri
 	clearedN := countClearable(msgs, max(c.state.cleared, c.state.cut), cleared.cleared)
 	if reason == "tokens" && clearedN > 0 {
 		c.state = cleared
-		after := c.estimateWhole(req, msgs)
+		after := c.after(req, msgs, before, beforeChars)
 		if float64(after) <= clearEnough*float64(c.cfg.AfterInputTokens) {
 			c.settle(CompactedEvent{Reason: reason, Cleared: clearedN, Before: before, After: after})
 			return
@@ -464,7 +546,8 @@ func (c *compactingClient) compact(ctx context.Context, req Request, reason stri
 		// Nothing old enough to fold. Keep whatever clearing did.
 		if clearedN > 0 {
 			c.state = cleared
-			c.settle(CompactedEvent{Reason: reason, Cleared: clearedN, Before: before, After: c.estimateWhole(req, msgs)})
+			after := c.after(req, msgs, before, beforeChars)
+			c.settle(CompactedEvent{Reason: reason, Cleared: clearedN, Before: before, After: after})
 		}
 		return
 	}
@@ -477,7 +560,7 @@ func (c *compactingClient) compact(ctx context.Context, req Request, reason stri
 		}
 		c.settle(CompactedEvent{
 			Reason: reason, Cleared: clearedN, Before: before,
-			After: c.estimateWhole(req, msgs), Err: err.Error(),
+			After: c.after(req, msgs, before, beforeChars), Err: err.Error(),
 		})
 		return
 	}
@@ -498,9 +581,11 @@ func (c *compactingClient) compact(ctx context.Context, req Request, reason stri
 	}
 	c.handle.summarised(c.state)
 	c.base, c.baseLen = 0, 0
+	after := c.after(req, msgs, before, beforeChars)
+	c.left, c.leftMeasured = after, false
 	c.emitEvent(CompactedEvent{
 		Reason: reason, Cleared: clearedN, Folded: len(folded),
-		Before: before, After: c.estimateWhole(req, msgs), Summary: summary,
+		Before: before, After: after, Summary: summary,
 	})
 }
 
@@ -510,6 +595,9 @@ func (c *compactingClient) compact(ctx context.Context, req Request, reason stri
 // that cleared nothing leaves the state as it was.
 func (c *compactingClient) settle(e CompactedEvent) {
 	c.base, c.baseLen = 0, 0
+	if e.Cleared > 0 {
+		c.left, c.leftMeasured = e.After, false
+	}
 	if c.state.cleared != c.handle.current().cleared {
 		c.handle.recordClearing(c.state)
 	} else {
@@ -524,9 +612,15 @@ func (c *compactingClient) emitEvent(e CompactedEvent) {
 	}
 }
 
-func (c *compactingClient) estimateWhole(req Request, msgs []Message) int {
+// after is what the request reads once compacted: what it read before, less
+// what the compaction took out, both in the provider's tokens. Built on
+// before, not re-estimated whole, so what the character estimate never sees
+// (images, each message's framing) stays counted instead of being taken off.
+// The measured base no longer holds for the view it leaves.
+func (c *compactingClient) after(req Request, msgs []Message, before, beforeChars int) int {
 	c.base, c.baseLen = 0, 0
-	return c.estimate(req, c.view(msgs))
+	removed := beforeChars - charTokens(req, c.view(msgs))
+	return max(before-c.scaled(removed), 0)
 }
 
 // summarise asks the run's own model, with the run's own system prompt, tools
@@ -579,7 +673,7 @@ func summaryInstruction(again bool) string {
 }
 
 // keepFrom is the first message of the recent part kept word for word: about
-// KeepTokens of the latest messages, and with a message count set at most
+// KeepTokens of the latest messages, in the provider's tokens, and with a message count set at most
 // half of it, so many small messages still fold. It never starts on a tool
 // result, so a call and its results stay together.
 func (c *compactingClient) keepFrom(msgs []Message) int {
@@ -591,7 +685,7 @@ func (c *compactingClient) keepFrom(msgs []Message) int {
 	i, kept := len(msgs), 0
 	for i > 1 && kept < c.cfg.KeepTokens && len(msgs)-i < most {
 		i--
-		kept += tokensOf([]Message{c.shown(msgs[i], names[msgs[i].ToolCallID])})
+		kept += c.scaled(tokensOf([]Message{c.shown(msgs[i], names[msgs[i].ToolCallID])}))
 	}
 	for i > 1 && msgs[i].Role == RoleTool {
 		i--
