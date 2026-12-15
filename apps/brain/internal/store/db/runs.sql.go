@@ -1152,7 +1152,8 @@ ORDER BY p.id
 
 // Runs parked for their background children that nothing else will wake: one
 // has finished with its report untold, as when the process died between the
-// finish and its wake; none is unfinished; or one has stopped beating for
+// finish and its wake; none is unfinished, or it has none at all, which no
+// park leaves but a resume then sets right; or one has stopped beating for
 // stale_seconds, its worker gone. A child waiting on a person is unfinished
 // and beats no more, and its person's answer wakes the root. The sweep wakes
 // each, and its resume reads the reports or carries the child on; a run woken

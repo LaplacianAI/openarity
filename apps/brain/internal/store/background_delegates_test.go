@@ -189,7 +189,7 @@ func TestReportsFinishedTogetherAreTakenByID(t *testing.T) {
 	s := queryStore(t)
 	root, clerk := parentWithAgent(t, s)
 	var want []uuid.UUID
-	for i := range 4 {
+	for i := range 8 {
 		c := backgroundChild(t, s, root, clerk, fmt.Sprintf("c%d", i))
 		finishAs(t, s, c.ID, "succeeded")
 		want = append(want, c.ID)
@@ -439,6 +439,43 @@ func TestAnAnswerWakesARunParkedForItsDelegates(t *testing.T) {
 	if got := statusOf(t, s, asked.ID); got.Status != "queued" || got.WaitedSeconds < 120 {
 		t.Errorf("parked for a person: %s, waited %ds; want queued, the wait taken off", got.Status, got.WaitedSeconds)
 	}
+	before := statusOf(t, s, parked.ID).Attempt
+	if _, err := s.RequeueAnswered(t.Context(), parked.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a second answer: %v, want no row", err)
+	}
+	if after := statusOf(t, s, parked.ID).Attempt; after != before {
+		t.Errorf("a second answer moved the attempt from %d to %d", before, after)
+	}
+}
+
+// A take inside a transaction that rolls back takes nothing: the reports stay
+// untold, for the run's next take. This is the path for a caller that must not
+// lose them, as Store.TakeUntoldReports says.
+func TestATakeRolledBackLeavesTheReportsUntold(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	c := backgroundChild(t, s, root, clerk, "c1")
+	finishAs(t, s, c.ID, "succeeded")
+
+	failed := errors.New("the transcript save failed")
+	err := s.InTx(t.Context(), func(q *db.Queries) error {
+		got, err := q.TakeUntoldReports(t.Context(), root.ID)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("TakeUntoldReports in the transaction: %d, %v; want 1", len(got), err)
+		}
+		return failed
+	})
+	if !errors.Is(err, failed) {
+		t.Fatalf("InTx: %v, want the save's failure", err)
+	}
+	if told := statusOf(t, s, c.ID).ToldAt; told != nil {
+		t.Errorf("the report is told at %v after the take rolled back, want untold", told)
+	}
+	if got, err := s.TakeUntoldReports(t.Context(), root.ID); err != nil || len(got) != 1 {
+		t.Errorf("the next take got %d reports (%v), want the one left", len(got), err)
+	}
 }
 
 // A run parked for its delegates is listed when nothing else will wake it:
@@ -466,6 +503,12 @@ func TestARunParkedWithNothingToWakeItIsListed(t *testing.T) {
 			if _, err := s.TakeUntoldReports(t.Context(), root.ID); err != nil {
 				t.Fatal(err)
 			}
+		}, true},
+		{"one waiting on a person, the other stopped beating", func(t *testing.T, s *Store, _ db.Run, c []db.Run) {
+			if n, err := s.ParkRun(t.Context(), db.ParkRunParams{ID: c[0].ID, Worker: "w1", WaitingFor: "approval"}); err != nil || n != 1 {
+				t.Fatalf("ParkRun: %d, %v", n, err)
+			}
+			age(t, s, c[1].ID, "heartbeat_at", 120)
 		}, true},
 		{"one waiting on a person, the other finished and told", func(t *testing.T, s *Store, root db.Run, c []db.Run) {
 			if n, err := s.ParkRun(t.Context(), db.ParkRunParams{ID: c[0].ID, Worker: "w1", WaitingFor: "approval"}); err != nil || n != 1 {
@@ -496,6 +539,22 @@ func TestARunParkedWithNothingToWakeItIsListed(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("no background delegate at all", func(t *testing.T) {
+		t.Parallel()
+		s := queryStore(t)
+		root, _ := parentWithAgent(t, s)
+		exec(t, s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL,
+			waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+
+		ids, err := s.ListParkedWithLostDelegates(t.Context(), 60)
+		if err != nil {
+			t.Fatalf("ListParkedWithLostDelegates: %v", err)
+		}
+		if !slices.Equal(ids, []uuid.UUID{root.ID}) {
+			t.Errorf("listed %v, want the run parked with nothing to wait for", ids)
+		}
+	})
 
 	t.Run("not parked", func(t *testing.T) {
 		t.Parallel()
