@@ -257,10 +257,11 @@ func withCode(spec Spec, search string, rt CodeRuntime, emit func(Event), wrap f
 	}
 
 	c := &coder{rt: rt, limits: spec.Code.Limits, search: search, emit: emit, byName: make(map[string]Tool, len(guest)+1)}
-	sc := &codeNames{access: make(map[string]string, len(guest)), search: search}
+	sc := &codeNames{access: make(map[string]string, len(guest)), tools: make(map[string]Tool, len(guest)), search: search}
 	for _, t := range guest {
 		c.byName[t.Name] = t
 		sc.access[t.Name] = scriptCall(t.Name, search)
+		sc.tools[t.Name] = t
 	}
 	if searchDirect {
 		c.byName[finder.Name] = finder

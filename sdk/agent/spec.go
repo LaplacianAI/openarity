@@ -1,6 +1,9 @@
 package agent
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 type PatternName string
 
@@ -45,23 +48,24 @@ type Spec struct {
 	// it off. Any pattern runs with it.
 	Code *CodeMode
 
-	// codeNames is set by code mode on the spec a pattern runs: how a script
-	// calls each tool the model is not given, and the tool it finds tools
-	// with, so a call to one says where it is (NoSuchTool). They are the
-	// run's: a pattern that runs a step with fewer tools tells a tool it left
-	// out as the run has it.
+	// codeNames is set by code mode on the spec a pattern runs: each tool
+	// the model is not given and how a script calls it, and the tool it finds
+	// tools with, so a direct call to one runs it (ScriptTool) or says where
+	// it is (NoSuchTool). They are the run's: a pattern that runs a step with
+	// fewer tools tells a tool it left out as the run has it.
 	codeNames *codeNames
 }
 
 type codeNames struct {
 	access map[string]string // how a script calls each of its tools
+	tools  map[string]Tool   // each of a script's tools, as wrapped
 	search string            // the tool that finds tools, empty when none
 }
 
 // NoSuchTool is what a pattern tells the model of a call to a tool it was
-// not given in this step. In code mode most tools are a script's, so it
-// says how a script calls the one named, or how it calls a tool found by
-// search.
+// not given in this step, and could not run as ScriptTool. In code mode most
+// tools are a script's, so it says how a script calls the one named, or how
+// it calls a tool found by search.
 func (s Spec) NoSuchTool(name string) string {
 	if s.codeNames == nil {
 		return fmt.Sprintf("there is no tool named %q available in this step", name)
@@ -75,6 +79,25 @@ func (s Spec) NoSuchTool(name string) string {
 			"in a script, as tools.call(name, args)", name, s.codeNames.search, RunCodeToolName)
 	}
 	return fmt.Sprintf("there is no tool named %q among your tools or a script's", name)
+}
+
+// ScriptTool is, in code mode, the tool a script reaches by name, for a
+// pattern to run a call the model made to it directly rather than refuse
+// it: models call tools they know by name, such as Bash and Read, whatever
+// the prompt says. It is the tool as the run wrapped it, so a direct call is
+// held to what a script's call is; its result, and its failure, end with a
+// line that says how a script calls it. It is false outside code mode, for a
+// name no script has, and in a step whose tools leave out run_code, where no
+// script runs either.
+func (s Spec) ScriptTool(name string) (Tool, bool) {
+	if s.codeNames == nil || !slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == RunCodeToolName }) {
+		return Tool{}, false
+	}
+	t, ok := s.codeNames.tools[name]
+	if !ok {
+		return Tool{}, false
+	}
+	return ranDirectly(t, s.codeNames.access[name]), true
 }
 
 func System(prompt string) []Content {

@@ -292,11 +292,15 @@ func (p toolPanic) Unwrap() error {
 
 // invoke makes one call. A tool's failure is text the model reads; a
 // suspension is not a failure, and comes back as an error of its own so that
-// no pattern turns it into a result. A tool the step lacks is told as the
-// spec says, which in code mode is where a script reaches it.
+// no pattern turns it into a result. In code mode a call to a script's tool,
+// made directly, runs that tool rather than be refused; any other tool the
+// step lacks is told as the spec says.
 func invoke(ctx context.Context, spec agent.Spec, byName map[string]agent.Tool, call agent.ToolCall,
 ) (out, failure string, attach []agent.Content, suspended error) {
 	t, ok := byName[call.Name]
+	if !ok {
+		t, ok = spec.ScriptTool(call.Name)
+	}
 	if !ok {
 		return spec.NoSuchTool(call.Name), "unknown tool", nil, nil
 	}

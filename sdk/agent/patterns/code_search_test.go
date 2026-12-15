@@ -64,8 +64,8 @@ func TestTheModelSearchesItselfInCodeMode(t *testing.T) {
 }
 
 // Not named in Direct, the search tool is a script's alone: the SDK keeps
-// nothing direct for its caller. A direct call to it says how a script
-// calls it.
+// nothing direct for its caller. A direct call to it runs it, and says how
+// a script calls it.
 func TestASearchToolNotKeptDirectIsAScriptsAlone(t *testing.T) {
 	t.Parallel()
 
@@ -80,9 +80,9 @@ func TestASearchToolNotKeptDirectIsAScriptsAlone(t *testing.T) {
 	if _, ok := toolNamed(run.model.calls[0].Tools, "graph"); ok {
 		t.Error("the model is given a search tool its caller did not keep direct")
 	}
-	want := "graph is not called directly here: call it from run_code, in a script, as tools.graph(args)"
-	if got := toolText(run.result.Messages, "call_1"); got != want || c.n() != 0 {
-		t.Errorf("told %q after %d calls, want %q", got, c.n(), want)
+	want := `["refund"]` + directNote("graph")
+	if got := toolText(run.result.Messages, "call_1"); got != want || c.n() != 1 {
+		t.Errorf("read %q after %d calls, want %q", got, c.n(), want)
 	}
 }
 
@@ -123,32 +123,23 @@ func TestTheSearchToolIsUnchangedWithoutCodeMode(t *testing.T) {
 	}
 }
 
-// A tool the model calls directly that is a script's is told how a script
-// calls it; one found by search, how a script calls a found one.
-func TestADirectCallToAScriptsToolSaysWhereItIs(t *testing.T) {
+// A tool found by search that the model calls directly is not run: it is
+// told how a script calls a found one.
+func TestADirectCallToAFoundToolSaysWhereItIs(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct {
-		tool, want string
-	}{
-		"a script's tool": {"lookup", "lookup is not called directly here: call it from run_code, in a script, as tools.lookup(args)"},
-		"a found tool":    {"refund", `there is no tool named "refund" among your tools. A tool found with graph is called from run_code, in a script, as tools.call(name, args)`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			var c counted
-			run := runCode(t, &codetest.Runtime{}, discoveryCode(&c), ask("refund"),
-				answered(calling(tc.tool, `{"repo":"x"}`)), answered(text("done")))
-			if run.err != nil {
-				t.Fatalf("Run: %v", run.err)
-			}
-			if got := toolText(run.result.Messages, "call_1"); got != tc.want {
-				t.Errorf("told %q, want %q", got, tc.want)
-			}
-			if c.n() != 0 {
-				t.Error("a tool the model was not given was called")
-			}
-		})
+	var c counted
+	run := runCode(t, &codetest.Runtime{}, discoveryCode(&c), ask("refund"),
+		answered(calling("refund", `{"repo":"x"}`)), answered(text("done")))
+	if run.err != nil {
+		t.Fatalf("Run: %v", run.err)
+	}
+	want := `there is no tool named "refund" among your tools. A tool found with graph is called from run_code, in a script, as tools.call(name, args)`
+	if got := toolText(run.result.Messages, "call_1"); got != want {
+		t.Errorf("told %q, want %q", got, want)
+	}
+	if c.n() != 0 {
+		t.Error("a found tool the model called directly was run")
 	}
 }
 
