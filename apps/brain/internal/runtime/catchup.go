@@ -117,7 +117,7 @@ func catchUpText(rows []db.CatchUpRow, who []db.ParticipantsRow) string {
 // catchUpHeader says how much was said since, and when not all of it is
 // shown, where history reads the rest: before the oldest line shown.
 func catchUpHeader(total, shown, oldest int64) string {
-	h := "[Since you last worked here: " + plural(total, "message") + "."
+	h := "[Since you last worked here: " + plural(total, "line", "lines") + "."
 	if shown < total {
 		h += " The newest " + strconv.FormatInt(shown, 10) + " are below; read the " +
 			strconv.FormatInt(total-shown, 10) + " before them with history(before=" + strconv.FormatInt(oldest, 10) + ")."
@@ -139,15 +139,19 @@ func indented(text string) string {
 	return strings.ReplaceAll(text, "\n", "\n    ")
 }
 
-// fileNames names a message's files after it, at most catchUpFiles, each on
-// one line and cut.
+// fileNames names a message's files after it, at most catchUpFiles, each a
+// db.Name, cut, and "unnamed file" when nothing of it shows.
 func fileNames(files []string) string {
 	if len(files) == 0 {
 		return ""
 	}
 	var names []string
 	for _, f := range files[:min(len(files), catchUpFiles)] {
-		names = append(names, cutAt(db.OneLine(f), catchUpFileName))
+		name := db.Name(f)
+		if db.Blank(name) {
+			name = "unnamed file"
+		}
+		names = append(names, cutAt(name, catchUpFileName))
 	}
 	list := strings.Join(names, ", ")
 	if more := len(files) - len(names); more > 0 {
@@ -162,9 +166,9 @@ func fileNames(files []string) string {
 func catchUpSpeaker(r db.CatchUpRow) string {
 	switch {
 	case r.Agent != "" && r.Mine:
-		return agentName(r.Agent) + " (you)"
+		return db.AgentName(r.Agent) + " (you)"
 	case r.Agent != "":
-		return agentName(r.Agent) + " (agent)"
+		return db.AgentName(r.Agent) + " (agent)"
 	}
 	return db.PersonName(r.Who)
 }
@@ -204,24 +208,15 @@ func participantName(w db.ParticipantsRow) string {
 	case w.Kind == participantPerson:
 		return db.PersonName(w.Name)
 	case w.Mine:
-		return agentName(w.Name) + " (you)"
+		return db.AgentName(w.Name) + " (you)"
 	}
-	return agentName(w.Name)
+	return db.AgentName(w.Name)
 }
 
-// agentName is an agent's name on one line, and "unnamed" when nothing of it
-// shows, so a line never reads as one with no speaker.
-func agentName(name string) string {
-	if name = db.OneLine(name); !db.Blank(name) {
-		return name
-	}
-	return "unnamed"
-}
-
-// plural is n of a thing, plural unless one.
-func plural(n int64, thing string) string {
+// plural is n of a thing, by its word for one or for many.
+func plural(n int64, one, many string) string {
 	if n == 1 {
-		return "1 " + thing
+		return "1 " + one
 	}
-	return strconv.FormatInt(n, 10) + " " + thing + "s"
+	return strconv.FormatInt(n, 10) + " " + many
 }

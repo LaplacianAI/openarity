@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -527,4 +528,51 @@ func TestParticipantsWindowEdge(t *testing.T) {
 	if !slices.Equal(names, []string{"In"}) {
 		t.Errorf("participants = %q, want only the one a number inside the window", names)
 	}
+}
+
+// The queries read what they are asked for: max_rows lines, still counting
+// them all, and who wrote within the newest window stream numbers.
+func TestTheCatchUpQueriesHonourTheirLimits(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	for i := range 10 {
+		f.sayAs(t, s, fmt.Sprintf("person %d", i), "", "line "+strconv.Itoa(i))
+	}
+	r := createRun(t, s, f.runFixture)
+
+	rows, err := s.CatchUp(t.Context(), db.CatchUpParams{RunID: r.ID, MaxRows: 3})
+	if err != nil {
+		t.Fatalf("CatchUp: %v", err)
+	}
+	if len(rows) != 3 || rows[0].Total != 10 || rows[0].Text != "line 9" {
+		t.Errorf("CatchUp with max_rows 3 = %d rows of %d, newest %q; want the newest 3 of 10", len(rows), rowsTotal(rows), newestText(rows))
+	}
+
+	who, err := s.Participants(t.Context(), db.ParticipantsParams{RunID: r.ID, PerKind: 20, Window: 3})
+	if err != nil {
+		t.Fatalf("Participants: %v", err)
+	}
+	var names []string
+	for _, p := range who {
+		names = append(names, p.Name)
+	}
+	if want := []string{"person 9", "person 8", "person 7"}; !slices.Equal(names, want) {
+		t.Errorf("Participants with a window of 3 = %q, want %q", names, want)
+	}
+}
+
+func rowsTotal(rows []db.CatchUpRow) int64 {
+	if len(rows) == 0 {
+		return 0
+	}
+	return rows[0].Total
+}
+
+func newestText(rows []db.CatchUpRow) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[0].Text
 }
