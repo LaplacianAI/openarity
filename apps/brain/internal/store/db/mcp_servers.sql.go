@@ -16,7 +16,7 @@ const createMCPServer = `-- name: CreateMCPServer :one
 INSERT INTO mcp_servers (team_id, name, url, command, env, auth_secret_ref, bare, vars, egress)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         COALESCE($8::jsonb, '{}'), COALESCE($9::jsonb, '[]'))
-RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints
+RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps
 `
 
 type CreateMCPServerParams struct {
@@ -65,6 +65,7 @@ func (q *Queries) CreateMCPServer(ctx context.Context, arg CreateMCPServerParams
 		&i.Vars,
 		&i.Egress,
 		&i.TrustHints,
+		&i.Apps,
 	)
 	return i, err
 }
@@ -79,7 +80,7 @@ func (q *Queries) DeleteMCPServer(ctx context.Context, id uuid.UUID) error {
 }
 
 const getMCPServer = `-- name: GetMCPServer :one
-SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints FROM mcp_servers WHERE id = $1
+SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps FROM mcp_servers WHERE id = $1
 `
 
 func (q *Queries) GetMCPServer(ctx context.Context, id uuid.UUID) (McpServer, error) {
@@ -106,12 +107,13 @@ func (q *Queries) GetMCPServer(ctx context.Context, id uuid.UUID) (McpServer, er
 		&i.Vars,
 		&i.Egress,
 		&i.TrustHints,
+		&i.Apps,
 	)
 	return i, err
 }
 
 const listMCPServersByTeam = `-- name: ListMCPServersByTeam :many
-SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints FROM mcp_servers
+SELECT id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps FROM mcp_servers
 WHERE team_id = $1
   AND strpos(lower(name), lower($2::text)) > 0
   AND (NOT $3::bool
@@ -166,6 +168,7 @@ func (q *Queries) ListMCPServersByTeam(ctx context.Context, arg ListMCPServersBy
 			&i.Vars,
 			&i.Egress,
 			&i.TrustHints,
+			&i.Apps,
 		); err != nil {
 			return nil, err
 		}
@@ -214,6 +217,27 @@ type RecordMCPServerDiscoveryFailureParams struct {
 // row, and the error, which belongs to the old address, is not kept.
 func (q *Queries) RecordMCPServerDiscoveryFailure(ctx context.Context, arg RecordMCPServerDiscoveryFailureParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordMCPServerDiscoveryFailure, arg.Error, arg.ID, arg.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setServerApps = `-- name: SetServerApps :execrows
+UPDATE mcp_servers SET apps = $1
+WHERE id = $2 AND team_id = $3
+`
+
+type SetServerAppsParams struct {
+	Apps   bool
+	ID     uuid.UUID
+	TeamID uuid.UUID
+}
+
+// Whether the server's tools may show their own pages. Not an edit of the
+// server either, for the same reason as SetServerTrustHints.
+func (q *Queries) SetServerApps(ctx context.Context, arg SetServerAppsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setServerApps, arg.Apps, arg.ID, arg.TeamID)
 	if err != nil {
 		return 0, err
 	}
@@ -269,7 +293,7 @@ UPDATE mcp_servers SET
     END,
     updated_at      = now()
 WHERE id = $9
-RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints
+RETURNING id, team_id, name, url, command, env, auth_secret_ref, bare, discovered_at, created_at, updated_at, last_discovery_error, last_discovery_at, auth_kind, oauth_client_id, oauth_client_secret_ref, oauth_scopes, vars, egress, trust_hints, apps
 `
 
 type UpdateMCPServerParams struct {
@@ -323,6 +347,7 @@ func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams
 		&i.Vars,
 		&i.Egress,
 		&i.TrustHints,
+		&i.Apps,
 	)
 	return i, err
 }

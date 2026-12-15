@@ -476,8 +476,12 @@ func appendEventSeq(ctx context.Context, s EventStore, runID uuid.UUID, worker, 
 	return seq, nil
 }
 
+// withoutNUL is s with each NUL written U+FFFD: Postgres refuses a NUL in
+// text and in jsonb.
+func withoutNUL(s string) string { return strings.ReplaceAll(s, "\x00", "\uFFFD") }
+
 func clip(s string) (string, bool) {
-	s = strings.ReplaceAll(s, "\x00", "\uFFFD")
+	s = withoutNUL(s)
 	if len(s) <= maxEventText {
 		return s, false
 	}

@@ -35,6 +35,7 @@ type Store interface {
 	ListMCPToolsByServer(ctx context.Context, mcpServerID uuid.UUID) ([]db.McpTool, error)
 	RecordMCPServerDiscoveryFailure(ctx context.Context, arg db.RecordMCPServerDiscoveryFailureParams) (int64, error)
 	SetServerTrustHints(ctx context.Context, arg db.SetServerTrustHintsParams) (int64, error)
+	SetServerApps(ctx context.Context, arg db.SetServerAppsParams) (int64, error)
 	InTx(ctx context.Context, fn func(Queries) error) error
 }
 
@@ -77,6 +78,7 @@ func New(logger *slog.Logger, s Store, d Discoverer, w SecretWriter, e Ending) *
 	r.Get("/{id}/mcp-servers/{serverID}/tools", h.tools)
 	r.Post("/{id}/mcp-servers/{serverID}/discover", h.discover)
 	r.Put("/{id}/mcp-servers/{serverID}/trust-hints", h.trustHints)
+	r.Put("/{id}/mcp-servers/{serverID}/apps", h.apps)
 	r.Put("/{id}/mcp-secrets/{name}", h.putSecret)
 
 	return r
@@ -166,6 +168,40 @@ func (h *handler) trustHints(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row.TrustHints = *req.Trust
+	h.write(w, r, u, http.StatusOK, row)
+}
+
+// apps is whether the server's tools may show their own pages (MCP Apps)
+// on the dashboard. A page is code the server's author wrote, run beside the
+// dashboard, so it is a setting of the team's (rbac.json), as trusting its
+// hints is, and nothing else about the server changes. Turned off, no page
+// is read and every app already shown refuses its calls.
+func (h *handler) apps(w http.ResponseWriter, r *http.Request) {
+	u := api.Caller(r)
+
+	teamID, ok := api.RequireTeam(w, r, h.logger)
+	if !ok {
+		return
+	}
+	var req appsRequest
+	if !api.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Apps == nil {
+		http.Error(w, "apps is required: true or false", http.StatusBadRequest)
+		return
+	}
+	row, ok := h.find(w, r, u, teamID)
+	if !ok {
+		return
+	}
+	if _, err := h.store.SetServerApps(r.Context(), db.SetServerAppsParams{
+		ID: row.ID, TeamID: teamID, Apps: *req.Apps,
+	}); err != nil {
+		api.Fail(w, h.logger, u, "failed to save whether the server's apps are on", err)
+		return
+	}
+	row.Apps = *req.Apps
 	h.write(w, r, u, http.StatusOK, row)
 }
 
@@ -439,7 +475,7 @@ func view(row db.McpServer) (server, error) {
 
 	return server{
 		ID: row.ID, TeamID: row.TeamID, Name: row.Name, URL: row.Url, Command: row.Command, Env: env, Vars: vars, Egress: egress,
-		AuthSecretRef: row.AuthSecretRef, Bare: row.Bare, TrustHints: row.TrustHints, DiscoveredAt: row.DiscoveredAt,
+		AuthSecretRef: row.AuthSecretRef, Bare: row.Bare, TrustHints: row.TrustHints, Apps: row.Apps, DiscoveredAt: row.DiscoveredAt,
 		AuthKind: row.AuthKind, OAuthClientID: row.OauthClientID, OAuthClientSecret: row.OauthClientSecretRef, OAuthScopes: row.OauthScopes,
 		LastDiscoveryError: row.LastDiscoveryError, LastDiscoveryAt: row.LastDiscoveryAt,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,

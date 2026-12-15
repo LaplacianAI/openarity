@@ -352,7 +352,7 @@ func TestAReplayMakesAServersReadOnlyAsTheTeamsRulesAllow(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name       string
-		rules      ReplayRules
+		rules      TeamRules
 		unattended bool
 		live       bool
 	}{

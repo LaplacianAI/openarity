@@ -57,6 +57,7 @@ type fakeStore struct {
 	marked    []db.MarkMCPServerDiscoveredParams
 	failures  []db.RecordMCPServerDiscoveryFailureParams
 	trusted   []db.SetServerTrustHintsParams
+	appsSet   []db.SetServerAppsParams
 
 	reads      int
 	created    []db.CreateMCPServerParams
@@ -89,6 +90,22 @@ func (s *fakeStore) InTx(_ context.Context, fn func(Queries) error) error {
 	}
 	s.committed++
 	return nil
+}
+
+func (s *fakeStore) SetServerApps(_ context.Context, arg db.SetServerAppsParams) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appsSet = append(s.appsSet, arg)
+	if s.updateErr != nil {
+		return 0, s.updateErr
+	}
+	row, ok := s.servers[arg.ID]
+	if !ok || row.TeamID != arg.TeamID {
+		return 0, nil
+	}
+	row.Apps = arg.Apps
+	s.servers[arg.ID] = row
+	return 1, nil
 }
 
 // RecordMCPServerDiscoveryFailure keeps the error only on the version that
@@ -168,7 +185,10 @@ func (t *fakeTx) UpsertMCPTool(_ context.Context, arg db.UpsertMCPToolParams) er
 		s := t.store
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		tool := db.McpTool{McpServerID: arg.McpServerID, TeamID: arg.TeamID, Name: arg.Name, Description: arg.Description, InputSchema: arg.InputSchema}
+		tool := db.McpTool{
+			McpServerID: arg.McpServerID, TeamID: arg.TeamID, Name: arg.Name, Description: arg.Description, InputSchema: arg.InputSchema,
+			UiResource: arg.UiResource, UiVisibility: arg.UiVisibility,
+		}
 		for i, existing := range s.tools[arg.McpServerID] {
 			if existing.Name == arg.Name {
 				s.tools[arg.McpServerID][i] = tool
@@ -377,6 +397,7 @@ func serverRoutes(t *testing.T) authz.Routes {
 	add("PUT", "/teams/{id}/mcp-secrets/{name}", "team", &write)
 	settings := "team:settings"
 	add("PUT", "/teams/{id}/mcp-servers/{serverID}/trust-hints", "team", &settings)
+	add("PUT", "/teams/{id}/mcp-servers/{serverID}/apps", "team", &settings)
 	return rs
 }
 
@@ -649,7 +670,7 @@ func wantKeys(t *testing.T, what string, got map[string]bool, want ...string) {
 	}
 }
 
-var commonKeys = []string{"id", "team_id", "name", "env", "auth_kind", "connection", "oauth_registration", "bare", "trust_hints", "discovered_at", "last_discovery_error", "last_discovery_at", "created_at", "updated_at"}
+var commonKeys = []string{"id", "team_id", "name", "env", "auth_kind", "connection", "oauth_registration", "bare", "trust_hints", "apps", "discovered_at", "last_discovery_error", "last_discovery_at", "created_at", "updated_at"}
 
 // The wire shape is a contract. A server shows its own transport's fields and
 // never the other's, and discovered_at is present as null until discovery
@@ -877,6 +898,42 @@ func TestTrustingAServersHintsChangesOnlyThat(t *testing.T) {
 	}
 }
 
+// Turning a server's apps on is set on its own, by whoever may change the
+// team's settings, and shown on the server; nothing else about it changes.
+// A body that does not say true or false is refused before anything is
+// read.
+func TestTurningAServersAppsOnChangesOnlyThat(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "charts")
+	s := newFakeStore(row)
+	admin := &fakeAuthz{allowed: true}
+	rec := call(t, s, admin, memberOf(row.TeamID), http.MethodPut, one(row.TeamID, row.ID)+"/apps",
+		map[string]any{"apps": true})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body)
+	}
+	if got := decodeServer(t, rec); !got.Apps || got.TrustHints || got.Name != "charts" {
+		t.Errorf("got %+v, want charts with its apps on and nothing else", got)
+	}
+	if slices.Contains(admin.asked, "tool:write") || !slices.Contains(admin.asked, "team:settings") {
+		t.Errorf("asked %v; want team:settings, not tool:write", admin.asked)
+	}
+	if after := s.servers[row.ID]; !after.Apps || after.UpdatedAt != row.UpdatedAt || after.Name != row.Name {
+		t.Errorf("stored %+v; want only apps changed", after)
+	}
+
+	for _, body := range []any{map[string]any{}, map[string]any{"apps": "on"}} {
+		rec := call(t, s, admin, memberOf(row.TeamID), http.MethodPut, one(row.TeamID, row.ID)+"/apps", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("body %v: status %d, want 400", body, rec.Code)
+		}
+	}
+	if len(s.appsSet) != 1 {
+		t.Errorf("wrote %d times, want once: a refused body writes nothing", len(s.appsSet))
+	}
+}
+
 // A server id from another team is answered exactly as one that does not
 // exist, and nothing is written, whatever the verb.
 func TestAnotherTeamsServerIsNotFound(t *testing.T) {
@@ -894,6 +951,7 @@ func TestAnotherTeamsServerIsNotFound(t *testing.T) {
 		"tools":    {http.MethodGet, toolsOf(mine, theirs.ID), nil},
 		"discover": {http.MethodPost, discoverOf(mine, theirs.ID), nil},
 		"trust":    {http.MethodPut, one(mine, theirs.ID) + "/trust-hints", map[string]any{"trust": true}},
+		"apps":     {http.MethodPut, one(mine, theirs.ID) + "/apps", map[string]any{"apps": true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

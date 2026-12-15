@@ -266,3 +266,13 @@ func TestWhatEachModeDoesWithAFileSent(t *testing.T) {
 		}
 	}
 }
+
+// Only a mode that decides calls is gated: unset is off.
+func TestOnlyAModeThatDecidesIsGated(t *testing.T) {
+	t.Parallel()
+	for mode, want := range map[Mode]bool{"": false, Off: false, Writes: true, DestructiveOnly: true, All: true} {
+		if got := mode.Gated(); got != want {
+			t.Errorf("%q.Gated() = %v, want %v", mode, got, want)
+		}
+	}
+}

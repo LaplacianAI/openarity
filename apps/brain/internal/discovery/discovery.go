@@ -9,6 +9,7 @@ import (
 	"iter"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +44,54 @@ type Tool struct {
 	// ToolAnnotations put them, or nil when it gave none. They are believed
 	// only for a server an admin trusts.
 	Annotations json.RawMessage
+	// UI is the tool's _meta.ui as this brain reads it: its page, if it
+	// names one, and who may call it. Nil when it says neither.
+	UI *ToolUI
 }
+
+// The MCP Apps extension (io.modelcontextprotocol/ui, 2026-01-26): a tool
+// may name a page of its server's, a ui:// resource of AppMIMEType, which a
+// host frames. A server offers it only to a client that says it takes it.
+const (
+	AppsExtension = "io.modelcontextprotocol/ui"
+	AppMIMEType   = "text/html;profile=mcp-app"
+)
+
+// AppsSettings is what this brain tells a server it takes of the extension.
+func AppsSettings() map[string]map[string]any {
+	return map[string]map[string]any{AppsExtension: {"mimeTypes": []any{AppMIMEType}}}
+}
+
+// ToolUI is a tool's _meta.ui: its page (empty for none), and who may call
+// it, "model" (a run) and "app" (a page of its server's). Visibility nil is
+// the extension's default, both; empty is nobody.
+type ToolUI struct {
+	ResourceURI string
+	Visibility  []string
+}
+
+// OfferedToModel is whether a tool's visibility lets a run call it: unset
+// is the extension's default, both. The same rule is written as SQL in
+// every query offering tools to a run (store's
+// TestEveryQueryOfferingToolsLeavesOutAppOnlyTools holds them) and in the
+// graph's projector (pinned by its test).
+func OfferedToModel(visibility []string) bool {
+	return visibility == nil || slices.Contains(visibility, VisibleToModel)
+}
+
+// OfferedToApp is whether a tool's visibility lets a page of its server
+// call it: unset is both.
+func OfferedToApp(visibility []string) bool {
+	return visibility == nil || slices.Contains(visibility, VisibleToApp)
+}
+
+// Who a tool's visibility may name.
+const (
+	VisibleToModel = "model"
+	VisibleToApp   = "app"
+)
+
+const maxResourceURIBytes = 2048
 
 type Secrets interface {
 	Get(ctx context.Context, path, key string) (string, error)
@@ -235,7 +283,16 @@ func (d *Discoverer) Discover(ctx context.Context, s db.McpServer) ([]Tool, erro
 		return nil, err
 	}
 
-	client := sdk.NewClient(&sdk.Implementation{Name: "openarity-brain", Version: "v0.1.0"}, nil)
+	// Told the extension whether or not the team has turned the server's
+	// apps on, so its tools' pages and visibility are known before they are:
+	// turning apps on needs no discovery again. A run's connection, and an
+	// app's call, tell it only where apps are on (runtime's dialer).
+	caps := &sdk.ClientCapabilities{}
+	for id, settings := range AppsSettings() {
+		caps.AddExtension(id, settings)
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "openarity-brain", Version: "v0.1.0"},
+		&sdk.ClientOptions{Capabilities: caps})
 	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{
 		Endpoint:             endpoint,
 		HTTPClient:           httpClient,
@@ -355,5 +412,46 @@ func convert(t *sdk.Tool) (Tool, error) {
 		hints = raw
 	}
 
-	return Tool{Name: t.Name, Description: t.Description, InputSchema: schema, Annotations: hints}, nil
+	return Tool{Name: t.Name, Description: t.Description, InputSchema: schema, Annotations: hints, UI: uiOf(t.Meta)}, nil
+}
+
+// uiOf is a tool's _meta.ui, or nil when it says nothing this brain reads.
+// The page and the visibility are read apart: a tool only an app calls
+// often has no page of its own. A resourceUri not ui:// is no page, as a
+// tool is still a tool to a host that cannot draw it.
+func uiOf(meta sdk.Meta) *ToolUI {
+	ui, ok := meta["ui"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var out ToolUI
+	if uri, _ := ui["resourceUri"].(string); strings.HasPrefix(uri, "ui://") &&
+		len(uri) <= maxResourceURIBytes && !strings.ContainsRune(uri, 0) {
+		out.ResourceURI = uri
+	}
+	out.Visibility = visibilityOf(ui["visibility"])
+	if out.ResourceURI == "" && out.Visibility == nil {
+		return nil
+	}
+	return &out
+}
+
+// visibilityOf is who a tool's visibility names, failing closed: absent is
+// the extension's default, both (nil); present, it is the names it lists
+// that this brain knows, in their case, so a list of none it knows, or
+// anything but a list, is nobody (empty, not nil). A tool kept from the
+// model by a list this brain misread is never offered to a run.
+func visibilityOf(v any) []string {
+	if v == nil {
+		return nil
+	}
+	list, _ := v.([]any)
+	out := []string{}
+	for _, item := range list {
+		who, _ := item.(string)
+		if (who == VisibleToModel || who == VisibleToApp) && !slices.Contains(out, who) {
+			out = append(out, who)
+		}
+	}
+	return out
 }

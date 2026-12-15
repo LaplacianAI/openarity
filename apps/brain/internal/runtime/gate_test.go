@@ -416,3 +416,30 @@ func TestAFailedRequestLeavesTheGateFree(t *testing.T) {
 		t.Fatalf("the call made again was still waiting after %s: the failed request kept the gate", meetWithin)
 	}
 }
+
+// A server's tool is named for its rules <server>__<tool>, whatever the run
+// calls it, and classed by its hints and the server's trust in them.
+func TestAServersToolIsNamedForItsRulesByItsServer(t *testing.T) {
+	t.Parallel()
+	read := []byte(`{"readOnlyHint":true}`)
+	for _, c := range []struct {
+		name    string
+		trusted bool
+		hints   []byte
+		want    approval.Class
+	}{
+		{"trusted read-only", true, read, approval.Read},
+		{"trusted not destructive", true, []byte(`{"destructiveHint":false}`), approval.Write},
+		{"untrusted read-only", false, read, approval.Destructive},
+		{"no hints", true, nil, approval.Destructive},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := db.McpServer{Name: "charts", Bare: true, TrustHints: c.trusted}
+			at := mcpTarget(s, "draw", c.hints)
+			if at.name != "charts__draw" || at.server != "charts" || at.class != c.want {
+				t.Errorf("target %+v, want charts__draw of charts, %s", at, c.want)
+			}
+		})
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -76,7 +77,7 @@ type Builder struct {
 	approvals ApprovalStore
 	// rules tells a replay who the past run acted for and the team's
 	// approval rules; a run reads both from its policy.
-	rules          ReplayRules
+	rules          TeamRules
 	note           func(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) error
 	connectTimeout time.Duration
 	// files keeps what a run's MCP tools return; without it a tool's files
@@ -119,6 +120,9 @@ type Builder struct {
 	// inPlace is how a run in the background asks a person (gate_inplace.go);
 	// without it every run asks as a root's tree does.
 	inPlace *inPlace
+	// apps keeps the pages a run's tools show (apps.go); without it none
+	// is read.
+	apps *AppPages
 }
 
 func NewBuilder(s BuildStore, o Objects, m MCPClients, g *GraphDeps, search *SearchDeps, fetch *FetchDeps) *Builder {
@@ -303,6 +307,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	say, says, saying := b.replyFor(run, l, reach)
 	built.saying = saying
+	built.servers.apps = b.appsFor(run, saying)
 	files := b.fileReachFor(ctx, run)
 	show, shows := b.showFor(ctx, run, saying, files)
 	question, asks, cannotAsk := b.askFor(run, l, reach, time.Duration(settings.ApprovalTtlMinutes)*time.Minute, built.Spec.Pattern, waits != nil)
@@ -760,9 +765,7 @@ func (b *Builder) tools(ctx context.Context, agentID uuid.UUID, n *Narrowing, r 
 				return catalogue{}, fmt.Errorf("the MCP servers %q and %q both offer %q", first, s.Name, name)
 			}
 			owner[name] = s.Name
-			raw, at := limited(server.tool(name, row)), target{
-				name: s.Name + "__" + row.Name, server: s.Name, class: approval.ClassOf(row.Annotations, s.TrustHints),
-			}
+			raw, at := limited(server.tool(name, row)), mcpTarget(s, row.Name, row.Annotations)
 			built.answerable[at.name] = raw
 			built.reads[name] = at.class == approval.Read && built.allows(at)
 			t, refused := gates.gate(raw, at)
@@ -828,7 +831,24 @@ func reserved(name string, r reservedFor) bool {
 }
 
 func (b *Builder) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) (*mcp.Session, error) {
-	address, client, err := b.mcp.Reach(ctx, s)
+	return dialer{mcp: b.mcp, large: b.large, timeout: b.connectTimeout}.connect(ctx, s, keep)
+}
+
+// A dialer opens MCP servers: through what may reach each, its answers
+// capped and a large one read in large, its owner's one slot for it (the
+// worker's runs and the API's apps each have their own), each connection
+// given timeout to open once its server is reached.
+type dialer struct {
+	mcp     MCPClients
+	large   chan struct{}
+	timeout time.Duration
+}
+
+// connect opens s, keeping its files with keep (nil for none). It is told
+// of MCP Apps only where the team has turned the server's apps on: a server
+// that knows its host frames a page may say less in words.
+func (d dialer) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) (*mcp.Session, error) {
+	address, client, err := d.mcp.Reach(ctx, s)
 	if err != nil {
 		return nil, fmt.Errorf("the MCP server %q: %w", s.Name, err)
 	}
@@ -836,12 +856,16 @@ func (b *Builder) connect(ctx context.Context, s db.McpServer, keep mcp.Keeper) 
 		client = &http.Client{}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, b.connectTimeout)
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
 
-	live, err := mcp.Connect(ctx, mcp.Server{
-		Name: s.Name, URL: address, HTTPClient: cappedClient(client, b.large), Bare: s.Bare, Keep: keep,
-	})
+	server := mcp.Server{
+		Name: s.Name, URL: address, HTTPClient: cappedClient(client, d.large), Bare: s.Bare, Keep: keep,
+	}
+	if s.Apps {
+		server.Extensions = discovery.AppsSettings()
+	}
+	live, err := mcp.Connect(ctx, server)
 	if err != nil {
 		return nil, &serverDown{name: s.Name, err: err}
 	}

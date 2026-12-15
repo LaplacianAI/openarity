@@ -572,6 +572,10 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"GET /teams/{id}/sessions/{sessionID}/runs": "member",
 		// Following a conversation is reading it, under the same rule.
 		"GET /teams/{id}/sessions/{sessionID}/events": "member",
+		// Anyone who reads the conversation sees an app's page; only its
+		// person, with run:write, acts through it (checked by the handler).
+		"GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page":   "member",
+		"POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls": "team run:write",
 		// Saying something on the dashboard asks the hub, so it takes what
 		// starting a run takes. Whose conversation it is, the handler decides:
 		// only the person it is with writes in it.
@@ -696,6 +700,9 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"GET /teams/{id}/schedule-settings":                  "member",
 		"PUT /teams/{id}/schedule-settings":                  "team team:settings",
 		"PUT /teams/{id}/mcp-servers/{serverID}/trust-hints": "team team:settings",
+		// A page is the server author's code beside the dashboard: the
+		// team's setting, as trusting hints is.
+		"PUT /teams/{id}/mcp-servers/{serverID}/apps": "team team:settings",
 
 		// An MCP server is a tool source, so writing one is tool:write. Reading
 		// is member-wide for the reason skills are: granting a server to an
