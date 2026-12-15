@@ -256,8 +256,8 @@ func TestAnAppsPageHadIsKeptLongerThoughItsClientLeft(t *testing.T) {
 }
 
 // A call asked for in another team's conversation, or another person's the
-// caller may not read, is not found, and one by a ref that is not one is
-// refused: none is made, and the answer keeps the server's own deadline. (Nobody signed in is the authentication
+// caller may not read, is not found: none is made, and the answer keeps
+// the server's own deadline. (Nobody signed in is the authentication
 // middleware's 401, before any route.)
 func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
 	for _, c := range []struct {
@@ -272,7 +272,6 @@ func TestAnAppsCallOutsideItsConversationIsNeverMade(t *testing.T) {
 		{"another person's", func(f *fixture, ref string) string { return f.app(ref, "calls") }, func(f *fixture) {
 			f.store.sessions[0].UserID = new(uuid.New())
 		}, http.StatusNotFound},
-		{"a ref that is not one", func(f *fixture, _ string) string { return f.app("x:1", "calls") }, func(*fixture) {}, http.StatusBadRequest},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -459,6 +458,20 @@ func TestAnAppsCallIsRefusedBeforeItIsMade(t *testing.T) {
 				t.Errorf("made %d calls, deadline moved %d times; want none and none", len(calls.got), len(rec.moves))
 			}
 		})
+	}
+}
+
+// A call by a ref that is not one is refused before it is made, and the
+// answer keeps the server's own deadline.
+func TestAnAppsCallByARefThatIsNotOneIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.dashboardSession()
+	calls := &fakeAppCalls{answer: json.RawMessage(`{}`)}
+	f.apps = calls
+	rec := f.held(t, f.app("x:1", "calls"), map[string]any{"name": "chart"})
+	if rec.Code != http.StatusBadRequest || len(calls.got) != 0 || len(rec.moves) != 0 {
+		t.Errorf("status %d, %d calls made, deadline moved %d times; want 400, none and none",
+			rec.Code, len(calls.got), len(rec.moves))
 	}
 }
 

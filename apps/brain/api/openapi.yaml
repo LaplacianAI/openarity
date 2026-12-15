@@ -1643,9 +1643,9 @@ paths:
         process serving the API, so with several a conversation may go a
         little faster.
 
-        A call may take up to 5 minutes 30 seconds, its server started and
-        reached then its tool called, and the answer is held open that
-        long: a client should not give up on it sooner.
+        A call's window is 5 minutes 30 seconds: its server started and
+        reached, then its tool called, all within it. The answer is held
+        open that long, and a client should not give up on it sooner.
 
         Every call made is an `app_called` event on the conversation's
         stream, and is answered even when it could not be recorded.
@@ -1697,7 +1697,7 @@ paths:
             The conversation's apps are calling too often, or have 4 calls in
             progress; wait as `Retry-After` says. Nothing was read or called.
             With 4 in progress it says 1 second: a place frees when one of
-            them ends, which may take up to 5 minutes 30 seconds.
+            them ends, which may take up to the call's window.
           headers:
             Retry-After:
               description: Seconds to wait.
@@ -1709,11 +1709,12 @@ paths:
                 type: string
         "502":
           description: |
-            The server did not answer the call within 5 minutes 30 seconds,
-            or could not be reached or started. It is recorded as a failed
-            `app_called`. Reaching the server comes out of the tool's time,
-            so a tool cut off at the end may still be finished by its
-            server: calling again may make it twice.
+            The server did not answer the call within its window, or could
+            not be reached or started. It is normally recorded as a failed
+            `app_called`. Reaching the server past its first 30 seconds
+            comes out of the tool's time, so a tool cut off at the end may
+            still be finished by its server: calling again may make it
+            twice.
           content:
             text/plain:
               schema:

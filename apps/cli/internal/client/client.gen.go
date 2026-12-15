@@ -8987,9 +8987,9 @@ type ClientInterface interface {
 	// process serving the API, so with several a conversation may go a
 	// little faster.
 	//
-	// A call may take up to 5 minutes 30 seconds, its server started and
-	// reached then its tool called, and the answer is held open that
-	// long: a client should not give up on it sooner.
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -9031,9 +9031,9 @@ type ClientInterface interface {
 	// process serving the API, so with several a conversation may go a
 	// little faster.
 	//
-	// A call may take up to 5 minutes 30 seconds, its server started and
-	// reached then its tool called, and the answer is held open that
-	// long: a client should not give up on it sooner.
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -13123,9 +13123,9 @@ func (c *Client) GetSession(ctx context.Context, id TeamID, sessionID openapi_ty
 // process serving the API, so with several a conversation may go a
 // little faster.
 //
-// A call may take up to 5 minutes 30 seconds, its server started and
-// reached then its tool called, and the answer is held open that
-// long: a client should not give up on it sooner.
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -13177,9 +13177,9 @@ func (c *Client) CallSessionAppWithBody(ctx context.Context, id TeamID, sessionI
 // process serving the API, so with several a conversation may go a
 // little faster.
 //
-// A call may take up to 5 minutes 30 seconds, its server started and
-// reached then its tool called, and the answer is held open that
-// long: a client should not give up on it sooner.
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -23745,9 +23745,9 @@ type ClientWithResponsesInterface interface {
 	// process serving the API, so with several a conversation may go a
 	// little faster.
 	//
-	// A call may take up to 5 minutes 30 seconds, its server started and
-	// reached then its tool called, and the answer is held open that
-	// long: a client should not give up on it sooner.
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -23789,9 +23789,9 @@ type ClientWithResponsesInterface interface {
 	// process serving the API, so with several a conversation may go a
 	// little faster.
 	//
-	// A call may take up to 5 minutes 30 seconds, its server started and
-	// reached then its tool called, and the answer is held open that
-	// long: a client should not give up on it sooner.
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
 	//
 	// Every call made is an `app_called` event on the conversation's
 	// stream, and is answered even when it could not be recorded.
@@ -33937,9 +33937,9 @@ func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, id Tea
 // process serving the API, so with several a conversation may go a
 // little faster.
 //
-// A call may take up to 5 minutes 30 seconds, its server started and
-// reached then its tool called, and the answer is held open that
-// long: a client should not give up on it sooner.
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.
@@ -33987,9 +33987,9 @@ func (c *ClientWithResponses) CallSessionAppWithBodyWithResponse(ctx context.Con
 // process serving the API, so with several a conversation may go a
 // little faster.
 //
-// A call may take up to 5 minutes 30 seconds, its server started and
-// reached then its tool called, and the answer is held open that
-// long: a client should not give up on it sooner.
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
 //
 // Every call made is an `app_called` event on the conversation's
 // stream, and is answered even when it could not be recorded.

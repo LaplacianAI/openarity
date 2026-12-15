@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -87,6 +88,14 @@ func TestTheAPIHoldsAnAppsCallAsLongAsTheRuntimeMayTake(t *testing.T) {
 	var calls sessions.AppCalls = appCalls{caller: runtime.NewAppCaller(nil, nil, quietLogger())}
 	if got := calls.Window(); got != runtime.AppCallWindow {
 		t.Errorf("the API holds a call %v, the runtime may take %v", got, runtime.AppCallWindow)
+	}
+}
+
+// A made call's record is given up before the API's budget to write its
+// answer is spent: longer, and a slow database cuts the answer.
+func TestAnAppCallsRecordEndsInsideTheAPIsWriteBudget(t *testing.T) {
+	if runtime.AppRecordTime >= api.WriteBudget {
+		t.Errorf("a record may take %v, the API's answer %v", runtime.AppRecordTime, api.WriteBudget)
 	}
 }
 

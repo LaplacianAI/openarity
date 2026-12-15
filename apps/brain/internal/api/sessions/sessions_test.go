@@ -778,7 +778,7 @@ func TestASessionInAnotherTeamIsNotFound(t *testing.T) {
 	f := newFixture(t)
 	f.store.sessions[0].TeamID = uuid.New()
 
-	if rec := f.get(t, f.sessionMessages()); rec.Code != http.StatusNotFound || rec.Body.String() != "not found\n" {
+	if rec := f.get(t, f.sessionMessages()); rec.Code != http.StatusNotFound || rec.Body.String() != notFoundBody {
 		t.Errorf("status = %d, body %q; want 404, not found", rec.Code, rec.Body)
 	}
 	if len(f.store.listArgs) != 0 {
@@ -1513,3 +1513,6 @@ func TestATriggersOwnConversationNamesIt(t *testing.T) {
 		}
 	}
 }
+
+// notFoundBody is what every 404 of the package says, hidden or missing.
+const notFoundBody = "not found\n"

@@ -103,15 +103,29 @@ func (f *appFixture) showApp(t *testing.T, run uuid.UUID) int32 {
 	return seq
 }
 
-func (f *appFixture) call(t *testing.T, tool string, consent Consent) (json.RawMessage, error) {
-	t.Helper()
-	// Bounded, so a call that never ends fails its test rather than hangs.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	return f.caller.Call(ctx, AppCall{
+// testCallTime bounds every call a test makes, so one that never ends
+// fails its test rather than hangs it.
+const testCallTime = 30 * time.Second
+
+// request is a call of tool by the fixture's app, for its person.
+func (f *appFixture) request(tool string, consent Consent) AppCall {
+	return AppCall{
 		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
 		Tool: tool, Arguments: json.RawMessage(`{}`), Consent: consent,
-	})
+	}
+}
+
+func (f *appFixture) call(t *testing.T, tool string, consent Consent) (json.RawMessage, error) {
+	t.Helper()
+	return callWithin(t, f.caller, f.request(tool, consent))
+}
+
+// callWithin makes call through c, bounded by testCallTime.
+func callWithin(t *testing.T, c *AppCaller, call AppCall) (json.RawMessage, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), testCallTime)
+	defer cancel()
+	return c.Call(ctx, call)
 }
 
 // called is every app_called event of the run.
@@ -188,7 +202,7 @@ func TestAYesIsKeptForItsConversationOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	seq := f.showApp(t, run.ID)
-	_, err = f.caller.Call(t.Context(), AppCall{
+	_, err = callWithin(t, f.caller, AppCall{
 		TeamID: f.team, SessionID: other, RunID: run.ID, Seq: seq, Ref: "ref", By: f.person, Tool: "chart",
 	})
 	if !errors.Is(err, ErrConsentRequired) {
@@ -226,7 +240,7 @@ func TestAnAppsCallIsRefusedBeforeItsServerIsAsked(t *testing.T) {
 				Tool: "chart", Consent: ConsentConversation,
 			}
 			c.setup(t, f, &call)
-			if _, err := f.caller.Call(t.Context(), call); !errors.Is(err, c.want) {
+			if _, err := callWithin(t, f.caller, call); !errors.Is(err, c.want) {
 				t.Fatalf("err = %v, want %v", err, c.want)
 			}
 			var grants int
@@ -340,13 +354,6 @@ func (stalledClients) Reach(ctx context.Context, _ db.McpServer) (string, *http.
 func TestAnAppsCallIsHeldToItsWindowWhileItsServerIsReached(t *testing.T) {
 	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
-	if w := f.caller.Window(); w != AppCallWindow {
-		t.Fatalf("a caller's window is %v, want %v", w, AppCallWindow)
-	}
-	// The spec tells clients 5 minutes 30 seconds.
-	if got := AppCallWindow.String(); got != "5m30s" {
-		t.Errorf("the window is %s, the spec says 5m30s", got)
-	}
 	f.caller.dial.mcp = stalledClients{}
 	f.caller.window = 200 * time.Millisecond
 	began := time.Now()
@@ -385,7 +392,7 @@ func (s slowClients) Reach(ctx context.Context, srv db.McpServer) (string, *http
 func TestAnAppsCallToAServerReachedSlowlyIsMade(t *testing.T) {
 	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
-	f.caller.dial.mcp = slowClients{next: f.caller.dial.mcp, delay: 300 * time.Millisecond}
+	f.caller.dial.mcp = slowClients{next: f.caller.dial.mcp, delay: 20 * time.Millisecond}
 	f.caller.window = 10 * time.Second
 	if _, err := f.call(t, "chart", ConsentOnce); err != nil {
 		t.Fatalf("%v, want the call made", err)
@@ -396,36 +403,95 @@ func TestAnAppsCallToAServerReachedSlowlyIsMade(t *testing.T) {
 }
 
 // stalledRecord is the brain's store with a database that does not finish
-// a transaction until it is given up, or 10 seconds pass, so a record that
-// is never given up fails its test rather than hangs it.
-type stalledRecord struct{ *store.Store }
+// a transaction until it is given up, or stallFor passes, so a record never
+// given up fails its test rather than hangs it. It counts the transactions
+// begun.
+type stalledRecord struct {
+	*store.Store
+	begun *atomic.Int32
+}
 
-func (stalledRecord) InTx(ctx context.Context, _ func(*db.Queries) error) error {
+const stallFor = 10 * time.Second
+
+func (s stalledRecord) InTx(ctx context.Context, _ func(*db.Queries) error) error {
+	s.begun.Add(1)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(10 * time.Second):
+	case <-time.After(stallFor):
 		return errors.New("the transaction was never given up")
 	}
 }
 
-// A record that does not finish is given up within its time, and the call
-// answered all the same.
+// A record that does not finish is given up within its time, and logged;
+// the call is answered all the same, its server's answer or its failure.
 func TestAnAppsCallIsAnsweredThoughItsRecordStalls(t *testing.T) {
 	t.Parallel()
-	f := newAppFixture(t, serveApp(t).url)
-	caller := NewAppCaller(stalledRecord{f.store}, &fakeClients{client: testhttp.IsolatedClient(t)}, quietLogger())
-	caller.recordTime = 200 * time.Millisecond
-	began := time.Now()
-	raw, err := caller.Call(t.Context(), AppCall{
-		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
-		Tool: "chart", Arguments: json.RawMessage(`{}`), Consent: ConsentOnce,
-	})
-	if err != nil || len(raw) == 0 {
-		t.Fatalf("%s, %v; want the answer", raw, err)
+	for _, c := range []struct {
+		name   string
+		server func(t *testing.T) string
+		failed bool
+	}{
+		{"answered", func(t *testing.T) string { return serveApp(t).url }, false},
+		{"not answered", unreachable, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newAppFixture(t, c.server(t))
+			var log bytes.Buffer
+			begun := &atomic.Int32{}
+			caller := NewAppCaller(stalledRecord{f.store, begun}, &fakeClients{client: testhttp.IsolatedClient(t)}, slog.New(slog.NewTextHandler(&log, nil)))
+			caller.recordTime = 200 * time.Millisecond
+			caller.dial.timeout = 200 * time.Millisecond
+			began := time.Now()
+			raw, err := callWithin(t, caller, f.request("chart", ConsentOnce))
+			if c.failed != errors.Is(err, ErrAppCallFailed) || (!c.failed && (err != nil || len(raw) == 0)) {
+				t.Fatalf("%s, %v; want failed %v", raw, err, c.failed)
+			}
+			if took := time.Since(began); took > stallFor/2 {
+				t.Errorf("took %v, want about the call and the record's time", took)
+			}
+			if n := begun.Load(); n != 1 {
+				t.Errorf("began %d records, want 1", n)
+			}
+			if !strings.Contains(log.String(), "made but not recorded") || !strings.Contains(log.String(), "deadline exceeded") {
+				t.Errorf("logged %q, want the record given up", log.String())
+			}
+		})
 	}
-	if took := time.Since(began); took > 5*time.Second {
-		t.Errorf("took %v, want about the record's time", took)
+}
+
+// Reaching a server and calling its tool share the window: a slow start
+// and a slow tool together end at the window, one failed call recorded.
+func TestAnAppsSlowStartAndSlowToolEndAtTheWindow(t *testing.T) {
+	t.Parallel()
+	srv := serveApp(t)
+	t.Cleanup(func() { close(srv.hold) })
+	f := newAppFixture(t, srv.url)
+	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'slow')`, f.server, f.team)
+	f.caller.dial.mcp = slowClients{next: f.caller.dial.mcp, delay: 100 * time.Millisecond}
+	f.caller.window = 400 * time.Millisecond
+	began := time.Now()
+	_, err := f.call(t, "slow", ConsentOnce)
+	if !errors.Is(err, ErrAppCallFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("%v, want a failed call past its window", err)
+	}
+	if took := time.Since(began); took < 400*time.Millisecond || took > 5*time.Second {
+		t.Errorf("took %v, want about the window", took)
+	}
+	if got := f.called(t); len(got) != 1 || got[0].Status != stream.AppFailed {
+		t.Errorf("recorded %+v, want one failed call", got)
+	}
+}
+
+// The window is what the spec tells clients: 5 minutes 30 seconds.
+func TestTheWindowIsWhatTheSpecSays(t *testing.T) {
+	t.Parallel()
+	if got := AppCallWindow.String(); got != "5m30s" {
+		t.Errorf("the window is %s, the spec says 5m30s", got)
+	}
+	if w := NewAppCaller(nil, nil, quietLogger()).Window(); w != AppCallWindow {
+		t.Errorf("a caller's window is %v, want %v", w, AppCallWindow)
 	}
 }
 
@@ -445,10 +511,7 @@ func TestAnAppsCallMadeButNotRecordedIsAnswered(t *testing.T) {
 	var log bytes.Buffer
 	caller := NewAppCaller(unrecorded{f.store}, &fakeClients{client: testhttp.IsolatedClient(t)}, slog.New(slog.NewTextHandler(&log, nil)))
 
-	raw, err := caller.Call(t.Context(), AppCall{
-		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
-		Tool: "chart", Arguments: json.RawMessage(`{}`), Consent: ConsentOnce,
-	})
+	raw, err := callWithin(t, caller, f.request("chart", ConsentOnce))
 	if err != nil || !strings.Contains(string(raw), "chart ran") {
 		t.Fatalf("answered %s, %v; want the server's answer", raw, err)
 	}
@@ -481,7 +544,7 @@ func TestAnAppsCallsPastTheirPaceAreRefusedFirst(t *testing.T) {
 		t.Fatalf("past the pace: %v, want to wait up to %v", err, appCallEvery)
 	}
 	// A ref naming no app is still refused for its pace: nothing was read.
-	if _, err := f.caller.Call(t.Context(), AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"}); !errors.As(err, &busy) {
+	if _, err := callWithin(t, f.caller, AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"}); !errors.As(err, &busy) {
 		t.Errorf("an unknown app past the pace: %v, want refused for its pace", err)
 	}
 	if got := f.called(t); len(got) != 0 {
@@ -573,7 +636,7 @@ func TestAnAppsCallGivesItsPlaceBackHoweverItEnds(t *testing.T) {
 		want error
 	}{
 		{"gone", func() error {
-			_, err := f.caller.Call(t.Context(), AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"})
+			_, err := callWithin(t, f.caller, AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"})
 			return err
 		}, ErrAppGone},
 		{"asked", func() error { _, err := f.call(t, "chart", ""); return err }, ErrConsentRequired},
@@ -714,10 +777,7 @@ func TestAnAppsFailedCallNotRecordedIsAFailedCall(t *testing.T) {
 	var log bytes.Buffer
 	caller := NewAppCaller(unrecorded{f.store}, &fakeClients{client: testhttp.IsolatedClient(t)}, slog.New(slog.NewTextHandler(&log, nil)))
 	caller.dial.timeout = 200 * time.Millisecond
-	_, err := caller.Call(t.Context(), AppCall{
-		TeamID: f.team, SessionID: f.session, RunID: f.run, Seq: f.seq, Ref: "ref", By: f.person,
-		Tool: "chart", Arguments: json.RawMessage(`{}`), Consent: ConsentOnce,
-	})
+	_, err := callWithin(t, caller, f.request("chart", ConsentOnce))
 	if !errors.Is(err, ErrAppCallFailed) {
 		t.Fatalf("%v, want a failed call", err)
 	}
