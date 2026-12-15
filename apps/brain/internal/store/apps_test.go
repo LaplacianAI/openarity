@@ -239,12 +239,12 @@ func TestAPageUnreadFor30DaysIsDeleted(t *testing.T) {
 	if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: page(2), Html: "<p></p>"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: page(3)}); err != nil {
+	if _, err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: page(3)}); err != nil {
 		t.Fatal(err)
 	}
 	// Named an hour ago: a read writes nothing.
 	before := readAt(page(4))
-	if err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: page(4)}); err != nil {
+	if _, err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: page(4)}); err != nil {
 		t.Fatal(err)
 	}
 	if !readAt(page(4)).Equal(before) {
@@ -387,5 +387,69 @@ func TestAnAppsYesNamesAToolAsTheAPITakesOne(t *testing.T) {
 		if err := grant(tool); err == nil {
 			t.Errorf("a %d-byte name was kept", len(tool))
 		}
+	}
+}
+
+// A page kept again within the day is left as it was, and one kept past it
+// is named again; its words are never written over.
+func TestAPageKeptAgainIsWrittenAtMostOnceADay(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "apps-keep-again")
+	for _, c := range []struct {
+		sha     string
+		ago     time.Duration
+		renamed bool
+	}{
+		{strings.Repeat("a1", 32), 23 * time.Hour, false},
+		{strings.Repeat("b2", 32), 25 * time.Hour, true},
+	} {
+		if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: c.sha, Html: "<p>first</p>"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(t.Context(), `UPDATE app_pages SET read_at = now() - $3::interval WHERE team_id = $1 AND sha256 = $2`,
+			team.ID, c.sha, fmt.Sprintf("%d seconds", int(c.ago.Seconds()))); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: c.sha, Html: "<p>other</p>"}); err != nil {
+			t.Fatal(err)
+		}
+		var html string
+		var fresh bool
+		if err := s.pool.QueryRow(t.Context(), `SELECT html, read_at > now() - interval '1 hour' FROM app_pages WHERE team_id = $1 AND sha256 = $2`,
+			team.ID, c.sha).Scan(&html, &fresh); err != nil {
+			t.Fatal(err)
+		}
+		if fresh != c.renamed || html != "<p>first</p>" {
+			t.Errorf("kept %v ago, then again: named again %v (want %v), words %q", c.ago, fresh, c.renamed, html)
+		}
+	}
+}
+
+// A page's touch says whether it is kept, so a client told it has a page
+// the cleanup deleted is told it is gone.
+func TestAPagesTouchSaysWhetherItIsKept(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "apps-touch")
+	sha := strings.Repeat("c3", 32)
+	touch := func() bool {
+		t.Helper()
+		kept, err := s.TouchAppPage(t.Context(), db.TouchAppPageParams{TeamID: team.ID, Sha256: sha})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kept
+	}
+	if touch() {
+		t.Error("a page never kept is kept")
+	}
+	if err := s.KeepAppPage(t.Context(), db.KeepAppPageParams{TeamID: team.ID, Sha256: sha, Html: "<p></p>"}); err != nil {
+		t.Fatal(err)
+	}
+	if !touch() {
+		t.Error("a kept page is not")
 	}
 }

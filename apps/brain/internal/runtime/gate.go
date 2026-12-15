@@ -29,10 +29,10 @@ type ApprovalStore interface {
 	FindRunScopedApproval(ctx context.Context, arg db.FindRunScopedApprovalParams) (db.Approval, error)
 }
 
-// ReplayRules is what a replay reads of the team's approvals: who the past
-// run acted for, and the rules, so a read a rule would deny or ask about is
-// not made with nobody to ask.
-type ReplayRules interface {
+// TeamRules is what a team's approvals are read from: who a call is made
+// for, and the rules. A run's gate, a replay (so a read a rule would deny or
+// ask about is not made with nobody to ask) and an app's call read them.
+type TeamRules interface {
 	MemberRoles
 	ListApprovalRules(ctx context.Context, teamID uuid.UUID) ([]db.ApprovalRule, error)
 }
@@ -130,15 +130,9 @@ type teamApprovals struct {
 	canSelf bool
 }
 
-// teamRuleReader is what teamApprovals are read from.
-type teamRuleReader interface {
-	MemberRoles
-	ListApprovalRules(ctx context.Context, teamID uuid.UUID) ([]db.ApprovalRule, error)
-}
-
 // readTeamApprovals is the team's rules, and whether person (nil for
 // nobody) may approve their own calls.
-func readTeamApprovals(ctx context.Context, s teamRuleReader, team uuid.UUID, person *uuid.UUID) (teamApprovals, error) {
+func readTeamApprovals(ctx context.Context, s TeamRules, team uuid.UUID, person *uuid.UUID) (teamApprovals, error) {
 	rows, err := s.ListApprovalRules(ctx, team)
 	if err != nil {
 		return teamApprovals{}, fmt.Errorf("reading the team's approval rules: %w", err)

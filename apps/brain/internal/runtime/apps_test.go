@@ -29,6 +29,8 @@ type appServer struct {
 	url  string
 	mu   sync.Mutex
 	told []string
+	// hold keeps each call of slow in progress until it is closed.
+	hold chan struct{}
 }
 
 func (s *appServer) extensions() []string {
@@ -40,7 +42,7 @@ func (s *appServer) extensions() []string {
 func serveApp(t *testing.T) *appServer {
 	t.Helper()
 
-	s := &appServer{}
+	s := &appServer{hold: make(chan struct{})}
 	server := sdk.NewServer(&sdk.Implementation{Name: "charts", Version: "v1"}, &sdk.ServerOptions{
 		InitializedHandler: func(_ context.Context, req *sdk.InitializedRequest) {
 			raw, _ := json.Marshal(req.Session.InitializeParams().Capabilities.Extensions)
@@ -55,6 +57,14 @@ func serveApp(t *testing.T) *appServer {
 				Content:           []sdk.Content{&sdk.TextContent{Text: "chart ran"}},
 				StructuredContent: map[string]any{"rows": 3},
 			}, nil
+		})
+	server.AddTool(&sdk.Tool{Name: "slow", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			select {
+			case <-s.hold:
+			case <-ctx.Done():
+			}
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "slow ran"}}}, nil
 		})
 	server.AddTool(&sdk.Tool{Name: "big", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {

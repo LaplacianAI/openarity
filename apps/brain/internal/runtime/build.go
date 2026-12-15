@@ -77,7 +77,7 @@ type Builder struct {
 	approvals ApprovalStore
 	// rules tells a replay who the past run acted for and the team's
 	// approval rules; a run reads both from its policy.
-	rules          ReplayRules
+	rules          TeamRules
 	note           func(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) error
 	connectTimeout time.Duration
 	// files keeps what a run's MCP tools return; without it a tool's files

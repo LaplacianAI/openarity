@@ -135,18 +135,24 @@ type KeepAppPageParams struct {
 
 // MCP Apps: a tool's page kept as a run's call read it, and what the page
 // may do for the conversation's person.
-// A page is kept once: the same bytes are the same page. Kept again, it is
-// named again, and its keep (runtime.AppPagesKeep) starts over, written at
-// most once a day however often a run shows it.
+// A page is kept once: the same bytes are the same page. Kept again, its
+// keep (runtime.AppPagesKeep, about 30 days, as read_at lags by up to a
+// day) starts over, written at most once a day however often a run shows
+// it.
 func (q *Queries) KeepAppPage(ctx context.Context, arg KeepAppPageParams) error {
 	_, err := q.db.Exec(ctx, keepAppPage, arg.TeamID, arg.Sha256, arg.Html)
 	return err
 }
 
-const touchAppPage = `-- name: TouchAppPage :exec
-UPDATE app_pages SET read_at = now()
-WHERE team_id = $1 AND sha256 = $2
-  AND read_at < now() - interval '1 day'
+const touchAppPage = `-- name: TouchAppPage :one
+WITH touched AS (
+    UPDATE app_pages u SET read_at = now()
+    WHERE u.team_id = $1 AND u.sha256 = $2
+      AND u.read_at < now() - interval '1 day'
+)
+SELECT EXISTS (
+    SELECT 1 FROM app_pages p
+    WHERE p.team_id = $1 AND p.sha256 = $2)
 `
 
 type TouchAppPageParams struct {
@@ -154,10 +160,13 @@ type TouchAppPageParams struct {
 	Sha256 string
 }
 
-// A page an app event was read by, its keep started over when it was
-// last named more than a day ago: a page in use is never deleted, and
-// reading it writes at most once a day.
-func (q *Queries) TouchAppPage(ctx context.Context, arg TouchAppPageParams) error {
-	_, err := q.db.Exec(ctx, touchAppPage, arg.TeamID, arg.Sha256)
-	return err
+// Whether a page is kept, its keep started over when it was last named
+// more than a day ago: a page in use is never deleted, and reading it
+// writes at most once a day. A client told it has the page asks this alone,
+// so a page the cleanup deleted is not found rather than said to be had.
+func (q *Queries) TouchAppPage(ctx context.Context, arg TouchAppPageParams) (bool, error) {
+	row := q.db.QueryRow(ctx, touchAppPage, arg.TeamID, arg.Sha256)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

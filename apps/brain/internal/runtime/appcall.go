@@ -113,9 +113,10 @@ type AppCallStore interface {
 // of its own, never the page's. A call is the person's, not a run's, so it
 // may come after the run has ended.
 type AppCaller struct {
-	store   AppCallStore
-	logger  *slog.Logger
-	timeout time.Duration
+	store  AppCallStore
+	logger *slog.Logger
+	// callTimeout is how long a call may take once its server is open.
+	callTimeout time.Duration
 	// dial has this process's one slot for reading a large answer, as a
 	// worker's runs share theirs: what bounds the memory a decoded answer
 	// takes, so one person's large answer holds another's, never two at
@@ -126,7 +127,7 @@ type AppCaller struct {
 
 func NewAppCaller(s AppCallStore, m MCPClients, logger *slog.Logger) *AppCaller {
 	return &AppCaller{
-		store: s, logger: logger, timeout: toolCallTimeout,
+		store: s, logger: logger, callTimeout: toolCallTimeout,
 		dial: dialer{mcp: m, large: make(chan struct{}, 1), timeout: connectTimeout},
 		pace: newPaces(time.Now),
 	}
@@ -151,7 +152,7 @@ func (c *AppCaller) Call(ctx context.Context, call AppCall) (json.RawMessage, er
 	if err != nil {
 		return nil, err
 	}
-	if err := c.allowed(ctx, call, server, tool); err != nil {
+	if err := c.authorize(ctx, call, server, tool); err != nil {
 		return nil, err
 	}
 	raw, callErr := c.callServer(ctx, server, call)
@@ -171,43 +172,63 @@ func (c *AppCaller) Call(ctx context.Context, call AppCall) (json.RawMessage, er
 
 // find is the app's server and the tool called, both as they are now.
 func (c *AppCaller) find(ctx context.Context, call AppCall) (db.McpServer, db.McpTool, error) {
-	row, err := c.store.GetAppEvent(ctx, db.GetAppEventParams{RunID: call.RunID, Seq: call.Seq, SessionID: call.SessionID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return db.McpServer{}, db.McpTool{}, ErrAppGone
-	}
+	server, err := c.findServer(ctx, call)
 	if err != nil {
-		return db.McpServer{}, db.McpTool{}, fmt.Errorf("reading the app: %w", err)
+		return db.McpServer{}, db.McpTool{}, err
 	}
-	var e AppEvent
-	if err := json.Unmarshal(row.Payload, &e); err != nil {
-		return db.McpServer{}, db.McpTool{}, fmt.Errorf("reading the app: %w", err)
-	}
-	server, err := c.store.GetMCPServer(ctx, e.ServerID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && server.TeamID != call.TeamID) {
-		return db.McpServer{}, db.McpTool{}, ErrAppGone
-	}
+	tool, err := c.findTool(ctx, server, call.Tool)
 	if err != nil {
-		return db.McpServer{}, db.McpTool{}, fmt.Errorf("reading the app's server: %w", err)
-	}
-	if !server.Apps {
-		return db.McpServer{}, db.McpTool{}, ErrAppsOff
-	}
-	tool, err := c.store.GetMCPToolByName(ctx, db.GetMCPToolByNameParams{McpServerID: server.ID, Name: call.Tool})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return db.McpServer{}, db.McpTool{}, ErrNotForApps
-	}
-	if err != nil {
-		return db.McpServer{}, db.McpTool{}, fmt.Errorf("reading the tool: %w", err)
-	}
-	if tool.UiVisibility != nil && !slices.Contains(tool.UiVisibility, discovery.VisibleToApp) {
-		return db.McpServer{}, db.McpTool{}, ErrNotForApps
+		return db.McpServer{}, db.McpTool{}, err
 	}
 	return server, tool, nil
 }
 
-// allowed is the team's rules, then the person's yes. A tool the rules
-// allow asks once per conversation, or every call where they ask.
-func (c *AppCaller) allowed(ctx context.Context, call AppCall, server db.McpServer, tool db.McpTool) error {
+// findServer is the server of the app the call names, if the app is the
+// conversation's, the server the team's, and its apps on.
+func (c *AppCaller) findServer(ctx context.Context, call AppCall) (db.McpServer, error) {
+	row, err := c.store.GetAppEvent(ctx, db.GetAppEventParams{RunID: call.RunID, Seq: call.Seq, SessionID: call.SessionID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.McpServer{}, ErrAppGone
+	}
+	if err != nil {
+		return db.McpServer{}, fmt.Errorf("reading the app's event: %w", err)
+	}
+	var e AppEvent
+	if err := json.Unmarshal(row.Payload, &e); err != nil {
+		return db.McpServer{}, fmt.Errorf("decoding the app's event: %w", err)
+	}
+	server, err := c.store.GetMCPServer(ctx, e.ServerID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && server.TeamID != call.TeamID) {
+		return db.McpServer{}, ErrAppGone
+	}
+	if err != nil {
+		return db.McpServer{}, fmt.Errorf("reading the app's server: %w", err)
+	}
+	if !server.Apps {
+		return db.McpServer{}, ErrAppsOff
+	}
+	return server, nil
+}
+
+// findTool is the server's tool by name, if it offers it to its pages.
+func (c *AppCaller) findTool(ctx context.Context, server db.McpServer, name string) (db.McpTool, error) {
+	tool, err := c.store.GetMCPToolByName(ctx, db.GetMCPToolByNameParams{McpServerID: server.ID, Name: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.McpTool{}, ErrNotForApps
+	}
+	if err != nil {
+		return db.McpTool{}, fmt.Errorf("reading the tool: %w", err)
+	}
+	if tool.UiVisibility != nil && !slices.Contains(tool.UiVisibility, discovery.VisibleToApp) {
+		return db.McpTool{}, ErrNotForApps
+	}
+	return tool, nil
+}
+
+// authorize is the team's rules, then the person's yes, kept when it is for
+// the conversation. A tool the rules allow asks once per conversation, or
+// every call where they ask.
+func (c *AppCaller) authorize(ctx context.Context, call AppCall, server db.McpServer, tool db.McpTool) error {
 	d, err := c.verdict(ctx, call, server, tool)
 	if err != nil {
 		return err
@@ -274,7 +295,7 @@ func (c *AppCaller) callServer(ctx context.Context, s db.McpServer, call AppCall
 	}
 	defer func() { _ = live.Close() }()
 
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := context.WithTimeout(ctx, c.callTimeout)
 	defer cancel()
 	res, err := live.CallTool(ctx, call.Tool, call.Arguments)
 	if res.Raw != nil {

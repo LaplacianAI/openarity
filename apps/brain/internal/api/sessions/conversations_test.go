@@ -39,7 +39,7 @@ func (f *fixture) do(t *testing.T, method, path string, body any) *httptest.Resp
 }
 
 // doWith is do with the request's headers besides.
-func (f *fixture) doWith(t *testing.T, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
+func (f *fixture) doWith(t *testing.T, method, path string, body any, headers http.Header) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
 	New(discardLogger(), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), f.apps).
@@ -57,7 +57,7 @@ func (f *fixture) doWith(t *testing.T, method, path string, body any, headers ma
 	req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
-		req.Header.Set(k, v)
+		req.Header[k] = v
 	}
 	if f.caller != nil {
 		req = req.WithContext(auth.WithUser(req.Context(), f.caller))

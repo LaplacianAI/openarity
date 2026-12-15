@@ -9044,8 +9044,10 @@ type ClientInterface interface {
 	// Visible where the conversation is, while the server's apps are on:
 	// a server deleted or its apps turned off shows no page. The `ETag` is
 	// the page's hash; a request whose `If-None-Match` names it, weak or
-	// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
-	// deleted, and its app shows the call's words alone.
+	// strong, in a list, or `*`, answers 304 while the page is kept. A page
+	// no event has named, kept or read, for about 30 days is deleted: it
+	// answers 404 then, ETag or not, and its app shows the call's words
+	// alone.
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
 	GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13188,8 +13190,10 @@ func (c *Client) CallSessionApp(ctx context.Context, id TeamID, sessionID openap
 // Visible where the conversation is, while the server's apps are on:
 // a server deleted or its apps turned off shows no page. The `ETag` is
 // the page's hash; a request whose `If-None-Match` names it, weak or
-// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
-// deleted, and its app shows the call's words alone.
+// strong, in a list, or `*`, answers 304 while the page is kept. A page
+// no event has named, kept or read, for about 30 days is deleted: it
+// answers 404 then, ETag or not, and its app shows the call's words
+// alone.
 //
 // Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
 func (c *Client) GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -23778,8 +23782,10 @@ type ClientWithResponsesInterface interface {
 	// Visible where the conversation is, while the server's apps are on:
 	// a server deleted or its apps turned off shows no page. The `ETag` is
 	// the page's hash; a request whose `If-None-Match` names it, weak or
-	// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
-	// deleted, and its app shows the call's words alone.
+	// strong, in a list, or `*`, answers 304 while the page is kept. A page
+	// no event has named, kept or read, for about 30 days is deleted: it
+	// answers 404 then, ETag or not, and its app shows the call's words
+	// alone.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -29298,6 +29304,12 @@ type GetSessionAppPageResponse200Headers struct {
 	ETag *string
 }
 
+// GetSessionAppPageResponse304Headers the declared response headers of an HTTP 304 response for GetSessionAppPage
+type GetSessionAppPageResponse304Headers struct {
+	CacheControl *string
+	ETag         *string
+}
+
 // GetSessionAppPageResponse401Headers the declared response headers of an HTTP 401 response for GetSessionAppPage
 type GetSessionAppPageResponse401Headers struct {
 	WWWAuthenticate *string
@@ -29310,6 +29322,8 @@ type GetSessionAppPageResponse struct {
 	JSON200 *AppPage
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *GetSessionAppPageResponse200Headers
+	// Headers304 the parsed response headers for an HTTP 304 response
+	Headers304 *GetSessionAppPageResponse304Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *GetSessionAppPageResponse401Headers
 }
@@ -33961,8 +33975,10 @@ func (c *ClientWithResponses) CallSessionAppWithResponse(ctx context.Context, id
 // Visible where the conversation is, while the server's apps are on:
 // a server deleted or its apps turned off shows no page. The `ETag` is
 // the page's hash; a request whose `If-None-Match` names it, weak or
-// strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
-// deleted, and its app shows the call's words alone.
+// strong, in a list, or `*`, answers 304 while the page is kept. A page
+// no event has named, kept or read, for about 30 days is deleted: it
+// answers 404 then, ETag or not, and its app shows the call's words
+// alone.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -38729,6 +38745,23 @@ func ParseGetSessionAppPageResponse(rsp *http.Response) (*GetSessionAppPageRespo
 			headers.ETag = &value
 		}
 		response.Headers200 = &headers
+	case rsp.StatusCode == 304:
+		var headers GetSessionAppPageResponse304Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers304 = &headers
 	case rsp.StatusCode == 401:
 		var headers GetSessionAppPageResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {

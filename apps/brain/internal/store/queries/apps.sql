@@ -1,9 +1,10 @@
 -- MCP Apps: a tool's page kept as a run's call read it, and what the page
 -- may do for the conversation's person.
 
--- A page is kept once: the same bytes are the same page. Kept again, it is
--- named again, and its keep (runtime.AppPagesKeep) starts over, written at
--- most once a day however often a run shows it.
+-- A page is kept once: the same bytes are the same page. Kept again, its
+-- keep (runtime.AppPagesKeep, about 30 days, as read_at lags by up to a
+-- day) starts over, written at most once a day however often a run shows
+-- it.
 -- name: KeepAppPage :exec
 INSERT INTO app_pages (team_id, sha256, html)
 VALUES (sqlc.arg('team_id'), sqlc.arg('sha256'), sqlc.arg('html'))
@@ -14,13 +15,19 @@ WHERE app_pages.read_at < now() - interval '1 day';
 SELECT html FROM app_pages
 WHERE team_id = sqlc.arg('team_id') AND sha256 = sqlc.arg('sha256');
 
--- A page an app event was read by, its keep started over when it was
--- last named more than a day ago: a page in use is never deleted, and
--- reading it writes at most once a day.
--- name: TouchAppPage :exec
-UPDATE app_pages SET read_at = now()
-WHERE team_id = sqlc.arg('team_id') AND sha256 = sqlc.arg('sha256')
-  AND read_at < now() - interval '1 day';
+-- Whether a page is kept, its keep started over when it was last named
+-- more than a day ago: a page in use is never deleted, and reading it
+-- writes at most once a day. A client told it has the page asks this alone,
+-- so a page the cleanup deleted is not found rather than said to be had.
+-- name: TouchAppPage :one
+WITH touched AS (
+    UPDATE app_pages u SET read_at = now()
+    WHERE u.team_id = sqlc.arg('team_id') AND u.sha256 = sqlc.arg('sha256')
+      AND u.read_at < now() - interval '1 day'
+)
+SELECT EXISTS (
+    SELECT 1 FROM app_pages p
+    WHERE p.team_id = sqlc.arg('team_id') AND p.sha256 = sqlc.arg('sha256'));
 
 -- Pages no event has named since before, a batch at a time. A page kept or
 -- read while it waits for its lock is read again and kept.

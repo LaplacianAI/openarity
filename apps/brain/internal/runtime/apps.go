@@ -135,7 +135,7 @@ func (a *showingApps) write(ctx context.Context, live *mcp.Session, c shown) err
 	// events clip one to U+FFFD, and so does this, the call's id (the
 	// model's) included.
 	e := fitFrame(stream.App{
-		ToolCallID: strings.ReplaceAll(call, "\x00", "\uFFFD"), Agent: a.run.AgentName, Server: c.server.Name, Tool: c.tool,
+		ToolCallID: withoutNUL(call), Agent: a.run.AgentName, Server: c.server.Name, Tool: c.tool,
 		Page: page, CSP: noNUL(csp), Input: noNUL(input), Result: noNUL(c.result),
 	})
 	if _, err := a.note(ctx, string(stream.KindApp), AppEvent{App: e, ServerID: c.server.ID}); err != nil {

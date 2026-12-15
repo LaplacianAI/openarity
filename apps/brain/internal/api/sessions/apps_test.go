@@ -113,58 +113,130 @@ func TestAnAppsPageAClientHasIsNotSentAgain(t *testing.T) {
 	f := newFixture(t)
 	ref := f.withApp(uuid.New())
 
-	rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, map[string]string{"If-None-Match": `"` + appHash + `"`})
+	rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, http.Header{"If-None-Match": {`"` + appHash + `"`}})
 	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
 		t.Fatalf("status %d, body %q; want 304 and nothing", rec.Code, rec.Body)
 	}
 	if len(f.store.touched) != 1 {
 		t.Errorf("touched %d times, want once", len(f.store.touched))
 	}
-	other := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, map[string]string{"If-None-Match": `"another"`})
+	other := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, http.Header{"If-None-Match": {`"another"`}})
 	if other.Code != http.StatusOK {
 		t.Errorf("another etag: status %d, want the page", other.Code)
 	}
 }
 
-// An ETag names the page however a client sends it: weak, in a list, or
-// any; another names it not.
+// An ETag names the page however a client sends it: weak, in a list, in
+// several lines, or any; another, a bare hash, or a weak prefix in the
+// wrong case names it not.
 func TestAnAppsPageIsKnownByItsETagHoweverItIsSent(t *testing.T) {
 	etag := `"` + appHash + `"`
-	for header, want := range map[string]int{
-		etag:                     http.StatusNotModified,
-		"W/" + etag:              http.StatusNotModified,
-		`"other", ` + etag:       http.StatusNotModified,
-		`"other",W/` + etag:      http.StatusNotModified,
-		"*":                      http.StatusNotModified,
-		`"other"`:                http.StatusOK,
-		appHash:                  http.StatusOK,
-		`W/"other", "` + appHash: http.StatusOK,
+	for _, c := range []struct {
+		name   string
+		header []string
+		want   int
+	}{
+		{"strong", []string{etag}, http.StatusNotModified},
+		{"weak", []string{"W/" + etag}, http.StatusNotModified},
+		{"in a list", []string{`"other", ` + etag}, http.StatusNotModified},
+		{"weak in a list", []string{`"other",W/` + etag}, http.StatusNotModified},
+		{"any", []string{"*"}, http.StatusNotModified},
+		{"any in a list", []string{`*, "other"`}, http.StatusNotModified},
+		{"a trailing comma", []string{etag + ","}, http.StatusNotModified},
+		{"in a second line", []string{`"other"`, etag}, http.StatusNotModified},
+		{"another", []string{`"other"`}, http.StatusOK},
+		{"a bare hash", []string{appHash}, http.StatusOK},
+		{"a weak prefix in lower case", []string{"w/" + etag}, http.StatusOK},
+		{"empty", []string{""}, http.StatusOK},
+		{"a quote missing", []string{`W/"other", "` + appHash}, http.StatusOK},
 	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			ref := f.withApp(uuid.New())
+			rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, http.Header{"If-None-Match": c.header})
+			if rec.Code != c.want {
+				t.Errorf("status %d, want %d", rec.Code, c.want)
+			}
+			if rec.Header().Get("ETag") != etag {
+				t.Errorf("ETag %q", rec.Header().Get("ETag"))
+			}
+		})
+	}
+}
+
+// A page the cleanup deleted is not found, though the client names its
+// ETag: told it had it, its app would never fall back to the call's words.
+func TestAnAppsPageDeletedIsNotFoundThoughItsETagIsSent(t *testing.T) {
+	for _, header := range []string{`"` + appHash + `"`, "*"} {
 		f := newFixture(t)
 		ref := f.withApp(uuid.New())
-		rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, map[string]string{"If-None-Match": header})
-		if rec.Code != want {
-			t.Errorf("If-None-Match %s: status %d, want %d", header, rec.Code, want)
+		f.store.pages = nil
+		rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, http.Header{"If-None-Match": {header}})
+		if rec.Code != http.StatusNotFound || rec.Header().Get("ETag") != "" {
+			t.Errorf("%s: status %d, ETag %q; want 404 and none", header, rec.Code, rec.Header().Get("ETag"))
 		}
-		if rec.Header().Get("ETag") != etag {
-			t.Errorf("If-None-Match %s: ETag %q", header, rec.Header().Get("ETag"))
-		}
+	}
+}
+
+// A page whose keep could not be read is read whole: its ETag cannot say
+// whether it is still kept.
+func TestAnAppsPageIsReadWholeWhenItsKeepIsNotKnown(t *testing.T) {
+	f := newFixture(t)
+	ref := f.withApp(uuid.New())
+	f.store.touchErr = errors.New("the database is read-only")
+	rec := f.doWith(t, http.MethodGet, f.app(ref, "page"), nil, http.Header{"If-None-Match": {`"` + appHash + `"`}})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "a chart") {
+		t.Errorf("status %d, body %q; want the page", rec.Code, rec.Body)
 	}
 }
 
 // A page that could not be read carries no ETag or caching: a client keeps
 // nothing it was not handed.
 func TestAnAppsPageNotReadIsNotMarkedForKeeping(t *testing.T) {
-	for name, setup := range map[string]func(f *fixture){
-		"not kept": func(f *fixture) { f.store.pages = nil },
-		"broken":   func(f *fixture) { f.store.pageErr = errors.New("the database went away") },
+	for _, c := range []struct {
+		name  string
+		setup func(f *fixture)
+		want  int
+	}{
+		{"not kept", func(f *fixture) { f.store.pages = nil }, http.StatusNotFound},
+		{"broken", func(f *fixture) { f.store.pageErr = errors.New("the database went away") }, http.StatusInternalServerError},
 	} {
-		f := newFixture(t)
-		ref := f.withApp(uuid.New())
-		setup(f)
-		rec := f.get(t, f.app(ref, "page"))
-		if rec.Code == http.StatusOK || rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "" {
-			t.Errorf("%s: status %d, ETag %q, Cache-Control %q", name, rec.Code, rec.Header().Get("ETag"), rec.Header().Get("Cache-Control"))
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			ref := f.withApp(uuid.New())
+			c.setup(f)
+			rec := f.get(t, f.app(ref, "page"))
+			if rec.Code != c.want || rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "" {
+				t.Errorf("status %d, ETag %q, Cache-Control %q; want %d and neither", rec.Code, rec.Header().Get("ETag"), rec.Header().Get("Cache-Control"), c.want)
+			}
+		})
+	}
+}
+
+// A 304 for a client that has gone touches the page all the same.
+func TestAnAppsPageHadIsKeptLongerThoughItsClientLeft(t *testing.T) {
+	f := newFixture(t)
+	ref := f.withApp(uuid.New())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	f.ctx = ctx
+	f.headers = http.Header{"If-None-Match": {`"` + appHash + `"`}}
+	if rec := f.get(t, f.app(ref, "page")); rec.Code != http.StatusNotModified {
+		t.Fatalf("status %d, want 304", rec.Code)
+	}
+	if len(f.store.touched) != 1 || f.store.touchedDone {
+		t.Errorf("touched %d times, with an ended context %v; want once, live", len(f.store.touched), f.store.touchedDone)
+	}
+}
+
+// Retry-After is the wait in whole seconds, rounded up, one at least.
+func TestRetryAfterIsTheWaitRoundedUp(t *testing.T) {
+	t.Parallel()
+	for wait, want := range map[time.Duration]string{
+		0: "1", time.Millisecond: "1", time.Second: "1", time.Second + time.Millisecond: "2", time.Minute: "60",
+	} {
+		if got := (&AppBusy{Wait: wait}).retryAfter(); got != want {
+			t.Errorf("wait %v: Retry-After %s, want %s", wait, got, want)
 		}
 	}
 }

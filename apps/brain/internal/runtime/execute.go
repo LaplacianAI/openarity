@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -947,8 +946,7 @@ func (e *Executor) finish(ctx context.Context, runID uuid.UUID, worker, status, 
 	defer cancel()
 
 	// Postgres text cannot hold a NUL, and a run whose finish fails stays running.
-	output = strings.ReplaceAll(output, "\x00", "\uFFFD")
-	failure = strings.ReplaceAll(failure, "\x00", "\uFFFD")
+	output, failure = withoutNUL(output), withoutNUL(failure)
 	p := db.FinishRunParams{ID: runID, Worker: worker, Status: status}
 	// A run stopped at a limit keeps what it had; hold decides which.
 	if status == "succeeded" || output != "" {

@@ -1552,8 +1552,10 @@ paths:
         Visible where the conversation is, while the server's apps are on:
         a server deleted or its apps turned off shows no page. The `ETag` is
         the page's hash; a request whose `If-None-Match` names it, weak or
-        strong, in a list, or `*`, answers 304. A page no event has named, kept or read, for 30 days is
-        deleted, and its app shows the call's words alone.
+        strong, in a list, or `*`, answers 304 while the page is kept. A page
+        no event has named, kept or read, for about 30 days is deleted: it
+        answers 404 then, ETag or not, and its app shows the call's words
+        alone.
       parameters:
         - name: If-None-Match
           in: header
@@ -1574,7 +1576,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/AppPage"
         "304":
-          description: The client has the page.
+          description: The client has the page, and it is still kept.
+          headers:
+            ETag:
+              description: The page's SHA-256, quoted.
+              schema:
+                type: string
+            Cache-Control:
+              description: "`private, no-cache`: kept, and asked for again each time."
+              schema:
+                type: string
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1673,7 +1684,11 @@ paths:
                 type: string
                 examples: ["consent_required"]
         "429":
-          description: The conversation's apps are calling too often, or have 4 calls in progress; wait as `Retry-After` says. Nothing was read or called.
+          description: |
+            The conversation's apps are calling too often, or have 4 calls in
+            progress; wait as `Retry-After` says. Nothing was read or called.
+            With 4 in progress it says 1 second: a place frees when one of
+            them ends, which may take up to 5 minutes.
           headers:
             Retry-After:
               description: Seconds to wait.

@@ -271,7 +271,7 @@ func (d *Discoverer) Discover(ctx context.Context, s db.McpServer) ([]Tool, erro
 	// Told the extension whether or not the team has turned the server's
 	// apps on, so its tools' pages and visibility are known before they are:
 	// turning apps on needs no discovery again. A run's connection, and an
-	// app's call, tell it only where apps are on (runtime's connectServer).
+	// app's call, tell it only where apps are on (runtime's dialer).
 	caps := &sdk.ClientCapabilities{}
 	for id, settings := range AppsSettings() {
 		caps.AddExtension(id, settings)

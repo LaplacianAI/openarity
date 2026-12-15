@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -33,9 +34,16 @@ func TestAnAppCallsRefusalsAreNamedForTheAPI(t *testing.T) {
 			t.Errorf("%v became %v, want a refusal saying it", refusal, got)
 		}
 	}
-	var busy *sessions.AppBusy
-	if got := named(&runtime.AppBusyError{Wait: 1500 * time.Millisecond}); !errors.As(got, &busy) || busy.Wait != 1500*time.Millisecond {
-		t.Errorf("a call past its pace became %v, want how long to wait", got)
+	for err, wait := range map[error]time.Duration{
+		&runtime.AppBusyError{Wait: 1500 * time.Millisecond}: 1500 * time.Millisecond,
+		// Bare, as a wrapper might pass it: still a call past its pace,
+		// with no wait to tell, so the least.
+		fmt.Errorf("pace: %w", runtime.ErrAppBusy): 0,
+	} {
+		var busy *sessions.AppBusy
+		if got := named(err); !errors.As(got, &busy) || busy.Wait != wait {
+			t.Errorf("%v became %v, want a wait of %v", err, got, wait)
+		}
 	}
 	other := errors.New("the database went away")
 	if got := named(other); !errors.Is(got, other) || got.Error() != other.Error() {

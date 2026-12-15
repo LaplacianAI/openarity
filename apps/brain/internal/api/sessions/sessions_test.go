@@ -106,10 +106,11 @@ func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (stri
 	return html, nil
 }
 
-func (f *fakeStore) TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) error {
+func (f *fakeStore) TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) (bool, error) {
 	f.touched = append(f.touched, arg)
 	f.touchedDone = f.touchedDone || ctx.Err() != nil
-	return f.touchErr
+	_, kept := f.pages[arg.TeamID.String()+":"+arg.Sha256]
+	return kept, f.touchErr
 }
 
 func (f *fakeStore) GetMCPServer(_ context.Context, id uuid.UUID) (db.McpServer, error) {
@@ -394,8 +395,10 @@ type fixture struct {
 	dashboardID uuid.UUID
 	// log is what the handler logged, for get's requests.
 	log bytes.Buffer
-	// ctx is get's requests' context, when not the test's.
-	ctx context.Context
+	// ctx is get's requests' context, when not the test's; headers its
+	// headers.
+	ctx     context.Context
+	headers http.Header
 	// apps makes app calls, for do's requests; nil, and none are served.
 	apps AppCalls
 }
@@ -475,6 +478,9 @@ func (f *fixture) get(t *testing.T, path string) *httptest.ResponseRecorder {
 		ctx = f.ctx
 	}
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	for k, v := range f.headers {
+		req.Header[k] = v
+	}
 	if f.caller != nil {
 		req = req.WithContext(auth.WithUser(req.Context(), f.caller))
 	}

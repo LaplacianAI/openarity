@@ -153,11 +153,16 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 	}
 	key := db.GetAppPageParams{TeamID: teamID, Sha256: e.Page}
 	etag := `"` + e.Page + `"`
-	if hasPage(r.Header.Get("If-None-Match"), etag) {
-		h.touchAppPage(r.Context(), key)
-		cachedPage(w, etag)
-		w.WriteHeader(http.StatusNotModified)
-		return
+	// Every If-None-Match line, as a client may send the list in several.
+	if etagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), etag) {
+		// Had, if it is still kept. One the cleanup deleted, or not known
+		// to be kept, is read whole below: not found, its app shows its
+		// call's words.
+		if kept, err := h.touchAppPage(r.Context(), key); err == nil && kept {
+			cachedPage(w, etag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
 	html, err := h.store.GetAppPage(r.Context(), key)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -168,7 +173,7 @@ func (h *handler) appPage(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, u, "failed to read the app's page", err)
 		return
 	}
-	h.touchAppPage(r.Context(), key)
+	_, _ = h.touchAppPage(r.Context(), key)
 	cachedPage(w, etag)
 	api.WriteJSON(w, h.logger, http.StatusOK, appPageBody{HTML: html, CSP: e.CSP, Page: e.Page})
 }
@@ -180,9 +185,9 @@ func cachedPage(w http.ResponseWriter, etag string) {
 	w.Header().Set("ETag", etag)
 }
 
-// hasPage is whether an If-None-Match names the page: its ETag, weak or
-// strong (a GET compares weakly), among a list, or any (*).
-func hasPage(ifNoneMatch, etag string) bool {
+// etagMatches is whether an If-None-Match names etag: weak or strong (a GET
+// compares weakly), among a list, or any (*).
+func etagMatches(ifNoneMatch, etag string) bool {
 	for tag := range strings.SplitSeq(ifNoneMatch, ",") {
 		tag = strings.TrimSpace(tag)
 		if tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
@@ -192,15 +197,22 @@ func hasPage(ifNoneMatch, etag string) bool {
 	return false
 }
 
-// touchAppPage starts a page's keep (runtime.AppPagesKeep) over. Best effort: the page is
-// read either way, and a missed day is made up by the next read. Done
-// though the client has gone: it was read.
-func (h *handler) touchAppPage(ctx context.Context, key db.GetAppPageParams) {
-	ctx = context.WithoutCancel(ctx)
-	if err := h.store.TouchAppPage(ctx, db.TouchAppPageParams(key)); err != nil {
+// touchAppPage starts a page's keep (runtime.AppPagesKeep) over, and says
+// whether it is kept. Done though the client has gone, as it was read, and
+// given pageTouchTime, as nobody waits on it. A failure is logged: a missed
+// day is made up by the next read.
+func (h *handler) touchAppPage(ctx context.Context, key db.GetAppPageParams) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageTouchTime)
+	defer cancel()
+	kept, err := h.store.TouchAppPage(ctx, db.TouchAppPageParams(key))
+	if err != nil {
 		h.logger.WarnContext(ctx, "An app's page was read but not kept longer", "sha256", key.Sha256, "error", err)
 	}
+	return kept, err
 }
+
+// pageTouchTime is how long a page's touch may take.
+const pageTouchTime = 5 * time.Second
 
 // appCall is a call an app's page asks for, made for the conversation's
 // person alone: anyone else who reads the conversation sees the app and
@@ -250,7 +262,7 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, refused.Reason, http.StatusForbidden)
 	case errors.As(err, &busy):
 		w.Header().Set("Retry-After", busy.retryAfter())
-		http.Error(w, "this conversation's apps are calling too often; wait a moment", http.StatusTooManyRequests)
+		http.Error(w, busy.Error(), http.StatusTooManyRequests)
 	case errors.Is(err, ErrAppUnanswered):
 		h.logger.WarnContext(r.Context(), "An app's call was not answered",
 			"session_id", session.ID, "tool", req.Name, "error", err)

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -360,11 +362,11 @@ func TestAnAppsCallsPastTheirPaceAreRefusedFirst(t *testing.T) {
 	now := time.Now()
 	f.caller.pace = newPaces(func() time.Time { return now })
 	for range appCallBurst {
-		if done, _ := f.caller.pace.take(f.session); done == nil {
+		done, _ := f.caller.pace.take(f.session)
+		if done == nil {
 			t.Fatal("refused within the burst")
-		} else {
-			done()
 		}
+		done()
 	}
 	_, err := f.call(t, "chart", ConsentConversation)
 	var busy *AppBusyError
@@ -413,6 +415,130 @@ func TestAnAppsCallsInProgressAreBounded(t *testing.T) {
 	ends[0]()
 	if done, _ := p.take(session); done == nil {
 		t.Error("refused once a call had ended")
+	}
+}
+
+// A conversation's fifth call while four are in progress on a slow server
+// is refused, told to wait a second, and reads nothing; once they end, it
+// is made.
+func TestAnAppsFifthCallInProgressIsRefused(t *testing.T) {
+	t.Parallel()
+	srv := serveApp(t)
+	f := newAppFixture(t, srv.url)
+	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'slow')`, f.server, f.team)
+	var wg sync.WaitGroup
+	for range appCallsAtOnce {
+		wg.Go(func() {
+			if _, err := f.call(t, "slow", ConsentOnce); err != nil {
+				t.Errorf("a slow call: %v", err)
+			}
+		})
+	}
+	waitFor(t, func() bool { return f.caller.pace.inProgress(f.session) == appCallsAtOnce })
+
+	_, err := f.call(t, "chart", ConsentConversation)
+	var busy *AppBusyError
+	if !errors.As(err, &busy) || busy.Wait != appCallEvery {
+		t.Fatalf("a fifth call: %v, want told to wait %v", err, appCallEvery)
+	}
+	var grants int
+	f.scan(t, `SELECT count(*) FROM app_grants WHERE session_id = $1`, &grants, f.session)
+	if grants != 0 {
+		t.Errorf("kept a yes for a refused call")
+	}
+	close(srv.hold)
+	wg.Wait()
+	if n := f.caller.pace.inProgress(f.session); n != 0 {
+		t.Errorf("%d calls still in progress after all ended", n)
+	}
+	if _, err := f.call(t, "chart", ConsentOnce); err != nil {
+		t.Errorf("once they ended: %v", err)
+	}
+}
+
+// Every way a call ends gives its place back: refused, asked, failed, made.
+func TestAnAppsCallGivesItsPlaceBackHoweverItEnds(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t, serveApp(t).url)
+	for name, call := range map[string]func() error{
+		"gone": func() error {
+			_, err := f.caller.Call(t.Context(), AppCall{TeamID: f.team, SessionID: f.session, RunID: uuid.New(), Seq: 1, By: f.person, Tool: "chart"})
+			return err
+		},
+		"asked":        func() error { _, err := f.call(t, "chart", ""); return err },
+		"not for apps": func() error { _, err := f.call(t, "model_only", ConsentOnce); return err },
+		"made":         func() error { _, err := f.call(t, "chart", ConsentOnce); return err },
+	} {
+		_ = call()
+		if n := f.caller.pace.inProgress(f.session); n != 0 {
+			t.Errorf("%s: %d calls left in progress", name, n)
+		}
+	}
+	f.exec(t, `UPDATE mcp_servers SET url = $2 WHERE id = $1`, f.server, unreachable(t))
+	f.caller.dial.timeout = 200 * time.Millisecond
+	if _, err := f.call(t, "chart", ConsentOnce); !errors.Is(err, ErrAppCallFailed) {
+		t.Fatalf("an unreachable server: %v", err)
+	}
+	if n := f.caller.pace.inProgress(f.session); n != 0 {
+		t.Errorf("failed: %d calls left in progress", n)
+	}
+}
+
+// An app whose event names another team's server is gone: the call never
+// reaches it, and nothing is recorded. The schema keeps a server in its
+// team, so only an event could name one elsewhere.
+func TestAnAppNamingAnotherTeamsServerIsGone(t *testing.T) {
+	t.Parallel()
+	f := newAppFixture(t, serveApp(t).url)
+	other, err := f.store.CreateTeam(t.Context(), "elsewhere")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var theirs uuid.UUID
+	f.scan(t, `INSERT INTO mcp_servers (team_id, name, url, apps) VALUES ($1, 'charts', 'https://charts.example/mcp', true) RETURNING id`, &theirs, other.ID)
+	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'chart')`, theirs, other.ID)
+	f.exec(t, `UPDATE run_events SET payload = jsonb_set(payload, '{server_id}', to_jsonb($3::text)) WHERE run_id = $1 AND seq = $2`,
+		f.run, f.seq, theirs.String())
+	if _, err := f.call(t, "chart", ConsentOnce); !errors.Is(err, ErrAppGone) {
+		t.Fatalf("%v, want ErrAppGone", err)
+	}
+	if got := f.called(t); len(got) != 0 {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+// Many calls of one conversation at once never have more than
+// appCallsAtOnce in progress, and all end at none.
+func TestAConversationsPaceHoldsUnderManyCallsAtOnce(t *testing.T) {
+	t.Parallel()
+	p := newPaces(time.Now)
+	session := uuid.New()
+	var most, now atomic.Int32
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			done, _ := p.take(session)
+			if done == nil {
+				return
+			}
+			n := now.Add(1)
+			for {
+				m := most.Load()
+				if n <= m || most.CompareAndSwap(m, n) {
+					break
+				}
+			}
+			time.Sleep(time.Millisecond)
+			now.Add(-1)
+			done()
+		})
+	}
+	wg.Wait()
+	if most.Load() > appCallsAtOnce {
+		t.Errorf("%d in progress at once, want %d at most", most.Load(), appCallsAtOnce)
+	}
+	if n := p.inProgress(session); n != 0 {
+		t.Errorf("%d left in progress", n)
 	}
 }
 
@@ -494,13 +620,13 @@ func TestAnAppsLargeAnswerWaitsForTheSlot(t *testing.T) {
 	t.Parallel()
 	f := newAppFixture(t, serveApp(t).url)
 	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'big')`, f.server, f.team)
-	f.caller.timeout = time.Second
+	f.caller.callTimeout = time.Second
 	f.caller.dial.large <- struct{}{}
 	if _, err := f.call(t, "big", ConsentOnce); !errors.Is(err, ErrAppCallFailed) {
 		t.Fatalf("with the slot held: %v, want the call to time out", err)
 	}
 	<-f.caller.dial.large
-	f.caller.timeout = toolCallTimeout
+	f.caller.callTimeout = toolCallTimeout
 	if raw, err := f.call(t, "big", ConsentOnce); err != nil || len(raw) <= largeAnswer {
 		t.Errorf("with the slot free: %d bytes, %v; want the whole answer", len(raw), err)
 	}
@@ -508,3 +634,25 @@ func TestAnAppsLargeAnswerWaitsForTheSlot(t *testing.T) {
 
 // The brain's store is what the caller is given in cmd/brain.
 var _ AppCallStore = (*store.Store)(nil)
+
+// inProgress is how many of session's calls are in progress.
+func (p *paces) inProgress(session uuid.UUID) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if q, ok := p.pace[session]; ok {
+		return q.calls
+	}
+	return 0
+}
+
+// waitFor polls cond until it holds, or fails the test after 10 seconds.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("waited 10 s and it never held")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
