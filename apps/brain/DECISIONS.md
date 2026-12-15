@@ -786,6 +786,24 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   stream are numbered by `brain backfill session-seq`, down to 0, in time
   order, a session at a time under its lock: rerunnable, and safe to stop.
 
+- **A channel is an account; it holds bots.** A channel is one connected
+  account on a platform (a Slack workspace, a WhatsApp number, a custom
+  webhook, the dashboard), and a bot is one identity in it that speaks for one
+  agent (a Slack app, a Telegram token, a WhatsApp trigger word); custom and
+  dashboard channels have none. `channels` stayed the account rather than
+  being renamed to `bots`, because every table that points at it (sessions,
+  messages, senders, the WhatsApp device, replies, notices) already meant the
+  account: no foreign key moves and no row is deleted, so the secret
+  tombstone never fires. Each existing channel got one bot with its own id, so
+  a hook URL and a secret path, which carry that id, name the bot as well. The
+  release lands in two halves: `bots` is added and filled first, read by
+  nothing; the gateway then moves to it, copies again for channels made in
+  between, and drops `answers_in` and `trigger_word` from `channels`.
+  Rejected: renaming the table and re-pointing every key (a validation pass
+  over the largest tables, and a delete of custom and dashboard bot rows that
+  the tombstone would have turned into purged secrets); merging channels on
+  one workspace in SQL, which cannot know the workspace and cannot choose
+  between two people bound to one sender (a person combines them instead).
 - **The dashboard is a channel.** Every team has one dashboard channel, made
   with the team and never deleted, and what a person types there is a message
   on it, delivered through the same inbox as a webhook's (`Inbox.DeliverOne`,

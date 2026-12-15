@@ -19,7 +19,7 @@ VALUES ($1, $2, $3, $4,
         COALESCE($5::text, 'everywhere'),
         COALESCE($6::bool, true),
         NULLIF($7::text, ''))
-RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, answers_in, trigger_word
+RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, answers_in, trigger_word, account_ref, default_agent_id
 `
 
 type CreateChannelParams struct {
@@ -55,6 +55,8 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 		&i.ReplyMode,
 		&i.AnswersIn,
 		&i.TriggerWord,
+		&i.AccountRef,
+		&i.DefaultAgentID,
 	)
 	return i, err
 }
@@ -69,7 +71,7 @@ func (q *Queries) DeleteChannel(ctx context.Context, id uuid.UUID) error {
 }
 
 const getChannel = `-- name: GetChannel :one
-SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word
+SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word, c.account_ref, c.default_agent_id
 FROM channels c
 JOIN teams t ON t.id = c.team_id
 WHERE c.id = $1 AND t.deleted_at IS NULL
@@ -92,6 +94,8 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 		&i.ReplyMode,
 		&i.AnswersIn,
 		&i.TriggerWord,
+		&i.AccountRef,
+		&i.DefaultAgentID,
 	)
 	return i, err
 }
@@ -126,7 +130,7 @@ func (q *Queries) ListChannelUsersOf(ctx context.Context, channelID uuid.UUID) (
 }
 
 const listChannelsByTeam = `-- name: ListChannelsByTeam :many
-SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word,
+SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word, c.account_ref, c.default_agent_id,
     latest.last_message_at,
     (SELECT count(*) FROM sessions s
      WHERE s.channel_id = c.id
@@ -201,6 +205,8 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 			&i.Channel.ReplyMode,
 			&i.Channel.AnswersIn,
 			&i.Channel.TriggerWord,
+			&i.Channel.AccountRef,
+			&i.Channel.DefaultAgentID,
 			&i.LastMessageAt,
 			&i.Sessions24h,
 		); err != nil {
@@ -215,7 +221,7 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 }
 
 const listLiveChannelsOf = `-- name: ListLiveChannelsOf :many
-SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word FROM channels c
+SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.answers_in, c.trigger_word, c.account_ref, c.default_agent_id FROM channels c
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY($1::text[])
 ORDER BY c.created_at, c.id
@@ -244,6 +250,8 @@ func (q *Queries) ListLiveChannelsOf(ctx context.Context, providers []string) ([
 			&i.ReplyMode,
 			&i.AnswersIn,
 			&i.TriggerWord,
+			&i.AccountRef,
+			&i.DefaultAgentID,
 		); err != nil {
 			return nil, err
 		}
@@ -288,7 +296,7 @@ SET reply_url = CASE WHEN $1::bool THEN $2 ELSE reply_url END,
     trigger_word = CASE WHEN $6::text IS NULL THEN trigger_word
                         ELSE NULLIF($6::text, '') END
 WHERE id = $7 AND team_id = $8
-RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, answers_in, trigger_word
+RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, answers_in, trigger_word, account_ref, default_agent_id
 `
 
 type UpdateChannelParams struct {
@@ -329,6 +337,8 @@ func (q *Queries) UpdateChannel(ctx context.Context, arg UpdateChannelParams) (C
 		&i.ReplyMode,
 		&i.AnswersIn,
 		&i.TriggerWord,
+		&i.AccountRef,
+		&i.DefaultAgentID,
 	)
 	return i, err
 }
