@@ -45,8 +45,8 @@ type tokenMeter struct {
 
 // scale is the provider's tokens for one token of the character estimate:
 // the median of the latest samples (the mean of the middle two of an even
-// count), so one odd report does not swing it, else
-// the first call's whole ratio, else 1; held between scaleMin and scaleMax.
+// count), so one odd report does not swing it, else the first call's whole
+// ratio, else 1; held between scaleMin and scaleMax.
 func (m *tokenMeter) scale() float64 {
 	s := 1.0
 	switch {
