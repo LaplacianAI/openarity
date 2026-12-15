@@ -31,7 +31,7 @@ func (l react) Run(ctx context.Context, in agent.Input) (agent.Result, error) {
 		return agent.Result{}, agent.ErrNoMaxSteps
 	}
 
-	byName := toolsByName(in.Spec.Tools)
+	box := toolsOf(in.Spec)
 
 	msgs := slices.Clone(in.Messages)
 	result := agent.Result{Messages: msgs}
@@ -41,7 +41,7 @@ func (l react) Run(ctx context.Context, in agent.Input) (agent.Result, error) {
 	// refuses a conversation with a call left unanswered.
 	if open, ok := openTurn(msgs); ok {
 		var err error
-		msgs, err = finishTurn(ctx, in, byName, msgs, open)
+		msgs, err = finishTurn(ctx, in, box, msgs, open)
 		result.Messages = msgs
 		if err != nil {
 			return result, err
@@ -79,7 +79,7 @@ func (l react) Run(ctx context.Context, in agent.Input) (agent.Result, error) {
 			return result, nil
 		}
 
-		answers, err := callTools(ctx, in, byName, resp.Message.ToolCalls)
+		answers, err := callTools(ctx, in, box, resp.Message.ToolCalls)
 		msgs = append(msgs, answers...)
 		result.Messages = msgs
 		if err != nil {
