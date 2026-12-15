@@ -178,15 +178,16 @@ ORDER BY root_run_id, min(created_at), agent_name;
 -- A child is born running and held by its parent's worker: never queued, so
 -- the sweep never starts it as a run of its own. Session, root and user come
 -- from the parent; the agent is selected within the team, so another team's
--- agent writes nothing.
+-- agent writes nothing. A background child's report reaches its parent as a
+-- note rather than as its call's result.
 -- name: StartChildRun :one
 INSERT INTO runs (id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth,
                   agent_id, agent_name, user_id, status, input, token_budget,
-                  worker, heartbeat_at, started_at)
+                  worker, heartbeat_at, started_at, background)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, p.id, p.root_run_id,
        sqlc.arg('parent_tool_call')::text, p.depth + 1,
        a.id, a.name, p.user_id, 'running', sqlc.arg('input')::text, sqlc.arg('token_budget')::bigint,
-       sqlc.arg('worker')::text, now(), now()
+       sqlc.arg('worker')::text, now(), now(), sqlc.arg('background')::bool
 FROM runs p
 JOIN agents a ON a.id = sqlc.arg('agent_id')::uuid AND a.team_id = p.team_id
 WHERE p.id = sqlc.arg('parent_id')::uuid AND p.team_id = sqlc.arg('team_id')::uuid
@@ -544,7 +545,9 @@ ORDER BY created_at, id;
 -- the answer to, a wait for sandbox room it has not been told the end of, or
 -- a child that waits. person is whether any of that is a person's to answer,
 -- here or below; question is whether all of a person's part is questions,
--- no approval among it.
+-- no approval among it. delegates is whether a background child is still at
+-- work, and reported whether one has finished and its report is untold:
+-- neither is in awaits, which is what the run waits for as before.
 -- name: RunAwaits :one
 WITH w AS (
     SELECT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = sqlc.arg('id')::uuid AND a.told_at IS NULL) AS asked,
@@ -554,11 +557,17 @@ WITH w AS (
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.status = 'waiting'
                    AND c.waiting_for IS DISTINCT FROM 'sandbox' AND c.waiting_for IS DISTINCT FROM 'question') AS child_approval,
            EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.status = 'waiting'
-                   AND c.waiting_for = 'question') AS child_question
+                   AND c.waiting_for = 'question') AS child_question,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.background
+                   AND c.status = 'running') AS delegates,
+           EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = sqlc.arg('id')::uuid AND c.background
+                   AND c.told_at IS NULL AND c.finished_at IS NOT NULL) AS reported
 )
 SELECT (asked OR questioned OR room OR child)::bool AS awaits,
        (asked OR questioned OR child_approval OR child_question)::bool AS person,
-       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question
+       (NOT (asked OR child_approval) AND (questioned OR child_question))::bool AS question,
+       delegates::bool AS delegates,
+       reported::bool AS reported
 FROM w;
 
 -- name: ParkRun :execrows
@@ -566,15 +575,93 @@ UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_
                 output = sqlc.narg('said'), waiting_for = sqlc.arg('waiting_for')::text
 WHERE id = sqlc.arg('id') AND worker = sqlc.arg('worker')::text AND status = 'running';
 
+-- A run's row, locked against another writer of it until the transaction
+-- ends, without holding off a child's reference to it.
+-- name: LockRunRow :exec
+SELECT 1 FROM runs WHERE id = sqlc.arg('id')::uuid FOR NO KEY UPDATE;
+
+-- A run whose turn ended with a background child still at work parks to wait
+-- for it, holding no worker. Not when a background child has finished and its
+-- report is untold, as the run reads that instead, nor once none is at work:
+-- no row either way, and the caller carries on. A background child waiting on
+-- a person is not at work here: the tree awaits that person (RunAwaits.awaits)
+-- and parks for them instead, and their answer queues the root again
+-- (RequeueAnswered). Store.ParkForDelegates and
+-- Store.WakeForReport each lock the run's row first (LockRunRow), so a park
+-- and the wake of a child that finished meanwhile never miss each other.
+-- name: ParkForDelegates :execrows
+UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(),
+                output = sqlc.narg('said'), waiting_for = 'delegates'
+WHERE id = sqlc.arg('id')::uuid AND worker = sqlc.arg('worker')::text AND status = 'running'
+  AND EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = runs.id AND c.background
+              AND c.status = 'running')
+  AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = runs.id AND c.background
+                  AND c.told_at IS NULL AND c.finished_at IS NOT NULL);
+
+-- A run parked for its background children is queued again, under its next
+-- attempt: one of them finished, or was lost, or a person wrote. The time it
+-- waited stays the task's, as its children worked through it. No row: the run
+-- is not parked for its children, as one still running reads the report at
+-- its next request, and one already woken has nothing to wake. Called through
+-- Store.WakeForReport, which locks the row first.
+-- name: WakeForReport :one
+UPDATE runs SET status = 'queued', attempt = attempt + 1, waiting_since = NULL, waiting_for = NULL
+WHERE id = sqlc.arg('id')::uuid AND status = 'waiting' AND waiting_for = 'delegates'
+RETURNING id, attempt;
+
+-- The reports of a run's background children that have finished and that it
+-- has not been told, each marked told as it is taken, in the order they
+-- finished (then by id). A report is taken once, even by two takes at once:
+-- the second waits for the first's lock on the row and then finds it told.
+-- What a report says, not the child's transcript.
+-- name: TakeUntoldReports :many
+WITH taken AS (
+    UPDATE runs SET told_at = now()
+    WHERE parent_run_id = sqlc.arg('parent_id')::uuid AND background AND told_at IS NULL
+      AND finished_at IS NOT NULL
+    RETURNING id, agent_id, agent_name, parent_tool_call, input, status, output, error,
+              finished_at, told_at
+)
+SELECT id, agent_id, agent_name, parent_tool_call, input, status, output, error,
+       finished_at::timestamptz AS finished_at, told_at::timestamptz AS told_at
+FROM taken ORDER BY finished_at, id;
+
+-- Runs parked for their background children that nothing else will wake: one
+-- has finished with its report untold, as when the process died between the
+-- finish and its wake; none is unfinished, or it has none at all, which no
+-- park leaves but a resume then sets right; or one has stopped beating for
+-- stale_seconds, its worker gone. A child waiting on a person is unfinished
+-- and beats no more, and its person's answer wakes the root. The sweep wakes
+-- each, and its resume reads the reports or carries the child on; a run woken
+-- meanwhile is pgx.ErrNoRows from WakeForReport, and fine.
+-- name: ListParkedWithLostDelegates :many
+SELECT p.id FROM runs p
+WHERE p.status = 'waiting' AND p.waiting_for = 'delegates'
+  AND (
+    EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = p.id AND c.background
+            AND c.told_at IS NULL AND c.finished_at IS NOT NULL)
+    OR NOT EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = p.id AND c.background
+                   AND c.finished_at IS NULL)
+    OR EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = p.id AND c.background
+               AND c.status = 'running'
+               AND c.heartbeat_at < now() - make_interval(secs => sqlc.arg('stale_seconds')::float8))
+  )
+ORDER BY p.id;
+
 -- A parked run whose tree waits on nothing more (no person to answer, no
 -- question still asked, no room still waited for) is queued again, under its
 -- next attempt: a finished DBOS workflow id never runs again, so each resume
--- is a workflow of its own. The time spent waiting is not the run's.
+-- is a workflow of its own. The time spent waiting for a person is not the
+-- run's. A root parked for its background children is woken too, with no
+-- guard against it: a background child waiting on a person has no other wake
+-- than this one on its root, whose resume carries the child on and parks
+-- again if it must. That wait stays the task's, as WakeForReport keeps it.
 -- name: RequeueAnswered :one
 UPDATE runs SET
     status         = 'queued',
     attempt        = attempt + 1,
-    waited_seconds = waited_seconds + greatest(0, extract(epoch FROM now() - waiting_since))::int,
+    waited_seconds = waited_seconds + CASE WHEN waiting_for = 'delegates' THEN 0
+                         ELSE greatest(0, extract(epoch FROM now() - waiting_since))::int END,
     waiting_since  = NULL,
     waiting_for    = NULL
 WHERE runs.id = $1 AND runs.status = 'waiting'
@@ -608,3 +695,22 @@ WHERE transcript = sqlc.arg('transcript')::text
   AND transcript_from <= sqlc.arg('position')::int
 ORDER BY transcript_from DESC, created_at DESC, id DESC
 LIMIT 1;
+
+-- Where a run goes in the run queue (runtime.place): how many root runs its
+-- team has queued or running besides it, so a team with nothing going is
+-- taken before another team's fifth, and whether it may say it is waiting
+-- (a run a person's message started, answering a channel), so its queued
+-- check is queued only then. A run waiting on a person holds no slot and is
+-- not counted. No row for a run that is not there.
+-- name: QueuePlace :one
+SELECT (SELECT count(*) FROM runs o
+        WHERE o.team_id = r.team_id AND o.id = o.root_run_id AND o.id <> r.id
+          AND o.status IN ('queued', 'running'))::bigint AS load,
+       -- InsertQueuedReply's own rule, so a check is queued only where its
+       -- line could be written: a custom channel needs a reply URL.
+       coalesce(r.reply_to_channel AND r.message_id IS NOT NULL
+                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says
+FROM runs r
+JOIN sessions s ON s.id = r.session_id
+LEFT JOIN channels ch ON ch.id = s.channel_id
+WHERE r.id = sqlc.arg('run_id')::uuid;

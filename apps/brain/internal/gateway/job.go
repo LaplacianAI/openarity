@@ -84,6 +84,18 @@ func KickReplies(c dbos.Client, runID uuid.UUID) error {
 	return nil
 }
 
+// KickQueued has a run's queued line sent at once. Its workflow is its own,
+// not the run's (reply:<run>): that is the answer's kick, and a finished
+// workflow's id never runs again, so a line kicked under it first would hold
+// the answer back to the next sweep.
+func KickQueued(c dbos.Client, runID uuid.UUID) error {
+	key := "reply:" + runID.String() + ":queued"
+	if _, err := dbos.Enqueue[string](c, replyQueue, replyWorkflow, key, dbos.WithEnqueueWorkflowID(key)); err != nil {
+		return fmt.Errorf("kicking the queued line of run %s: %w", runID, err)
+	}
+	return nil
+}
+
 // KickEvent has one step of a run sent at once. The workflow id is the run
 // event's, so each step is its own kick and a step kicked twice sends once.
 func KickEvent(c dbos.Client, runID uuid.UUID, seq int32) error {

@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"strings"
@@ -68,12 +69,62 @@ func TestReaderBeforeAnyEventHasNoLast(t *testing.T) {
 	}
 }
 
+// customHead and customTail are a custom event's data line around its
+// value, a string of x; quotes are the two bytes of that string's own.
+const (
+	customHead, customTail = `data: {"name":"x","value":"`, `"}`
+	quotes                 = 2
+)
+
+// customFrame is a custom event whose data line is exactly n bytes, its data
+// a JSON object, read as it is written, without building it whole.
+func customFrame(n int) io.Reader {
+	return io.MultiReader(
+		strings.NewReader("id: 1\nevent: custom\n"+customHead),
+		io.LimitReader(xs{}, int64(n-len(customHead)-len(customTail))),
+		strings.NewReader(customTail+"\n\n"),
+	)
+}
+
+// xs reads as x without end.
+type xs struct{}
+
+func (xs) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	return len(p), nil
+}
+
+// A Reader takes a line one byte short of MaxFrame and refuses one of
+// MaxFrame, its data a JSON object either way, so it is the length that
+// is refused.
+func TestReaderLineLimitIsMaxFrame(t *testing.T) {
+	t.Run("one byte short", func(t *testing.T) {
+		env, err := NewReader(customFrame(MaxFrame - 1)).Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := env.Event.(Custom)
+		if !ok {
+			t.Fatalf("read %T, want the custom event", env.Event)
+		}
+		if want := MaxFrame - 1 - len(customHead) - len(customTail) + quotes; len(c.Value) != want {
+			t.Errorf("its value is %d bytes, want %d", len(c.Value), want)
+		}
+	})
+	t.Run("MaxFrame", func(t *testing.T) {
+		if _, err := NewReader(customFrame(MaxFrame)).Next(); !errors.Is(err, bufio.ErrTooLong) {
+			t.Errorf("err = %v, want bufio.ErrTooLong", err)
+		}
+	})
+}
+
 func TestReaderRefuses(t *testing.T) {
 	cases := map[string]string{
 		"an id that is not a number": "id: x\nevent: step_started\ndata: {}\n\n",
 		"no id":                      "event: step_started\ndata: {}\n\n",
 		"data that is not an object": "id: 1\nevent: step_started\ndata: 3\n\n",
-		"a line too long":            "id: 1\nevent: custom\ndata: " + strings.Repeat("x", maxFrame+1) + "\n\n",
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {

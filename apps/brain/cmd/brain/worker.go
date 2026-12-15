@@ -31,6 +31,15 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/agent/models/openaicompat"
 )
 
+// retained is the work another job hands out, whose record the retention
+// job prunes: a schedule's fires and checks, and each run's queued check.
+var retained = []string{triggers.FireWorkflow, triggers.CheckWorkflow, runtime.QueuedWorkflow}
+
+// replyKicks sends each kind of a channel run's reply through its own kick.
+var replyKicks = runtime.ReplyKicks{
+	Answer: gateway.KickReplies, Event: gateway.KickEvent, File: gateway.KickFile, Queued: gateway.KickQueued,
+}
+
 func runWorker(ctx context.Context, cfg *config.Config, logger *slog.Logger, dbStore *store.Store) error {
 	secretStore := openSecretStore(cfg, logger)
 
@@ -114,8 +123,8 @@ func newJobs(
 	remembering := newMemoryJob(cfg, logger, dbStore)
 	templates := keeper.TemplatesJob(newTemplates(cfg, logger, dbStore, secretStore))
 	watching := improve.NewWatchJob(improve.NewWatcher(dbStore, logger))
-	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRun, webfetch.NewClient(hub.Public), logger)
-	retaining := retention.NewJob(logger, triggers.FireWorkflow, triggers.CheckWorkflow)
+	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRunWith(dbStore, logger), webfetch.NewClient(hub.Public), logger)
+	retaining := retention.NewJob(logger, retained...)
 	deps, err := newRunDeps(cfg, logger, dbStore, secretStore)
 	if err != nil {
 		return nil, nil, err
@@ -147,7 +156,7 @@ func runJobs(
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile).RemembersWith(requests.Kick)},
+		return []worker.Job{runs.SendsReplies(replyKicks).RemembersWith(requests.Kick)},
 			[]worker.Job{improver, replaying}, func() {}, nil
 	}
 
@@ -167,7 +176,7 @@ func runJobs(
 		return nil, nil, nil, err
 	}
 	projector := graph.NewProjector(dbStore, g, embedder, logger)
-	return []worker.Job{runs.SendsReplies(gateway.KickReplies, gateway.KickEvent, gateway.KickFile).RemembersWith(requests.Kick), graph.DrainJob(projector, logger)},
+	return []worker.Job{runs.SendsReplies(replyKicks).RemembersWith(requests.Kick), graph.DrainJob(projector, logger)},
 		[]worker.Job{improver, replaying}, closeGraph, nil
 }
 

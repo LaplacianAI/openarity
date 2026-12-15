@@ -95,12 +95,18 @@ func (f *execFixture) dbosConfig(t *testing.T, executor string) dbos.Config {
 // the test. The sweep is not scheduled: tests call sweepOnce when they mean it.
 func (f *execFixture) worker(t *testing.T, executor string) (dbos.Context, *Job, func()) {
 	t.Helper()
+	return f.workerWith(t, executor, f.store)
+}
+
+// workerWith is worker over another store, such as one that fails on cue.
+func (f *execFixture) workerWith(t *testing.T, executor string, store SweepStore) (dbos.Context, *Job, func()) {
+	t.Helper()
 
 	d, err := dbos.NewContext(context.WithoutCancel(t.Context()), f.dbosConfig(t, executor))
 	if err != nil {
 		t.Fatalf("dbos.NewContext: %v", err)
 	}
-	job := RunJob(f.exec, f.store, quietLogger())
+	job := RunJob(f.exec, store, quietLogger())
 	if _, err := job.Register(d); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -169,7 +175,7 @@ func TestAnEnqueuedRunIsExecutedWithinSeconds(t *testing.T) {
 	t.Cleanup(func() { _ = dbos.Shutdown(client, 5*time.Second) })
 
 	start := time.Now()
-	if err := NewEnqueuer(client).Enqueue(t.Context(), f.run); err != nil {
+	if err := NewEnqueuer(client, f.store, quietLogger()).Enqueue(t.Context(), f.run); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 
@@ -189,12 +195,12 @@ func TestEnqueuingARunTwiceRunsItOnce(t *testing.T) {
 	d, _, _ := f.worker(t, "w1")
 
 	for range 2 {
-		if err := enqueue(d, f.run, 0); err != nil {
+		if err := (runQueue{places: f.store}).put(d, d, f.run, 0); err != nil {
 			t.Fatalf("enqueue: %v", err)
 		}
 	}
 	f.waitForStatus(t, f.run, "succeeded")
-	if err := enqueue(d, f.run, 0); err != nil {
+	if err := (runQueue{places: f.store}).put(d, d, f.run, 0); err != nil {
 		t.Fatalf("enqueue after it finished: %v", err)
 	}
 	time.Sleep(2 * time.Second)
@@ -256,7 +262,7 @@ func (f *execFixture) killMidRun(t *testing.T) {
 	t.Helper()
 
 	a, _, stopA := f.worker(t, "worker-a")
-	if err := enqueue(a, f.run, 0); err != nil {
+	if err := (runQueue{places: f.store}).put(a, a, f.run, 0); err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
 	for range 2 {
@@ -345,7 +351,7 @@ func TestAResumedRunEndsAsAnUninterruptedOne(t *testing.T) {
 	t.Run("straight", func(t *testing.T) {
 		f := newJobFixture(t, newScripted(callTool("c1", "nope", `{"q":1}`), answer("done", 1, 1)))
 		d, _, _ := f.worker(t, "worker-a")
-		if err := enqueue(d, f.run, 0); err != nil {
+		if err := (runQueue{places: f.store}).put(d, d, f.run, 0); err != nil {
 			t.Fatalf("enqueue: %v", err)
 		}
 		f.waitForStatus(t, f.run, "succeeded")
@@ -408,7 +414,7 @@ func TestTheWorkerRunsAtMostFourRunsAtOnce(t *testing.T) {
 		runs = append(runs, f.anotherRun(t))
 	}
 	for _, id := range runs {
-		if err := enqueue(d, id, 0); err != nil {
+		if err := (runQueue{places: f.store}).put(d, d, id, 0); err != nil {
 			t.Fatalf("enqueue: %v", err)
 		}
 	}
@@ -456,6 +462,14 @@ type sweepRows struct {
 	dueQuestions []db.ListDueQuestionsRow
 	dueErr       error
 	expired      map[uuid.UUID]expiredQuestion
+}
+
+func (*sweepRows) InsertQueuedReply(context.Context, db.InsertQueuedReplyParams) (int64, error) {
+	return 0, nil
+}
+
+func (*sweepRows) QueuePlace(context.Context, uuid.UUID) (db.QueuePlaceRow, error) {
+	return db.QueuePlaceRow{}, nil
 }
 
 type expiredQuestion struct {

@@ -29,6 +29,10 @@ const (
 	// eventAttempts is how often an event or a file is tried: a broken one
 	// must not hold its conversation's answer back through the answer's six.
 	eventAttempts = 2
+	// queuedAttempts is one: a line about a wait is stale within a minute,
+	// and a resend would hold the conversation's opening and answer behind
+	// it for the resend's wait.
+	queuedAttempts = 1
 	// replyLease is longer than a whole post's deadline, and than an
 	// upload's (uploadDeadline), so neither outlives the claim it is sent
 	// under; a file reply is held longer, for its size (fileBudget), and
@@ -297,6 +301,13 @@ func replyID(row db.ClaimDueRepliesRow) (string, int32) {
 		// Twice, like a step: a file that cannot go must not hold the answer
 		// behind it for hours.
 		return run + ":file:" + strconv.FormatInt(row.ID, 10), eventAttempts
+	case row.Kind == "queued":
+		// Once: a line that fails to send is given up, never resent, so the
+		// opening and the answer behind it never wait on it (queuedAttempts).
+		// Like any reply, one its sender never finished with (a crash, a
+		// failed mark, a send past the lease) is taken again when its lease
+		// runs out.
+		return run + ":queued", queuedAttempts
 	default:
 		return run + ":" + row.Kind + ":" + strconv.FormatInt(row.ID, 10), replyAttempts
 	}

@@ -320,8 +320,9 @@ type Outbound struct {
 	// Kind is "answer", "apology" when the run failed, "event": one step
 	// of a run still working, sent before its answer and quoting nothing,
 	// "approval": a run asking its person, "notice": the brain's short
-	// word on an answer given in the chat, or "file": a file the run sent,
-	// in File, with Text its name.
+	// word on an answer given in the chat, "file": a file the run sent,
+	// in File, with Text its name, or "queued": a run still waiting for a
+	// free slot 5 s after its message, saying how many runs are ahead.
 	Kind string
 	Text string
 	// File is a file reply's file, loaded for this attempt.

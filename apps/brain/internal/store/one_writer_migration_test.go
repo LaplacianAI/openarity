@@ -26,11 +26,9 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 		t.Fatalf("UpTo(%d): %v", agentTranscripts, err)
 	}
 	f := newRunFixture(t, s, "platform")
-	first := runOf(t, s, f, f.agent)
-	second := runOf(t, s, f, f.agent)
-	if first.Transcript == nil || second.Transcript == nil || *first.Transcript != *second.Transcript {
-		t.Fatalf("transcripts %v and %v; want one, to clash", deref(first.Transcript), deref(second.Transcript))
-	}
+	transcript := scalar[string](t, s, `SELECT agent_transcript($1, $2, false, false)`, f.session, f.agent)
+	rawRun(t, s, f, transcript)
+	second := rawRun(t, s, f, transcript)
 
 	index := func(name string) (exists, valid, unique bool) {
 		t.Helper()
@@ -44,8 +42,8 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 	}
 
 	_, err = p.UpTo(t.Context(), oneWriterPerTranscript)
-	if err == nil || !strings.Contains(err.Error(), *first.Transcript) {
-		t.Fatalf("UpTo with two working runs on %s: %v; want it refused, naming the transcript", *first.Transcript, err)
+	if err == nil || !strings.Contains(err.Error(), transcript) {
+		t.Fatalf("UpTo with two working runs on %s: %v; want it refused, naming the transcript", transcript, err)
 	}
 	if exists, _, _ := index("runs_one_writer"); exists {
 		t.Fatal("a refused migration left runs_one_writer behind")
@@ -68,7 +66,7 @@ func TestTheOneWriterIndexWaitsForDataThatKeepsIt(t *testing.T) {
 		}
 	}
 
-	settle(t, s, second.ID)
+	settle(t, s, second)
 	if _, err := p.UpTo(t.Context(), oneWriterPerTranscript); err != nil {
 		t.Fatalf("UpTo once one run finished: %v", err)
 	}
