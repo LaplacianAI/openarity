@@ -62,7 +62,8 @@ ALTER TABLE run_events ADD CONSTRAINT run_events_kind_known CHECK (kind IN (
     'tool_unavailable', 'finished', 'delegated', 'plan', 'proposed', 'text',
     'compacted', 'wrap_up', 'consumed', 'reasoning',
     'approval_requested', 'approval_decided', 'waiting', 'skipped', 'file_sent',
-    'said', 'asked', 'answered', 'ui', 'app', 'app_called')) NOT VALID;
+    'said', 'asked', 'answered', 'ui', 'reported', 'approval_prompted',
+    'app', 'app_called')) NOT VALID;
 
 -- +goose Down
 SET LOCAL lock_timeout = '3s';
@@ -76,7 +77,7 @@ ALTER TABLE run_events ADD CONSTRAINT run_events_kind_known CHECK (kind IN (
     'tool_unavailable', 'finished', 'delegated', 'plan', 'proposed', 'text',
     'compacted', 'wrap_up', 'consumed', 'reasoning',
     'approval_requested', 'approval_decided', 'waiting', 'skipped', 'file_sent',
-    'said', 'asked', 'answered', 'ui')) NOT VALID;
+    'said', 'asked', 'answered', 'ui', 'reported', 'approval_prompted')) NOT VALID;
 DROP TABLE app_grants;
 DROP TABLE app_pages;
 ALTER TABLE mcp_tools

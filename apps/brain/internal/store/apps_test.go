@@ -15,8 +15,8 @@ import (
 )
 
 // beforeApps is the newest migration before MCP Apps:
-// 20261231090300_one_writer_per_transcript.sql.
-const beforeApps = 20261231090300
+// 20261231091400_validate_background_events.sql.
+const beforeApps = validateBackgroundEvents
 
 // appsTeam is a team whose agent is granted one server offering a tool for
 // each visibility: none said, both, the model's alone, an app's alone, and
@@ -331,7 +331,8 @@ func TestAnAppsYesGoesWithWhatItNames(t *testing.T) {
 }
 
 // Rolling back takes the apps shown and the calls made through them, and
-// the run's other events stay; migrating again works.
+// the run's other events stay, of every kind the migrations before it
+// allow; migrating again works.
 func TestMCPAppsRollBack(t *testing.T) {
 	s := migrationStore(t)
 	if _, err := s.Migrate(t.Context()); err != nil {
@@ -339,7 +340,7 @@ func TestMCPAppsRollBack(t *testing.T) {
 	}
 	c := newConversation(t, s, "apps-down")
 	r := c.working(t, s, "m-1")
-	for i, kind := range []string{"app", "app_called", "text"} {
+	for i, kind := range []string{"app", "app_called", "text", "reported", "approval_prompted"} {
 		if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, '{}')`,
 			r.ID, 900+i, kind); err != nil {
 			t.Fatalf("a %s event: %v", kind, err)
@@ -350,8 +351,8 @@ func TestMCPAppsRollBack(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind IN ('app', 'app_called')`, r.ID); n != 0 {
 		t.Errorf("rolled back, %d app events are still there", n)
 	}
-	if n := count(t, s, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind = 'text'`, r.ID); n != 1 {
-		t.Error("rolling back took the run's other events")
+	if n := count(t, s, `SELECT count(*) FROM run_events WHERE run_id = $1 AND kind IN ('text', 'reported', 'approval_prompted')`, r.ID); n != 3 {
+		t.Errorf("rolling back left %d of the run's 3 other events", n)
 	}
 	if n := count(t, s, `SELECT count(*) FROM information_schema.tables WHERE table_name IN ('app_pages', 'app_grants')`); n != 0 {
 		t.Errorf("rolled back, %d app tables are still there", n)
@@ -364,8 +365,14 @@ func TestMCPAppsRollBack(t *testing.T) {
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 950, 'app', '{}')`, r.ID); err == nil {
 		t.Error("rolled back, an app event is still allowed")
 	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 949, 'reported', '{}')`, r.ID); err != nil {
+		t.Errorf("rolled back, a reported event is refused: %v", err)
+	}
 	if _, err := s.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate after rolling back: %v", err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, 951, 'reported', '{}')`, r.ID); err != nil {
+		t.Errorf("migrated again, a reported event is refused: %v", err)
 	}
 }
 
