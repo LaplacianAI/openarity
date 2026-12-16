@@ -62,6 +62,9 @@ type inboxStore struct {
 	// the conversation's own in active; agentAsked, each lookup.
 	agentActive map[agentRun]uuid.UUID
 	agentAsked  []db.ActiveAgentRunParams
+	// named are runs in active of a named agent, which the hub's lookup
+	// passes over.
+	named map[uuid.UUID]bool
 	// events are the surfaces runs showed by their ui event alone, as a
 	// conversation read on its stream has them: ref/session to spec.
 	events  map[string][]byte
@@ -127,6 +130,7 @@ type inboxStore struct {
 func newInboxStore() *inboxStore {
 	return &inboxStore{
 		stored:   map[string]db.InsertMessageParams{},
+		named:    map[uuid.UUID]bool{},
 		ids:      map[string]uuid.UUID{},
 		sessions: map[string]db.Session{},
 		active:   map[uuid.UUID]uuid.UUID{},
@@ -173,12 +177,21 @@ func (f *inboxStore) ActiveSessionRun(_ context.Context, sessionID uuid.UUID) (u
 	return uuid.Nil, pgx.ErrNoRows
 }
 
+// ActiveHubRun is the conversation's run in active unless it is one named
+// in named, a named agent's.
+func (f *inboxStore) ActiveHubRun(_ context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
+	if id, ok := f.active[sessionID]; ok && !f.named[id] {
+		return id, nil
+	}
+	return uuid.Nil, pgx.ErrNoRows
+}
+
 // agentRun is a conversation and an agent in it; uuid.Nil is the hub.
 type agentRun struct{ session, agent uuid.UUID }
 
-// ActiveAgentRun is the run at work for one agent: one set in agentActive,
-// else, for the hub, the conversation's in active, which is where the fake
-// puts every run CreateChannelRun makes. Each lookup is kept in agentAsked.
+// ActiveAgentRun is the run at work for one named agent: one set in
+// agentActive. The hub's is ActiveHubRun's. Each lookup is kept in
+// agentAsked.
 func (f *inboxStore) ActiveAgentRun(_ context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error) {
 	f.agentAsked = append(f.agentAsked, arg)
 	agent := uuid.Nil
@@ -187,9 +200,6 @@ func (f *inboxStore) ActiveAgentRun(_ context.Context, arg db.ActiveAgentRunPara
 	}
 	if id, ok := f.agentActive[agentRun{arg.SessionID, agent}]; ok {
 		return id, nil
-	}
-	if arg.AgentID == nil {
-		return f.ActiveSessionRun(context.Background(), arg.SessionID)
 	}
 	return uuid.Nil, pgx.ErrNoRows
 }

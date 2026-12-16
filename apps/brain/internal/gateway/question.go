@@ -26,29 +26,30 @@ type Questions interface {
 // schedules or watchers ask there. false is none.
 func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, bool, error) {
 	if root != nil {
-		asked, err := q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
+		asked, ok, err := foundQuestion(q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
 			SessionID: s.ID, UserID: m.UserID, RootRunID: *root,
-		})
-		switch {
-		case err == nil:
-			return asked, true, nil
-		case !errors.Is(err, pgx.ErrNoRows):
-			return db.Question{}, false, err
+		}))
+		if ok || err != nil {
+			return asked, ok, err
 		}
 	}
 	if s.ScheduleID != nil || s.WatcherID != nil || s.ProviderRef == nil {
 		return db.Question{}, false, nil
 	}
-	asked, err := q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
+	return foundQuestion(q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
 		ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,
-	})
+	}))
+}
+
+// foundQuestion is a question lookup as found or not: pgx.ErrNoRows is none.
+func foundQuestion(asked db.Question, err error) (db.Question, bool, error) {
 	switch {
+	case err == nil:
+		return asked, true, nil
 	case errors.Is(err, pgx.ErrNoRows):
 		return db.Question{}, false, nil
-	case err != nil:
-		return db.Question{}, false, err
 	}
-	return asked, true, nil
+	return db.Question{}, false, err
 }
 
 // answerQuestion is a message that answers what a run asked its person: the

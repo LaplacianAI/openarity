@@ -429,9 +429,10 @@ type PendingSessionQuestionParams struct {
 // group nobody else's message answers it. A run whose person was deleted
 // asks nobody, and its question only expires. Read without a lock: it is
 // answered under its root's session, as the sweep expires it, so the two
-// never deadlock. root_run_id is the run at work for the agent the message is
-// for (ActiveAgentRun): another agent's question in the conversation is not
-// this message's to answer. A question waits only while its root does, so an
+// never deadlock. root_run_id is the run at work that the message is for:
+// its named agent's (ActiveAgentRun), else the hub's (ActiveHubRun), else
+// the builder's. Another agent's question in the conversation is not this
+// message's to answer. A question waits only while its root does, so an
 // agent with no run at work has none.
 func (q *Queries) PendingSessionQuestion(ctx context.Context, arg PendingSessionQuestionParams) (Question, error) {
 	row := q.db.QueryRow(ctx, pendingSessionQuestion, arg.SessionID, arg.UserID, arg.RootRunID)

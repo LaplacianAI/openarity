@@ -179,53 +179,109 @@ func TestABuildersConversationKeepsItsOneRun(t *testing.T) {
 	}
 }
 
-// A tap in a conversation the hub answers is for the run at work there,
-// whoever's, as a message is: a hub that cannot start leaves it to that run,
-// which reads it, rather than refusing it. With nothing at work, it is
-// refused and says why.
-func TestATapInTheHubsChatIsForTheRunAtWork(t *testing.T) {
+// A tap in a conversation the hub answers is for the hub's run at work: a
+// hub that cannot start leaves it to that run, which reads it, rather than
+// refusing it. With nothing at work, it is refused and says why.
+func TestATapInTheHubsChatIsForTheHubsRunAtWork(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (*answering, Delivery, string) {
+		a := newAnswering()
+		a.store.noModel = true
+		d := delivery("tap-1", "")
+		_, ref := a.show(t, d, false)
+		return a, d, ref
+	}
+
+	t.Run("nothing at work", func(t *testing.T) {
+		t.Parallel()
+		a, d, ref := setup(t)
+		if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if len(a.store.stored) != 0 || !strings.Contains(a.log.String(), "no model") {
+			t.Errorf("stored %d (%s); want the tap refused as the hub cannot run", len(a.store.stored), a.log.String())
+		}
+	})
+
+	t.Run("the hub's run at work", func(t *testing.T) {
+		t.Parallel()
+		a, d, ref := setup(t)
+		for _, s := range a.store.sessions {
+			a.store.active[s.ID] = uuid.New()
+		}
+		if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if len(a.store.stored) != 1 {
+			t.Errorf("stored %d taps; want the one the hub's run reads", len(a.store.stored))
+		}
+		if len(a.store.agentAsked) != 0 {
+			t.Errorf("looked up %+v; the hub's chat has no agent's run to look up", a.store.agentAsked)
+		}
+	})
+}
+
+// A message to the hub's bot leaves another agent's run at work in the
+// same chat alone (a sibling bot's): it is not the hub's, so the hub starts
+// its own beside it.
+func TestAHubsMessageLeavesAnotherAgentsRunAlone(t *testing.T) {
 	t.Parallel()
 
 	a := newAnswering()
-	a.store.noModel = true
-	d := delivery("tap-1", "")
-	_, ref := a.show(t, d, false)
-	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
-		t.Fatal(err)
+	if err := a.deliver(t, delivery("m-1", "why did the export fail?")); err != nil {
+		t.Fatalf("Deliver: %v", err)
 	}
-	if len(a.store.stored) != 0 || !strings.Contains(a.log.String(), "no model") {
-		t.Fatalf("stored %d (%s); with nothing at work, want the tap refused as the hub cannot run", len(a.store.stored), a.log.String())
-	}
+	session := a.store.created[0].SessionID
+	other := uuid.New()
+	a.store.active[session] = other
+	a.store.named[other] = true
 
-	for _, s := range a.store.sessions {
-		a.store.active[s.ID] = uuid.New()
+	if err := a.deliver(t, delivery("m-2", "and the nightly one?")); err != nil {
+		t.Fatalf("Deliver: %v", err)
 	}
-	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 1)); err != nil {
-		t.Fatal(err)
+	if len(a.store.steers[other]) != 0 {
+		t.Errorf("another agent's run was steered: %q", a.store.steers[other])
 	}
-	if len(a.store.stored) != 1 {
-		t.Errorf("stored %d taps; want the one the run at work reads", len(a.store.stored))
-	}
-	if len(a.store.agentAsked) != 0 {
-		t.Errorf("looked up %+v; the hub's chat has no agent's run to look up", a.store.agentAsked)
+	if len(a.store.created) != 2 {
+		t.Errorf("started %d runs, want the hub's own beside it", len(a.store.created))
 	}
 }
 
-// A bot deleted between the hook reading it and the run starting starts no
-// run, and the message is unanswered rather than a failure the platform
-// retries forever: a retry finds the same.
-func TestABotGoneBeforeItsRunStartsIsUnanswered(t *testing.T) {
+// A run that cannot start because CreateChannelRun inserts no row (the
+// bot was deleted after the hook read it, or another check of the pick
+// failed) starts nothing, and the message is stored, unanswered and not
+// asking, rather than a failure the platform retries forever: a retry finds
+// the same. Not asking, no later run takes it.
+func TestARunThatCannotStartLeavesTheMessageUnanswered(t *testing.T) {
 	t.Parallel()
 
-	a := newAnswering()
 	agent, bot := uuid.New(), uuid.New()
-	a.ch.AgentID, a.ch.BotID = &agent, &bot
-	a.store.runErr = pgx.ErrNoRows
-	if err := a.deliver(t, delivery("m-1", "why did the export fail?")); err != nil {
-		t.Fatalf("Deliver: %v, want the message taken and left unanswered", err)
-	}
-	if len(a.store.created) != 0 {
-		t.Errorf("started %d runs, want none", len(a.store.created))
+	for _, c := range []struct {
+		name       string
+		agent, bot *uuid.UUID
+	}{
+		{"its bot gone", &agent, &bot},
+		{"no bot", nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			a.ch.AgentID, a.ch.BotID = c.agent, c.bot
+			a.store.runErr = pgx.ErrNoRows
+			if err := a.deliver(t, delivery("m-1", "why did the export fail?")); err != nil {
+				t.Fatalf("Deliver: %v, want the message taken and left unanswered", err)
+			}
+			if len(a.store.created) != 0 || len(a.store.asked) != 0 {
+				t.Errorf("started %d runs and marked %d asking, want none", len(a.store.created), len(a.store.asked))
+			}
+			if len(a.store.calls) != 1 || a.store.calls[0].ExternalID != "m-1" {
+				t.Errorf("stored %+v; want the message kept", a.store.calls)
+			}
+			if !strings.Contains(a.log.String(), "no run could start") {
+				t.Errorf("log %q; want why it is unanswered", a.log.String())
+			}
+		})
 	}
 }
 
@@ -242,17 +298,27 @@ func TestWhoAnswersIsInOrder(t *testing.T) {
 		builder            bool
 		conversationsAgent *uuid.UUID
 		botsAgent          *uuid.UUID
-		want               who
+		want               answerer
 	}{
-		{"the builder", true, &conversation, &bots, who{builder: true}},
-		{"the conversation's agent", false, &conversation, &bots, who{agent: &conversation}},
-		{"the bot's agent", false, nil, &bots, who{agent: &bots}},
-		{"the hub", false, nil, nil, who{}},
+		{"the builder", true, &conversation, &bots, answerer{builder: true}},
+		{"the conversation's agent", false, &conversation, &bots, answerer{agent: &conversation}},
+		{"the bot's agent", false, nil, &bots, answerer{agent: &bots}},
+		{"the hub", false, nil, nil, answerer{}},
 	} {
-		got := whoAnswers(Channel{AgentID: c.botsAgent}, db.Session{Builder: c.builder, AgentID: c.conversationsAgent})
-		if got.builder != c.want.builder || (got.agent == nil) != (c.want.agent == nil) ||
-			(got.agent != nil && *got.agent != *c.want.agent) {
-			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := answererOf(Channel{AgentID: c.botsAgent}, db.Session{Builder: c.builder, AgentID: c.conversationsAgent})
+			if got.builder != c.want.builder || idOf(got.agent) != idOf(c.want.agent) {
+				t.Errorf("got %+v, want %+v", got, c.want)
+			}
+		})
 	}
+}
+
+// idOf is the id p points to, uuid.Nil for none.
+func idOf(p *uuid.UUID) uuid.UUID {
+	if p == nil {
+		return uuid.Nil
+	}
+	return *p
 }

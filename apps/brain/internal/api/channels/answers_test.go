@@ -229,3 +229,20 @@ func TestACustomChannelTakesNoAnswersIn(t *testing.T) {
 		t.Errorf("a refused change was written: %+v", s.updates)
 	}
 }
+
+// A listed channel of a provider with bots and no bot is a fault the list
+// says; a custom channel, which has none, and one with its bot are not.
+func TestAChannelListedWithoutItsBotIsSaid(t *testing.T) {
+	t.Parallel()
+
+	bot, broken, custom := uuid.New(), uuid.New(), uuid.New()
+	everywhere := "everywhere"
+	rows := []db.ListChannelsByTeamRow{
+		{Channel: db.Channel{ID: bot, Provider: "telegram"}, BotID: &bot, BotAnswersIn: &everywhere},
+		{Channel: db.Channel{ID: broken, Provider: "telegram"}},
+		{Channel: db.Channel{ID: custom, Provider: "custom"}},
+	}
+	if got := botless(rows); len(got) != 1 || got[0] != broken {
+		t.Errorf("botless = %v, want only %s", got, broken)
+	}
+}

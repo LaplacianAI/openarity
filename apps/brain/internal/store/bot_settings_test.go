@@ -234,29 +234,45 @@ func TestBotSettingsAreRefusedForACustomChannelWithSettings(t *testing.T) {
 }
 
 // A bot's updated_at moves only when its settings change: an edit that sends
-// what is there leaves it.
+// what is there, or nothing, leaves it.
 func TestABotChangesOnlyWhenItsSettingsDo(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
-	team := mustCreate(t, s, "platform-bot-updated-"+uuid.NewString()[:8]).ID
-	ch := mustCreateChannel(t, s, team, "telegram", "bot")
-	exec(t, s, `UPDATE bots SET updated_at = now() - interval '1 hour' WHERE id = $1`, ch.ID)
-	before := scalar[time.Time](t, s, `SELECT updated_at FROM bots WHERE id = $1`, ch.ID)
+	word, none := "@ledger", ""
+	same, other := "everywhere", "groups"
+	for _, c := range []struct {
+		name   string
+		word   *string // the bot's word before the edit
+		edit   db.UpdateBotParams
+		moves  bool
+		wantTW *string
+	}{
+		{"the same answers_in", nil, db.UpdateBotParams{AnswersIn: &same}, false, nil},
+		{"nothing sent", &word, db.UpdateBotParams{}, false, &word},
+		{"the same word", &word, db.UpdateBotParams{TriggerWord: &word}, false, &word},
+		{"no word taken from none", nil, db.UpdateBotParams{TriggerWord: &none}, false, nil},
+		{"a word taken away", &word, db.UpdateBotParams{TriggerWord: &none}, true, nil},
+		{"another answers_in", nil, db.UpdateBotParams{AnswersIn: &other}, true, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			team := mustCreate(t, s, "platform-bot-updated-"+uuid.NewString()[:8]).ID
+			ch := mustCreateChannel(t, s, team, "whatsapp", "number")
+			exec(t, s, `UPDATE bots SET trigger_word = $2, updated_at = now() - interval '1 hour' WHERE id = $1`, ch.ID, c.word)
+			before := scalar[time.Time](t, s, `SELECT updated_at FROM bots WHERE id = $1`, ch.ID)
 
-	same := "everywhere"
-	if _, err := s.UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, AnswersIn: &same}); err != nil {
-		t.Fatalf("UpdateBot(same): %v", err)
-	}
-	if got := scalar[time.Time](t, s, `SELECT updated_at FROM bots WHERE id = $1`, ch.ID); !got.Equal(before) {
-		t.Errorf("an edit to the same settings moved updated_at from %v to %v", before, got)
-	}
-
-	other := "groups"
-	if _, err := s.UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, AnswersIn: &other}); err != nil {
-		t.Fatalf("UpdateBot(changed): %v", err)
-	}
-	if got := scalar[time.Time](t, s, `SELECT updated_at FROM bots WHERE id = $1`, ch.ID); !got.After(before) {
-		t.Errorf("a change left updated_at at %v", got)
+			c.edit.ID, c.edit.TeamID = ch.ID, team
+			b, err := s.UpdateBot(t.Context(), c.edit)
+			if err != nil {
+				t.Fatalf("UpdateBot: %v", err)
+			}
+			if moved := b.UpdatedAt.After(before); moved != c.moves {
+				t.Errorf("updated_at moved %v, want %v", moved, c.moves)
+			}
+			if deref(b.TriggerWord) != deref(c.wantTW) {
+				t.Errorf("trigger word %q, want %q", deref(b.TriggerWord), deref(c.wantTW))
+			}
+		})
 	}
 }

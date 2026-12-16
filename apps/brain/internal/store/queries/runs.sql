@@ -295,6 +295,18 @@ WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'runnin
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
+-- The top-level hub run working in this conversation, whichever agent is
+-- the hub now: a message the hub answers is for it, so a hub changed while
+-- its run works does not start the new hub beside it, and a named agent's
+-- run (another bot's in the same chat) is never this message's. No run, no
+-- row. Read under the session's lock, as ActiveSessionRun is.
+-- name: ActiveHubRun :one
+SELECT id FROM runs
+WHERE session_id = $1 AND parent_run_id IS NULL AND hub
+  AND status IN ('queued', 'running', 'waiting')
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
 -- The top-level run one agent has working in this conversation: each agent
 -- keeps a transcript of its own here (agent_transcript), and a transcript has
 -- one writer. agent_id names the agent; with none it is the hub of team_id,

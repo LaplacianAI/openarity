@@ -92,9 +92,9 @@ type Accounts struct {
 	conns   map[uuid.UUID]*conn
 	orphans map[string]bool
 
-	// botless are the numbers already reported as passed over for having
-	// no bot, so each is logged once, not on every renewal. Only lease
-	// touches it.
+	// botless are the numbers the last lease passed over for having no
+	// bot, so each is logged when it starts being so, not on every renewal,
+	// and again if it is fixed and breaks once more. Only lease touches it.
 	botless map[uuid.UUID]bool
 }
 
@@ -222,12 +222,14 @@ func (a *Accounts) reportBotless(ctx context.Context) {
 		a.logger.Warn("whatsapp: listing numbers without a bot", "error", err)
 		return
 	}
+	now := make(map[uuid.UUID]bool, len(ids))
 	for _, id := range ids {
+		now[id] = true
 		if !a.botless[id] {
-			a.botless[id] = true
 			a.logger.Error("whatsapp: a number's channel has no bot, so it is not connected", "channel_id", id)
 		}
 	}
+	a.botless = now
 }
 
 func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow) {
