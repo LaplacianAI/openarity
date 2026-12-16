@@ -3,8 +3,11 @@ package store
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // botSettings is 20261231093300_bot_settings.sql, which moves where a channel
@@ -227,5 +230,33 @@ func TestBotSettingsAreRefusedForACustomChannelWithSettings(t *testing.T) {
 	}
 	if v := scalar[int64](t, s, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`); v != indexSessionAgents {
 		t.Errorf("the schema is at %d after the refusal, want %d", v, indexSessionAgents)
+	}
+}
+
+// A bot's updated_at moves only when its settings change: an edit that sends
+// what is there leaves it.
+func TestABotChangesOnlyWhenItsSettingsDo(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform-bot-updated-"+uuid.NewString()[:8]).ID
+	ch := mustCreateChannel(t, s, team, "telegram", "bot")
+	exec(t, s, `UPDATE bots SET updated_at = now() - interval '1 hour' WHERE id = $1`, ch.ID)
+	before := scalar[time.Time](t, s, `SELECT updated_at FROM bots WHERE id = $1`, ch.ID)
+
+	same := "everywhere"
+	if _, err := s.UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, AnswersIn: &same}); err != nil {
+		t.Fatalf("UpdateBot(same): %v", err)
+	}
+	if got := scalar[time.Time](t, s, `SELECT updated_at FROM bots WHERE id = $1`, ch.ID); !got.Equal(before) {
+		t.Errorf("an edit to the same settings moved updated_at from %v to %v", before, got)
+	}
+
+	other := "groups"
+	if _, err := s.UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, AnswersIn: &other}); err != nil {
+		t.Fatalf("UpdateBot(changed): %v", err)
+	}
+	if got := scalar[time.Time](t, s, `SELECT updated_at FROM bots WHERE id = $1`, ch.ID); !got.After(before) {
+		t.Errorf("a change left updated_at at %v", got)
 	}
 }

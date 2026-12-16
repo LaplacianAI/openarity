@@ -740,8 +740,15 @@ func (h *handler) view(row db.Channel, bot *db.Bot) channel {
 }
 
 func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
+	bot := listedBot(row)
+	if bot == nil && gateway.HasBots(row.Channel.Provider) {
+		// A fault, as the hook and the edit treat it (a 500 each). The list
+		// still shows the channel, so one broken row hides none of the
+		// others, and the fault is told here.
+		h.logger.Error("channels: a channel has no bot", "channel_id", row.Channel.ID, "provider", row.Channel.Provider)
+	}
 	return listedChannel{
-		channel: h.view(row.Channel, listedBot(row)), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
+		channel: h.view(row.Channel, bot), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
 	}
 }
 

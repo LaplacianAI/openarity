@@ -1275,3 +1275,18 @@ func TestABotThatCannotBeReadIsARetry(t *testing.T) {
 		t.Errorf("delivered %d messages; want none until the bot is read", len(got))
 	}
 }
+
+// A bot read by a channel's id that names another channel is a fault: a 500,
+// nothing delivered, never another channel's settings and agent.
+func TestABotOfAnotherChannelIsAFault(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.store.bot.ChannelID = uuid.New()
+	if rec := h.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: %s", rec.Code, rec.Body)
+	}
+	if got := h.sink.delivered(); len(got) != 0 {
+		t.Errorf("delivered %d messages; want none", len(got))
+	}
+}

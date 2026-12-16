@@ -228,3 +228,31 @@ func TestABotGoneBeforeItsRunStartsIsUnanswered(t *testing.T) {
 		t.Errorf("started %d runs, want none", len(a.store.created))
 	}
 }
+
+// Who answers, in order: the builder in its conversation; the agent the
+// conversation was started with; the bot's agent; the hub. The same table
+// is TestWhoAnswersIsTheSameInTheDatabase's in internal/store, for
+// CreateChannelRun's pick: the two must not drift.
+func TestWhoAnswersIsInOrder(t *testing.T) {
+	t.Parallel()
+
+	conversation, bots := uuid.New(), uuid.New()
+	for _, c := range []struct {
+		name               string
+		builder            bool
+		conversationsAgent *uuid.UUID
+		botsAgent          *uuid.UUID
+		want               who
+	}{
+		{"the builder", true, &conversation, &bots, who{builder: true}},
+		{"the conversation's agent", false, &conversation, &bots, who{agent: &conversation}},
+		{"the bot's agent", false, nil, &bots, who{agent: &bots}},
+		{"the hub", false, nil, nil, who{}},
+	} {
+		got := whoAnswers(Channel{AgentID: c.botsAgent}, db.Session{Builder: c.builder, AgentID: c.conversationsAgent})
+		if got.builder != c.want.builder || (got.agent == nil) != (c.want.agent == nil) ||
+			(got.agent != nil && *got.agent != *c.want.agent) {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}

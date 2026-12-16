@@ -199,6 +199,13 @@ func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Ta
 		h.logger.Error("gateway: read bot", "channel_id", channel.ID, "error", err)
 		http.Error(w, "try again", http.StatusInternalServerError)
 		return Target{}, false
+	case bot.ChannelID != channel.ID:
+		// The bot with a channel's id is that channel's own; one of another
+		// channel's is a fault, never another channel's settings and agent.
+		h.logger.Error("gateway: a channel's bot is another channel's",
+			"channel_id", channel.ID, "bot_channel_id", bot.ChannelID)
+		http.Error(w, "try again", http.StatusInternalServerError)
+		return Target{}, false
 	}
 	return Target{Channel: channel, Bot: &bot}, true
 }

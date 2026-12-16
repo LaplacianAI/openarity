@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -327,6 +328,76 @@ func TestATeamGoesWithItsBotsAndAgents(t *testing.T) {
 	for _, table := range []string{"bots", "channels", "sessions", "agents", "runs"} {
 		if n := scalar[int](t, s, `SELECT count(*) FROM `+table+` WHERE team_id = $1`, team); n != 0 {
 			t.Errorf("%d %s left after their team went", n, table)
+		}
+	}
+}
+
+// An agent a bot speaks for, or a channel's default, is refused its delete
+// by the keys the API names (agents.holderConstraints), and what holds it is
+// listed: the bot by its channel, the channel by itself.
+func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform-holders-"+uuid.NewString()[:8]).ID
+	writer := insertAgent(t, s, team, "writer")
+	c := newBotConversation(t, s, "holders", &writer, team)
+	hook := mustCreateChannel(t, s, team, "custom", "webhooks")
+
+	if err := s.DeleteAgent(t.Context(), writer); constraintName(err) != "bots_agent_fkey" {
+		t.Errorf("deleting an agent a bot speaks for: %v, want refused by bots_agent_fkey", err)
+	}
+	exec(t, s, `UPDATE bots SET agent_id = NULL WHERE id = $1`, c.bot.ID)
+	exec(t, s, `UPDATE channels SET default_agent_id = $2 WHERE id = $1`, hook.ID, writer)
+	if err := s.DeleteAgent(t.Context(), writer); constraintName(err) != "channels_default_agent_fkey" {
+		t.Errorf("deleting a channel's default agent: %v, want refused by channels_default_agent_fkey", err)
+	}
+
+	exec(t, s, `UPDATE bots SET agent_id = $2 WHERE id = $1`, c.bot.ID, writer)
+	got, err := s.ListAgentHolders(t.Context(), writer)
+	want := []string{c.channel.Name + "/" + c.bot.Name, "webhooks"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("ListAgentHolders = %v, %v; want %v", got, err, want)
+	}
+}
+
+// CreateChannelRun's pick, in order: the agent the conversation was started
+// with, the bot's agent, the hub. The same table is TestWhoAnswersIsInOrder's
+// in internal/gateway, for the Go rule that finds the run at work: the two
+// must not drift. (The builder's conversation is the builder's in both.)
+func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	for i, c := range []struct {
+		name               string
+		conversationsAgent bool
+		botsAgent          bool
+		want               string // "conversation", "bot" or "hub"
+	}{
+		{"the conversation's agent", true, true, "conversation"},
+		{"the bot's agent", false, true, "bot"},
+		{"the hub", false, false, "hub"},
+	} {
+		team := mustCreate(t, s, "platform-who-"+uuid.NewString()[:8]).ID
+		hub := insertAgent(t, s, team, "hub")
+		setHub(t, s, team, &hub)
+		conversation, bots := insertAgent(t, s, team, "starter"), insertAgent(t, s, team, "writer")
+		var botAgent *uuid.UUID
+		if c.botsAgent {
+			botAgent = &bots
+		}
+		bc := newBotConversation(t, s, "who-"+string(rune('a'+i)), botAgent, team)
+		if c.conversationsAgent {
+			exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, conversation)
+		}
+		r, err := bc.startRunOn(t, s, &bc.bot.ID, "hello")
+		if err != nil {
+			t.Fatalf("%s: CreateChannelRun: %v", c.name, err)
+		}
+		want := map[string]uuid.UUID{"conversation": conversation, "bot": bots, "hub": hub}[c.want]
+		if r.AgentID == nil || *r.AgentID != want || r.Hub != (c.want == "hub") {
+			t.Errorf("%s: run agent %v hub %v; want %s (%s)", c.name, r.AgentID, r.Hub, want, c.want)
 		}
 	}
 }

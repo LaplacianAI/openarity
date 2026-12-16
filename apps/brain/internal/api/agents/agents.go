@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,7 @@ type Store interface {
 	ListAgentDelegates(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListAgentToolNotes(ctx context.Context, agentID uuid.UUID) ([]db.AgentToolNote, error)
 	DeleteAgent(ctx context.Context, id uuid.UUID) error
+	ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]string, error)
 	InTx(ctx context.Context, fn func(harness.AgentQueries) error) error
 }
 
@@ -207,11 +209,32 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteAgent(r.Context(), row.ID); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && slices.Contains(holderConstraints, pgErr.ConstraintName) {
+			h.held(w, r, u, row.ID)
+			return
+		}
 		api.Fail(w, h.logger, u, "failed to delete agent", err)
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// holderConstraints are the keys by which a bot speaking for an agent, or a
+// channel whose default it is, refuses the agent's delete: a channel would
+// otherwise fall silently to the hub.
+var holderConstraints = []string{"bots_agent_fkey", "channels_default_agent_fkey"}
+
+// held answers a delete refused because bots or channels hold the agent: a
+// 409 naming them, so the person knows what to give another agent first.
+func (h *handler) held(w http.ResponseWriter, r *http.Request, u *auth.User, agent uuid.UUID) {
+	names, err := h.store.ListAgentHolders(r.Context(), agent)
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to list what holds an agent", err)
+		return
+	}
+	http.Error(w, "the agent speaks for "+strings.Join(names, ", ")+"; give them another agent first", http.StatusConflict)
 }
 
 func (h *handler) list(w http.ResponseWriter, r *http.Request) {

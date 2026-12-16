@@ -2310,7 +2310,9 @@ type AgentSummary struct {
 // mentioned, so the direct chats of a number that is also a person's
 // own are left alone. `direct`: only direct chats. Outside it a message
 // asks nothing: it is stored when its sender is let in, and starts no
-// run, steers none, and queues and tells no stranger.
+// run, steers none, and queues and tells no stranger. A channel whose
+// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+// and takes no other value: sent, it is refused with 400.
 type AnswersIn string
 
 // Approval One call an agent asked a person about before making it.
@@ -2807,7 +2809,9 @@ type Channel struct {
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
 
 	// CanNotify Whether this channel's provider tells a sender nobody has let in
@@ -3010,7 +3014,9 @@ type CreateChannelRequest struct {
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
 	// Credentials What the provider asks a person for, and nothing else: for
@@ -3136,7 +3142,9 @@ type CreatedChannel struct {
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
 
 	// CanNotify Whether this channel's provider tells a sender nobody has let in
@@ -3816,7 +3824,9 @@ type ListedChannel struct {
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
 
 	// CanNotify Whether this channel's provider tells a sender nobody has let in
@@ -5857,7 +5867,9 @@ type UpdateChannelRequest struct {
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
 	// NotifyStrangers Whether the channel tells a sender nobody has let in that they are waiting, and that they are in
@@ -6986,7 +6998,9 @@ type ClientInterface interface {
 	// DeleteAgent Delete an agent
 	//
 	// Requires `agent:write` in this team. Its grants go with it; the
-	// servers and skills it was granted are untouched.
+	// servers and skills it was granted are untouched. Refused with 409
+	// while a bot speaks for it or it is a channel's default agent, naming
+	// them: give them another agent first.
 	//
 	// Corresponds with DELETE /teams/{id}/agents/{agentID} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, id TeamID, agentID AgentID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7310,7 +7324,9 @@ type ClientInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -7368,7 +7384,9 @@ type ClientInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -9758,7 +9776,9 @@ func (c *Client) CreateAgent(ctx context.Context, id TeamID, body CreateAgentJSO
 // DeleteAgent Delete an agent
 //
 // Requires `agent:write` in this team. Its grants go with it; the
-// servers and skills it was granted are untouched.
+// servers and skills it was granted are untouched. Refused with 409
+// while a bot speaks for it or it is a channel's default agent, naming
+// them: give them another agent first.
 //
 // Corresponds with DELETE /teams/{id}/agents/{agentID} (the `DeleteAgent` operationId).
 func (c *Client) DeleteAgent(ctx context.Context, id TeamID, agentID AgentID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10322,7 +10342,9 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider
@@ -10390,7 +10412,9 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider
@@ -21128,7 +21152,9 @@ type ClientWithResponsesInterface interface {
 	// DeleteAgentWithResponse Delete an agent
 	//
 	// Requires `agent:write` in this team. Its grants go with it; the
-	// servers and skills it was granted are untouched.
+	// servers and skills it was granted are untouched. Refused with 409
+	// while a bot speaks for it or it is a channel's default agent, naming
+	// them: give them another agent first.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -21472,7 +21498,9 @@ type ClientWithResponsesInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -21530,7 +21558,9 @@ type ClientWithResponsesInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -30279,7 +30309,9 @@ func (c *ClientWithResponses) CreateAgentWithResponse(ctx context.Context, id Te
 // DeleteAgentWithResponse Delete an agent
 //
 // Requires `agent:write` in this team. Its grants go with it; the
-// servers and skills it was granted are untouched.
+// servers and skills it was granted are untouched. Refused with 409
+// while a bot speaks for it or it is a channel's default agent, naming
+// them: give them another agent first.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -30767,7 +30799,9 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider
@@ -30831,7 +30865,9 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider

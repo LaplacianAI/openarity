@@ -110,7 +110,8 @@ type LeaseWhatsAppAccountsRow struct {
 // A role takes the accounts nobody holds, or whose holder stopped renewing,
 // and renews its own. Two roles at once each wait on the row's lock, and the
 // second finds it fresh and held. A deleted team's are not taken: its
-// channels take no messages.
+// channels take no messages, nor one without its bot, a fault that
+// WhatsAppAccountsWithoutBot reports.
 func (q *Queries) LeaseWhatsAppAccounts(ctx context.Context, arg LeaseWhatsAppAccountsParams) ([]LeaseWhatsAppAccountsRow, error) {
 	rows, err := q.db.Query(ctx, leaseWhatsAppAccounts, arg.Holder, arg.StaleSeconds)
 	if err != nil {
@@ -377,6 +378,37 @@ func (q *Queries) SetWhatsAppUnpaired(ctx context.Context, arg SetWhatsAppUnpair
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const whatsAppAccountsWithoutBot = `-- name: WhatsAppAccountsWithoutBot :many
+SELECT a.channel_id FROM whatsapp_accounts a
+JOIN channels c ON c.id = a.channel_id
+JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+WHERE NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = c.id)
+ORDER BY a.channel_id
+`
+
+// The live team's numbers the lease passes over because their channel has
+// no bot: never so but by a fault, which the role logs rather than leave a
+// number unconnected with nothing said.
+func (q *Queries) WhatsAppAccountsWithoutBot(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, whatsAppAccountsWithoutBot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var channel_id uuid.UUID
+		if err := rows.Scan(&channel_id); err != nil {
+			return nil, err
+		}
+		items = append(items, channel_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const whatsAppPartSent = `-- name: WhatsAppPartSent :one

@@ -857,8 +857,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 - **A run keeps its bot.** A run records the bot it answers through
   (`runs.bot_id`, nulled when the bot goes, held to the run's team). A run
   started for what arrived as one finished is a copy of it
-  (`CreateFollowUpRun`): the same agent, transcript and bot, even if the bot was given to another agent since, so steers sent
-  to one agent stay that agent's. A bot named for a run that is not of the
+  (`CreateFollowUpRun`): the same agent, transcript and bot, even if the
+  bot was given to another agent since, so steers sent to one agent stay
+  that agent's. A run whose named agent was deleted since (a conversation's
+  agent, which a delete nulls) copies a NULL agent and is no hub's: the
+  runtime fails it as an agent deleted before the run started, rather than
+  the hub answering in its place. A bot named for a run that is not of the
   conversation's channel starts no run, rather than one quietly the hub's.
   A channel of a provider with bots and no bot row is a fault (a 500, a
   retry), never a channel that answers everything; `answers_in` on a custom

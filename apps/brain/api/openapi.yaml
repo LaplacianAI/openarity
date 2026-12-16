@@ -667,7 +667,9 @@ paths:
         is not one word.
 
         `answers_in` is where the channel answers (see `AnswersIn`); a value
-        outside its three is refused with 400.
+        outside its three is refused with 400, and so is any value on a
+        channel whose provider has no bots (`custom`, `dashboard`), which
+        answers everything it is sent.
 
         `reply_mode` is what the conversation is sent while a run works
         (see `Channel`). It is refused with 400 on a channel whose provider
@@ -2308,7 +2310,9 @@ paths:
       summary: Delete an agent
       description: |
         Requires `agent:write` in this team. Its grants go with it; the
-        servers and skills it was granted are untouched.
+        servers and skills it was granted are untouched. Refused with 409
+        while a bot speaks for it or it is a channel's default agent, naming
+        them: give them another agent first.
       responses:
         "204":
           description: Deleted
@@ -2320,6 +2324,13 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: A bot speaks for the agent, or it is a channel's default
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the agent speaks for support/ledger; give them another agent first"]
 
   /teams/{id}/blueprint:
     parameters:
@@ -6325,7 +6336,9 @@ components:
         mentioned, so the direct chats of a number that is also a person's
         own are left alone. `direct`: only direct chats. Outside it a message
         asks nothing: it is stored when its sender is let in, and starts no
-        run, steers none, and queues and tells no stranger.
+        run, steers none, and queues and tells no stranger. A channel whose
+        provider has no bots (`custom`, `dashboard`) is always `everywhere`
+        and takes no other value: sent, it is refused with 400.
 
     PairChannelRequest:
       type: object
