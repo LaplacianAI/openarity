@@ -40,7 +40,8 @@ type steerBox struct {
 }
 
 // note queues text for the next request, as the caller's words. A run that
-// has finished takes none.
+// has finished takes none, and an empty note says nothing and is not sent, as
+// one a session hands over is not.
 func (b *steerBox) note(text string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -48,7 +49,9 @@ func (b *steerBox) note(text string) error {
 	if b.finished {
 		return ErrRunFinished
 	}
-	b.notes = append(b.notes, text)
+	if text != "" {
+		b.notes = append(b.notes, text)
+	}
 	return nil
 }
 
@@ -191,7 +194,8 @@ func (c *steeringClient) apply(ctx context.Context, msgs []Message) ([]Message, 
 
 // collect takes what the session holds for the run, its steers and then its
 // notes, into the box. Steers taken before notes fail are kept in the box, so
-// the run hands them back unapplied rather than losing them.
+// the run hands them back unapplied rather than losing them; notes handed over
+// with an error are not taken, as TakeNotes says.
 func (c *steeringClient) collect(ctx context.Context) error {
 	if c.session == nil {
 		return nil
@@ -202,7 +206,9 @@ func (c *steeringClient) collect(ctx context.Context) error {
 	}
 	var notes []string
 	if n, ok := c.session.(NoteTakingSession); ok {
-		notes, err = n.TakeNotes(ctx)
+		if notes, err = n.TakeNotes(ctx); err != nil {
+			notes = nil
+		}
 	}
 	c.box.fill(steers, notes)
 	if err != nil {

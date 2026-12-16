@@ -57,6 +57,11 @@ arrived after the end.
 `Run` is unchanged and still right when you only want the answer — it is
 `Start(...).Wait()`.
 
+A panic in the model client, the pattern or a tool ends that run and not your
+process: `Wait` returns an `*agent.PanicError`, whose `Error` says what the
+panic was and whose `Stack` says where it was raised, for your log. Steers left
+for the run come back on `Result.UnappliedSteers`, as for any run that ends.
+
 ## Steering on what the run does
 
 A steer does not have to come from a person. Watch the event stream and send one

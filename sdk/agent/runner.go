@@ -48,6 +48,14 @@ func (r *Runner) Start(ctx context.Context, spec Spec, msgs []Message,
 
 	go func() {
 		defer close(run.done)
+		// A panic in the model client, the pattern or a tool ends this run,
+		// not the process every other run shares.
+		defer func() {
+			if p := recover(); p != nil {
+				run.result = Result{UnappliedSteers: run.box.close()}
+				run.err = Panicked(p)
+			}
+		}()
 		result, err := r.run(ctx, spec, msgs, endpoint, events, run.box, run.compact)
 		result.UnappliedSteers = run.box.close()
 		run.result, run.err = result, err
@@ -73,7 +81,8 @@ func (run *Run) Steer(text string) error { return run.box.add(text) }
 func (run *Run) WrapUp(text string) error { return run.box.wrap(text) }
 
 // Note sends text to the model with its next request, word for word, as the
-// caller's own and not the user's. Unlike WrapUp, every tool still works.
+// caller's own and not the user's; an empty one sends nothing. Unlike WrapUp,
+// every tool still works.
 // No SteerEvent announces it. It stays in the run's messages, as a steer
 // does, so a resumed conversation shows it as history. A finished run
 // returns ErrRunFinished.

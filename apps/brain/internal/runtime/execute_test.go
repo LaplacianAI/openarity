@@ -1105,6 +1105,50 @@ func TestAFailedRunIsLoggedNamingItsModel(t *testing.T) {
 	}
 }
 
+// panickingModel is a model client that panics on every request.
+type panickingModel struct{}
+
+func (panickingModel) Complete(context.Context, agent.Request) (agent.Response, error) {
+	panic("model broke")
+}
+
+func (panickingModel) Stream(context.Context, agent.Request) (agent.Stream, error) {
+	panic("model broke")
+}
+
+// A model client that panics fails its run, not the worker: the run ends
+// failed saying what the panic was, and the log keeps where it was raised.
+func TestARunWhoseModelPanicsFailsAndItsStackIsLogged(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return panickingModel{}, nil }, agent.Endpoint{})
+	var logged bytes.Buffer
+	f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+
+	f.mustExecute(t)
+
+	r := f.row(t)
+	if want := "the run panicked: model broke"; r.Status != "failed" || deref(r.Error) != want {
+		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), want)
+	}
+	var line map[string]any
+	for _, raw := range bytes.Split(logged.Bytes(), []byte("\n")) {
+		var l map[string]any
+		if json.Unmarshal(raw, &l) == nil && l["msg"] == "Run panicked" {
+			line = l
+		}
+	}
+	if line == nil {
+		t.Fatalf("no Run panicked line in the log:\n%s", logged.String())
+	}
+	if line["level"] != "ERROR" || line["run"] != f.run.String() || line["panic"] != "model broke" ||
+		!strings.Contains(fmt.Sprint(line["stack"]), "execute_test.go") {
+		t.Errorf("logged %v; want an error naming the run, the panic and the frame that raised it", line)
+	}
+	if strings.Contains(deref(r.Error), "goroutine") {
+		t.Errorf("the run's error carries the stack: %q", deref(r.Error))
+	}
+}
+
 func TestASucceededRunLogsNoFailure(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("done", 1, 1)))
 	var logged bytes.Buffer

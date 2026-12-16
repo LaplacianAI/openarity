@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime/debug"
 	"sync"
 	"time"
 
@@ -179,7 +178,8 @@ type outcome struct {
 // alone. A larger one starts its calls in call order, CallsAtOnce at most at
 // a time, each once a slot is free; a cancel starts no more, and the calls
 // not started are interrupted. A tool that panics on another goroutine panics
-// here, once the rest have ended; of several, the earliest call's. Whatever
+// here, once the rest have ended, as an *agent.PanicError with the tool's own
+// stack; of several, the earliest call's. Whatever
 // ends it, it returns only once every call it started has ended, so no tool
 // runs on past its turn.
 func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.ToolCall) []outcome {
@@ -194,7 +194,7 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 	}
 	var (
 		wg     sync.WaitGroup
-		panics = make([]*toolPanic, len(batch))
+		panics = make([]*agent.PanicError, len(batch))
 		slots  = make(chan struct{}, CallsAtOnce)
 	)
 	// An event that cannot be sent panics in announce, here, with calls
@@ -214,7 +214,7 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 			defer func() { <-slots }()
 			defer func() {
 				if p := recover(); p != nil {
-					panics[i] = &toolPanic{value: p, stack: debug.Stack()}
+					panics[i] = agent.Panicked(p)
 				} else if !ended {
 					// The tool's goroutine was ended under it, by
 					// runtime.Goexit: it answered nothing, and says so.
@@ -228,7 +228,7 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 	wg.Wait()
 	for _, p := range panics {
 		if p != nil {
-			panic(*p)
+			panic(p)
 		}
 	}
 	return out
@@ -300,23 +300,6 @@ func stopped(ctx context.Context, in agent.Input, call, shown agent.ToolCall) ou
 	}
 	in.Emit(ctx, agent.ToolResultEvent{ID: call.ID, Name: shown.Name, Output: stoppedWithoutAnswer, Err: stoppedWithoutAnswer})
 	return outcome{out: stoppedWithoutAnswer}
-}
-
-// A toolPanic is a panic in a tool that ran beside others, raised again on
-// the caller's goroutine with the stack it was first raised on.
-type toolPanic struct {
-	value any
-	stack []byte
-}
-
-func (p toolPanic) Error() string {
-	return fmt.Sprintf("%v\n\nin a tool run beside others, on:\n%s", p.value, p.stack)
-}
-
-// Unwrap is the tool's panic, when it panicked with an error.
-func (p toolPanic) Unwrap() error {
-	err, _ := p.value.(error)
-	return err
 }
 
 // invoke makes one call. A tool's failure is text the model reads; a

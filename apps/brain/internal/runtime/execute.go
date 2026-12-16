@@ -439,6 +439,13 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 		}
 	}
 	if status == "failed" {
+		// A panic ended the run, not the worker: its stack is kept here, the
+		// one place it is, as the run's error says only what the panic was.
+		var panicked *agent.PanicError
+		if errors.As(runErr, &panicked) {
+			e.logger.ErrorContext(ctx, "Run panicked", "run", row.ID, "team", row.TeamID,
+				"agent", row.AgentName, "panic", fmt.Sprint(panicked.Value), "stack", string(panicked.Stack))
+		}
 		// The model too: a provider's own words are never kept, so a model
 		// the gateway cannot route reads only as its status.
 		said, _ := clip(failure)

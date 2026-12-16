@@ -268,3 +268,20 @@ func TestNotesGivenAtOnceAreEachSentOnce(t *testing.T) {
 		t.Fatalf("%d notes carried, %d distinct, want %d each once", len(carried), len(seen), n)
 	}
 }
+
+// An empty note from the caller says nothing and is not sent, as an empty
+// one from a store is not.
+func TestAnEmptyNoteFromTheCallerIsNotSent(t *testing.T) {
+	box := &steerBox{}
+	client, inner := steering(box, nil)
+
+	if err := box.note(""); err != nil {
+		t.Fatalf("note() = %v", err)
+	}
+	if _, err := client.Complete(t.Context(), Request{Messages: []Message{say(RoleUser, "review it")}}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := inner.requests()[0].Messages; len(sent) != 1 {
+		t.Errorf("sent %d messages; want only the user's, no empty note", len(sent))
+	}
+}

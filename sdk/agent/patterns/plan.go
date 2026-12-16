@@ -72,18 +72,23 @@ func (l plan) Run(ctx context.Context, in agent.Input) (agent.Result, error) {
 	spec := in.Spec
 	spec.MaxSteps--
 
+	result, err := l.act(ctx, in, spec, msgs)
+	result.Steps++
+
+	return result, err
+}
+
+// act runs the plan's ReAct turn, its events renumbered past the planning
+// step. The renumbering ends however the turn does, a panic included.
+func (l plan) act(ctx context.Context, in agent.Input, spec agent.Spec, msgs []agent.Message) (agent.Result, error) {
 	events, drain := renumber(ctx, in.Events, 1)
-	result, err := react{stream: l.stream}.Run(ctx, agent.Input{
+	defer drain()
+	return react{stream: l.stream}.Run(ctx, agent.Input{
 		Spec:     spec,
 		Messages: msgs,
 		Model:    in.Model,
 		Events:   events,
 	})
-	drain()
-
-	result.Steps++
-
-	return result, err
 }
 
 func renumber(ctx context.Context, out chan<- agent.Event, offset int) (chan agent.Event, func()) {

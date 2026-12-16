@@ -450,8 +450,8 @@ func TestAPanicInABatchReachesTheCaller(t *testing.T) {
 	model := &fakeModel{turns: []turn{answered(askedFor("boom", "other")), answered(text("done"))}}
 
 	defer func() {
-		p, ok := recover().(error)
-		if !ok || !strings.Contains(p.Error(), "tool broke") || !strings.Contains(p.Error(), "concurrent_test.go") {
+		p, ok := recover().(*agent.PanicError)
+		if !ok || p.Value != "tool broke" || !strings.Contains(string(p.Stack), "concurrent_test.go") {
 			t.Errorf("recovered %v, want the tool's panic with the stack it panicked on", p)
 		}
 		if !ended.Load() {
@@ -720,7 +720,7 @@ func TestAPanicSayingACallStartedWaitsForTheRunningCalls(t *testing.T) {
 		if p == nil {
 			t.Error("no panic; want the send on a closed channel")
 		}
-		if _, ofATool := p.(toolPanic); ofATool {
+		if _, ofATool := p.(*agent.PanicError); ofATool {
 			t.Errorf("raised %v, want announce's own panic, not a running call's", p)
 		}
 		if n := ended.Load(); n != 3 {
@@ -745,9 +745,9 @@ func TestTheEarliestCallsPanicIsRaised(t *testing.T) {
 		panic("second")
 	})
 	defer func() {
-		p, _ := recover().(toolPanic)
-		if p.value != "first" {
-			t.Errorf("raised %v, want the first call's panic", p.value)
+		p, ok := recover().(*agent.PanicError)
+		if !ok || p.Value != "first" {
+			t.Errorf("raised %v, want the first call's panic", p)
 		}
 	}()
 	_, _ = CallTools(t.Context(), agent.Input{Spec: spec(first, second)}, askedFor("first", "second").ToolCalls)
@@ -793,8 +793,8 @@ func TestACancelledBatchStillHandlesGoexitAndPanic(t *testing.T) {
 		})
 		fine := concurrent("fine", func(context.Context) (string, error) { return "fine", nil })
 		defer func() {
-			if p, _ := recover().(toolPanic); p.value != "boom" {
-				t.Errorf("raised %v, want the tool's panic", p.value)
+			if p, ok := recover().(*agent.PanicError); !ok || p.Value != "boom" {
+				t.Errorf("raised %v, want the tool's panic", p)
 			}
 		}()
 		_, _ = CallTools(ctx, agent.Input{Spec: spec(boom, fine)}, askedFor("boom", "fine").ToolCalls)

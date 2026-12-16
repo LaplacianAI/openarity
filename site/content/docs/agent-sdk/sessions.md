@@ -92,19 +92,21 @@ holding the run; use the session when you are not.
 
 A store can hold notes for a run as well as steers: text for the model that
 is not the user's, such as the report of work the run handed off and carried
-on without. A store that implements `agent.NoteTaking` has its notes taken
-before every request, after the steers, and each goes out as `run.Note`'s
-does: word for word, with no `SteerEvent`, once, pinned where it arrived.
+on without. A store that implements
+[`agent.NoteTaking`](https://pkg.go.dev/github.com/LaplacianAI/openarity/sdk/agent#NoteTaking)
+has its notes taken before every request, after the steers, and each goes out
+as `run.Note`'s does: word for word, with no `SteerEvent`, once, and at the same
+place in the transcript on every request after.
 
 ```go
-type NoteTaking interface {
-	// TakeNotes hands over the notes held for session, oldest first, and
-	// forgets them.
-	TakeNotes(ctx context.Context, session string) ([]string, error)
-}
-
 var _ agent.NoteTaking = (*MyStore)(nil)
 ```
+
+`TakeNotes` hands over the notes held for a session, oldest first, and forgets
+them. It may be called by more than one run at once, so it must be safe for
+that. A session it holds nothing for, or does not know, has no notes and no
+error; one that fails hands over none, and any notes it returns beside its
+error are not sent.
 
 Taking a note forgets it, so a note taken by a run that fails before its
 transcript is saved is lost, as a steer is. A `Session` of your own hands notes

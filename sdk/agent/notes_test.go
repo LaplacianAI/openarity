@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// noteSession is the session id every test here opens, as sessionOn does.
-const noteSession = "s1"
-
 // noteStore is a fakeStore that also holds notes, as a store implementing
 // NoteTaking does: each is handed over once.
 type noteStore struct {
@@ -66,7 +63,7 @@ func indexOf(msgs []Message, want string) int {
 // caller's words, as Run.Note's are.
 func TestANoteLeftInTheStoreReachesTheModelWordForWord(t *testing.T) {
 	store := newNoteStore()
-	store.notes[noteSession] = []string{storedNote}
+	store.notes[testSession] = []string{storedNote}
 
 	inner, _, events, err := runEcho(t, sessionOn(t, store), 1)
 	if err != nil {
@@ -92,7 +89,7 @@ func TestANoteLeftInTheStoreReachesTheModelWordForWord(t *testing.T) {
 // transcript grows.
 func TestANoteFromTheStoreIsSentOnceAndStaysWhereItArrived(t *testing.T) {
 	store := newNoteStore()
-	store.notes[noteSession] = []string{storedNote}
+	store.notes[testSession] = []string{storedNote}
 
 	inner, result, _, err := runEcho(t, sessionOn(t, store), 3)
 	if err != nil {
@@ -118,8 +115,8 @@ func TestANoteFromTheStoreIsSentOnceAndStaysWhereItArrived(t *testing.T) {
 // two notes with the same words are two notes.
 func TestStoredSteersNotesAndAWrapUpKeepTheirOrderAndWords(t *testing.T) {
 	store := newNoteStore()
-	store.steers[noteSession] = []string{"check the lease"}
-	store.notes[noteSession] = []string{"first report", "second report", "second report"}
+	store.steers[testSession] = []string{"check the lease"}
+	store.notes[testSession] = []string{"first report", "second report", "second report"}
 	box := &steerBox{}
 	if err := box.wrap("wrap up now"); err != nil {
 		t.Fatal(err)
@@ -148,7 +145,7 @@ func TestStoredSteersNotesAndAWrapUpKeepTheirOrderAndWords(t *testing.T) {
 // An empty note says nothing, and is not sent as an empty message.
 func TestAnEmptyNoteIsNotSent(t *testing.T) {
 	store := newNoteStore()
-	store.notes[noteSession] = []string{"", storedNote}
+	store.notes[testSession] = []string{"", storedNote}
 
 	inner, _, _, err := runEcho(t, sessionOn(t, store), 1)
 	if err != nil {
@@ -162,7 +159,7 @@ func TestAnEmptyNoteIsNotSent(t *testing.T) {
 // A streamed request carries the notes as a completed one does.
 func TestAStreamedRequestCarriesTheNotes(t *testing.T) {
 	store := newNoteStore()
-	store.notes[noteSession] = []string{storedNote}
+	store.notes[testSession] = []string{storedNote}
 	client, inner := steering(&steerBox{}, nil)
 	client.session = sessionOn(t, store)
 
@@ -178,7 +175,7 @@ func TestAStreamedRequestCarriesTheNotes(t *testing.T) {
 // arrived, when a steer left pending continues the run into another.
 func TestANoteSurvivesAContinuationOnce(t *testing.T) {
 	store := newNoteStore()
-	store.notes[noteSession] = []string{storedNote}
+	store.notes[testSession] = []string{storedNote}
 	inner, publish := steerOnEveryCall(t, "actually, look in vault.go")
 	runner, err := New(func(Endpoint) (ModelClient, error) { return inner, nil }, &echoPattern{})
 	if err != nil {
@@ -215,7 +212,7 @@ func TestANoteSurvivesAContinuationOnce(t *testing.T) {
 // was read. The steers it did hand over come back unapplied, not lost.
 func TestANoteStoreThatCannotBeReadStopsTheRunAndHandsBackItsSteers(t *testing.T) {
 	store := newNoteStore()
-	store.steers[noteSession] = []string{"check the lease"}
+	store.steers[testSession] = []string{"check the lease"}
 	store.onTake = errNotesDown
 
 	_, result, _, err := runEcho(t, sessionOn(t, store), 1)
@@ -265,4 +262,99 @@ func TestASessionOnAStoreWithoutNotesHandsOverNone(t *testing.T) {
 	if err != nil || notes != nil {
 		t.Errorf("TakeNotes() = %v, %v; want none and no error", notes, err)
 	}
+}
+
+// failingNotes is a Session of the caller's own whose TakeNotes hands notes
+// back beside an error, which a careless store may do.
+type failingNotes struct {
+	Session
+	notes []string
+	err   error
+}
+
+func (f *failingNotes) TakeNotes(context.Context) ([]string, error) { return f.notes, f.err }
+
+// Notes handed back beside an error are not sent: the run stops on the error,
+// and no request carries what came with it.
+func TestNotesHandedBackWithAnErrorAreNotSent(t *testing.T) {
+	session := &failingNotes{Session: sessionOn(t, newFakeStore()), notes: []string{storedNote}, err: errNotesDown}
+	box := &steerBox{}
+	client, inner := steering(box, nil)
+	client.session = session
+
+	if _, err := client.Complete(t.Context(), Request{Messages: []Message{say(RoleUser, "review it")}}); !errors.Is(err, errNotesDown) {
+		t.Fatalf("Complete() = %v; want the notes' failure", err)
+	}
+	if len(inner.requests()) != 0 {
+		t.Fatalf("a request was sent after the notes failed: %+v", inner.requests())
+	}
+	box.mu.Lock()
+	queued := slices.Clone(box.notes)
+	box.mu.Unlock()
+	if len(queued) != 0 {
+		t.Errorf("the box holds %q; want none of the notes handed back with the error", queued)
+	}
+}
+
+// steersDown is a noteStore whose steers cannot be read.
+type steersDown struct{ *noteStore }
+
+func (s steersDown) TakeSteers(context.Context, string) ([]string, error) { return nil, errNotesDown }
+
+// A store whose steers cannot be read stops the run before its notes are
+// asked for, so they stay in the store for the next run.
+func TestNotesAreLeftInTheStoreWhenItsSteersCannotBeRead(t *testing.T) {
+	store := newNoteStore()
+	store.notes[testSession] = []string{storedNote}
+
+	if _, _, _, err := runEcho(t, sessionOn(t, steersDown{store}), 1); !errors.Is(err, errNotesDown) {
+		t.Fatalf("Run() = %v; want the steers' failure", err)
+	}
+	if got := store.notes[testSession]; !slices.Equal(got, []string{storedNote}) {
+		t.Errorf("the store holds %q; want the note untaken", got)
+	}
+}
+
+// A note left while the run works reaches the next request once, and stays at
+// the place it arrived on every request after.
+func TestANoteLeftMidRunArrivesOnceWhereItArrived(t *testing.T) {
+	store := newNoteStore()
+	runner, inner := newNoteRunner(t, func(req Request) {
+		if len(req.Messages) == 0 {
+			store.notes[testSession] = []string{storedNote}
+		}
+	})
+	if _, err := runner.Run(t.Context(), Spec{Pattern: "echo", MaxSteps: 1, Session: sessionOn(t, store)}, nil, Endpoint{}, nil); err != nil {
+		t.Fatalf("Run() = %v", err)
+	}
+
+	reqs := inner.requests()
+	if len(reqs) != 3 {
+		t.Fatalf("%d requests, want 3", len(reqs))
+	}
+	if n := countSteerMessages(reqs[0].Messages, storedNote); n != 0 {
+		t.Fatalf("the first request carries the note %d times; it was left after", n)
+	}
+	// The first request held nothing; the pattern added a call and its result.
+	for i, req := range reqs[1:] {
+		if n := countSteerMessages(req.Messages, storedNote); n != 1 {
+			t.Fatalf("request %d carries the note %d times, want 1", i+2, n)
+		}
+		if at := indexOf(req.Messages, storedNote); at != 2 {
+			t.Errorf("request %d has the note at %d, want 2, where it arrived", i+2, at)
+		}
+	}
+}
+
+// newNoteRunner is a runner whose model records each request and calls seen
+// with it before answering.
+func newNoteRunner(t *testing.T, seen func(Request)) (*Runner, *recordingClient) {
+	t.Helper()
+
+	inner := &recordingClient{reply: func(req Request) Response { seen(req); return Response{} }}
+	runner, err := New(func(Endpoint) (ModelClient, error) { return inner, nil }, &echoPattern{calls: 3})
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+	return runner, inner
 }
