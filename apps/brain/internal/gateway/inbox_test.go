@@ -62,9 +62,6 @@ type inboxStore struct {
 	// the conversation's own in active; agentAsked, each lookup.
 	agentActive map[agentRun]uuid.UUID
 	agentAsked  []db.ActiveAgentRunParams
-	// hubIdle is a hub with no run at work whatever active says: the run
-	// there is another agent's.
-	hubIdle bool
 	// events are the surfaces runs showed by their ui event alone, as a
 	// conversation read on its stream has them: ref/session to spec.
 	events  map[string][]byte
@@ -191,7 +188,7 @@ func (f *inboxStore) ActiveAgentRun(_ context.Context, arg db.ActiveAgentRunPara
 	if id, ok := f.agentActive[agentRun{arg.SessionID, agent}]; ok {
 		return id, nil
 	}
-	if arg.AgentID == nil && !f.hubIdle {
+	if arg.AgentID == nil {
 		return f.ActiveSessionRun(context.Background(), arg.SessionID)
 	}
 	return uuid.Nil, pgx.ErrNoRows

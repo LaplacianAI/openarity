@@ -99,10 +99,16 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	}
 
 	id := uuid.New()
-	if _, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
+	_, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
 		ID: id, TeamID: ch.TeamID, SessionID: s.ID, UserID: &m.UserID,
 		Input: inputOf(m), MessageID: &messageID, BotID: ch.BotID,
-	}); err != nil {
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// No run for a bot that is not the conversation's channel's: one
+		// deleted since the hook read it. A retry would find the same.
+		return outcome{unanswered: "the bot it was sent to has been removed"}, nil
+	case err != nil:
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
 	}
 	if err := q.MarkMessageAsks(ctx, messageID); err != nil {
@@ -153,15 +159,20 @@ func answerer(ch Channel, s db.Session) *uuid.UUID {
 	return ch.AgentID
 }
 
-// activeRun is the top-level run at work for the agent a message in s is
-// for: the builder's in a builder's conversation, which has no other, and
-// otherwise its answerer's, one writer to a transcript. pgx.ErrNoRows is none.
-// Read under the session's lock, as ActiveSessionRun says.
+// activeRun is the top-level run at work that a message in s is for. A
+// named agent (the conversation's, else the bot's) has its own: one writer
+// to its transcript, and another agent's run is not this message's. Else
+// the hub answers, and the message is for the run at work in the
+// conversation, whoever's, as before bots: a hub changed while its run works
+// does not start the new hub beside it. A builder's conversation has only
+// the builder's. pgx.ErrNoRows is none. Read under the session's lock, as
+// ActiveSessionRun says.
 func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session) (uuid.UUID, error) {
-	if s.Builder {
+	agent := answerer(ch, s)
+	if s.Builder || agent == nil {
 		return q.ActiveSessionRun(ctx, s.ID)
 	}
-	return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: answerer(ch, s), TeamID: ch.TeamID})
+	return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: agent, TeamID: ch.TeamID})
 }
 
 // cannotRun is why the agent that answers this conversation cannot run, or

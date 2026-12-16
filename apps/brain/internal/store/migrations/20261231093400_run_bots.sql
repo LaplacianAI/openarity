@@ -1,9 +1,9 @@
 -- +goose Up
 SET LOCAL lock_timeout = '3s';
 
--- The bot a run answers through, so a run that follows it (for what arrived
--- as it finished) goes through the same bot, and so that, later, its
--- replies can go out as that bot. NULL is a run that came in through no bot (custom, the
+-- The bot a run answers through: a run that follows it (for what arrived as
+-- it finished) is a copy and keeps it, and its replies can later go out as
+-- that bot. NULL is a run that came in through no bot (custom, the
 -- dashboard, a schedule) or one from before bots. Deleting the bot nulls it,
 -- as a deleted agent nulls a run's: the run's history stays. The second key
 -- holds it to the run's own team; a NULL bot satisfies it. Both NOT VALID,

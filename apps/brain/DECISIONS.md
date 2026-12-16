@@ -838,18 +838,26 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   answers is, in this order, the agent the conversation was started with,
   the agent of the bot the message came in on, the team's hub: the gateway
   computes it to find that agent's run at work (`ActiveAgentRun`, so two
-  agents work in one conversation at once, and a message never steers
-  another agent's run), and `CreateChannelRun` reads the same from the
-  database, taking the bot by id and only a bot of the conversation's own
-  channel, so a bot id from elsewhere names no agent. A question a run asked
+  agents work in one conversation at once, and a message for a named agent
+  never steers another agent's run). A message the hub answers is for the
+  run at work in the conversation, whoever's, as before bots: a hub changed
+  while its run works does not start the new hub beside it.
+  `CreateChannelRun` reads who answers from the database, taking the bot by
+  id and only a bot of the conversation's own channel, so a bot id from
+  elsewhere names no agent. A question a run asked
   is answered only by a message for that run's agent (`PendingSessionQuestion`
   takes the root at work). A custom or dashboard channel has no bot and
   answers everything it is sent, as all of them did. A bot that cannot be
   read is a retry, never a message answered by the hub in its place.
-  A run records the bot it answers through (`runs.bot_id`, nulled when the
-  bot goes, held to the run's team). A run started for what arrived as one
-  finished is a copy of it (`CreateFollowUpRun`): the same agent, transcript
-  and bot, even if the bot was given to another agent since, so steers sent
+  A bot deleted after the hook read it starts no run, and the message is
+  unanswered rather than retried.
+  Rejected: passing the agent id from Go into `CreateChannelRun`, which would
+  trust the caller with the team; reading the bot by the channel's id in SQL,
+  which stops being one bot once a channel holds several.
+- **A run keeps its bot.** A run records the bot it answers through
+  (`runs.bot_id`, nulled when the bot goes, held to the run's team). A run
+  started for what arrived as one finished is a copy of it
+  (`CreateFollowUpRun`): the same agent, transcript and bot, even if the bot was given to another agent since, so steers sent
   to one agent stay that agent's. A bot named for a run that is not of the
   conversation's channel starts no run, rather than one quietly the hub's.
   A channel of a provider with bots and no bot row is a fault (a 500, a
@@ -857,12 +865,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   channel is a 400, and the move refuses one set before it. The move locks
   `channels` while it copies and drops, and a brain still on the old code
   fails on channels from then until it is replaced: the release is deployed
-  as one step, migrations first, not rolled beside old brains. Deleting an agent a bot or a channel's
-  default names stays refused by the database until the API that sets them
-  maps that `23503` to a 409 naming the bots.
-  Rejected: passing the agent id from Go into `CreateChannelRun`, which would
-  trust the caller with the team; reading the bot by the channel's id in SQL,
-  which stops being one bot once a channel holds several.
+  as one step, migrations first, not rolled beside old brains.
+- **Deleting an agent a bot or a channel's default names stays refused** by
+  the database until the API that sets them maps that `23503` to a 409
+  naming the bots.
 - **The dashboard is a channel.** Every team has one dashboard channel, made
   with the team and never deleted, and what a person types there is a message
   on it, delivered through the same inbox as a webhook's (`Inbox.DeliverOne`,

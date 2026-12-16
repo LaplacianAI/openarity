@@ -13,7 +13,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM channels
                WHERE provider IN ('custom', 'dashboard')
                  AND (answers_in <> 'everywhere' OR trigger_word IS NOT NULL)) THEN
-        RAISE EXCEPTION 'a custom or dashboard channel has answers_in or trigger_word set, which it has no bot to keep; clear them first';
+        RAISE EXCEPTION 'a custom or dashboard channel has answers_in or trigger_word set, which it has no bot to keep; clear them first: UPDATE channels SET answers_in = ''everywhere'', trigger_word = NULL WHERE provider IN (''custom'', ''dashboard'')';
     END IF;
 END $$;
 -- +goose StatementEnd
@@ -28,6 +28,9 @@ FROM channels c
 WHERE c.provider NOT IN ('custom', 'dashboard')
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.id);
 
+-- The channel's copy wins: until this migration nothing but the backfill
+-- wrote these columns of bots (the code before it writes channels alone), so
+-- a bot's settings are never newer than its channel's.
 UPDATE bots b
 SET answers_in = c.answers_in, trigger_word = c.trigger_word
 FROM channels c
