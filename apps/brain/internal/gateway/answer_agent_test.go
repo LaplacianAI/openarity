@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -178,24 +179,52 @@ func TestABuildersConversationKeepsItsOneRun(t *testing.T) {
 	}
 }
 
-// A tap asks the agent it is for whether it can start: another agent's run at
-// work in the conversation is not one that would read it. A hub that cannot
-// run leaves the surface open, whatever else works there.
-func TestATapIsForItsAgentNotTheRunAtWork(t *testing.T) {
+// A tap in a conversation the hub answers is for the run at work there,
+// whoever's, as a message is: a hub that cannot start leaves it to that run,
+// which reads it, rather than refusing it. With nothing at work, it is
+// refused and says why.
+func TestATapInTheHubsChatIsForTheRunAtWork(t *testing.T) {
 	t.Parallel()
 
 	a := newAnswering()
 	a.store.noModel = true
 	d := delivery("tap-1", "")
 	_, ref := a.show(t, d, false)
-	for _, s := range a.store.sessions {
-		a.store.active[s.ID] = uuid.New() // another agent's
-	}
-	a.store.hubIdle = true
 	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.store.stored) != 0 || !strings.Contains(a.log.String(), "no model") {
-		t.Errorf("stored %d (%s); want the tap refused as the hub cannot run", len(a.store.stored), a.log.String())
+		t.Fatalf("stored %d (%s); with nothing at work, want the tap refused as the hub cannot run", len(a.store.stored), a.log.String())
+	}
+
+	for _, s := range a.store.sessions {
+		a.store.active[s.ID] = uuid.New()
+	}
+	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.store.stored) != 1 {
+		t.Errorf("stored %d taps; want the one the run at work reads", len(a.store.stored))
+	}
+	if len(a.store.agentAsked) != 0 {
+		t.Errorf("looked up %+v; the hub's chat has no agent's run to look up", a.store.agentAsked)
+	}
+}
+
+// A bot deleted between the hook reading it and the run starting starts no
+// run, and the message is unanswered rather than a failure the platform
+// retries forever: a retry finds the same.
+func TestABotGoneBeforeItsRunStartsIsUnanswered(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	agent, bot := uuid.New(), uuid.New()
+	a.ch.AgentID, a.ch.BotID = &agent, &bot
+	a.store.runErr = pgx.ErrNoRows
+	if err := a.deliver(t, delivery("m-1", "why did the export fail?")); err != nil {
+		t.Fatalf("Deliver: %v, want the message taken and left unanswered", err)
+	}
+	if len(a.store.created) != 0 {
+		t.Errorf("started %d runs, want none", len(a.store.created))
 	}
 }

@@ -23,22 +23,32 @@ type Questions interface {
 
 // pendingQuestion is the question m answers: its agent's root's, when that
 // agent has a run at work (root), else, in a person's own chat, one their
-// schedules or watchers ask there. pgx.ErrNoRows is none.
-func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, error) {
+// schedules or watchers ask there. false is none.
+func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, bool, error) {
 	if root != nil {
 		asked, err := q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
 			SessionID: s.ID, UserID: m.UserID, RootRunID: *root,
 		})
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return asked, err
+		switch {
+		case err == nil:
+			return asked, true, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return db.Question{}, false, err
 		}
 	}
 	if s.ScheduleID != nil || s.WatcherID != nil || s.ProviderRef == nil {
-		return db.Question{}, pgx.ErrNoRows
+		return db.Question{}, false, nil
 	}
-	return q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
+	asked, err := q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
 		ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,
 	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return db.Question{}, false, nil
+	case err != nil:
+		return db.Question{}, false, err
+	}
+	return asked, true, nil
 }
 
 // answerQuestion is a message that answers what a run asked its person: the
@@ -53,12 +63,12 @@ func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m
 // conversation as what they wrote, and no run takes it. false is no question
 // it answers.
 func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID, root *uuid.UUID) (outcome, bool, error) {
-	asked, err := pendingQuestion(ctx, q, ch, s, m, root)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return outcome{}, false, nil
-	case err != nil:
+	asked, found, err := pendingQuestion(ctx, q, ch, s, m, root)
+	if err != nil {
 		return outcome{}, false, fmt.Errorf("questions waiting for %s: %w", m.UserID, err)
+	}
+	if !found {
+		return outcome{}, false, nil
 	}
 
 	// Under the root's session, as every writer of a run takes it: the
