@@ -7,7 +7,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 
 import type { Run } from "@/api/types";
 import { Time } from "@/components/facts";
-import { StatusPill } from "@/components/status";
+import { InBackground, StatusPill } from "@/components/status";
 import {
   Table,
   TableBody,
@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/table";
 import { handedTo } from "@/lib/runs";
 import { cn } from "@/lib/utils";
-import { statusWord } from "@/lib/waiting";
+import { runStatusWord } from "@/lib/waiting";
 
 /** Where a run is read: its session's page, on the runs, with this run chosen. */
 export function runLink(run: Run) {
@@ -86,9 +86,10 @@ export function RunTable({ runs, label }: { runs: Run[]; label: string }) {
                 {run.hub ? <HubTag /> : null}
               </span>
               <HandedTo run={run} className="mt-0.5" />
+              {run.background === true ? <InBackground className="mt-0.5 block" /> : null}
             </TableCell>
             <TableCell label="Status">
-              <StatusPill status={run.status} word={statusWord(run)} />
+              <StatusPill status={run.status} word={runStatusWord(run)} />
             </TableCell>
             <TableCell
               label="Asked"

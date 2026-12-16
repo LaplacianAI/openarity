@@ -30,7 +30,7 @@ import { CopyId } from "@/components/facts";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
 import { ScriptCard } from "@/components/script-card";
-import { isLive, LiveBadge, StatusPill as RunStatus } from "@/components/status";
+import { InBackground, isLive, LiveBadge, StatusPill as RunStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -61,7 +61,7 @@ import {
   type TraceReport,
 } from "@/lib/run-trace";
 import { cn } from "@/lib/utils";
-import { statusWord, waitingOn } from "@/lib/waiting";
+import { runStatusWord, waitingOn } from "@/lib/waiting";
 
 /* ----------------------------------------------------------------- status */
 
@@ -304,7 +304,7 @@ export function RunView({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold tracking-tight">{run.agent}</h2>
-              <RunStatus status={run.status} word={statusWord(run)} pill />
+              <RunStatus status={run.status} word={runStatusWord(run)} pill />
               {run.hub ? (
                 <span
                   data-hub
@@ -964,14 +964,15 @@ function RunLink({
   );
 }
 
+/** A wait a person answers, as the trace words it; any other is "a person". */
+const PERSON_IN_TRACE: Partial<Record<RunWaitingFor, string>> = {
+  question: "the person's answer",
+  approval: "a person's approval",
+};
+
 /** A run stopped until something comes: what for, and what it said about it. */
 function WaitingNote({ reason, said }: { reason: RunWaitingFor | null; said: string }) {
-  const person =
-    reason === "question"
-      ? "the person's answer"
-      : reason === "approval"
-        ? "a person's approval"
-        : "a person";
+  const person = (reason && PERSON_IN_TRACE[reason]) ?? "a person";
   return (
     <Note kind="waiting">
       <span className="font-medium text-foreground">Waiting for {waitingOn(reason, person)}</span>
@@ -1367,11 +1368,7 @@ function DelegateCard({
             <span data-target className="truncate text-sm font-medium">
               {target || "an agent it did not name"}
             </span>
-            {call.delegated?.background ? (
-              <span data-background className="text-xs text-muted-foreground">
-                in the background
-              </span>
-            ) : null}
+            {call.delegated?.background ? <InBackground /> : null}
             {report ? <RunStatus status={report.status} /> : null}
             {call.truncated ? <span className="text-xs text-muted-foreground">(cut)</span> : null}
           </div>

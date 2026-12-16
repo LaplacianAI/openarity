@@ -114,13 +114,27 @@ describe("the team's runs", () => {
     expect(alone.querySelector("[data-delegates]")).toBeNull();
   });
 
-  it("says a run waits for its delegates, and plain waiting for one a person answers", async () => {
+  it("says a run waits for its delegates, plain waiting for one a person answers, and tags one in the background", async () => {
     runs({
       [RUNS]: {
         body: {
           items: [
             run("r1", { status: "waiting", waiting_for: "delegates" }),
-            run("r2", { agent: "billing", hub: false, status: "waiting", waiting_for: "approval" }),
+            run("r2", {
+              agent: "billing",
+              hub: false,
+              status: "waiting",
+              waiting_for: "approval",
+              background: false,
+            }),
+            run("r3", {
+              agent: "ledger",
+              hub: false,
+              status: "running",
+              parent_run_id: "r1",
+              depth: 1,
+              background: true,
+            }),
           ],
         },
       },
@@ -133,6 +147,9 @@ describe("the team's runs", () => {
     expect(parked.querySelector("[data-status]")).toHaveTextContent("waiting for delegates");
     const asking = screen.getByRole("link", { name: "billing" }).closest("tr") as HTMLElement;
     expect(asking.querySelector("[data-status]")?.textContent).toBe("waiting");
+    expect(asking.querySelector("[data-background]")).toBeNull();
+    const alone = screen.getByRole("link", { name: "ledger" }).closest("tr") as HTMLElement;
+    expect(alone.querySelector("[data-background]")).toHaveTextContent("in the background");
   });
 
   it("says how the last day went, from the brain's totals", async () => {

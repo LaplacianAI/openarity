@@ -25,7 +25,7 @@ import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
-import { LiveBadge, StatusPill } from "@/components/status";
+import { InBackground, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
 import { Mono } from "@/components/ui-bits";
 import { fromStream } from "@/lib/approvals";
@@ -52,7 +52,7 @@ import {
 } from "@/lib/session-stream";
 import { parseSurface, writtenSince } from "@/lib/surface";
 import { cn } from "@/lib/utils";
-import { waitingOn } from "@/lib/waiting";
+import { runStatusWord, waitingOn } from "@/lib/waiting";
 
 /** Longer than this, an answer is cut here and read whole in its run. */
 const ANSWER_FOLD = 1200;
@@ -348,7 +348,7 @@ function RunTurnView({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{run.agent}</span>
         {row?.hub ? <HubTag /> : null}
-        {running ? <LiveBadge /> : <StatusPill status={run.status} />}
+        {running ? <LiveBadge /> : <StatusPill status={run.status} word={turnStatusWord(run)} />}
         {w.ms !== null && !running ? <span className="tabular-nums">{duration(w.ms)}</span> : null}
         <time dateTime={run.startedAt} className="ml-auto shrink-0">
           {absoluteTime(run.startedAt)}
@@ -779,12 +779,8 @@ function Handed({
       <Users aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="text-muted-foreground">Handed to</span>
       <span className="text-sm font-medium">{child.agent}</span>
-      {c.backgroundRuns[child.id] ? (
-        <span data-background className="text-muted-foreground">
-          in the background
-        </span>
-      ) : null}
-      <StatusPill status={child.status} />
+      {c.backgroundRuns[child.id] ? <InBackground /> : null}
+      <StatusPill status={child.status} word={turnStatusWord(child)} />
       {w.ms !== null && child.status !== "running" ? (
         <span className="text-muted-foreground tabular-nums">{duration(w.ms)}</span>
       ) : null}
@@ -868,4 +864,9 @@ function questionState(status: Question["status"]): string {
 function readsWhen(run: RunTurn): string {
   if (run.status !== "waiting") return "when its current step ends";
   return run.waiting?.reason === "delegates" ? "now" : "when it resumes";
+}
+
+/** A turn's status beside its agent, as a run row's is: from what the stream said it waits for. */
+function turnStatusWord(run: RunTurn): string {
+  return runStatusWord({ status: run.status, waiting_for: run.waiting?.reason ?? null });
 }

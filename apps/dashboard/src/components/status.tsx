@@ -112,7 +112,16 @@ export function StatusPill({
       ) : (
         <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full bg-current", look.tone)} />
       )}
-      <span>{word ?? status}</span>
+      <span className="truncate">{word ?? status}</span>
+    </span>
+  );
+}
+
+/** A delegate that works on alone, its parent's call answered at once: said beside its name. */
+export function InBackground({ className }: { className?: string }) {
+  return (
+    <span data-background className={cn("text-xs text-muted-foreground", className)}>
+      in the background
     </span>
   );
 }

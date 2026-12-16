@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { statusWord, waitingOn, waitReason } from "./waiting";
+import { runStatusWord, waitingOn, waitReason } from "./waiting";
 
 describe("waitReason", () => {
   it.each([
@@ -9,6 +9,8 @@ describe("waitReason", () => {
     ["sandbox", "sandbox"],
     ["delegates", "delegates"],
     ["later", null],
+    ["toString", null],
+    ["__proto__", null],
     ["", null],
     [undefined, null],
     [3, null],
@@ -30,7 +32,7 @@ describe("waitingOn", () => {
   });
 });
 
-describe("statusWord", () => {
+describe("runStatusWord", () => {
   it.each([
     ["waiting", "delegates", "waiting for delegates"],
     ["waiting", "sandbox", "waiting for the sandbox"],
@@ -41,6 +43,6 @@ describe("statusWord", () => {
     ["running", "delegates", "running"],
     ["succeeded", undefined, "succeeded"],
   ] as const)("says %s for %s as %s", (status, waiting_for, want) => {
-    expect(statusWord({ status, waiting_for })).toBe(want);
+    expect(runStatusWord({ status, waiting_for })).toBe(want);
   });
 });

@@ -1259,6 +1259,21 @@ describe("a run's trace", () => {
     expect(within(detail).queryByText(/Waiting for a person/)).toBeNull();
   });
 
+  it.each([
+    ["question", "Waiting for the person's answer"],
+    ["approval", "Waiting for a person's approval"],
+  ])("says a run waiting on a %s waits for a person", async (reason, says) => {
+    const wire =
+      frame(1, "step", { step: 1 }) + frame(2, "waiting", { reason, said: "Waiting." }) + END;
+    listed({
+      [RUNS]: { body: { items: [run("r1", "helper", "waiting", { output: "Waiting." })] } },
+      [EVENTS]: () => ({ stream: chunks(wire) }),
+    });
+
+    await open("?tab=runs");
+    expect(await within(pane()).findByText(says)).toBeVisible();
+  });
+
   it("says what a run spent of its budget, counted as billed", async () => {
     listed({
       [RUNS]: {
@@ -4394,6 +4409,12 @@ describe("work in the background", () => {
       await within(turn).findByText("Waiting for its delegates in the background."),
     ).toBeInTheDocument();
     expect(within(turn).queryByText("Waiting for your answer.")).toBeNull();
+    expect(turn.firstElementChild?.querySelector("[data-status]")).toHaveTextContent(
+      "waiting for delegates",
+    );
+    expect(turn.querySelector('[data-handed="billing"] [data-status]')).toHaveTextContent(
+      "running",
+    );
     expect(turn.querySelector('[data-handed="billing"] [data-background]')).toHaveTextContent(
       "in the background",
     );

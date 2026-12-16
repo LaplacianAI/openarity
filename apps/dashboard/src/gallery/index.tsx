@@ -16,6 +16,8 @@ import { MemoryProposal } from "@/components/improvement-card";
 import { Markdown } from "@/components/markdown";
 import { Field, ReadOnlyNote, Tag, TextArea } from "@/components/registry-bits";
 import { RunView } from "@/components/run-detail";
+import { RunSwitcher } from "@/components/run-switcher";
+import { RunTable } from "@/components/run-table";
 import { AskStrip } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
 import { ErrorState, ForbiddenState } from "@/components/states";
@@ -239,6 +241,55 @@ function workInTheBackgroundRun(): { run: Run; events: RunEvent[] } {
     usage(1_640, 210),
   ];
   return { run, events };
+}
+
+/**
+ * A session's runs while its root waits on delegates: one works in the
+ * background, one waits on a person, so each says what it waits for.
+ */
+function backgroundRuns(): Run[] {
+  const { run } = workInTheBackgroundRun();
+  return [
+    {
+      ...run,
+      id: "gallery-ledger-run",
+      agent: "accounts-receivable-reconciliation",
+      hub: false,
+      status: "running",
+      parent_run_id: run.id,
+      depth: 1,
+      background: true,
+    },
+    {
+      ...run,
+      id: "gallery-billing-run",
+      agent: "billing",
+      hub: false,
+      status: "waiting",
+      waiting_for: "approval",
+      parent_run_id: run.id,
+      depth: 1,
+      background: false,
+    },
+    { ...run, status: "waiting", waiting_for: "delegates" },
+  ];
+}
+
+function BackgroundRunsDemo() {
+  const [rows] = useState(backgroundRuns);
+  return (
+    <div className="flex max-w-3xl flex-col gap-4">
+      <RunSwitcher
+        sessionId="gallery-session"
+        rows={rows}
+        chosen={rows[2]}
+        hasMore={false}
+        loadingMore={false}
+        onLoadMore={async () => rows}
+      />
+      <RunTable runs={rows} label="Runs" />
+    </div>
+  );
 }
 
 function BackgroundRunDemo() {
@@ -1504,6 +1555,10 @@ export default function Gallery() {
 
       <Section title="Run with work in the background">
         <BackgroundRunDemo />
+      </Section>
+
+      <Section title="Runs waiting on delegates">
+        <BackgroundRunsDemo />
       </Section>
 
       <Section title="Script">

@@ -4,11 +4,22 @@
  */
 import type { Run, RunWaitingFor } from "@/api/types";
 
-const REASONS: readonly RunWaitingFor[] = ["approval", "question", "sandbox", "delegates"];
+/**
+ * Each reason, once: what follows "Waiting for " for a wait no person
+ * answers (null for one a person does, worded where it is read), and the
+ * status word beside a run's name. A new reason does not compile until it is
+ * here.
+ */
+const WAITS: Record<RunWaitingFor, { on: string | null; word: string }> = {
+  approval: { on: null, word: "waiting" },
+  question: { on: null, word: "waiting" },
+  sandbox: { on: "room in the sandbox", word: "waiting for the sandbox" },
+  delegates: { on: "its delegates in the background", word: "waiting for delegates" },
+};
 
 /** A wait's reason as the brain sent it, typed; null for none, or one this dashboard does not know. */
 export function waitReason(raw: unknown): RunWaitingFor | null {
-  return REASONS.find((r) => r === raw) ?? null;
+  return typeof raw === "string" && Object.hasOwn(WAITS, raw) ? (raw as RunWaitingFor) : null;
 }
 
 /**
@@ -18,35 +29,16 @@ export function waitReason(raw: unknown): RunWaitingFor | null {
  * wait once was.
  */
 export function waitingOn(reason: RunWaitingFor | null | undefined, person: string): string {
-  switch (reason) {
-    case "delegates":
-      return "its delegates in the background";
-    case "sandbox":
-      return "room in the sandbox";
-    case "approval":
-    case "question":
-    case null:
-    case undefined:
-      return person;
-    default: {
-      const unknown: never = reason;
-      return unknown;
-    }
-  }
+  const known = waitReason(reason);
+  return (known && WAITS[known].on) ?? person;
 }
 
 /**
  * A run's status as a word beside its name: a wait no person answers says
  * what it waits for, so it is not read as one that needs the reader.
  */
-export function statusWord(run: Pick<Run, "status" | "waiting_for">): string {
+export function runStatusWord(run: Pick<Run, "status" | "waiting_for">): string {
   if (run.status !== "waiting") return run.status;
-  switch (run.waiting_for) {
-    case "delegates":
-      return "waiting for delegates";
-    case "sandbox":
-      return "waiting for the sandbox";
-    default:
-      return "waiting";
-  }
+  const known = waitReason(run.waiting_for);
+  return known ? WAITS[known].word : "waiting";
 }
