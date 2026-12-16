@@ -59,11 +59,11 @@ type Router struct {
 // New is the apps host's router, for apps at appsOrigin framed by the
 // dashboard at dashboard, both origins.
 func New(appsOrigin, dashboard string) (*Router, error) {
-	apps, err := config.ParseOrigin("APPS_ORIGIN", appsOrigin)
+	apps, err := config.ParseOrigin(config.AppsOriginSetting, appsOrigin)
 	if err != nil {
 		return nil, err
 	}
-	d, err := config.ParseOrigin("PUBLIC_URL", dashboard)
+	d, err := config.ParseOrigin(config.PublicURLSetting, dashboard)
 	if err != nil {
 		return nil, err
 	}

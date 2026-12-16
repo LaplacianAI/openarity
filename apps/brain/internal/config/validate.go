@@ -94,11 +94,8 @@ func checkPublicURL(v string) error {
 	if v == "" {
 		return nil
 	}
-	u, err := parseURL("PUBLIC_URL", v, httpSchemes...)
+	u, err := ParseOrigin(PublicURLSetting, v)
 	if err != nil {
-		return err
-	}
-	if err := checkOrigin("PUBLIC_URL", u); err != nil {
 		return err
 	}
 	if u.Scheme != "https" && !loopback(u.Hostname()) {
@@ -118,11 +115,8 @@ func checkAppsOrigin(apps, public string) (string, error) {
 	if apps == "" {
 		return "", nil
 	}
-	u, err := parseURL("APPS_ORIGIN", apps, httpSchemes...)
+	u, err := ParseOrigin(AppsOriginSetting, apps)
 	if err != nil {
-		return "", err
-	}
-	if err := checkOrigin("APPS_ORIGIN", u); err != nil {
 		return "", err
 	}
 	switch {
@@ -138,7 +132,7 @@ func checkAppsOrigin(apps, public string) (string, error) {
 		return "", errors.New("APPS_ORIGIN must have a host name of its own, not PUBLIC_URL's: " +
 			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)")
 	}
-	return originOf(u).String(), nil
+	return u.String(), nil
 }
 
 // checkOrigin refuses, in field's name and never repeating it, a u that is
@@ -155,9 +149,9 @@ func checkOrigin(field string, u *url.URL) error {
 	case strings.ContainsFunc(h, func(r rune) bool { return r > unicode.MaxASCII }):
 		return fmt.Errorf("%s's host is not ASCII — write it as a browser sends it, in punycode (xn--…)", field)
 	case u.User != nil:
-		return fmt.Errorf("%s holds a user or password, and everything it is given to would read them — take them out", field)
+		return fmt.Errorf("%s holds a user or password, which every browser and server given the origin would see — take them out", field)
 	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
-		return fmt.Errorf("%s is an origin, such as https://openarity.example.com, so it has no path, query or fragment", field)
+		return fmt.Errorf("%s is an origin, a scheme and a host (and a port) alone, so it has no path, query or fragment", field)
 	}
 	return nil
 }

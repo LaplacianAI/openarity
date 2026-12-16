@@ -118,8 +118,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.start-docker == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+
+      - name: The script parses
+        run: |
+          bash -n deployment/start-docker.sh
+          bash -n deployment/start-docker_test.sh
 
       - name: The apps host's cases
         run: deployment/start-docker_test.sh

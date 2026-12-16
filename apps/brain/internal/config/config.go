@@ -10,6 +10,13 @@ import (
 	"github.com/caarlos0/env/v11"
 )
 
+// The names of the two origin settings, without the OPENARITY_ prefix, as
+// their errors name them: ParseOrigin's callers pass them.
+const (
+	PublicURLSetting  = "PUBLIC_URL"
+	AppsOriginSetting = "APPS_ORIGIN"
+)
+
 type Config struct {
 	/* Application Configuration */
 	Environment      Environment `env:"ENVIRONMENT" envDefault:"development"`

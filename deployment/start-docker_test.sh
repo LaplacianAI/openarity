@@ -8,20 +8,29 @@ set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/start-docker.sh"
 failed=0
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
 
-# The script's own definitions: its messages, .env helpers and apps host.
-definitions=$(
-	grep -E '^(note|die)\(\) ' "$script"
+# The script's own definitions it is tested with: its messages, .env
+# helpers and apps host. A function is taken from its "name() {" line to
+# the first "}" at the start of a line, or is that one line when it closes
+# there; a function written otherwise is not found, and the test says so.
+fns=(note die env_value env_is_set env_set apps_site_block apps_site_marked apps_site_unmarked_ours set_apps_host)
+definitions="$root/definitions.sh"
+{
+	# note's colours, which the script reads from the terminal.
+	echo 'bold="" dim="" plain=""'
 	grep -E '^(APPS_SITE_MARK|APPS_UPSTREAM)=' "$script"
-	for fn in env_value env_is_set env_set apps_site_block apps_site_marked apps_site_unmarked_ours set_apps_host; do
-		sed -n "/^$fn() {/,/^}/p" "$script"
+	for fn in "${fns[@]}"; do
+		body=$(grep -E "^$fn\(\) *\{.*\} *\$" "$script" || sed -n "/^$fn() {/,/^}/p" "$script")
+		[ -n "$body" ] || { echo "FAIL start-docker.sh has no $fn, or not written as the test reads it" >&2; exit 1; }
+		printf '%s\n' "$body"
 	done
-)
-# note's colours, which the script reads from the terminal.
-bold="" dim="" plain=""
-eval "$definitions"
-for fn in env_value env_set apps_site_block apps_site_marked apps_site_unmarked_ours set_apps_host; do
-	declare -F "$fn" >/dev/null || { echo "FAIL start-docker.sh has no $fn" >&2; exit 1; }
+} > "$definitions"
+# shellcheck source=/dev/null
+. "$definitions"
+for fn in "${fns[@]}"; do
+	declare -F "$fn" >/dev/null || { echo "FAIL $fn did not load" >&2; exit 1; }
 done
 
 nl=$'\n'
@@ -32,19 +41,24 @@ hand="apps.example.com {${nl}	reverse_proxy elsewhere:1${nl}}"
 # (KEY=value lines), entered for the case's checks.
 dir=""
 case_() {
-	name=$1 bad=0
+	name=$1 case_failed=0
 	shift
-	dir=$(mktemp -d)
+	dir=$(mktemp -d "$root/case.XXXXXX")
 	mkdir -p "$dir/caddy/sites"
 	printf '%s\n' "$@" > "$dir/.env"
 }
 
-# run HTTPS_HOST — set_apps_host with the dashboard at that name; its exit
-# status in status, what it said in said, and HTTPS_APPS_HOST as it left it.
+# run HTTPS_HOST — set_apps_host with the dashboard at that name, in a bash
+# of its own under the script's set -euo pipefail, so a command that would
+# stop the script stops it here too; its exit status in status, what it
+# said in said, and HTTPS_APPS_HOST as it left it.
 run() {
 	status=0
-	said=$(cd "$dir" && HTTPS_HOST=$1 HTTPS_AUTH_HOST=auth.example.com &&
-		set_apps_host 2>&1 && printf '\nAPPS=%s' "$HTTPS_APPS_HOST") || status=$?
+	said=$(cd "$dir" && bash -c 'set -euo pipefail
+		. "$1"
+		HTTPS_HOST=$2 HTTPS_AUTH_HOST=auth.example.com
+		set_apps_host
+		printf "\nAPPS=%s" "$HTTPS_APPS_HOST"' run "$definitions" "$1" 2>&1) || status=$?
 }
 
 site() { [ -f "$dir/caddy/sites/apps.caddy" ] && cat "$dir/caddy/sites/apps.caddy"; }
@@ -53,11 +67,11 @@ origin() { (cd "$dir" && env_value OPENARITY_APPS_ORIGIN || true); }
 check() {
 	if eval "$1"; then :; else
 		echo "FAIL $name: $1 (status $status, said: $said)" >&2
-		failed=1 bad=1
+		failed=1 case_failed=1
 		return
 	fi
 }
-done_() { [ "$bad" = 1 ] || echo "ok   $name"; rm -rf "$dir"; }
+done_() { [ "$case_failed" = 1 ] || echo "ok   $name"; rm -rf "$dir"; }
 
 case_ "a name is written into a marked site file and the origin" HTTPS_APPS_HOST=Apps.Example.com
 run dash.example.com
