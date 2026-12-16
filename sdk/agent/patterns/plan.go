@@ -98,9 +98,21 @@ func renumber(ctx context.Context, out chan<- agent.Event, offset int) (chan age
 
 	in := make(chan agent.Event, 64)
 	done := make(chan struct{})
+	// A panic forwarding an event, a send on a closed channel, is raised
+	// again on the caller's goroutine by drain, where the run recovers it;
+	// meanwhile what the turn still sends is read and dropped, so it never
+	// blocks.
+	var raised *agent.PanicError
 
 	go func() {
 		defer close(done)
+		defer func() {
+			if p := recover(); p != nil {
+				raised = agent.NewPanicError(p)
+				for range in {
+				}
+			}
+		}()
 		for e := range in {
 			if s, ok := e.(agent.StepEvent); ok {
 				e = agent.StepEvent{Step: s.Step + offset}
@@ -114,5 +126,11 @@ func renumber(ctx context.Context, out chan<- agent.Event, offset int) (chan age
 		}
 	}()
 
-	return in, func() { close(in); <-done }
+	return in, func() {
+		close(in)
+		<-done
+		if raised != nil {
+			panic(raised)
+		}
+	}
 }

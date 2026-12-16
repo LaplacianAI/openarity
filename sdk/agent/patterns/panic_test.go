@@ -3,6 +3,7 @@ package patterns
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -17,10 +18,7 @@ func TestAToolsPanicFailsItsRunWithTheToolsStack(t *testing.T) {
 	t.Parallel()
 
 	boom := concurrent("boom", func(context.Context) (string, error) { panic("tool broke") })
-	other := concurrent("other", func(context.Context) (string, error) {
-		time.Sleep(10 * time.Millisecond)
-		return "ok", nil
-	})
+	other := concurrent("other", func(context.Context) (string, error) { return "ok", nil })
 	for name, call := range map[string]agent.Message{
 		"alone":  askedFor("boom"),
 		"beside": askedFor("other", "boom"),
@@ -48,11 +46,12 @@ func TestAToolsPanicFailsItsRunWithTheToolsStack(t *testing.T) {
 
 // A planned run whose acting turn panics leaves nothing of its own running:
 // the goroutine that renumbers its events ends with it. Not parallel, so no
-// other test's plan is running.
+// other test's goroutines come and go meanwhile.
 func TestAPlanThatPanicsLeavesNoGoroutineBehind(t *testing.T) {
 	boom := concurrent("boom", func(context.Context) (string, error) { panic("tool broke") })
 	model := &fakeModel{turns: []turn{answered(text("1. Break.")), answered(askedFor("boom"))}}
 	events := make(chan agent.Event, 64)
+	before := runtime.NumGoroutine()
 
 	func() {
 		defer func() {
@@ -63,8 +62,35 @@ func TestAPlanThatPanicsLeavesNoGoroutineBehind(t *testing.T) {
 		_, _ = Plan().Run(t.Context(), agent.Input{Spec: planSpec(boom), Messages: ask("go"), Model: model, Events: events})
 	}()
 
-	buf := make([]byte, 1<<20)
-	if all := string(buf[:runtime.Stack(buf, true)]); strings.Contains(all, "patterns.renumber") {
-		t.Errorf("a renumbering goroutine outlived the plan:\n%s", all)
+	// A goroutine that has ended may take a moment to leave the count.
+	deadline := time.Now().Add(time.Second)
+	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
+	if n := runtime.NumGoroutine(); n > before {
+		t.Errorf("%d goroutines outlived the plan", n-before)
+	}
+}
+
+// An event that cannot be forwarded, a send on a closed channel, panics on the
+// renumbering goroutine. It is raised again where the turn is drained, on the
+// caller's goroutine, and the turn's later events never block meanwhile.
+func TestAPanicForwardingAnEventIsRaisedWhereTheTurnIsDrained(t *testing.T) {
+	t.Parallel()
+
+	out := make(chan agent.Event)
+	close(out)
+	in, drain := renumber(t.Context(), out, 2)
+	for range 100 { // more than the buffer holds
+		in <- agent.StepEvent{Step: 1}
+	}
+
+	defer func() {
+		p, ok := recover().(*agent.PanicError)
+		if !ok || !strings.Contains(fmt.Sprint(p.Value), "closed channel") {
+			t.Errorf("drain raised %v; want the closed channel's panic as a *agent.PanicError", p)
+		}
+	}()
+	drain()
+	t.Error("drain returned; want the forwarding goroutine's panic")
 }

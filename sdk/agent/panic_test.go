@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +63,73 @@ func TestAPanicInTheModelClientFailsTheRunAndNotTheProcess(t *testing.T) {
 	if err := run.Note("too late"); !errors.Is(err, ErrRunFinished) {
 		t.Errorf("Note() after the panic = %v; want ErrRunFinished", err)
 	}
+	if err := run.WrapUp("too late"); !errors.Is(err, ErrRunFinished) {
+		t.Errorf("WrapUp() after the panic = %v; want ErrRunFinished", err)
+	}
+}
+
+// exitingClient ends its goroutine under the run, as runtime.Goexit does.
+type exitingClient struct{ recordingClient }
+
+func (*exitingClient) Complete(context.Context, Request) (Response, error) {
+	runtime.Goexit()
+	return Response{}, nil
+}
+
+// A run whose goroutine is ended under it neither answered nor panicked:
+// Wait says so rather than returning an empty answer, and the run takes no
+// more steers.
+func TestARunWhoseGoroutineIsEndedSaysSo(t *testing.T) {
+	runner, err := New(func(Endpoint) (ModelClient, error) { return &exitingClient{}, nil }, &echoPattern{})
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+
+	run := runner.Start(t.Context(), Spec{Pattern: "echo", MaxSteps: 1}, nil, Endpoint{}, nil)
+	if _, err := run.Wait(); !errors.Is(err, ErrRunEnded) {
+		t.Errorf("Wait() = %v; want ErrRunEnded", err)
+	}
+	if err := run.Steer("too late"); !errors.Is(err, ErrRunFinished) {
+		t.Errorf("Steer() after the run ended = %v; want ErrRunFinished", err)
+	}
+}
+
+// panickingPattern is a pattern of the caller's own that panics.
+type panickingPattern struct{}
+
+func (panickingPattern) Name() PatternName { return "panicking" }
+
+func (panickingPattern) Run(context.Context, Input) (Result, error) { panic("pattern broke") }
+
+// A pattern that panics ends its run as a model client that panics does.
+func TestAPanicInThePatternFailsTheRun(t *testing.T) {
+	runner, err := New(func(Endpoint) (ModelClient, error) { return &recordingClient{}, nil }, panickingPattern{})
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+
+	_, err = runner.Run(t.Context(), Spec{Pattern: "panicking", MaxSteps: 1}, nil, Endpoint{}, nil)
+	var p *PanicError
+	if !errors.As(err, &p) || p.Value != "pattern broke" {
+		t.Errorf("Run() = %v; want the pattern's panic as a *PanicError", err)
+	}
+}
+
+// panic(nil) is a panic too: recover hands back a *runtime.PanicNilError,
+// and the run ends with it rather than reading as a success.
+func TestAPanicWithNilFailsTheRun(t *testing.T) {
+	client := panicking(nil)
+	close(client.letGo)
+	runner, err := New(func(Endpoint) (ModelClient, error) { return client, nil }, &echoPattern{})
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+
+	_, err = runner.Run(t.Context(), Spec{Pattern: "echo", MaxSteps: 1}, nil, Endpoint{}, nil)
+	var nilPanic *runtime.PanicNilError
+	if !errors.As(err, &nilPanic) {
+		t.Errorf("Run() = %v; want a *PanicError around a *runtime.PanicNilError", err)
+	}
 }
 
 // Runner.Run waits on Start, so it too returns a panic rather than raising it.
@@ -82,7 +150,7 @@ func TestRunReturnsAPanicAsAnError(t *testing.T) {
 // What a panicked run says is the panic, never its stack: the error is read
 // by people, the stack by a log.
 func TestAPanicErrorSaysThePanicAndNotWhere(t *testing.T) {
-	p := Panicked("index out of range")
+	p := NewPanicError("index out of range")
 	if got := p.Error(); got != "the run panicked: index out of range" {
 		t.Errorf("Error() = %q", got)
 	}
@@ -98,7 +166,7 @@ func TestAPanicErrorSaysThePanicAndNotWhere(t *testing.T) {
 // stack it was first raised on.
 func TestAPanicRaisedAgainKeepsItsFirstStack(t *testing.T) {
 	first := &PanicError{Value: "tool broke", Stack: []byte("the tool's own frames")}
-	if got := Panicked(first); got != first {
-		t.Errorf("Panicked() = %+v; want the PanicError as it was", got)
+	if got := NewPanicError(first); got != first {
+		t.Errorf("NewPanicError() = %+v; want the PanicError as it was", got)
 	}
 }

@@ -179,9 +179,8 @@ type outcome struct {
 // a time, each once a slot is free; a cancel starts no more, and the calls
 // not started are interrupted. A tool that panics on another goroutine panics
 // here, once the rest have ended, as an *agent.PanicError with the tool's own
-// stack; of several, the earliest call's. Whatever
-// ends it, it returns only once every call it started has ended, so no tool
-// runs on past its turn.
+// stack; of several, the earliest call's. Whatever ends it, it returns only
+// once every call it started has ended, so no tool runs on past its turn.
 func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.ToolCall) []outcome {
 	out := make([]outcome, len(batch))
 	if ctx.Err() != nil {
@@ -214,7 +213,7 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 			defer func() { <-slots }()
 			defer func() {
 				if p := recover(); p != nil {
-					panics[i] = agent.Panicked(p)
+					panics[i] = agent.NewPanicError(p)
 				} else if !ended {
 					// The tool's goroutine was ended under it, by
 					// runtime.Goexit: it answered nothing, and says so.

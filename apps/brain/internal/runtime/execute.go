@@ -399,6 +399,15 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 
 	var model string
 	output, summary, runErr := e.run(runCtx, row, l, stop, &model)
+	// A panic ended the run, not the worker. Logged now, however the run
+	// ends below, a cancel or a stop included: the log is the one place what
+	// it panicked with is kept, and it reads as none of the run's own errors.
+	var pe *agent.PanicError
+	crashed := errors.As(runErr, &pe)
+	if crashed {
+		e.logPanic(ctx, "Run panicked", row.ID, pe.Value, pe.Stack,
+			"team", row.TeamID, "agent", row.AgentName, "model", model)
+	}
 
 	stopBeat()
 	<-beating
@@ -411,7 +420,7 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 	if errors.Is(cause, ErrLostRun) {
 		return nil
 	}
-	if errors.Is(runErr, errNothingNew) && cause == nil {
+	if !crashed && errors.Is(runErr, errNothingNew) && cause == nil {
 		return e.parkForDelegates(ctx, row, l, outputOf(row), true)
 	}
 	status, failure := outcome(runErr, cause)
@@ -438,14 +447,7 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 			return e.parkForDelegates(ctx, row, l, output, false)
 		}
 	}
-	if status == "failed" {
-		// A panic ended the run, not the worker: its stack is kept here, the
-		// one place it is, as the run's error says only what the panic was.
-		var panicked *agent.PanicError
-		if errors.As(runErr, &panicked) {
-			e.logger.ErrorContext(ctx, "Run panicked", "run", row.ID, "team", row.TeamID,
-				"agent", row.AgentName, "panic", fmt.Sprint(panicked.Value), "stack", string(panicked.Stack))
-		}
+	if status == "failed" && !crashed {
 		// The model too: a provider's own words are never kept, so a model
 		// the gateway cannot route reads only as its status.
 		said, _ := clip(failure)
@@ -453,7 +455,7 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 			"run", row.ID, "team", row.TeamID, "agent", row.AgentName, "model", model, "error", said)
 	}
 	// MaxSteps is the run's own error, not a cause: a limit all the same.
-	limited := stopped(cause) || errors.Is(runErr, agent.ErrMaxSteps)
+	limited := stopped(cause) || (!crashed && errors.Is(runErr, agent.ErrMaxSteps))
 	switch {
 	case status == "succeeded":
 	case limited && summary != "":
@@ -936,7 +938,19 @@ func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string
 	}
 }
 
+// runPanicked is what a run that panicked is failed with: what it panicked
+// with is logged, never kept on the run, where people and its parent read it.
+const runPanicked = "the run stopped on an internal error"
+
+// logPanic logs what a run panicked with and where it was raised, the one
+// place either is kept.
+func (e *Executor) logPanic(ctx context.Context, msg string, run uuid.UUID, value any, stack []byte, attrs ...any) {
+	e.logger.ErrorContext(ctx, msg,
+		append([]any{"run", run, "panic", fmt.Sprint(value), "stack", string(stack)}, attrs...)...)
+}
+
 func outcome(runErr, cause error) (string, string) {
+	var crashed *agent.PanicError
 	var files *filesRefused
 	var unreachable *url.Error
 	var answered *agent.ModelError
@@ -947,6 +961,9 @@ func outcome(runErr, cause error) (string, string) {
 		return "failed", cause.Error()
 	case runErr == nil:
 		return "succeeded", ""
+	case errors.As(runErr, &crashed):
+		// First: Unwrap is what it panicked with, which may be any error.
+		return "failed", runPanicked
 	case errors.As(runErr, &files):
 		return "failed", files.Error()
 	case errors.As(runErr, &unreachable):

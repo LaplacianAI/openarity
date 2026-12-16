@@ -244,11 +244,16 @@ them taken before every request, after the steers, and each goes out as
 place in the transcript on every request after. Taking a note forgets it, so
 delivery is at most once, as a steer's is. `TakeNotes` may be called by more
 than one run at once; a session it does not know has no notes and no error,
-and one that fails hands over none. A `Session` of your own hands notes over by implementing
-`agent.NoteTakingSession`. The loop finds either by a type assertion, so a
-store that wraps another must forward `TakeNotes`, as it forwards `SaveFrom`:
+and one that fails hands over none. A `Session` of your own hands notes over
+by implementing `agent.NoteTakingSession`. The loop finds either by a type
+assertion, so a store that wraps another must forward `TakeNotes`, as it
+forwards `SaveFrom`:
 
 ```go
+type NoteTaking interface {
+	TakeNotes(ctx context.Context, session string) ([]string, error)
+}
+
 var _ agent.NoteTaking = (*MyStore)(nil)
 ```
 

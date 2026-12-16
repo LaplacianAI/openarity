@@ -1105,31 +1105,19 @@ func TestAFailedRunIsLoggedNamingItsModel(t *testing.T) {
 	}
 }
 
-// panickingModel is a model client that panics on every request.
-type panickingModel struct{}
+// panickingModel is a model client that panics with value on every request.
+type panickingModel struct{ value any }
 
-func (panickingModel) Complete(context.Context, agent.Request) (agent.Response, error) {
-	panic("model broke")
+func (m panickingModel) Complete(context.Context, agent.Request) (agent.Response, error) {
+	panic(m.value)
 }
 
-func (panickingModel) Stream(context.Context, agent.Request) (agent.Stream, error) {
-	panic("model broke")
+func (m panickingModel) Stream(context.Context, agent.Request) (agent.Stream, error) {
+	panic(m.value)
 }
 
-// A model client that panics fails its run, not the worker: the run ends
-// failed saying what the panic was, and the log keeps where it was raised.
-func TestARunWhoseModelPanicsFailsAndItsStackIsLogged(t *testing.T) {
-	f := newExecFixture(t, newScripted())
-	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return panickingModel{}, nil }, agent.Endpoint{})
-	var logged bytes.Buffer
-	f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
-
-	f.mustExecute(t)
-
-	r := f.row(t)
-	if want := "the run panicked: model broke"; r.Status != "failed" || deref(r.Error) != want {
-		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), want)
-	}
+// panicLine is the log's "Run panicked" line, or nil.
+func panicLine(logged *bytes.Buffer) map[string]any {
 	var line map[string]any
 	for _, raw := range bytes.Split(logged.Bytes(), []byte("\n")) {
 		var l map[string]any
@@ -1137,15 +1125,91 @@ func TestARunWhoseModelPanicsFailsAndItsStackIsLogged(t *testing.T) {
 			line = l
 		}
 	}
+	return line
+}
+
+// A model client that panics fails its run, not the worker: the run says only
+// that it stopped on an internal error, and the log alone keeps what it
+// panicked with and where.
+func TestARunWhoseModelPanicsFailsAndItsStackIsLogged(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return panickingModel{value: "model broke"}, nil }, agent.Endpoint{})
+	var logged bytes.Buffer
+	f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+
+	f.mustExecute(t)
+
+	r := f.row(t)
+	if r.Status != "failed" || deref(r.Error) != runPanicked {
+		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runPanicked)
+	}
+	line := panicLine(&logged)
 	if line == nil {
 		t.Fatalf("no Run panicked line in the log:\n%s", logged.String())
 	}
 	if line["level"] != "ERROR" || line["run"] != f.run.String() || line["panic"] != "model broke" ||
-		!strings.Contains(fmt.Sprint(line["stack"]), "execute_test.go") {
-		t.Errorf("logged %v; want an error naming the run, the panic and the frame that raised it", line)
+		line["agent"] != "triage" || !strings.Contains(fmt.Sprint(line["stack"]), "execute_test.go") {
+		t.Errorf("logged %v; want an error naming the run, the agent, the panic and the frame that raised it", line)
 	}
-	if strings.Contains(deref(r.Error), "goroutine") {
-		t.Errorf("the run's error carries the stack: %q", deref(r.Error))
+	if strings.Contains(logged.String(), `"msg":"Run failed"`) {
+		t.Errorf("the panic was logged twice, as Run failed too:\n%s", logged.String())
+	}
+}
+
+// A panic that carries one of the run's own errors is still a panic: the run
+// fails, rather than parking as one with nothing new to do would.
+func TestARunThatPanicsWithItsOwnErrorStillFails(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+		return panickingModel{value: errNothingNew}, nil
+	}, agent.Endpoint{})
+
+	f.mustExecute(t)
+
+	if r := f.row(t); r.Status != "failed" || deref(r.Error) != runPanicked {
+		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runPanicked)
+	}
+}
+
+// A tool that panics fails its run the same way, and the log keeps the tool's
+// own stack, not where the run raised it again.
+func TestARunWhoseToolPanicsFailsAndTheToolsStackIsLogged(t *testing.T) {
+	f := newExecFixture(t, newScripted(
+		callTool("g1", GraphToolName, `{"query":"who reconciles invoices","kinds":["agents"],"hops":1}`),
+		answer("ok", 1, 1)))
+	f.graph.onSearch = func() { panic("graph broke") }
+	var logged bytes.Buffer
+	f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+
+	f.mustExecute(t)
+
+	if r := f.row(t); r.Status != "failed" || deref(r.Error) != runPanicked {
+		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runPanicked)
+	}
+	line := panicLine(&logged)
+	if line == nil || line["panic"] != "graph broke" || !strings.Contains(fmt.Sprint(line["stack"]), "graphtool_test.go") {
+		t.Errorf("logged %v; want the tool's panic with the tool's stack", line)
+	}
+}
+
+// A panic fails the run with the same words whatever it panicked with: an
+// error it carries is never read as the run's own, so it neither leaks into
+// the run nor reads as a model, a file or a limit.
+func TestAPanickedRunIsFailedWithoutItsValue(t *testing.T) {
+	for name, value := range map[string]any{
+		"text":        "SELECT secret FROM vault",
+		"unreachable": &url.Error{Op: "Post", URL: "https://internal.example/v1", Err: errors.New("refused")},
+		"model":       &agent.ModelError{Status: 401},
+		"files":       &filesRefused{model: "m", err: errors.New("no")},
+		"max steps":   agent.ErrMaxSteps,
+		"nothing new": errNothingNew,
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, failure := outcome(agent.NewPanicError(value), nil)
+			if status != "failed" || failure != runPanicked {
+				t.Errorf("outcome = %s, %q; want failed, %q", status, failure, runPanicked)
+			}
+		})
 	}
 }
 

@@ -99,6 +99,10 @@ as `run.Note`'s does: word for word, with no `SteerEvent`, once, and at the same
 place in the transcript on every request after.
 
 ```go
+type NoteTaking interface {
+	TakeNotes(ctx context.Context, session string) ([]string, error)
+}
+
 var _ agent.NoteTaking = (*MyStore)(nil)
 ```
 

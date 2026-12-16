@@ -129,8 +129,7 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 			if p == nil {
 				return
 			}
-			e.logger.ErrorContext(runCtx, "A delegate in the background panicked",
-				"run", child.ID, "panic", p, "stack", string(debug.Stack()))
+			e.logPanic(runCtx, "A delegate in the background panicked", child.ID, p, debug.Stack())
 			if !held {
 				e.failPanicked(runCtx, child, l)
 			}
