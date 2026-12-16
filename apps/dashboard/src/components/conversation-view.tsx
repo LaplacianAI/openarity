@@ -446,13 +446,7 @@ function RunTurnView({
       <div data-answer className="max-w-[75ch] text-sm">
         {run.status === "waiting" ? (
           // What it told the person, in its own words, as it would say a reply.
-          <Markdown>
-            {run.waiting?.said.trim() ||
-              live ||
-              (run.waiting?.reason === "sandbox"
-                ? "Waiting for room in the sandbox."
-                : "Waiting for your answer.")}
-          </Markdown>
+          <Markdown>{run.waiting?.said.trim() || live || waitingFor(run.waiting?.reason)}</Markdown>
         ) : running ? (
           live ? (
             <p data-live className="whitespace-pre-wrap break-words">
@@ -780,6 +774,11 @@ function Handed({
       <Users aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="text-muted-foreground">Handed to</span>
       <span className="text-sm font-medium">{child.agent}</span>
+      {c.background[child.id] ? (
+        <span data-background className="text-muted-foreground">
+          in the background
+        </span>
+      ) : null}
       <StatusPill status={child.status} />
       {w.ms !== null && child.status !== "running" ? (
         <span className="text-muted-foreground tabular-nums">{duration(w.ms)}</span>
@@ -857,9 +856,23 @@ function questionState(status: Question["status"]): string {
 }
 
 /**
- * When the run a waiting message is left for reads it: a waiting run is held
- * up on a person, not mid-step.
+ * When the run a waiting message is left for reads it: one waiting for its
+ * delegates is woken by it, one held up on a person reads it when it
+ * resumes, and one at work when its current step ends.
  */
 function readsWhen(run: RunTurn): string {
-  return run.status === "waiting" ? "when it resumes" : "when its current step ends";
+  if (run.status !== "waiting") return "when its current step ends";
+  return run.waiting?.reason === "delegates" ? "now" : "when it resumes";
+}
+
+/** What a waiting run waits for, as it would say it, when it said nothing itself. */
+function waitingFor(reason: string | undefined): string {
+  switch (reason) {
+    case "delegates":
+      return "Waiting for its delegates in the background.";
+    case "sandbox":
+      return "Waiting for room in the sandbox.";
+    default:
+      return "Waiting for your answer.";
+  }
 }

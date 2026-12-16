@@ -478,6 +478,83 @@ describe("readerOf", () => {
   });
 });
 
+/** The parent's delegated frame, as the brain sends it: a custom frame. */
+const delegated = (child: string, background = true, name = "delegated"): SessionEvent => ({
+  kind: "other",
+  name: "custom",
+  data: { name, value: { call_id: "c1", agent: "billing", run_id: child, depth: 1, background } },
+});
+
+describe("fold: delegates in the background", () => {
+  it("marks a run its parent started in the background, before its own start arrives", () => {
+    const c = all(frames(started("r1", "hub"), delegated("r2"), started("r2", "billing", "r1")));
+    expect(c.background).toEqual({ r2: true });
+    expect(c.runs.r1?.children).toEqual(["r2"]);
+  });
+  it("marks none for a delegate held by its parent, another custom frame, or another kind", () => {
+    for (const e of [
+      delegated("r2", false),
+      delegated("r2", true, "reported"),
+      {
+        kind: "other",
+        name: "delegated",
+        data: { run_id: "r2", background: true },
+      } as SessionEvent,
+      { kind: "other", name: "custom", data: { name: "delegated", value: "r2" } } as SessionEvent,
+      {
+        kind: "other",
+        name: "a_newer_kind",
+        data: { name: "delegated", value: { run_id: "r2", background: true } },
+      } as SessionEvent,
+    ]) {
+      expect(all(frames(started("r1", "hub"), e)).background).toEqual({});
+    }
+  });
+  it("is the same conversation for a frame seen twice", () => {
+    const envs = frames(started("r1", "hub"), delegated("r2"));
+    const once = all(envs);
+    expect(all(envs, once)).toBe(once);
+  });
+});
+
+describe("readerOf: delegates in the background", () => {
+  const later = "2026-11-13T10:00:05Z";
+  it("stays with the parent of its one delegate in the background, which never reads a message", () => {
+    const envs = frames(started("r1", "hub"), delegated("r2"), started("r2", "billing", "r1"));
+    expect(readerOf(all(envs))?.agent).toBe("hub");
+  });
+  it("is the root parked for its delegate in the background, which a message wakes", () => {
+    const parked: SessionEvent = {
+      kind: "run_waiting",
+      data: { at: later, run_id: "r1", reason: "delegates" },
+    };
+    const c = all(
+      frames(started("r1", "hub"), delegated("r2"), started("r2", "billing", "r1"), parked),
+    );
+    expect(c.runs.r1?.status).toBe("waiting");
+    expect(readerOf(c)?.agent).toBe("hub");
+  });
+  it("counts a delegate in the background beside one held, as the brain does", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      delegated("r2"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r1", later),
+    );
+    expect(readerOf(all(envs))?.agent).toBe("hub");
+  });
+  it("goes down to a held delegate once the one in the background has ended", () => {
+    const envs = frames(
+      started("r1", "hub"),
+      delegated("r2"),
+      started("r2", "billing", "r1"),
+      started("r3", "ledger", "r1", later),
+      finished("r2", "refunded"),
+    );
+    expect(readerOf(all(envs))?.agent).toBe("ledger");
+  });
+});
+
 describe("atRest", () => {
   it("is at rest only when no top-level run works or waits", () => {
     expect(atRest(all(frames()))).toBe(true);

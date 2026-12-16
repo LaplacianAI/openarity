@@ -14,7 +14,11 @@ export function noAnswer(run: Run): string {
     case "running":
       return "Working on it…";
     case "waiting":
-      return "Waiting for a person's answer.";
+      return run.waiting_for === "delegates"
+        ? "Waiting for its delegates in the background."
+        : run.waiting_for === "sandbox"
+          ? "Waiting for room in the sandbox."
+          : "Waiting for a person's answer.";
     case "failed":
       return run.error ? explainRunError(run.error).said : "It failed before answering.";
     case "cancelled":

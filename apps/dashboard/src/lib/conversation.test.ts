@@ -39,6 +39,16 @@ describe("noAnswer", () => {
     expect(said("failed")).toBe("It failed before answering.");
   });
 
+  it("says what a waiting run waits for, a person's answer when it does not say", () => {
+    expect(said("waiting", { waiting_for: "delegates" })).toBe(
+      "Waiting for its delegates in the background.",
+    );
+    expect(said("waiting", { waiting_for: "sandbox" })).toBe("Waiting for room in the sandbox.");
+    for (const extra of [{ waiting_for: "approval" as const }, { waiting_for: null }, {}]) {
+      expect(said("waiting", extra)).toBe("Waiting for a person's answer.");
+    }
+  });
+
   it("says a failure in the dashboard's words, not as stored", () => {
     expect(said("failed", { error: "the run exceeded its token budget of 20000" })).toBe(
       "It ran out of its token budget.",

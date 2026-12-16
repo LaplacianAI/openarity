@@ -141,6 +141,11 @@ export type Conversation = {
   choices: Record<string, Chosen>;
   /** Oldest first. A run handed work by another is in its parent, not here. */
   order: Entry[];
+  /**
+   * The runs started in the background, by id: their parent's delegated
+   * frame says so, usually before the run's own start.
+   */
+  background: Record<string, true>;
 };
 
 export const empty: Conversation = {
@@ -150,6 +155,7 @@ export const empty: Conversation = {
   requests: {},
   choices: {},
   order: [],
+  background: {},
 };
 
 export function fold(c: Conversation, env: SessionEnvelope): Conversation {
@@ -436,9 +442,30 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
         error: d.error ?? "",
       }));
     }
-    case "other":
-      return next;
+    case "other": {
+      const started = backgroundRun(env.name, env.data);
+      return started && !c.background[started]
+        ? { ...next, background: { ...c.background, [started]: true } }
+        : next;
+    }
   }
+}
+
+/**
+ * The run a frame says was started in the background: a custom `delegated`
+ * frame with `background: true`, which the brain writes on the parent as it
+ * starts the delegate. Null for any other frame.
+ */
+function backgroundRun(kind: string, data: unknown): string | null {
+  if (kind !== "custom" || !isRecord(data) || data.name !== "delegated") return null;
+  const v = data.value;
+  return isRecord(v) && v.background === true && typeof v.run_id === "string" && v.run_id !== ""
+    ? v.run_id
+    : null;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
 /** A run that carries on after being answered is running again. */
@@ -557,7 +584,9 @@ export function questionsIn(c: Conversation, run: RunTurn): Question[] {
  * conversation's newest top-level run that is running or waiting
  * (ActiveSessionRun in runs.sql), then down its tree while a run has exactly
  * one running child (SteerTree): delegates running side by side leave it with
- * their parent, which reads it once they have all reported. None when no
+ * their parent, which reads it once they have all reported, and a delegate in
+ * the background is never one to read it: its parent reads it now, as one
+ * parked for it is woken by it. None when no
  * top-level run is at work. A message is handed up when its run ends unread,
  * so this names the run that reads it until then.
  *
@@ -584,7 +613,8 @@ export function readerOf(c: Conversation): RunTurn | undefined {
     const running = Object.values(c.runs).filter(
       (r) => r.parent === parentId && r.status === "running",
     );
-    if (running.length !== 1) break;
+    // Counted as the brain counts, background or not; never walked into one.
+    if (running.length !== 1 || (running[0] && c.background[running[0].id])) break;
     reader = running[0];
   }
   return reader;

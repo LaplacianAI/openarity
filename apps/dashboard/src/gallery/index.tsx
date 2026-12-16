@@ -170,6 +170,93 @@ function runningRun(): { run: Run; events: RunEvent[] } {
   return { run, events };
 }
 
+/**
+ * A root that handed work to the background: the call answered at once, a
+ * request its delegate put to the person through it, the root parked for its
+ * delegates, then the report read and the answer.
+ */
+function backgroundRun(): { run: Run; events: RunEvent[] } {
+  const started = new Date(Date.now() - 95_000).toISOString();
+  const child = "gallery-billing-run";
+  const run: Run = {
+    ...runningRun().run,
+    id: "gallery-root",
+    agent: "support-lead",
+    status: "running",
+    input: "Refund the duplicate charge on order 4411 and tell the customer.",
+    created_at: started,
+    started_at: started,
+  };
+  let seq = 0;
+  const e = (kind: string, data: unknown): RunEvent => ({ seq: ++seq, kind, data });
+  const usage = (input: number, output: number) =>
+    e("usage", {
+      model: "gemini-3.8-flash",
+      input_tokens: input,
+      output_tokens: output,
+      cached_input_tokens: 0,
+      spent: input + output,
+    });
+  const events = [
+    e("started", {
+      agent: "support-lead",
+      model: "gemini-3.8-flash",
+      pattern: "react",
+      tools: ["delegate", "mail__send"],
+      skills: [],
+    }),
+    e("step", { step: 1 }),
+    usage(1_210, 160),
+    e("tool_call", {
+      id: "c1",
+      name: "delegate",
+      arguments: JSON.stringify({
+        agent: "billing",
+        objective: "Refund the duplicate charge on order 4411 and say the refund id.",
+        background: true,
+      }),
+    }),
+    e("delegated", { call_id: "c1", agent: "billing", run_id: child, depth: 1, background: true }),
+    e("tool_result", {
+      id: "c1",
+      name: "delegate",
+      output: `billing is working on it in the background as run ${child}.`,
+      duration_ms: 38,
+    }),
+    e("approval_prompted", {
+      approval_id: "gallery-approval",
+      run: child,
+      agent: "billing",
+      tool: "stripe__refund",
+      code: "K7QM",
+    }),
+    e("waiting", {
+      reason: "delegates",
+      said: "Billing is refunding it now; I'll write to the customer once it's done.",
+    }),
+    e("reported", { run_id: child, agent: "billing", call_id: "c1" }),
+    e("step", { step: 2 }),
+    usage(1_640, 210),
+  ];
+  return { run, events };
+}
+
+function BackgroundRunDemo() {
+  const [{ run, events }] = useState(backgroundRun);
+  return (
+    <div className="max-w-3xl">
+      <RunView
+        teamId="gallery-team"
+        run={run}
+        canCancel
+        onChanged={() => {}}
+        events={events}
+        failed={null}
+      />
+    </div>
+  );
+}
+
 function RunDemo() {
   const [{ run, events }] = useState(runningRun);
   return (
@@ -523,6 +610,65 @@ const picture = new File(
   { type: "image/png" },
 );
 
+const backgroundTalk = conversationOf(
+  {
+    kind: "message",
+    data: {
+      at: AT(0),
+      id: "b1",
+      user_id: ME,
+      parts: [{ type: "text", text: "Refund the duplicate charge on order 4411." }],
+    },
+  },
+  { kind: "run_started", data: { at: AT(1), run_id: "rb", agent: "support-lead" } },
+  { kind: "message_consumed", data: { at: AT(1), run_id: "rb", message_ids: ["b1"] } },
+  { kind: "step_started", data: { at: AT(2), run_id: "rb", step: 1 } },
+  {
+    kind: "tool_call_chunk",
+    data: {
+      at: AT(2),
+      run_id: "rb",
+      tool_call_id: "c1",
+      name: "delegate",
+      arguments: '{"agent":"billing","background":true}',
+    },
+  },
+  {
+    kind: "other",
+    name: "custom",
+    data: {
+      name: "delegated",
+      value: { call_id: "c1", agent: "billing", run_id: "rbill", depth: 1, background: true },
+    },
+  },
+  {
+    kind: "run_started",
+    data: { at: AT(3), run_id: "rbill", agent: "billing", parent_run_id: "rb" },
+  },
+  {
+    kind: "tool_call_result",
+    data: {
+      at: AT(3),
+      run_id: "rb",
+      tool_call_id: "c1",
+      name: "delegate",
+      content: "billing is working on it in the background.",
+      duration_ms: 38,
+    },
+  },
+  { kind: "run_waiting", data: { at: AT(4), run_id: "rb", reason: "delegates", said: "" } },
+  {
+    kind: "message",
+    data: {
+      at: AT(9),
+      id: "b2",
+      user_id: ME,
+      parts: [{ type: "text", text: "Also email me the receipt." }],
+      state: "pending",
+    },
+  },
+);
+
 const people = {
   nameOf: (id: string) => (id === "user-ann" ? "ann@team.test" : null),
   me: ME,
@@ -538,6 +684,14 @@ function ConversationDemo() {
           rows={[]}
           people={people}
           files={{ open: () => {}, load: async () => picture }}
+        />
+      </State>
+      <State label="Waiting for its delegates: one in the background, a message read now">
+        <ConversationView
+          conversation={backgroundTalk}
+          sessionId="s-demo"
+          rows={[]}
+          people={people}
         />
       </State>
       <State label="Live: thinking open, a tool running, text as it is written, a message waiting">
@@ -1346,6 +1500,10 @@ export default function Gallery() {
 
       <Section title="Run">
         <RunDemo />
+      </Section>
+
+      <Section title="Run with work in the background">
+        <BackgroundRunDemo />
       </Section>
 
       <Section title="Script">

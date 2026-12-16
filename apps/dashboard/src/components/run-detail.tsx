@@ -336,7 +336,12 @@ export function RunView({
               </p>
             ) : null}
             {run.parent_run_id ? (
-              <ParentLink teamId={teamId} sessionId={run.session_id} parentId={run.parent_run_id} />
+              <ParentLink
+                teamId={teamId}
+                sessionId={run.session_id}
+                parentId={run.parent_run_id}
+                background={run.background === true}
+              />
             ) : null}
             {run.builder ? (
               <Link
@@ -500,15 +505,20 @@ function Answer({ text, partial = false }: { text: string; partial?: boolean }) 
   );
 }
 
-/** A delegate's run names the run that started it, read for its agent's name. */
+/**
+ * A delegate's run names the run that started it, read for its agent's name,
+ * and says when it was started to work on alone.
+ */
 function ParentLink({
   teamId,
   sessionId,
   parentId,
+  background,
 }: {
   teamId: string;
   sessionId: string;
   parentId: string;
+  background: boolean;
 }) {
   const parent = useQuery({
     queryKey: ["runs", teamId, parentId],
@@ -523,6 +533,7 @@ function ParentLink({
     >
       <ArrowUpLeft aria-hidden className="size-3" />
       delegated by {parent.data?.agent ?? "another run"}
+      {background ? " in the background" : null}
     </Link>
   );
 }
@@ -771,7 +782,11 @@ function TraceView({
           case "waiting":
             return (
               <Note key={key} kind="waiting">
-                {item.reason === "sandbox" ? (
+                {item.reason === "delegates" ? (
+                  <span className="font-medium text-foreground">
+                    Waiting for its delegates in the background
+                  </span>
+                ) : item.reason === "sandbox" ? (
                   <span className="font-medium text-foreground">
                     Waiting for room in the sandbox
                   </span>
@@ -787,6 +802,46 @@ function TraceView({
                 )}
                 {item.said ? (
                   <span className="mt-0.5 block whitespace-pre-wrap">{item.said}</span>
+                ) : null}
+              </Note>
+            );
+          case "reported":
+            return (
+              <Note key={key} kind="reported">
+                <span className="font-medium text-foreground">
+                  Read {item.report.agent || "a delegate"}'s report
+                </span>
+                , from its work in the background
+                {item.report.runId ? (
+                  <RunLink sessionId={sessionId} runId={item.report.runId}>
+                    Open its run
+                  </RunLink>
+                ) : null}
+              </Note>
+            );
+          case "prompted":
+            return (
+              <Note key={key} kind="approval_prompted" warn>
+                <span className="font-medium text-foreground">
+                  {item.prompt.agent || "A delegate"}, in the background, asked a person
+                </span>
+                {item.prompt.tool ? (
+                  <>
+                    {" "}
+                    before calling{" "}
+                    <span className="font-mono text-foreground">{item.prompt.tool}</span>
+                  </>
+                ) : null}
+                {item.prompt.code ? (
+                  <>
+                    , code <span className="font-mono text-foreground">{item.prompt.code}</span>
+                  </>
+                ) : null}
+                <span className="mt-0.5 block">It waits for the answer; this run carries on.</span>
+                {item.prompt.run ? (
+                  <RunLink sessionId={sessionId} runId={item.prompt.run}>
+                    Open its run
+                  </RunLink>
                 ) : null}
               </Note>
             );
@@ -935,6 +990,29 @@ export function skippedWords(what: string): string {
     default:
       return "A step was skipped";
   }
+}
+
+/** A link to another run of the session, on a note's own line. */
+function RunLink({
+  sessionId,
+  runId,
+  children,
+}: {
+  sessionId: string;
+  runId: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      to="/ui/sessions/$sessionId"
+      params={{ sessionId }}
+      search={{ tab: "runs", run: runId }}
+      className="mt-0.5 flex w-fit items-center gap-1 rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {children}
+      <ChevronRight aria-hidden className="size-3" />
+    </Link>
+  );
 }
 
 function Note({
@@ -1270,6 +1348,11 @@ function DelegateCard({
             <span data-target className="truncate text-sm font-medium">
               {target || "an agent it did not name"}
             </span>
+            {call.delegated?.background ? (
+              <span data-background className="text-xs text-muted-foreground">
+                in the background
+              </span>
+            ) : null}
             {report ? <RunStatus status={report.status} /> : null}
             {call.truncated ? <span className="text-xs text-muted-foreground">(cut)</span> : null}
           </div>
