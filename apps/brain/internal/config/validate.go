@@ -39,21 +39,28 @@ func checkHostPort(field, v string) error {
 }
 
 func checkURL(field, v string, schemes ...string) error {
-	url, err := url.Parse(v)
+	_, err := parseURL(field, v, schemes...)
+	return err
+}
+
+// parseURL is checkURL that keeps what it parsed, for a check that looks
+// further.
+func parseURL(field, v string, schemes ...string) (*url.URL, error) {
+	u, err := url.Parse(v)
 	if err != nil {
-		return fmt.Errorf("%s cannot be parsed as a URL — a password holding / ? # @ : or %% has to be "+
+		return nil, fmt.Errorf("%s cannot be parsed as a URL — a password holding / ? # @ : or %% has to be "+
 			"percent-encoded; the value is not repeated here, in case it carries one", field)
 	}
-	if url.Scheme == "" {
-		return fmt.Errorf("%s must have a scheme", field)
+	if u.Scheme == "" {
+		return nil, fmt.Errorf("%s must have a scheme", field)
 	}
-	if url.Host == "" {
-		return fmt.Errorf("%s must have a host", field)
+	if u.Host == "" {
+		return nil, fmt.Errorf("%s must have a host", field)
 	}
-	if !slices.Contains(schemes, url.Scheme) {
-		return fmt.Errorf("%s must have one of the following schemes: %v", field, schemes)
+	if !slices.Contains(schemes, u.Scheme) {
+		return nil, fmt.Errorf("%s must have one of the following schemes: %v", field, schemes)
 	}
-	return nil
+	return u, nil
 }
 
 // checkWebhookPublicURL allows the setting to be empty, which means the brain
@@ -64,10 +71,10 @@ func checkWebhookPublicURL(v string, env Environment) error {
 	if v == "" {
 		return nil
 	}
-	if err := checkURL("WEBHOOK_PUBLIC_URL", v, httpSchemes...); err != nil {
+	u, err := parseURL("WEBHOOK_PUBLIC_URL", v, httpSchemes...)
+	if err != nil {
 		return err
 	}
-	u, _ := url.Parse(v) // checkURL has just parsed it
 	switch {
 	case u.User != nil:
 		return errors.New("WEBHOOK_PUBLIC_URL holds a user or password, and every client is given it — take them out")
@@ -87,12 +94,9 @@ func checkPublicURL(v string) error {
 	if v == "" {
 		return nil
 	}
-	if err := checkURL("PUBLIC_URL", v, httpSchemes...); err != nil {
-		return err
-	}
-	u, err := url.Parse(v)
+	u, err := parseURL("PUBLIC_URL", v, httpSchemes...)
 	if err != nil {
-		return errors.New("PUBLIC_URL does not parse as a URL")
+		return err
 	}
 	if err := checkOriginHost("PUBLIC_URL", u); err != nil {
 		return err
@@ -119,12 +123,9 @@ func checkAppsOrigin(apps, public string) (string, error) {
 	if apps == "" {
 		return "", nil
 	}
-	if err := checkURL("APPS_ORIGIN", apps, httpSchemes...); err != nil {
-		return "", err
-	}
-	u, err := url.Parse(apps)
+	u, err := parseURL("APPS_ORIGIN", apps, httpSchemes...)
 	if err != nil {
-		return "", errors.New("APPS_ORIGIN does not parse as a URL")
+		return "", err
 	}
 	if err := checkOriginHost("APPS_ORIGIN", u); err != nil {
 		return "", err
@@ -164,17 +165,25 @@ func checkOriginHost(field string, u *url.URL) error {
 	return nil
 }
 
-// ParseOrigin is v's origin as a browser writes it: scheme and host in
-// lowercase, no default port, nothing after. A page's origin is compared
-// with its String exactly, so https://Openarity.example.com:443 must read
-// https://openarity.example.com. Its errors never repeat v.
+// ParseOrigin is v, an http or https origin, as a browser writes it:
+// scheme and host in lowercase, no default port, nothing after. A page's
+// origin is compared with its String exactly, so
+// https://Openarity.example.com:443 must read https://openarity.example.com.
+// Anything more than an origin is an error, never dropped; its errors never
+// repeat v.
 func ParseOrigin(v string) (*url.URL, error) {
 	u, err := url.Parse(v)
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, errors.New("does not parse as a URL")
-	}
-	if u.Hostname() == "" {
+	case !slices.Contains(httpSchemes, strings.ToLower(u.Scheme)):
+		return nil, errors.New("is not http or https")
+	case u.Hostname() == "":
 		return nil, errors.New("has no host name")
+	case u.User != nil:
+		return nil, errors.New("holds a user or password")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
+		return nil, errors.New("has a path, query or fragment, and an origin has none")
 	}
 	return originOf(u), nil
 }

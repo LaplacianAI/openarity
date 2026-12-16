@@ -220,12 +220,16 @@ func TestAnOriginIsCanonicalAsABrowserWritesIt(t *testing.T) {
 			t.Errorf("ParseOrigin(%q) = %v, %v; want %q", in, got, err, want)
 		}
 	}
-	// An error names what is wrong, never the value: it is logged.
-	for _, bad := range []string{"", "openarity.example.com", "https://%zz", "https://:443", "https://u:secret@%zz"} {
+	// Anything but an origin is an error, never dropped. An error names
+	// what is wrong, never the value or a part of it: it is logged.
+	for _, bad := range []string{
+		"", "openarity.example.com", "https://%zz", "https://:443", "https://u:secret@%zz", "https://u:secret@openarity.example.com",
+		"ftp://openarity.example.com", "https://openarity.example.com/secret", "https://openarity.example.com/?secret", "https://openarity.example.com/#secret",
+	} {
 		got, err := ParseOrigin(bad)
 		if err == nil {
 			t.Errorf("ParseOrigin(%q) = %v, want an error", bad, got)
-		} else if bad != "" && strings.Contains(err.Error(), bad) {
+		} else if bad != "" && strings.Contains(err.Error(), bad) || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "openarity") {
 			t.Errorf("ParseOrigin(%q) = %v, which repeats the value", bad, err)
 		}
 	}

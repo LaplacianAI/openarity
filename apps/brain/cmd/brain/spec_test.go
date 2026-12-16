@@ -15,7 +15,6 @@ import (
 
 	apispec "github.com/LaplacianAI/openarity/apps/brain/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/server"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
@@ -83,7 +82,7 @@ func routersFor(t *testing.T, cfg *config.Config) []server.Router {
 
 // bareRouters is newRouters with every dependency nil, and its error.
 func bareRouters(cfg *config.Config) ([]server.Router, error) {
-	return newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil)
+	return newRouters(cfg, discardLogger(), routerDeps{})
 }
 
 type patterned interface {

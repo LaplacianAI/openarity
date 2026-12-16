@@ -18,7 +18,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets/static"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -177,7 +176,7 @@ func mcpMux(t *testing.T, s *store.Store, d *recordingDiscoverer) *http.ServeMux
 	t.Helper()
 
 	cfg := &config.Config{Environment: config.EnvironmentDevelopment}
-	routers, err := newRouters(cfg, discardLogger(), s, nil, nil, nil, gateway.Registry{}, nil, nil, d, nil, nil, nil, nil, nil)
+	routers, err := newRouters(cfg, discardLogger(), routerDeps{dbStore: s, discoverer: d})
 	if err != nil {
 		t.Fatalf("newRouters: %v", err)
 	}

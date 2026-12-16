@@ -45,6 +45,7 @@ func declaredOf(q url.Values) declared {
 // more, so *.example.com, never *.com. (A public suffix of two labels,
 // such as *.co.uk, still passes: telling those apart needs the public
 // suffix list.) Nothing here can end a CSP directive or add one.
+// deployment/start-docker.sh holds HTTPS_APPS_HOST to the same label rule.
 const label = `[a-z0-9]([a-z0-9-]*[a-z0-9])?`
 
 var (

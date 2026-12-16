@@ -263,20 +263,38 @@ func TestAHeadOfTheProxyIsAnswered(t *testing.T) {
 // Every kind's domains at their limits, the longest a domain can be (a
 // wildcard and a port in it), encoded as url.Values encodes them (a
 // browser's URLSearchParams escapes less), fit under the cap, and each
-// kind keeps all of its own.
+// kind keeps all of its own and none of another's.
 func TestEveryDomainAtItsLimitFitsTheQuery(t *testing.T) {
 	t.Parallel()
-	domain := func(i int) string {
-		return fmt.Sprintf("https://*.d%02d", i) + strings.Repeat("a", 60) + "." + strings.Repeat("b", 63) + "." +
-			strings.Repeat("c", 63) + "." + strings.Repeat("e", 48) + ".com:65535"
+	// A name of 63-byte labels, its first naming the kind and the domain's
+	// number, padded to maxDomainBytes.
+	domain := func(kind string, i int) string {
+		head, tail := fmt.Sprintf("https://*.%s%02d", kind, i), ".com:65535"
+		var b strings.Builder
+		b.WriteString(head)
+		for n := len(head) - len("https://*."); b.Len()+len(tail) < maxDomainBytes; n++ {
+			if n == 63 {
+				b.WriteByte('.')
+				n = -1
+				continue
+			}
+			b.WriteByte('a')
+		}
+		return b.String() + tail
 	}
-	if n := len(domain(0)); n != maxDomainBytes {
-		t.Fatalf("the domain is %d bytes, want %d", n, maxDomainBytes)
+	kinds := map[string][]string{
+		"connect":  {"connect-src"},
+		"resource": {"script-src", "style-src", "img-src", "font-src", "media-src"},
+		"frame":    {"frame-src"},
+		"base":     {"base-uri"},
 	}
 	q := url.Values{}
-	for _, kind := range []string{"connect", "resource", "frame", "base"} {
+	for kind := range kinds {
+		if d := domain(kind, 0); len(d) != maxDomainBytes || !domainPattern.MatchString(d) {
+			t.Fatalf("%q is %d bytes or not a domain, want a domain of %d", d, len(d), maxDomainBytes)
+		}
 		for i := range maxDomains {
-			q.Add(kind, domain(i))
+			q.Add(kind, domain(kind, i))
 		}
 	}
 	encoded := q.Encode()
@@ -284,15 +302,33 @@ func TestEveryDomainAtItsLimitFitsTheQuery(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d for a %d-byte query, want 200", rec.Code, len(encoded))
 	}
-	kept := map[string]int{}
+	directives := map[string]string{}
 	for _, d := range strings.Split(rec.Header().Get("Content-Security-Policy"), "; ") {
 		name, sources, _ := strings.Cut(d, " ")
-		kept[name] = strings.Count(sources, "https://*.d")
+		directives[name] = sources
 	}
-	for _, name := range []string{"connect-src", "script-src", "style-src", "img-src", "font-src", "media-src", "frame-src", "base-uri"} {
-		if kept[name] != maxDomains {
-			t.Errorf("%s kept %d domains, want %d", name, kept[name], maxDomains)
+	for kind, names := range kinds {
+		for _, name := range names {
+			for other := range kinds {
+				want := 0
+				if other == kind {
+					want = maxDomains
+				}
+				if n := strings.Count(directives[name], "https://*."+other); n != want {
+					t.Errorf("%s holds %d of %s's domains, want %d", name, n, other, want)
+				}
+			}
 		}
+	}
+}
+
+// The pattern's groups are found by name: a group renamed and not here
+// would read the whole match, or panic.
+func TestTheDomainPatternNamesItsGroups(t *testing.T) {
+	t.Parallel()
+	m := domainPattern.FindStringSubmatch("wss://*.api.example.com:8443")
+	if schemeGroup <= 0 || hostGroup <= 0 || m[schemeGroup] != "wss" || m[hostGroup] != "api.example.com" {
+		t.Errorf("groups %d and %d read %q", schemeGroup, hostGroup, m)
 	}
 }
 

@@ -16,7 +16,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/skill/hub"
 )
 
@@ -57,7 +56,7 @@ func skillsMux(t *testing.T, importer *recordingImporter) *http.ServeMux {
 	t.Helper()
 
 	cfg := &config.Config{Environment: config.EnvironmentDevelopment}
-	routers, err := newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, importer, nil, nil, nil, nil, nil, nil)
+	routers, err := newRouters(cfg, discardLogger(), routerDeps{importer: importer})
 	if err != nil {
 		t.Fatalf("newRouters: %v", err)
 	}

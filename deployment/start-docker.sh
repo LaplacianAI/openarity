@@ -514,18 +514,25 @@ APPS_SITE_MARK="# Written by start-docker.sh from HTTPS_APPS_HOST in .env; rewri
 # which tells the apps host from the dashboard's by name.
 APPS_UPSTREAM="brain:21120"
 
-# Whether caddy/sites/apps.caddy is absent or this script's own: marked, or
-# the one site block a first version of this script wrote unmarked, for the
-# host it wrote into OPENARITY_APPS_ORIGIN beside it.
-apps_site_ours() {
+# The apps host's site block for the name $1, as this script writes it
+# below its mark.
+apps_site_block() {
+	printf '%s {\n\treverse_proxy %s\n}\n' "$1" "$APPS_UPSTREAM"
+}
+
+# Whether caddy/sites/apps.caddy carries this script's mark.
+apps_site_marked() {
+	[ "$(head -n 1 caddy/sites/apps.caddy)" = "$APPS_SITE_MARK" ]
+}
+
+# Whether caddy/sites/apps.caddy is, byte for byte, the block a first
+# version of this script wrote unmarked, for the name it wrote into
+# OPENARITY_APPS_ORIGIN beside it.
+apps_site_unmarked_ours() {
 	local written
 	written=$(env_value OPENARITY_APPS_ORIGIN || true)
 	written=${written#https://}
-	[ ! -f caddy/sites/apps.caddy ] ||
-		[ "$(head -n 1 caddy/sites/apps.caddy)" = "$APPS_SITE_MARK" ] ||
-		{ [ -n "$written" ] && awk -v host="$written" -v up="$APPS_UPSTREAM" \
-			'NR == 1 && $0 == host " {" { a = 1 } NR == 2 && $0 == "\treverse_proxy " up { b = 1 } NR == 3 && $0 == "}" { c = 1 }
-			END { exit !(NR == 3 && a && b && c) }' caddy/sites/apps.caddy; }
+	[ -n "$written" ] && apps_site_block "$written" | cmp -s - caddy/sites/apps.caddy
 }
 
 # Caddy, and a certificate for both names, before the issuer points at them.
@@ -745,11 +752,14 @@ if [ -n "$HTTPS_APPS_HOST" ]; then
 		[ "$HTTPS_APPS_HOST" != "$(printf '%s' "$other" | tr '[:upper:]' '[:lower:]')" ] ||
 			die "HTTPS_APPS_HOST is $HTTPS_APPS_HOST, which another name in .env already has. Apps need a name of their own."
 	done
-	apps_site_ours || die "caddy/sites/apps.caddy was not written by this script. Move it aside, or take HTTPS_APPS_HOST out of .env."
+	# An unmarked file is adopted only here, when the name is asked for: one
+	# left without it may be the operator's own, and is never deleted.
+	[ ! -f caddy/sites/apps.caddy ] || apps_site_marked || apps_site_unmarked_ours ||
+		die "caddy/sites/apps.caddy was not written by this script. Move it aside, or take HTTPS_APPS_HOST out of .env."
 	mkdir -p caddy/sites
-	printf '%s\n%s {\n\treverse_proxy %s\n}\n' "$APPS_SITE_MARK" "$HTTPS_APPS_HOST" "$APPS_UPSTREAM" > caddy/sites/apps.caddy
+	{ printf '%s\n' "$APPS_SITE_MARK"; apps_site_block "$HTTPS_APPS_HOST"; } > caddy/sites/apps.caddy
 	env_set OPENARITY_APPS_ORIGIN "https://$HTTPS_APPS_HOST"
-elif [ -f caddy/sites/apps.caddy ] && apps_site_ours; then
+elif [ -f caddy/sites/apps.caddy ] && apps_site_marked; then
 	rm -f caddy/sites/apps.caddy
 	env_set OPENARITY_APPS_ORIGIN ""
 elif [ -n "$HTTPS_HOST" ] && [ ! -f caddy/sites/apps.caddy ] && env_is_set OPENARITY_APPS_ORIGIN; then
