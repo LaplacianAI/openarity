@@ -40,10 +40,14 @@ WITH claimed AS (
 )
 SELECT c.id, c.team_id, c.channel_id, c.sender_ref, c.sender_name, c.session_ref, c.session_kind,
        c.in_reply_to, c.kind, c.attempts, ch.provider,
-       c.bot_id, own.id AS own_bot_id
+       sb.id AS bot_id
 FROM claimed c
 JOIN channels ch ON ch.id = c.channel_id
-LEFT JOIN bots own ON own.id = c.channel_id
+LEFT JOIN bots sb ON sb.id = (
+    SELECT b.id FROM bots b
+    WHERE b.channel_id = c.channel_id AND (b.id = c.bot_id OR b.id = c.channel_id)
+    ORDER BY b.id = c.channel_id
+    LIMIT 1)
 ORDER BY c.id
 `
 
@@ -68,15 +72,14 @@ type ClaimDueNoticesRow struct {
 	Attempts    int32
 	Provider    string
 	BotID       *uuid.UUID
-	OwnBotID    *uuid.UUID
 }
 
 // The notices due now, at most one per conversation: the oldest still pending,
 // so "you're in" never overtakes the "waiting" before it. A claim is a
 // committed lease, as for replies (replies.sql): attempts is the claim's own
 // number, and every mark below matches on it.
-// A notice goes out as the bot the sender wrote to, else as the channel's
-// own, as a reply does.
+// A notice goes out as the bot the sender wrote to when it is still a bot of
+// the notice's own channel, else as the channel's own, as a reply does.
 func (q *Queries) ClaimDueNotices(ctx context.Context, arg ClaimDueNoticesParams) ([]ClaimDueNoticesRow, error) {
 	rows, err := q.db.Query(ctx, claimDueNotices,
 		arg.LeaseSeconds,
@@ -105,7 +108,6 @@ func (q *Queries) ClaimDueNotices(ctx context.Context, arg ClaimDueNoticesParams
 			&i.Attempts,
 			&i.Provider,
 			&i.BotID,
-			&i.OwnBotID,
 		); err != nil {
 			return nil, err
 		}

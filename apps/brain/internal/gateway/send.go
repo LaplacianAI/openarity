@@ -19,7 +19,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
@@ -333,7 +332,7 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 	}
 	o := outgoing{
 		what: "reply", id: row.ID, attempts: row.Attempts, tries: tries, partsSent: row.PartsSent,
-		teamID: row.TeamID, channelID: row.ChannelID, botID: sendingBot(row.RunBotID, row.OwnBotID), provider: row.Provider,
+		teamID: row.TeamID, channelID: row.ChannelID, botID: row.BotID, provider: row.Provider,
 		load: s.fileOf(row),
 		build: func(creds Credentials, file *OutFile) ([]OutboundRequest, error) {
 			rp, ok := s.reg.Replier(row.Provider)
@@ -580,7 +579,7 @@ func (s *Sender) notice(row db.ClaimDueNoticesRow) outgoing {
 	at := db.NoticeSentParams{ID: row.ID, Attempts: row.Attempts}
 	return outgoing{
 		what: "notice", id: row.ID, attempts: row.Attempts, tries: replyAttempts,
-		teamID: row.TeamID, channelID: row.ChannelID, botID: sendingBot(row.BotID, row.OwnBotID), provider: row.Provider,
+		teamID: row.TeamID, channelID: row.ChannelID, botID: row.BotID, provider: row.Provider,
 		build: func(creds Credentials, _ *OutFile) ([]OutboundRequest, error) {
 			n, ok := s.reg.Notifier(row.Provider)
 			if !ok {
@@ -805,18 +804,8 @@ func (s *Sender) upload(ctx context.Context, o outgoing, creds Credentials, file
 	return fmt.Errorf("%w: the %s provider's upload took more than %d requests", ErrUnsendable, o.provider, maxUploadSteps)
 }
 
-// sendingBot is the bot a reply or a notice goes out as: the one its run
-// answered through or its sender wrote to, else the channel's own, the bot
-// with the channel's id; nil is a channel with no bot.
-func sendingBot(named, own *uuid.UUID) *uuid.UUID {
-	if named != nil {
-		return named
-	}
-	return own
-}
-
 func (s *Sender) credentials(ctx context.Context, o outgoing, keys []string) (Credentials, error) {
-	path := secrets.Path(o.teamID, secrets.KindChannel, SecretOwner(o.channelID, o.botID))
+	path := SecretPath(o.teamID, o.channelID, o.botID)
 	creds := make(Credentials, len(keys))
 	for _, key := range keys {
 		v, err := s.secrets.Get(ctx, path, key)

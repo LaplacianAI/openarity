@@ -21,6 +21,26 @@ type Questions interface {
 	RequeueAnswered(ctx context.Context, id uuid.UUID) (db.RequeueAnsweredRow, error)
 }
 
+// pendingQuestion is the question m answers: its agent's root's, when that
+// agent has a run at work (root), else, in a person's own chat, one their
+// schedules or watchers ask there. pgx.ErrNoRows is none.
+func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, error) {
+	if root != nil {
+		asked, err := q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
+			SessionID: s.ID, UserID: m.UserID, RootRunID: *root,
+		})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return asked, err
+		}
+	}
+	if s.ScheduleID != nil || s.WatcherID != nil || s.ProviderRef == nil {
+		return db.Question{}, pgx.ErrNoRows
+	}
+	return q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
+		ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,
+	})
+}
+
 // answerQuestion is a message that answers what a run asked its person: the
 // oldest question still waiting in this conversation for its sender, as a
 // run asks the person it runs for and nobody else in a group answers it, or, in a person's own
@@ -33,15 +53,7 @@ type Questions interface {
 // conversation as what they wrote, and no run takes it. false is no question
 // it answers.
 func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID, root *uuid.UUID) (outcome, bool, error) {
-	asked, err := db.Question{}, pgx.ErrNoRows
-	if root != nil {
-		asked, err = q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{SessionID: s.ID, UserID: m.UserID, RootRunID: *root})
-	}
-	if errors.Is(err, pgx.ErrNoRows) && s.ScheduleID == nil && s.WatcherID == nil && s.ProviderRef != nil {
-		asked, err = q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
-			ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,
-		})
-	}
+	asked, err := pendingQuestion(ctx, q, ch, s, m, root)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return outcome{}, false, nil

@@ -56,9 +56,10 @@ LIMIT 1
 `
 
 // The top-level run working in this conversation now, of any kind and any
-// agent's. The paths that start runs for a channel's or a trigger's
-// conversation ask this, not ActiveAgentRun, so those conversations have one
-// working at a time; POST /runs asks per agent. Read it while holding the
+// agent's. A trigger's conversation and a builder's ask this, not
+// ActiveAgentRun, so they have one working at a time; a channel's message
+// and POST /runs ask per agent, so two agents work in one conversation at
+// once. Read it while holding the
 // session's lock (EnsureSession or LockSession): every path that makes a
 // top-level run terminal takes that lock first, so what this returns cannot
 // finish, and no follow-up can appear, before the caller commits. A trigger's
@@ -435,32 +436,41 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (ClaimRunRow
 }
 
 const createChannelRun = `-- name: CreateChannelRun :one
+WITH pick AS (
+    SELECT t.id AS team_id, ss.builder, ch.provider, b.id AS bot_id,
+           -- The agent named for it: the conversation's, else its bot's. None
+           -- is the hub, its chosen agent or the built-in orchestrator.
+           coalesce(ss.agent_id, b.agent_id) AS named,
+           s.hub_agent_id
+    FROM teams t
+    JOIN sessions ss ON ss.id = $2::uuid
+    JOIN channels ch ON ch.id = ss.channel_id
+    LEFT JOIN bots b ON b.id = $6::uuid AND b.channel_id = ch.id
+    LEFT JOIN team_settings s ON s.team_id = t.id
+    WHERE t.id = $7::uuid
+      -- A bot named is one of this conversation's channel, or there is no run.
+      AND ($6::uuid IS NULL OR b.id IS NOT NULL)
+      AND ($5::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.id = $5::uuid AND m.session_id = $2::uuid))
+)
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
-SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
-       CASE WHEN ss.builder THEN NULL ELSE a.id END,
-       CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
+SELECT $1::uuid, p.team_id, $2::uuid, $1::uuid,
+       CASE WHEN p.builder THEN NULL ELSE a.id END,
+       CASE WHEN p.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
        $3::uuid, $4::text,
-       CASE WHEN ss.builder THEN NULL ELSE a.token_budget END,
-       NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder,
+       CASE WHEN p.builder THEN NULL ELSE a.token_budget END,
+       NOT p.builder AND p.named IS NULL, p.builder,
        $5::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
-       ch.provider <> 'dashboard',
+       p.provider <> 'dashboard',
        agent_transcript($2::uuid,
-                        CASE WHEN ss.builder THEN NULL ELSE a.id END,
-                        NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder),
-       -- The bot it answers through, only one of this conversation's channel.
-       b.id
-FROM teams t
-JOIN sessions ss ON ss.id = $2::uuid
-JOIN channels ch ON ch.id = ss.channel_id
-LEFT JOIN bots b ON b.id = $6::uuid AND b.channel_id = ch.id
-LEFT JOIN team_settings s ON s.team_id = t.id
-LEFT JOIN agents a ON a.id = coalesce(ss.agent_id, b.agent_id, s.hub_agent_id) AND a.team_id = t.id
-WHERE t.id = $7::uuid
-  AND ($5::uuid IS NULL OR EXISTS (
-        SELECT 1 FROM messages m
-        WHERE m.id = $5::uuid AND m.session_id = $2::uuid))
+                        CASE WHEN p.builder THEN NULL ELSE a.id END,
+                        NOT p.builder AND p.named IS NULL, p.builder),
+       p.bot_id
+FROM pick p
+LEFT JOIN agents a ON a.id = coalesce(p.named, p.hub_agent_id) AND a.team_id = p.team_id
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
@@ -485,9 +495,10 @@ type CreateChannelRunParams struct {
 //
 // Who answers: the agent the conversation was started with, else the agent
 // of the bot the message came in on (bot_id, a bot of this conversation's
-// channel), else the team's hub (its chosen agent, or the built-in
-// orchestrator), read in this statement as CreateHubRun reads it. Only the
-// last is a hub run. A builder conversation is the builder's.
+// channel, or no run at all), else the team's hub (its chosen agent, or the
+// built-in orchestrator), read in this statement as CreateHubRun reads it.
+// Only the last is a hub run; the gateway's answerer reads the same order to
+// find that agent's run at work. A builder conversation is the builder's.
 func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createChannelRun,
 		arg.ID,
@@ -544,9 +555,10 @@ func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunPara
 
 const createFollowUpRun = `-- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, transcript)
+                  token_budget, hub, builder, transcript, reply_to_channel, bot_id)
 SELECT $1::uuid, p.team_id, p.session_id, $1::uuid, p.agent_id, p.agent_name,
-       p.user_id, $2::text, p.token_budget, p.hub, p.builder, p.transcript
+       p.user_id, $2::text, p.token_budget, p.hub, p.builder, p.transcript,
+       p.reply_to_channel, p.bot_id
 FROM runs p
 WHERE p.id = $3::uuid
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
@@ -558,11 +570,13 @@ type CreateFollowUpRunParams struct {
 	After uuid.UUID
 }
 
-// A run started for steers that arrived too late for a run that was not a
-// channel's: the same kind of run, the same agent and budget, in the same
-// transcript. A channel's has CreateChannelRun, which also answers. It is
-// made as the run before it finishes, in that transaction, so the transcript
-// has no other working run for runs_one_writer to refuse it over.
+// A run started for steers that arrived too late for the run before it: the
+// same kind of run, the same agent and budget, in the same transcript,
+// answering where it answered and through the same bot. Copied, not chosen
+// again, so the steers sent to one agent are that agent's even if its bot
+// was given to another since. It is made as the run before it finishes, in
+// that transaction, so the transcript has no other working run for
+// runs_one_writer to refuse it over.
 func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createFollowUpRun, arg.ID, arg.Input, arg.After)
 	var i Run
@@ -2069,9 +2083,9 @@ type SteerTreeParams struct {
 // holds (ActiveSessionRun, ActiveAgentRun): the query checks neither its team
 // nor that it is a root, and given another run it steers below that run.
 // The dashboard names the run a waiting message is left for by this same
-// walk (readerOf, session-stream.ts), from the root a chat message is left
-// for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
-// which the dashboard does not tell apart. Keep the two in step. A
+// walk (readerOf, session-stream.ts), from the newest working root; a chat
+// message is left for its agent's (ActiveAgentRun), which is that root in a
+// dashboard conversation, as one agent answers it. Keep the two in step. A
 // background delegate is never steered: the walk stops at its parent, which
 // reads the message now, as its own delegate reads only its brief.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {

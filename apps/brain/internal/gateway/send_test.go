@@ -2158,60 +2158,65 @@ func TestWhereTheFirstPartLandedIsKept(t *testing.T) {
 	}
 }
 
-// A reply goes out with the secret of the bot its run answered through,
-// else of the channel's own bot, else, on a channel with no bot, of the
-// channel itself.
+// A reply goes out with the secret of the bot the claim chose (its run's,
+// else the channel's own: ClaimDueReplies picks, store tests pin which), and
+// with the channel's own on a channel with no bot.
 func TestAReplyGoesOutAsItsBot(t *testing.T) {
 	t.Parallel()
 
-	runs, own := uuid.New(), uuid.New()
+	bot := uuid.New()
 	for _, c := range []struct {
-		name     string
-		run, own *uuid.UUID
-		want     func(db.ClaimDueRepliesRow) uuid.UUID
+		name string
+		bot  *uuid.UUID
+		want func(db.ClaimDueRepliesRow) uuid.UUID
 	}{
-		{"its run's bot", &runs, &own, func(db.ClaimDueRepliesRow) uuid.UUID { return runs }},
-		{"the channel's own bot", nil, &own, func(db.ClaimDueRepliesRow) uuid.UUID { return own }},
-		{"a channel with no bot", nil, nil, func(r db.ClaimDueRepliesRow) uuid.UUID { return r.ChannelID }},
+		{"the bot chosen", &bot, func(db.ClaimDueRepliesRow) uuid.UUID { return bot }},
+		{"a channel with no bot", nil, func(r db.ClaimDueRepliesRow) uuid.UUID { return r.ChannelID }},
 	} {
-		s := newSending(t)
-		rcv := newReceiver(t, http.StatusAccepted)
-		row := due(rcv.URL+"/replies", 1)
-		row.RunBotID, row.OwnBotID = c.run, c.own
-		s.store.due = []db.ClaimDueRepliesRow{row}
-		if n, err := s.sender.Drain(t.Context()); err != nil || n != 1 {
-			t.Fatalf("%s: Drain = %d, %v; want 1 sent", c.name, n, err)
-		}
-		if want := secrets.Path(row.TeamID, secrets.KindChannel, c.want(row)); len(s.secrets.paths) != 1 || s.secrets.paths[0] != want {
-			t.Errorf("%s: read secrets at %v, want %s", c.name, s.secrets.paths, want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSending(t)
+			rcv := newReceiver(t, http.StatusAccepted)
+			row := due(rcv.URL+"/replies", 1)
+			row.BotID = c.bot
+			s.store.due = []db.ClaimDueRepliesRow{row}
+			if n, err := s.sender.Drain(t.Context()); err != nil || n != 1 {
+				t.Fatalf("Drain = %d, %v; want 1 sent", n, err)
+			}
+			if want := secrets.Path(row.TeamID, secrets.KindChannel, c.want(row)); len(s.secrets.paths) != 1 || s.secrets.paths[0] != want {
+				t.Errorf("read secrets at %v, want %s", s.secrets.paths, want)
+			}
+		})
 	}
 }
 
-// A notice goes out as the bot its sender wrote to, else as the channel's
-// own bot.
+// A notice goes out as the bot the claim chose (the one its sender wrote
+// to, else the channel's own), and as the channel on a channel with no bot.
 func TestANoticeGoesOutAsTheBotItsSenderWroteTo(t *testing.T) {
 	t.Parallel()
 
-	wrote, own := uuid.New(), uuid.New()
+	bot := uuid.New()
 	for _, c := range []struct {
-		name     string
-		bot, own *uuid.UUID
-		want     uuid.UUID
+		name string
+		bot  *uuid.UUID
+		want func(db.ClaimDueNoticesRow) uuid.UUID
 	}{
-		{"the bot written to", &wrote, &own, wrote},
-		{"the channel's own bot", nil, &own, own},
+		{"the bot chosen", &bot, func(db.ClaimDueNoticesRow) uuid.UUID { return bot }},
+		{"a channel with no bot", nil, func(r db.ClaimDueNoticesRow) uuid.UUID { return r.ChannelID }},
 	} {
-		rcv := newReceiver(t, http.StatusOK)
-		s := newSending(t, &noticer{url: rcv.URL})
-		row := waitingNotice(1)
-		row.BotID, row.OwnBotID = c.bot, c.own
-		s.store.notices = []db.ClaimDueNoticesRow{row}
-		if n, err := s.sender.Drain(t.Context()); err != nil || n != 1 {
-			t.Fatalf("%s: Drain = %d, %v, want 1", c.name, n, err)
-		}
-		if want := secrets.Path(row.TeamID, secrets.KindChannel, c.want); len(s.secrets.paths) != 1 || s.secrets.paths[0] != want {
-			t.Errorf("%s: read secrets at %v, want %s", c.name, s.secrets.paths, want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rcv := newReceiver(t, http.StatusOK)
+			s := newSending(t, &noticer{url: rcv.URL})
+			row := waitingNotice(1)
+			row.BotID = c.bot
+			s.store.notices = []db.ClaimDueNoticesRow{row}
+			if n, err := s.sender.Drain(t.Context()); err != nil || n != 1 {
+				t.Fatalf("Drain = %d, %v, want 1", n, err)
+			}
+			if want := secrets.Path(row.TeamID, secrets.KindChannel, c.want(row)); len(s.secrets.paths) != 1 || s.secrets.paths[0] != want {
+				t.Errorf("read secrets at %v, want %s", s.secrets.paths, want)
+			}
+		})
 	}
 }

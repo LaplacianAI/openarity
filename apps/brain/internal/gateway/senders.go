@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -86,15 +87,18 @@ func CleanName(raw string) string {
 	return cleaned
 }
 
-// SecretOwner is the id whose secret path holds the credentials a message
-// on channel goes out or comes in with: its bot's, a bot being one identity
-// with credentials of its own, else the channel's (custom), whose secrets
-// are its own.
-func SecretOwner(channel uuid.UUID, bot *uuid.UUID) uuid.UUID {
+// SecretPath is where the credentials a message on channel comes in or goes
+// out with are kept: at its bot's id, a bot being one identity with
+// credentials of its own, else at the channel's. A channel's own bot has the
+// channel's id, so a nil bot is that bot on a channel of a provider with bots,
+// and the channel itself on one without (custom), whose secrets are its own.
+// The one place the rule is written.
+func SecretPath(team, channel uuid.UUID, bot *uuid.UUID) string {
+	owner := channel
 	if bot != nil {
-		return *bot
+		owner = *bot
 	}
-	return channel
+	return secrets.Path(team, secrets.KindChannel, owner)
 }
 
 // HasBots is whether a channel of provider holds bots: every provider but
@@ -109,6 +113,15 @@ func HasBots(provider string) bool {
 type Target struct {
 	Channel db.Channel
 	Bot     *db.Bot
+}
+
+// BotID is the id of the bot the hook named; nil on a channel with no bots.
+func (t Target) BotID() *uuid.UUID {
+	if t.Bot == nil {
+		return nil
+	}
+	id := t.Bot.ID
+	return &id
 }
 
 // AnsweringOf is what a bot says about which messages ask it. A channel
@@ -133,12 +146,8 @@ func TellWaiting(ctx context.Context, s Senders, t Target, in Inbound) (int64, b
 	if !ch.NotifyStrangers || !addressed(AnsweringOf(t.Bot), in.Session.Kind, in) {
 		return 0, false, nil
 	}
-	var bot *uuid.UUID
-	if t.Bot != nil {
-		bot = &t.Bot.ID
-	}
 	id, err := s.NoteWaitingSender(ctx, db.NoteWaitingSenderParams{
-		BotID:       bot,
+		BotID:       t.BotID(),
 		TeamID:      ch.TeamID,
 		ChannelID:   ch.ID,
 		SenderRef:   in.Author.Ref,

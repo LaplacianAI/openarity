@@ -237,42 +237,53 @@ RETURNING id;
 --
 -- Who answers: the agent the conversation was started with, else the agent
 -- of the bot the message came in on (bot_id, a bot of this conversation's
--- channel), else the team's hub (its chosen agent, or the built-in
--- orchestrator), read in this statement as CreateHubRun reads it. Only the
--- last is a hub run. A builder conversation is the builder's.
+-- channel, or no run at all), else the team's hub (its chosen agent, or the
+-- built-in orchestrator), read in this statement as CreateHubRun reads it.
+-- Only the last is a hub run; the gateway's answerer reads the same order to
+-- find that agent's run at work. A builder conversation is the builder's.
 -- name: CreateChannelRun :one
+WITH pick AS (
+    SELECT t.id AS team_id, ss.builder, ch.provider, b.id AS bot_id,
+           -- The agent named for it: the conversation's, else its bot's. None
+           -- is the hub, its chosen agent or the built-in orchestrator.
+           coalesce(ss.agent_id, b.agent_id) AS named,
+           s.hub_agent_id
+    FROM teams t
+    JOIN sessions ss ON ss.id = sqlc.arg('session_id')::uuid
+    JOIN channels ch ON ch.id = ss.channel_id
+    LEFT JOIN bots b ON b.id = sqlc.narg('bot_id')::uuid AND b.channel_id = ch.id
+    LEFT JOIN team_settings s ON s.team_id = t.id
+    WHERE t.id = sqlc.arg('team_id')::uuid
+      -- A bot named is one of this conversation's channel, or there is no run.
+      AND (sqlc.narg('bot_id')::uuid IS NULL OR b.id IS NOT NULL)
+      AND (sqlc.narg('message_id')::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.id = sqlc.narg('message_id')::uuid AND m.session_id = sqlc.arg('session_id')::uuid))
+)
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
-SELECT sqlc.arg('id')::uuid, t.id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
-       CASE WHEN ss.builder THEN NULL ELSE a.id END,
-       CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
+SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
+       CASE WHEN p.builder THEN NULL ELSE a.id END,
+       CASE WHEN p.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
        sqlc.narg('user_id')::uuid, sqlc.arg('input')::text,
-       CASE WHEN ss.builder THEN NULL ELSE a.token_budget END,
-       NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder,
+       CASE WHEN p.builder THEN NULL ELSE a.token_budget END,
+       NOT p.builder AND p.named IS NULL, p.builder,
        sqlc.narg('message_id')::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
-       ch.provider <> 'dashboard',
+       p.provider <> 'dashboard',
        agent_transcript(sqlc.arg('session_id')::uuid,
-                        CASE WHEN ss.builder THEN NULL ELSE a.id END,
-                        NOT ss.builder AND ss.agent_id IS NULL AND b.agent_id IS NULL, ss.builder),
-       -- The bot it answers through, only one of this conversation's channel.
-       b.id
-FROM teams t
-JOIN sessions ss ON ss.id = sqlc.arg('session_id')::uuid
-JOIN channels ch ON ch.id = ss.channel_id
-LEFT JOIN bots b ON b.id = sqlc.narg('bot_id')::uuid AND b.channel_id = ch.id
-LEFT JOIN team_settings s ON s.team_id = t.id
-LEFT JOIN agents a ON a.id = coalesce(ss.agent_id, b.agent_id, s.hub_agent_id) AND a.team_id = t.id
-WHERE t.id = sqlc.arg('team_id')::uuid
-  AND (sqlc.narg('message_id')::uuid IS NULL OR EXISTS (
-        SELECT 1 FROM messages m
-        WHERE m.id = sqlc.narg('message_id')::uuid AND m.session_id = sqlc.arg('session_id')::uuid))
+                        CASE WHEN p.builder THEN NULL ELSE a.id END,
+                        NOT p.builder AND p.named IS NULL, p.builder),
+       p.bot_id
+FROM pick p
+LEFT JOIN agents a ON a.id = coalesce(p.named, p.hub_agent_id) AND a.team_id = p.team_id
 RETURNING *;
 
 -- The top-level run working in this conversation now, of any kind and any
--- agent's. The paths that start runs for a channel's or a trigger's
--- conversation ask this, not ActiveAgentRun, so those conversations have one
--- working at a time; POST /runs asks per agent. Read it while holding the
+-- agent's. A trigger's conversation and a builder's ask this, not
+-- ActiveAgentRun, so they have one working at a time; a channel's message
+-- and POST /runs ask per agent, so two agents work in one conversation at
+-- once. Read it while holding the
 -- session's lock (EnsureSession or LockSession): every path that makes a
 -- top-level run terminal takes that lock first, so what this returns cannot
 -- finish, and no follow-up can appear, before the caller commits. A trigger's
@@ -327,9 +338,9 @@ SELECT run_steer_key(r.transcript, r.id), sqlc.arg('text') FROM runs r WHERE r.i
 -- holds (ActiveSessionRun, ActiveAgentRun): the query checks neither its team
 -- nor that it is a root, and given another run it steers below that run.
 -- The dashboard names the run a waiting message is left for by this same
--- walk (readerOf, session-stream.ts), from the root a chat message is left
--- for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
--- which the dashboard does not tell apart. Keep the two in step. A
+-- walk (readerOf, session-stream.ts), from the newest working root; a chat
+-- message is left for its agent's (ActiveAgentRun), which is that root in a
+-- dashboard conversation, as one agent answers it. Keep the two in step. A
 -- background delegate is never steered: the walk stops at its parent, which
 -- reads the message now, as its own delegate reads only its brief.
 -- name: SteerTree :one
@@ -462,16 +473,19 @@ WITH gone AS (
 )
 SELECT text, created_at FROM gone ORDER BY id;
 
--- A run started for steers that arrived too late for a run that was not a
--- channel's: the same kind of run, the same agent and budget, in the same
--- transcript. A channel's has CreateChannelRun, which also answers. It is
--- made as the run before it finishes, in that transaction, so the transcript
--- has no other working run for runs_one_writer to refuse it over.
+-- A run started for steers that arrived too late for the run before it: the
+-- same kind of run, the same agent and budget, in the same transcript,
+-- answering where it answered and through the same bot. Copied, not chosen
+-- again, so the steers sent to one agent are that agent's even if its bot
+-- was given to another since. It is made as the run before it finishes, in
+-- that transaction, so the transcript has no other working run for
+-- runs_one_writer to refuse it over.
 -- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, transcript)
+                  token_budget, hub, builder, transcript, reply_to_channel, bot_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
-       p.user_id, sqlc.arg('input')::text, p.token_budget, p.hub, p.builder, p.transcript
+       p.user_id, sqlc.arg('input')::text, p.token_budget, p.hub, p.builder, p.transcript,
+       p.reply_to_channel, p.bot_id
 FROM runs p
 WHERE p.id = sqlc.arg('after')::uuid
 RETURNING *;

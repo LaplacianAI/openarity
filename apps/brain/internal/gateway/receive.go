@@ -69,7 +69,7 @@ func (r *Receiver) deliver(ctx context.Context, p Provider, t Target, msgs []Inb
 	a := AnsweringOf(t.Bot)
 	c := Channel{ID: t.Channel.ID, TeamID: t.Channel.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}
 	if t.Bot != nil {
-		c.BotID, c.AgentID = &t.Bot.ID, t.Bot.AgentID
+		c.BotID, c.AgentID = t.BotID(), t.Bot.AgentID
 	}
 	return r.sink.Deliver(ctx, c, deliveries)
 }

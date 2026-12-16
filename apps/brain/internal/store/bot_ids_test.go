@@ -53,6 +53,13 @@ func TestABotsSecretIsDestroyedWithIt(t *testing.T) {
 		t.Error("removing one bot queued its channel's path")
 	}
 
+	// The channel's own bot shares the channel's path: its going alone,
+	// the channel living on, queues nothing the channel still reads.
+	exec(t, s, `DELETE FROM bots WHERE id = $1`, c.bot.ID)
+	if tombstoned(c.channel.ID) {
+		t.Error("removing the channel's own bot queued the path the channel still reads")
+	}
+
 	third := c.addBot(t, s, &writer, "writer again")
 	exec(t, s, `DELETE FROM channels WHERE id = $1`, c.channel.ID)
 	if !tombstoned(c.channel.ID) || !tombstoned(third.ID) {
@@ -104,9 +111,138 @@ func TestANoticeAndAReplyNameTheirBot(t *testing.T) {
 		t.Fatalf("InsertReply: %v", err)
 	}
 	rows := claimReplies(t, s.Queries, 60)
-	if len(rows) != 1 || rows[0].RunBotID == nil || *rows[0].RunBotID != second.ID ||
-		rows[0].OwnBotID == nil || *rows[0].OwnBotID != c.bot.ID {
-		t.Errorf("claimed %+v; want the run's bot and the channel's own", rows)
+	if len(rows) != 1 || rows[0].BotID == nil || *rows[0].BotID != second.ID {
+		t.Errorf("claimed %+v; want it to go out as the run's bot", rows)
+	}
+}
+
+// A reply or a notice goes out only as a bot of its own channel: a run or a
+// notice naming another channel's bot, even the team's own, goes out as its
+// channel's own bot, never with that channel's credentials. A bot deleted
+// before its reply went leaves the reply to the channel's own bot, and the
+// notice naming it stays, naming none.
+func TestASendGoesOutAsABotOfItsOwnChannel(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform-bot-send").ID
+	writer := insertAgent(t, s, team, "writer")
+	c := newBotConversation(t, s, "bot-send", nil, team)
+	second := c.addBot(t, s, &writer, "writer")
+	elsewhere := newBotConversation(t, s, "bot-send-2", nil, team)
+
+	r, err := c.startRunOn(t, s, &second.ID, "hello")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	reply := func() db.ClaimDueRepliesRow {
+		t.Helper()
+		exec(t, s, `DELETE FROM replies WHERE run_id = $1`, r.ID)
+		if _, err := s.InsertReply(t.Context(), db.InsertReplyParams{RunID: r.ID, Kind: "answer", Text: "hi"}); err != nil {
+			t.Fatalf("InsertReply: %v", err)
+		}
+		var mine []db.ClaimDueRepliesRow
+		for _, row := range claimReplies(t, s.Queries, 60) {
+			if row.RunID == r.ID {
+				mine = append(mine, row)
+			}
+		}
+		if len(mine) != 1 {
+			t.Fatalf("claimed %d replies of the run, want 1", len(mine))
+		}
+		return mine[0]
+	}
+	notice := func() db.ClaimDueNoticesRow {
+		t.Helper()
+		for _, row := range claimNotices(t, s) {
+			if row.ChannelID == c.channel.ID {
+				return row
+			}
+		}
+		t.Fatal("the channel's notice was not claimed")
+		return db.ClaimDueNoticesRow{}
+	}
+	exec(t, s, `INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, session_ref, session_kind, in_reply_to, kind)
+		VALUES ($1, $2, $3, 'u-1', 'C-1', 'group', 'm-1', 'waiting')`, team, c.channel.ID, elsewhere.bot.ID)
+	exec(t, s, `UPDATE runs SET bot_id = $2 WHERE id = $1`, r.ID, elsewhere.bot.ID)
+
+	if got := reply().BotID; got == nil || *got != c.bot.ID {
+		t.Errorf("a reply of a run naming another channel's bot goes out as %v, want the channel's own %s", got, c.bot.ID)
+	}
+	if got := notice().BotID; got == nil || *got != c.bot.ID {
+		t.Errorf("a notice naming another channel's bot goes out as %v, want the channel's own %s", got, c.bot.ID)
+	}
+
+	exec(t, s, `UPDATE runs SET bot_id = $2 WHERE id = $1`, r.ID, second.ID)
+	exec(t, s, `UPDATE notices SET bot_id = $2, status = 'pending', next_attempt_at = now() WHERE channel_id = $1`, c.channel.ID, second.ID)
+	exec(t, s, `DELETE FROM bots WHERE id = $1`, second.ID)
+	if got := reply().BotID; got == nil || *got != c.bot.ID {
+		t.Errorf("a reply whose bot was deleted goes out as %v, want the channel's own %s", got, c.bot.ID)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM notices WHERE channel_id = $1 AND bot_id IS NULL`, c.channel.ID); n != 1 {
+		t.Errorf("%d notices left naming no bot after it went, want the one, kept", n)
+	}
+	if got := notice().BotID; got == nil || *got != c.bot.ID {
+		t.Errorf("a notice whose bot was deleted goes out as %v, want the channel's own %s", got, c.bot.ID)
+	}
+}
+
+// A sender let in is told so by the bot they wrote to, as they were told
+// they were waiting: a person who wrote to one bot may not be reachable by
+// another. A bot of another channel is never kept for them.
+func TestAnAdmittedNoticeGoesOutAsTheBotWrittenTo(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	for _, c := range []struct {
+		name    string
+		foreign bool
+		approve func(stranger) error
+	}{
+		{"approved", false, func(w stranger) error {
+			_, err := s.ApproveSender(t.Context(), db.ApproveSenderParams{
+				ChannelID: w.channel, SenderRef: w.ref, UserID: insertUser(t, s, "dev", "erik-"+uuid.NewString()),
+			})
+			return err
+		}},
+		{"approved as new", false, func(w stranger) error {
+			_, err := s.ApproveSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
+				ChannelID: w.channel, SenderRef: w.ref, Name: "Erik", Role: "member",
+			})
+			return err
+		}},
+		{"wrote to another channel's bot", true, func(w stranger) error {
+			_, err := s.ApproveSender(t.Context(), db.ApproveSenderParams{
+				ChannelID: w.channel, SenderRef: w.ref, UserID: insertUser(t, s, "dev", "erik-"+uuid.NewString()),
+			})
+			return err
+		}},
+	} {
+		team := mustCreate(t, s, "platform-admitted-"+uuid.NewString()[:8]).ID
+		ch := mustCreateChannel(t, s, team, "telegram", "bot")
+		record(t, s, ch.ID, "42", "Erik")
+		w := stranger{team: team, channel: ch.ID, ref: "42"}
+		bc := botConversation{conversation: conversation{team: w.team, channel: db.Channel{ID: w.channel}}}
+		bot := bc.addBot(t, s, new(insertAgent(t, s, w.team, "writer")), "writer").ID
+		if c.foreign {
+			bot = newBotConversation(t, s, "bot-admitted-"+uuid.NewString()[:8], nil, w.team).bot.ID
+		}
+		if _, err := s.NoteWaitingSender(t.Context(), db.NoteWaitingSenderParams{
+			TeamID: w.team, ChannelID: w.channel, SenderRef: w.ref,
+			SessionRef: "-100", SessionKind: "group", MessageRef: "-100:7", BotID: &bot,
+		}); err != nil {
+			t.Fatalf("%s: NoteWaitingSender: %v", c.name, err)
+		}
+		if err := c.approve(w); err != nil {
+			t.Fatalf("%s: approve: %v", c.name, err)
+		}
+		got := scalar[*uuid.UUID](t, s, `SELECT bot_id FROM notices WHERE channel_id = $1 AND kind = 'admitted'`, w.channel)
+		switch {
+		case c.foreign && got != nil:
+			t.Errorf("%s: the admitted notice names %v, want no bot (the channel's own)", c.name, got)
+		case !c.foreign && (got == nil || *got != bot):
+			t.Errorf("%s: the admitted notice names %v, want the bot written to, %s", c.name, got, bot)
+		}
 	}
 }
 
@@ -142,8 +278,8 @@ func TestEveryLiveBotIsListedToReconnect(t *testing.T) {
 	}
 }
 
-// Rolled back, the notice's bot and the bots' tombstone go; migrated again,
-// they come back.
+// Rolled back, the notice's and the waiting sender's bot and the bots'
+// tombstone go; migrated again, they come back.
 func TestBotsOfTheirOwnRollBack(t *testing.T) {
 	s := migrationStore(t)
 	p, err := s.provider()
@@ -157,6 +293,10 @@ func TestBotsOfTheirOwnRollBack(t *testing.T) {
 	if n := scalar[int](t, s, `SELECT count(*) FROM information_schema.columns
 		WHERE table_name = 'notices' AND column_name = 'bot_id'`); n != 0 {
 		t.Error("notices.bot_id is left after the rollback")
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM information_schema.columns
+		WHERE table_name = 'pending_senders' AND column_name = 'notice_bot_id'`); n != 0 {
+		t.Error("pending_senders.notice_bot_id is left after the rollback")
 	}
 	if n := scalar[int](t, s, `SELECT count(*) FROM pg_trigger WHERE tgname = 'bots_tombstone_deleted_secrets'`); n != 0 {
 		t.Error("the bots tombstone is left after the rollback")

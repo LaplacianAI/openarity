@@ -546,6 +546,7 @@ type PendingSender struct {
 	NoticeSessionRef  *string
 	NoticeSessionKind *string
 	NoticeMessageRef  *string
+	NoticeBotID       *uuid.UUID
 }
 
 type Permission struct {

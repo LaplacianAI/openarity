@@ -56,10 +56,13 @@ func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
 		t.Errorf("a channel with no word: %q, want the message alone", plain)
 	}
 
-	if _, err := s.Pool().Exec(t.Context(), `
-		UPDATE channels SET trigger_word = '@Fduv'
-		WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, row.SessionID); err != nil {
-		t.Fatal(err)
+	// The word is the channel's bot's, the one with the channel's id.
+	if tag, err := s.Pool().Exec(t.Context(), `
+		INSERT INTO bots (id, team_id, channel_id, name, trigger_word)
+		SELECT c.id, c.team_id, c.id, c.name, '@Fduv' FROM channels c
+		WHERE c.id = (SELECT channel_id FROM sessions WHERE id = $1)
+		ON CONFLICT (id) DO UPDATE SET trigger_word = EXCLUDED.trigger_word`, row.SessionID); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("giving the channel's bot its word: %v (%d rows)", err, tag.RowsAffected())
 	}
 	got, err := e.conversation(t.Context(), row)
 	if err != nil {
@@ -97,9 +100,11 @@ func TestAChannelRunIsCaughtUpAndADelegateIsNot(t *testing.T) {
 		`UPDATE runs SET created_at = clock_timestamp() WHERE id = $1`, row.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Pool().Exec(t.Context(), `
-		UPDATE channels SET trigger_word = '@Fduv' WHERE id = $1`, channel); err != nil {
-		t.Fatal(err)
+	if tag, err := s.Pool().Exec(t.Context(), `
+		INSERT INTO bots (id, team_id, channel_id, name, trigger_word)
+		SELECT c.id, c.team_id, c.id, c.name, '@Fduv' FROM channels c WHERE c.id = $1
+		ON CONFLICT (id) DO UPDATE SET trigger_word = EXCLUDED.trigger_word`, channel); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("giving the channel's bot its word: %v (%d rows)", err, tag.RowsAffected())
 	}
 
 	e := &Executor{store: s, logger: quietLogger()}

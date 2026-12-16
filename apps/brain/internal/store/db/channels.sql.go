@@ -189,7 +189,7 @@ func (q *Queries) ListChannelUsersOf(ctx context.Context, channelID uuid.UUID) (
 
 const listChannelsByTeam = `-- name: ListChannelsByTeam :many
 SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id,
-    b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
+    b.id AS bot_id, b.agent_id AS bot_agent_id, b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
     latest.last_message_at,
     (SELECT count(*) FROM sessions s
      WHERE s.channel_id = c.id
@@ -227,6 +227,8 @@ type ListChannelsByTeamParams struct {
 
 type ListChannelsByTeamRow struct {
 	Channel        Channel
+	BotID          *uuid.UUID
+	BotAgentID     *uuid.UUID
 	BotAnswersIn   *string
 	BotTriggerWord *string
 	LastMessageAt  *time.Time
@@ -267,6 +269,8 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 			&i.Channel.ReplyMode,
 			&i.Channel.AccountRef,
 			&i.Channel.DefaultAgentID,
+			&i.BotID,
+			&i.BotAgentID,
 			&i.BotAnswersIn,
 			&i.BotTriggerWord,
 			&i.LastMessageAt,
@@ -283,7 +287,7 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 }
 
 const listLiveBotsOf = `-- name: ListLiveBotsOf :many
-SELECT b.id, b.team_id, c.provider FROM bots b
+SELECT b.id, b.channel_id, b.team_id, c.provider FROM bots b
 JOIN channels c ON c.id = b.channel_id
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY($1::text[])
@@ -291,9 +295,10 @@ ORDER BY b.created_at, b.id
 `
 
 type ListLiveBotsOfRow struct {
-	ID       uuid.UUID
-	TeamID   uuid.UUID
-	Provider string
+	ID        uuid.UUID
+	ChannelID uuid.UUID
+	TeamID    uuid.UUID
+	Provider  string
 }
 
 // Every bot on a channel of these providers in a team not deleted, for
@@ -307,7 +312,12 @@ func (q *Queries) ListLiveBotsOf(ctx context.Context, providers []string) ([]Lis
 	var items []ListLiveBotsOfRow
 	for rows.Next() {
 		var i ListLiveBotsOfRow
-		if err := rows.Scan(&i.ID, &i.TeamID, &i.Provider); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChannelID,
+			&i.TeamID,
+			&i.Provider,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

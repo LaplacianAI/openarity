@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -79,6 +78,7 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 			return
 		}
 		channel := target.Channel
+		log := h.logger.With("channel_id", channel.ID, "bot_id", target.BotID())
 
 		creds, ok := h.credentials(w, r, p, target)
 		if !ok {
@@ -95,16 +95,16 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 		}
 
 		if err := p.Verify(req, creds); err != nil {
-			h.logger.Warn("gateway: signature rejected",
-				"channel_id", channel.ID, "provider", p.Name(), "error", err)
+			log.Warn("gateway: signature rejected",
+				"provider", p.Name(), "error", err)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 
 		result, err := p.Parse(req, creds)
 		if err != nil {
-			h.logger.Warn("gateway: parse failed",
-				"channel_id", channel.ID, "provider", p.Name(), "error", err)
+			log.Warn("gateway: parse failed",
+				"provider", p.Name(), "error", err)
 			ack(w, nil)
 			return
 		}
@@ -114,7 +114,7 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 		}
 		err = h.receiver.Receive(r.Context(), p, target, result.Messages, files)
 		if errors.Is(err, ErrTeamDeleted) {
-			h.logger.Info("gateway: delivery refused, the team is deleted", "channel_id", channel.ID)
+			log.Info("gateway: delivery refused, the team is deleted")
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -122,9 +122,9 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 			// A sender moved to another user meanwhile is expected: the
 			// retry finds who they are now.
 			if errors.Is(err, ErrSenderGone) {
-				h.logger.Info("gateway: delivery retried, the sender's user moved", "channel_id", channel.ID)
+				log.Info("gateway: delivery retried, the sender's user moved")
 			} else {
-				h.logger.Error("gateway: deliver", "channel_id", channel.ID, "error", err)
+				log.Error("gateway: deliver", "error", err)
 			}
 			http.Error(w, "try again", http.StatusInternalServerError)
 			return
@@ -187,7 +187,17 @@ func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Ta
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		channel, ok := h.channel(w, r, p, id)
-		return Target{Channel: channel}, ok
+		if !ok {
+			return Target{}, false
+		}
+		if HasBots(channel.Provider) {
+			// A provider with bots never has a channel without one: a fault,
+			// never a channel answering everything in the bot's place.
+			h.logger.Error("gateway: a channel has no bot", "channel_id", channel.ID, "provider", channel.Provider)
+			http.Error(w, "try again", http.StatusInternalServerError)
+			return Target{}, false
+		}
+		return Target{Channel: channel}, true
 	case err != nil:
 		h.logger.Error("gateway: read bot", "bot_id", id, "error", err)
 		http.Error(w, "try again", http.StatusInternalServerError)
@@ -204,18 +214,14 @@ func (h *handler) credentials(
 	w http.ResponseWriter, r *http.Request, p Provider, t Target,
 ) (Credentials, bool) {
 	channel := t.Channel
-	var bot *uuid.UUID
-	if t.Bot != nil {
-		bot = &t.Bot.ID
-	}
-	path := secrets.Path(channel.TeamID, secrets.KindChannel, SecretOwner(channel.ID, bot))
+	path := SecretPath(channel.TeamID, channel.ID, t.BotID())
 
 	creds := make(Credentials, len(p.Keys()))
 	for _, key := range p.Keys() {
 		value, err := h.secrets.Get(r.Context(), path, key)
 		if err != nil {
 			h.logger.Error("gateway: credential unavailable",
-				"channel_id", channel.ID, "key", key, "error", err)
+				"channel_id", channel.ID, "bot_id", t.BotID(), "key", key, "error", err)
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return nil, false
 		}

@@ -153,15 +153,13 @@ func (h *handler) sharing(w http.ResponseWriter, r *http.Request, row db.Channel
 		}
 		out.SharedWith[i] = sharer{ChannelID: o.ChannelID, TeamID: o.TeamID, Name: o.Name, TriggerWord: words[i], Editable: editable}
 	}
-	var own *string
-	switch bot, err := h.store.GetBot(r.Context(), row.ID); {
-	case err == nil:
-		own = bot.TriggerWord
-	case !errors.Is(err, pgx.ErrNoRows):
+	// A WhatsApp channel always has its own bot; one missing is a fault.
+	bot, err := h.store.GetBot(r.Context(), row.ID)
+	if err != nil {
 		api.Fail(w, h.logger, api.Caller(r), "failed to read the channel's bot", err)
 		return false
 	}
-	out.NeedsTriggerWord = !gateway.SharedAnswers(deref(own), words)
+	out.NeedsTriggerWord = !gateway.SharedAnswers(deref(bot.TriggerWord), words)
 	return true
 }
 

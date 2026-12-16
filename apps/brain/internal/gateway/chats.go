@@ -12,8 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
-
-	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 )
 
 // ErrCannot is a provider that has no way to do what was asked: it opens no
@@ -260,7 +258,9 @@ func (c *Chats) credentials(ctx context.Context, team, channel uuid.UUID, provid
 	if !ok {
 		return nil, fmt.Errorf("no %s provider is registered", provider)
 	}
-	path := secrets.Path(team, secrets.KindChannel, channel)
+	// A channel's own bot's: a list of chats and a reply to one are the
+	// channel's, made with the bot that has its id.
+	path := SecretPath(team, channel, nil)
 	creds := make(Credentials, len(p.Keys()))
 	for _, key := range p.Keys() {
 		v, err := c.secrets.Get(ctx, path, key)

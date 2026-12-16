@@ -847,9 +847,17 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   answers everything it is sent, as all of them did. A bot that cannot be
   read is a retry, never a message answered by the hub in its place.
   A run records the bot it answers through (`runs.bot_id`, nulled when the
-  bot goes, held to the run's team), so a run started for what arrived as it
-  finished goes through the same bot, to the same agent, in its transcript,
-  rather than falling to the hub. Deleting an agent a bot or a channel's
+  bot goes, held to the run's team). A run started for what arrived as one
+  finished is a copy of it (`CreateFollowUpRun`): the same agent, transcript
+  and bot, even if the bot was given to another agent since, so steers sent
+  to one agent stay that agent's. A bot named for a run that is not of the
+  conversation's channel starts no run, rather than one quietly the hub's.
+  A channel of a provider with bots and no bot row is a fault (a 500, a
+  retry), never a channel that answers everything; `answers_in` on a custom
+  channel is a 400, and the move refuses one set before it. The move locks
+  `channels` while it copies and drops, and a brain still on the old code
+  fails on channels from then until it is replaced: the release is deployed
+  as one step, migrations first, not rolled beside old brains. Deleting an agent a bot or a channel's
   default names stays refused by the database until the API that sets them
   maps that `23503` to a 409 naming the bots.
   Rejected: passing the agent id from Go into `CreateChannelRun`, which would
@@ -857,18 +865,40 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   which stops being one bot once a channel holds several.
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
-  secrets live at `teams/<team>/channels/<bot id>` (`gateway.SecretOwner`:
-  the bot's id, else, on a channel with no bot, the channel's). A hook's
-  path names a bot, looked up first; a channel with no bot (custom) is
-  looked up by its own id. A reply goes out as its run's bot, else as the
-  channel's own bot; a notice as the bot its sender wrote to
-  (`notices.bot_id`), else as the channel's own: so what is said in a chat
-  comes from the bot spoken to. Telegram's start-up `setWebhook` points each
-  bot at its own hook. A bot's delete queues its secret path for the purge,
-  as a channel's does (`bots_tombstone_deleted_secrets`); a channel's own bot
-  shares its path, queued once. Rejected: one secret per channel holding
-  every bot's keys, which a store that keeps a path as one secret could not
-  update for one bot without rewriting the others.
+  secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is
+  the one place that rule is written: the bot's id, else the channel's, which
+  is its own bot's path on a provider with bots and the channel's own
+  secrets on one without (custom). A hook's path names a bot, looked up
+  first; a channel with no bot (custom) is looked up by its own id.
+  - What is said in a chat comes from the bot spoken to. A reply goes out as
+    its run's bot, a notice as the bot its sender wrote to (`notices.bot_id`;
+    a waiting sender's is kept in `pending_senders.notice_bot_id`, so the
+    "you're in" goes out as the same bot as the "you're waiting"). The claim
+    chooses, in SQL: that bot while it is one of the message's own channel,
+    else the channel's own bot. A bot named of another channel, which
+    `NoteWaitingSender` already refuses to store (it stores NULL), is never
+    sent with: no message goes out with another channel's credentials.
+  - A bot deleted before its reply or notice went nulls the row's bot, and
+    the channel's own bot sends it: the answer still reaches the chat, from
+    the account's first bot, rather than being dropped as unsendable.
+  - Telegram's start-up `setWebhook` points each bot at its own hook.
+  - A bot's delete queues its secret path for the purge, as a channel's does
+    (`bots_tombstone_deleted_secrets`). The channel's own bot shares the
+    channel's path: its delete queues it only when the channel is going too,
+    never while the channel lives on and reads it.
+  - What acts for the channel rather than for one bot uses the channel's own
+    bot's credentials: listing a channel's chats and answering in one
+    (`gateway.Chats`), and the disconnect when a channel is deleted. A bot of
+    its own id goes with its channel, its secret purged and its hook refused
+    as unknown. Per-bot chats come with the API that adds bots (part C).
+  - `CreateBot` takes its id from the caller, which today is only
+    `CreateChannelWithBot`, giving the channel's id to its first bot. The API
+    that adds bots (part C) lets the database choose a later bot's id: an id
+    equal to another channel's would share that channel's hook and secret
+    path.
+  Rejected: one secret per channel holding every bot's keys, which a store
+  that keeps a path as one secret could not update for one bot without
+  rewriting the others.
 - **The dashboard is a channel.** Every team has one dashboard channel, made
   with the team and never deleted, and what a person types there is a message
   on it, delivered through the same inbox as a webhook's (`Inbox.DeliverOne`,

@@ -74,7 +74,7 @@ ORDER BY cs.user_id;
 -- as NULL; sessions_channel_recent_idx serves both reads.
 -- name: ListChannelsByTeam :many
 SELECT sqlc.embed(c),
-    b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
+    b.id AS bot_id, b.agent_id AS bot_agent_id, b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
     latest.last_message_at,
     (SELECT count(*) FROM sessions s
      WHERE s.channel_id = c.id
@@ -102,7 +102,7 @@ LIMIT sqlc.arg('page_size');
 -- Every bot on a channel of these providers in a team not deleted, for
 -- pointing each at its own hook again when the brain starts.
 -- name: ListLiveBotsOf :many
-SELECT b.id, b.team_id, c.provider FROM bots b
+SELECT b.id, b.channel_id, b.team_id, c.provider FROM bots b
 JOIN channels c ON c.id = b.channel_id
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY(sqlc.arg('providers')::text[])

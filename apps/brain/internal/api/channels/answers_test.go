@@ -200,3 +200,32 @@ func TestATriggerWordCanBeChangedAndTakenAway(t *testing.T) {
 		t.Errorf("a refused word = %d, left %v; want 400 and nothing changed", rec.Code, s.bot(ch.ID).TriggerWord)
 	}
 }
+
+// A custom channel has no bot and answers everything it is sent: answers_in
+// is refused on it, made or changed, and nothing is written.
+func TestACustomChannelTakesNoAnswersIn(t *testing.T) {
+	t.Parallel()
+
+	teamID := uuid.New()
+	s := &pairStore{fakeStore: &fakeStore{}}
+	rec := callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
+		http.MethodPost, "/teams/"+teamID.String()+"/channels",
+		`{"provider":"custom","name":"orders","answers_in":"direct"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "answers everything") {
+		t.Errorf("POST custom with answers_in = %d %q, want 400 saying it answers everything", rec.Code, rec.Body)
+	}
+	if len(s.created) != 0 {
+		t.Errorf("a refused channel was made: %+v", s.created)
+	}
+
+	ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "custom", Name: "orders"}
+	s = &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
+	rec = callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
+		http.MethodPatch, channelPath(teamID, ch.ID), `{"answers_in":"groups"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("PATCH custom with answers_in = %d %q, want 400", rec.Code, rec.Body)
+	}
+	if len(s.updates) != 0 {
+		t.Errorf("a refused change was written: %+v", s.updates)
+	}
+}

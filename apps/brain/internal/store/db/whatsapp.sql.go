@@ -76,7 +76,7 @@ JOIN bots b ON b.id = c.id
 WHERE a.channel_id = c.id
   AND (a.held_by = $1::text OR a.held_by IS NULL
        OR a.heartbeat_at < now() - make_interval(secs => $2::float8))
-RETURNING a.channel_id, c.team_id, c.notify_strangers, b.answers_in, b.trigger_word, b.agent_id,
+RETURNING a.channel_id, c.team_id, c.notify_strangers, b.id AS bot_id, b.answers_in, b.trigger_word, b.agent_id,
           a.state, a.jid, a.pair_seq, a.pair_seen, a.pair_method, a.pair_phone,
           -- The words of the other channels linked to this number, '' for one
           -- with none: every message reaches each, so the words decide which.
@@ -94,6 +94,7 @@ type LeaseWhatsAppAccountsRow struct {
 	ChannelID       uuid.UUID
 	TeamID          uuid.UUID
 	NotifyStrangers bool
+	BotID           uuid.UUID
 	AnswersIn       string
 	TriggerWord     *string
 	AgentID         *uuid.UUID
@@ -123,6 +124,7 @@ func (q *Queries) LeaseWhatsAppAccounts(ctx context.Context, arg LeaseWhatsAppAc
 			&i.ChannelID,
 			&i.TeamID,
 			&i.NotifyStrangers,
+			&i.BotID,
 			&i.AnswersIn,
 			&i.TriggerWord,
 			&i.AgentID,

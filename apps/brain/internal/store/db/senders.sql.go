@@ -24,8 +24,8 @@ WITH linked AS (
     -- the pending row the dequeue below deletes. "You're in" goes only to a
     -- sender who was told they were waiting, where they were told, and only
     -- while the channel still sends notices.
-    INSERT INTO notices (team_id, channel_id, sender_ref, sender_name, session_ref, session_kind, kind)
-    SELECT c.team_id, p.channel_id, p.sender_ref, p.sender_name,
+    INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, kind)
+    SELECT c.team_id, p.channel_id, p.notice_bot_id, p.sender_ref, p.sender_name,
            p.notice_session_ref, p.notice_session_kind, 'admitted'
     FROM pending_senders p
     JOIN channels c ON c.id = p.channel_id
@@ -112,8 +112,8 @@ WITH made AS (
        OR channel_senders.user_id IS NOT DISTINCT FROM $5::uuid
     RETURNING 1
 ), admitted AS (
-    INSERT INTO notices (team_id, channel_id, sender_ref, sender_name, session_ref, session_kind, kind)
-    SELECT c.team_id, p.channel_id, p.sender_ref, p.sender_name,
+    INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, kind)
+    SELECT c.team_id, p.channel_id, p.notice_bot_id, p.sender_ref, p.sender_name,
            p.notice_session_ref, p.notice_session_kind, 'admitted'
     FROM pending_senders p
     JOIN channels c ON c.id = p.channel_id
@@ -382,7 +382,7 @@ func (q *Queries) ListChannelSenders(ctx context.Context, arg ListChannelSenders
 }
 
 const listPendingSenders = `-- name: ListPendingSenders :many
-SELECT channel_id, sender_ref, sender_name, first_seen, last_seen, seen_count, notified_at, notice_session_ref, notice_session_kind, notice_message_ref FROM pending_senders
+SELECT channel_id, sender_ref, sender_name, first_seen, last_seen, seen_count, notified_at, notice_session_ref, notice_session_kind, notice_message_ref, notice_bot_id FROM pending_senders
 WHERE channel_id = $1
   AND (NOT $2::bool
    OR (first_seen, sender_ref) < ($3::timestamptz, $4::text))
@@ -424,6 +424,7 @@ func (q *Queries) ListPendingSenders(ctx context.Context, arg ListPendingSenders
 			&i.NoticeSessionRef,
 			&i.NoticeSessionKind,
 			&i.NoticeMessageRef,
+			&i.NoticeBotID,
 		); err != nil {
 			return nil, err
 		}
@@ -436,7 +437,7 @@ func (q *Queries) ListPendingSenders(ctx context.Context, arg ListPendingSenders
 }
 
 const listTeamPendingSenders = `-- name: ListTeamPendingSenders :many
-SELECT p.channel_id, p.sender_ref, p.sender_name, p.first_seen, p.last_seen, p.seen_count, p.notified_at, p.notice_session_ref, p.notice_session_kind, p.notice_message_ref, c.name AS channel_name, c.provider AS channel_provider
+SELECT p.channel_id, p.sender_ref, p.sender_name, p.first_seen, p.last_seen, p.seen_count, p.notified_at, p.notice_session_ref, p.notice_session_kind, p.notice_message_ref, p.notice_bot_id, c.name AS channel_name, c.provider AS channel_provider
 FROM pending_senders p
 JOIN channels c ON c.id = p.channel_id
 WHERE c.team_id = $1
@@ -494,6 +495,7 @@ func (q *Queries) ListTeamPendingSenders(ctx context.Context, arg ListTeamPendin
 			&i.PendingSender.NoticeSessionRef,
 			&i.PendingSender.NoticeSessionKind,
 			&i.PendingSender.NoticeMessageRef,
+			&i.PendingSender.NoticeBotID,
 			&i.ChannelName,
 			&i.ChannelProvider,
 		); err != nil {
@@ -511,30 +513,34 @@ const noteWaitingSender = `-- name: NoteWaitingSender :one
 WITH due AS (
     UPDATE pending_senders
     SET notified_at         = now(),
-        notice_session_ref  = $3::text,
-        notice_session_kind = $4::text,
-        notice_message_ref  = $5::text
+        notice_session_ref  = $2::text,
+        notice_session_kind = $3::text,
+        notice_message_ref  = $4::text,
+        -- The bot they wrote to, when it is this channel's; NULL otherwise,
+        -- and the notices go out as the channel's own bot.
+        notice_bot_id       = (SELECT b.id FROM bots b
+                               WHERE b.id = $5::uuid
+                                 AND b.channel_id = pending_senders.channel_id)
     WHERE channel_id = $6::uuid
       AND sender_ref = $7::text
       AND notified_at IS NULL
-    RETURNING channel_id, sender_ref, sender_name
+    RETURNING channel_id, sender_ref, sender_name, notice_bot_id
 )
 INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, in_reply_to, kind)
 SELECT $1::uuid, d.channel_id,
-       -- The bot they wrote to, when it is this channel's.
-       (SELECT b.id FROM bots b WHERE b.id = $2::uuid AND b.channel_id = d.channel_id),
+       d.notice_bot_id,
        d.sender_ref, d.sender_name,
-       $3::text, $4::text, $5::text, 'waiting'
+       $2::text, $3::text, $4::text, 'waiting'
 FROM due d
 RETURNING id
 `
 
 type NoteWaitingSenderParams struct {
 	TeamID      uuid.UUID
-	BotID       *uuid.UUID
 	SessionRef  string
 	SessionKind string
 	MessageRef  string
+	BotID       *uuid.UUID
 	ChannelID   uuid.UUID
 	SenderRef   string
 }
@@ -549,10 +555,10 @@ type NoteWaitingSenderParams struct {
 func (q *Queries) NoteWaitingSender(ctx context.Context, arg NoteWaitingSenderParams) (int64, error) {
 	row := q.db.QueryRow(ctx, noteWaitingSender,
 		arg.TeamID,
-		arg.BotID,
 		arg.SessionRef,
 		arg.SessionKind,
 		arg.MessageRef,
+		arg.BotID,
 		arg.ChannelID,
 		arg.SenderRef,
 	)

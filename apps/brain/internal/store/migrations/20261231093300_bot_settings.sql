@@ -1,5 +1,22 @@
 -- +goose Up
 SET LOCAL lock_timeout = '3s';
+-- No channel is made or changed between the copy and the drop: one made by a
+-- brain still on the old code would otherwise lose its settings.
+LOCK TABLE channels IN SHARE ROW EXCLUSIVE MODE;
+
+-- A custom or dashboard channel has no bot to keep its settings: refused
+-- rather than dropping one that is not the default. The API has refused them
+-- since this part.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM channels
+               WHERE provider IN ('custom', 'dashboard')
+                 AND (answers_in <> 'everywhere' OR trigger_word IS NOT NULL)) THEN
+        RAISE EXCEPTION 'a custom or dashboard channel has answers_in or trigger_word set, which it has no bot to keep; clear them first';
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- The gateway reads a bot's settings from bots now: copy them once more, for
 -- channels made since bots was filled and for settings changed since, then
@@ -23,15 +40,20 @@ ALTER TABLE channels
 
 -- +goose Down
 SET LOCAL lock_timeout = '3s';
+LOCK TABLE channels IN SHARE ROW EXCLUSIVE MODE;
 
 -- A channel takes its settings back from its one bot, the one with its id.
 -- Any other bot, a channel's second or one made with an id of its own, has
--- no channel to give its settings to: refused rather than losing it.
+-- no channel to give its settings to, nor has a bot's agent: refused rather
+-- than losing either.
 -- +goose StatementBegin
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM bots WHERE id <> channel_id) THEN
         RAISE EXCEPTION 'a channel holds a bot of its own id no longer; remove the extra bots first';
+    END IF;
+    IF EXISTS (SELECT 1 FROM bots WHERE agent_id IS NOT NULL) THEN
+        RAISE EXCEPTION 'a bot speaks for an agent, which channels cannot keep; clear bots.agent_id first';
     END IF;
 END $$;
 -- +goose StatementEnd

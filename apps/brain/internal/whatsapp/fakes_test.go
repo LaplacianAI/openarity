@@ -563,7 +563,7 @@ func (l *lockedBuffer) Write(p []byte) (int, error) {
 }
 
 func row(channel uuid.UUID, jid *types.JID) db.LeaseWhatsAppAccountsRow {
-	r := db.LeaseWhatsAppAccountsRow{ChannelID: channel, TeamID: uuid.New(), State: "unpaired"}
+	r := db.LeaseWhatsAppAccountsRow{ChannelID: channel, BotID: channel, TeamID: uuid.New(), State: "unpaired"}
 	if jid != nil {
 		// An account names its device by its own address: the number, and
 		// which of the number's devices it is.

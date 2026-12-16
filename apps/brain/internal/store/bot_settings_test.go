@@ -169,6 +169,11 @@ func TestBotSettingsRollBackIsRefusedForABotNotOfTheChannelsOwnID(t *testing.T) 
 			RETURNING id, team_id)
 			INSERT INTO bots (team_id, channel_id, agent_id, name) SELECT a.team_id, $1, a.id, 'second' FROM a`},
 		{"a bot of another id", `UPDATE bots SET id = gen_random_uuid() WHERE id = $1`},
+		{"a bot with an agent", `WITH a AS (
+			INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+			SELECT team_id, 'speaker', 'test/model', 1024, 'react', 5 FROM channels WHERE id = $1
+			RETURNING id)
+			UPDATE bots SET agent_id = (SELECT id FROM a) WHERE id = $1`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, ch := migrateToBeforeBotSettings(t)
@@ -183,8 +188,8 @@ func TestBotSettingsRollBackIsRefusedForABotNotOfTheChannelsOwnID(t *testing.T) 
 			bots := scalar[int](t, s, `SELECT count(*) FROM bots`)
 
 			_, err = p.DownTo(t.Context(), indexSessionAgents)
-			if err == nil || !strings.Contains(err.Error(), "remove the extra bots first") {
-				t.Fatalf("rolling back = %v, want a refusal naming the extra bots", err)
+			if err == nil || !strings.Contains(err.Error(), "first") {
+				t.Fatalf("rolling back = %v, want a refusal saying what to clear first", err)
 			}
 			if channelsHaveSettings(t, s) {
 				t.Error("the refused rollback gave channels its columns back")
@@ -196,5 +201,31 @@ func TestBotSettingsRollBackIsRefusedForABotNotOfTheChannelsOwnID(t *testing.T) 
 				t.Errorf("the schema is at %d after the refusal, want %d", v, botSettings)
 			}
 		})
+	}
+}
+
+// A custom or dashboard channel with a setting that is not the default has no
+// bot to keep it: the move is refused, and nothing changes.
+func TestBotSettingsAreRefusedForACustomChannelWithSettings(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), indexSessionAgents); err != nil {
+		t.Fatalf("UpTo(%d): %v", indexSessionAgents, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('platform') RETURNING id`)
+	exec(t, s, `INSERT INTO channels (team_id, provider, name, answers_in) VALUES ($1, 'custom', 'orders', 'direct')`, team)
+
+	_, err = p.UpTo(t.Context(), botSettings)
+	if err == nil || !strings.Contains(err.Error(), "clear them first") {
+		t.Fatalf("moving the settings = %v, want a refusal naming the custom channel's", err)
+	}
+	if !channelsHaveSettings(t, s) {
+		t.Error("the refused move dropped the columns")
+	}
+	if v := scalar[int64](t, s, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`); v != indexSessionAgents {
+		t.Errorf("the schema is at %d after the refusal, want %d", v, indexSessionAgents)
 	}
 }

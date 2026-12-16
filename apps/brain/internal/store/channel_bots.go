@@ -26,14 +26,18 @@ func (s *Store) CreateChannelWithBot(
 		arg := *bot
 		arg.ID, arg.TeamID, arg.ChannelID, arg.Name = out.ID, out.TeamID, out.ID, out.Name
 		b, err := q.CreateBot(ctx, arg)
+		if err != nil {
+			return err
+		}
 		made = &b
-		return err
+		return nil
 	})
 	return out, made, err
 }
 
-// UpdateChannelAndBot changes a channel and the bot of its id together. A
-// channel with no bot changes alone, and the bot it returns is nil.
+// UpdateChannelAndBot changes a channel and the bot of its id together; a
+// bot sent no change is read, not written. A channel with no bot changes
+// alone, and the bot it returns is nil.
 func (s *Store) UpdateChannelAndBot(
 	ctx context.Context, ch db.UpdateChannelParams, bot db.UpdateBotParams,
 ) (db.Channel, *db.Bot, error) {
@@ -55,7 +59,12 @@ func updateChannelAndBot(
 		return out, nil, err
 	}
 	bot.ID, bot.TeamID = out.ID, out.TeamID
-	b, err := q.UpdateBot(ctx, bot)
+	var b db.Bot
+	if bot.AnswersIn == nil && bot.TriggerWord == nil {
+		b, err = q.GetBot(ctx, out.ID)
+	} else {
+		b, err = q.UpdateBot(ctx, bot)
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return out, nil, nil

@@ -100,10 +100,9 @@ func TestABotsMessageIsAnsweredByItsAgent(t *testing.T) {
 	}
 }
 
-// Only a bot of the conversation's own channel names the agent: another
-// channel's bot, even the team's own, answers nothing here, and the run is
-// the hub's.
-func TestAnotherChannelsBotNamesNoAgent(t *testing.T) {
+// A bot named for a run is one of the conversation's own channel, or there
+// is no run: never one quietly answered by the hub in its place.
+func TestAnotherChannelsBotStartsNoRun(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
@@ -114,12 +113,11 @@ func TestAnotherChannelsBotNamesNoAgent(t *testing.T) {
 	here := newBotConversation(t, s, "bot-here", nil, team)
 	elsewhere := newBotConversation(t, s, "bot-elsewhere", &writer, team)
 
-	r, err := here.startRunOn(t, s, &elsewhere.bot.ID, "hello")
-	if err != nil {
-		t.Fatalf("CreateChannelRun: %v", err)
+	if _, err := here.startRunOn(t, s, &elsewhere.bot.ID, "hello"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("CreateChannelRun with another channel's bot: err = %v, want no run", err)
 	}
-	if !r.Hub || r.AgentID == nil || *r.AgentID != hub {
-		t.Errorf("run = hub %v agent %v; want the hub, not another channel's bot's agent", r.Hub, r.AgentID)
+	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE session_id = $1`, here.session.ID); n != 0 {
+		t.Errorf("%d runs started with another channel's bot, want none", n)
 	}
 }
 
@@ -260,11 +258,29 @@ func TestAFollowUpRunKeepsItsBot(t *testing.T) {
 			next.Hub, next.AgentID, next.BotID, next.Transcript)
 	}
 
-	// Deleting the bot nulls the runs that name it; their history stays.
+	// The bot given to another agent since: what came after the run is
+	// still the run's agent's, copied, not chosen again.
+	editor := insertAgent(t, s, team, "editor")
+	exec(t, s, `UPDATE bots SET agent_id = $2 WHERE id = $1`, c.bot.ID, editor)
+	running(t, s, followUp)
+	if err := s.AddSteer(t.Context(), db.AddSteerParams{RunID: followUp, Text: "Asha: one more"}); err != nil {
+		t.Fatalf("AddSteer: %v", err)
+	}
+	again := endChannelRun(t, s, followUp, "succeeded", "Done again.", "")
+	if then, err := s.GetRun(t.Context(), again); err != nil || then.AgentID == nil || *then.AgentID != writer {
+		t.Errorf("after the bot moved to another agent, the follow-up = %v, %v; want still writer's", then.AgentID, err)
+	}
+
+	// Deleting the bot nulls the runs that name it; their history stays. The
+	// bot goes from the agent it speaks for first, as the agent's own delete
+	// would be refused while it does.
 	exec(t, s, `UPDATE bots SET agent_id = NULL WHERE id = $1`, c.bot.ID)
 	exec(t, s, `DELETE FROM bots WHERE id = $1`, c.bot.ID)
-	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE id IN ($1, $2) AND bot_id IS NULL`, r.ID, followUp); n != 2 {
-		t.Errorf("%d of the two runs lost their bot when it went, want both", n)
+	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE session_id = $1 AND bot_id IS NOT NULL`, c.session.ID); n != 0 {
+		t.Errorf("%d runs still name the deleted bot; want every one nulled", n)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE session_id = $1`, c.session.ID); n != 3 {
+		t.Errorf("%d runs left after the bot went; want all three kept", n)
 	}
 }
 
@@ -287,8 +303,8 @@ func TestARunsBotIsOfItsOwnTeam(t *testing.T) {
 	}
 }
 
-// A team's delete takes its bots, its channels' default agents and its
-// conversations' agents together.
+// A team's delete takes its bots, its channels and conversations naming its
+// agents, and the agents, together: no key between them refuses it.
 func TestATeamGoesWithItsBotsAndAgents(t *testing.T) {
 	t.Parallel()
 
