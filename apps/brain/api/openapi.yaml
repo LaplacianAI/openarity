@@ -6142,6 +6142,14 @@ components:
             client sends the one it already holds in its own environment.
         oidc:
           $ref: "#/components/schemas/OIDCConfig"
+        apps_origin:
+          type: string
+          description: |
+            The origin the dashboard frames MCP Apps' pages from, a host of
+            its own that serves the apps' proxy page at `/proxy` and nothing
+            else. Absent when apps are off, and a tool's words stand in for
+            its page.
+          examples: ["https://apps.openarity.example.com"]
 
     OIDCConfig:
       type: object

@@ -15,7 +15,7 @@ import (
 
 	apispec "github.com/LaplacianAI/openarity/apps/brain/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/server"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -54,6 +54,37 @@ var publicRoutes = []string{"GET /auth/config", "GET /oauth/mcp/callback"}
 // entire surface — "GET /ui/" is a subtree match covering every asset.
 var uiRoutes = []string{"GET /{$}", "GET /ui", "GET /ui/"}
 
+// appsHost is the apps host withApps turns on.
+const appsHost = "apps.example.com"
+
+// appsRoutes is the apps host's, served with APPS_ORIGIN set (withApps),
+// public because a browser frames it holding no token, and in no spec: it
+// is a page on a host of its own, not an operation of the API.
+var appsRoutes = []string{"GET " + appsHost + "/proxy", appsHost + "/"}
+
+// withApps is cfg with apps on, so every check here sees the apps host too.
+func withApps(cfg *config.Config) *config.Config {
+	cfg.AppsOrigin = "https://" + appsHost
+	cfg.PublicURL = "https://openarity.example.com"
+	return cfg
+}
+
+// routersFor is newRouters with every dependency nil: these tests read the
+// routing table, and serve nothing.
+func routersFor(t *testing.T, cfg *config.Config) []server.Router {
+	t.Helper()
+	routers, err := bareRouters(cfg)
+	if err != nil {
+		t.Fatalf("newRouters: %v", err)
+	}
+	return routers
+}
+
+// bareRouters is newRouters with every dependency nil, and its error.
+func bareRouters(cfg *config.Config) ([]server.Router, error) {
+	return newRouters(cfg, discardLogger(), routerDeps{})
+}
+
 type patterned interface {
 	Patterns() []string
 }
@@ -68,10 +99,10 @@ func discardLogger() *slog.Logger {
 func servedRoutes(t *testing.T, environment config.Environment) []string {
 	t.Helper()
 
-	cfg := &config.Config{Environment: environment}
+	cfg := withApps(&config.Config{Environment: environment})
 
 	routes := slices.Clone(probeRoutes)
-	for _, r := range newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil) {
+	for _, r := range routersFor(t, cfg) {
 		p, ok := r.(patterned)
 		if !ok {
 			t.Fatalf("%T does not expose Patterns, so it cannot be checked against the spec", r)
@@ -134,7 +165,7 @@ func TestEveryRouteIsInTheSpec(t *testing.T) {
 	described := specRoutes(t)
 
 	for _, route := range served {
-		if slices.Contains(uiRoutes, route) {
+		if slices.Contains(uiRoutes, route) || slices.Contains(appsRoutes, route) {
 			continue
 		}
 		if !slices.Contains(described, route) {
@@ -157,7 +188,7 @@ func TestTheContractTestHasSomethingToCompare(t *testing.T) {
 	if len(served) <= len(probeRoutes) {
 		t.Fatalf("only the probes are served (%v) — newRouters returned nothing", served)
 	}
-	if len(specRoutes(t)) < len(served)-len(uiRoutes) {
+	if len(specRoutes(t)) < len(served)-len(uiRoutes)-len(appsRoutes) {
 		t.Error("the spec describes fewer operations than are served")
 	}
 }
@@ -223,10 +254,10 @@ func TestOnlyDevelopmentGetsTheDocs(t *testing.T) {
 func TestOnlyDeclaredRoutesArePublic(t *testing.T) {
 	t.Parallel()
 
-	cfg := &config.Config{Environment: config.EnvironmentDevelopment}
-	allowed := slices.Concat(devOnlyRoutes, publicRoutes, uiRoutes)
+	cfg := withApps(&config.Config{Environment: config.EnvironmentDevelopment})
+	allowed := slices.Concat(devOnlyRoutes, publicRoutes, uiRoutes, appsRoutes)
 
-	for _, r := range newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil) {
+	for _, r := range routersFor(t, cfg) {
 		if !r.Public() {
 			continue
 		}
@@ -270,8 +301,8 @@ func TestAuthConfigIsServedInEveryEnvironment(t *testing.T) {
 func TestEveryRouterExposesItsPatterns(t *testing.T) {
 	t.Parallel()
 
-	cfg := &config.Config{Environment: config.EnvironmentDevelopment}
-	routers := newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil)
+	cfg := withApps(&config.Config{Environment: config.EnvironmentDevelopment})
+	routers := routersFor(t, cfg)
 
 	if len(routers) == 0 {
 		t.Fatal("newRouters returned nothing")

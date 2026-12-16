@@ -2573,6 +2573,15 @@ type AttachmentPage struct {
 
 // AuthConfig defines model for AuthConfig.
 type AuthConfig struct {
+	// AppsOrigin The origin the dashboard frames MCP Apps' pages from, a host of
+	// its own that serves the apps' proxy page at `/proxy` and nothing
+	// else. Absent when apps are off, and a tool's words stand in for
+	// its page.
+	//
+	//
+	// Examples: https://apps.openarity.example.com
+	AppsOrigin *string `json:"apps_origin,omitempty" yaml:"apps_origin,omitempty"`
+
 	// DevTokenAccepted True only when a development token is configured *and* the
 	// environment is development. The value is never published — a
 	// client sends the one it already holds in its own environment.

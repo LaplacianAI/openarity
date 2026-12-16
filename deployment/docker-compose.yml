@@ -75,6 +75,11 @@ x-brain-env: &brain-env
   # MCP server's sign-in sends the browser back. Without it, no server can be
   # signed in to. start-docker.sh sets it from HTTPS_HOST.
   OPENARITY_PUBLIC_URL: ${OPENARITY_PUBLIC_URL-}
+  # Where the dashboard frames MCP Apps' pages from, such as
+  # https://apps.openarity.example.com: a host name of its own, served by
+  # the brain. Without it, no app is drawn. start-docker.sh sets it from
+  # HTTPS_APPS_HOST.
+  OPENARITY_APPS_ORIGIN: ${OPENARITY_APPS_ORIGIN-}
   # All empty by default, and each is a setting that can be left that way.
   # Skills import from GitHub regardless; another host only when listed.
   # MCP discovery reaches public addresses only, so a server running inside

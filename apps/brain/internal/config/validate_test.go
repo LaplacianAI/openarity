@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -133,6 +134,10 @@ func TestValidateRefusesAPublicURLNoSignInCouldReturnTo(t *testing.T) {
 		{"https://openarity.example.com/?x=1", "origin"},
 		{"https://openarity.example.com/#top", "origin"},
 		{"ftp://openarity.example.com", "PUBLIC_URL"},
+		{"https://openarity.example.com.", "dot"},
+		{"https://öpenarity.example.com", "punycode"},
+		{"https://openarity.example.com//", "origin"},
+		{"https://:443", "no host name"},
 	} {
 		err := checkPublicURL(tc.url)
 		if err == nil || !strings.Contains(err.Error(), tc.said) {
@@ -144,13 +149,122 @@ func TestValidateRefusesAPublicURLNoSignInCouldReturnTo(t *testing.T) {
 func TestValidateAcceptsAPublicURLASignInCanReturnTo(t *testing.T) {
 	t.Parallel()
 
+	// http://LOCALHOST is localhost: a browser lowercases a host before
+	// anything compares it.
 	for _, u := range []string{
 		"", "https://openarity.example.com", "https://openarity.example.com/", "https://openarity.example.com:8443",
-		"http://localhost:21120", "http://127.0.0.1:21120", "http://[::1]:21120",
+		"http://localhost:21120", "http://LOCALHOST:21120", "http://127.0.0.1:21120", "http://[::1]:21120",
 	} {
 		if err := checkPublicURL(u); err != nil {
 			t.Errorf("checkPublicURL(%q) = %v", u, err)
 		}
+	}
+}
+
+// APPS_ORIGIN is an origin, held to what PUBLIC_URL is, on a host name of
+// its own, and only beside a PUBLIC_URL.
+func TestValidateRefusesAnAppsOriginTheDashboardCannotFrame(t *testing.T) {
+	t.Parallel()
+
+	const public = "https://openarity.example.com"
+	for _, tc := range []struct{ apps, public, said string }{
+		{"http://apps.example.com", public, "https"},
+		{"https://u:p@apps.example.com", public, "user or password"},
+		{"https://apps.example.com/proxy", public, "origin"},
+		{"https://apps.example.com/?x=1", public, "origin"},
+		{"ftp://apps.example.com", public, "APPS_ORIGIN"},
+		{"https://apps.example.com", "", "PUBLIC_URL"},
+		{"https://openarity.example.com:8443", public, "host name of its own"},
+		{"https://OPENARITY.example.com", public, "host name of its own"},
+		{"http://localhost:21122", "http://localhost:21120", "host name of its own"},
+		{"https://apps.example.com.", public, "dot"},
+		{"https://apps.example.com//", public, "origin"},
+		{"https://äpps.example.com", public, "punycode"},
+		{"http://[::1]:21120", "http://localhost:21120", "IPv6"},
+		{"https://:443", public, "no host name"},
+	} {
+		_, err := checkAppsOrigin(tc.apps, tc.public)
+		if err == nil || !strings.Contains(err.Error(), tc.said) {
+			t.Errorf("checkAppsOrigin(%q, %q) = %v, want an error saying %q", tc.apps, tc.public, err, tc.said)
+		}
+	}
+}
+
+// The clash is told by the settings' names; the host is not repeated.
+func TestAnAppsOriginOnTheDashboardsHostIsNotRepeated(t *testing.T) {
+	t.Parallel()
+
+	_, err := checkAppsOrigin("https://dashboard.example.org:8443", "https://dashboard.example.org")
+	if err == nil || !strings.Contains(err.Error(), "PUBLIC_URL's") || strings.Contains(err.Error(), "example.org") {
+		t.Errorf("checkAppsOrigin = %v, want the clash told without the host", err)
+	}
+}
+
+func TestValidateAcceptsAnAppsOriginTheDashboardCanFrame(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ apps, public string }{
+		{"", ""},
+		{"", "https://openarity.example.com"},
+		{"https://apps.openarity.example.com", "https://openarity.example.com"},
+		{"https://apps.openarity.example.com/", "https://openarity.example.com"},
+		{"http://127.0.0.1:21120", "http://localhost:21120"},
+		{"http://LOCALHOST:21122", "http://127.0.0.1:21120"},
+	} {
+		if _, err := checkAppsOrigin(tc.apps, tc.public); err != nil {
+			t.Errorf("checkAppsOrigin(%q, %q) = %v", tc.apps, tc.public, err)
+		}
+	}
+}
+
+// An origin reads as a browser writes it, so a page's origin compares equal.
+func TestAnOriginIsCanonicalAsABrowserWritesIt(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"https://Openarity.Example.com:443":  "https://openarity.example.com",
+		"HTTPS://openarity.example.com/":     "https://openarity.example.com",
+		"http://localhost:80":                "http://localhost",
+		"http://127.0.0.1:21120":             "http://127.0.0.1:21120",
+		"https://openarity.example.com:8443": "https://openarity.example.com:8443",
+		"http://[::1]:21120":                 "http://[::1]:21120",
+		"http://[::1]":                       "http://[::1]",
+	} {
+		if got, err := ParseOrigin("FIELD", in); err != nil || got.String() != want {
+			t.Errorf("ParseOrigin(%q) = %v, %v; want %q", in, got, err, want)
+		}
+	}
+	// Anything but an origin a browser names as written is an error, never
+	// dropped, in the field's name. It names what is wrong, never the value
+	// or a part of it: it is logged.
+	for _, bad := range []string{
+		"", "apps.example.org", "https://%zz", "https://:443", "https://u:secret@%zz", "https://u:secret@apps.example.org",
+		"ftp://apps.example.org", "https://apps.example.org/secret", "https://apps.example.org/?secret", "https://apps.example.org/#secret",
+		"https://apps.example.org.", "https://äpps.example.org",
+	} {
+		got, err := ParseOrigin("FIELD", bad)
+		switch {
+		case err == nil:
+			t.Errorf("ParseOrigin(%q) = %v, want an error", bad, got)
+		case !strings.HasPrefix(err.Error(), "FIELD"):
+			t.Errorf("ParseOrigin(%q) = %v, which does not name the field", bad, err)
+		case (bad != "" && strings.Contains(err.Error(), bad)) || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "example.org"):
+			t.Errorf("ParseOrigin(%q) = %v, which repeats the value", bad, err)
+		}
+	}
+}
+
+func TestValidateChecksTheAppsOrigin(t *testing.T) {
+	t.Parallel()
+
+	if _, err := load(map[string]string{"OPENARITY_APPS_ORIGIN": "https://apps.example.com"}); err == nil {
+		t.Error("an APPS_ORIGIN with no PUBLIC_URL was accepted")
+	}
+	cfg, err := load(map[string]string{
+		"OPENARITY_APPS_ORIGIN": "https://Apps.Example.com:443/", "OPENARITY_PUBLIC_URL": "https://openarity.example.com",
+	})
+	if err != nil || cfg.AppsOrigin != "https://apps.example.com" {
+		t.Errorf("load = %q, %v; want the apps origin as a browser names it", cfg.AppsOrigin, err)
 	}
 }
 
@@ -312,5 +426,19 @@ func TestTheMCPRegistryCanBeTurnedOff(t *testing.T) {
 	}
 	if cfg.MCPRegistryURL != NoMCPRegistry {
 		t.Errorf("MCPRegistryURL = %q, want %q", cfg.MCPRegistryURL, NoMCPRegistry)
+	}
+}
+
+// The origin settings' names, which their errors give, are the names they
+// are read by.
+func TestTheOriginSettingsAreNamedAsTheyAreRead(t *testing.T) {
+	t.Parallel()
+
+	typ := reflect.TypeFor[Config]()
+	for field, name := range map[string]string{"PublicURL": PublicURLSetting, "AppsOrigin": AppsOriginSetting} {
+		f, ok := typ.FieldByName(field)
+		if !ok || f.Tag.Get("env") != name {
+			t.Errorf("Config.%s is read as %q, and its errors name %q", field, f.Tag.Get("env"), name)
+		}
 	}
 }

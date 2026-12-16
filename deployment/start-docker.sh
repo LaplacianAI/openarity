@@ -506,6 +506,79 @@ public_urls() {
 	fi
 }
 
+# The first line of the apps host's site file, which marks it as this
+# script's to rewrite and remove.
+APPS_SITE_MARK="# Written by start-docker.sh from HTTPS_APPS_HOST in .env; rewritten and removed with it."
+
+# Where the apps host's site sends its requests: the brain's API listener,
+# which tells the apps host from the dashboard's by name.
+APPS_UPSTREAM="brain:21120"
+
+# The apps host's site block for the name $1, as this script writes it
+# below its mark.
+apps_site_block() {
+	printf '%s {\n\treverse_proxy %s\n}\n' "$1" "$APPS_UPSTREAM"
+}
+
+# Whether caddy/sites/apps.caddy carries this script's mark.
+apps_site_marked() {
+	[ "$(head -n 1 caddy/sites/apps.caddy)" = "$APPS_SITE_MARK" ]
+}
+
+# Whether caddy/sites/apps.caddy is, byte for byte, the block a first
+# version of this script wrote unmarked, for the name it wrote into
+# OPENARITY_APPS_ORIGIN beside it.
+apps_site_unmarked_ours() {
+	local written
+	written=$(env_value OPENARITY_APPS_ORIGIN || true)
+	written=${written#https://}
+	[ -n "$written" ] && apps_site_block "$written" | cmp -s - caddy/sites/apps.caddy
+}
+
+# MCP Apps' pages are framed from a name of their own, which the brain
+# answers with the apps' proxy alone. Optional: without it no app is drawn,
+# and a tool's words stand in. The site file is this script's, marked as
+# such, so taking the name out of .env takes the host and the setting away;
+# a site file someone wrote by hand under the same name is never touched.
+# Reads HTTPS_HOST and HTTPS_AUTH_HOST, and sets HTTPS_APPS_HOST for
+# ensure_https. deployment/start-docker_test.sh runs it on its own.
+set_apps_host() {
+	local label other
+	HTTPS_APPS_HOST=$(env_value HTTPS_APPS_HOST || true)
+	if [ -n "$HTTPS_APPS_HOST" ] && [ -z "$HTTPS_HOST" ]; then
+		note "HTTPS_APPS_HOST is set without HTTPS_HOST, so apps stay off: the apps host is served beside the dashboard's."
+		HTTPS_APPS_HOST=""
+	fi
+	if [ -n "$HTTPS_APPS_HOST" ]; then
+		HTTPS_APPS_HOST=$(printf '%s' "$HTTPS_APPS_HOST" | tr '[:upper:]' '[:lower:]')
+		# The brain holds a declared domain to the same rule (internal/api/appsproxy/csp.go).
+		label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
+		[[ "$HTTPS_APPS_HOST" =~ ^($label\.)+$label$ && "${HTTPS_APPS_HOST##*.}" =~ [a-z] ]] ||
+			die "HTTPS_APPS_HOST is '$HTTPS_APPS_HOST', which is not a host name. Write one alone, such as apps.example.com."
+		for other in "$HTTPS_HOST" "$HTTPS_AUTH_HOST"; do
+			[ "$HTTPS_APPS_HOST" != "$(printf '%s' "$other" | tr '[:upper:]' '[:lower:]')" ] ||
+				die "HTTPS_APPS_HOST is $HTTPS_APPS_HOST, which another name in .env already has. Apps need a name of their own."
+		done
+		# An unmarked file is adopted only here, when the name is asked for: one
+		# left without it may be the operator's own, and is never deleted.
+		[ ! -f caddy/sites/apps.caddy ] || apps_site_marked || apps_site_unmarked_ours ||
+			die "caddy/sites/apps.caddy was not written by this script. Move it aside, or take HTTPS_APPS_HOST out of .env."
+		mkdir -p caddy/sites
+		{ printf '%s\n' "$APPS_SITE_MARK"; apps_site_block "$HTTPS_APPS_HOST"; } > caddy/sites/apps.caddy
+		env_set OPENARITY_APPS_ORIGIN "https://$HTTPS_APPS_HOST"
+	elif [ -f caddy/sites/apps.caddy ] && apps_site_marked; then
+		rm -f caddy/sites/apps.caddy
+		env_set OPENARITY_APPS_ORIGIN ""
+	elif [ -f caddy/sites/apps.caddy ] && env_is_set OPENARITY_APPS_ORIGIN; then
+		note "caddy/sites/apps.caddy has no mark of this script's, so it is left, and OPENARITY_APPS_ORIGIN with it.
+Delete both to turn apps off, or set HTTPS_APPS_HOST to have this script keep them."
+	elif [ -n "$HTTPS_HOST" ] && [ ! -f caddy/sites/apps.caddy ] && env_is_set OPENARITY_APPS_ORIGIN; then
+		# Left as it is: the name may be served from a site file or a tunnel of
+		# the operator's own. If nothing serves it, apps draw nothing.
+		note "OPENARITY_APPS_ORIGIN is set and no site file here serves it. If nothing else does, take it out of .env, or set HTTPS_APPS_HOST."
+	fi
+}
+
 # Caddy, and a certificate for both names, before the issuer points at them.
 # The brain reads the issuer's discovery document when it starts and will not
 # start without it, so a brain started first would crash-loop until Let's
@@ -519,7 +592,17 @@ ensure_https() {
 	# Made here, as this user: a bind mount of a missing folder has Docker
 	# make it, owned by root, and no site file could then be written into it.
 	mkdir -p caddy/sites
+	local running
+	running=$($COMPOSE ps --status running -q caddy 2>/dev/null || true)
 	$COMPOSE up -d --build caddy >/dev/null
+	# A Caddy already running read its site files when it started, and up
+	# leaves it running when nothing in compose changed: a site file added
+	# or removed since is only seen on a reload. One just started has read
+	# them all, and may not be listening for a reload yet.
+	if [ -n "$running" ]; then
+		$COMPOSE exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
+			note "Caddy did not reload; a site file added since it started is not served until it restarts."
+	fi
 
 	local want="$AUTH_URL/application/o/openarity/" got deadline
 	local url="${want}.well-known/openid-configuration"
@@ -538,6 +621,24 @@ proxied (orange cloud) or does not point at $REACH_ADDR:
 		sleep 5
 	done
 	note "$HTTPS_HOST and $HTTPS_AUTH_HOST answer over HTTPS"
+
+	# The apps host answers once its certificate is in, whatever the brain
+	# behind it says yet: any answer over TLS is enough. Apps are optional,
+	# so a name that never answers turns them off rather than the stack.
+	[ -n "$HTTPS_APPS_HOST" ] || return 0
+	deadline=$(( $(date +%s) + 300 ))
+	until curl -sS -o /dev/null --max-time 5 "https://$HTTPS_APPS_HOST/" 2>/dev/null; do
+		if [ "$(date +%s)" -ge "$deadline" ]; then
+			note "https://$HTTPS_APPS_HOST did not answer with a valid certificate within five minutes, so apps are turned off.
+Usually its A record is missing, proxied (orange cloud) or not pointing at $REACH_ADDR:
+  docker compose $COMPOSE_FILES logs caddy"
+			env_set OPENARITY_APPS_ORIGIN ""
+			HTTPS_APPS_HOST=""
+			return 0
+		fi
+		sleep 5
+	done
+	note "$HTTPS_APPS_HOST has its certificate; the brain answers it with the apps' proxy once it is up"
 }
 
 # The tunnel is configured in Cloudflare, not here, so this can only ask the
@@ -674,6 +775,8 @@ Run with PROVIDER=authentik, or take HTTPS_HOST out of deployment/.env."
 	# an MCP server's sign-in sends the browser back, the dashboard's origin.
 	env_set OPENARITY_PUBLIC_URL "https://$HTTPS_HOST"
 fi
+
+set_apps_host
 
 HOOKS_HOST=""
 TUNNEL_OVERLAY=""

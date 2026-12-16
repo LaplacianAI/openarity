@@ -17,6 +17,8 @@ func describe(cfg *config.Config) authConfigResponse {
 	response := authConfigResponse{
 		Environment:      cfg.Environment,
 		DevTokenAccepted: cfg.DevToken != "" && cfg.Environment == config.EnvironmentDevelopment,
+		// Kept as a browser names it, by the configuration's check.
+		AppsOrigin: cfg.AppsOrigin,
 	}
 
 	if cfg.OIDCEnabled {
