@@ -187,7 +187,7 @@ func TestAStatusClosesWhenAnythingElseComesAfterIt(t *testing.T) {
 			return r.step(t, "Using `Bash`…")
 		},
 		"another run's line": func(t *testing.T, s *Store, r *statusRun) int64 {
-			anotherHub(t, s, r.c) // another agent's run, beside this one
+			anotherAgent(t, s, r.c) // another agent's run, beside this one
 			other := newStatusRun(t, s, r.c)
 			sent(t, s, other.step(t, "Using `Bash`…"), "M2")
 			return r.step(t, "Using `Bash`…")
@@ -335,7 +335,7 @@ func TestAGivenUpStatusRowIsStillALine(t *testing.T) {
 	r := newStatusRun(t, s, c)
 	// Started first: its person's message would close the status. Another
 	// agent's, beside it.
-	anotherHub(t, s, c)
+	anotherAgent(t, s, c)
 	other := newStatusRun(t, s, c)
 	first := r.said(t, "I'll look at the disk.", "")
 	sent(t, s, first, "M1")

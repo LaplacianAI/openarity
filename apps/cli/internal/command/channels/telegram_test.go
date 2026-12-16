@@ -28,7 +28,7 @@ func TestCreateSendsTheCredentialAndNeverEchoesIt(t *testing.T) {
 		script := clitest.Routes(t, telegramRoutes(createdTelegram))
 
 		out, err := clitest.ExecuteWithStdin(t, commands, botToken+"\n",
-			"channels", "create", "platform", "bot", "--provider", "telegram",
+			"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram",
 			"--credential-stdin", "bot_token", "-o", format)
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", format, err, out)
@@ -46,7 +46,7 @@ func TestCreateRefusesTwoThingsOnStdin(t *testing.T) {
 	script := clitest.Routes(t, telegramRoutes(createdTelegram))
 
 	_, err := clitest.ExecuteWithStdin(t, commands, "x\n",
-		"channels", "create", "platform", "bot", "--provider", "telegram",
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram",
 		"--secret-stdin", "--credential-stdin", "bot_token")
 	if err == nil {
 		t.Fatal("both stdin flags were accepted, though there is one stdin")
@@ -65,7 +65,7 @@ func TestCreateRefusesAnEmptyCredential(t *testing.T) {
 	script := clitest.Routes(t, telegramRoutes(createdTelegram))
 
 	_, err := clitest.ExecuteWithStdin(t, commands, "  \n",
-		"channels", "create", "platform", "bot", "--provider", "telegram",
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram",
 		"--credential-stdin", "bot_token")
 	if err == nil {
 		t.Fatal("an empty credential was accepted")
@@ -79,7 +79,7 @@ func TestTelegramCreateShowsTheSetWebhookStep(t *testing.T) {
 	clitest.Routes(t, telegramRoutes(createdTelegram))
 
 	out, err := clitest.ExecuteWithStdin(t, commands, botToken,
-		"channels", "create", "platform", "bot", "--provider", "telegram",
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram",
 		"--credential-stdin", "bot_token")
 	if err != nil {
 		t.Fatalf("create: %v\n%s", err, out)
@@ -103,7 +103,7 @@ func TestCustomCreateHasNoSetWebhookStep(t *testing.T) {
 }`))
 
 	out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "support", "--provider", "custom")
+		"channels", "create", "platform", "support", "--agent", testAgentID, "--provider", "custom")
 	if err != nil {
 		t.Fatalf("create: %v\n%s", err, out)
 	}
@@ -116,7 +116,7 @@ func TestJSONOutputIsOnlyTheObject(t *testing.T) {
 	clitest.Routes(t, telegramRoutes(createdTelegram))
 
 	out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "bot", "--provider", "telegram", "-o", "json")
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram", "-o", "json")
 	if err != nil {
 		t.Fatalf("create: %v\n%s", err, out)
 	}
@@ -134,7 +134,7 @@ func TestARefusedBotTokenSaysWhy(t *testing.T) {
 	clitest.Routes(t, routes)
 
 	_, err := clitest.ExecuteWithStdin(t, commands, botToken,
-		"channels", "create", "platform", "bot", "--provider", "telegram", "--credential-stdin", "bot_token")
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram", "--credential-stdin", "bot_token")
 	if err == nil || !strings.Contains(err.Error(), "Telegram refused") {
 		t.Errorf("err = %v, want the brain's reason", err)
 	}
@@ -165,7 +165,7 @@ func TestAConnectedTelegramChannelHasNoStepLeft(t *testing.T) {
 	clitest.Routes(t, telegramRoutes(connectedTelegram))
 
 	out, err := clitest.ExecuteWithStdin(t, commands, botToken,
-		"channels", "create", "platform", "bot", "--provider", "telegram",
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram",
 		"--credential-stdin", "bot_token")
 	if err != nil {
 		t.Fatalf("create: %v\n%s", err, out)
@@ -186,7 +186,7 @@ func TestAWarningAboutTheBotIsShown(t *testing.T) {
 	clitest.Routes(t, telegramRoutes(warned))
 
 	out, err := clitest.ExecuteWithStdin(t, commands, botToken,
-		"channels", "create", "platform", "bot", "--provider", "telegram", "--credential-stdin", "bot_token")
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram", "--credential-stdin", "bot_token")
 	if err != nil {
 		t.Fatalf("create: %v\n%s", err, out)
 	}
@@ -202,7 +202,7 @@ func TestNoWarningIsShownWhenThereIsNone(t *testing.T) {
 	clitest.Routes(t, telegramRoutes(connectedTelegram))
 
 	out, err := clitest.ExecuteWithStdin(t, commands, botToken,
-		"channels", "create", "platform", "bot", "--provider", "telegram", "--credential-stdin", "bot_token")
+		"channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "telegram", "--credential-stdin", "bot_token")
 	if err != nil || strings.Contains(out, "warning") {
 		t.Errorf("create = %v, output:\n%s", err, out)
 	}

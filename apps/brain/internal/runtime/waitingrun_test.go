@@ -290,10 +290,16 @@ func literal(text string) string {
 }
 
 // channel updates the run's channel with the given SET clause, whose
-// parameters start at $2 ($1 is the run's conversation).
+// parameters start at $2 ($1 is the run's conversation). The channel keeps
+// an agent to answer it, which a custom channel needs.
 func (a waitingRun) channel(t *testing.T, set string, args ...any) {
 	t.Helper()
-	a.exec(t, `UPDATE channels SET `+set+` WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`,
+	a.exec(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		SELECT $1, 'answerer', 'test/model', 1024, 'react', 5
+		WHERE NOT EXISTS (SELECT 1 FROM agents WHERE team_id = $1 AND name = 'answerer')`, a.run.TeamID)
+	a.exec(t, `UPDATE channels SET default_agent_id = coalesce(default_agent_id,
+			(SELECT a.id FROM agents a JOIN sessions s ON s.team_id = a.team_id WHERE s.id = $1 AND a.name = 'answerer')), `+set+`
+		WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`,
 		append([]any{a.run.SessionID}, args...)...)
 }
 

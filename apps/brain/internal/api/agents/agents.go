@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -32,7 +33,7 @@ type Store interface {
 	ListAgentDelegates(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListAgentToolNotes(ctx context.Context, agentID uuid.UUID) ([]db.AgentToolNote, error)
 	DeleteAgent(ctx context.Context, id uuid.UUID) error
-	ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]string, error)
+	ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]db.ListAgentHoldersRow, error)
 	InTx(ctx context.Context, fn func(harness.AgentQueries) error) error
 }
 
@@ -222,8 +223,8 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 }
 
 // holderConstraints are the keys by which a bot speaking for an agent, or a
-// channel whose default it is, refuses the agent's delete: a channel would
-// otherwise fall silently to the hub.
+// channel whose default it is, refuses the agent's delete: every bot and
+// custom channel names the agent that answers it.
 var holderConstraints = []string{"bots_agent_fkey", "channels_default_agent_fkey"}
 
 // refuseHeld answers a delete refused because bots or channels hold the
@@ -231,10 +232,19 @@ var holderConstraints = []string{"bots_agent_fkey", "channels_default_agent_fkey
 // first. Ones let go between the refusal and the naming leave it naming
 // none, which a retry settles.
 func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.User, agent uuid.UUID) {
-	names, err := h.store.ListAgentHolders(r.Context(), agent)
+	holders, err := h.store.ListAgentHolders(r.Context(), agent)
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to list what holds an agent", err)
 		return
+	}
+	// Each name is quoted whole, so one holding a quote or a comma still
+	// reads as one.
+	names := make([]string, len(holders))
+	for i, o := range holders {
+		names[i] = fmt.Sprintf("channel %q", o.Channel)
+		if o.Bot != "" {
+			names[i] = fmt.Sprintf("bot %q in %q", o.Bot, o.Channel)
+		}
 	}
 	if len(names) == 0 {
 		http.Error(w, "a bot or a channel held the agent; try again", http.StatusConflict)

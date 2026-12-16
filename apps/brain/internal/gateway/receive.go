@@ -68,8 +68,12 @@ func (r *Receiver) deliver(ctx context.Context, p Provider, t Target, msgs []Inb
 	}
 	a := AnsweringOf(t.Bot)
 	c := Channel{ID: t.Channel.ID, TeamID: t.Channel.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}
-	if t.Bot != nil {
+	switch {
+	case t.Bot != nil:
 		c.BotID, c.AgentID = &t.Bot.ID, t.Bot.AgentID
+	default:
+		// A channel with no bots (custom) is answered by its default agent.
+		c.AgentID = t.Channel.DefaultAgentID
 	}
 	return r.sink.Deliver(ctx, c, deliveries)
 }

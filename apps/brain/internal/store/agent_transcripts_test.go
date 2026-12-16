@@ -31,12 +31,13 @@ func beside(t *testing.T, s *Store, f runFixture) db.Run {
 	return runOf(t, s, f, insertAgent(t, s, f.team, "agent-"+uuid.NewString()[:8]))
 }
 
-// anotherHub makes a fresh agent the team's hub, so the conversation's next
-// channel run is that agent's, beside any the old hub has working.
-func anotherHub(t *testing.T, s *Store, c conversation) {
+// anotherAgent makes the conversation's channel answer with another agent
+// from now on, as giving a custom channel another default does: the next
+// run is that agent's, beside any run still at work.
+func anotherAgent(t *testing.T, s *Store, c conversation) {
 	t.Helper()
-	hub := insertAgent(t, s, c.team, "hub-"+uuid.NewString()[:8])
-	setHub(t, s, c.team, &hub)
+	agent := insertAgent(t, s, c.team, "agent-"+uuid.NewString()[:8])
+	exec(t, s, `UPDATE channels SET default_agent_id = $2 WHERE id = $1`, c.channel.ID, agent)
 }
 
 func transcriptKey(session uuid.UUID, agent string) string {

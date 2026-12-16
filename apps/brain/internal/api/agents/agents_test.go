@@ -59,7 +59,7 @@ type fakeStore struct {
 	readErr, listErr, serversErr, skillsErr, deleteErr, delegatesErr error
 	createErr, updateErr, clearErr                                   error
 	// holders is what ListAgentHolders names; holdersErr, its failure.
-	holders    []string
+	holders    []db.ListAgentHoldersRow
 	holdersErr error
 
 	reads, txs int
@@ -293,7 +293,7 @@ func (s *fakeStore) ListAgentSkills(_ context.Context, id uuid.UUID) ([]uuid.UUI
 	return out, nil
 }
 
-func (s *fakeStore) ListAgentHolders(context.Context, uuid.UUID) ([]string, error) {
+func (s *fakeStore) ListAgentHolders(context.Context, uuid.UUID) ([]db.ListAgentHoldersRow, error) {
 	return s.holders, s.holdersErr
 }
 
@@ -1147,7 +1147,7 @@ func TestDeleteRemovesTheAgent(t *testing.T) {
 }
 
 // An agent a bot speaks for, or a channel's default, is not deleted: a 409
-// naming what holds it, so a channel never falls silently to the hub.
+// naming what holds it, each name quoted whole.
 func TestAnAgentABotSpeaksForIsNotDeleted(t *testing.T) {
 	t.Parallel()
 
@@ -1157,9 +1157,9 @@ func TestAnAgentABotSpeaksForIsNotDeleted(t *testing.T) {
 			a := anAgent(uuid.New(), "triage")
 			s := newFakeStore(a)
 			s.deleteErr = constraint("23503", name)
-			s.holders = []string{`bot "ledger" in "support"`, `channel "webhooks"`}
+			s.holders = []db.ListAgentHoldersRow{{Bot: "ledger", Channel: "support"}, {Channel: `web "hooks", too`}}
 			rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
-			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `bot "ledger" in "support", channel "webhooks"`) {
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `bot "ledger" in "support", channel "web \"hooks\", too"`) {
 				t.Errorf("%d %q; want 409 naming what holds it", rec.Code, rec.Body)
 			}
 		})

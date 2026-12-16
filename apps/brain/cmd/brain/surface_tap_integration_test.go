@@ -37,12 +37,23 @@ func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The run working in the conversation shows a choice, as its ui event.
+	// The conversation's agent answers it, and its run working there shows a
+	// choice, as its ui event.
+	var agent uuid.UUID
+	if err := b.raw.QueryRow(t.Context(), `
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'helper', 'test/model', 1024, 'react', 5) RETURNING id`, b.team).Scan(&agent); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
+	if _, err := b.raw.Exec(t.Context(), `UPDATE sessions SET agent_id = $2 WHERE id = $1`,
+		started.SessionID, agent); err != nil {
+		t.Fatalf("naming the conversation's agent: %v", err)
+	}
 	runID := uuid.New()
 	if _, err := b.raw.Exec(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, status)
-		VALUES ($1, $2, $3, $1, 'hub', 'what needs me?', true, 'queued')`,
-		runID, b.team, started.SessionID); err != nil {
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, status)
+		VALUES ($1, $2, $3, $1, $4, 'helper', 'what needs me?', false, 'queued')`,
+		runID, b.team, started.SessionID, agent); err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
 	s, err := surface.Parse([]byte(pickOne), nil)
@@ -53,7 +64,7 @@ func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.Marshal(map[string]any{"tool_call_id": "call-1", "agent": "hub", "spec": msg})
+	payload, err := json.Marshal(map[string]any{"tool_call_id": "call-1", "agent": "helper", "spec": msg})
 	if err != nil {
 		t.Fatal(err)
 	}

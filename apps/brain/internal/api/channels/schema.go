@@ -67,6 +67,9 @@ type createRequest struct {
 	AnswersIn       *string `json:"answers_in,omitempty"`
 	NotifyStrangers *bool   `json:"notify_strangers,omitempty"`
 	TriggerWord     *string `json:"trigger_word,omitempty"`
+	// AgentID is the agent that answers: the channel's bot's, or a custom
+	// channel's default. Required: every channel names one.
+	AgentID *uuid.UUID `json:"agent_id,omitempty"`
 }
 
 // updateRequest changes what it names and nothing else.

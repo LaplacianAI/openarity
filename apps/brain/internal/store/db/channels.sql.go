@@ -60,9 +60,9 @@ func (q *Queries) CreateBot(ctx context.Context, arg CreateBotParams) (Bot, erro
 }
 
 const createChannel = `-- name: CreateChannel :one
-INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers)
+INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers, default_agent_id)
 VALUES ($1, $2, $3, $4,
-        COALESCE($5::bool, true))
+        COALESCE($5::bool, true), $6)
 RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id
 `
 
@@ -72,6 +72,7 @@ type CreateChannelParams struct {
 	Name            string
 	ReplyUrl        *string
 	NotifyStrangers pgtype.Bool
+	DefaultAgentID  *uuid.UUID
 }
 
 func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (Channel, error) {
@@ -81,6 +82,7 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 		arg.Name,
 		arg.ReplyUrl,
 		arg.NotifyStrangers,
+		arg.DefaultAgentID,
 	)
 	var i Channel
 	err := row.Scan(
@@ -159,30 +161,33 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 }
 
 const listAgentHolders = `-- name: ListAgentHolders :many
-SELECT format('bot "%s" in "%s"', b.name, c.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
+SELECT b.name::text AS bot, c.name::text AS channel FROM bots b JOIN channels c ON c.id = b.channel_id
 WHERE b.agent_id = $1::uuid
 UNION ALL
-SELECT format('channel "%s"', c.name)::text FROM channels c WHERE c.default_agent_id = $1::uuid
-ORDER BY 1
+SELECT ''::text, c.name::text FROM channels c WHERE c.default_agent_id = $1::uuid
+ORDER BY channel, bot
 `
 
-// What holds an agent, refusing its delete: the bots that speak for it and
-// the channels whose default it is, each named whole and quoted, so a name
-// holding a separator still reads as one: bot "<bot>" in "<channel>", or
-// channel "<channel>".
-func (q *Queries) ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]string, error) {
+type ListAgentHoldersRow struct {
+	Bot     string
+	Channel string
+}
+
+// What holds an agent, refusing its delete: the bots that speak for it, and
+// the channels whose default it is, with no bot (”).
+func (q *Queries) ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]ListAgentHoldersRow, error) {
 	rows, err := q.db.Query(ctx, listAgentHolders, agentID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListAgentHoldersRow
 	for rows.Next() {
-		var holder string
-		if err := rows.Scan(&holder); err != nil {
+		var i ListAgentHoldersRow
+		if err := rows.Scan(&i.Bot, &i.Channel); err != nil {
 			return nil, err
 		}
-		items = append(items, holder)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -395,7 +400,10 @@ FROM (SELECT o.id,
              COALESCE($1::text, o.answers_in) AS answers_in,
              CASE WHEN $2::text IS NULL THEN o.trigger_word
                   ELSE NULLIF($2::text, '') END AS trigger_word
-      FROM bots o WHERE o.id = $3 AND o.team_id = $4) n
+      FROM bots o WHERE o.id = $3 AND o.team_id = $4
+      -- Locked as it is read: a PATCH waiting on another reads what that one
+      -- wrote, so a field it leaves alone is not put back as it was.
+      FOR UPDATE) n
 WHERE b.id = n.id
 RETURNING b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answers_in, b.trigger_word, b.created_at, b.updated_at
 `

@@ -305,9 +305,7 @@ func TestTheWhatsAppAccountsRollBack(t *testing.T) {
 			t.Errorf("rolled back, %q still finds %d", q, n)
 		}
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after Rollback: %v", err)
-	}
+	migrateAgain(t, s)
 }
 
 // Asking to pair works before any role has made the row, and each request

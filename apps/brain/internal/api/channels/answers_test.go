@@ -3,10 +3,12 @@ package channels
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/custom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/telegram"
@@ -36,7 +38,7 @@ func TestAChannelIsMadeWithWhereItAnswersAndItsNotices(t *testing.T) {
 	s := &pairStore{fakeStore: &fakeStore{}}
 	rec := callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPost, "/teams/"+teamID.String()+"/channels",
-		`{"provider":"whatsapp","name":"mine","answers_in":"groups","notify_strangers":false}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"whatsapp","name":"mine","answers_in":"groups","notify_strangers":false}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
@@ -56,7 +58,7 @@ func TestAChannelMadeWithoutThemAnswersEverywhere(t *testing.T) {
 	teamID := uuid.New()
 	s := &pairStore{fakeStore: &fakeStore{}}
 	rec := callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
-		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"provider":"whatsapp","name":"bot"}`)
+		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"whatsapp","name":"bot"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
@@ -74,9 +76,9 @@ func TestAChannelAskedWrongIsRefusedBeforeTheProviderIsAsked(t *testing.T) {
 	t.Parallel()
 
 	for name, body := range map[string]string{
-		"a place it cannot answer":     `{"provider":"telegram","name":"x","credentials":{"bot_token":"1:a"},"answers_in":"nowhere"}`,
-		"notices it cannot send":       `{"provider":"custom","name":"x","notify_strangers":true}`,
-		"a place that is not a string": `{"provider":"whatsapp","name":"x","answers_in":3}`,
+		"a place it cannot answer":     `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"x","credentials":{"bot_token":"1:a"},"answers_in":"nowhere"}`,
+		"notices it cannot send":       `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"x","notify_strangers":true}`,
+		"a place that is not a string": `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"whatsapp","name":"x","answers_in":3}`,
 	} {
 		teamID := uuid.New()
 		s := &pairStore{fakeStore: &fakeStore{}}
@@ -122,7 +124,7 @@ func TestAWhatsAppChannelIsMadeWithItsTriggerWord(t *testing.T) {
 	s := &pairStore{fakeStore: &fakeStore{}}
 	rec := callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPost, "/teams/"+teamID.String()+"/channels",
-		`{"provider":"whatsapp","name":"mine","trigger_word":"  @Fduv "}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"whatsapp","name":"mine","trigger_word":"  @Fduv "}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
@@ -135,7 +137,7 @@ func TestAWhatsAppChannelIsMadeWithItsTriggerWord(t *testing.T) {
 	}
 
 	rec = callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
-		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"provider":"custom","name":"hook"}`)
+		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"hook"}`)
 	if c := decodeChannel(t, rec.Body.Bytes()); c.CanTriggerWord || c.TriggerWord != nil {
 		t.Errorf("a custom channel = %+v; want no word, and none offered", c)
 	}
@@ -150,11 +152,11 @@ func TestATriggerWordAskedWrongIsRefused(t *testing.T) {
 	t.Parallel()
 
 	for name, body := range map[string]string{
-		"for telegram":       `{"provider":"telegram","name":"x","credentials":{"bot_token":"1:a"},"trigger_word":"@bot"}`,
-		"for custom":         `{"provider":"custom","name":"x","trigger_word":"@bot"}`,
-		"two words":          `{"provider":"whatsapp","name":"x","trigger_word":"hey bot"}`,
-		"no letter or digit": `{"provider":"whatsapp","name":"x","trigger_word":"@@"}`,
-		"too long":           `{"provider":"whatsapp","name":"x","trigger_word":"` + strings.Repeat("a", 33) + `"}`,
+		"for telegram":       `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"x","credentials":{"bot_token":"1:a"},"trigger_word":"@bot"}`,
+		"for custom":         `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"x","trigger_word":"@bot"}`,
+		"two words":          `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"whatsapp","name":"x","trigger_word":"hey bot"}`,
+		"no letter or digit": `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"whatsapp","name":"x","trigger_word":"@@"}`,
+		"too long":           `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"whatsapp","name":"x","trigger_word":"` + strings.Repeat("a", 33) + `"}`,
 	} {
 		teamID := uuid.New()
 		s := &pairStore{fakeStore: &fakeStore{}}
@@ -210,7 +212,7 @@ func TestACustomChannelTakesNoAnswersIn(t *testing.T) {
 	s := &pairStore{fakeStore: &fakeStore{}}
 	rec := callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPost, "/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"orders","answers_in":"direct"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"orders","answers_in":"direct"}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "answers everything") {
 		t.Errorf("POST custom with answers_in = %d %q, want 400 saying it answers everything", rec.Code, rec.Body)
 	}
@@ -245,4 +247,59 @@ func TestAChannelListedWithoutItsBotIsSaid(t *testing.T) {
 	if got := botless(rows); len(got) != 1 || got[0] != broken {
 		t.Errorf("botless = %v, want only %s", got, broken)
 	}
+}
+
+// Every channel names the agent that answers it: a channel's bot is made
+// speaking for it, a custom channel takes it as its default; none, or one
+// of another team, is refused and nothing is made.
+func TestAChannelIsMadeNamingTheAgentThatAnswersIt(t *testing.T) {
+	t.Parallel()
+
+	agent := uuid.MustParse("6f1c2c2e-1111-4a5b-9c3d-0123456789ab")
+	teamID := uuid.New()
+	post := func(s *pairStore, body string) *httptest.ResponseRecorder {
+		return callWith(t, answersProviders(), "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
+			http.MethodPost, "/teams/"+teamID.String()+"/channels", body)
+	}
+
+	t.Run("a bot speaks for it", func(t *testing.T) {
+		t.Parallel()
+		s := &pairStore{fakeStore: &fakeStore{}}
+		if rec := post(s, `{"agent_id":"`+agent.String()+`","provider":"whatsapp","name":"bot"}`); rec.Code != http.StatusCreated {
+			t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+		}
+		if b := s.createdBots[0]; b == nil || b.AgentID == nil || *b.AgentID != agent || s.created[0].DefaultAgentID != nil {
+			t.Errorf("made bot %+v, channel %+v; want the bot speaking for %s", b, s.created[0], agent)
+		}
+	})
+
+	t.Run("a custom channel's default", func(t *testing.T) {
+		t.Parallel()
+		s := &pairStore{fakeStore: &fakeStore{}}
+		if rec := post(s, `{"agent_id":"`+agent.String()+`","provider":"custom","name":"hook"}`); rec.Code != http.StatusCreated {
+			t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+		}
+		if got := s.created[0].DefaultAgentID; got == nil || *got != agent {
+			t.Errorf("default agent %v, want %s", got, agent)
+		}
+	})
+
+	t.Run("none", func(t *testing.T) {
+		t.Parallel()
+		s := &pairStore{fakeStore: &fakeStore{}}
+		rec := post(s, `{"provider":"custom","name":"hook"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "agent_id is required") || len(s.created) != 0 {
+			t.Errorf("POST = %d %q, made %d; want 400 and nothing made", rec.Code, rec.Body, len(s.created))
+		}
+	})
+
+	t.Run("of another team", func(t *testing.T) {
+		t.Parallel()
+		s := &pairStore{fakeStore: &fakeStore{}}
+		s.fakeStore.err = &pgconn.PgError{Code: "23503", ConstraintName: "bots_agent_fkey"}
+		rec := post(s, `{"agent_id":"`+agent.String()+`","provider":"whatsapp","name":"bot"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not an agent of this team") {
+			t.Errorf("POST = %d %q; want 400 naming it", rec.Code, rec.Body)
+		}
+	})
 }

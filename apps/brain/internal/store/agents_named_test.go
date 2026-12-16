@@ -1,0 +1,121 @@
+package store
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// What came before every channel named its agent is given the team's hub
+// agent, the one that answered it until then: a bot, a custom channel, a
+// dashboard conversation (not a builder's). Rolled back, the checks go and
+// the agents stay; migrated again, nothing changes.
+func TestEveryChannelIsGivenItsTeamsHubAgent(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), agentsNamed-1); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed-1, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('platform') RETURNING id`)
+	hub := insertAgent(t, s, team, "hub")
+	exec(t, s, `INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)`, team, hub)
+	slack := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'acme') RETURNING id`, team)
+	exec(t, s, `INSERT INTO bots (id, team_id, channel_id, name) VALUES ($1, $2, $1, 'acme')`, slack, team)
+	custom := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'custom', 'orders') RETURNING id`, team)
+	dashboard := scalar[uuid.UUID](t, s, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'dashboard'`, team)
+	chat := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'u:1', 'direct') RETURNING id`, team, dashboard)
+	builder := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, builder) VALUES ($1, $2, 'u:2', 'direct', true) RETURNING id`, team, dashboard)
+
+	if _, err := p.UpTo(t.Context(), agentsNamed); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed, err)
+	}
+	given := func() {
+		t.Helper()
+		if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM bots WHERE id = $1`, slack); got == nil || *got != hub {
+			t.Errorf("the bot speaks for %v, want the team's hub agent %s", got, hub)
+		}
+		if got := scalar[*uuid.UUID](t, s, `SELECT default_agent_id FROM channels WHERE id = $1`, custom); got == nil || *got != hub {
+			t.Errorf("the custom channel's default is %v, want %s", got, hub)
+		}
+		if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, chat); got == nil || *got != hub {
+			t.Errorf("the dashboard conversation is %v's, want %s's", got, hub)
+		}
+		if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, builder); got != nil {
+			t.Errorf("the builder's conversation was given agent %v, want none", got)
+		}
+	}
+	given()
+	if _, err := s.pool.Exec(t.Context(), `UPDATE bots SET agent_id = NULL WHERE id = $1`, slack); constraintName(err) != "bots_agent_present" {
+		t.Errorf("taking the bot's agent away: %v, want refused by bots_agent_present", err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `UPDATE channels SET default_agent_id = NULL WHERE id = $1`, custom); constraintName(err) != "channels_custom_agent_present" {
+		t.Errorf("taking the custom channel's agent away: %v, want refused by channels_custom_agent_present", err)
+	}
+
+	downTo(t, s, agentsNamed-1)
+	given()
+	if n := scalar[int](t, s, `SELECT count(*) FROM pg_constraint WHERE conname IN ('bots_agent_present', 'channels_custom_agent_present')`); n != 0 {
+		t.Errorf("%d checks left after the rollback, want none", n)
+	}
+	if _, err := s.Migrate(t.Context()); err != nil {
+		t.Fatalf("migrating again: %v", err)
+	}
+	given()
+}
+
+// A team whose agentless bots or custom channels have no hub agent to be
+// given stops the move with a message naming it, and nothing is changed: the
+// built-in orchestrator is no agent, and the move does not guess one.
+func TestATeamWithNothingToGiveStopsTheMove(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), agentsNamed-1); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed-1, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('platform') RETURNING id`)
+	slack := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'acme') RETURNING id`, team)
+	exec(t, s, `INSERT INTO bots (id, team_id, channel_id, name) VALUES ($1, $2, $1, 'acme')`, slack, team)
+
+	_, err = p.UpTo(t.Context(), agentsNamed)
+	if err == nil || !strings.Contains(err.Error(), team.String()) || !strings.Contains(err.Error(), "choose an agent") {
+		t.Fatalf("UpTo(%d) = %v, want refused naming the team", agentsNamed, err)
+	}
+	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM bots WHERE id = $1`, slack); got != nil {
+		t.Errorf("the refused move gave the bot %v", got)
+	}
+}
+
+// A channel holding an agentless bot beside a bot of its team's hub agent
+// would hold two bots of one agent once the first is given it: the move stops
+// and says so, and nothing is changed.
+func TestAChannelThatWouldHoldTheHubAgentTwiceStopsTheMove(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), agentsNamed-1); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed-1, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('platform') RETURNING id`)
+	hub := insertAgent(t, s, team, "hub")
+	exec(t, s, `INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)`, team, hub)
+	slack := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'acme') RETURNING id`, team)
+	exec(t, s, `INSERT INTO bots (id, team_id, channel_id, name) VALUES ($1, $2, $1, 'acme')`, slack, team)
+	exec(t, s, `INSERT INTO bots (team_id, channel_id, name, agent_id) VALUES ($1, $2, 'hub', $3)`, team, slack, hub)
+
+	_, err = p.UpTo(t.Context(), agentsNamed)
+	if err == nil || !strings.Contains(err.Error(), "remove one first") {
+		t.Fatalf("UpTo(%d) = %v, want refused", agentsNamed, err)
+	}
+	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM bots WHERE id = $1`, slack); got != nil {
+		t.Errorf("the refused move gave the bot %v", got)
+	}
+}

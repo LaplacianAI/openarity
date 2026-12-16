@@ -18,7 +18,7 @@ func TestAChannelsTriggerWordIsSetKeptAndTakenAway(t *testing.T) {
 
 	for name, word := range map[string]*string{"none": nil, "empty": new("")} {
 		_, bot, err := s.CreateChannelWithBot(t.Context(),
-			db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: name}, &db.CreateBotParams{TriggerWord: word})
+			db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: name}, &db.CreateBotParams{AgentID: new(answeringAgent(t, s, team.ID)), TriggerWord: word})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +28,7 @@ func TestAChannelsTriggerWordIsSetKeptAndTakenAway(t *testing.T) {
 	}
 
 	ch, bot, err := s.CreateChannelWithBot(t.Context(),
-		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine"}, &db.CreateBotParams{TriggerWord: new("@Fduv")})
+		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine"}, &db.CreateBotParams{AgentID: new(answeringAgent(t, s, team.ID)), TriggerWord: new("@Fduv")})
 	if err != nil || bot.TriggerWord == nil || *bot.TriggerWord != "@Fduv" {
 		t.Fatalf("CreateChannelWithBot = %v, %v; want @Fduv", bot.TriggerWord, err)
 	}
@@ -52,7 +52,7 @@ func TestALeaseCarriesTheTriggerWord(t *testing.T) {
 	s := queryStore(t)
 	team := mustCreate(t, s, "trigger-lease "+uuid.NewString()[:8])
 	ch, _, err := s.CreateChannelWithBot(t.Context(),
-		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine"}, &db.CreateBotParams{TriggerWord: new("@Fduv")})
+		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "mine"}, &db.CreateBotParams{AgentID: new(answeringAgent(t, s, team.ID)), TriggerWord: new("@Fduv")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,5 @@ func TestATriggerWordRollsBack(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM channels WHERE name = 'kept'`); n != 1 {
 		t.Errorf("rolling back lost the channel: %d left", n)
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after Rollback: %v", err)
-	}
+	migrateAgain(t, s)
 }

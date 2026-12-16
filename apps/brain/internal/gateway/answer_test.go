@@ -30,7 +30,7 @@ func newAnswering() *answering {
 	return &answering{
 		store: store, runs: runs, log: log,
 		inbox: NewInbox(store, runs, slog.New(slog.NewTextHandler(log, nil))),
-		ch:    Channel{ID: uuid.New(), TeamID: uuid.New()},
+		ch:    Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()},
 	}
 }
 
@@ -212,24 +212,6 @@ func TestASenderWhoMayNotStartRunsIsNotAnswered(t *testing.T) {
 	}
 	if !strings.Contains(a.log.String(), "may not start runs") {
 		t.Errorf("log = %q, want why the message was not answered", a.log)
-	}
-}
-
-// A run that would fail for want of a model is not started at all; the log
-// says what to fix instead.
-func TestAMessageToATeamWithNoModelIsNotAnswered(t *testing.T) {
-	t.Parallel()
-
-	a := newAnswering()
-	a.store.noModel = true
-	if err := a.deliver(t, delivery("m-1", "hello")); err != nil {
-		t.Fatalf("Deliver: %v", err)
-	}
-	if len(a.store.created) != 0 {
-		t.Errorf("started %d runs for a team with no model", len(a.store.created))
-	}
-	if !strings.Contains(a.log.String(), "no model set") {
-		t.Errorf("log = %q, want the missing model named", a.log)
 	}
 }
 
@@ -608,8 +590,8 @@ func TestAMessageNoRunIsComingForIsNotPending(t *testing.T) {
 
 	for name, setup := range map[string]func(a *answering) Delivery{
 		"said in a group to someone else": func(*answering) Delivery { return inGroup(delivery("m-1", "lunch?"), false) },
-		"to a team with no model": func(a *answering) Delivery {
-			a.store.noModel = true
+		"to a conversation no agent answers": func(a *answering) Delivery {
+			a.ch.AgentID = nil
 			return delivery("m-1", "hello")
 		},
 		"from a member who may not start runs": func(a *answering) Delivery {
@@ -635,8 +617,8 @@ func TestDeliverOneSaysWhyAMessageGetsNoAnswer(t *testing.T) {
 	t.Parallel()
 
 	a := newAnswering()
-	a.store.noModel = true
-	if got := a.deliverOne(t, delivery("m-1", "hello")); !strings.Contains(got.Unanswered, "no model") {
+	a.ch.AgentID = nil
+	if got := a.deliverOne(t, delivery("m-1", "hello")); !strings.Contains(got.Unanswered, "no agent answers") {
 		t.Fatalf("unanswered %q", got.Unanswered)
 	}
 }
@@ -693,14 +675,14 @@ func TestABuilderConversationIsStartedAsTheBuilders(t *testing.T) {
 	}
 }
 
-// The builder runs on the team's model and only on it. A team whose hub is an
-// agent it chose can answer anywhere else, but not in a builder conversation,
-// and it is told why.
+// The builder runs on the team's model and only on it. A team with no model
+// still answers its channels, through their agents, but not in a builder
+// conversation, and it is told why.
 func TestABuilderConversationOnATeamWithNoModelIsNotAnswered(t *testing.T) {
 	t.Parallel()
 
 	a := newAnswering()
-	a.store.noModel, a.store.hubAgent = true, true
+	a.store.noModel = true
 	if err := a.deliver(t, asBuilder(delivery("m-1", "an agent for support"))); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
@@ -711,7 +693,7 @@ func TestABuilderConversationOnATeamWithNoModelIsNotAnswered(t *testing.T) {
 		t.Errorf("log = %q, want the builder named", a.log)
 	}
 
-	// The same team answers a conversation the hub holds.
+	// The same team answers a conversation its channel's agent holds.
 	hub := delivery("m-2", "hello")
 	hub.Session.Ref = "c-2"
 	if err := a.deliver(t, hub); err != nil {

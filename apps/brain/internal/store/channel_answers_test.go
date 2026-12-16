@@ -15,7 +15,7 @@ func TestAChannelAnswersEverywhereAndTellsStrangersUnlessMadeOtherwise(t *testin
 	team := mustCreate(t, s, "answers "+uuid.NewString()[:8])
 
 	plain, plainBot, err := s.CreateChannelWithBot(t.Context(),
-		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "bot"}, &db.CreateBotParams{})
+		db.CreateChannelParams{TeamID: team.ID, Provider: "whatsapp", Name: "bot"}, &db.CreateBotParams{AgentID: new(answeringAgent(t, s, team.ID))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestAChannelAnswersEverywhereAndTellsStrangersUnlessMadeOtherwise(t *testin
 	mine, mineBot, err := s.CreateChannelWithBot(t.Context(), db.CreateChannelParams{
 		TeamID: team.ID, Provider: "whatsapp", Name: "mine",
 		NotifyStrangers: pgtype.Bool{Bool: false, Valid: true},
-	}, &db.CreateBotParams{AnswersIn: &groups})
+	}, &db.CreateBotParams{AgentID: new(answeringAgent(t, s, team.ID)), AnswersIn: &groups})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestALeaseCarriesTheChannelsSettings(t *testing.T) {
 	ch, _, err := s.CreateChannelWithBot(t.Context(), db.CreateChannelParams{
 		TeamID: team.ID, Provider: "whatsapp", Name: "mine",
 		NotifyStrangers: pgtype.Bool{Bool: false, Valid: true},
-	}, &db.CreateBotParams{AnswersIn: &groups})
+	}, &db.CreateBotParams{AgentID: new(answeringAgent(t, s, team.ID)), AnswersIn: &groups})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,5 @@ func TestWhereAChannelAnswersRollsBack(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM channels WHERE name = 'kept'`); n != 1 {
 		t.Errorf("rolling back lost the channel: %d left", n)
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after Rollback: %v", err)
-	}
+	migrateAgain(t, s)
 }

@@ -36,7 +36,7 @@ func TestASlackChannelTakesItsSecretFromAFile(t *testing.T) {
 	script := clitest.Routes(t, telegramRoutes(createdSlack))
 
 	out, err := clitest.ExecuteWithStdin(t, commands, slackToken+"\n",
-		"channels", "create", "platform", "acme", "--provider", "slack",
+		"channels", "create", "platform", "acme", "--agent", testAgentID, "--provider", "slack",
 		"--credential-stdin", "bot_token", "--secret-file", secretFile(t, slackSecret+"\n"))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -57,7 +57,7 @@ func TestTheSigningSecretComesFromOnePlace(t *testing.T) {
 	script := clitest.Routes(t, telegramRoutes(createdSlack))
 
 	_, err := clitest.ExecuteWithStdin(t, commands, "x\n",
-		"channels", "create", "platform", "acme", "--provider", "slack",
+		"channels", "create", "platform", "acme", "--agent", testAgentID, "--provider", "slack",
 		"--secret-stdin", "--secret-file", secretFile(t, slackSecret))
 	if err == nil || !strings.Contains(err.Error(), "--secret-file") {
 		t.Fatalf("err = %v, want both sources refused", err)
@@ -74,7 +74,7 @@ func TestAnEmptyOrMissingSecretFileCreatesNothing(t *testing.T) {
 	} {
 		script := clitest.Routes(t, telegramRoutes(createdSlack))
 		_, err := clitest.ExecuteWithStdin(t, commands, slackToken,
-			"channels", "create", "platform", "acme", "--provider", "slack",
+			"channels", "create", "platform", "acme", "--agent", testAgentID, "--provider", "slack",
 			"--credential-stdin", "bot_token", "--secret-file", path)
 		if err == nil {
 			t.Errorf("%s: accepted", name)

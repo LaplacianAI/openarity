@@ -667,13 +667,14 @@ func TestOnlyALostTapIsDeliveredAgain(t *testing.T) {
 	}
 }
 
-// A tap nothing could answer now (no run working, and none can start) is
-// refused before it is stored, so the surface stays open.
+// A tap nothing could answer now (no run working, and none can start: no
+// agent answers the conversation) is refused before it is stored, so the
+// surface stays open.
 func TestATapNothingCanAnswerLeavesTheSurfaceOpen(t *testing.T) {
 	t.Parallel()
 
 	a := newAnswering()
-	a.store.noModel = true
+	a.ch.AgentID = nil
 	d := delivery("tap-1", "")
 	_, ref := a.show(t, d, false)
 	if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
@@ -682,7 +683,7 @@ func TestATapNothingCanAnswerLeavesTheSurfaceOpen(t *testing.T) {
 	if len(a.store.stored) != 0 || len(a.store.notices) != 0 {
 		t.Errorf("stored %d, noticed %d; want the surface left open", len(a.store.stored), len(a.store.notices))
 	}
-	if !strings.Contains(a.log.String(), "no model") {
+	if !strings.Contains(a.log.String(), "no agent answers") {
 		t.Errorf("the refusal does not say why: %s", a.log.String())
 	}
 }

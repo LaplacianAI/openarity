@@ -159,6 +159,10 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown provider", http.StatusBadRequest)
 		return
 	}
+	if req.AgentID == nil {
+		http.Error(w, "agent_id is required: every channel names the agent that answers it", http.StatusBadRequest)
+		return
+	}
 	var replyURL *string
 	if req.ReplyURL != nil {
 		v := strings.TrimSpace(*req.ReplyURL)
@@ -200,13 +204,21 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	var botParams *db.CreateBotParams
 	if gateway.HasBots(req.Provider) {
-		botParams = &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger}
+		botParams = &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger, AgentID: req.AgentID}
+	} else {
+		params.DefaultAgentID = req.AgentID
 	}
 	row, bot, err := h.store.CreateChannelWithBot(r.Context(), params, botParams)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
 			http.Error(w, "a channel with that name already exists", http.StatusConflict)
+			return
+		}
+		// The keys hold an agent to the channel's own team.
+		if errors.As(err, &pgErr) && (pgErr.ConstraintName == "bots_agent_fkey" ||
+			pgErr.ConstraintName == "channels_default_agent_fkey") {
+			http.Error(w, "agent_id is not an agent of this team", http.StatusBadRequest)
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to create channel", err)
