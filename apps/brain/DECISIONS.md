@@ -809,21 +809,24 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     gives `bots` a tombstone of its own. Which providers have bots is a list
     of the two that do not, so a provider added later has bots unless it is
     added to that list.
-  - `bots.agent_id`: NULL is the hub. One bot per agent in a channel, and one
-    hub's bot (two partial unique indexes, as NULL is distinct in a unique
-    index and Postgres 14 has no `NULLS NOT DISTINCT`). Deleting an agent a
-    bot speaks for is refused (NO ACTION), as a channel would otherwise fall
-    silently to the hub; the API turns that refusal into a 409 naming the
+  - `bots.agent_id`: required (`bots_agent_present`, since `093650`); one
+    bot per agent in a channel. It was NULL for the hub at first, with a key
+    for one hub's bot per channel, which went when every channel came to
+    name its agent. A check rather than NOT NULL keeps the generated type,
+    and every reader, as it was. Deleting an agent a bot speaks for is
+    refused (NO ACTION); the API turns that refusal into a 409 naming the
     bots (`ListAgentHolders`).
-  - `channels.default_agent_id`: the agent of a custom or dashboard channel
-    when the message names none; refused on delete, as a bot's.
+  - `channels.default_agent_id`: the agent of a custom channel when the
+    message names none, required for custom
+    (`channels_custom_agent_present`); refused on delete, as a bot's.
   - `channels.account_ref`: the platform's own id of the account (a Slack
     workspace, a WhatsApp phone), learnt once connected; two channels of a
     team with the same one are offered to combine.
   - `sessions.agent_id`: the agent a dashboard conversation was started with,
-    never changed. Deleting the agent nulls it (an old conversation falls to
-    the hub) rather than refusing the delete; a second key holds it to the
-    conversation's own team, as `runs_agent_in_team` does a run's.
+    never changed; the API requires it (part C). Deleting the agent nulls it
+    (an old conversation is then answered by nobody, and says so) rather
+    than refusing the delete; a second key holds it to the conversation's
+    own team, as `runs_agent_in_team` does a run's.
   - The release lands in two parts. The first adds and fills `bots` and the
     columns, read by nothing, so `answers_in` and `trigger_word` live in both
     tables for as long as it alone is deployed, and the channel's copy is the
@@ -836,20 +839,30 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (`gateway.Target`) and answers by the bot's settings, `answers_in` and its
   trigger word, read from `bots` alone once `channels` dropped them. Who
   answers is, in this order, the agent the conversation was started with,
-  the agent of the bot the message came in on, the team's hub: the gateway
-  computes it to find that agent's run at work (`ActiveAgentRun`, so two
-  agents work in one conversation at once, and a message for a named agent
-  never steers another agent's run). A message the hub answers is for the
-  hub's run at work (`ActiveHubRun`), whichever agent is the hub now: a hub
-  changed while its run works does not start the new hub beside it, and a
-  sibling bot's agent's run in the same chat is never the hub's message's.
+  the agent of the bot the message came in on (a custom channel's default
+  agent): the gateway computes it to find that agent's run at work
+  (`ActiveAgentRun`, so two agents work in one conversation at once, and a
+  message never steers another agent's run).
   `CreateChannelRun` reads who answers from the database, taking the bot by
   id and only a bot of the conversation's own channel, so a bot id from
   elsewhere names no agent. A question a run asked is answered only by a
-  message for that run: its named agent's, or the hub's when the hub asked
-  (`PendingSessionQuestion` takes the root at work the message is for). A custom or dashboard channel has no bot and
+  message for that run's agent (`PendingSessionQuestion` takes the root at
+  work the message is for). A custom or dashboard channel has no bot and
   answers everything it is sent, as all of them did. A bot that cannot be
-  read is a retry, never a message answered by the hub in its place.
+  read is a retry, never a message answered by another in its place.
+- **Every channel names its agent; the hub answers none** (`093650`,
+  2026-12-17). A bot speaks for one agent, a custom channel has a default
+  agent, and a dashboard conversation is started with one; `CreateChannelRun`
+  has no hub branch, and a conversation that names nobody (a dashboard one
+  from before its pick was required, on a team with no agent to give it) is
+  unanswered and told why. The migration gives every agentless bot, custom
+  channel and dashboard conversation its team's chosen hub agent, the agent
+  that answered it until then, and stops for a team with none rather than
+  guess: the built-in orchestrator is no agent. `POST /channels` requires
+  `agent_id`. The hub stays where nothing names an agent outside channels
+  (schedules, watchers, API runs). Rejected: keeping NULL as "the team's
+  hub", which left two meanings of who answers and a run lookup of its own
+  for the hub.
   A bot deleted after the hook read it starts no run, and the message is
   unanswered rather than retried.
   Rejected: passing the agent id from Go into `CreateChannelRun`, which would
@@ -874,8 +887,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 - **Deleting an agent a bot or a channel's default names is refused** by
   the database (`bots_agent_fkey`, `channels_default_agent_fkey`), and the
   API answers it with a 409 naming them, as `bot "<bot>" in "<channel>"` or
-  `channel "<channel>"`; one gone between the refusal and the naming leaves a 409
-  that names none. The release is deployed as one step, migrations first
+  `channel "<channel>"`, each name quoted in Go (`%q`) so one holding a
+  quote reads whole; one gone between the refusal and the naming leaves a
+  409 that names none. The release is deployed as one step, migrations first
   (the PR's release note), as `093300` drops columns old brains read.
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its

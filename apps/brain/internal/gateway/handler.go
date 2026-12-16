@@ -156,19 +156,24 @@ func (h *handler) channel(
 	w http.ResponseWriter, r *http.Request, p Provider, channelID uuid.UUID, bot *uuid.UUID,
 ) (db.Channel, bool) {
 	channel, err := h.store.GetChannel(r.Context(), channelID)
+	// A bot's path names it in the logs; a channel's has none to name.
+	ids := []any{"channel_id", channelID}
+	if bot != nil {
+		ids = append(ids, "bot_id", *bot)
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return db.Channel{}, false
 	case err != nil:
-		h.logger.Error("gateway: read channel", "channel_id", channelID, "bot_id", bot, "error", err)
+		h.logger.Error("gateway: read channel", append(ids, "error", err)...)
 		http.Error(w, "try again", http.StatusInternalServerError)
 		return db.Channel{}, false
 	}
 
 	if channel.Provider != p.Name() {
 		h.logger.Warn("gateway: channel posted to another provider's path",
-			"channel_id", channelID, "bot_id", bot, "channel_provider", channel.Provider, "path_provider", p.Name())
+			append(ids, "channel_provider", channel.Provider, "path_provider", p.Name())...)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return db.Channel{}, false
 	}

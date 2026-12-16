@@ -204,9 +204,7 @@ func TestChannelEventsRollBack(t *testing.T) {
 	if !isUniqueViolation(err) {
 		t.Errorf("a second answer for one run: err = %v, want a unique violation", err)
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate again: %v", err)
-	}
+	migrateAgain(t, s)
 }
 
 func isCheckViolation(err error, constraint string) bool {

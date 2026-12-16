@@ -52,6 +52,31 @@ func TestAReceivedMessageIsTakenByItsChannelsScope(t *testing.T) {
 	}
 }
 
+// A channel with no bots, a custom one, is answered by the agent it names:
+// the inbox is handed that agent and no bot.
+func TestABotlessChannelIsAnsweredByItsDefaultAgent(t *testing.T) {
+	t.Parallel()
+
+	reg, err := NewRegistry(stubProvider{name: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, sink := newFakeSenders(), &fakeSink{}
+	r := NewReceiver(slog.New(slog.NewTextHandler(io.Discard, nil)), s, reg, sink, nil)
+	p, _ := reg.Get("chat")
+	agent := uuid.New()
+	tg := Target{Channel: db.Channel{ID: uuid.New(), TeamID: uuid.New(), Provider: "chat", DefaultAgentID: &agent}}
+	s.link(tg.Channel.ID, "u-1", uuid.New())
+
+	if err := r.Receive(t.Context(), p, tg, []Inbound{message("u-1", "Asha")}, noFiles); err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	if sink.channel.BotID != nil || sink.channel.AgentID == nil || *sink.channel.AgentID != agent {
+		t.Errorf("the inbox was handed bot %v and agent %v; want no bot and the channel's agent %s",
+			sink.channel.BotID, sink.channel.AgentID, agent)
+	}
+}
+
 // A sender moved to another user between being resolved and delivered is
 // resolved and delivered again here, once, as a Slack tap is never sent
 // twice; the message's files are fetched once. A second move is left to the

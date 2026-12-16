@@ -150,13 +150,16 @@ func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string,
 	return "", nil
 }
 
-// answerer is who answers a conversation: its builder; else a named agent,
-// the one the conversation was started with, else the agent of the bot the
-// message was sent to; else, with neither, the team's hub.
-// CreateChannelRun's pick reads the same, in the same order.
+// answerer is who answers a conversation: its builder; else its agent, the
+// one the conversation was started with, else the agent of the bot the
+// message was sent to (on a custom channel, the channel's default). Every
+// channel names one; the hub answers none. CreateChannelRun's pick reads the
+// same, in the same order.
 //
 // Made only by answererOf, so it is one of three: {builder: true} (no agent:
-// the builder is none of the team's agents), {agent: a}, or {} the hub.
+// the builder is none of the team's agents), {agent: a}, or {} nobody: a
+// dashboard conversation started before its pick was required, on a team
+// with no agent to give it, which is told so.
 type answerer struct {
 	builder bool
 	agent   *uuid.UUID
@@ -173,50 +176,41 @@ func answererOf(ch Channel, s db.Session) answerer {
 	return answerer{agent: ch.AgentID}
 }
 
-func (a answerer) hub() bool { return !a.builder && a.agent == nil }
+func (a answerer) nobody() bool { return !a.builder && a.agent == nil }
 
 // activeRun is the top-level run at work that a message in s is for: the
-// builder's in a builder's conversation, which has no other; a named
-// agent's own, one writer to its transcript; else the hub's, whichever
-// agent is the hub now, so a hub changed while its run works does not start
-// the new hub beside it. Never another agent's: a message to the hub's bot
-// leaves a sibling bot's agent's run alone. pgx.ErrNoRows is none. Read
-// under the session's lock, as ActiveSessionRun says.
+// builder's in a builder's conversation, which has no other; else its
+// agent's own, one writer to its transcript, never another agent's (a
+// sibling bot's in the same chat). pgx.ErrNoRows is none, as it always is
+// for nobody. Read under the session's lock, as ActiveSessionRun says.
 func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session) (uuid.UUID, error) {
 	switch a := answererOf(ch, s); {
 	case a.builder:
 		return q.ActiveSessionRun(ctx, s.ID)
-	case a.hub():
-		return q.ActiveHubRun(ctx, s.ID)
+	case a.nobody():
+		return uuid.Nil, pgx.ErrNoRows
 	default:
 		return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: a.agent, TeamID: ch.TeamID})
 	}
 }
 
-// cannotRun is why the agent that answers this conversation cannot run, or
-// "" when it can: the builder needs the team's model, the hub that or an
-// agent chosen to be it, and a named agent nothing (its row is held by the
-// conversation's or the bot's key).
+// cannotRun is why whoever answers this conversation cannot run, or "" when
+// they can: the builder needs the team's model; an agent nothing (its row is
+// held by the conversation's, the bot's or the channel's key); and nobody is
+// why it gets no answer.
 func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, a answerer) (string, error) {
-	if a.builder {
-		can, err := q.BuilderCanRun(ctx, teamID)
-		if err != nil {
-			return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
-		}
-		if !can {
-			return "the team has no model set, so its builder cannot run", nil
-		}
+	switch {
+	case a.nobody():
+		return "no agent answers this conversation: start one with an agent", nil
+	case !a.builder:
 		return "", nil
 	}
-	if !a.hub() {
-		return "", nil
-	}
-	can, err := q.HubCanRun(ctx, teamID)
+	can, err := q.BuilderCanRun(ctx, teamID)
 	if err != nil {
-		return "", fmt.Errorf("can the hub of %s run: %w", teamID, err)
+		return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
 	}
 	if !can {
-		return "the team has no model set, so its hub cannot run", nil
+		return "the team has no model set, so its builder cannot run", nil
 	}
 	return "", nil
 }

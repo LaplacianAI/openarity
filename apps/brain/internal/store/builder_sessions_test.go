@@ -12,7 +12,8 @@ import (
 
 // A message in a builder conversation starts the builder, on the dashboard
 // channel, with nothing to post its answer to; in any other conversation it
-// starts the hub. Who answers is the session's, read as the run is made.
+// starts the agent the conversation was started with. Who answers is the
+// session's, read as the run is made.
 func TestAMessageStartsTheAgentItsConversationIsWith(t *testing.T) {
 	t.Parallel()
 
@@ -23,10 +24,16 @@ func TestAMessageStartsTheAgentItsConversationIsWith(t *testing.T) {
 		t.Fatalf("DashboardChannel: %v", err)
 	}
 	user := mustUser(t, s)
+	agent := insertAgent(t, s, team.ID, "triage")
 
 	for _, builder := range []bool{true, false} {
+		var with *uuid.UUID
+		if !builder {
+			with = &agent
+		}
 		session, err := s.EnsureSession(t.Context(), db.EnsureSessionParams{
 			TeamID: team.ID, ChannelID: ch.ID, ProviderRef: uuid.NewString(), Kind: "direct", UserID: &user, Builder: builder,
+			AgentID: with,
 		})
 		if err != nil {
 			t.Fatalf("EnsureSession: %v", err)
@@ -49,8 +56,8 @@ func TestAMessageStartsTheAgentItsConversationIsWith(t *testing.T) {
 			t.Errorf("the session is builder %v, want %v", session.Builder, builder)
 		case builder && (!run.Builder || run.Hub || run.AgentName != "builder" || run.AgentID != nil):
 			t.Errorf("a builder conversation started %+v, want the builder", run)
-		case !builder && (run.Builder || !run.Hub):
-			t.Errorf("a hub conversation started builder %v, hub %v; want the hub", run.Builder, run.Hub)
+		case !builder && (run.Builder || run.Hub || run.AgentID == nil || *run.AgentID != agent):
+			t.Errorf("an agent's conversation started builder %v, hub %v, agent %v; want its agent", run.Builder, run.Hub, run.AgentID)
 		case run.ReplyToChannel:
 			t.Error("a dashboard run replies to its channel; its stream is the answer")
 		case run.MessageID == nil || *run.MessageID != msg:

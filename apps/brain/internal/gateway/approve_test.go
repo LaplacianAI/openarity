@@ -78,7 +78,7 @@ func TestATapSaysWhereEachRequestOfItsPromptStands(t *testing.T) {
 	t.Parallel()
 
 	team, run, person := uuid.New(), uuid.New(), uuid.New()
-	ch := Channel{ID: uuid.New(), TeamID: team}
+	ch := Channel{ID: uuid.New(), TeamID: team, AgentID: anAgent()}
 	request := func(tool, code string) db.Approval {
 		return db.Approval{
 			ID: uuid.New(), TeamID: team, RootRunID: run, Tool: tool, Code: code, Status: "pending",

@@ -158,6 +158,10 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown provider", http.StatusBadRequest)
 		return
 	}
+	if req.AgentID == nil {
+		http.Error(w, "agent_id is required: every channel names the agent that answers it", http.StatusBadRequest)
+		return
+	}
 	var replyURL *string
 	if req.ReplyURL != nil {
 		v := strings.TrimSpace(*req.ReplyURL)
@@ -199,13 +203,21 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	var botParams *db.CreateBotParams
 	if gateway.HasBots(req.Provider) {
-		botParams = &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger}
+		botParams = &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger, AgentID: req.AgentID}
+	} else {
+		params.DefaultAgentID = req.AgentID
 	}
 	row, bot, err := h.store.CreateChannelWithBot(r.Context(), params, botParams)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
 			http.Error(w, "a channel with that name already exists", http.StatusConflict)
+			return
+		}
+		// The keys hold an agent to the channel's own team.
+		if errors.As(err, &pgErr) && (pgErr.ConstraintName == "bots_agent_fkey" ||
+			pgErr.ConstraintName == "channels_default_agent_fkey") {
+			http.Error(w, "agent_id is not an agent of this team", http.StatusBadRequest)
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to create channel", err)
@@ -462,7 +474,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, u, "failed to list channels", err)
 		return
 	}
-	if ids := botless(rows); len(ids) > 0 {
+	if ids := botless(rows, limit); len(ids) > 0 {
 		h.logger.ErrorContext(r.Context(), "channels: channels listed without their bot", "team_id", teamID, "channel_ids", ids)
 	}
 
@@ -752,10 +764,11 @@ func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
 // botless are the channels of rows that hold bots and have none: a fault,
 // as the hook and the edit treat it (a 500 each). The list still shows
 // them, so one broken row hides none of the others, and says them once per
-// page.
-func botless(rows []db.ListChannelsByTeamRow) []uuid.UUID {
+// page: the row read past limit, to see whether a next page exists, is said
+// on the page that shows it.
+func botless(rows []db.ListChannelsByTeamRow, limit int32) []uuid.UUID {
 	var ids []uuid.UUID
-	for _, row := range rows {
+	for _, row := range rows[:min(len(rows), int(limit))] {
 		if listedBot(row) == nil && gateway.HasBots(row.Channel.Provider) {
 			ids = append(ids, row.Channel.ID)
 		}

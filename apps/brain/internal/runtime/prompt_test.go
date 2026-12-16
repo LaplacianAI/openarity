@@ -207,9 +207,7 @@ func TestARunThatAnswersNoChannelAsksNothingInOne(t *testing.T) {
 // parks and nothing is queued to be given up.
 func TestARunOnAChannelWithNowhereToReplyAsksNothingInIt(t *testing.T) {
 	a := waitingIn(t, "member", false)
-	a.exec(t, `
-		UPDATE channels SET provider = 'custom', reply_url = NULL
-		WHERE id = (SELECT channel_id FROM sessions WHERE id = $1)`, a.run.SessionID)
+	a.channel(t, `provider = 'custom', reply_url = NULL`)
 	if seq := a.park(t, "OK to open it?"); seq != 0 {
 		t.Errorf("a channel with nowhere to post queued prompt %d", seq)
 	}

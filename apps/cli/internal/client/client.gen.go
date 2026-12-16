@@ -3009,6 +3009,12 @@ type ChannelSharer struct {
 
 // CreateChannelRequest defines model for CreateChannelRequest.
 type CreateChannelRequest struct {
+	// AgentID The agent that answers the channel: its bot's, on a provider with
+	// bots, or a `custom` channel's default (a payload naming another
+	// agent still overrides it). Every channel names one; the team's hub
+	// answers no channel. One not of this team is refused with 400.
+	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's

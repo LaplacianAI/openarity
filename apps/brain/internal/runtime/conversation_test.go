@@ -58,8 +58,12 @@ func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
 
 	// The word is the channel's bot's, the one with the channel's id.
 	if tag, err := s.Pool().Exec(t.Context(), `
-		INSERT INTO bots (id, team_id, channel_id, name, trigger_word)
-		SELECT c.id, c.team_id, c.id, c.name, '@Fduv' FROM channels c
+		WITH a AS (
+			INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+			SELECT team_id, 'answerer-' || gen_random_uuid()::text, 'test/model', 1024, 'react', 5
+			FROM sessions WHERE id = $1 RETURNING id)
+		INSERT INTO bots (id, team_id, channel_id, name, agent_id, trigger_word)
+		SELECT c.id, c.team_id, c.id, c.name, (SELECT id FROM a), '@Fduv' FROM channels c
 		WHERE c.id = (SELECT channel_id FROM sessions WHERE id = $1)
 		ON CONFLICT (id) DO UPDATE SET trigger_word = EXCLUDED.trigger_word`, row.SessionID); err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("giving the channel's bot its word: %v (%d rows)", err, tag.RowsAffected())
@@ -101,8 +105,12 @@ func TestAChannelRunIsCaughtUpAndADelegateIsNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if tag, err := s.Pool().Exec(t.Context(), `
-		INSERT INTO bots (id, team_id, channel_id, name, trigger_word)
-		SELECT c.id, c.team_id, c.id, c.name, '@Fduv' FROM channels c WHERE c.id = $1
+		WITH a AS (
+			INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+			SELECT team_id, 'answerer-' || gen_random_uuid()::text, 'test/model', 1024, 'react', 5
+			FROM channels WHERE id = $1 RETURNING id)
+		INSERT INTO bots (id, team_id, channel_id, name, agent_id, trigger_word)
+		SELECT c.id, c.team_id, c.id, c.name, (SELECT id FROM a), '@Fduv' FROM channels c WHERE c.id = $1
 		ON CONFLICT (id) DO UPDATE SET trigger_word = EXCLUDED.trigger_word`, channel); err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("giving the channel's bot its word: %v (%d rows)", err, tag.RowsAffected())
 	}

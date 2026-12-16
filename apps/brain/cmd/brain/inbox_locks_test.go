@@ -20,11 +20,11 @@ import (
 func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 	w := newRunWorld(t)
 	ctx := t.Context()
-	ch, err := w.store.CreateChannel(ctx, db.CreateChannelParams{TeamID: w.team, Provider: "custom", Name: "inbox"})
+	ch, err := w.store.CreateChannel(ctx, db.CreateChannelParams{TeamID: w.team, Provider: "custom", Name: "inbox", DefaultAgentID: &w.agent})
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
 	}
-	gch := gateway.Channel{ID: ch.ID, TeamID: w.team}
+	gch := gateway.Channel{ID: ch.ID, TeamID: w.team, AgentID: &w.agent}
 	in := gateway.NewInbox(inbox{w.store.Store}, nil, discardLogger())
 	say := func(id string) []gateway.Delivery {
 		return []gateway.Delivery{{UserID: w.user, Inbound: gateway.Inbound{

@@ -1,7 +1,7 @@
 -- name: CreateChannel :one
-INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers)
+INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers, default_agent_id)
 VALUES (sqlc.arg('team_id'), sqlc.arg('provider'), sqlc.arg('name'), sqlc.narg('reply_url'),
-        COALESCE(sqlc.narg('notify_strangers')::bool, true))
+        COALESCE(sqlc.narg('notify_strangers')::bool, true), sqlc.narg('default_agent_id'))
 RETURNING *;
 
 -- A channel's bot, made with it and with its id, so the hook URL and the
@@ -38,7 +38,10 @@ FROM (SELECT o.id,
              COALESCE(sqlc.narg('answers_in')::text, o.answers_in) AS answers_in,
              CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN o.trigger_word
                   ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END AS trigger_word
-      FROM bots o WHERE o.id = sqlc.arg('id') AND o.team_id = sqlc.arg('team_id')) n
+      FROM bots o WHERE o.id = sqlc.arg('id') AND o.team_id = sqlc.arg('team_id')
+      -- Locked as it is read: a PATCH waiting on another reads what that one
+      -- wrote, so a field it leaves alone is not put back as it was.
+      FOR UPDATE) n
 WHERE b.id = n.id
 RETURNING b.*;
 
@@ -115,13 +118,11 @@ JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY(sqlc.arg('providers')::text[])
 ORDER BY b.created_at, b.id;
 
--- What holds an agent, refusing its delete: the bots that speak for it and
--- the channels whose default it is, each named whole and quoted, so a name
--- holding a separator still reads as one: bot "<bot>" in "<channel>", or
--- channel "<channel>".
+-- What holds an agent, refusing its delete: the bots that speak for it, and
+-- the channels whose default it is, with no bot ('').
 -- name: ListAgentHolders :many
-SELECT format('bot "%s" in "%s"', b.name, c.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
+SELECT b.name::text AS bot, c.name::text AS channel FROM bots b JOIN channels c ON c.id = b.channel_id
 WHERE b.agent_id = sqlc.arg('agent_id')::uuid
 UNION ALL
-SELECT format('channel "%s"', c.name)::text FROM channels c WHERE c.default_agent_id = sqlc.arg('agent_id')::uuid
-ORDER BY 1;
+SELECT ''::text, c.name::text FROM channels c WHERE c.default_agent_id = sqlc.arg('agent_id')::uuid
+ORDER BY channel, bot;

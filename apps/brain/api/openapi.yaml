@@ -603,7 +603,8 @@ paths:
             `reply_url` is refused (see `updateChannel`), a credential the
             provider asks for is missing or one it does not ask for is
             given, the provider refused the credentials (Telegram or
-            Slack does not know the bot token), or `answers_in` or
+            Slack does not know the bot token), `agent_id` is missing or
+            not an agent of this team, or `answers_in` or
             `trigger_word` was sent for a provider without bots (`custom`),
             which answers everything it is sent.
           content:
@@ -6263,11 +6264,19 @@ components:
 
     CreateChannelRequest:
       type: object
-      required: [provider, name]
+      required: [provider, name, agent_id]
       properties:
         provider:
           type: string
           examples: ["custom"]
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            The agent that answers the channel: its bot's, on a provider with
+            bots, or a `custom` channel's default (a payload naming another
+            agent still overrides it). Every channel names one; the team's hub
+            answers no channel. One not of this team is refused with 400.
         name:
           type: string
           maxLength: 200

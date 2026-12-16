@@ -22,6 +22,10 @@ type botConversation struct {
 
 func newBotConversation(t *testing.T, s *Store, name string, agent *uuid.UUID, team uuid.UUID) botConversation {
 	t.Helper()
+	if agent == nil {
+		a := answeringAgent(t, s, team)
+		agent = &a
+	}
 	ch, bot, err := s.CreateChannelWithBot(t.Context(),
 		db.CreateChannelParams{TeamID: team, Provider: "slack", Name: name},
 		&db.CreateBotParams{AgentID: agent})
@@ -49,7 +53,7 @@ func (c botConversation) startRunOn(t *testing.T, s *Store, bot *uuid.UUID, inpu
 
 // A message sent to a bot is answered by the agent the bot speaks for: no
 // hub run, and the agent's own transcript in the conversation. A message
-// with no bot, or to a bot with no agent, is the hub's.
+// with no bot and no agent of the conversation's starts no run.
 func TestABotsMessageIsAnsweredByItsAgent(t *testing.T) {
 	t.Parallel()
 
@@ -83,22 +87,10 @@ func TestABotsMessageIsAnsweredByItsAgent(t *testing.T) {
 	}
 	settle(t, s, r.ID)
 
-	r, err = c.startRunOn(t, s, nil, "and now?")
-	if err != nil {
-		t.Fatalf("CreateChannelRun(no bot): %v", err)
-	}
-	if !r.Hub || r.AgentID == nil || *r.AgentID != hub {
-		t.Errorf("no bot: run = hub %v agent %v; want the hub", r.Hub, r.AgentID)
-	}
-	settle(t, s, r.ID)
-
-	exec(t, s, `UPDATE bots SET agent_id = NULL WHERE id = $1`, c.bot.ID)
-	r, err = c.startRunOn(t, s, &c.bot.ID, "and the hub?")
-	if err != nil {
-		t.Fatalf("CreateChannelRun(hub bot): %v", err)
-	}
-	if !r.Hub || r.AgentID == nil || *r.AgentID != hub {
-		t.Errorf("a bot with no agent: run = hub %v agent %v; want the hub", r.Hub, r.AgentID)
+	// No bot named on a channel of bots, and no agent the conversation was
+	// started with: no agent answers, and the hub answers no channel.
+	if _, err := c.startRunOn(t, s, nil, "and now?"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("CreateChannelRun(no bot): err = %v, want no run", err)
 	}
 }
 
@@ -178,7 +170,7 @@ func TestAChannelIsMadeWithItsBot(t *testing.T) {
 	word := "bill"
 	ch, bot, err := s.CreateChannelWithBot(t.Context(),
 		db.CreateChannelParams{TeamID: team, Provider: "whatsapp", Name: "support line"},
-		&db.CreateBotParams{AnswersIn: new("groups"), TriggerWord: &word})
+		&db.CreateBotParams{AgentID: new(answeringAgent(t, s, team)), AnswersIn: new("groups"), TriggerWord: &word})
 	if err != nil || bot == nil {
 		t.Fatalf("CreateChannelWithBot: %v (bot %v)", err, bot)
 	}
@@ -188,7 +180,7 @@ func TestAChannelIsMadeWithItsBot(t *testing.T) {
 	}
 
 	custom, none, err := s.CreateChannelWithBot(t.Context(),
-		db.CreateChannelParams{TeamID: team, Provider: "custom", Name: "orders"}, nil)
+		db.CreateChannelParams{TeamID: team, Provider: "custom", Name: "orders", DefaultAgentID: new(answeringAgent(t, s, team))}, nil)
 	if err != nil || none != nil {
 		t.Fatalf("CreateChannelWithBot(custom) = %v, %v; want no bot", none, err)
 	}
@@ -214,7 +206,7 @@ func TestAChannelIsMadeWithItsBot(t *testing.T) {
 	other := mustCreate(t, s, "platform-bot-made-2").ID
 	if _, _, err := s.CreateChannelWithBot(t.Context(),
 		db.CreateChannelParams{TeamID: other, Provider: "slack", Name: "acme"},
-		&db.CreateBotParams{TeamID: team, ChannelID: ch.ID}); err != nil {
+		&db.CreateBotParams{TeamID: team, ChannelID: ch.ID, AgentID: new(answeringAgent(t, s, other))}); err != nil {
 		t.Fatalf("CreateChannelWithBot ignores a bot's own ids: %v", err)
 	}
 	if n := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id = $1`, ch.ID); n != 1 {
@@ -273,10 +265,7 @@ func TestAFollowUpRunKeepsItsBot(t *testing.T) {
 		t.Errorf("after the bot moved to another agent, the follow-up = %v, %v; want still writer's", then.AgentID, err)
 	}
 
-	// Deleting the bot nulls the runs that name it; their history stays. The
-	// bot goes from the agent it speaks for first, as the agent's own delete
-	// would be refused while it does.
-	exec(t, s, `UPDATE bots SET agent_id = NULL WHERE id = $1`, c.bot.ID)
+	// Deleting the bot nulls the runs that name it; their history stays.
 	exec(t, s, `DELETE FROM bots WHERE id = $1`, c.bot.ID)
 	if n := scalar[int](t, s, `SELECT count(*) FROM runs WHERE session_id = $1 AND bot_id IS NOT NULL`, c.session.ID); n != 0 {
 		t.Errorf("%d runs still name the deleted bot; want every one nulled", n)
@@ -315,7 +304,7 @@ func TestATeamGoesWithItsBotsAndAgents(t *testing.T) {
 	writer := insertAgent(t, s, team, "writer")
 	c := newBotConversation(t, s, "bot-teamgone", &writer, team)
 	custom, _, err := s.CreateChannelWithBot(t.Context(),
-		db.CreateChannelParams{TeamID: team, Provider: "custom", Name: "orders"}, nil)
+		db.CreateChannelParams{TeamID: team, Provider: "custom", Name: "orders", DefaultAgentID: new(answeringAgent(t, s, team))}, nil)
 	if err != nil {
 		t.Fatalf("CreateChannelWithBot(custom): %v", err)
 	}
@@ -348,7 +337,8 @@ func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
 	if err := s.DeleteAgent(t.Context(), writer); constraintName(err) != "bots_agent_fkey" {
 		t.Errorf("deleting an agent a bot speaks for: %v, want refused by bots_agent_fkey", err)
 	}
-	exec(t, s, `UPDATE bots SET agent_id = NULL WHERE id = $1`, c.bot.ID)
+	// The bot given another agent, the custom channel this one as its default.
+	exec(t, s, `UPDATE bots SET agent_id = $2 WHERE id = $1`, c.bot.ID, insertAgent(t, s, team, "editor"))
 	exec(t, s, `UPDATE channels SET default_agent_id = $2 WHERE id = $1`, hook.ID, writer)
 	if err := s.DeleteAgent(t.Context(), writer); constraintName(err) != "channels_default_agent_fkey" {
 		t.Errorf("deleting a channel's default agent: %v, want refused by channels_default_agent_fkey", err)
@@ -356,7 +346,7 @@ func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
 
 	exec(t, s, `UPDATE bots SET agent_id = $2 WHERE id = $1`, c.bot.ID, writer)
 	got, err := s.ListAgentHolders(t.Context(), writer)
-	want := []string{`bot "` + c.bot.Name + `" in "` + c.channel.Name + `"`, `channel "webhooks"`}
+	want := []db.ListAgentHoldersRow{{Bot: c.bot.Name, Channel: c.channel.Name}, {Channel: "webhooks"}}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("ListAgentHolders = %v, %v; want %v", got, err, want)
 	}
@@ -375,29 +365,37 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 		builder            bool
 		conversationsAgent bool
 		botsAgent          bool
-		want               string // "builder", "conversation", "bot" or "hub"
+		// botsAgent false is a message with no bot named: every bot
+		// names an agent, so only a run with none names nobody.
+		want string // "builder", "conversation", "bot" or "nobody"
 	}{
 		{"the builder", true, true, true, "builder"},
 		{"the conversation's agent", false, true, true, "conversation"},
 		{"the bot's agent", false, false, true, "bot"},
-		{"the hub", false, false, false, "hub"},
+		{"nobody", false, false, false, "nobody"},
 	} {
 		team := mustCreate(t, s, "platform-who-"+uuid.NewString()[:8]).ID
 		hub := insertAgent(t, s, team, "hub")
 		setHub(t, s, team, &hub)
 		conversation, bots := insertAgent(t, s, team, "starter"), insertAgent(t, s, team, "writer")
-		var botAgent *uuid.UUID
-		if c.botsAgent {
-			botAgent = &bots
-		}
-		bc := newBotConversation(t, s, fmt.Sprintf("who-%d", i), botAgent, team)
+		bc := newBotConversation(t, s, fmt.Sprintf("who-%d", i), &bots, team)
 		if c.conversationsAgent {
 			exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, conversation)
 		}
 		if c.builder {
 			exec(t, s, `UPDATE sessions SET builder = true WHERE id = $1`, bc.session.ID)
 		}
-		r, err := bc.startRunOn(t, s, &bc.bot.ID, "hello")
+		bot := &bc.bot.ID
+		if !c.botsAgent {
+			bot = nil
+		}
+		r, err := bc.startRunOn(t, s, bot, "hello")
+		if c.want == "nobody" {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				t.Errorf("%s: CreateChannelRun = %+v, %v; want no run", c.name, r, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("%s: CreateChannelRun: %v", c.name, err)
 		}
@@ -407,39 +405,9 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 			}
 			continue
 		}
-		want := map[string]uuid.UUID{"conversation": conversation, "bot": bots, "hub": hub}[c.want]
-		if r.AgentID == nil || *r.AgentID != want || r.Hub != (c.want == "hub") || r.Builder {
+		want := map[string]uuid.UUID{"conversation": conversation, "bot": bots}[c.want]
+		if r.AgentID == nil || *r.AgentID != want || r.Hub || r.Builder {
 			t.Errorf("%s: run agent %v hub %v builder %v; want %s (%s)", c.name, r.AgentID, r.Hub, r.Builder, want, c.want)
 		}
-	}
-}
-
-// The hub's run at work is the conversation's hub run, whichever agent is
-// the hub now, and never a named agent's run beside it.
-func TestTheHubsRunAtWorkIsAnyHubsNeverAnAgents(t *testing.T) {
-	t.Parallel()
-
-	s := queryStore(t)
-	team := mustCreate(t, s, "platform-hub-run-"+uuid.NewString()[:8]).ID
-	hub := insertAgent(t, s, team, "hub")
-	setHub(t, s, team, &hub)
-	writer := insertAgent(t, s, team, "writer")
-	c := newBotConversation(t, s, "hub-run", nil, team)
-
-	r, err := c.startRunOn(t, s, nil, "hello")
-	if err != nil {
-		t.Fatalf("CreateChannelRun: %v", err)
-	}
-	// The team chooses another hub while it works: still the hub's run.
-	other := insertAgent(t, s, team, "orchestrator")
-	setHub(t, s, team, &other)
-	if got, err := s.ActiveHubRun(t.Context(), c.session.ID); err != nil || got != r.ID {
-		t.Errorf("ActiveHubRun = %v, %v; want the hub's run %s, the hub changed or not", got, err, r.ID)
-	}
-
-	// A named agent's run at work instead: the hub's lookup passes it over.
-	exec(t, s, `UPDATE runs SET hub = false, agent_id = $2 WHERE id = $1`, r.ID, writer)
-	if _, err := s.ActiveHubRun(t.Context(), c.session.ID); !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("ActiveHubRun with only an agent's run at work: err = %v, want none", err)
 	}
 }

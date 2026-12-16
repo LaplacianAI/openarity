@@ -30,6 +30,7 @@ func TestAChannelsMessageIsForItsAgentNotTheRunAtWork(t *testing.T) {
 	session := a.store.created[0].SessionID
 	other := uuid.New()
 	a.store.active[session] = other
+	a.store.named[other] = true
 
 	if err := a.deliver(t, delivery("m-2", "and the nightly one?")); err != nil {
 		t.Fatalf("Deliver: %v", err)
@@ -112,6 +113,7 @@ func TestAMessageAnswersOnlyItsAgentsQuestion(t *testing.T) {
 	// Another agent's run asked; this agent has none at work.
 	theirs := uuid.New()
 	a.store.active[session] = theirs
+	a.store.named[theirs] = true
 	a.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: theirs, Status: "pending"}
 
 	if err := a.deliver(t, delivery("m-2", "v1.0.0")); err != nil {
@@ -138,7 +140,7 @@ func TestAMessageAnswersOnlyItsAgentsQuestion(t *testing.T) {
 }
 
 // An agent named for the channel runs on its own model: a team with no model
-// set still answers there, where its hub could not.
+// set still answers there.
 func TestAnAgentsChannelAnswersWithoutATeamModel(t *testing.T) {
 	t.Parallel()
 
@@ -179,75 +181,6 @@ func TestABuildersConversationKeepsItsOneRun(t *testing.T) {
 	}
 }
 
-// A tap in a conversation the hub answers is for the hub's run at work: a
-// hub that cannot start leaves it to that run, which reads it, rather than
-// refusing it. With nothing at work, it is refused and says why.
-func TestATapInTheHubsChatIsForTheHubsRunAtWork(t *testing.T) {
-	t.Parallel()
-
-	setup := func(t *testing.T) (*answering, Delivery, string) {
-		a := newAnswering()
-		a.store.noModel = true
-		d := delivery("tap-1", "")
-		_, ref := a.show(t, d, false)
-		return a, d, ref
-	}
-
-	t.Run("nothing at work", func(t *testing.T) {
-		t.Parallel()
-		a, d, ref := setup(t)
-		if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
-			t.Fatal(err)
-		}
-		if len(a.store.stored) != 0 || !strings.Contains(a.log.String(), "no model") {
-			t.Errorf("stored %d (%s); want the tap refused as the hub cannot run", len(a.store.stored), a.log.String())
-		}
-	})
-
-	t.Run("the hub's run at work", func(t *testing.T) {
-		t.Parallel()
-		a, d, ref := setup(t)
-		for _, s := range a.store.sessions {
-			a.store.active[s.ID] = uuid.New()
-		}
-		if err := a.deliver(t, tapOn(d, ref, `{"h":1}`, 0)); err != nil {
-			t.Fatal(err)
-		}
-		if len(a.store.stored) != 1 {
-			t.Errorf("stored %d taps; want the one the hub's run reads", len(a.store.stored))
-		}
-		if len(a.store.agentAsked) != 0 {
-			t.Errorf("looked up %+v; the hub's chat has no agent's run to look up", a.store.agentAsked)
-		}
-	})
-}
-
-// A message to the hub's bot leaves another agent's run at work in the
-// same chat alone (a sibling bot's): it is not the hub's, so the hub starts
-// its own beside it.
-func TestAHubsMessageLeavesAnotherAgentsRunAlone(t *testing.T) {
-	t.Parallel()
-
-	a := newAnswering()
-	if err := a.deliver(t, delivery("m-1", "why did the export fail?")); err != nil {
-		t.Fatalf("Deliver: %v", err)
-	}
-	session := a.store.created[0].SessionID
-	other := uuid.New()
-	a.store.active[session] = other
-	a.store.named[other] = true
-
-	if err := a.deliver(t, delivery("m-2", "and the nightly one?")); err != nil {
-		t.Fatalf("Deliver: %v", err)
-	}
-	if len(a.store.steers[other]) != 0 {
-		t.Errorf("another agent's run was steered: %q", a.store.steers[other])
-	}
-	if len(a.store.created) != 2 {
-		t.Errorf("started %d runs, want the hub's own beside it", len(a.store.created))
-	}
-}
-
 // A run that cannot start because CreateChannelRun inserts no row (the
 // bot was deleted after the hook read it, or another check of the pick
 // failed) starts nothing, and the message is stored, unanswered and not
@@ -262,7 +195,7 @@ func TestARunThatCannotStartLeavesTheMessageUnanswered(t *testing.T) {
 		agent, bot *uuid.UUID
 	}{
 		{"its bot gone", &agent, &bot},
-		{"no bot", nil, nil},
+		{"a custom channel", &agent, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -286,7 +219,8 @@ func TestARunThatCannotStartLeavesTheMessageUnanswered(t *testing.T) {
 }
 
 // Who answers, in order: the builder in its conversation; the agent the
-// conversation was started with; the bot's agent; the hub. The same table
+// conversation was started with; the bot's agent (a custom channel's
+// default); else nobody, never the hub. The same table
 // is TestWhoAnswersIsTheSameInTheDatabase's in internal/store, for
 // CreateChannelRun's pick: the two must not drift.
 func TestWhoAnswersIsInOrder(t *testing.T) {
@@ -303,7 +237,7 @@ func TestWhoAnswersIsInOrder(t *testing.T) {
 		{"the builder", true, &conversation, &bots, answerer{builder: true}},
 		{"the conversation's agent", false, &conversation, &bots, answerer{agent: &conversation}},
 		{"the bot's agent", false, nil, &bots, answerer{agent: &bots}},
-		{"the hub", false, nil, nil, answerer{}},
+		{"nobody", false, nil, nil, answerer{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -321,4 +255,24 @@ func idOf(p *uuid.UUID) uuid.UUID {
 		return uuid.Nil
 	}
 	return *p
+}
+
+// A conversation no agent answers (a dashboard one started before its pick
+// was required, on a team with no agent to give it) starts nothing and says
+// why: the hub answers no channel. A tap there is refused the same way, and
+// its surface left open.
+func TestAConversationNobodyAnswersIsNotAnswered(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.ch.AgentID = nil
+	if err := a.deliver(t, delivery("m-1", "hello")); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(a.store.created) != 0 || len(a.store.asked) != 0 {
+		t.Errorf("started %d runs, marked %d asking; want none", len(a.store.created), len(a.store.asked))
+	}
+	if !strings.Contains(a.log.String(), "no agent answers this conversation") {
+		t.Errorf("log %q; want why", a.log.String())
+	}
 }

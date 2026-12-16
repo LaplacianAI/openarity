@@ -244,15 +244,15 @@ RETURNING id;
 -- name: CreateChannelRun :one
 WITH pick AS (
     SELECT t.id AS team_id, ss.builder, ch.provider, b.id AS bot_id,
-           -- The agent named for it: the conversation's, else its bot's. None
-           -- is the hub, its chosen agent or the built-in orchestrator.
-           coalesce(ss.agent_id, b.agent_id) AS named,
-           s.hub_agent_id
+           -- The agent that answers: the conversation's, else its bot's, else
+           -- a custom channel's default. Every channel names one; the hub
+           -- answers none (20261231093650).
+           coalesce(ss.agent_id, b.agent_id,
+                    CASE WHEN ch.provider = 'custom' THEN ch.default_agent_id END) AS named
     FROM teams t
     JOIN sessions ss ON ss.id = sqlc.arg('session_id')::uuid
     JOIN channels ch ON ch.id = ss.channel_id
     LEFT JOIN bots b ON b.id = sqlc.narg('bot_id')::uuid AND b.channel_id = ch.id
-    LEFT JOIN team_settings s ON s.team_id = t.id
     WHERE t.id = sqlc.arg('team_id')::uuid
       -- A bot named is one of this conversation's channel, or there is no run.
       AND (sqlc.narg('bot_id')::uuid IS NULL OR b.id IS NOT NULL)
@@ -264,19 +264,21 @@ INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, us
                   token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        CASE WHEN p.builder THEN NULL ELSE a.id END,
-       CASE WHEN p.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
+       CASE WHEN p.builder THEN 'builder' ELSE a.name END,
        sqlc.narg('user_id')::uuid, sqlc.arg('input')::text,
        CASE WHEN p.builder THEN NULL ELSE a.token_budget END,
-       NOT p.builder AND p.named IS NULL, p.builder,
+       false, p.builder,
        sqlc.narg('message_id')::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        p.provider <> 'dashboard',
        agent_transcript(sqlc.arg('session_id')::uuid,
-                        CASE WHEN p.builder THEN NULL ELSE a.id END,
-                        NOT p.builder AND p.named IS NULL, p.builder),
+                        CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
        p.bot_id
 FROM pick p
-LEFT JOIN agents a ON a.id = coalesce(p.named, p.hub_agent_id) AND a.team_id = p.team_id
+LEFT JOIN agents a ON a.id = p.named AND a.team_id = p.team_id
+-- No agent named (a dashboard conversation started before its pick was
+-- required, whose team had no hub agent to give it): no run.
+WHERE p.builder OR a.id IS NOT NULL
 RETURNING *;
 
 -- The top-level run working in this conversation now, of any kind and any
@@ -292,18 +294,6 @@ RETURNING *;
 -- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')
-ORDER BY created_at DESC, id DESC
-LIMIT 1;
-
--- The top-level hub run working in this conversation, whichever agent is
--- the hub now: a message the hub answers is for it, so a hub changed while
--- its run works does not start the new hub beside it, and a named agent's
--- run (another bot's in the same chat) is never this message's. No run, no
--- row. Read under the session's lock, as ActiveSessionRun is.
--- name: ActiveHubRun :one
-SELECT id FROM runs
-WHERE session_id = $1 AND parent_run_id IS NULL AND hub
-  AND status IN ('queued', 'running', 'waiting')
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
@@ -508,20 +498,11 @@ RETURNING *;
 UPDATE runs SET transcript_from = sqlc.arg('position')::int
 WHERE id = sqlc.arg('id')::uuid AND transcript_from IS NULL;
 
--- Whether the team's hub can run: a hub agent that still exists, or a model
--- for the built-in orchestrator. The same rule the runtime fails a run on, so
--- a channel never starts a run that is bound to fail with ErrNoModel.
--- The builder runs on the team's model, and only on it.
+-- Whether the builder can run: it runs on the team's model, and only on it,
+-- so a channel never starts a run that is bound to fail with ErrNoModel.
 -- name: BuilderCanRun :one
 SELECT EXISTS (
     SELECT 1 FROM team_settings s WHERE s.team_id = $1 AND s.model_name IS NOT NULL
-)::bool AS can_run;
-
--- name: HubCanRun :one
-SELECT EXISTS (
-    SELECT 1 FROM team_settings s
-    LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
-    WHERE s.team_id = $1 AND (a.id IS NOT NULL OR s.model_name IS NOT NULL)
 )::bool AS can_run;
 
 -- Whether someone may do something in a team now: their current role there

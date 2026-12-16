@@ -306,9 +306,9 @@ func TestEveryLiveBotIsListedToReconnect(t *testing.T) {
 
 	s := queryStore(t)
 	team := mustCreate(t, s, "platform-bot-live").ID
-	writer := insertAgent(t, s, team, "writer")
+	writer, helper := insertAgent(t, s, team, "writer"), insertAgent(t, s, team, "helper")
 	ch, own, err := s.CreateChannelWithBot(t.Context(),
-		db.CreateChannelParams{TeamID: team, Provider: "telegram", Name: "acme-tg"}, &db.CreateBotParams{})
+		db.CreateChannelParams{TeamID: team, Provider: "telegram", Name: "acme-tg"}, &db.CreateBotParams{AgentID: &helper})
 	if err != nil {
 		t.Fatalf("CreateChannelWithBot: %v", err)
 	}

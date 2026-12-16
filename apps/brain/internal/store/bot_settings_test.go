@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -274,5 +275,56 @@ func TestABotChangesOnlyWhenItsSettingsDo(t *testing.T) {
 				t.Errorf("trigger word %q, want %q", deref(b.TriggerWord), deref(c.wantTW))
 			}
 		})
+	}
+}
+
+// Two edits of one bot at once each keep what the other changed: the second,
+// waiting on the first, reads the bot as the first left it, so a setting it
+// was not sent is not put back as it was.
+func TestTwoEditsOfABotAtOnceKeepEachOthersChange(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform-bot-race-"+uuid.NewString()[:8]).ID
+	ch := mustCreateChannel(t, s, team, "whatsapp", "number")
+	groups, word := "groups", "@ledger"
+
+	first, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = first.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := db.New(first).UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, AnswersIn: &groups}); err != nil {
+		t.Fatalf("the first edit: %v", err)
+	}
+
+	type result struct {
+		b   db.Bot
+		err error
+	}
+	second := make(chan result, 1)
+	go func() {
+		b, err := s.UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, TriggerWord: &word})
+		second <- result{b, err}
+	}()
+	// The second edit is waiting on the first's lock before the first commits.
+	deadline := time.Now().Add(10 * time.Second)
+	for scalar[int](t, s, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%UPDATE bots b%'`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the second edit never waited on the first")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := first.Commit(t.Context()); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	got := <-second
+	if got.err != nil {
+		t.Fatalf("the second edit: %v", got.err)
+	}
+	if got.b.AnswersIn != groups || deref(got.b.TriggerWord) != word {
+		t.Errorf("after both edits: answers in %q, word %q; want %q and %q", got.b.AnswersIn, deref(got.b.TriggerWord), groups, word)
 	}
 }

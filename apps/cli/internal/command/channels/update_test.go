@@ -127,7 +127,7 @@ func TestCreateSendsTheReplyURLOnlyWhenGiven(t *testing.T) {
 	script := clitest.Routes(t, routes)
 
 	if out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "support", "--provider", "custom", "--reply-url", repliesTo); err != nil {
+		"channels", "create", "platform", "support", "--agent", testAgentID, "--provider", "custom", "--reply-url", repliesTo); err != nil {
 		t.Fatalf("channels create --reply-url: %v\n%s", err, out)
 	}
 	if body := postBody(t, script); !strings.Contains(body, `"reply_url":"`+repliesTo+`"`) {

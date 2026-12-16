@@ -452,7 +452,7 @@ func TestCreateNeedsChannelWrite(t *testing.T) {
 			rec := call(t, &fakeStore{}, newFakeSecrets(), a,
 				memberOf(teamID, "admin"), http.MethodPost,
 				"/teams/"+teamID.String()+"/channels",
-				`{"provider":"custom","name":"support"}`)
+				`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 
 			if rec.Code != tc.want {
 				t.Errorf("POST = %d, want %d (%s)", rec.Code, tc.want, rec.Body)
@@ -603,7 +603,7 @@ func TestCreateRejectsAnUnknownProvider(t *testing.T) {
 	rec := call(t, s, newFakeSecrets(), &fakeAuthz{allowed: true},
 		memberOf(teamID, "admin"), http.MethodPost,
 		"/teams/"+teamID.String()+"/channels",
-		`{"provider":"nosuch","name":"support"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"nosuch","name":"support"}`)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("unknown provider = %d, want 400", rec.Code)
@@ -622,7 +622,7 @@ func TestCreateRejectsAProviderWithTheWrongCase(t *testing.T) {
 	rec := call(t, &fakeStore{}, newFakeSecrets(), &fakeAuthz{allowed: true},
 		memberOf(teamID, "admin"), http.MethodPost,
 		"/teams/"+teamID.String()+"/channels",
-		`{"provider":"Custom","name":"support"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"Custom","name":"support"}`)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf(`provider "Custom" = %d, want 400`, rec.Code)
@@ -634,9 +634,9 @@ func TestCreateRejectsAnEmptyOrOversizedName(t *testing.T) {
 
 	teamID := uuid.New()
 	for name, body := range map[string]string{
-		"empty":      `{"provider":"custom","name":""}`,
-		"whitespace": `{"provider":"custom","name":"   "}`,
-		"too long":   `{"provider":"custom","name":"` + strings.Repeat("a", maxNameBytes+1) + `"}`,
+		"empty":      `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":""}`,
+		"whitespace": `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"   "}`,
+		"too long":   `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"` + strings.Repeat("a", maxNameBytes+1) + `"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -662,7 +662,7 @@ func TestCreateGeneratesASecretAndReturnsItOnce(t *testing.T) {
 
 	rec := call(t, s, sec, &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPost, "/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"support"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d, want 201 (%s)", rec.Code, rec.Body)
@@ -694,7 +694,7 @@ func TestEveryGeneratedSecretIsDifferent(t *testing.T) {
 		rec := call(t, &fakeStore{}, newFakeSecrets(), &fakeAuthz{allowed: true},
 			memberOf(teamID, "admin"), http.MethodPost,
 			"/teams/"+teamID.String()+"/channels",
-			`{"provider":"custom","name":"support"}`)
+			`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 
 		secret := decodeCreated(t, rec).SigningSecret
 		if seen[secret] {
@@ -715,7 +715,7 @@ func TestASuppliedSecretIsStoredAndNeverReturned(t *testing.T) {
 	rec := call(t, &fakeStore{}, sec, &fakeAuthz{allowed: true},
 		memberOf(teamID, "admin"), http.MethodPost,
 		"/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"support","signing_secret":"theirs"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support","signing_secret":"theirs"}`)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d, want 201 (%s)", rec.Code, rec.Body)
@@ -742,7 +742,7 @@ func TestABlankSuppliedSecretIsRefused(t *testing.T) {
 	rec := call(t, s, newFakeSecrets(), &fakeAuthz{allowed: true},
 		memberOf(teamID, "admin"), http.MethodPost,
 		"/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"support","signing_secret":"   "}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support","signing_secret":"   "}`)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("a blank signing_secret = %d, want 400", rec.Code)
@@ -765,7 +765,7 @@ func TestAChannelIsRolledBackWhenItsSecretCannotBeStored(t *testing.T) {
 
 	rec := call(t, s, sec, &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPost, "/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"support"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("POST with a failing secret store = %d, want 503", rec.Code)
@@ -787,7 +787,7 @@ func TestADuplicateNameIsAConflict(t *testing.T) {
 	rec := call(t, s, newFakeSecrets(), &fakeAuthz{allowed: true},
 		memberOf(teamID, "admin"), http.MethodPost,
 		"/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"support"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 
 	if rec.Code != http.StatusConflict {
 		t.Errorf("a duplicate name = %d, want 409 (%s)", rec.Code, rec.Body)
@@ -948,7 +948,7 @@ func TestNoResponseEverRepeatsAStoredSecret(t *testing.T) {
 	base := "/teams/" + teamID.String() + "/channels"
 
 	rec := call(t, s, sec, a, u, http.MethodPost, base,
-		`{"provider":"custom","name":"support","signing_secret":"`+secret+`"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support","signing_secret":"`+secret+`"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d, want 201 (%s)", rec.Code, rec.Body)
 	}
@@ -1098,7 +1098,7 @@ func TestACreatedChannelCarriesItsURL(t *testing.T) {
 	teamID := uuid.New()
 	rec := callWith(t, registry(t), "https://hooks.example.com", &fakeStore{}, newFakeSecrets(),
 		&fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
-		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"provider":"custom","name":"support"}`)
+		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d, want 201 (%s)", rec.Code, rec.Body)
 	}

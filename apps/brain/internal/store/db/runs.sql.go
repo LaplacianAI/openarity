@@ -48,26 +48,6 @@ func (q *Queries) ActiveAgentRun(ctx context.Context, arg ActiveAgentRunParams) 
 	return id, err
 }
 
-const activeHubRun = `-- name: ActiveHubRun :one
-SELECT id FROM runs
-WHERE session_id = $1 AND parent_run_id IS NULL AND hub
-  AND status IN ('queued', 'running', 'waiting')
-ORDER BY created_at DESC, id DESC
-LIMIT 1
-`
-
-// The top-level hub run working in this conversation, whichever agent is
-// the hub now: a message the hub answers is for it, so a hub changed while
-// its run works does not start the new hub beside it, and a named agent's
-// run (another bot's in the same chat) is never this message's. No run, no
-// row. Read under the session's lock, as ActiveSessionRun is.
-func (q *Queries) ActiveHubRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, activeHubRun, sessionID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const activeSessionRun = `-- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')
@@ -332,10 +312,8 @@ SELECT EXISTS (
 )::bool AS can_run
 `
 
-// Whether the team's hub can run: a hub agent that still exists, or a model
-// for the built-in orchestrator. The same rule the runtime fails a run on, so
-// a channel never starts a run that is bound to fail with ErrNoModel.
-// The builder runs on the team's model, and only on it.
+// Whether the builder can run: it runs on the team's model, and only on it,
+// so a channel never starts a run that is bound to fail with ErrNoModel.
 func (q *Queries) BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, builderCanRun, teamID)
 	var can_run bool
@@ -458,15 +436,15 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (ClaimRunRow
 const createChannelRun = `-- name: CreateChannelRun :one
 WITH pick AS (
     SELECT t.id AS team_id, ss.builder, ch.provider, b.id AS bot_id,
-           -- The agent named for it: the conversation's, else its bot's. None
-           -- is the hub, its chosen agent or the built-in orchestrator.
-           coalesce(ss.agent_id, b.agent_id) AS named,
-           s.hub_agent_id
+           -- The agent that answers: the conversation's, else its bot's, else
+           -- a custom channel's default. Every channel names one; the hub
+           -- answers none (20261231093650).
+           coalesce(ss.agent_id, b.agent_id,
+                    CASE WHEN ch.provider = 'custom' THEN ch.default_agent_id END) AS named
     FROM teams t
     JOIN sessions ss ON ss.id = $2::uuid
     JOIN channels ch ON ch.id = ss.channel_id
     LEFT JOIN bots b ON b.id = $6::uuid AND b.channel_id = ch.id
-    LEFT JOIN team_settings s ON s.team_id = t.id
     WHERE t.id = $7::uuid
       -- A bot named is one of this conversation's channel, or there is no run.
       AND ($6::uuid IS NULL OR b.id IS NOT NULL)
@@ -478,19 +456,19 @@ INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, us
                   token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
 SELECT $1::uuid, p.team_id, $2::uuid, $1::uuid,
        CASE WHEN p.builder THEN NULL ELSE a.id END,
-       CASE WHEN p.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
+       CASE WHEN p.builder THEN 'builder' ELSE a.name END,
        $3::uuid, $4::text,
        CASE WHEN p.builder THEN NULL ELSE a.token_budget END,
-       NOT p.builder AND p.named IS NULL, p.builder,
+       false, p.builder,
        $5::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
        p.provider <> 'dashboard',
        agent_transcript($2::uuid,
-                        CASE WHEN p.builder THEN NULL ELSE a.id END,
-                        NOT p.builder AND p.named IS NULL, p.builder),
+                        CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
        p.bot_id
 FROM pick p
-LEFT JOIN agents a ON a.id = coalesce(p.named, p.hub_agent_id) AND a.team_id = p.team_id
+LEFT JOIN agents a ON a.id = p.named AND a.team_id = p.team_id
+WHERE p.builder OR a.id IS NOT NULL
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
@@ -519,6 +497,8 @@ type CreateChannelRunParams struct {
 // built-in orchestrator), read in this statement as CreateHubRun reads it.
 // Only the last is a hub run; the gateway's answerer reads the same order to
 // find that agent's run at work. A builder conversation is the builder's.
+// No agent named (a dashboard conversation started before its pick was
+// required, whose team had no hub agent to give it): no run.
 func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createChannelRun,
 		arg.ID,
@@ -1036,21 +1016,6 @@ func (q *Queries) HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (*ti
 	var cancel_requested_at *time.Time
 	err := row.Scan(&cancel_requested_at)
 	return cancel_requested_at, err
-}
-
-const hubCanRun = `-- name: HubCanRun :one
-SELECT EXISTS (
-    SELECT 1 FROM team_settings s
-    LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
-    WHERE s.team_id = $1 AND (a.id IS NOT NULL OR s.model_name IS NOT NULL)
-)::bool AS can_run
-`
-
-func (q *Queries) HubCanRun(ctx context.Context, teamID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, hubCanRun, teamID)
-	var can_run bool
-	err := row.Scan(&can_run)
-	return can_run, err
 }
 
 const idleSessionOf = `-- name: IdleSessionOf :one

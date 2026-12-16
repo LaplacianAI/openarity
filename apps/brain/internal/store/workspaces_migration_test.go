@@ -15,7 +15,8 @@ import (
 // sessionRoom is a session of f's team with a workspace room.
 func (f roomFixture) sessionRoom(t *testing.T, s *Store) (uuid.UUID, db.SandboxRoom) {
 	t.Helper()
-	ch := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'custom', 'support') RETURNING id`, f.team.ID)
+	ch := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name, default_agent_id)
+		VALUES ($1, 'custom', 'support', $2) RETURNING id`, f.team.ID, answeringAgent(t, s, f.team.ID))
 	session := scalar[uuid.UUID](t, s,
 		`INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, $3, 'group') RETURNING id`,
 		f.team.ID, ch, "c-"+uuid.NewString())
@@ -123,9 +124,7 @@ func TestWorkspacesRollBack(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM pg_trigger WHERE tgname = 'sessions_tombstone_rooms'`); n != 0 {
 		t.Error("rolled back, the sessions trigger is still there")
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after rolling back: %v", err)
-	}
+	migrateAgain(t, s)
 	if n := count(t, s, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'agents' AND column_name = 'workspace'`); n != 1 {
 		t.Error("migrated again, agents.workspace is not there")
 	}

@@ -88,7 +88,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 func newCreateCmd(opts *cli.Options) *cobra.Command {
 	var provider, replyURL, answersIn, triggerWord string
 	var secretStdin, noNotify bool
-	var credentialStdin, secretFile string
+	var credentialStdin, secretFile, agent string
 
 	cmd := &cobra.Command{
 		Use:   "create <team> <name>",
@@ -116,6 +116,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"There is deliberately no --secret flag. Arguments are readable by\n" +
 			"every process on the machine through ps, and they land in shell\n" +
 			"history.\n\n" +
+			"--agent, required, is the agent that answers the channel, by name or\n" +
+			"id: its bot's, or a custom channel's default. Every channel names one;\n" +
+			"the team's hub answers no channel.\n\n" +
 			"--answers-in says where the channel answers: everywhere (the default:\n" +
 			"direct chats, and groups where it is mentioned), groups, or direct.\n\n" +
 			"--trigger-word, WhatsApp only, is the word a message must hold to ask\n" +
@@ -135,6 +138,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			}
 			if strings.TrimSpace(provider) == "" {
 				return fmt.Errorf("--provider cannot be empty — it says which adapter parses this channel")
+			}
+			if strings.TrimSpace(agent) == "" {
+				return fmt.Errorf("--agent is required — every channel names the agent that answers it (see oa agents list)")
 			}
 
 			body := client.CreateChannelJSONRequestBody{
@@ -202,6 +208,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if body.AgentID, err = cli.ResolveAgent(cmd.Context(), api, team, strings.TrimSpace(agent)); err != nil {
+				return err
+			}
 
 			ch, err := cli.Created(api.CreateChannelWithResponse(cmd.Context(), team, body))
 			if err != nil {
@@ -258,6 +267,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 		"read the value of the named credential, such as bot_token, from stdin")
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
 	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @Fduv (WhatsApp)")
+	cmd.Flags().StringVar(&agent, "agent", "", "the agent that answers the channel, by name or id (required)")
 	cmd.Flags().BoolVar(&noNotify, "no-notify-strangers", false, "tell a sender nobody has let in nothing")
 	cmd.Flags().StringVar(&replyURL, "reply-url", "",
 		"where the team's replies to this channel's conversations are posted")
