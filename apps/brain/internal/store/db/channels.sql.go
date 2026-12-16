@@ -159,15 +159,17 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 }
 
 const listAgentHolders = `-- name: ListAgentHolders :many
-SELECT (c.name || '/' || b.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
+SELECT format('bot "%s" in "%s"', b.name, c.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
 WHERE b.agent_id = $1::uuid
 UNION ALL
-SELECT c.name::text FROM channels c WHERE c.default_agent_id = $1::uuid
+SELECT format('channel "%s"', c.name)::text FROM channels c WHERE c.default_agent_id = $1::uuid
 ORDER BY 1
 `
 
 // What holds an agent, refusing its delete: the bots that speak for it and
-// the channels whose default it is, each as "<channel>" or "<channel>/<bot>".
+// the channels whose default it is, each named whole and quoted, so a name
+// holding a separator still reads as one: bot "<bot>" in "<channel>", or
+// channel "<channel>".
 func (q *Queries) ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, listAgentHolders, agentID)
 	if err != nil {
@@ -383,20 +385,20 @@ func (q *Queries) ShareChannel(ctx context.Context, id uuid.UUID) (uuid.UUID, er
 }
 
 const updateBot = `-- name: UpdateBot :one
-UPDATE bots
-SET answers_in = COALESCE($1::text, answers_in),
-    trigger_word = CASE WHEN $2::text IS NULL THEN trigger_word
-                        ELSE NULLIF($2::text, '') END,
+UPDATE bots b
+SET answers_in = n.answers_in,
+    trigger_word = n.trigger_word,
     -- Moved only by a change: a PATCH that sends what is there changes
     -- nothing.
-    updated_at = CASE
-        WHEN (COALESCE($1::text, answers_in),
-              CASE WHEN $2::text IS NULL THEN trigger_word
-                   ELSE NULLIF($2::text, '') END)
-             IS DISTINCT FROM (answers_in, trigger_word)
-        THEN now() ELSE updated_at END
-WHERE id = $3 AND team_id = $4
-RETURNING id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word, created_at, updated_at
+    updated_at = CASE WHEN (n.answers_in, n.trigger_word) IS DISTINCT FROM (b.answers_in, b.trigger_word)
+                      THEN now() ELSE b.updated_at END
+FROM (SELECT o.id,
+             COALESCE($1::text, o.answers_in) AS answers_in,
+             CASE WHEN $2::text IS NULL THEN o.trigger_word
+                  ELSE NULLIF($2::text, '') END AS trigger_word
+      FROM bots o WHERE o.id = $3 AND o.team_id = $4) n
+WHERE b.id = n.id
+RETURNING b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answers_in, b.trigger_word, b.created_at, b.updated_at
 `
 
 type UpdateBotParams struct {

@@ -211,7 +211,7 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DeleteAgent(r.Context(), row.ID); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && slices.Contains(holderConstraints, pgErr.ConstraintName) {
-			h.held(w, r, u, row.ID)
+			h.refuseHeld(w, r, u, row.ID)
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to delete agent", err)
@@ -226,15 +226,21 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 // otherwise fall silently to the hub.
 var holderConstraints = []string{"bots_agent_fkey", "channels_default_agent_fkey"}
 
-// held answers a delete refused because bots or channels hold the agent: a
-// 409 naming them, so the person knows what to give another agent first.
-func (h *handler) held(w http.ResponseWriter, r *http.Request, u *auth.User, agent uuid.UUID) {
+// refuseHeld answers a delete refused because bots or channels hold the
+// agent: a 409 naming them, so the person knows what to give another agent
+// first. Ones let go between the refusal and the naming leave it naming
+// none, which a retry settles.
+func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.User, agent uuid.UUID) {
 	names, err := h.store.ListAgentHolders(r.Context(), agent)
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to list what holds an agent", err)
 		return
 	}
-	http.Error(w, "the agent speaks for "+strings.Join(names, ", ")+"; give them another agent first", http.StatusConflict)
+	if len(names) == 0 {
+		http.Error(w, "a bot or a channel held the agent; try again", http.StatusConflict)
+		return
+	}
+	http.Error(w, "the agent is held by "+strings.Join(names, ", ")+"; give them another agent first", http.StatusConflict)
 }
 
 func (h *handler) list(w http.ResponseWriter, r *http.Request) {

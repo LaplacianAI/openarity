@@ -260,7 +260,7 @@ func (c *Chats) credentials(ctx context.Context, team, channel uuid.UUID, provid
 	}
 	// A channel's own bot's: a list of chats and a reply to one are the
 	// channel's, made with the bot that has its id.
-	path := SecretPath(team, channel, nil)
+	path := ChannelSecretPath(team, channel)
 	creds := make(Credentials, len(p.Keys()))
 	for _, key := range p.Keys() {
 		v, err := c.secrets.Get(ctx, path, key)

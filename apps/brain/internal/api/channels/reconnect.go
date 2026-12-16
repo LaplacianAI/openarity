@@ -69,7 +69,7 @@ func reconnectOne(ctx context.Context, h *handler, sec Secrets, p Providers, hoo
 	if st, ok := p.Setup(row.Provider); ok {
 		keys = append(keys, st.Supplied()...)
 	}
-	path := gateway.SecretPath(row.TeamID, row.ChannelID, &row.ID)
+	path := gateway.BotSecretPath(row.TeamID, row.ID)
 	creds := map[string]string{}
 	for _, k := range keys {
 		v, err := sec.Get(ctx, path, k)

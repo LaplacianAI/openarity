@@ -37,6 +37,9 @@ SELECT c.id, c.team_id, c.channel_id, c.sender_ref, c.sender_name, c.session_ref
 FROM claimed c
 JOIN channels ch ON ch.id = c.channel_id
 LEFT JOIN bots sb ON sb.id = (
+    -- Of this channel's bots, the one named, else the channel's own: the
+    -- order puts false (not the channel's own) first. The same pick as
+    -- ClaimDueReplies's.
     SELECT b.id FROM bots b
     WHERE b.channel_id = c.channel_id AND (b.id = c.bot_id OR b.id = c.channel_id)
     ORDER BY b.id = c.channel_id

@@ -198,6 +198,9 @@ func (s *fakeStore) KickNotice(_ context.Context, id int64) error {
 
 type fakeSecrets struct {
 	values map[string]string
+	// byPath, when set, keys values by path too: a path missing from it
+	// holds nothing, so a read of the wrong path finds no secret.
+	byPath map[string]map[string]string
 	err    error
 
 	paths []string
@@ -210,7 +213,11 @@ func (f *fakeSecrets) Get(_ context.Context, path, key string) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
-	v, ok := f.values[key]
+	values := f.values
+	if f.byPath != nil {
+		values = f.byPath[path]
+	}
+	v, ok := values[key]
 	if !ok {
 		return "", secrets.ErrNotFound
 	}
@@ -1278,8 +1285,10 @@ func TestABotThatCannotBeReadIsARetry(t *testing.T) {
 
 // A hook may name a bot with an id of its own: it is delivered on the bot's
 // channel, as that bot, verified with the bot's own secret and no other. A
-// bot's channel of another provider is refused as a channel's is, and a bot
-// deleted is a hook nobody owns: refused, no secret read.
+// bot's channel of another provider is refused as a channel's is; a bot
+// deleted, or one whose channel is gone, is a hook nobody owns; a bot that
+// cannot be read is a retry; and a bot with no secret of its own is
+// unavailable, never verified with its channel's.
 func TestAHookNamesABotOfItsOwnID(t *testing.T) {
 	t.Parallel()
 
@@ -1291,6 +1300,12 @@ func TestAHookNamesABotOfItsOwnID(t *testing.T) {
 	}
 	post := func(t *testing.T, h *harness, bot uuid.UUID) *httptest.ResponseRecorder {
 		return h.do(t, h.request(t, http.MethodPost, "/hooks/stub/"+bot.String(), strings.NewReader(`{"id":"m-1"}`), true))
+	}
+	nothing := func(t *testing.T, h *harness) {
+		t.Helper()
+		if len(h.sink.delivered()) != 0 {
+			t.Errorf("delivered %d messages; want none", len(h.sink.delivered()))
+		}
 	}
 
 	t.Run("its own id", func(t *testing.T) {
@@ -1320,9 +1335,10 @@ func TestAHookNamesABotOfItsOwnID(t *testing.T) {
 		if rec := post(t, h, bot); rec.Code != http.StatusForbidden {
 			t.Errorf("status = %d, want 403", rec.Code)
 		}
-		if len(h.secrets.paths) != 0 || len(h.sink.delivered()) != 0 {
-			t.Errorf("read %v and delivered %d; want nothing", h.secrets.paths, len(h.sink.delivered()))
+		if len(h.secrets.paths) != 0 {
+			t.Errorf("read %v; want nothing", h.secrets.paths)
 		}
+		nothing(t, h)
 	})
 
 	t.Run("deleted", func(t *testing.T) {
@@ -1332,14 +1348,54 @@ func TestAHookNamesABotOfItsOwnID(t *testing.T) {
 		if rec := post(t, h, bot); rec.Code != http.StatusForbidden {
 			t.Errorf("status = %d, want 403", rec.Code)
 		}
-		if len(h.secrets.paths) != 0 || len(h.sink.delivered()) != 0 {
-			t.Errorf("read %v and delivered %d; want nothing", h.secrets.paths, len(h.sink.delivered()))
+		if len(h.secrets.paths) != 0 {
+			t.Errorf("read %v; want nothing", h.secrets.paths)
 		}
+		nothing(t, h)
+	})
+
+	t.Run("its channel gone", func(t *testing.T) {
+		t.Parallel()
+		h, bot := withBot(t)
+		h.store.bot.ChannelID = uuid.New()
+		if rec := post(t, h, bot); rec.Code != http.StatusForbidden {
+			t.Errorf("status = %d, want 403", rec.Code)
+		}
+		if len(h.secrets.paths) != 0 {
+			t.Errorf("read %v; want nothing", h.secrets.paths)
+		}
+		nothing(t, h)
+	})
+
+	t.Run("cannot be read", func(t *testing.T) {
+		t.Parallel()
+		h, bot := withBot(t)
+		h.store.botErr = errors.New("connection reset")
+		if rec := post(t, h, bot); rec.Code != http.StatusInternalServerError {
+			t.Errorf("status = %d, want 500", rec.Code)
+		}
+		nothing(t, h)
+	})
+
+	t.Run("no secret of its own", func(t *testing.T) {
+		t.Parallel()
+		h, bot := withBot(t)
+		channelPath := secrets.Path(h.teamID, secrets.KindChannel, h.channelID)
+		h.secrets.byPath = map[string]map[string]string{channelPath: {KeySigning: testSecret}}
+		if rec := post(t, h, bot); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("status = %d, want 503", rec.Code)
+		}
+		for _, p := range h.secrets.paths {
+			if p == channelPath {
+				t.Errorf("read the channel's secret at %s for a bot of its own id", p)
+			}
+		}
+		nothing(t, h)
 	})
 }
 
-// A message's secret is its bot's, else its channel's: a channel's own bot
-// has the channel's id, so either names the same path.
+// A message's secret is its bot's, else its channel's, which is the
+// channel's own bot's: a channel's own bot has the channel's id.
 func TestASecretPathIsItsBotsElseItsChannels(t *testing.T) {
 	t.Parallel()
 
@@ -1352,10 +1408,10 @@ func TestASecretPathIsItsBotsElseItsChannels(t *testing.T) {
 	}
 }
 
-// A bot is delivered on its own channel and no other: one whose channel is
-// not there (as a channel's id read as another channel's bot would name) is
-// refused as an unknown hook, nothing delivered.
-func TestABotOfAnotherChannelIsAFault(t *testing.T) {
+// A channel's id read as a bot whose channel is not that channel is
+// delivered on the bot's own channel or none: here none is there, and the
+// hook is refused as unknown, nothing delivered.
+func TestABotOfAnotherChannelIsRefusedAsAnUnknownHook(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t)

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 )
 
 // channelBots is 20261231093000_channel_bots.sql, which gives each channel
@@ -317,4 +319,59 @@ func TestAConversationsAgentIsOfItsOwnTeam(t *testing.T) {
 	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, session); got != nil {
 		t.Errorf("the conversation still names the deleted agent %s", got)
 	}
+}
+
+// The migrations that made and moved bots give one to exactly the channels
+// whose provider the gateway says has bots (gateway.HasBots): the rule is
+// said in Go and in the migrations' SQL, and this holds them to one list by
+// what they do, for channels made before the bots table and between its two
+// parts alike.
+func TestTheMigrationsGiveBotsWhereTheGatewayLooksForThem(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	providers := []string{"slack", "telegram", "whatsapp", "custom", "dashboard"}
+	made := func(team uuid.UUID) map[uuid.UUID]string {
+		got := map[uuid.UUID]string{}
+		for _, prov := range providers {
+			id := scalar[uuid.UUID](t, s, `SELECT id FROM channels WHERE team_id = $1 AND provider = $2`, team, prov)
+			got[id] = prov
+		}
+		return got
+	}
+	team := func(name string) uuid.UUID {
+		id := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ($1) RETURNING id`, name)
+		for _, prov := range providers {
+			exec(t, s, `INSERT INTO channels (team_id, provider, name)
+				SELECT $1, $2::text, $2::text WHERE NOT EXISTS
+				  (SELECT 1 FROM channels WHERE team_id = $1 AND provider = $2::text)`, id, prov)
+		}
+		return id
+	}
+	check := func(when string, channels map[uuid.UUID]string) {
+		t.Helper()
+		for id, prov := range channels {
+			has := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id = $1`, id) == 1
+			if has != gateway.HasBots(prov) {
+				t.Errorf("%s: a %s channel has a bot %v; gateway.HasBots says %v", when, prov, has, gateway.HasBots(prov))
+			}
+		}
+	}
+
+	if _, err := p.UpTo(t.Context(), beforeChannelBots); err != nil {
+		t.Fatalf("UpTo(%d): %v", beforeChannelBots, err)
+	}
+	before := made(team("before"))
+	if _, err := p.UpTo(t.Context(), channelBots); err != nil {
+		t.Fatalf("UpTo(%d): %v", channelBots, err)
+	}
+	check("the backfill", before)
+
+	between := made(team("between"))
+	if _, err := p.UpTo(t.Context(), botSettings); err != nil {
+		t.Fatalf("UpTo(%d): %v", botSettings, err)
+	}
+	check("the second copy", between)
 }

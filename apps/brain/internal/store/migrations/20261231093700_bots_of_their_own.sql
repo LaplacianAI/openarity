@@ -18,7 +18,11 @@ ALTER TABLE notices
 
 -- The bot a waiting sender wrote to, kept for the notice that lets them in,
 -- which goes out as the same bot: a person who wrote to one bot may not be
--- reachable by another. Set only to a bot of the sender's own channel.
+-- reachable by another. Set only to a bot of the sender's own channel. That
+-- scope, for this and notices.bot_id, is kept by the queries (the write
+-- checks the channel, and the claims send only as a bot of the message's own
+-- channel), not by a key: a composite key with the channel would null the
+-- channel too on the bot's delete, as Postgres 14 cannot SET NULL one column.
 ALTER TABLE pending_senders
     ADD COLUMN notice_bot_id uuid,
     ADD CONSTRAINT pending_senders_notice_bot_fkey FOREIGN KEY (notice_bot_id)

@@ -125,123 +125,176 @@ func TestASendGoesOutAsABotOfItsOwnChannel(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
-	team := mustCreate(t, s, "platform-bot-send").ID
-	writer := insertAgent(t, s, team, "writer")
-	c := newBotConversation(t, s, "bot-send", nil, team)
-	second := c.addBot(t, s, &writer, "writer")
-	elsewhere := newBotConversation(t, s, "bot-send-2", nil, team)
-
-	r, err := c.startRunOn(t, s, &second.ID, "hello")
-	if err != nil {
-		t.Fatalf("CreateChannelRun: %v", err)
+	// world is a channel with a second bot of its own id and a run through
+	// it, a notice from it, and another channel of the same team.
+	type world struct {
+		c                 botConversation
+		second, elsewhere uuid.UUID
+		run               uuid.UUID
 	}
-	reply := func() db.ClaimDueRepliesRow {
-		t.Helper()
-		exec(t, s, `DELETE FROM replies WHERE run_id = $1`, r.ID)
+	newWorld := func(t *testing.T) world {
+		tag := uuid.NewString()[:8]
+		team := mustCreate(t, s, "platform-bot-send-"+tag).ID
+		writer := insertAgent(t, s, team, "writer")
+		c := newBotConversation(t, s, "bot-send-"+tag, nil, team)
+		second := c.addBot(t, s, &writer, "writer")
+		elsewhere := newBotConversation(t, s, "bot-send-2-"+tag, nil, team)
+		r, err := c.startRunOn(t, s, &second.ID, "hello")
+		if err != nil {
+			t.Fatalf("CreateChannelRun: %v", err)
+		}
 		if _, err := s.InsertReply(t.Context(), db.InsertReplyParams{RunID: r.ID, Kind: "answer", Text: "hi"}); err != nil {
 			t.Fatalf("InsertReply: %v", err)
 		}
-		var mine []db.ClaimDueRepliesRow
-		for _, row := range claimReplies(t, s.Queries, 60) {
-			if row.RunID == r.ID {
-				mine = append(mine, row)
-			}
-		}
-		if len(mine) != 1 {
-			t.Fatalf("claimed %d replies of the run, want 1", len(mine))
-		}
-		return mine[0]
+		exec(t, s, `INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, session_ref, session_kind, in_reply_to, kind)
+			VALUES ($1, $2, $3, 'u-1', 'C-1', 'group', 'm-1', 'waiting')`, team, c.channel.ID, second.ID)
+		return world{c: c, second: second.ID, elsewhere: elsewhere.bot.ID, run: r.ID}
 	}
-	notice := func() db.ClaimDueNoticesRow {
+	// sent is the bot the claims chose for w's reply and notice. A claim
+	// takes every due row, so the subtests run one after another.
+	sent := func(t *testing.T, w world) (reply, notice *uuid.UUID) {
 		t.Helper()
-		for _, row := range claimNotices(t, s) {
-			if row.ChannelID == c.channel.ID {
-				return row
+		for _, row := range claimReplies(t, s.Queries, 60) {
+			if row.RunID == w.run {
+				reply = row.BotID
 			}
 		}
-		t.Fatal("the channel's notice was not claimed")
-		return db.ClaimDueNoticesRow{}
-	}
-	exec(t, s, `INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, session_ref, session_kind, in_reply_to, kind)
-		VALUES ($1, $2, $3, 'u-1', 'C-1', 'group', 'm-1', 'waiting')`, team, c.channel.ID, elsewhere.bot.ID)
-	exec(t, s, `UPDATE runs SET bot_id = $2 WHERE id = $1`, r.ID, elsewhere.bot.ID)
-
-	if got := reply().BotID; got == nil || *got != c.bot.ID {
-		t.Errorf("a reply of a run naming another channel's bot goes out as %v, want the channel's own %s", got, c.bot.ID)
-	}
-	if got := notice().BotID; got == nil || *got != c.bot.ID {
-		t.Errorf("a notice naming another channel's bot goes out as %v, want the channel's own %s", got, c.bot.ID)
+		for _, row := range claimNotices(t, s) {
+			if row.ChannelID == w.c.channel.ID {
+				notice = row.BotID
+			}
+		}
+		return reply, notice
 	}
 
-	exec(t, s, `UPDATE runs SET bot_id = $2 WHERE id = $1`, r.ID, second.ID)
-	exec(t, s, `UPDATE notices SET bot_id = $2, status = 'pending', next_attempt_at = now() WHERE channel_id = $1`, c.channel.ID, second.ID)
-	exec(t, s, `DELETE FROM bots WHERE id = $1`, second.ID)
-	if got := reply().BotID; got == nil || *got != c.bot.ID {
-		t.Errorf("a reply whose bot was deleted goes out as %v, want the channel's own %s", got, c.bot.ID)
+	t.Run("naming another channel's bot", func(t *testing.T) {
+		w := newWorld(t)
+		exec(t, s, `UPDATE runs SET bot_id = $2 WHERE id = $1`, w.run, w.elsewhere)
+		exec(t, s, `UPDATE notices SET bot_id = $2 WHERE channel_id = $1`, w.c.channel.ID, w.elsewhere)
+		reply, notice := sent(t, w)
+		if idOf(reply) != w.c.bot.ID || idOf(notice) != w.c.bot.ID {
+			t.Errorf("went out as %v and %v; want the channel's own %s", reply, notice, w.c.bot.ID)
+		}
+	})
+
+	t.Run("its bot deleted", func(t *testing.T) {
+		w := newWorld(t)
+		exec(t, s, `DELETE FROM bots WHERE id = $1`, w.second)
+		if n := scalar[int](t, s, `SELECT count(*) FROM notices WHERE channel_id = $1 AND bot_id IS NULL`, w.c.channel.ID); n != 1 {
+			t.Errorf("%d notices left naming no bot after it went, want the one, kept", n)
+		}
+		reply, notice := sent(t, w)
+		if idOf(reply) != w.c.bot.ID || idOf(notice) != w.c.bot.ID {
+			t.Errorf("went out as %v and %v; want the channel's own %s", reply, notice, w.c.bot.ID)
+		}
+	})
+
+	t.Run("its own bot", func(t *testing.T) {
+		w := newWorld(t)
+		reply, notice := sent(t, w)
+		if idOf(reply) != w.second || idOf(notice) != w.second {
+			t.Errorf("went out as %v and %v; want the bot named, %s", reply, notice, w.second)
+		}
+	})
+}
+
+// idOf is the id p points to, uuid.Nil for none.
+func idOf(p *uuid.UUID) uuid.UUID {
+	if p == nil {
+		return uuid.Nil
 	}
-	if n := scalar[int](t, s, `SELECT count(*) FROM notices WHERE channel_id = $1 AND bot_id IS NULL`, c.channel.ID); n != 1 {
-		t.Errorf("%d notices left naming no bot after it went, want the one, kept", n)
-	}
-	if got := notice().BotID; got == nil || *got != c.bot.ID {
-		t.Errorf("a notice whose bot was deleted goes out as %v, want the channel's own %s", got, c.bot.ID)
-	}
+	return *p
 }
 
 // A sender let in is told so by the bot they wrote to, as they were told
 // they were waiting: a person who wrote to one bot may not be reachable by
-// another. A bot of another channel is never kept for them.
+// another. A bot of another channel is never kept for them; one deleted
+// before the approval, or a wait from before bots were kept, leaves the
+// notice to the channel's own bot (no bot named).
 func TestAnAdmittedNoticeGoesOutAsTheBotWrittenTo(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
+	approve := func(w stranger) error {
+		_, err := s.ApproveSender(t.Context(), db.ApproveSenderParams{
+			ChannelID: w.channel, SenderRef: w.ref, UserID: insertUser(t, s, "dev", "erik-"+uuid.NewString()),
+		})
+		return err
+	}
+	asNew := func(w stranger) error {
+		_, err := s.ApproveSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
+			ChannelID: w.channel, SenderRef: w.ref, Name: "Erik", Role: "member",
+		})
+		return err
+	}
 	for _, c := range []struct {
-		name    string
-		foreign bool
-		approve func(stranger) error
+		name string
+		// wroteTo is the bot they wrote to: "own-id" (a bot of the channel
+		// with an id of its own) or "foreign" (another channel's).
+		wroteTo string
+		// meanwhile happens between the waiting notice and the approval.
+		meanwhile string // "", "bot deleted" or "from before"
+		approve   func(stranger) error
+		named     bool // the admitted notice names the bot written to
 	}{
-		{"approved", false, func(w stranger) error {
-			_, err := s.ApproveSender(t.Context(), db.ApproveSenderParams{
-				ChannelID: w.channel, SenderRef: w.ref, UserID: insertUser(t, s, "dev", "erik-"+uuid.NewString()),
-			})
-			return err
-		}},
-		{"approved as new", false, func(w stranger) error {
-			_, err := s.ApproveSenderAsNew(t.Context(), db.ApproveSenderAsNewParams{
-				ChannelID: w.channel, SenderRef: w.ref, Name: "Erik", Role: "member",
-			})
-			return err
-		}},
-		{"wrote to another channel's bot", true, func(w stranger) error {
-			_, err := s.ApproveSender(t.Context(), db.ApproveSenderParams{
-				ChannelID: w.channel, SenderRef: w.ref, UserID: insertUser(t, s, "dev", "erik-"+uuid.NewString()),
-			})
-			return err
-		}},
+		{"approved", "own-id", "", approve, true},
+		{"approved as new", "own-id", "", asNew, true},
+		{"wrote to another channel's bot", "foreign", "", approve, false},
+		{"its bot deleted before the approval", "own-id", "bot deleted", approve, false},
+		{"a wait from before bots were kept", "own-id", "from before", approve, false},
 	} {
-		team := mustCreate(t, s, "platform-admitted-"+uuid.NewString()[:8]).ID
-		ch := mustCreateChannel(t, s, team, "telegram", "bot")
-		record(t, s, ch.ID, "42", "Erik")
-		w := stranger{team: team, channel: ch.ID, ref: "42"}
-		bc := botConversation{conversation: conversation{team: w.team, channel: db.Channel{ID: w.channel}}}
-		bot := bc.addBot(t, s, new(insertAgent(t, s, w.team, "writer")), "writer").ID
-		if c.foreign {
-			bot = newBotConversation(t, s, "bot-admitted-"+uuid.NewString()[:8], nil, w.team).bot.ID
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			team := mustCreate(t, s, "platform-admitted-"+uuid.NewString()[:8]).ID
+			ch := mustCreateChannel(t, s, team, "telegram", "bot")
+			record(t, s, ch.ID, "42", "Erik")
+			w := stranger{team: team, channel: ch.ID, ref: "42"}
+			bc := botConversation{conversation: conversation{team: w.team, channel: db.Channel{ID: w.channel}}}
+			bot := bc.addBot(t, s, new(insertAgent(t, s, w.team, "writer")), "writer").ID
+			if c.wroteTo == "foreign" {
+				bot = newBotConversation(t, s, "bot-admitted-"+uuid.NewString()[:8], nil, w.team).bot.ID
+			}
+			if _, err := s.NoteWaitingSender(t.Context(), db.NoteWaitingSenderParams{
+				TeamID: w.team, ChannelID: w.channel, SenderRef: w.ref,
+				SessionRef: "-100", SessionKind: "group", MessageRef: "-100:7", BotID: &bot,
+			}); err != nil {
+				t.Fatalf("NoteWaitingSender: %v", err)
+			}
+			switch c.meanwhile {
+			case "bot deleted":
+				exec(t, s, `DELETE FROM bots WHERE id = $1`, bot)
+			case "from before":
+				exec(t, s, `UPDATE pending_senders SET notice_bot_id = NULL WHERE channel_id = $1`, w.channel)
+			}
+			if err := c.approve(w); err != nil {
+				t.Fatalf("approve: %v", err)
+			}
+			got := scalar[*uuid.UUID](t, s, `SELECT bot_id FROM notices WHERE channel_id = $1 AND kind = 'admitted'`, w.channel)
+			switch {
+			case c.named && (got == nil || *got != bot):
+				t.Errorf("the admitted notice names %v, want the bot written to, %s", got, bot)
+			case !c.named && got != nil:
+				t.Errorf("the admitted notice names %v, want no bot (the channel's own)", got)
+			}
+		})
+	}
+}
+
+// After the migrations, every key they added NOT VALID is proven, and every
+// index they built concurrently is valid: a failed concurrent build leaves an
+// INVALID index that IF NOT EXISTS would otherwise keep.
+func TestTheBotKeysAndIndexesAreProven(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	for _, name := range []string{"notices_bot_fkey", "notices_bot_in_team", "pending_senders_notice_bot_fkey"} {
+		if !scalar[bool](t, s, `SELECT convalidated FROM pg_constraint WHERE conname = $1`, name) {
+			t.Errorf("%s is not validated", name)
 		}
-		if _, err := s.NoteWaitingSender(t.Context(), db.NoteWaitingSenderParams{
-			TeamID: w.team, ChannelID: w.channel, SenderRef: w.ref,
-			SessionRef: "-100", SessionKind: "group", MessageRef: "-100:7", BotID: &bot,
-		}); err != nil {
-			t.Fatalf("%s: NoteWaitingSender: %v", c.name, err)
-		}
-		if err := c.approve(w); err != nil {
-			t.Fatalf("%s: approve: %v", c.name, err)
-		}
-		got := scalar[*uuid.UUID](t, s, `SELECT bot_id FROM notices WHERE channel_id = $1 AND kind = 'admitted'`, w.channel)
-		switch {
-		case c.foreign && got != nil:
-			t.Errorf("%s: the admitted notice names %v, want no bot (the channel's own)", c.name, got)
-		case !c.foreign && (got == nil || *got != bot):
-			t.Errorf("%s: the admitted notice names %v, want the bot written to, %s", c.name, got, bot)
+	}
+	for _, name := range []string{"notices_bot_idx", "pending_senders_notice_bot_idx"} {
+		if !scalar[bool](t, s, `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = $1`, name) {
+			t.Errorf("%s is not valid", name)
 		}
 	}
 }

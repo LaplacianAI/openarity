@@ -87,18 +87,27 @@ func CleanName(raw string) string {
 	return cleaned
 }
 
+// BotSecretPath is where a bot's credentials are kept: at its own id, a bot
+// being one identity with credentials of its own. The one place the rule is
+// written; the two below say which bot.
+func BotSecretPath(team, bot uuid.UUID) string {
+	return secrets.Path(team, secrets.KindChannel, bot)
+}
+
+// ChannelSecretPath is where the credentials of what acts for a channel as a
+// whole are kept: its own bot's, which has the channel's id, on a provider
+// with bots, and the channel's own secrets on one without (custom).
+func ChannelSecretPath(team, channel uuid.UUID) string {
+	return BotSecretPath(team, channel)
+}
+
 // SecretPath is where the credentials a message on channel comes in or goes
-// out with are kept: at its bot's id, a bot being one identity with
-// credentials of its own, else at the channel's. A channel's own bot has the
-// channel's id, so a nil bot is that bot on a channel of a provider with bots,
-// and the channel itself on one without (custom), whose secrets are its own.
-// The one place the rule is written.
+// out with are kept: its bot's, else, for no bot, the channel's.
 func SecretPath(team, channel uuid.UUID, bot *uuid.UUID) string {
-	owner := channel
 	if bot != nil {
-		owner = *bot
+		return BotSecretPath(team, *bot)
 	}
-	return secrets.Path(team, secrets.KindChannel, owner)
+	return ChannelSecretPath(team, channel)
 }
 
 // HasBots is whether a channel of provider holds bots: every provider but

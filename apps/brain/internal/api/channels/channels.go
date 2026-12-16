@@ -215,7 +215,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	// One write: a store that keeps a path as one secret would keep only the
 	// last of several.
 	if err := h.secrets.PutAll(r.Context(),
-		gateway.SecretPath(teamID, row.ID, nil), creds); err != nil {
+		gateway.ChannelSecretPath(teamID, row.ID), creds); err != nil {
 
 		if err := h.store.DeleteChannel(r.Context(), row.ID); err != nil {
 			h.logger.Error("channel row left behind with no secret",
@@ -283,7 +283,7 @@ func (h *handler) undo(ctx context.Context, row db.Channel) {
 	if err := h.store.DeleteChannel(ctx, row.ID); err != nil {
 		h.logger.ErrorContext(ctx, "an unconnected channel was left behind", "channel_id", row.ID, "error", err)
 	}
-	if err := h.secrets.Delete(ctx, gateway.SecretPath(row.TeamID, row.ID, nil)); err != nil {
+	if err := h.secrets.Delete(ctx, gateway.ChannelSecretPath(row.TeamID, row.ID)); err != nil {
 		h.logger.ErrorContext(ctx, "an unconnected channel's secret was left behind", "channel_id", row.ID, "error", err)
 	}
 }
@@ -299,7 +299,7 @@ func (h *handler) disconnect(ctx context.Context, row db.Channel) {
 	}
 	// The channel's own bot's hook. A bot added with an id of its own is
 	// deleted with the channel, its secret purged, and its hook refused.
-	path := gateway.SecretPath(row.TeamID, row.ID, nil)
+	path := gateway.ChannelSecretPath(row.TeamID, row.ID)
 	creds := gateway.Credentials{}
 	for _, k := range p.Keys() {
 		v, err := h.secrets.Get(ctx, path, k)
@@ -461,6 +461,9 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to list channels", err)
 		return
+	}
+	if ids := botless(rows); len(ids) > 0 {
+		h.logger.ErrorContext(r.Context(), "channels: channels listed without their bot", "team_id", teamID, "channel_ids", ids)
 	}
 
 	page, err := api.MapPage(rows, limit,
@@ -741,16 +744,23 @@ func (h *handler) view(row db.Channel, bot *db.Bot) channel {
 }
 
 func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
-	bot := listedBot(row)
-	if bot == nil && gateway.HasBots(row.Channel.Provider) {
-		// A fault, as the hook and the edit treat it (a 500 each). The list
-		// still shows the channel, so one broken row hides none of the
-		// others, and the fault is told here.
-		h.logger.Error("channels: a channel has no bot", "channel_id", row.Channel.ID, "provider", row.Channel.Provider)
-	}
 	return listedChannel{
-		channel: h.view(row.Channel, bot), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
+		channel: h.view(row.Channel, listedBot(row)), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
 	}
+}
+
+// botless are the channels of rows that hold bots and have none: a fault,
+// as the hook and the edit treat it (a 500 each). The list still shows
+// them, so one broken row hides none of the others, and says them once per
+// page.
+func botless(rows []db.ListChannelsByTeamRow) []uuid.UUID {
+	var ids []uuid.UUID
+	for _, row := range rows {
+		if listedBot(row) == nil && gateway.HasBots(row.Channel.Provider) {
+			ids = append(ids, row.Channel.ID)
+		}
+	}
+	return ids
 }
 
 // readsEveryConversation is whether the caller counts direct sessions they are

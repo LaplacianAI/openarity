@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -355,29 +356,31 @@ func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
 
 	exec(t, s, `UPDATE bots SET agent_id = $2 WHERE id = $1`, c.bot.ID, writer)
 	got, err := s.ListAgentHolders(t.Context(), writer)
-	want := []string{c.channel.Name + "/" + c.bot.Name, "webhooks"}
+	want := []string{`bot "` + c.bot.Name + `" in "` + c.channel.Name + `"`, `channel "webhooks"`}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("ListAgentHolders = %v, %v; want %v", got, err, want)
 	}
 }
 
-// CreateChannelRun's pick, in order: the agent the conversation was started
-// with, the bot's agent, the hub. The same table is TestWhoAnswersIsInOrder's
-// in internal/gateway, for the Go rule that finds the run at work: the two
-// must not drift. (The builder's conversation is the builder's in both.)
+// CreateChannelRun's pick, in order: the builder in its conversation, the
+// agent the conversation was started with, the bot's agent, the hub. The
+// same table is TestWhoAnswersIsInOrder's in internal/gateway, for the Go
+// rule that finds the run at work: the two must not drift.
 func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
 	for i, c := range []struct {
 		name               string
+		builder            bool
 		conversationsAgent bool
 		botsAgent          bool
-		want               string // "conversation", "bot" or "hub"
+		want               string // "builder", "conversation", "bot" or "hub"
 	}{
-		{"the conversation's agent", true, true, "conversation"},
-		{"the bot's agent", false, true, "bot"},
-		{"the hub", false, false, "hub"},
+		{"the builder", true, true, true, "builder"},
+		{"the conversation's agent", false, true, true, "conversation"},
+		{"the bot's agent", false, false, true, "bot"},
+		{"the hub", false, false, false, "hub"},
 	} {
 		team := mustCreate(t, s, "platform-who-"+uuid.NewString()[:8]).ID
 		hub := insertAgent(t, s, team, "hub")
@@ -387,17 +390,56 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 		if c.botsAgent {
 			botAgent = &bots
 		}
-		bc := newBotConversation(t, s, "who-"+string(rune('a'+i)), botAgent, team)
+		bc := newBotConversation(t, s, fmt.Sprintf("who-%d", i), botAgent, team)
 		if c.conversationsAgent {
 			exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, conversation)
+		}
+		if c.builder {
+			exec(t, s, `UPDATE sessions SET builder = true WHERE id = $1`, bc.session.ID)
 		}
 		r, err := bc.startRunOn(t, s, &bc.bot.ID, "hello")
 		if err != nil {
 			t.Fatalf("%s: CreateChannelRun: %v", c.name, err)
 		}
-		want := map[string]uuid.UUID{"conversation": conversation, "bot": bots, "hub": hub}[c.want]
-		if r.AgentID == nil || *r.AgentID != want || r.Hub != (c.want == "hub") {
-			t.Errorf("%s: run agent %v hub %v; want %s (%s)", c.name, r.AgentID, r.Hub, want, c.want)
+		if c.want == "builder" {
+			if !r.Builder || r.Hub {
+				t.Errorf("%s: run builder %v hub %v; want the builder's", c.name, r.Builder, r.Hub)
+			}
+			continue
 		}
+		want := map[string]uuid.UUID{"conversation": conversation, "bot": bots, "hub": hub}[c.want]
+		if r.AgentID == nil || *r.AgentID != want || r.Hub != (c.want == "hub") || r.Builder {
+			t.Errorf("%s: run agent %v hub %v builder %v; want %s (%s)", c.name, r.AgentID, r.Hub, r.Builder, want, c.want)
+		}
+	}
+}
+
+// The hub's run at work is the conversation's hub run, whichever agent is
+// the hub now, and never a named agent's run beside it.
+func TestTheHubsRunAtWorkIsAnyHubsNeverAnAgents(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform-hub-run-"+uuid.NewString()[:8]).ID
+	hub := insertAgent(t, s, team, "hub")
+	setHub(t, s, team, &hub)
+	writer := insertAgent(t, s, team, "writer")
+	c := newBotConversation(t, s, "hub-run", nil, team)
+
+	r, err := c.startRunOn(t, s, nil, "hello")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	// The team chooses another hub while it works: still the hub's run.
+	other := insertAgent(t, s, team, "orchestrator")
+	setHub(t, s, team, &other)
+	if got, err := s.ActiveHubRun(t.Context(), c.session.ID); err != nil || got != r.ID {
+		t.Errorf("ActiveHubRun = %v, %v; want the hub's run %s, the hub changed or not", got, err, r.ID)
+	}
+
+	// A named agent's run at work instead: the hub's lookup passes it over.
+	exec(t, s, `UPDATE runs SET hub = false, agent_id = $2 WHERE id = $1`, r.ID, writer)
+	if _, err := s.ActiveHubRun(t.Context(), c.session.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("ActiveHubRun with only an agent's run at work: err = %v, want none", err)
 	}
 }

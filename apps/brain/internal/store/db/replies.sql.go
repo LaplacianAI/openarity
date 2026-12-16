@@ -48,6 +48,9 @@ JOIN channels ch ON ch.id = c.channel_id
 JOIN sessions s ON s.id = c.session_id
 JOIN runs r ON r.id = c.run_id
 LEFT JOIN bots sb ON sb.id = (
+    -- Of this channel's bots, the one named, else the channel's own: the
+    -- order puts false (not the channel's own) first. The same pick as
+    -- ClaimDueNotices's.
     SELECT b.id FROM bots b
     WHERE b.channel_id = c.channel_id AND (b.id = r.bot_id OR b.id = c.channel_id)
     ORDER BY b.id = c.channel_id

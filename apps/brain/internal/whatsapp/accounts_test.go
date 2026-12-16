@@ -214,8 +214,8 @@ func TestTheSweepTellsANumbersDevicesApart(t *testing.T) {
 	}
 }
 
-// A number whose channel has no bot is not leased, and that is said: once,
-// not on every renewal.
+// A number whose channel has no bot is not leased, and that is said: once
+// while it stays so, not on every renewal, and again if it breaks again.
 func TestANumberWithoutABotIsReportedOnce(t *testing.T) {
 	f := newFixture(t, newDevices(linkedJID))
 	ch := uuid.New()
@@ -228,5 +228,18 @@ func TestANumberWithoutABotIsReportedOnce(t *testing.T) {
 	}
 	if !strings.Contains(f.log.String(), ch.String()) {
 		t.Errorf("the report does not name the channel %s", ch)
+	}
+
+	// Fixed, then broken once more: said again.
+	f.store.mu.Lock()
+	f.store.botless = nil
+	f.store.mu.Unlock()
+	f.a.lease(t.Context())
+	f.store.mu.Lock()
+	f.store.botless = []uuid.UUID{ch}
+	f.store.mu.Unlock()
+	f.a.lease(t.Context())
+	if n := strings.Count(f.log.String(), "has no bot"); n != 2 {
+		t.Errorf("reported %d times after it broke again; want twice", n)
 	}
 }

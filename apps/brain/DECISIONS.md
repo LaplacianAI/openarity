@@ -814,7 +814,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     index and Postgres 14 has no `NULLS NOT DISTINCT`). Deleting an agent a
     bot speaks for is refused (NO ACTION), as a channel would otherwise fall
     silently to the hub; the API turns that refusal into a 409 naming the
-    bots when it learns to set an agent.
+    bots (`ListAgentHolders`).
   - `channels.default_agent_id`: the agent of a custom or dashboard channel
     when the message names none; refused on delete, as a bot's.
   - `channels.account_ref`: the platform's own id of the account (a Slack
@@ -840,13 +840,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   computes it to find that agent's run at work (`ActiveAgentRun`, so two
   agents work in one conversation at once, and a message for a named agent
   never steers another agent's run). A message the hub answers is for the
-  run at work in the conversation, whoever's, as before bots: a hub changed
-  while its run works does not start the new hub beside it.
+  hub's run at work (`ActiveHubRun`), whichever agent is the hub now: a hub
+  changed while its run works does not start the new hub beside it, and a
+  sibling bot's agent's run in the same chat is never the hub's message's.
   `CreateChannelRun` reads who answers from the database, taking the bot by
   id and only a bot of the conversation's own channel, so a bot id from
-  elsewhere names no agent. A question a run asked
-  is answered only by a message for that run's agent (`PendingSessionQuestion`
-  takes the root at work). A custom or dashboard channel has no bot and
+  elsewhere names no agent. A question a run asked is answered only by a
+  message for that run: its named agent's, or the hub's when the hub asked
+  (`PendingSessionQuestion` takes the root at work the message is for). A custom or dashboard channel has no bot and
   answers everything it is sent, as all of them did. A bot that cannot be
   read is a retry, never a message answered by the hub in its place.
   A bot deleted after the hook read it starts no run, and the message is
@@ -870,9 +871,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   `channels` while it copies and drops, and a brain still on the old code
   fails on channels from then until it is replaced: the release is deployed
   as one step, migrations first, not rolled beside old brains.
-- **Deleting an agent a bot or a channel's default names stays refused** by
-  the database until the API that sets them maps that `23503` to a 409
-  naming the bots.
+- **Deleting an agent a bot or a channel's default names is refused** by
+  the database (`bots_agent_fkey`, `channels_default_agent_fkey`), and the
+  API answers it with a 409 naming them, as `bot "<bot>" in "<channel>"` or
+  `channel "<channel>"`; one gone between the refusal and the naming leaves a 409
+  that names none. The release is deployed as one step, migrations first
+  (the PR's release note), as `093300` drops columns old brains read.
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
   secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is
@@ -897,10 +901,18 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     channel's path: its delete queues it only when the channel is going too,
     never while the channel lives on and reads it.
   - What acts for the channel rather than for one bot uses the channel's own
-    bot's credentials: listing a channel's chats and answering in one
-    (`gateway.Chats`), and the disconnect when a channel is deleted. A bot of
-    its own id goes with its channel, its secret purged and its hook refused
-    as unknown. Per-bot chats come with the API that adds bots (part C).
+    bot's credentials (`gateway.ChannelSecretPath`): listing a channel's
+    chats and answering in one (`gateway.Chats`), and the disconnect when a
+    channel is deleted. A bot of its own id goes with its channel, its secret
+    purged and its hook refused as unknown; its platform's webhook is not
+    unregistered, so the platform's posts to it are refused (403) until it
+    gives up. Per-bot chats and unregistering every bot come with the API
+    that adds bots (part C).
+  - A channel's own bot deleted while the channel lives is a fault no API
+    makes (part C refuses it: a channel goes whole): its hook is a 500 that
+    says so, every time, while what is queued still goes out through the
+    channel's path, which is that bot's. Inbound fails closed, outbound
+    drains.
   - `CreateBot` takes its id from the caller, which today is only
     `CreateChannelWithBot`, giving the channel's id to its first bot. The API
     that adds bots (part C) lets the database choose a later bot's id: an id

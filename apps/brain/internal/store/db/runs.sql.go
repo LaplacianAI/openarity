@@ -48,6 +48,26 @@ func (q *Queries) ActiveAgentRun(ctx context.Context, arg ActiveAgentRunParams) 
 	return id, err
 }
 
+const activeHubRun = `-- name: ActiveHubRun :one
+SELECT id FROM runs
+WHERE session_id = $1 AND parent_run_id IS NULL AND hub
+  AND status IN ('queued', 'running', 'waiting')
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+// The top-level hub run working in this conversation, whichever agent is
+// the hub now: a message the hub answers is for it, so a hub changed while
+// its run works does not start the new hub beside it, and a named agent's
+// run (another bot's in the same chat) is never this message's. No run, no
+// row. Read under the session's lock, as ActiveSessionRun is.
+func (q *Queries) ActiveHubRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, activeHubRun, sessionID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const activeSessionRun = `-- name: ActiveSessionRun :one
 SELECT id FROM runs
 WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')

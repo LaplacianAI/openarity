@@ -27,20 +27,20 @@ RETURNING *;
 -- Each field changes only when it was sent; an empty trigger_word takes the
 -- word away.
 -- name: UpdateBot :one
-UPDATE bots
-SET answers_in = COALESCE(sqlc.narg('answers_in')::text, answers_in),
-    trigger_word = CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN trigger_word
-                        ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END,
+UPDATE bots b
+SET answers_in = n.answers_in,
+    trigger_word = n.trigger_word,
     -- Moved only by a change: a PATCH that sends what is there changes
     -- nothing.
-    updated_at = CASE
-        WHEN (COALESCE(sqlc.narg('answers_in')::text, answers_in),
-              CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN trigger_word
-                   ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END)
-             IS DISTINCT FROM (answers_in, trigger_word)
-        THEN now() ELSE updated_at END
-WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id')
-RETURNING *;
+    updated_at = CASE WHEN (n.answers_in, n.trigger_word) IS DISTINCT FROM (b.answers_in, b.trigger_word)
+                      THEN now() ELSE b.updated_at END
+FROM (SELECT o.id,
+             COALESCE(sqlc.narg('answers_in')::text, o.answers_in) AS answers_in,
+             CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN o.trigger_word
+                  ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END AS trigger_word
+      FROM bots o WHERE o.id = sqlc.arg('id') AND o.team_id = sqlc.arg('team_id')) n
+WHERE b.id = n.id
+RETURNING b.*;
 
 -- name: GetBot :one
 SELECT * FROM bots WHERE id = $1;
@@ -116,10 +116,12 @@ WHERE c.provider = ANY(sqlc.arg('providers')::text[])
 ORDER BY b.created_at, b.id;
 
 -- What holds an agent, refusing its delete: the bots that speak for it and
--- the channels whose default it is, each as "<channel>" or "<channel>/<bot>".
+-- the channels whose default it is, each named whole and quoted, so a name
+-- holding a separator still reads as one: bot "<bot>" in "<channel>", or
+-- channel "<channel>".
 -- name: ListAgentHolders :many
-SELECT (c.name || '/' || b.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
+SELECT format('bot "%s" in "%s"', b.name, c.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
 WHERE b.agent_id = sqlc.arg('agent_id')::uuid
 UNION ALL
-SELECT c.name::text FROM channels c WHERE c.default_agent_id = sqlc.arg('agent_id')::uuid
+SELECT format('channel "%s"', c.name)::text FROM channels c WHERE c.default_agent_id = sqlc.arg('agent_id')::uuid
 ORDER BY 1;

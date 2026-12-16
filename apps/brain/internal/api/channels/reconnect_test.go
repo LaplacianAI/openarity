@@ -51,10 +51,11 @@ func (s *setWebhooks) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(answer)), Header: http.Header{}}, nil
 }
 
-// telegramBot is a Telegram bot, its credentials at its own secret path.
+// telegramBot is a Telegram bot of an id of its own, not its channel's, its
+// credentials at its own secret path: pointed by its id, read from there.
 func telegramBot(t *testing.T, sec *fakeSecrets, token string) db.ListLiveBotsOfRow {
 	t.Helper()
-	row := db.ListLiveBotsOfRow{ID: uuid.New(), TeamID: uuid.New(), Provider: "telegram"}
+	row := db.ListLiveBotsOfRow{ID: uuid.New(), ChannelID: uuid.New(), TeamID: uuid.New(), Provider: "telegram"}
 	if err := sec.PutAll(t.Context(), secrets.Path(row.TeamID, secrets.KindChannel, row.ID), map[string]string{
 		gateway.KeySigning: "secret", telegram.KeyBotToken: token,
 	}); err != nil {

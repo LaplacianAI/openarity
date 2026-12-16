@@ -150,22 +150,25 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 }
 
 // channel is the channel channelID names, refused unless it is of the
-// provider whose path was posted to.
-func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider, channelID uuid.UUID) (db.Channel, bool) {
+// provider whose path was posted to. bot is the bot the path named, for the
+// log; nil when it named a channel.
+func (h *handler) channel(
+	w http.ResponseWriter, r *http.Request, p Provider, channelID uuid.UUID, bot *uuid.UUID,
+) (db.Channel, bool) {
 	channel, err := h.store.GetChannel(r.Context(), channelID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return db.Channel{}, false
 	case err != nil:
-		h.logger.Error("gateway: read channel", "channel_id", channelID, "error", err)
+		h.logger.Error("gateway: read channel", "channel_id", channelID, "bot_id", bot, "error", err)
 		http.Error(w, "try again", http.StatusInternalServerError)
 		return db.Channel{}, false
 	}
 
 	if channel.Provider != p.Name() {
 		h.logger.Warn("gateway: channel posted to another provider's path",
-			"channel_id", channelID, "channel_provider", channel.Provider, "path_provider", p.Name())
+			"channel_id", channelID, "bot_id", bot, "channel_provider", channel.Provider, "path_provider", p.Name())
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return db.Channel{}, false
 	}
@@ -186,7 +189,7 @@ func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Ta
 	bot, err := h.store.GetBot(r.Context(), id)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		channel, ok := h.channel(w, r, p, id)
+		channel, ok := h.channel(w, r, p, id, nil)
 		if !ok {
 			return Target{}, false
 		}
@@ -203,7 +206,7 @@ func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Ta
 		http.Error(w, "try again", http.StatusInternalServerError)
 		return Target{}, false
 	}
-	channel, ok := h.channel(w, r, p, bot.ChannelID)
+	channel, ok := h.channel(w, r, p, bot.ChannelID, &bot.ID)
 	if !ok {
 		return Target{}, false
 	}

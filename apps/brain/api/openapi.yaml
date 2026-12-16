@@ -602,8 +602,10 @@ paths:
             or left out for a provider that issues its own (`slack`),
             `reply_url` is refused (see `updateChannel`), a credential the
             provider asks for is missing or one it does not ask for is
-            given, or the provider refused the credentials (Telegram or
-            Slack does not know the bot token).
+            given, the provider refused the credentials (Telegram or
+            Slack does not know the bot token), or `answers_in` or
+            `trigger_word` was sent for a provider without bots (`custom`),
+            which answers everything it is sent.
           content:
             text/plain:
               schema:
@@ -727,8 +729,9 @@ paths:
             The body is malformed or names nothing to change, the URL is
             refused, the channel's provider sends no replies, it sends no
             notices and `notify_strangers` was sent, it sends no steps and
-            `reply_mode` was sent, or `reply_mode` is neither `final` nor
-            `events`.
+            `reply_mode` was sent, `reply_mode` is neither `final` nor
+            `events`, or `answers_in` or `trigger_word` was sent on a channel
+            whose provider has no bots (`custom`, `dashboard`).
           content:
             text/plain:
               schema:
@@ -2330,7 +2333,7 @@ paths:
             text/plain:
               schema:
                 type: string
-                examples: ["the agent speaks for support/ledger; give them another agent first"]
+                examples: ["the agent is held by bot \"ledger\" in \"support\"; give them another agent first"]
 
   /teams/{id}/blueprint:
     parameters:
