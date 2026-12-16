@@ -6,13 +6,15 @@ import "testing"
 func TestNoSuchToolSaysWhereATool(t *testing.T) {
 	t.Parallel()
 
-	withSearch := &codeNames{search: "graph", access: map[string]string{
-		"lookup":          scriptCall("lookup", "graph"),
-		"a-b":             scriptCall("a-b", "graph"),
-		DescribeToolsName: scriptCall(DescribeToolsName, "graph"),
-		CallToolName:      scriptCall(CallToolName, "graph"),
-	}}
-	noSearch := &codeNames{access: map[string]string{"lookup": scriptCall("lookup", "")}}
+	scripts := func(search string, names ...string) map[string]scriptTool {
+		m := make(map[string]scriptTool, len(names))
+		for _, n := range names {
+			m[n] = scriptTool{access: scriptCall(n, search)}
+		}
+		return m
+	}
+	withSearch := &codeNames{search: "graph", scripts: scripts("graph", "lookup", "a-b", DescribeToolsName, CallToolName)}
+	noSearch := &codeNames{scripts: scripts("", "lookup")}
 	for _, tc := range []struct {
 		name  string
 		names *codeNames
