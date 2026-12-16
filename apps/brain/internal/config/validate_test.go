@@ -187,6 +187,16 @@ func TestValidateRefusesAnAppsOriginTheDashboardCannotFrame(t *testing.T) {
 	}
 }
 
+// The clash is told by the settings' names; the host is not repeated.
+func TestAnAppsOriginOnTheDashboardsHostIsNotRepeated(t *testing.T) {
+	t.Parallel()
+
+	_, err := checkAppsOrigin("https://dashboard.example.org:8443", "https://dashboard.example.org")
+	if err == nil || !strings.Contains(err.Error(), "PUBLIC_URL's") || strings.Contains(err.Error(), "example.org") {
+		t.Errorf("checkAppsOrigin = %v, want the clash told without the host", err)
+	}
+}
+
 func TestValidateAcceptsAnAppsOriginTheDashboardCanFrame(t *testing.T) {
 	t.Parallel()
 
@@ -216,20 +226,25 @@ func TestAnOriginIsCanonicalAsABrowserWritesIt(t *testing.T) {
 		"http://[::1]:21120":                 "http://[::1]:21120",
 		"http://[::1]":                       "http://[::1]",
 	} {
-		if got, err := ParseOrigin(in); err != nil || got.String() != want {
+		if got, err := ParseOrigin("FIELD", in); err != nil || got.String() != want {
 			t.Errorf("ParseOrigin(%q) = %v, %v; want %q", in, got, err, want)
 		}
 	}
-	// Anything but an origin is an error, never dropped. An error names
-	// what is wrong, never the value or a part of it: it is logged.
+	// Anything but an origin a browser names as written is an error, never
+	// dropped, in the field's name. It names what is wrong, never the value
+	// or a part of it: it is logged.
 	for _, bad := range []string{
-		"", "openarity.example.com", "https://%zz", "https://:443", "https://u:secret@%zz", "https://u:secret@openarity.example.com",
-		"ftp://openarity.example.com", "https://openarity.example.com/secret", "https://openarity.example.com/?secret", "https://openarity.example.com/#secret",
+		"", "apps.example.org", "https://%zz", "https://:443", "https://u:secret@%zz", "https://u:secret@apps.example.org",
+		"ftp://apps.example.org", "https://apps.example.org/secret", "https://apps.example.org/?secret", "https://apps.example.org/#secret",
+		"https://apps.example.org.", "https://äpps.example.org",
 	} {
-		got, err := ParseOrigin(bad)
-		if err == nil {
+		got, err := ParseOrigin("FIELD", bad)
+		switch {
+		case err == nil:
 			t.Errorf("ParseOrigin(%q) = %v, want an error", bad, got)
-		} else if bad != "" && strings.Contains(err.Error(), bad) || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "openarity") {
+		case !strings.HasPrefix(err.Error(), "FIELD"):
+			t.Errorf("ParseOrigin(%q) = %v, which does not name the field", bad, err)
+		case (bad != "" && strings.Contains(err.Error(), bad)) || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "example.org"):
 			t.Errorf("ParseOrigin(%q) = %v, which repeats the value", bad, err)
 		}
 	}

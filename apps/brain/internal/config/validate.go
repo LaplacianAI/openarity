@@ -98,15 +98,10 @@ func checkPublicURL(v string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkOriginHost("PUBLIC_URL", u); err != nil {
+	if err := checkOrigin("PUBLIC_URL", u); err != nil {
 		return err
 	}
-	switch {
-	case u.User != nil:
-		return errors.New("PUBLIC_URL holds a user or password, and every authorization server is given it — take them out")
-	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
-		return errors.New("PUBLIC_URL is the dashboard's origin, such as https://openarity.example.com, so it has no path, query or fragment")
-	case u.Scheme != "https" && !loopback(u.Hostname()):
+	if u.Scheme != "https" && !loopback(u.Hostname()) {
 		return errors.New("PUBLIC_URL must be https, or http to localhost: an authorization server refuses to send a browser anywhere else")
 	}
 	return nil
@@ -127,14 +122,10 @@ func checkAppsOrigin(apps, public string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := checkOriginHost("APPS_ORIGIN", u); err != nil {
+	if err := checkOrigin("APPS_ORIGIN", u); err != nil {
 		return "", err
 	}
 	switch {
-	case u.User != nil:
-		return "", errors.New("APPS_ORIGIN holds a user or password, and every browser that shows an app is given it — take them out")
-	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
-		return "", errors.New("APPS_ORIGIN is an origin, such as https://apps.openarity.example.com, so it has no path, query or fragment")
 	case strings.Contains(u.Hostname(), ":"):
 		return "", errors.New("APPS_ORIGIN is an IPv6 address — use a name, or 127.0.0.1 locally")
 	case u.Scheme != "https" && !loopback(u.Hostname()):
@@ -144,16 +135,18 @@ func checkAppsOrigin(apps, public string) (string, error) {
 	}
 	// A PUBLIC_URL that does not parse is its own check's to report.
 	if d, err := url.Parse(public); err == nil && strings.EqualFold(d.Hostname(), u.Hostname()) {
-		return "", fmt.Errorf("APPS_ORIGIN must have a host name of its own, not %s, which PUBLIC_URL has: "+
-			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)", u.Hostname())
+		return "", errors.New("APPS_ORIGIN must have a host name of its own, not PUBLIC_URL's: " +
+			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)")
 	}
 	return originOf(u).String(), nil
 }
 
-// checkOriginHost refuses a host a browser would name otherwise, so that
-// an origin built from it compares equal to a page's: none at all (as in
-// https://:443), one ending in a dot, or one not in ASCII.
-func checkOriginHost(field string, u *url.URL) error {
+// checkOrigin refuses, in field's name and never repeating it, a u that is
+// more than an origin (a user, a path, a query or a fragment), or whose
+// host a browser would name otherwise, so that the origin built from it
+// compares equal to a page's: no host at all (as in https://:443), one
+// ending in a dot, or one not in ASCII.
+func checkOrigin(field string, u *url.URL) error {
 	switch h := u.Hostname(); {
 	case h == "":
 		return fmt.Errorf("%s has no host name", field)
@@ -161,36 +154,36 @@ func checkOriginHost(field string, u *url.URL) error {
 		return fmt.Errorf("%s's host ends in a dot — take it out: a browser names the host without one", field)
 	case strings.ContainsFunc(h, func(r rune) bool { return r > unicode.MaxASCII }):
 		return fmt.Errorf("%s's host is not ASCII — write it as a browser sends it, in punycode (xn--…)", field)
+	case u.User != nil:
+		return fmt.Errorf("%s holds a user or password, and everything it is given to would read them — take them out", field)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
+		return fmt.Errorf("%s is an origin, such as https://openarity.example.com, so it has no path, query or fragment", field)
 	}
 	return nil
 }
 
-// ParseOrigin is v, an http or https origin, as a browser writes it:
-// scheme and host in lowercase, no default port, nothing after. A page's
-// origin is compared with its String exactly, so
+// ParseOrigin is v, the http or https origin of the setting named field,
+// as a browser writes it: host in lowercase, no default port, nothing
+// after. A page's origin is compared with its String exactly, so
 // https://Openarity.example.com:443 must read https://openarity.example.com.
-// Anything more than an origin is an error, never dropped; its errors never
-// repeat v.
-func ParseOrigin(v string) (*url.URL, error) {
-	u, err := url.Parse(v)
-	switch {
-	case err != nil:
-		return nil, errors.New("does not parse as a URL")
-	case !slices.Contains(httpSchemes, strings.ToLower(u.Scheme)):
-		return nil, errors.New("is not http or https")
-	case u.Hostname() == "":
-		return nil, errors.New("has no host name")
-	case u.User != nil:
-		return nil, errors.New("holds a user or password")
-	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
-		return nil, errors.New("has a path, query or fragment, and an origin has none")
+// It holds v to what Validate holds every origin to (checkOrigin), so an
+// error is complete, in field's name, and never repeats v; what one setting
+// alone refuses (APPS_ORIGIN an IPv6 address, say) stays Validate's.
+func ParseOrigin(field, v string) (*url.URL, error) {
+	u, err := parseURL(field, v, httpSchemes...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkOrigin(field, u); err != nil {
+		return nil, err
 	}
 	return originOf(u), nil
 }
 
-// originOf is u's origin as a browser writes it.
+// originOf is u's origin as a browser writes it; url.Parse has already
+// lowercased its scheme.
 func originOf(u *url.URL) *url.URL {
-	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	scheme, host, port := u.Scheme, strings.ToLower(u.Hostname()), u.Port()
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
 	}

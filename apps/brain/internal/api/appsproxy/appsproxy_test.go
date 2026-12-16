@@ -327,6 +327,9 @@ func TestEveryDomainAtItsLimitFitsTheQuery(t *testing.T) {
 func TestTheDomainPatternNamesItsGroups(t *testing.T) {
 	t.Parallel()
 	m := domainPattern.FindStringSubmatch("wss://*.api.example.com:8443")
+	if m == nil {
+		t.Fatal("the pattern does not match wss://*.api.example.com:8443")
+	}
 	if schemeGroup <= 0 || hostGroup <= 0 || m[schemeGroup] != "wss" || m[hostGroup] != "api.example.com" {
 		t.Errorf("groups %d and %d read %q", schemeGroup, hostGroup, m)
 	}
