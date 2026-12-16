@@ -17,7 +17,8 @@ func describe(cfg *config.Config) authConfigResponse {
 	response := authConfigResponse{
 		Environment:      cfg.Environment,
 		DevTokenAccepted: cfg.DevToken != "" && cfg.Environment == config.EnvironmentDevelopment,
-		AppsOrigin:       appsOrigin(cfg.AppsOrigin),
+		// Kept as a browser names it, by the configuration's check.
+		AppsOrigin: cfg.AppsOrigin,
 	}
 
 	if cfg.OIDCEnabled {
@@ -28,15 +29,6 @@ func describe(cfg *config.Config) authConfigResponse {
 	}
 
 	return response
-}
-
-// appsOrigin is the apps origin as a browser names it, which the dashboard
-// compares a frame's messages with; empty while apps are off.
-func appsOrigin(v string) string {
-	if v == "" {
-		return ""
-	}
-	return config.CanonicalOrigin(v)
 }
 
 func New(logger *slog.Logger, cfg *config.Config) *api.Router {

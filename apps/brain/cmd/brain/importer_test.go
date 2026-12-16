@@ -57,7 +57,11 @@ func skillsMux(t *testing.T, importer *recordingImporter) *http.ServeMux {
 	t.Helper()
 
 	cfg := &config.Config{Environment: config.EnvironmentDevelopment}
-	for _, r := range newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, importer, nil, nil, nil, nil, nil, nil) {
+	routers, err := newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, importer, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("newRouters: %v", err)
+	}
+	for _, r := range routers {
 		rr, ok := r.(registrable)
 		if !ok || !strings.Contains(strings.Join(rr.Patterns(), " "), "/skills/import") {
 			continue

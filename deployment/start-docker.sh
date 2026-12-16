@@ -510,9 +510,13 @@ public_urls() {
 # script's to rewrite and remove.
 APPS_SITE_MARK="# Written by start-docker.sh from HTTPS_APPS_HOST in .env; rewritten and removed with it."
 
-# Whether caddy/sites/apps.caddy is absent or this script's own.
+# Whether caddy/sites/apps.caddy is absent or this script's own: marked, or
+# the one site block a first version of this script wrote unmarked.
 apps_site_ours() {
-	[ ! -f caddy/sites/apps.caddy ] || [ "$(head -n 1 caddy/sites/apps.caddy)" = "$APPS_SITE_MARK" ]
+	[ ! -f caddy/sites/apps.caddy ] ||
+		[ "$(head -n 1 caddy/sites/apps.caddy)" = "$APPS_SITE_MARK" ] ||
+		awk 'NR == 1 && /^[a-z0-9.-]+ \{$/ { a = 1 } NR == 2 && /^\treverse_proxy brain:21120$/ { b = 1 } NR == 3 && /^}$/ { c = 1 }
+			END { exit !(NR == 3 && a && b && c) }' caddy/sites/apps.caddy
 }
 
 # Caddy, and a certificate for both names, before the issuer points at them.
@@ -528,12 +532,17 @@ ensure_https() {
 	# Made here, as this user: a bind mount of a missing folder has Docker
 	# make it, owned by root, and no site file could then be written into it.
 	mkdir -p caddy/sites
+	local running
+	running=$($COMPOSE ps --status running -q caddy 2>/dev/null || true)
 	$COMPOSE up -d --build caddy >/dev/null
 	# A Caddy already running read its site files when it started, and up
 	# leaves it running when nothing in compose changed: a site file added
-	# or removed since is only seen on a reload.
-	$COMPOSE exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
-		note "Caddy did not reload; a site file added since it started is not served until it restarts."
+	# or removed since is only seen on a reload. One just started has read
+	# them all, and may not be listening for a reload yet.
+	if [ -n "$running" ]; then
+		$COMPOSE exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 ||
+			note "Caddy did not reload; a site file added since it started is not served until it restarts."
+	fi
 
 	local want="$AUTH_URL/application/o/openarity/" got deadline
 	local url="${want}.well-known/openid-configuration"
@@ -554,16 +563,22 @@ proxied (orange cloud) or does not point at $REACH_ADDR:
 	note "$HTTPS_HOST and $HTTPS_AUTH_HOST answer over HTTPS"
 
 	# The apps host answers once its certificate is in, whatever the brain
-	# behind it says yet: any answer over TLS is enough.
+	# behind it says yet: any answer over TLS is enough. Apps are optional,
+	# so a name that never answers turns them off rather than the stack.
 	[ -n "$HTTPS_APPS_HOST" ] || return 0
 	deadline=$(( $(date +%s) + 300 ))
 	until curl -sS -o /dev/null --max-time 5 "https://$HTTPS_APPS_HOST/" 2>/dev/null; do
-		[ "$(date +%s)" -lt "$deadline" ] || die "https://$HTTPS_APPS_HOST did not answer with a valid certificate within five minutes.
+		if [ "$(date +%s)" -ge "$deadline" ]; then
+			note "https://$HTTPS_APPS_HOST did not answer with a valid certificate within five minutes, so apps are turned off.
 Usually its A record is missing, proxied (orange cloud) or not pointing at $REACH_ADDR:
   docker compose $COMPOSE_FILES logs caddy"
+			env_set OPENARITY_APPS_ORIGIN ""
+			HTTPS_APPS_HOST=""
+			return 0
+		fi
 		sleep 5
 	done
-	note "$HTTPS_APPS_HOST answers over HTTPS: apps are on"
+	note "$HTTPS_APPS_HOST has its certificate; the brain answers it with the apps' proxy once it is up"
 }
 
 # The tunnel is configured in Cloudflare, not here, so this can only ask the
@@ -713,7 +728,8 @@ if [ -n "$HTTPS_APPS_HOST" ] && [ -z "$HTTPS_HOST" ]; then
 fi
 if [ -n "$HTTPS_APPS_HOST" ]; then
 	HTTPS_APPS_HOST=$(printf '%s' "$HTTPS_APPS_HOST" | tr '[:upper:]' '[:lower:]')
-	[[ "$HTTPS_APPS_HOST" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
+	label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
+	[[ "$HTTPS_APPS_HOST" =~ ^($label\.)+$label$ && "${HTTPS_APPS_HOST##*.}" =~ [a-z] ]] ||
 		die "HTTPS_APPS_HOST is '$HTTPS_APPS_HOST', which is not a host name. Write one alone, such as apps.example.com."
 	for other in "$HTTPS_HOST" "$HTTPS_AUTH_HOST"; do
 		[ "$HTTPS_APPS_HOST" != "$(printf '%s' "$other" | tr '[:upper:]' '[:lower:]')" ] ||
@@ -725,6 +741,11 @@ if [ -n "$HTTPS_APPS_HOST" ]; then
 	env_set OPENARITY_APPS_ORIGIN "https://$HTTPS_APPS_HOST"
 elif [ -f caddy/sites/apps.caddy ] && apps_site_ours; then
 	rm -f caddy/sites/apps.caddy
+	env_set OPENARITY_APPS_ORIGIN ""
+elif [ -n "$HTTPS_HOST" ] && [ ! -f caddy/sites/apps.caddy ] && env_is_set OPENARITY_APPS_ORIGIN; then
+	# Behind Caddy, nothing serves an apps host without a site file, so an
+	# origin left in .env (its file deleted by hand) would only break apps.
+	note "OPENARITY_APPS_ORIGIN is set and no site serves it, so apps are turned off. Set HTTPS_APPS_HOST to turn them on."
 	env_set OPENARITY_APPS_ORIGIN ""
 fi
 

@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -22,8 +23,18 @@ func served(t *testing.T) http.Handler {
 	// catch-all.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "the API") })
-	New(appsOrigin, dashboard).Register(mux, nil)
+	mustNew(t, appsOrigin, dashboard).Register(mux, nil)
 	return mux
+}
+
+// mustNew is New, failing the test on an error.
+func mustNew(t *testing.T, appsOrigin, dashboard string) *Router {
+	t.Helper()
+	r, err := New(appsOrigin, dashboard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 func get(t *testing.T, h http.Handler, host, target string) *httptest.ResponseRecorder {
@@ -63,7 +74,7 @@ func TestTheAppsHostServesTheProxy(t *testing.T) {
 func TestAnAppsOriginInCapitalsIsServed(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	New("https://APPS.openarity.example.com", dashboard).Register(mux, nil)
+	mustNew(t, "https://APPS.openarity.example.com", dashboard).Register(mux, nil)
 	if rec := get(t, mux, "apps.openarity.example.com", "/proxy"); rec.Code != http.StatusOK {
 		t.Errorf("status %d, want 200", rec.Code)
 	}
@@ -73,11 +84,15 @@ func TestAnAppsOriginInCapitalsIsServed(t *testing.T) {
 // browser names it, and nothing in it can close the script.
 func TestTheDashboardIsWrittenAsAScriptString(t *testing.T) {
 	t.Parallel()
-	r := New(appsOrigin, "https://Openarity.Example.com:443/")
+	r := mustNew(t, appsOrigin, "https://Openarity.Example.com:443/")
 	if got := strings.Count(string(r.page), `const dashboard = "https://openarity.example.com";`); got != 1 {
 		t.Errorf("the dashboard is named %d times as a canonical string, want once", got)
 	}
-	hostile := string(render(`https://a"</script><script>alert(1)//`))
+	rendered, err := render(`https://a"</script><script>alert(1)//`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostile := string(rendered)
 	if strings.Contains(hostile, `</script><script>alert(1)`) || strings.Contains(hostile, `"https://a"`) {
 		t.Errorf("a hostile origin escaped its string:\n%s", hostile)
 	}
@@ -88,7 +103,7 @@ func TestTheDashboardIsWrittenAsAScriptString(t *testing.T) {
 // dashboard by its exact origin, never to any.
 func TestTheProxyPageHoldsItsChecks(t *testing.T) {
 	t.Parallel()
-	page := string(New(appsOrigin, dashboard).page)
+	page := string(mustNew(t, appsOrigin, dashboard).page)
 	for _, want := range []string{
 		`if (window.parent === window) return;`,
 		`if (e.source === window.parent && e.origin === dashboard) {`,
@@ -112,7 +127,7 @@ func TestTheProxyPageHoldsItsChecks(t *testing.T) {
 // The routes the router names are the ones it serves.
 func TestTheRouterNamesWhatItServes(t *testing.T) {
 	t.Parallel()
-	r := New(appsOrigin, dashboard)
+	r := mustNew(t, appsOrigin, dashboard)
 	if !r.Public() {
 		t.Error("the apps host asks for a token its browser never has")
 	}
@@ -210,6 +225,8 @@ func TestADomainNotAnOriginIsLeftOut(t *testing.T) {
 		"http://a.example.com", "javascript:alert(1)", "data:", "https://a.example.com/path", "https://a.example.com?x",
 		"https://u@a.example.com", "https://a.*.example.com", "https://a.example.com:999999", "", " https://a.example.com",
 		"https://*.com", "wss://*.io", "https://*.com:443", "ftp://a.example.com",
+		"https://192.168.1.1", "https://10.0.0.1:8443", "https://localhost", "https://intranet", "https://*.1.2.3",
+		"https://-a.example.com", "https://a.example.-com",
 	} {
 		if got := domains([]string{bad}, sockets); len(got) != 0 {
 			t.Errorf("%q kept as %q", bad, got)
@@ -227,5 +244,57 @@ func TestADomainNotAnOriginIsLeftOut(t *testing.T) {
 	}
 	if got := domains(many, pages); len(got) != maxDomains {
 		t.Errorf("kept %d domains, want %d", len(got), maxDomains)
+	}
+}
+
+// HEAD is answered as GET is, headers and all.
+func TestAHeadOfTheProxyIsAnswered(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodHead, "/proxy", nil)
+	req.Host = "apps.openarity.example.com"
+	rec := httptest.NewRecorder()
+	served(t).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.HasSuffix(rec.Header().Get("Content-Security-Policy"), "frame-ancestors "+dashboard) {
+		t.Errorf("HEAD /proxy: status %d, CSP %q", rec.Code, rec.Header().Get("Content-Security-Policy"))
+	}
+}
+
+// Every kind's domains at their limits, encoded as a browser's
+// URLSearchParams or url.Values encodes them, fit under the cap.
+func TestEveryDomainAtItsLimitFitsTheQuery(t *testing.T) {
+	t.Parallel()
+	domain := "https://" + strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." +
+		strings.Repeat("d", 56) + ".com"
+	if len(domain) != maxDomainBytes {
+		t.Fatalf("the domain is %d bytes, want %d", len(domain), maxDomainBytes)
+	}
+	q := url.Values{}
+	for _, kind := range []string{"connect", "resource", "frame", "base"} {
+		for range maxDomains {
+			q.Add(kind, domain)
+		}
+	}
+	encoded := q.Encode()
+	rec := get(t, served(t), "apps.openarity.example.com", "/proxy?"+encoded)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d for a %d-byte query, want 200", rec.Code, len(encoded))
+	}
+	if n := strings.Count(rec.Header().Get("Content-Security-Policy"), domain); n == 0 {
+		t.Error("no domain reached the policy")
+	}
+}
+
+// An origin that is not one is an error, never a router serving a guess.
+func TestAnOriginThatIsNotOneIsAnError(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ apps, dashboard string }{
+		{"https://%zz", dashboard},
+		{"apps.openarity.example.com", dashboard},
+		{appsOrigin, ""},
+		{appsOrigin, "https://%zz"},
+	} {
+		if r, err := New(c.apps, c.dashboard); err == nil {
+			t.Errorf("New(%q, %q) = %v, want an error", c.apps, c.dashboard, r)
+		}
 	}
 }

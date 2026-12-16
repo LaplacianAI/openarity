@@ -14,6 +14,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/appsproxy"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
@@ -121,7 +122,7 @@ func TestAnAppEventIsReadAsTheRuntimeWritesIt(t *testing.T) {
 // The apps host is served when APPS_ORIGIN is set, and only then.
 func TestTheAppsHostIsMountedWhenAppsAreOn(t *testing.T) {
 	mounted := func(cfg *config.Config) bool {
-		for _, r := range routersFor(cfg) {
+		for _, r := range routersFor(t, cfg) {
 			if _, ok := r.(*appsproxy.Router); ok {
 				return true
 			}
@@ -134,5 +135,14 @@ func TestTheAppsHostIsMountedWhenAppsAreOn(t *testing.T) {
 	}
 	if mounted(&config.Config{Environment: config.EnvironmentProduction, PublicURL: "https://openarity.example.com"}) {
 		t.Error("APPS_ORIGIN is empty and the apps host is served")
+	}
+}
+
+// An apps origin the router cannot use stops the brain, rather than one
+// serving without its apps host.
+func TestAnAppsOriginTheRouterCannotUseIsAnError(t *testing.T) {
+	cfg := &config.Config{Environment: config.EnvironmentProduction, AppsOrigin: "https://apps.example.com", PublicURL: "openarity"}
+	if _, err := newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil); err == nil {
+		t.Error("newRouters took a dashboard origin with no host")
 	}
 }

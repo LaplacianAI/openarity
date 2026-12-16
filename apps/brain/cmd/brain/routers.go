@@ -72,7 +72,7 @@ func newRouters(
 	notices gateway.Kicker,
 	oauth oauthFlows,
 	reach runtime.MCPClients,
-) []server.Router {
+) ([]server.Router, error) {
 	start, callback := mcpoauth.New(logger, dbStore, oauth, channelSecrets{secretStore, secretWriter},
 		mcpservers.NewRefresher(logger, discoverer, mcpStore{dbStore}), cfg.PublicURL)
 	routers := []server.Router{
@@ -117,10 +117,14 @@ func newRouters(
 
 	// The apps host: a name of its own, which the API is never served on.
 	if cfg.AppsOrigin != "" {
-		routers = append(routers, appsproxy.New(cfg.AppsOrigin, cfg.PublicURL))
+		apps, err := appsproxy.New(cfg.AppsOrigin, cfg.PublicURL)
+		if err != nil {
+			return nil, err
+		}
+		routers = append(routers, apps)
 	}
 
-	return routers
+	return routers, nil
 }
 
 func newWebhookRouters(

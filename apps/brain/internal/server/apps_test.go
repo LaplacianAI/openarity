@@ -24,13 +24,15 @@ func hosted(t *testing.T, h http.Handler, host, path string) *httptest.ResponseR
 func TestTheAppsHostIsServedApartFromTheAPI(t *testing.T) {
 	t.Parallel()
 
+	apps, err := appsproxy.New("https://apps.example.com", "https://openarity.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var ran bool
-	srv := New(testConfig(), discardLogger(), deps(healthyDB()),
-		appsproxy.New("https://apps.example.com", "https://openarity.example.com"),
-		stubRouter{pattern: "GET /things", ran: &ran})
+	srv := New(testConfig(), discardLogger(), deps(healthyDB()), apps, stubRouter{pattern: "GET /things", ran: &ran})
 	h := srv.apiHandler()
 
-	for _, host := range []string{"apps.example.com", "APPS.example.com", "apps.example.com.", "Apps.Example.Com.:443"} {
+	for _, host := range []string{"apps.example.com", "APPS.example.com", "apps.example.com.", "apps.example.com..", "Apps.Example.Com.:443"} {
 		if rec := hosted(t, h, host, "/proxy"); rec.Code != http.StatusOK {
 			t.Errorf("GET %s/proxy with no token: status %d, want 200", host, rec.Code)
 		}
@@ -58,18 +60,15 @@ func TestAHostIsSeenAsABrowserNamesIt(t *testing.T) {
 
 	for in, want := range map[string]string{
 		"Apps.Example.com.":     "apps.example.com",
+		"apps.example.com..":    "apps.example.com",
 		"APPS.example.com:8443": "apps.example.com:8443",
 		"apps.example.com.:80":  "apps.example.com:80",
 		"[::1]:21120":           "[::1]:21120",
 		"apps.example.com":      "apps.example.com",
 	} {
 		var got string
-		canonicalHost(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Host })).
-			ServeHTTP(httptest.NewRecorder(), func() *http.Request {
-				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-				r.Host = in
-				return r
-			}())
+		seen := canonicalHost(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Host }))
+		hosted(t, seen, in, "/")
 		if got != want {
 			t.Errorf("Host %q seen as %q, want %q", in, got, want)
 		}

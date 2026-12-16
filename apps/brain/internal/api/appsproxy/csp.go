@@ -26,6 +26,8 @@ var (
 	sockets = []string{"https", "wss"}
 )
 
+// declaredOf is what the proxy's query declares, each kind's domains
+// checked and the rest of the query ignored.
 func declaredOf(q url.Values) declared {
 	return declared{
 		connect:  domains(q["connect"], sockets),
@@ -35,14 +37,17 @@ func declaredOf(q url.Values) declared {
 	}
 }
 
-// A domain is an origin: a scheme, a host of letters, digits and hyphens,
-// a port at most. A wildcard may stand for the first label only, and over
-// at least two more, so *.example.com, never *.com. (A public suffix of two
-// labels, such as *.co.uk, still passes: telling those apart needs the
-// public suffix list.) Nothing here can end a CSP directive or add one.
+// A domain is an origin: a scheme, a host name of two labels or more of
+// letters, digits and hyphens, its last with a letter in it, and a port at
+// most. No address and no single label (localhost, a LAN name): a page
+// reaches the internet, not what is near the browser showing it. A
+// wildcard may stand for the first label only, and over at least two
+// more, so *.example.com, never *.com. (A public suffix of two labels,
+// such as *.co.uk, still passes: telling those apart needs the public
+// suffix list.) Nothing here can end a CSP directive or add one.
 const label = `[a-z0-9]([a-z0-9-]*[a-z0-9])?`
 
-var domainPattern = regexp.MustCompile(`^([a-z]+)://(\*\.` + label + `(\.` + label + `)+|` + label + `(\.` + label + `)*)(:[0-9]{1,5})?$`)
+var domainPattern = regexp.MustCompile(`^([a-z]+)://(\*\.)?((` + label + `\.)+` + label + `)(:[0-9]{1,5})?$`)
 
 // domains is the well-formed of vs whose scheme is one of schemes,
 // lowercased and in their order: one that is not is left out, so a page
@@ -55,12 +60,19 @@ func domains(vs, schemes []string) []string {
 			continue
 		}
 		m := domainPattern.FindStringSubmatch(v)
-		if m == nil || !slices.Contains(schemes, m[1]) {
+		if m == nil || !slices.Contains(schemes, m[1]) || !named(m[3]) {
 			continue
 		}
 		out = append(out, v)
 	}
 	return out
+}
+
+// named is whether host, two labels or more by the pattern, is a name and
+// not an address: its last label has a letter in it.
+func named(host string) bool {
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	return strings.ContainsFunc(last, func(r rune) bool { return r >= 'a' && r <= 'z' })
 }
 
 // policy is the CSP an app's page runs under, as the spec has it: its own

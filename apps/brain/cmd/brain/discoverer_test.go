@@ -177,7 +177,11 @@ func mcpMux(t *testing.T, s *store.Store, d *recordingDiscoverer) *http.ServeMux
 	t.Helper()
 
 	cfg := &config.Config{Environment: config.EnvironmentDevelopment}
-	for _, r := range newRouters(cfg, discardLogger(), s, nil, nil, nil, gateway.Registry{}, nil, nil, d, nil, nil, nil, nil, nil) {
+	routers, err := newRouters(cfg, discardLogger(), s, nil, nil, nil, gateway.Registry{}, nil, nil, d, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("newRouters: %v", err)
+	}
+	for _, r := range routers {
 		rr, ok := r.(registrable)
 		if !ok || !strings.Contains(strings.Join(rr.Patterns(), " "), "/discover") {
 			continue

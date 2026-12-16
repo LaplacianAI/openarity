@@ -39,14 +39,12 @@ func canonicalHost(next http.Handler) http.Handler {
 		if err != nil {
 			name, port = r.Host, ""
 		}
-		canonical := strings.TrimSuffix(strings.ToLower(name), ".")
+		canonical := strings.TrimRight(strings.ToLower(name), ".")
 		if canonical != name {
 			r = r.Clone(r.Context())
-			switch {
-			case port != "":
+			r.Host = canonical
+			if port != "" {
 				r.Host = net.JoinHostPort(canonical, port)
-			default:
-				r.Host = canonical
 			}
 		}
 		next.ServeHTTP(w, r)

@@ -55,22 +55,30 @@ var publicRoutes = []string{"GET /auth/config", "GET /oauth/mcp/callback"}
 // entire surface — "GET /ui/" is a subtree match covering every asset.
 var uiRoutes = []string{"GET /{$}", "GET /ui", "GET /ui/"}
 
+// appsHost is the apps host withApps turns on.
+const appsHost = "apps.example.com"
+
 // appsRoutes is the apps host's, served with APPS_ORIGIN set (withApps),
 // public because a browser frames it holding no token, and in no spec: it
 // is a page on a host of its own, not an operation of the API.
-var appsRoutes = []string{"GET apps.example.com/proxy", "apps.example.com/"}
+var appsRoutes = []string{"GET " + appsHost + "/proxy", appsHost + "/"}
 
 // withApps is cfg with apps on, so every check here sees the apps host too.
 func withApps(cfg *config.Config) *config.Config {
-	cfg.AppsOrigin = "https://apps.example.com"
+	cfg.AppsOrigin = "https://" + appsHost
 	cfg.PublicURL = "https://openarity.example.com"
 	return cfg
 }
 
 // routersFor is newRouters with every dependency nil: these tests read the
 // routing table, and serve nothing.
-func routersFor(cfg *config.Config) []server.Router {
-	return newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil)
+func routersFor(t *testing.T, cfg *config.Config) []server.Router {
+	t.Helper()
+	routers, err := newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("newRouters: %v", err)
+	}
+	return routers
 }
 
 type patterned interface {
@@ -90,7 +98,7 @@ func servedRoutes(t *testing.T, environment config.Environment) []string {
 	cfg := withApps(&config.Config{Environment: environment})
 
 	routes := slices.Clone(probeRoutes)
-	for _, r := range routersFor(cfg) {
+	for _, r := range routersFor(t, cfg) {
 		p, ok := r.(patterned)
 		if !ok {
 			t.Fatalf("%T does not expose Patterns, so it cannot be checked against the spec", r)
@@ -245,7 +253,7 @@ func TestOnlyDeclaredRoutesArePublic(t *testing.T) {
 	cfg := withApps(&config.Config{Environment: config.EnvironmentDevelopment})
 	allowed := slices.Concat(devOnlyRoutes, publicRoutes, uiRoutes, appsRoutes)
 
-	for _, r := range routersFor(cfg) {
+	for _, r := range routersFor(t, cfg) {
 		if !r.Public() {
 			continue
 		}
@@ -290,7 +298,7 @@ func TestEveryRouterExposesItsPatterns(t *testing.T) {
 	t.Parallel()
 
 	cfg := withApps(&config.Config{Environment: config.EnvironmentDevelopment})
-	routers := routersFor(cfg)
+	routers := routersFor(t, cfg)
 
 	if len(routers) == 0 {
 		t.Fatal("newRouters returned nothing")

@@ -28,6 +28,7 @@ package appsproxy
 import (
 	"bytes"
 	_ "embed"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -43,8 +44,9 @@ var proxyHTML string
 var proxyPage = template.Must(template.New("proxy").Parse(proxyHTML))
 
 // maxQueryBytes is the longest query the proxy reads: room for every kind's
-// domains at their limits, and no more.
-const maxQueryBytes = 4 * maxDomains * (maxDomainBytes + 16)
+// domains at their limits, each with its name and encoded as a URL query
+// encodes it, and no more.
+const maxQueryBytes = 4 * maxDomains * (maxDomainBytes + 32)
 
 // A Router serves the apps host: its one page, and a 404 for the rest.
 type Router struct {
@@ -57,25 +59,33 @@ type Router struct {
 }
 
 // New is the apps host's router, for apps at appsOrigin framed by the
-// dashboard at dashboard: origins the configuration has checked, so one
-// that does not parse is a bug in that check.
-func New(appsOrigin, dashboard string) *Router {
+// dashboard at dashboard, both origins.
+func New(appsOrigin, dashboard string) (*Router, error) {
 	apps, err := url.Parse(appsOrigin)
 	if err != nil {
-		panic("appsproxy: APPS_ORIGIN was checked and does not parse: " + err.Error())
+		return nil, fmt.Errorf("the apps origin: %w", err)
 	}
-	r := &Router{host: strings.ToLower(apps.Hostname()), dashboard: config.CanonicalOrigin(dashboard)}
-	r.page = render(r.dashboard)
-	return r
+	if apps.Hostname() == "" {
+		return nil, fmt.Errorf("the apps origin %q has no host", appsOrigin)
+	}
+	d, err := config.CanonicalOrigin(dashboard)
+	if err != nil {
+		return nil, fmt.Errorf("the dashboard's origin: %w", err)
+	}
+	page, err := render(d)
+	if err != nil {
+		return nil, err
+	}
+	return &Router{host: strings.ToLower(apps.Hostname()), dashboard: d, page: page}, nil
 }
 
 // render is the proxy page, talking to dashboard alone.
-func render(dashboard string) []byte {
+func render(dashboard string) ([]byte, error) {
 	var page bytes.Buffer
 	if err := proxyPage.Execute(&page, struct{ Dashboard string }{dashboard}); err != nil {
-		panic("appsproxy: the proxy page does not render: " + err.Error())
+		return nil, fmt.Errorf("rendering the apps' proxy page: %w", err)
 	}
-	return page.Bytes()
+	return page.Bytes(), nil
 }
 
 // Public: the frame is loaded by a browser holding no token for this host,

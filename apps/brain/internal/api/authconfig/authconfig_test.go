@@ -292,13 +292,13 @@ func TestTheResponseIsJSON(t *testing.T) {
 	}
 }
 
-// The apps origin is served, as an origin with no trailing slash, when
-// apps are on, and is absent when they are off.
+// The apps origin is served as the configuration holds it, which is as a
+// browser names it, when apps are on, and is absent when they are off.
 func TestTheAppsOriginIsServedWhenAppsAreOn(t *testing.T) {
 	t.Parallel()
 
 	cfg := developmentConfig()
-	cfg.AppsOrigin = "https://Apps.Openarity.example.com:443/"
+	cfg.AppsOrigin = "https://apps.openarity.example.com"
 	if _, body := get(t, cfg); body["apps_origin"] != "https://apps.openarity.example.com" {
 		t.Errorf("apps_origin = %v, want the origin", body["apps_origin"])
 	}

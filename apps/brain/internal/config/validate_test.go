@@ -133,6 +133,9 @@ func TestValidateRefusesAPublicURLNoSignInCouldReturnTo(t *testing.T) {
 		{"https://openarity.example.com/?x=1", "origin"},
 		{"https://openarity.example.com/#top", "origin"},
 		{"ftp://openarity.example.com", "PUBLIC_URL"},
+		{"https://openarity.example.com.", "dot"},
+		{"https://öpenarity.example.com", "punycode"},
+		{"https://openarity.example.com//", "origin"},
 	} {
 		err := checkPublicURL(tc.url)
 		if err == nil || !strings.Contains(err.Error(), tc.said) {
@@ -175,7 +178,7 @@ func TestValidateRefusesAnAppsOriginTheDashboardCannotFrame(t *testing.T) {
 		{"https://äpps.example.com", public, "punycode"},
 		{"http://[::1]:21120", "http://localhost:21120", "IPv6"},
 	} {
-		err := checkAppsOrigin(tc.apps, tc.public)
+		_, err := checkAppsOrigin(tc.apps, tc.public)
 		if err == nil || !strings.Contains(err.Error(), tc.said) {
 			t.Errorf("checkAppsOrigin(%q, %q) = %v, want an error saying %q", tc.apps, tc.public, err, tc.said)
 		}
@@ -192,7 +195,7 @@ func TestValidateAcceptsAnAppsOriginTheDashboardCanFrame(t *testing.T) {
 		{"https://apps.openarity.example.com/", "https://openarity.example.com"},
 		{"http://127.0.0.1:21120", "http://localhost:21120"},
 	} {
-		if err := checkAppsOrigin(tc.apps, tc.public); err != nil {
+		if _, err := checkAppsOrigin(tc.apps, tc.public); err != nil {
 			t.Errorf("checkAppsOrigin(%q, %q) = %v", tc.apps, tc.public, err)
 		}
 	}
@@ -211,8 +214,13 @@ func TestAnOriginIsCanonicalAsABrowserWritesIt(t *testing.T) {
 		"http://[::1]:21120":                 "http://[::1]:21120",
 		"http://[::1]":                       "http://[::1]",
 	} {
-		if got := CanonicalOrigin(in); got != want {
-			t.Errorf("CanonicalOrigin(%q) = %q, want %q", in, got, want)
+		if got, err := CanonicalOrigin(in); err != nil || got != want {
+			t.Errorf("CanonicalOrigin(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "openarity.example.com", "https://%zz"} {
+		if got, err := CanonicalOrigin(bad); err == nil {
+			t.Errorf("CanonicalOrigin(%q) = %q, want an error", bad, got)
 		}
 	}
 }
@@ -224,10 +232,10 @@ func TestValidateChecksTheAppsOrigin(t *testing.T) {
 		t.Error("an APPS_ORIGIN with no PUBLIC_URL was accepted")
 	}
 	cfg, err := load(map[string]string{
-		"OPENARITY_APPS_ORIGIN": "https://apps.example.com", "OPENARITY_PUBLIC_URL": "https://openarity.example.com",
+		"OPENARITY_APPS_ORIGIN": "https://Apps.Example.com:443/", "OPENARITY_PUBLIC_URL": "https://openarity.example.com",
 	})
 	if err != nil || cfg.AppsOrigin != "https://apps.example.com" {
-		t.Errorf("load = %q, %v; want the apps origin", cfg.AppsOrigin, err)
+		t.Errorf("load = %q, %v; want the apps origin as a browser names it", cfg.AppsOrigin, err)
 	}
 }
 
