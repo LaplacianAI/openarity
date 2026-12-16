@@ -37,8 +37,14 @@ type run struct {
 
 	ParentRunID *uuid.UUID `json:"parent_run_id"`
 	Depth       int32      `json:"depth"`
-	Hub         bool       `json:"hub"`
-	Builder     bool       `json:"builder"`
+	// Background is a delegate its parent did not wait for: it answered the
+	// call at once and reads the report as a message later.
+	Background bool `json:"background"`
+	// WaitingFor is what a waiting run waits for: approval, question,
+	// sandbox or delegates; null for a run not waiting.
+	WaitingFor *string `json:"waiting_for"`
+	Hub        bool    `json:"hub"`
+	Builder    bool    `json:"builder"`
 	// MessageID is the message the run was started to answer, whose files a
 	// client lists beside it; null for a run started any other way.
 	MessageID *uuid.UUID `json:"message_id"`

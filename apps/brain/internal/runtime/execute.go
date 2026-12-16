@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,7 +38,8 @@ type Store interface {
 	StartBackgroundChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (db.Run, bool, bool, error)
 	WakeParked(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, bool, error)
 	TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.TakeUntoldReportsRow, error)
-	UntellReports(ctx context.Context, ids []uuid.UUID) error
+	UntellReports(ctx context.Context, parent uuid.UUID, ids []uuid.UUID) error
+	ReportedAlready(ctx context.Context, arg db.ReportedAlreadyParams) ([]uuid.UUID, error)
 	HasSteers(ctx context.Context, session string) (bool, error)
 	InPlaceStore
 	ReapChildren(ctx context.Context, arg db.ReapChildrenParams) ([]uuid.UUID, error)
@@ -156,6 +158,13 @@ type Executor struct {
 	// in, which the job drains as the worker stops.
 	life       context.Context
 	background sync.WaitGroup
+	// mu guards background: once draining has begun no delegate is added,
+	// as a WaitGroup may not grow from zero while it is waited on.
+	mu       sync.Mutex
+	draining bool
+	// inBackground counts what background holds, for a drain whose time
+	// is up to tell none left from one stalled.
+	inBackground atomic.Int64
 }
 
 func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
@@ -301,8 +310,12 @@ func (e *Executor) takeUp(ctx context.Context, row db.Run, l Lineage) (db.Run, e
 // the parent's own delegates; or, asked for in the background, answers at once
 // with the child as it started, which runs on alone (runInBackground).
 func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
-	if d.Background && e.life == nil {
-		return db.Run{}, errNoLife
+	if d.Background {
+		// Refused before anything is written; runInBackground checks again
+		// under its lock, for a stop that begins in between.
+		if err := e.mayRunInBackground(); err != nil {
+			return db.Run{}, err
+		}
 	}
 	child, l, err := e.startDelegate(ctx, d)
 	if err != nil {

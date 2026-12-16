@@ -1368,6 +1368,33 @@ func (e RoomImage) Valid() bool {
 	}
 }
 
+// Defines values for RunWaitingFor.
+const (
+	RunWaitingForApproval    RunWaitingFor = "approval"
+	RunWaitingForDelegates   RunWaitingFor = "delegates"
+	RunWaitingForLessThanNil RunWaitingFor = "<nil>"
+	RunWaitingForQuestion    RunWaitingFor = "question"
+	RunWaitingForSandbox     RunWaitingFor = "sandbox"
+)
+
+// Valid indicates whether the value is a known member of the RunWaitingFor enum.
+func (e RunWaitingFor) Valid() bool {
+	switch e {
+	case RunWaitingForApproval:
+		return true
+	case RunWaitingForDelegates:
+		return true
+	case RunWaitingForLessThanNil:
+		return true
+	case RunWaitingForQuestion:
+		return true
+	case RunWaitingForSandbox:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunFeedbackValue.
 const (
 	RunFeedbackValueDown RunFeedbackValue = "down"
@@ -4591,6 +4618,11 @@ type Run struct {
 	// Agent The agent's name when the run started, kept if it is later renamed or deleted
 	Agent string `json:"agent" yaml:"agent"`
 
+	// Background Whether the run is a delegate started in the background: its
+	// parent's call answered at once, and the parent reads its report
+	// as a message later rather than waiting for it.
+	Background bool `json:"background" yaml:"background"`
+
 	// Builder Whether the run is the team's builder, which proposes and writes nothing.
 	Builder   bool      `json:"builder" yaml:"builder"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
@@ -4660,16 +4692,27 @@ type Run struct {
 	StartedAt *time.Time `json:"started_at,omitempty" yaml:"started_at,omitempty"`
 
 	// Status Where a run stands. `queued` and `running` are live; `waiting` is a
-	// run that stopped for a person's answer or for room in the team's
-	// sandbox, holding nothing, and carries on when that comes; the other
-	// three are final.
+	// run that stopped for a person's answer, for room in the team's
+	// sandbox, or for its delegates working in the background, holding
+	// nothing, and carries on when that comes (`waiting_for` says which);
+	// the other three are final.
 	Status RunStatus `json:"status" yaml:"status"`
 
 	// TokenBudget The budget the run started with, its agent's or the deployment's default
 	//
 	// Examples: 2000000
 	TokenBudget int64 `json:"token_budget" yaml:"token_budget"`
+
+	// WaitingFor What a `waiting` run waits for: a person's approval, the person's
+	// answer to a question, room in the sandbox, or its delegates
+	// working in the background. Null for a run that is not waiting.
+	WaitingFor RunWaitingFor `json:"waiting_for" yaml:"waiting_for"`
 }
+
+// RunWaitingFor What a `waiting` run waits for: a person's approval, the person's
+// answer to a question, room in the sandbox, or its delegates
+// working in the background. Null for a run that is not waiting.
+type RunWaitingFor string
 
 // RunCounts Top-level runs created in the last 24 hours, on the brain's clock, by
 // status. A delegate's run is part of its parent's and is not counted.
@@ -4776,9 +4819,10 @@ type RunRequest struct {
 }
 
 // RunStatus Where a run stands. `queued` and `running` are live; `waiting` is a
-// run that stopped for a person's answer or for room in the team's
-// sandbox, holding nothing, and carries on when that comes; the other
-// three are final.
+// run that stopped for a person's answer, for room in the team's
+// sandbox, or for its delegates working in the background, holding
+// nothing, and carries on when that comes (`waiting_for` says which);
+// the other three are final.
 type RunStatus string
 
 // Said defines model for Said.
