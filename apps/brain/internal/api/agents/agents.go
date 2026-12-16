@@ -18,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -210,8 +211,7 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteAgent(r.Context(), row.ID); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && slices.Contains(holderConstraints, pgErr.ConstraintName) {
+		if store.IsAgentKey(err) {
 			h.refuseHeld(w, r, u, row.ID)
 			return
 		}
@@ -221,11 +221,6 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusNoContent)
 }
-
-// holderConstraints are the keys by which a bot speaking for an agent, or a
-// channel whose default it is, refuses the agent's delete: every bot and
-// custom channel names the agent that answers it.
-var holderConstraints = []string{"bots_agent_fkey", "channels_default_agent_fkey"}
 
 // refuseHeld answers a delete refused because bots or channels hold the
 // agent: a 409 naming them, so the person knows what to give another agent

@@ -20,6 +20,7 @@ UPDATE channels
 SET reply_url = CASE WHEN sqlc.arg('set_reply_url')::bool THEN sqlc.narg('reply_url') ELSE reply_url END,
     notify_strangers = COALESCE(sqlc.narg('notify_strangers')::bool, notify_strangers),
     reply_mode = COALESCE(sqlc.narg('reply_mode')::text, reply_mode),
+    default_agent_id = COALESCE(sqlc.narg('default_agent_id')::uuid, default_agent_id),
     updated_at = now()
 WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id')
 RETURNING *;
@@ -30,12 +31,15 @@ RETURNING *;
 UPDATE bots b
 SET answers_in = n.answers_in,
     trigger_word = n.trigger_word,
+    agent_id = n.agent_id,
     -- Moved only by a change: a PATCH that sends what is there changes
     -- nothing.
-    updated_at = CASE WHEN (n.answers_in, n.trigger_word) IS DISTINCT FROM (b.answers_in, b.trigger_word)
+    updated_at = CASE WHEN (n.answers_in, n.trigger_word, n.agent_id)
+                           IS DISTINCT FROM (b.answers_in, b.trigger_word, b.agent_id)
                       THEN now() ELSE b.updated_at END
 FROM (SELECT o.id,
              COALESCE(sqlc.narg('answers_in')::text, o.answers_in) AS answers_in,
+             COALESCE(sqlc.narg('agent_id')::uuid, o.agent_id) AS agent_id,
              CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN o.trigger_word
                   ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END AS trigger_word
       FROM bots o WHERE o.id = sqlc.arg('id') AND o.team_id = sqlc.arg('team_id')

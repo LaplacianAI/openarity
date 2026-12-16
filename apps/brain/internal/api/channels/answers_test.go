@@ -265,8 +265,9 @@ func TestAChannelIsMadeNamingTheAgentThatAnswersIt(t *testing.T) {
 	t.Run("a bot speaks for it", func(t *testing.T) {
 		t.Parallel()
 		s := &pairStore{fakeStore: &fakeStore{}}
-		if rec := post(s, `{"agent_id":"`+agent.String()+`","provider":"whatsapp","name":"bot"}`); rec.Code != http.StatusCreated {
-			t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+		rec := post(s, `{"agent_id":"`+agent.String()+`","provider":"whatsapp","name":"bot"}`)
+		if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"agent_id":"`+agent.String()+`"`) {
+			t.Fatalf("POST = %d %s; want it made, saying its agent", rec.Code, rec.Body)
 		}
 		if b := s.createdBots[0]; b == nil || b.AgentID == nil || *b.AgentID != agent || s.created[0].DefaultAgentID != nil {
 			t.Errorf("made bot %+v, channel %+v; want the bot speaking for %s", b, s.created[0], agent)
@@ -276,8 +277,9 @@ func TestAChannelIsMadeNamingTheAgentThatAnswersIt(t *testing.T) {
 	t.Run("a custom channel's default", func(t *testing.T) {
 		t.Parallel()
 		s := &pairStore{fakeStore: &fakeStore{}}
-		if rec := post(s, `{"agent_id":"`+agent.String()+`","provider":"custom","name":"hook"}`); rec.Code != http.StatusCreated {
-			t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+		rec := post(s, `{"agent_id":"`+agent.String()+`","provider":"custom","name":"hook"}`)
+		if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"agent_id":"`+agent.String()+`"`) {
+			t.Fatalf("POST = %d %s; want it made, saying its agent", rec.Code, rec.Body)
 		}
 		if got := s.created[0].DefaultAgentID; got == nil || *got != agent {
 			t.Errorf("default agent %v, want %s", got, agent)

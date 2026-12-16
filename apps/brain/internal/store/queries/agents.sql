@@ -14,6 +14,11 @@ INSERT INTO agents (
 -- name: GetAgent :one
 SELECT * FROM agents WHERE id = $1;
 
+-- Whether the team has this agent: what a channel or a conversation names to
+-- answer it must be one of its own team's.
+-- name: TeamHasAgent :one
+SELECT EXISTS (SELECT 1 FROM agents WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id'))::bool AS has;
+
 -- name: ListAgentsByTeam :many
 SELECT sqlc.embed(a),
     (SELECT count(*) FROM agent_mcp_servers g WHERE g.agent_id = a.id) AS server_count,

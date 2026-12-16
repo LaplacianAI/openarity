@@ -67,9 +67,38 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a choice answers a surface in a conversation already begun", http.StatusBadRequest)
 		return
 	}
+	if !h.answerable(w, r, teamID, req) {
+		return
+	}
 	// Named by the caller and their key, so a retry of the same start finds
 	// the conversation it began rather than beginning another.
 	h.say(w, r, teamID, u.ID.String()+":"+req.Key, req, http.StatusCreated)
+}
+
+// answerable is whether a start names who answers it: the builder, or an
+// agent of the team, never both. Another team's agent, or one deleted, is
+// refused as one the team does not have, so another team's are not told.
+func (h *handler) answerable(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, req sayRequest) bool {
+	switch {
+	case req.Builder && req.AgentID != nil:
+		http.Error(w, "builder and agent_id are exclusive: name one who answers", http.StatusBadRequest)
+		return false
+	case req.Builder:
+		return true
+	case req.AgentID == nil:
+		http.Error(w, "agent_id is required: name the agent that answers this conversation, or set builder", http.StatusBadRequest)
+		return false
+	}
+	has, err := h.store.TeamHasAgent(r.Context(), db.TeamHasAgentParams{ID: *req.AgentID, TeamID: teamID})
+	switch {
+	case err != nil:
+		api.Fail(w, h.logger, api.Caller(r), "failed to read the agent", err)
+		return false
+	case !has:
+		http.Error(w, "agent_id is not an agent of this team", http.StatusBadRequest)
+		return false
+	}
+	return true
 }
 
 // sendMessage is a person writing in a conversation of theirs on the
@@ -106,8 +135,8 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if req.Builder {
-		http.Error(w, "builder is chosen when a conversation starts; this one is answered by whom it began with", http.StatusBadRequest)
+	if req.Builder || req.AgentID != nil {
+		http.Error(w, "who answers is chosen when a conversation starts; this one is answered by whom it began with", http.StatusBadRequest)
 		return
 	}
 	h.say(w, r, teamID, *session.ProviderRef, req, http.StatusAccepted)
@@ -130,7 +159,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 		Inbound: gateway.Inbound{
 			ExternalID: external,
 			Author:     gateway.Author{Ref: u.ID.String(), DisplayName: nameOf(u)},
-			Session:    gateway.Session{Ref: ref, Kind: gateway.SessionDirect, Builder: req.Builder},
+			Session:    gateway.Session{Ref: ref, Kind: gateway.SessionDirect, Builder: req.Builder, Agent: req.AgentID},
 			Text:       req.Text,
 			Choice:     choiceOf(req.Choice),
 		},
@@ -296,6 +325,18 @@ func (h *handler) readUpload(w http.ResponseWriter, r *http.Request, teamID uuid
 				http.Error(w, "builder must be true or false", http.StatusBadRequest)
 				return sayRequest{}, false
 			}
+		case "agent_id":
+			v, err := field(part, 36)
+			if err != nil {
+				uploadFailed(w, err)
+				return sayRequest{}, false
+			}
+			id, err := uuid.Parse(v)
+			if err != nil {
+				http.Error(w, "agent_id must be a UUID", http.StatusBadRequest)
+				return sayRequest{}, false
+			}
+			req.AgentID = &id
 		case "files":
 			if len(req.files) == maxFiles {
 				http.Error(w, fmt.Sprintf("a message may carry at most %d files", maxFiles), http.StatusBadRequest)
@@ -307,7 +348,7 @@ func (h *handler) readUpload(w http.ResponseWriter, r *http.Request, teamID uuid
 			}
 			req.files = append(req.files, stored)
 		default:
-			http.Error(w, fmt.Sprintf("the body has a part named %q; it takes text, key, builder and files", part.FormName()), http.StatusBadRequest)
+			http.Error(w, fmt.Sprintf("the body has a part named %q; it takes text, key, builder, agent_id and files", part.FormName()), http.StatusBadRequest)
 			return sayRequest{}, false
 		}
 	}

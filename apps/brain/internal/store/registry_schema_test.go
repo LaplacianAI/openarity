@@ -407,6 +407,10 @@ func downTo(t *testing.T, s *Store, version int64) {
 // custom channel an agent.
 const agentsNamed = 20261231093650
 
+// sessionsAgentsNamed is 20261231093655_sessions_agents_named.sql, which
+// gives the dashboard conversations theirs.
+const sessionsAgentsNamed = 20261231093655
+
 // migrateAgain migrates up after a rollback: past 20261231093650, every team
 // with channels needs an agent to give them, so it is given one as its hub
 // first, as an operator would choose one.

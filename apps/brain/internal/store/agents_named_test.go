@@ -30,8 +30,8 @@ func TestEveryChannelIsGivenItsTeamsHubAgent(t *testing.T) {
 	chat := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'u:1', 'direct') RETURNING id`, team, dashboard)
 	builder := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, builder) VALUES ($1, $2, 'u:2', 'direct', true) RETURNING id`, team, dashboard)
 
-	if _, err := p.UpTo(t.Context(), agentsNamed); err != nil {
-		t.Fatalf("UpTo(%d): %v", agentsNamed, err)
+	if _, err := p.UpTo(t.Context(), sessionsAgentsNamed); err != nil {
+		t.Fatalf("UpTo(%d): %v", sessionsAgentsNamed, err)
 	}
 	given := func() {
 		t.Helper()
@@ -117,5 +117,57 @@ func TestAChannelThatWouldHoldTheHubAgentTwiceStopsTheMove(t *testing.T) {
 	}
 	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM bots WHERE id = $1`, slack); got != nil {
 		t.Errorf("the refused move gave the bot %v", got)
+	}
+}
+
+// A deleted team, which a restore brings back whole, with no hub agent is
+// given its oldest agent, so its restore finds every bot answered; a live
+// team with none is not, and stops the move.
+func TestADeletedTeamIsGivenItsOldestAgent(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), agentsNamed-1); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed-1, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('gone') RETURNING id`)
+	first := insertAgent(t, s, team, "first")
+	insertAgent(t, s, team, "second")
+	slack := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'acme') RETURNING id`, team)
+	exec(t, s, `INSERT INTO bots (id, team_id, channel_id, name) VALUES ($1, $2, $1, 'acme')`, slack, team)
+	custom := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'custom', 'orders') RETURNING id`, team)
+	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, team)
+
+	if _, err := p.UpTo(t.Context(), agentsNamed); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed, err)
+	}
+	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM bots WHERE id = $1`, slack); got == nil || *got != first {
+		t.Errorf("the deleted team's bot speaks for %v, want its oldest agent %s", got, first)
+	}
+	if got := scalar[*uuid.UUID](t, s, `SELECT default_agent_id FROM channels WHERE id = $1`, custom); got == nil || *got != first {
+		t.Errorf("the deleted team's custom channel defaults to %v, want %s", got, first)
+	}
+}
+
+// A deleted team with no agent at all to give stops the move, saying how to
+// mend it: restore it and choose one. Nothing is changed.
+func TestADeletedTeamWithNoAgentStopsTheMove(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), agentsNamed-1); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed-1, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('gone') RETURNING id`)
+	exec(t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'custom', 'orders')`, team)
+	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, team)
+
+	_, err = p.UpTo(t.Context(), agentsNamed)
+	if err == nil || !strings.Contains(err.Error(), team.String()) || !strings.Contains(err.Error(), "restore it") {
+		t.Fatalf("UpTo(%d) = %v, want refused naming the team and the restore", agentsNamed, err)
 	}
 }

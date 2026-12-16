@@ -658,11 +658,15 @@ paths:
     patch:
       operationId: updateChannel
       tags: [channels]
-      summary: Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+      summary: Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
       description: |
-        Requires `channel:write` in this team. Send any of `reply_url`,
-        `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-        what is not sent is left as it is.
+        Requires `channel:write` in this team. Send any of `agent_id`,
+        `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+        `trigger_word`; what is not sent is left as it is.
+
+        `agent_id` gives the channel another agent of the team to answer it
+        (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+        default. Conversations started with an agent keep theirs.
 
         `trigger_word` sets the word a message must hold to ask the channel
         (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -1231,8 +1235,8 @@ paths:
       description: |
         A new conversation with the team, held on the team's dashboard
         channel, and its first message. The conversation is a `direct`
-        session that only the caller writes in; the team's hub answers it,
-        as it answers a message on any channel.
+        session that only the caller writes in, answered by the agent it
+        names in `agent_id`, or by the builder.
 
         `key` is the caller's for this send, and a retry of it is the same
         send: the message is stored once, and a second request with the key
@@ -6131,6 +6135,13 @@ components:
             The routing key in this channel's hook URL. Not a secret — what
             authenticates a webhook is its signature, never knowledge of the
             URL.
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            The agent that answers it: its bot's, or a `custom` channel's
+            default. Absent on the dashboard channel, whose conversations are
+            each started with their own.
         team_id:
           type: string
           format: uuid
@@ -6274,9 +6285,9 @@ components:
           format: uuid
           description: |
             The agent that answers the channel: its bot's, on a provider with
-            bots, or a `custom` channel's default (a payload naming another
-            agent still overrides it). Every channel names one; the team's hub
-            answers no channel. One not of this team is refused with 400.
+            bots, or a `custom` channel's default. Every channel names one;
+            the team's hub answers no channel. One not of this team is
+            refused with 400.
         name:
           type: string
           maxLength: 200
@@ -6453,6 +6464,15 @@ components:
             `TriggerWord`); "" takes it away. On a number other channels link
             too, it cannot be taken away, nor be a word one message could hold
             with another channel's on that number: 409, naming that channel.
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            Another agent of the team to answer the channel: its bot's, or a
+            `custom` channel's default. The dashboard channel names none, as
+            each conversation on it is started with one (400). One not of
+            this team is refused with 400; one another bot of the channel
+            already speaks for, with 409.
         notify_strangers:
           type: boolean
           description: Whether the channel tells a sender nobody has let in that they are waiting, and that they are in
@@ -6663,7 +6683,7 @@ components:
           type: boolean
           description: |
             A conversation on the dashboard channel that the team's builder
-            answers, rather than its hub. Fixed when the conversation starts.
+            answers, rather than an agent. Fixed when the conversation starts.
         schedule_id:
           type: string
           format: uuid
@@ -6869,11 +6889,19 @@ components:
         builder:
           type: boolean
           description: |
-            On a new conversation only: the team's builder answers it rather
-            than the hub. It reads the team and proposes blueprints, writes
-            nothing, and runs on the team's model. Who answers a conversation
-            is decided when it starts, so a message in one that sets it is
-            refused with a 400.
+            On a new conversation only: the team's builder answers it. It
+            reads the team and proposes blueprints, writes nothing, and runs
+            on the team's model. Who answers a conversation is decided when
+            it starts, so a message in one that sets it is refused with a
+            400.
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            On a new conversation only, and required there unless `builder`
+            is set: the agent of the team that answers it. Both, neither, or
+            an agent the team does not have is refused with a 400, and so is
+            a message in a conversation already begun that names one.
 
     SayUpload:
       type: object
@@ -6890,6 +6918,10 @@ components:
         builder:
           type: boolean
           description: As in `SayRequest`, sent as `true` or `false`.
+        agent_id:
+          type: string
+          format: uuid
+          description: As in `SayRequest`.
         files:
           type: array
           maxItems: 8

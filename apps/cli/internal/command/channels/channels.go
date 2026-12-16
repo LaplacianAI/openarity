@@ -277,7 +277,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 }
 
 func newUpdateCmd(opts *cli.Options) *cobra.Command {
-	var replyURL, replyMode, answersIn, triggerWord string
+	var replyURL, replyMode, answersIn, triggerWord, agent string
 	var noReplyURL, notify, noNotify bool
 
 	cmd := &cobra.Command{
@@ -301,7 +301,10 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			"where it is mentioned), groups, or direct. Outside it a message asks\n" +
 			"nothing: no answer, and no stranger queued or told.\n\n" +
 			"--trigger-word, WhatsApp only, sets the word a message must hold to ask\n" +
-			"it, such as @Fduv; --trigger-word \"\" takes it away.",
+			"it, such as @Fduv; --trigger-word \"\" takes it away.\n\n" +
+			"--agent gives the channel another agent to answer it, by name or id:\n" +
+			"its bot's, or a custom channel's default. Not the dashboard channel,\n" +
+			"where each conversation is started with its own.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			setURL := cmd.Flags().Changed("reply-url")
@@ -314,8 +317,12 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			setMode := cmd.Flags().Changed("reply-mode")
 			setWhere := cmd.Flags().Changed("answers-in")
 			setWord := cmd.Flags().Changed("trigger-word")
-			if !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord {
-				return fmt.Errorf("pass --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in or --trigger-word")
+			setAgent := cmd.Flags().Changed("agent")
+			if setAgent && strings.TrimSpace(agent) == "" {
+				return fmt.Errorf("--agent cannot be empty — name the agent that answers the channel (see oa agents list)")
+			}
+			if !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord && !setAgent {
+				return fmt.Errorf("pass --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in, --trigger-word or --agent")
 			}
 			mode := client.UpdateChannelRequestReplyMode(replyMode)
 			if setMode && !mode.Valid() {
@@ -363,6 +370,13 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if setAgent {
+				id, err := cli.ResolveAgent(cmd.Context(), api, team, strings.TrimSpace(agent))
+				if err != nil {
+					return err
+				}
+				body.AgentID = &id
+			}
 
 			ch, err := cli.Result(api.UpdateChannelWithResponse(cmd.Context(), team, channel, body))
 			if err != nil {
@@ -394,6 +408,9 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 					if body.TriggerWord != nil {
 						what = append(what, opts.Styles.Muted.Render(triggerWords(ch.TriggerWord)))
 					}
+					if body.AgentID != nil {
+						what = append(what, opts.Styles.Muted.Render("answered by ")+cli.Safe(strings.TrimSpace(agent)))
+					}
 					table.Row(opts.Styles.OK.Render("updated"), opts.Styles.Value.Render(ch.Name),
 						strings.Join(what, opts.Styles.Muted.Render("; ")))
 				},
@@ -408,6 +425,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
 	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", `the word a message must hold to ask it, such as @Fduv; "" takes it away (WhatsApp)`)
 	cmd.Flags().StringVar(&replyMode, "reply-mode", "", "final: the answer alone; events: each step, then the answer")
+	cmd.Flags().StringVar(&agent, "agent", "", "another agent to answer the channel, by name or id")
 	return cmd
 }
 

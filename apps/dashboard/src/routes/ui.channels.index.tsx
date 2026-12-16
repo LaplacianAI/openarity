@@ -1,10 +1,10 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 
-import { createChannel, deleteChannel, listChannels, updateChannel } from "@/api";
+import { createChannel, deleteChannel, getAgent, listChannels, updateChannel } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
@@ -15,9 +15,11 @@ import type {
   ListedChannel,
   ReplyMode,
 } from "@/api/types";
+import { AgentField, useNoAgents } from "@/components/answerer";
 import { AnswersInChoice, answersInWords } from "@/components/answers-in";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { LinkNumber } from "@/components/link-number";
+import type { Picked } from "@/components/picker";
 import { Field, ReadOnlyNote } from "@/components/registry-bits";
 import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -289,6 +291,18 @@ function ChannelDetail({
         </KeyValue>
         <KeyValue label="Last 24 hours">{count(channel.sessions_24h, "session")}</KeyValue>
         {builtIn ? (
+          <KeyValue label="Answered by">The agent each conversation was started with.</KeyValue>
+        ) : (
+          <KeyValue label="Answered by">
+            <AnsweredBy
+              teamId={teamId}
+              channel={channel}
+              canWrite={canWrite}
+              onChanged={onChanged}
+            />
+          </KeyValue>
+        )}
+        {builtIn ? (
           <KeyValue label="Messages">
             Typed here, on the dashboard: asking the team starts a conversation on this channel, and
             the answer is read in the conversation as it is written.
@@ -507,6 +521,85 @@ function EditReplyMode({
  * Where the channel answers, changed in place: each choice is saved as it is
  * made, as the reply mode is.
  */
+/**
+ * The agent that answers the channel, and, with channel:write, another given
+ * in its place: the pick is the change, as where it answers is. A
+ * conversation already started with an agent keeps it.
+ */
+function AnsweredBy({
+  teamId,
+  channel,
+  canWrite,
+  onChanged,
+}: {
+  teamId: string;
+  channel: ListedChannel;
+  canWrite: boolean;
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const agentId = channel.agent_id;
+  const agent = useQuery({
+    queryKey: ["agent", teamId, agentId],
+    queryFn: () => getAgent(teamId, agentId as string),
+    enabled: Boolean(agentId),
+    retry: false,
+  });
+  const save = useMutation({
+    mutationFn: (next: Picked) => updateChannel(teamId, channel.id, { agent_id: next.id }),
+    onSuccess: (_, next) => {
+      toast.success(`${next.name} answers ${channel.name} now`);
+      setOpen(false);
+      onChanged();
+    },
+  });
+  const name = agent.data?.name;
+  return (
+    <>
+      {!agentId ? (
+        // A channel from before every one named its agent, read by an old brain.
+        "No agent: nothing answers it."
+      ) : name ? (
+        <span className="font-medium">{name}</span>
+      ) : agent.isError ? (
+        "An agent you can't read here."
+      ) : (
+        <Skeleton className="inline-block h-4 w-24 align-middle" />
+      )}
+      {canWrite && !open ? (
+        <Button variant="outline" size="sm" className="mt-2 block" onClick={() => setOpen(true)}>
+          Give it another agent
+        </Button>
+      ) : null}
+      {canWrite && open ? (
+        <div className="mt-2 space-y-2">
+          <AgentField
+            teamId={teamId}
+            label="Another agent"
+            value={null}
+            onChange={(next) => (next ? save.mutate(next) : undefined)}
+            hint="New conversations on this channel go to it. One already going keeps its agent."
+          />
+          {save.isPending ? <p className="text-xs text-muted-foreground">Saving…</p> : null}
+          {save.isError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {save.error.message}
+            </p>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setOpen(false)}
+            disabled={save.isPending}
+          >
+            Keep {name ?? "this agent"}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function EditAnswersIn({
   teamId,
   channel,
@@ -825,6 +918,8 @@ function DeleteChannel({
 export type ChannelDraft = {
   name: string;
   provider: string;
+  /** The agent that answers it: every channel names one, and none is chosen for you. */
+  agent: Picked | null;
   ownSecret: boolean;
   secret: string;
   /** Telegram's bot token, from @BotFather, or a Slack app's Bot User OAuth Token. */
@@ -841,6 +936,7 @@ export type ChannelDraft = {
 const EMPTY: ChannelDraft = {
   name: "",
   provider: "custom",
+  agent: null,
   ownSecret: false,
   secret: "",
   botToken: "",
@@ -876,7 +972,8 @@ export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
   if (name === "") return "A channel needs a name.";
   if (name.length > MAX_NAME) return `A name is at most ${MAX_NAME} characters.`;
   if (provider === "") return "A channel needs a provider: the adapter that reads its webhooks.";
-  const settings = settingsOf(d, provider);
+  if (!d.agent) return "Choose the agent that answers the channel.";
+  const settings = { ...settingsOf(d, provider), agent_id: d.agent.id };
   // A linked number has no webhook to sign; it is paired once the channel is made.
   if (provider === WHATSAPP) {
     const word = d.triggerWord.trim();
@@ -1022,6 +1119,8 @@ function ConnectSheet({
   const [draft, setDraft] = useState<ChannelDraft>(EMPTY);
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // Nothing could answer a channel made now: the form says so and offers no Connect.
+  const noAgents = useNoAgents(teamId);
   const set = (patch: Partial<ChannelDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
   // Closing forgets everything typed, the secret included, rather than
@@ -1107,6 +1206,12 @@ function ConnectSheet({
               </SelectContent>
             </Select>
           </Field>
+          <AgentField
+            teamId={teamId}
+            value={draft.agent}
+            onChange={(agent) => set({ agent })}
+            hint="It answers every message the channel lets through. You can give the channel another agent later."
+          />
           {draft.provider === SLACK ? (
             <SlackSetup draft={draft} set={set} />
           ) : draft.provider === TELEGRAM ? (
@@ -1236,7 +1341,7 @@ function ConnectSheet({
             <Button type="button" variant="ghost" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" loading={pending}>
+            <Button type="submit" loading={pending} disabled={noAgents}>
               Connect
             </Button>
           </SheetFooter>

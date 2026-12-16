@@ -100,6 +100,20 @@ type Target struct {
 	Bot     *db.Bot
 }
 
+// Inbox is the target as the inbox answers it: the channel, where and by
+// which word its bot answers, and the agent that answers, its bot's or, for
+// a channel with no bots (custom), its default agent.
+func (t Target) Inbox() Channel {
+	a := AnsweringOf(t.Bot)
+	c := Channel{ID: t.Channel.ID, TeamID: t.Channel.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}
+	if t.Bot == nil {
+		c.AgentID = t.Channel.DefaultAgentID
+		return c
+	}
+	c.BotID, c.AgentID = &t.Bot.ID, t.Bot.AgentID
+	return c
+}
+
 // AnsweringOf is what a bot says about which messages ask it. A channel
 // with no bot answers everything it is sent.
 func AnsweringOf(b *db.Bot) Answering {

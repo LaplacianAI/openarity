@@ -2804,6 +2804,11 @@ type BuiltinSkillList struct {
 
 // Channel defines model for Channel.
 type Channel struct {
+	// AgentID The agent that answers it: its bot's, or a `custom` channel's
+	// default. Absent on the dashboard channel, whose conversations are
+	// each started with their own.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
@@ -3010,9 +3015,9 @@ type ChannelSharer struct {
 // CreateChannelRequest defines model for CreateChannelRequest.
 type CreateChannelRequest struct {
 	// AgentID The agent that answers the channel: its bot's, on a provider with
-	// bots, or a `custom` channel's default (a payload naming another
-	// agent still overrides it). Every channel names one; the team's hub
-	// answers no channel. One not of this team is refused with 400.
+	// bots, or a `custom` channel's default. Every channel names one;
+	// the team's hub answers no channel. One not of this team is
+	// refused with 400.
 	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
 
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
@@ -3143,6 +3148,11 @@ type CreateWatcherRequestSource string
 
 // CreatedChannel defines model for CreatedChannel.
 type CreatedChannel struct {
+	// AgentID The agent that answers it: its bot's, or a `custom` channel's
+	// default. Absent on the dashboard channel, whose conversations are
+	// each started with their own.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
@@ -3825,6 +3835,11 @@ type ListedAgent struct {
 // count only the sessions the caller may open: their own direct
 // sessions, and everyone's with `session:read_all`.
 type ListedChannel struct {
+	// AgentID The agent that answers it: its bot's, or a `custom` channel's
+	// default. Absent on the dashboard channel, whose conversations are
+	// each started with their own.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
@@ -4910,11 +4925,17 @@ type SandboxTemplateBuildStatus string
 // SayRequest Text, or a `choice` alone; one with neither, or with text beside a
 // choice, is refused with a 400.
 type SayRequest struct {
-	// Builder On a new conversation only: the team's builder answers it rather
-	// than the hub. It reads the team and proposes blueprints, writes
-	// nothing, and runs on the team's model. Who answers a conversation
-	// is decided when it starts, so a message in one that sets it is
-	// refused with a 400.
+	// AgentID On a new conversation only, and required there unless `builder`
+	// is set: the agent of the team that answers it. Both, neither, or
+	// an agent the team does not have is refused with a 400, and so is
+	// a message in a conversation already begun that names one.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// Builder On a new conversation only: the team's builder answers it. It
+	// reads the team and proposes blueprints, writes nothing, and runs
+	// on the team's model. Who answers a conversation is decided when
+	// it starts, so a message in one that sets it is refused with a
+	// 400.
 	Builder *bool `json:"builder,omitempty" yaml:"builder,omitempty"`
 
 	// Choice A tap on a surface a run showed in this conversation, as a tap on
@@ -4939,6 +4960,9 @@ type SayRequest struct {
 
 // SayUpload defines model for SayUpload.
 type SayUpload struct {
+	// AgentID As in `SayRequest`.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// Builder As in `SayRequest`, sent as `true` or `false`.
 	Builder *bool `json:"builder,omitempty" yaml:"builder,omitempty"`
 
@@ -5277,7 +5301,7 @@ type SearchSettingsRequest struct {
 // Session defines model for Session.
 type Session struct {
 	// Builder A conversation on the dashboard channel that the team's builder
-	// answers, rather than its hub. Fixed when the conversation starts.
+	// answers, rather than an agent. Fixed when the conversation starts.
 	Builder bool `json:"builder" yaml:"builder"`
 
 	// ChannelID The channel it arrived on, absent when it did not arrive on one —
@@ -5868,6 +5892,13 @@ type TriggerWord = string
 
 // UpdateChannelRequest defines model for UpdateChannelRequest.
 type UpdateChannelRequest struct {
+	// AgentID Another agent of the team to answer the channel: its bot's, or a
+	// `custom` channel's default. The dashboard channel names none, as
+	// each conversation on it is started with one (400). One not of
+	// this team is refused with 400; one another bot of the channel
+	// already speaks for, with 409.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
@@ -7318,11 +7349,15 @@ type ClientInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannelWithBody Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBody Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. Conversations started with an agent keep theirs.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -7378,11 +7413,15 @@ type ClientInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannel Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannel Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. Conversations started with an agent keep theirs.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -8816,8 +8855,8 @@ type ClientInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -8846,8 +8885,8 @@ type ClientInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -10336,11 +10375,15 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 	return c.Client.Do(req)
 }
 
-// UpdateChannelWithBody Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBody Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. Conversations started with an agent keep theirs.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -10406,11 +10449,15 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 	return c.Client.Do(req)
 }
 
-// UpdateChannel Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannel Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. Conversations started with an agent keep theirs.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -12775,8 +12822,8 @@ func (c *Client) ListSessions(ctx context.Context, id TeamID, params *ListSessio
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key
@@ -12815,8 +12862,8 @@ func (c *Client) StartConversationWithBody(ctx context.Context, id TeamID, conte
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key
@@ -21492,11 +21539,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannelWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteChannelResponse, error)
 
-	// UpdateChannelWithBodyWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBodyWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. Conversations started with an agent keep theirs.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -21552,11 +21603,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChannelResponse, error)
 
-	// UpdateChannelWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. Conversations started with an agent keep theirs.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -23090,8 +23145,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -23120,8 +23175,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -30793,11 +30848,15 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 	return ParseDeleteChannelResponse(rsp)
 }
 
-// UpdateChannelWithBodyWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBodyWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. Conversations started with an agent keep theirs.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -30859,11 +30918,15 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 	return ParseUpdateChannelResponse(rsp)
 }
 
-// UpdateChannelWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. Conversations started with an agent keep theirs.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -32956,8 +33019,8 @@ func (c *ClientWithResponses) ListSessionsWithResponse(ctx context.Context, id T
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key
@@ -32992,8 +33055,8 @@ func (c *ClientWithResponses) StartConversationWithBodyWithResponse(ctx context.
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key

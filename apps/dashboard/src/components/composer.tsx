@@ -10,6 +10,7 @@ import { useId, useState } from "react";
 
 import { type Progress, sendSessionMessage, startConversation } from "@/api";
 import type { Said } from "@/api/types";
+import { AnswererField, useAnswerer } from "@/components/answerer";
 import { isSend, Refusal } from "@/components/ask-team";
 import {
   AttachButton,
@@ -22,15 +23,18 @@ import {
 import { useSendKeys } from "@/components/send-key";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
-import { askProblem, askRefusal, Unanswered, unansweredRefusal } from "@/lib/ask";
+import { askProblem, askRefusal, NOT_TEAMS_AGENT, Unanswered, unansweredRefusal } from "@/lib/ask";
 import { MAX_FILES, sendContent } from "@/lib/attach";
 import { fileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** Where a message goes: a reply in a conversation, or the first of a new one, the builder's or the hub's. */
+/**
+ * Where a message goes: a reply in a conversation, or the first of a new one,
+ * the builder's or an agent's, chosen beside the box.
+ */
 export type Writes = { kind: "reply"; sessionId: string } | { kind: "start"; builder?: boolean };
 
-type Message = { text: string; files: File[] };
+type Message = { text: string; files: File[]; agentId?: string };
 
 /**
  * Sends what was typed and attached, and takes the writer to the conversation
@@ -41,12 +45,12 @@ export function useSay(teamId: string, writes: Writes, onProgress?: Progress) {
   const navigate = useNavigate();
   const keys = useSendKeys();
   const mutation = useMutation({
-    mutationFn: async ({ text, files }: Message): Promise<Said> => {
+    mutationFn: async ({ text, files, agentId }: Message): Promise<Said> => {
       const key = keys.keyFor(sendContent(text, files));
       if (writes.kind === "reply")
         return sendSessionMessage(teamId, writes.sessionId, { text, key }, files, onProgress);
-      const builder = writes.builder ? { builder: true } : {};
-      const said = await startConversation(teamId, { text, key, ...builder }, files, onProgress);
+      const who = writes.builder ? { builder: true } : { agent_id: agentId };
+      const said = await startConversation(teamId, { text, key, ...who }, files, onProgress);
       // As asking from Home: a new conversation nothing will answer is not opened.
       if (said.unanswered) {
         keys.done();
@@ -91,23 +95,33 @@ export function Composer({
   const [input, setInput] = useState("");
   const progress = useProgress();
   const say = useSay(teamId, writes, progress.report);
+  // A new conversation names who answers it; the builder's names itself.
+  const choosing = writes.kind === "start" && !writes.builder;
+  const answerer = useAnswerer(choosing ? teamId : "");
   const a = useAttachments({ busy: say.isPending, changed: () => say.isError && say.reset() });
   const own = useId();
   const id = given ?? own;
   const text = input.trim();
   const problem = askProblem(text);
   const sendable =
-    (text !== "" || a.files.length > 0) && problem === null && a.refused.length === 0;
+    (text !== "" || a.files.length > 0) &&
+    problem === null &&
+    a.refused.length === 0 &&
+    (!choosing || answerer.agent !== null);
 
   const send = () => {
     if (!sendable || say.isPending) return;
     progress.reset();
     say.mutate(
-      { text, files: a.files },
+      { text, files: a.files, agentId: answerer.agent?.id },
       {
         onSuccess: () => {
           setInput("");
           a.clear();
+        },
+        // An agent deleted since it was chosen is let go, to choose again.
+        onError: (err) => {
+          if (choosing && NOT_TEAMS_AGENT.test(err.message)) answerer.forget();
         },
       },
     );
@@ -126,6 +140,7 @@ export function Composer({
       {...a.dropProps}
       className={cn("relative space-y-2", dropTarget(a.dragging), className)}
     >
+      {choosing ? <AnswererField teamId={teamId} answerer={answerer} /> : null}
       <AttachedList a={a} sending={say.isPending} sent={progress.sent} />
       <div className="flex items-end gap-2">
         <AttachButton onPick={a.add} disabled={say.isPending} />

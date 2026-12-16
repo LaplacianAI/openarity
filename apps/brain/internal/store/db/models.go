@@ -239,6 +239,12 @@ type E2BTemplate struct {
 	RoomImage       string
 }
 
+type Given struct {
+	TeamID  uuid.UUID
+	AgentID *uuid.UUID
+	Deleted interface{}
+}
+
 type GraphOutbox struct {
 	ID            int64
 	TeamID        uuid.UUID

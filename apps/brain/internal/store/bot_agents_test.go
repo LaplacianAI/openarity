@@ -353,9 +353,11 @@ func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
 }
 
 // CreateChannelRun's pick, in order: the builder in its conversation, the
-// agent the conversation was started with, the bot's agent, the hub. The
-// same table is TestWhoAnswersIsInOrder's in internal/gateway, for the Go
-// rule that finds the run at work: the two must not drift.
+// agent the conversation was started with, the bot's agent; with none, no
+// run. The same table is TestWhoAnswersIsInOrder's in internal/gateway, for
+// the Go rule that finds the run at work, and the run made here is the one
+// that lookup finds (ActiveAgentRun for the agent the Go rule names,
+// ActiveSessionRun for the builder): the two must not drift.
 func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 	t.Parallel()
 
@@ -403,11 +405,18 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 			if !r.Builder || r.Hub {
 				t.Errorf("%s: run builder %v hub %v; want the builder's", c.name, r.Builder, r.Hub)
 			}
+			if got, err := s.ActiveSessionRun(t.Context(), bc.session.ID); err != nil || got != r.ID {
+				t.Errorf("%s: the builder's run at work = %s, %v; want %s", c.name, got, err, r.ID)
+			}
 			continue
 		}
 		want := map[string]uuid.UUID{"conversation": conversation, "bot": bots}[c.want]
 		if r.AgentID == nil || *r.AgentID != want || r.Hub || r.Builder {
 			t.Errorf("%s: run agent %v hub %v builder %v; want %s (%s)", c.name, r.AgentID, r.Hub, r.Builder, want, c.want)
+		}
+		got, err := s.ActiveAgentRun(t.Context(), db.ActiveAgentRunParams{SessionID: bc.session.ID, AgentID: &want, TeamID: team})
+		if err != nil || got != r.ID {
+			t.Errorf("%s: %s's run at work = %s, %v; want the run just made, %s", c.name, c.want, got, err, r.ID)
 		}
 	}
 }

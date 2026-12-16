@@ -228,16 +228,19 @@ describe("the runs on Home", () => {
     expect(q.every((u) => u.searchParams.has("since"))).toBe(true);
   });
 
-  it("shows the hub's latest runs, with a way to all of them", async () => {
+  // Each conversation names its agent, so what was asked is every agent's
+  // runs, not the hub's alone; the builder's are its own screen's.
+  it("shows the team's latest runs, whichever agent answered, with a way to all of them", async () => {
     const seen = home(quiet);
     const block = await screen.findByRole("region", { name: "Asked of the team" });
     expect(await within(block).findByRole("link", { name: "orchestrator" })).toBeInTheDocument();
     expect(within(block).getByRole("link", { name: "View all" })).toHaveAttribute(
       "href",
-      "/ui/runs?who=hub",
+      "/ui/runs",
     );
-    const q = asked(seen, "runs").find((u) => u.searchParams.get("hub") === "true");
+    const q = asked(seen, "runs").find((u) => u.searchParams.get("builder") === "false");
     expect(q?.searchParams.get("limit")).toBe("5");
+    expect(q?.searchParams.has("hub")).toBe(false);
   });
 
   it("says when nobody has asked the team yet", async () => {

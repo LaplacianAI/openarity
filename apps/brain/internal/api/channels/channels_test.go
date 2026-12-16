@@ -35,6 +35,11 @@ func discardLogger() *slog.Logger {
 // --- fakes ---
 
 type fakeStore struct {
+	// foreign are agents the team does not have; every other is its own.
+	foreign map[uuid.UUID]bool
+	asked   []db.TeamHasAgentParams
+	// updateErr fails UpdateChannelAndBot alone.
+	updateErr error
 	channels  []db.Channel
 	lastUsed  map[uuid.UUID]time.Time
 	recent    map[uuid.UUID]int64
@@ -74,7 +79,7 @@ func (f *fakeStore) CreateChannelWithBot(_ context.Context, arg db.CreateChannel
 	}
 	row := db.Channel{
 		ID: uuid.New(), TeamID: arg.TeamID, Provider: arg.Provider, Name: arg.Name, ReplyUrl: arg.ReplyUrl,
-		NotifyStrangers: true,
+		NotifyStrangers: true, DefaultAgentID: arg.DefaultAgentID,
 	}
 	if arg.NotifyStrangers.Valid {
 		row.NotifyStrangers = arg.NotifyStrangers.Bool
@@ -83,7 +88,7 @@ func (f *fakeStore) CreateChannelWithBot(_ context.Context, arg db.CreateChannel
 	if bot == nil {
 		return row, nil, nil
 	}
-	made := &db.Bot{ID: row.ID, TeamID: row.TeamID, ChannelID: row.ID, Name: row.Name, AnswersIn: "everywhere"}
+	made := &db.Bot{ID: row.ID, TeamID: row.TeamID, ChannelID: row.ID, Name: row.Name, AnswersIn: "everywhere", AgentID: bot.AgentID}
 	if bot.AnswersIn != nil {
 		made.AnswersIn = *bot.AnswersIn
 	}
@@ -118,6 +123,11 @@ func (f *fakeStore) keep(b *db.Bot) {
 	f.bots[b.ID] = b
 }
 
+func (f *fakeStore) TeamHasAgent(_ context.Context, arg db.TeamHasAgentParams) (bool, error) {
+	f.asked = append(f.asked, arg)
+	return !f.foreign[arg.ID], nil
+}
+
 func (f *fakeStore) GetBot(_ context.Context, id uuid.UUID) (db.Bot, error) {
 	if f.err != nil {
 		return db.Bot{}, f.err
@@ -132,6 +142,9 @@ func (f *fakeStore) UpdateChannelAndBot(_ context.Context, arg db.UpdateChannelP
 	if f.err != nil {
 		return db.Channel{}, nil, f.err
 	}
+	if f.updateErr != nil {
+		return db.Channel{}, nil, f.updateErr
+	}
 	f.updates = append(f.updates, arg)
 	for i, c := range f.channels {
 		if c.ID == arg.ID && c.TeamID == arg.TeamID {
@@ -144,12 +157,18 @@ func (f *fakeStore) UpdateChannelAndBot(_ context.Context, arg db.UpdateChannelP
 			if arg.ReplyMode != nil {
 				f.channels[i].ReplyMode = *arg.ReplyMode
 			}
+			if arg.DefaultAgentID != nil {
+				f.channels[i].DefaultAgentID = arg.DefaultAgentID
+			}
 			b := f.bot(c.ID)
 			if b == nil {
 				return f.channels[i], nil, nil
 			}
 			if bot.AnswersIn != nil {
 				b.AnswersIn = *bot.AnswersIn
+			}
+			if bot.AgentID != nil {
+				b.AgentID = bot.AgentID
 			}
 			if bot.TriggerWord != nil {
 				b.TriggerWord = bot.TriggerWord

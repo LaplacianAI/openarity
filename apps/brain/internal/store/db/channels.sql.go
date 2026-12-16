@@ -392,15 +392,18 @@ const updateBot = `-- name: UpdateBot :one
 UPDATE bots b
 SET answers_in = n.answers_in,
     trigger_word = n.trigger_word,
+    agent_id = n.agent_id,
     -- Moved only by a change: a PATCH that sends what is there changes
     -- nothing.
-    updated_at = CASE WHEN (n.answers_in, n.trigger_word) IS DISTINCT FROM (b.answers_in, b.trigger_word)
+    updated_at = CASE WHEN (n.answers_in, n.trigger_word, n.agent_id)
+                           IS DISTINCT FROM (b.answers_in, b.trigger_word, b.agent_id)
                       THEN now() ELSE b.updated_at END
 FROM (SELECT o.id,
              COALESCE($1::text, o.answers_in) AS answers_in,
-             CASE WHEN $2::text IS NULL THEN o.trigger_word
-                  ELSE NULLIF($2::text, '') END AS trigger_word
-      FROM bots o WHERE o.id = $3 AND o.team_id = $4
+             COALESCE($2::uuid, o.agent_id) AS agent_id,
+             CASE WHEN $3::text IS NULL THEN o.trigger_word
+                  ELSE NULLIF($3::text, '') END AS trigger_word
+      FROM bots o WHERE o.id = $4 AND o.team_id = $5
       -- Locked as it is read: a PATCH waiting on another reads what that one
       -- wrote, so a field it leaves alone is not put back as it was.
       FOR UPDATE) n
@@ -410,6 +413,7 @@ RETURNING b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answer
 
 type UpdateBotParams struct {
 	AnswersIn   *string
+	AgentID     *uuid.UUID
 	TriggerWord *string
 	ID          uuid.UUID
 	TeamID      uuid.UUID
@@ -420,6 +424,7 @@ type UpdateBotParams struct {
 func (q *Queries) UpdateBot(ctx context.Context, arg UpdateBotParams) (Bot, error) {
 	row := q.db.QueryRow(ctx, updateBot,
 		arg.AnswersIn,
+		arg.AgentID,
 		arg.TriggerWord,
 		arg.ID,
 		arg.TeamID,
@@ -445,8 +450,9 @@ UPDATE channels
 SET reply_url = CASE WHEN $1::bool THEN $2 ELSE reply_url END,
     notify_strangers = COALESCE($3::bool, notify_strangers),
     reply_mode = COALESCE($4::text, reply_mode),
+    default_agent_id = COALESCE($5::uuid, default_agent_id),
     updated_at = now()
-WHERE id = $5 AND team_id = $6
+WHERE id = $6 AND team_id = $7
 RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id
 `
 
@@ -455,6 +461,7 @@ type UpdateChannelParams struct {
 	ReplyUrl        *string
 	NotifyStrangers pgtype.Bool
 	ReplyMode       *string
+	DefaultAgentID  *uuid.UUID
 	ID              uuid.UUID
 	TeamID          uuid.UUID
 }
@@ -467,6 +474,7 @@ func (q *Queries) UpdateChannel(ctx context.Context, arg UpdateChannelParams) (C
 		arg.ReplyUrl,
 		arg.NotifyStrangers,
 		arg.ReplyMode,
+		arg.DefaultAgentID,
 		arg.ID,
 		arg.TeamID,
 	)
