@@ -25,7 +25,7 @@ import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
-import { LiveBadge, StatusPill } from "@/components/status";
+import { InBackground, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
 import { Mono } from "@/components/ui-bits";
 import { fromStream } from "@/lib/approvals";
@@ -52,6 +52,7 @@ import {
 } from "@/lib/session-stream";
 import { parseSurface, writtenSince } from "@/lib/surface";
 import { cn } from "@/lib/utils";
+import { runStatusWord, waitingOn, wokenByMessage } from "@/lib/waiting";
 
 /** Longer than this, an answer is cut here and read whole in its run. */
 const ANSWER_FOLD = 1200;
@@ -344,10 +345,17 @@ function RunTurnView({
   const questions = questionsIn(c, run);
   return (
     <li data-turn={run.id} data-status={run.status} className="space-y-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <div
+        data-turn-head
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+      >
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{run.agent}</span>
         {row?.hub ? <HubTag /> : null}
-        {running ? <LiveBadge /> : <StatusPill status={run.status} />}
+        {running ? (
+          <LiveBadge />
+        ) : (
+          <StatusPill status={run.status} word={runStatusWord(run.status, run.waiting?.reason)} />
+        )}
         {w.ms !== null && !running ? <span className="tabular-nums">{duration(w.ms)}</span> : null}
         <time dateTime={run.startedAt} className="ml-auto shrink-0">
           {absoluteTime(run.startedAt)}
@@ -449,9 +457,7 @@ function RunTurnView({
           <Markdown>
             {run.waiting?.said.trim() ||
               live ||
-              (run.waiting?.reason === "sandbox"
-                ? "Waiting for room in the sandbox."
-                : "Waiting for your answer.")}
+              `Waiting for ${waitingOn(run.waiting?.reason, "your answer")}.`}
           </Markdown>
         ) : running ? (
           live ? (
@@ -780,7 +786,8 @@ function Handed({
       <Users aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="text-muted-foreground">Handed to</span>
       <span className="text-sm font-medium">{child.agent}</span>
-      <StatusPill status={child.status} />
+      {c.backgroundRuns[child.id] ? <InBackground /> : null}
+      <StatusPill status={child.status} word={runStatusWord(child.status, child.waiting?.reason)} />
       {w.ms !== null && child.status !== "running" ? (
         <span className="text-muted-foreground tabular-nums">{duration(w.ms)}</span>
       ) : null}
@@ -857,9 +864,11 @@ function questionState(status: Question["status"]): string {
 }
 
 /**
- * When the run a waiting message is left for reads it: a waiting run is held
- * up on a person, not mid-step.
+ * When the run a waiting message is left for reads it: one waiting for its
+ * delegates is woken by it, one held up on a person reads it when it
+ * resumes, and one at work when its current step ends.
  */
 function readsWhen(run: RunTurn): string {
-  return run.status === "waiting" ? "when it resumes" : "when its current step ends";
+  if (run.status !== "waiting") return "when its current step ends";
+  return wokenByMessage(run.waiting?.reason) ? "now" : "when it resumes";
 }

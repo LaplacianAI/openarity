@@ -697,7 +697,7 @@ describe("the runs", () => {
     await open("?tab=runs");
     // While shut, the line says which run is shown and where it is among them.
     expect(
-      await screen.findByRole("button", { name: /third-agent, 1 of 2\+, newest first/ }),
+      await screen.findByRole("button", { name: /third-agent, running, 1 of 2\+, newest first/ }),
     ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Runs/ })).toHaveTextContent("Runs2");
     expect(await agents()).toEqual(["third-agent", "second-agent"]);
@@ -882,7 +882,7 @@ describe("the run switcher", () => {
     const router = await open("?tab=runs&run=r2");
 
     expect(
-      await screen.findByRole("button", { name: /second-agent, 2 of 3, newest first/ }),
+      await screen.findByRole("button", { name: /second-agent, succeeded, 2 of 3, newest first/ }),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Newer run" })).toHaveAttribute(
       "href",
@@ -1257,6 +1257,21 @@ describe("a run's trace", () => {
     const detail = pane();
     expect(await within(detail).findByText("Waiting for room in the sandbox")).toBeVisible();
     expect(within(detail).queryByText(/Waiting for a person/)).toBeNull();
+  });
+
+  it.each([
+    ["question", "Waiting for the person's answer"],
+    ["approval", "Waiting for a person's approval"],
+  ])("says a run waiting on a %s waits for a person", async (reason, says) => {
+    const wire =
+      frame(1, "step", { step: 1 }) + frame(2, "waiting", { reason, said: "Waiting." }) + END;
+    listed({
+      [RUNS]: { body: { items: [run("r1", "helper", "waiting", { output: "Waiting." })] } },
+      [EVENTS]: () => ({ stream: chunks(wire) }),
+    });
+
+    await open("?tab=runs");
+    expect(await within(pane()).findByText(says)).toBeVisible();
   });
 
   it("says what a run spent of its budget, counted as billed", async () => {
@@ -4274,5 +4289,219 @@ describe("a code-mode script in the trace", () => {
     await userEvent.click(within(await runList()).getByText("second"));
     await waitFor(() => expect(router.state.location.search).toEqual({ tab: "runs", run: "r2" }));
     expect("call" in router.state.location.search).toBe(false);
+  });
+});
+
+describe("work in the background", () => {
+  const CHILD = "5e55a1b2-0000-4000-8000-000000000002";
+  const APPROVAL = "7a1c0e3d-0000-4000-8000-000000000009";
+  const CONVERSATION = "?tab=messages";
+
+  it("draws the call, the request from the background, the wait and the report in the trace", async () => {
+    const wire =
+      frame(1, "step", { step: 1 }) +
+      frame(2, "tool_call", {
+        id: "c1",
+        name: "delegate",
+        arguments: '{"agent":"billing","objective":"Refund order 4411.","background":true}',
+      }) +
+      frame(3, "delegated", {
+        call_id: "c1",
+        agent: "billing",
+        run_id: CHILD,
+        depth: 1,
+        background: true,
+      }) +
+      frame(4, "tool_result", {
+        id: "c1",
+        name: "delegate",
+        output: `billing is working on it in the background as run ${CHILD}.`,
+      }) +
+      frame(5, "approval_prompted", {
+        approval_id: APPROVAL,
+        run: CHILD,
+        agent: "billing",
+        tool: "mail__send",
+        code: "K7QM",
+      }) +
+      frame(6, "waiting", { reason: "delegates", said: "Billing is on it." }) +
+      frame(7, "reported", { run_id: CHILD, agent: "billing", call_id: "c1" }) +
+      END;
+    listed({
+      [RUNS]: { body: { items: [run("r1", "hub", "succeeded")] } },
+      [EVENTS]: () => ({ stream: chunks(wire) }),
+    });
+
+    await open("?tab=runs");
+    const detail = pane();
+    expect(
+      await within(detail).findByText("Waiting for its delegates in the background"),
+    ).toBeVisible();
+    expect(within(detail).queryByText(/Waiting for a person/)).toBeNull();
+    expect(card("delegate").querySelector("[data-background]")).toHaveTextContent(
+      "in the background",
+    );
+
+    const prompted = detail.querySelector('[data-event="approval_prompted"]') as HTMLElement;
+    expect(prompted).toHaveTextContent(
+      "billing, in the background, asked a person before calling mail__send, code K7QM",
+    );
+    expect(prompted).toHaveTextContent("It waits for the answer.");
+    expect(prompted).not.toHaveTextContent("carries on");
+    expect(within(prompted).getByRole("link", { name: "Open billing's run" })).toHaveAttribute(
+      "href",
+      `${PAGE}?tab=runs&run=${CHILD}`,
+    );
+
+    const reported = detail.querySelector('[data-event="reported"]') as HTMLElement;
+    expect(reported).toHaveTextContent("Read billing's report, from its work in the background");
+    expect(within(reported).getByRole("link", { name: "Open billing's run" })).toHaveAttribute(
+      "href",
+      `${PAGE}?tab=runs&run=${CHILD}`,
+    );
+    for (const raw of ["approval_prompted", "reported", "delegated"]) {
+      expect(within(detail).queryByText(raw)).toBeNull();
+    }
+  });
+
+  it("leads a delegate's page back to its parent, saying it was in the background", async () => {
+    const parent = run("r1", "hub", "waiting");
+    const child = run(CHILD, "billing", "running", {
+      parent_run_id: "r1",
+      depth: 1,
+      background: true,
+    });
+    listed({
+      [RUNS]: { body: { items: [parent] } },
+      [RUN]: (s) => ({ body: s.path.endsWith(`/runs/${CHILD}`) ? child : parent }),
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+
+    await open(`?tab=runs&run=${CHILD}`);
+    expect(
+      await within(pane()).findByRole("link", { name: "delegated by hub in the background" }),
+    ).toHaveAttribute("href", `${PAGE}?tab=runs&run=r1`);
+  });
+
+  it("says a root waits for its delegates, that one works in the background, and that a message is read now", async () => {
+    listed({
+      [CONVO]: () =>
+        conversation(
+          said("m1", "user-ann", "refund order 4411", { state: "consumed" }),
+          sf("run_started", { run_id: "r1", agent: "hub" }),
+          sf("step_started", { run_id: "r1", step: 1 }),
+          sf("custom", {
+            name: "delegated",
+            value: { call_id: "c1", agent: "billing", run_id: CHILD, depth: 1, background: true },
+          }),
+          sf("run_started", { run_id: CHILD, agent: "billing", parent_run_id: "r1" }),
+          sf("run_waiting", { run_id: "r1", reason: "delegates", said: "" }),
+          said("m2", "user-ann", "also email me the receipt", { state: "pending" }),
+        ),
+    });
+    await open(CONVERSATION);
+    const turn = await waitFor(() => {
+      const t = document.querySelector("[data-turn=r1]");
+      if (!t) throw new Error("no turn");
+      return t as HTMLElement;
+    });
+    expect(
+      await within(turn).findByText("Waiting for its delegates in the background."),
+    ).toBeInTheDocument();
+    expect(within(turn).queryByText("Waiting for your answer.")).toBeNull();
+    expect(turn.querySelector("[data-turn-head] [data-status]")).toHaveTextContent(
+      "waiting for delegates",
+    );
+    expect(turn.querySelector('[data-handed="billing"] [data-status]')).toHaveTextContent(
+      "running",
+    );
+    expect(turn.querySelector('[data-handed="billing"] [data-background]')).toHaveTextContent(
+      "in the background",
+    );
+    const waiting = await waitFor(() => {
+      const el = document.querySelector('[data-message="m2"] [data-state="pending"]');
+      if (!el) throw new Error("not waiting");
+      return el as HTMLElement;
+    });
+    expect(waiting).toHaveTextContent("Waiting · hub reads it now");
+  });
+
+  it("says a handed delegate that waits on its own delegates waits for them", async () => {
+    listed({
+      [CONVO]: () =>
+        conversation(
+          said("m1", "user-ann", "refund order 4411", { state: "consumed" }),
+          sf("run_started", { run_id: "r1", agent: "hub" }),
+          sf("step_started", { run_id: "r1", step: 1 }),
+          sf("run_started", { run_id: CHILD, agent: "billing", parent_run_id: "r1" }),
+          sf("run_waiting", { run_id: CHILD, reason: "delegates", said: "" }),
+        ),
+    });
+    await open(CONVERSATION);
+    const handed = await waitFor(() => {
+      const el = document.querySelector('[data-turn=r1] [data-handed="billing"]');
+      if (!el) throw new Error("not handed");
+      return el as HTMLElement;
+    });
+    expect(handed.querySelector("[data-status]")).toHaveTextContent("waiting for delegates");
+    expect(handed.querySelector("[data-background]")).toBeNull();
+  });
+});
+
+describe("a run's status beside its name", () => {
+  const CHILD = "5e55a1b2-0000-4000-8000-000000000002";
+
+  it("says a root waits for its delegates, and tags a delegate in the background", async () => {
+    const root = run("r1", "hub", "waiting", { waiting_for: "delegates" });
+    const child = run(CHILD, "billing", "running", {
+      parent_run_id: "r1",
+      depth: 1,
+      background: true,
+    });
+    listed({
+      [RUNS]: { body: { items: [root, child] } },
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+
+    await open("?tab=runs&run=r1");
+    const header = await waitFor(() => {
+      const el = pane().querySelector("header [data-status]");
+      if (!el) throw new Error("no status");
+      return el;
+    });
+    expect(header).toHaveTextContent("waiting for delegates");
+    const chosen = screen.getByRole("button", {
+      name: /^Run by hub, waiting for delegates, 1 of 2/,
+    });
+    expect(chosen.querySelector("[data-status]")).toHaveTextContent("waiting for delegates");
+    expect(chosen.querySelector("[data-status] [title]")).toHaveAttribute(
+      "title",
+      "waiting for delegates",
+    );
+    const menu = await runList();
+    const rootRow = menu.querySelector("[data-run=r1]") as HTMLElement;
+    const childRow = menu.querySelector(`[data-run="${CHILD}"]`) as HTMLElement;
+    expect(rootRow.querySelector("[data-status]")).toHaveTextContent("waiting for delegates");
+    expect(rootRow.querySelector("[data-background]")).toBeNull();
+    expect(childRow.querySelector("[data-background]")).toHaveTextContent("in the background");
+    expect(childRow.querySelector("[data-status]")).toHaveTextContent("running");
+  });
+
+  it.each([
+    ["a wait a person answers", { waiting_for: "approval" }],
+    ["a wait it does not say", { waiting_for: null }],
+    ["a brain from before the field", {}],
+  ])("says plain waiting for %s", async (_, extra) => {
+    listed({
+      [RUNS]: { body: { items: [run("r1", "hub", "waiting", extra)] } },
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+    await open("?tab=runs&run=r1");
+    const pill = await waitFor(() => {
+      const el = pane().querySelector("header [data-status]");
+      if (!el) throw new Error("no status");
+      return el;
+    });
+    expect(pill.textContent).toBe("waiting");
   });
 });

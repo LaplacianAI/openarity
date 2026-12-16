@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Run } from "@/api/types";
 import { Time } from "@/components/facts";
 import { HandedTo } from "@/components/run-table";
-import { StatusPill } from "@/components/status";
+import { InBackground, StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { runStatusWord } from "@/lib/waiting";
 
 /** What a run spent, as its row in the list says it. */
 function tokensOf(run: Run): string {
@@ -95,20 +96,24 @@ export function RunSwitcher({
             type="button"
             aria-label={
               chosen
-                ? `Run by ${chosen.agent}, ${at >= 0 ? `${at + 1} of ${count}, newest first` : "not among the runs listed"}. Choose another run`
+                ? `Run by ${chosen.agent}, ${runStatusWord(chosen.status, chosen.waiting_for)}, ${at >= 0 ? `${at + 1} of ${count}, newest first` : "not among the runs listed"}. Choose another run`
                 : "Choose a run"
             }
-            className="flex min-h-9 min-w-0 flex-1 items-center gap-x-3 rounded-md px-2.5 text-left transition-colors hover:bg-sheet/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] data-[state=open]:bg-sheet"
+            className="flex min-h-9 min-w-0 flex-1 items-center gap-x-2 rounded-md px-2.5 text-left transition-colors hover:bg-sheet/60 sm:gap-x-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] data-[state=open]:bg-sheet"
           >
             {chosen ? (
               <>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{chosen.agent}</span>
-                <StatusPill status={chosen.status} />
+                <span className="min-w-16 flex-1 truncate text-sm font-medium">{chosen.agent}</span>
+                <StatusPill
+                  status={chosen.status}
+                  word={runStatusWord(chosen.status, chosen.waiting_for)}
+                  className="min-w-0"
+                />
                 <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
                   <Time iso={chosen.created_at} />
                 </span>
                 {at >= 0 ? (
-                  <span className="text-xs text-muted-foreground tabular-nums">
+                  <span className="hidden shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums sm:inline">
                     {at + 1} of {count}
                   </span>
                 ) : null}
@@ -146,8 +151,9 @@ export function RunSwitcher({
                     {r.agent}
                   </span>
                   <HandedTo run={r} />
+                  {r.background === true ? <InBackground className="block" /> : null}
                 </span>
-                <StatusPill status={r.status} />
+                <StatusPill status={r.status} word={runStatusWord(r.status, r.waiting_for)} />
                 <span className="flex basis-full gap-3 text-xs text-muted-foreground tabular-nums">
                   <span>{tokensOf(r)}</span>
                   <Time iso={r.created_at} />
