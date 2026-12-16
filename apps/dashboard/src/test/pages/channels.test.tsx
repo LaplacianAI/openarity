@@ -52,6 +52,17 @@ async function opened(name: string): Promise<HTMLElement> {
   return screen.findByRole("dialog", { name });
 }
 
+/** The team's agents, for the connect form's choice of who answers. */
+const AGENTS = {
+  "GET /teams/{id}/agents": { body: { items: [{ id: "a1", name: "triage" }] } },
+};
+
+/** Chooses the agent that answers the channel, from the team's agents. */
+async function pickAgent() {
+  await userEvent.click(screen.getByRole("button", { name: /agent that answers/i }));
+  await userEvent.click(await screen.findByRole("option", { name: "triage" }));
+}
+
 function posted(seen: { method: string; body: BodyInit | null | undefined }[]) {
   const post = seen.find((s) => s.method === "POST");
   return post ? JSON.parse(String(post.body)) : undefined;
@@ -61,6 +72,7 @@ describe("the create form", () => {
   const draft = {
     name: " support ",
     provider: " custom ",
+    agent: { id: "a1", name: "triage" },
     ownSecret: false,
     secret: "",
     botToken: "",
@@ -74,11 +86,12 @@ describe("the create form", () => {
   // nothing; the bot's own sends neither setting, so the brain's defaults stand.
   it("sends where a channel answers and its notices only when they differ", () => {
     const wa = { ...draft, provider: "whatsapp" };
-    expect(channelRequest(wa)).toEqual({ name: "support", provider: "whatsapp" });
+    expect(channelRequest(wa)).toEqual({ name: "support", agent_id: "a1", provider: "whatsapp" });
     expect(
       channelRequest({ ...wa, mine: true, answersIn: "groups", triggerWord: "@Fduv" }),
     ).toEqual({
       name: "support",
+      agent_id: "a1",
       provider: "whatsapp",
       answers_in: "groups",
       notify_strangers: false,
@@ -86,6 +99,7 @@ describe("the create form", () => {
     });
     expect(channelRequest({ ...wa, notify: false, answersIn: "direct" })).toEqual({
       name: "support",
+      agent_id: "a1",
       provider: "whatsapp",
       answers_in: "direct",
       notify_strangers: false,
@@ -102,6 +116,7 @@ describe("the create form", () => {
     );
     expect(channelRequest({ ...wa, mine: true, triggerWord: "  @Fduv " })).toEqual({
       name: "support",
+      agent_id: "a1",
       provider: "whatsapp",
       notify_strangers: false,
       trigger_word: "@Fduv",
@@ -109,8 +124,16 @@ describe("the create form", () => {
     expect(channelRequest({ ...wa, triggerWord: "two words" })).toMatch(/one word/);
     expect(channelRequest({ ...draft, triggerWord: "@Fduv" })).toEqual({
       name: "support",
+      agent_id: "a1",
       provider: "custom",
     });
+  });
+
+  // Every channel names the agent that answers it, and none is picked for you.
+  it("asks for the agent that answers it", () => {
+    expect(channelRequest({ ...draft, agent: null })).toBe(
+      "Choose the agent that answers the channel.",
+    );
   });
 
   it("takes a trigger word that is one word with a letter or digit in it", () => {
@@ -126,6 +149,7 @@ describe("the create form", () => {
   it("sends no notices setting for a provider that sends none", () => {
     expect(channelRequest({ ...draft, notify: false, answersIn: "groups" })).toEqual({
       name: "support",
+      agent_id: "a1",
       provider: "custom",
       answers_in: "groups",
     });
@@ -136,16 +160,17 @@ describe("the create form", () => {
   it("sends a WhatsApp channel with no secret", () => {
     expect(
       channelRequest({ ...draft, provider: "whatsapp", ownSecret: true, secret: "typed" }),
-    ).toEqual({ name: "support", provider: "whatsapp" });
+    ).toEqual({ name: "support", agent_id: "a1", provider: "whatsapp" });
   });
 
   it("trims the name and provider, and leaves the secret to the brain", () => {
-    expect(channelRequest(draft)).toEqual({ name: "support", provider: "custom" });
+    expect(channelRequest(draft)).toEqual({ name: "support", agent_id: "a1", provider: "custom" });
   });
 
   it("sends nothing typed in the secret field once the box is unticked", () => {
     expect(channelRequest({ ...draft, secret: "left behind" })).toEqual({
       name: "support",
+      agent_id: "a1",
       provider: "custom",
     });
   });
@@ -155,6 +180,7 @@ describe("the create form", () => {
   it("sends the provider's secret exactly as typed", () => {
     expect(channelRequest({ ...draft, ownSecret: true, secret: PASTED })).toEqual({
       name: "support",
+      agent_id: "a1",
       provider: "custom",
       signing_secret: PASTED,
     });
@@ -175,6 +201,7 @@ describe("the create form", () => {
     it("sends the bot token as a credential, and no signing secret", () => {
       expect(channelRequest({ ...tg, ownSecret: true, secret: "ignored" })).toEqual({
         name: "support",
+        agent_id: "a1",
         provider: "telegram",
         credentials: { bot_token: "123:TEST-ONLY" },
       });
@@ -187,6 +214,7 @@ describe("the create form", () => {
     it("does not ask custom for a bot token", () => {
       expect(channelRequest({ ...draft, botToken: "left behind" })).toEqual({
         name: "support",
+        agent_id: "a1",
         provider: "custom",
       });
     });
@@ -198,6 +226,7 @@ describe("the create form", () => {
     it("sends the bot token as a credential and Slack's own secret as typed", () => {
       expect(channelRequest(sl)).toEqual({
         name: "support",
+        agent_id: "a1",
         provider: "slack",
         signing_secret: " s3cret ",
         credentials: { bot_token: "xoxb-TEST-ONLY" },
@@ -274,6 +303,7 @@ it("offers no write action without channel:write", async () => {
 it("shows a generated secret once, and forgets it when told it is stored", async () => {
   const seen = brain({
     ...team(["channel:write"]),
+    ...AGENTS,
     "GET /teams/{id}/channels": { body: { items: [] } },
     "POST /teams/{id}/channels": {
       status: 201,
@@ -284,11 +314,12 @@ it("shows a generated secret once, and forgets it when told it is stored", async
 
   await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
   await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+  await pickAgent();
   await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
 
   expect(await screen.findByText(GENERATED)).toBeInTheDocument();
   expect(screen.getByText("POST /hooks/custom/c1")).toBeInTheDocument();
-  expect(posted(seen)).toEqual({ name: "support", provider: "custom" });
+  expect(posted(seen)).toEqual({ name: "support", provider: "custom", agent_id: "a1" });
 
   await userEvent.click(screen.getByRole("button", { name: /i have stored it/i }));
   await waitFor(() => expect(screen.queryByText(GENERATED)).not.toBeInTheDocument());
@@ -302,7 +333,11 @@ it("shows a generated secret once, and forgets it when told it is stored", async
 
 // A typed provider this build lacks could only be refused, so it is a choice.
 it("offers the providers this build has as a choice, by the name people know", async () => {
-  brain({ ...team(["channel:write"]), "GET /teams/{id}/channels": { body: { items: [] } } });
+  brain({
+    ...team(["channel:write"]),
+    ...AGENTS,
+    "GET /teams/{id}/channels": { body: { items: [] } },
+  });
   show(Channels);
   await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
   const provider = screen.getByRole("combobox", { name: /^provider$/i });
@@ -311,7 +346,11 @@ it("offers the providers this build has as a choice, by the name people know", a
 });
 
 it("points an empty team at the form, not at a command", async () => {
-  brain({ ...team(["channel:write"]), "GET /teams/{id}/channels": { body: { items: [] } } });
+  brain({
+    ...team(["channel:write"]),
+    ...AGENTS,
+    "GET /teams/{id}/channels": { body: { items: [] } },
+  });
   show(Channels);
   expect(await screen.findByText("No channels yet")).toBeInTheDocument();
   expect(screen.queryByText(/oa channels/)).toBeNull();
@@ -320,6 +359,7 @@ it("points an empty team at the form, not at a command", async () => {
 it("sends a pasted secret, and never shows it back", async () => {
   const seen = brain({
     ...team(["channel:write"]),
+    ...AGENTS,
     "GET /teams/{id}/channels": { body: { items: [] } },
     "POST /teams/{id}/channels": { status: 201, body: support },
   });
@@ -327,6 +367,7 @@ it("sends a pasted secret, and never shows it back", async () => {
 
   await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
   await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+  await pickAgent();
   await userEvent.click(screen.getByLabelText(/gave me a signing secret/i));
   const field = screen.getByLabelText(/^signing secret$/i);
   expect(field).toHaveAttribute("type", "password");
@@ -335,13 +376,19 @@ it("sends a pasted secret, and never shows it back", async () => {
   await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
 
   expect(await screen.findByText(/in the secret store/i)).toBeInTheDocument();
-  expect(posted(seen)).toEqual({ name: "support", provider: "custom", signing_secret: PASTED });
+  expect(posted(seen)).toEqual({
+    name: "support",
+    provider: "custom",
+    agent_id: "a1",
+    signing_secret: PASTED,
+  });
   expect(screen.queryByText(PASTED.trim())).not.toBeInTheDocument();
 });
 
 it("keeps the form open with the brain's reason when it refuses", async () => {
   brain({
     ...team(["channel:write"]),
+    ...AGENTS,
     "GET /teams/{id}/channels": { body: { items: [support] } },
     "POST /teams/{id}/channels": {
       status: 409,
@@ -352,6 +399,7 @@ it("keeps the form open with the brain's reason when it refuses", async () => {
 
   await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
   await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+  await pickAgent();
   await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -361,7 +409,11 @@ it("keeps the form open with the brain's reason when it refuses", async () => {
 });
 
 it("forgets a typed secret when the form is cancelled", async () => {
-  brain({ ...team(["channel:write"]), "GET /teams/{id}/channels": { body: { items: [] } } });
+  brain({
+    ...team(["channel:write"]),
+    ...AGENTS,
+    "GET /teams/{id}/channels": { body: { items: [] } },
+  });
   show(Channels);
 
   await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
@@ -377,6 +429,7 @@ it("forgets a typed secret when the form is cancelled", async () => {
 it("hands over the full URL when the brain knows its public address", async () => {
   brain({
     ...team(["channel:write"]),
+    ...AGENTS,
     "GET /teams/{id}/channels": { body: { items: [] } },
     "POST /teams/{id}/channels": {
       status: 201,
@@ -387,6 +440,7 @@ it("hands over the full URL when the brain knows its public address", async () =
 
   await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
   await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+  await pickAgent();
   await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
 
   expect(await screen.findByText(`POST ${HOOK_URL}`)).toBeInTheDocument();
@@ -552,6 +606,7 @@ describe("a channel's sheet", () => {
     };
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [dashboard] } },
     });
     at();
@@ -569,6 +624,7 @@ describe("a channel's sheet", () => {
     let refused = true;
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [support] } },
       "DELETE /teams/{id}/channels/{channelID}": () =>
         refused ? { status: 500, text: "the secret store is sealed" } : { status: 204 },
@@ -634,6 +690,7 @@ describe("where a channel's replies go", () => {
   it("is not offered where the provider cannot reply", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [support] } },
     });
     at();
@@ -655,6 +712,7 @@ describe("where a channel's replies go", () => {
     let saved = false;
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": () => ({
         body: { items: [saved ? { ...replying, reply_url: URL_ } : replying] },
       }),
@@ -677,6 +735,7 @@ describe("where a channel's replies go", () => {
   it("stops replies with null, and only once there is something to stop", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [{ ...replying, reply_url: URL_ }] } },
       "PATCH /teams/{id}/channels/{cid}": { body: replying },
     });
@@ -694,6 +753,7 @@ describe("where a channel's replies go", () => {
   it("shows why the brain refused a URL, and keeps the dialog open", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [replying] } },
       "PATCH /teams/{id}/channels/{cid}": {
         status: 400,
@@ -732,13 +792,18 @@ describe("a slack channel", () => {
     });
     await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
     await userEvent.type(screen.getByLabelText(/^name$/i), "acme");
+    await pickAgent();
     screen.getByRole("combobox", { name: /^provider$/i }).focus();
     await userEvent.keyboard("{ArrowDown}");
     await userEvent.click(await screen.findByRole("option", { name: "Slack" }));
   }
 
   it("walks through making the app, and asks for both values as passwords", async () => {
-    brain({ ...team(["channel:write"]), "GET /teams/{id}/channels": { body: { items: [] } } });
+    brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      "GET /teams/{id}/channels": { body: { items: [] } },
+    });
     show(Channels);
     await chosen();
     const steps = screen.getByRole("list", { name: /connecting slack/i });
@@ -755,6 +820,7 @@ describe("a slack channel", () => {
   it("sends both, then gives the Request URL to paste, and never shows either back", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": { status: 201, body: { ...slack, hook_url: SL_HOOK } },
     });
@@ -768,6 +834,7 @@ describe("a slack channel", () => {
     expect(posted(seen)).toEqual({
       name: "acme",
       provider: "slack",
+      agent_id: "a1",
       signing_secret: SECRET,
       credentials: { bot_token: TOKEN },
     });
@@ -792,6 +859,7 @@ describe("a slack channel", () => {
   it("says Slack cannot reach a brain with no public address", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": { status: 201, body: slack },
     });
@@ -815,6 +883,7 @@ describe("a slack channel", () => {
   it("keeps the form open with the brain's reason when Slack refuses the token", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": { status: 400, body: "the bot token is not one Slack knows" },
     });
@@ -849,13 +918,18 @@ describe("a telegram channel", () => {
     });
     await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
     await userEvent.type(screen.getByLabelText(/^name$/i), "bot");
+    await pickAgent();
     screen.getByRole("combobox", { name: /^provider$/i }).focus();
     await userEvent.keyboard("{ArrowDown}");
     await userEvent.click(await screen.findByRole("option", { name: "Telegram" }));
   }
 
   it("asks for a bot token, and not for the provider's signing secret", async () => {
-    brain({ ...team(["channel:write"]), "GET /teams/{id}/channels": { body: { items: [] } } });
+    brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      "GET /teams/{id}/channels": { body: { items: [] } },
+    });
     show(Channels);
     await chosen();
     const field = screen.getByLabelText(/^bot token$/i);
@@ -867,6 +941,7 @@ describe("a telegram channel", () => {
   it("sends the token, shows the setWebhook step with a placeholder, and never the token", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": {
         status: 201,
@@ -882,6 +957,7 @@ describe("a telegram channel", () => {
     expect(posted(seen)).toEqual({
       name: "bot",
       provider: "telegram",
+      agent_id: "a1",
       credentials: { bot_token: TOKEN },
     });
     const text = dialog.textContent ?? "";
@@ -897,6 +973,7 @@ describe("a telegram channel", () => {
     const WARNING = "This bot's privacy mode is on, so in a group it only sees commands to it.";
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": {
         status: 201,
@@ -915,6 +992,7 @@ describe("a telegram channel", () => {
   it("shows no warning when there is none", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": {
         status: 201,
@@ -935,6 +1013,7 @@ describe("a telegram channel", () => {
   it("says the bot is connected, with no step left, when the brain connected it", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": {
         status: 201,
@@ -957,6 +1036,7 @@ describe("a telegram channel", () => {
   it("does not show the setWebhook step for a custom channel", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": {
         status: 201,
@@ -966,6 +1046,7 @@ describe("a telegram channel", () => {
     show(Channels);
     await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
     await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+    await pickAgent();
     await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
     await screen.findByRole("dialog", { name: /connected support/i });
     expect(screen.queryByText(/setWebhook/)).toBeNull();
@@ -974,6 +1055,7 @@ describe("a telegram channel", () => {
   it("keeps the form open with the brain's reason when Telegram refuses the token", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": { status: 400, text: "Telegram refused the bot token" },
     });
@@ -988,6 +1070,7 @@ describe("a telegram channel", () => {
   it("says replies go into the chat, and offers no reply URL even to a writer", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [telegram] } },
     });
     showAt("/ui/channels/", [["/ui/channels/", Route]]);
@@ -1030,6 +1113,7 @@ describe("telling senders nobody has let in", () => {
   it("is not offered where the provider sends no notices", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [support] } },
     });
     at();
@@ -1049,6 +1133,7 @@ describe("telling senders nobody has let in", () => {
     let off = false;
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": () => ({
         body: { items: [off ? { ...bot, notify_strangers: false } : bot] },
       }),
@@ -1069,6 +1154,7 @@ describe("telling senders nobody has let in", () => {
   it("shows the brain's refusal", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [bot] } },
       "PATCH /teams/{id}/channels/{cid}": {
         status: 400,
@@ -1105,6 +1191,7 @@ describe("what a conversation is sent while a run works", () => {
   it("is not offered where the provider sends no steps", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [support] } },
     });
     at();
@@ -1116,6 +1203,7 @@ describe("what a conversation is sent while a run works", () => {
     let events = false;
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": () => ({
         body: { items: [events ? { ...bot, reply_mode: "events" } : bot] },
       }),
@@ -1138,6 +1226,7 @@ describe("what a conversation is sent while a run works", () => {
   it("shows the brain's refusal", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [bot] } },
       "PATCH /teams/{id}/channels/{cid}": {
         status: 400,
@@ -1184,6 +1273,7 @@ describe("a WhatsApp channel's number", () => {
   it("draws the QR it was given, never its text, and says when the number is linked", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "POST /teams/{id}/channels/{channelID}/pairing": {
         status: 202,
@@ -1212,6 +1302,7 @@ describe("a WhatsApp channel's number", () => {
   it("asks a code for the number typed, and shows it", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "POST /teams/{id}/channels/{channelID}/pairing": {
         status: 202,
@@ -1256,6 +1347,7 @@ describe("a WhatsApp channel's number", () => {
   it("says why the last pairing stopped, and when no role runs", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": {
         body: {
@@ -1276,6 +1368,7 @@ describe("a WhatsApp channel's number", () => {
   it("asks before replacing a linked number", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "POST /teams/{id}/channels/{channelID}/pairing": {
         status: 202,
@@ -1304,6 +1397,7 @@ describe("a WhatsApp channel's number", () => {
   it("shows the brain's reason when it refuses", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": { body: { state: "unpaired", held: true } },
       "POST /teams/{id}/channels/{channelID}/pairing": {
@@ -1335,6 +1429,7 @@ describe("where a channel answers", () => {
   it("is changed in place, one choice saved as it is made", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [mine] } },
       "GET /teams/{id}/channels/{channelID}/pairing": { body: { state: "unpaired", held: true } },
       "PATCH /teams/{id}/channels/{channelID}": { body: { ...mine, answers_in: "groups" } },
@@ -1374,6 +1469,7 @@ describe("where a channel answers", () => {
   it("is chosen when connecting, and a custom webhook is not offered notices", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [] } },
       "POST /teams/{id}/channels": { status: 201, body: { ...support, signing_secret: GENERATED } },
     });
@@ -1383,10 +1479,16 @@ describe("where a channel answers", () => {
     expect(screen.queryByText(/Tell someone not yet let in/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Whose number is it/)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Name"), "support");
+    await pickAgent();
     await userEvent.click(screen.getByRole("radio", { name: "Only direct chats" }));
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
-    expect(posted(seen)).toEqual({ name: "support", provider: "custom", answers_in: "direct" });
+    expect(posted(seen)).toEqual({
+      name: "support",
+      provider: "custom",
+      agent_id: "a1",
+      answers_in: "direct",
+    });
   });
 });
 
@@ -1405,6 +1507,7 @@ describe("a channel's trigger word", () => {
   it("is set in place, and the word sent is the one typed, trimmed", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": pairing,
       "PATCH /teams/{id}/channels/{channelID}": { body: { ...wa, trigger_word: "@Fduv" } },
@@ -1426,6 +1529,7 @@ describe("a channel's trigger word", () => {
   it("refuses two words without asking the brain", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": pairing,
     });
@@ -1443,6 +1547,7 @@ describe("a channel's trigger word", () => {
     const set = { ...wa, trigger_word: "@Fduv" };
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [set] } },
       "GET /teams/{id}/channels/{channelID}/pairing": pairing,
       "PATCH /teams/{id}/channels/{channelID}": { body: { ...set, trigger_word: null } },
@@ -1462,6 +1567,7 @@ describe("a channel's trigger word", () => {
   it("is not offered where a channel cannot be called by a word", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [{ ...support, name: "mine" }] } },
     });
     at();
@@ -1505,6 +1611,7 @@ describe("a WhatsApp number shared with another channel", () => {
     let answered = false;
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": () => ({
         body: answered
@@ -1547,6 +1654,7 @@ describe("a WhatsApp number shared with another channel", () => {
   it("sets the other channel's word first, when it has none and the caller may", async () => {
     const seen = brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": { body: sharedWith("", true) },
       "PATCH /teams/{id}/channels/{cid}": { body: wa },
@@ -1574,6 +1682,7 @@ describe("a WhatsApp number shared with another channel", () => {
   it("says whom to ask when the other channel's word is not the caller's to set", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": { body: sharedWith("", false) },
     });
@@ -1590,6 +1699,7 @@ describe("a WhatsApp number shared with another channel", () => {
   it("shows the brain's refusal of a word", async () => {
     brain({
       ...team(["channel:write"]),
+      ...AGENTS,
       "GET /teams/{id}/channels": { body: { items: [wa] } },
       "GET /teams/{id}/channels/{channelID}/pairing": { body: sharedWith("@Fduv", true) },
       "PATCH /teams/{id}/channels/{cid}": {
@@ -1606,5 +1716,72 @@ describe("a WhatsApp number shared with another channel", () => {
     await userEvent.type(within(form).getByLabelText(/this channel's trigger word/i), "@fduv");
     await userEvent.click(within(form).getByRole("button", { name: /start answering/i }));
     expect(await within(form).findByRole("alert")).toHaveTextContent(/pick another/);
+  });
+});
+
+describe("the agent that answers a channel", () => {
+  const at = () => showAt("/ui/channels/", [["/ui/channels/", Route]]);
+  const hooked = { ...support, agent_id: "a1" };
+
+  // The sheet says who answers, and another is given in place: the pick is
+  // the change, sent as the agent's id alone.
+  it("is shown, and another given in place", async () => {
+    const seen = brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/agents": {
+        body: {
+          items: [
+            { id: "a1", name: "triage" },
+            { id: "a2", name: "billing" },
+          ],
+        },
+      },
+      "GET /teams/{id}/agents/{agentID}": { body: { id: "a1", name: "triage" } },
+      "GET /teams/{id}/channels": { body: { items: [hooked] } },
+      "PATCH /teams/{id}/channels/{channelID}": { body: { ...hooked, agent_id: "a2" } },
+    });
+    at();
+
+    const sheet = await opened("support");
+    expect(await within(sheet).findByText("triage")).toBeInTheDocument();
+    await userEvent.click(within(sheet).getByRole("button", { name: "Give it another agent" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: /another agent/i }));
+    await userEvent.click(await screen.findByRole("option", { name: "billing" }));
+
+    await waitFor(() => expect(seen.some((s) => s.method === "PATCH")).toBe(true));
+    const patch = seen.find((s) => s.method === "PATCH");
+    expect(JSON.parse(String(patch?.body))).toEqual({ agent_id: "a2" });
+  });
+
+  it("is only read without channel:write", async () => {
+    brain({
+      ...team([]),
+      "GET /teams/{id}/agents/{agentID}": { body: { id: "a1", name: "triage" } },
+      "GET /teams/{id}/channels": { body: { items: [hooked] } },
+    });
+    at();
+    const sheet = await opened("support");
+    expect(await within(sheet).findByText("triage")).toBeInTheDocument();
+    expect(within(sheet).queryByRole("button", { name: "Give it another agent" })).toBeNull();
+  });
+
+  // A team with no agent cannot connect a channel: the form says so, and
+  // where to make one, rather than refusing at Connect.
+  it("points a team with no agent at making one when connecting", async () => {
+    const seen = brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/agents": { body: { items: [] } },
+      "GET /teams/{id}/channels": { body: { items: [] } },
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
+    expect(await screen.findByText(/has no agent yet/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /create an agent/i })).toHaveAttribute(
+      "href",
+      "/ui/agents/new",
+    );
+    await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+    expect(screen.getByRole("button", { name: /^connect$/i })).toBeDisabled();
+    expect(seen.some((s) => s.method === "POST")).toBe(false);
   });
 });

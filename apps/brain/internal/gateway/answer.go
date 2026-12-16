@@ -158,8 +158,9 @@ func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string,
 //
 // Made only by answererOf, so it is one of three: {builder: true} (no agent:
 // the builder is none of the team's agents), {agent: a}, or {} nobody: a
-// dashboard conversation started before its pick was required, on a team
-// with no agent to give it, which is told so.
+// conversation whose agent was deleted since it began (sessions.agent_id is
+// SET NULL), or a dashboard one started before its pick was required on a
+// team with no agent to give it. Nobody is told so.
 type answerer struct {
 	builder bool
 	agent   *uuid.UUID
@@ -202,7 +203,7 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, a answerer) (st
 	switch {
 	case a.nobody():
 		return "no agent answers this conversation: start one with an agent", nil
-	case !a.builder:
+	case a.agent != nil:
 		return "", nil
 	}
 	can, err := q.BuilderCanRun(ctx, teamID)

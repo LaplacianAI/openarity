@@ -106,7 +106,7 @@ func (f *fixture) messagesPath() string {
 func TestAMessageWithFilesIsDeliveredWithThem(t *testing.T) {
 	f := newFixture(t)
 	f.inbox.out = gateway.Delivered{Session: uuid.New(), Message: uuid.New()}
-	kind, body := form(t, [][2]string{{"text", "why does it crash?"}, {"key", "k1"}},
+	kind, body := form(t, [][2]string{{"text", "why does it crash?"}, {"key", "k1"}, {"agent_id", f.agentID.String()}},
 		upload{"../screen.png", png}, upload{"crash.log", []byte("panic: nil map")})
 
 	rec := f.upload(t, f.startPath(), kind, body)
@@ -114,7 +114,7 @@ func TestAMessageWithFilesIsDeliveredWithThem(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	got := f.inbox.got[0]
-	if got.Text != "why does it crash?" || len(got.Files) != 2 {
+	if got.Text != "why does it crash?" || len(got.Files) != 2 || got.Session.Agent == nil || *got.Session.Agent != f.agentID {
 		t.Fatalf("delivered %+v", got)
 	}
 	if s := got.Files[0]; s.Filename != "screen.png" || s.MediaType != "image/png" || s.SizeBytes != int64(len(png)) {
@@ -138,12 +138,12 @@ func TestAMessageOfFilesAloneIsAccepted(t *testing.T) {
 	f := newFixture(t)
 	f.inbox.out = gateway.Delivered{Session: uuid.New(), Message: uuid.New()}
 
-	kind, body := form(t, [][2]string{{"key", "k1"}}, upload{"screen.png", png})
+	kind, body := form(t, [][2]string{{"key", "k1"}, {"agent_id", f.agentID.String()}}, upload{"screen.png", png})
 	if rec := f.upload(t, f.startPath(), kind, body); rec.Code != http.StatusCreated {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 
-	kind, body = form(t, [][2]string{{"key", "k2"}})
+	kind, body = form(t, [][2]string{{"key", "k2"}, {"agent_id", f.agentID.String()}})
 	rec := f.upload(t, f.startPath(), kind, body)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "or a file be sent") {
 		t.Errorf("status %d: %s", rec.Code, rec.Body)
@@ -303,8 +303,14 @@ func TestAFormStartsAConversationWithTheBuilder(t *testing.T) {
 		t.Errorf("delivered %+v, want the builder's, with its file", got)
 	}
 
-	kind, body = form(t, [][2]string{{"text", "read this"}, {"key", "k2"}, {"builder", "yes please"}})
+	kind, body = form(t, [][2]string{{"text", "read this"}, {"key", "k3"}, {"agent_id", "triage"}})
 	rec := f.upload(t, f.startPath(), kind, body)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "agent_id must be a UUID") {
+		t.Errorf("an agent_id that is no id: %d %s, want 400", rec.Code, rec.Body)
+	}
+
+	kind, body = form(t, [][2]string{{"text", "read this"}, {"key", "k2"}, {"builder", "yes please"}})
+	rec = f.upload(t, f.startPath(), kind, body)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "builder must be true or false") {
 		t.Errorf("status %d: %s", rec.Code, rec.Body)
 	}

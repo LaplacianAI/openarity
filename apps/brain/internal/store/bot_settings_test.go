@@ -297,6 +297,10 @@ func TestTwoEditsOfABotAtOnceKeepEachOthersChange(t *testing.T) {
 	if _, err := db.New(first).UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, AnswersIn: &groups}); err != nil {
 		t.Fatalf("the first edit: %v", err)
 	}
+	var firstPID int32
+	if err := first.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&firstPID); err != nil {
+		t.Fatalf("the first edit's backend: %v", err)
+	}
 
 	type result struct {
 		b   db.Bot
@@ -307,10 +311,11 @@ func TestTwoEditsOfABotAtOnceKeepEachOthersChange(t *testing.T) {
 		b, err := s.UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, TriggerWord: &word})
 		second <- result{b, err}
 	}()
-	// The second edit is waiting on the first's lock before the first commits.
+	// The second edit is waiting on the first's lock before the first commits:
+	// blocked by the first's backend itself, which no parallel test shares.
 	deadline := time.Now().Add(10 * time.Second)
 	for scalar[int](t, s, `SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%UPDATE bots b%'`) == 0 {
+		WHERE $1::int = ANY(pg_blocking_pids(pid))`, firstPID) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the second edit never waited on the first")
 		}
@@ -326,5 +331,37 @@ func TestTwoEditsOfABotAtOnceKeepEachOthersChange(t *testing.T) {
 	}
 	if got.b.AnswersIn != groups || deref(got.b.TriggerWord) != word {
 		t.Errorf("after both edits: answers in %q, word %q; want %q and %q", got.b.AnswersIn, deref(got.b.TriggerWord), groups, word)
+	}
+}
+
+// A channel is given another agent in its edit: a bot's own, or a custom
+// channel's default; an edit that sends none leaves it, and another team's
+// agent is refused by the key that holds an agent to the row's team.
+func TestAChannelIsGivenAnotherAgentInItsEdit(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform-agent-edit-"+uuid.NewString()[:8]).ID
+	next := insertAgent(t, s, team, "next")
+
+	ch := mustCreateChannel(t, s, team, "whatsapp", "number")
+	_, b, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{AgentID: &next})
+	if err != nil || b == nil || b.AgentID == nil || *b.AgentID != next {
+		t.Fatalf("UpdateChannelAndBot = %+v, %v; want the bot speaking for %s", b, err, next)
+	}
+	word := "@ledger"
+	if _, b, err = s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{TriggerWord: &word}); err != nil || *b.AgentID != next {
+		t.Errorf("an edit naming no agent left the bot %v, %v; want it kept", b.AgentID, err)
+	}
+
+	custom := mustCreateChannel(t, s, team, "custom", "orders")
+	got, _, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: custom.ID, TeamID: team, DefaultAgentID: &next}, db.UpdateBotParams{})
+	if err != nil || got.DefaultAgentID == nil || *got.DefaultAgentID != next {
+		t.Errorf("the custom channel's default = %v, %v; want %s", got.DefaultAgentID, err, next)
+	}
+
+	elsewhere := insertAgent(t, s, mustCreate(t, s, "elsewhere-"+uuid.NewString()[:8]).ID, "theirs")
+	if _, _, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{AgentID: &elsewhere}); !IsAgentKey(err) {
+		t.Errorf("another team's agent: %v; want refused by the agent's key", err)
 	}
 }

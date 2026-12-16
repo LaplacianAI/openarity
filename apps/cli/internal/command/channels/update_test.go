@@ -233,3 +233,26 @@ func TestUpdateRefusesAModeItDoesNotKnow(t *testing.T) {
 		t.Errorf("made %d calls before refusing", len(script.All()))
 	}
 }
+
+// --agent gives the channel another agent, sent by id; an empty one sends
+// nothing.
+func TestUpdateGivesTheChannelAnotherAgent(t *testing.T) {
+	script := clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
+
+	out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", testAgentID)
+	if err != nil {
+		t.Fatalf("channels update --agent: %v\n%s", err, out)
+	}
+	if body := patchBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
+		t.Errorf("sent %s, want the agent's id alone", body)
+	}
+	if !strings.Contains(out, "answered by") {
+		t.Errorf("output does not say who answers:\n%s", out)
+	}
+
+	clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
+	if _, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", " "); err == nil ||
+		!strings.Contains(err.Error(), "--agent cannot be empty") {
+		t.Errorf("err = %v, want --agent cannot be empty", err)
+	}
+}

@@ -72,7 +72,7 @@ type settings struct {
 	answersIn       string
 	triggerWord     *string
 	// botID is the channel's bot, which the device's messages come to, and
-	// agentID the agent it speaks for; nil is the hub.
+	// agentID the agent it speaks for: every bot names one.
 	botID   uuid.UUID
 	agentID *uuid.UUID
 	// sharedWords are the other channels' on this number, "" for one with

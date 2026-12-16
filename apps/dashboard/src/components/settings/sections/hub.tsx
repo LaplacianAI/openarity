@@ -4,7 +4,7 @@ import { Section, type SectionProps } from "@/components/settings/section";
 import { PICK_PAGE } from "@/lib/team-settings/catalogue";
 import type { SettingsDraft } from "@/lib/team-settings/draft";
 
-/** The agent every message to the team reaches first. */
+/** The agent that answers for the team where nothing names another. */
 export function HubSection({
   teamId,
   draft,
@@ -19,7 +19,7 @@ export function HubSection({
   return (
     <Section
       title="The hub"
-      about="Every message to the team reaches the hub first, and the hub answers it or hands the work to the agent best placed to. Leave empty for the built-in orchestrator, which does this for you."
+      about="The hub answers what is asked of the team as a whole: a schedule or watcher with no agent of its own, and a run started without one. It answers it or hands the work to the agent best placed to. Channels and conversations are answered by the agent each names. Leave empty for the built-in orchestrator, which does this for you."
       {...section}
     >
       {draft.hub === null ? <p className="text-sm">The built-in orchestrator</p> : null}

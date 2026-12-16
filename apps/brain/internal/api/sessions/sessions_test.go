@@ -36,6 +36,7 @@ var errAny = errors.New("connection reset by peer")
 // --- fakes ---
 
 type fakeStore struct {
+	agents   []db.Agent
 	channels []db.Channel
 	sessions []db.Session
 	messages []db.Message
@@ -182,6 +183,15 @@ func (f *fakeObjects) Open(_ context.Context, teamID uuid.UUID, key string) (io.
 type errReader struct{ err error }
 
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
+func (f *fakeStore) TeamHasAgent(_ context.Context, arg db.TeamHasAgentParams) (bool, error) {
+	for _, a := range f.agents {
+		if a.ID == arg.ID && a.TeamID == arg.TeamID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 func (f *fakeStore) GetChannel(_ context.Context, id uuid.UUID) (db.Channel, error) {
 	if f.channelErr != nil {
@@ -333,12 +343,14 @@ type fixture struct {
 	channelID uuid.UUID
 	sessionID uuid.UUID
 	userID    uuid.UUID
-	store     *fakeStore
-	authz     *fakeAuthz
-	objects   *fakeObjects
-	inbox     *fakeInbox
-	uploads   *fakeUploads
-	caller    *auth.User
+	// agentID is the team's agent a conversation is started with.
+	agentID uuid.UUID
+	store   *fakeStore
+	authz   *fakeAuthz
+	objects *fakeObjects
+	inbox   *fakeInbox
+	uploads *fakeUploads
+	caller  *auth.User
 	// dashboardID is the team's dashboard channel.
 	dashboardID uuid.UUID
 	// log is what the handler logged, for get's requests.
@@ -371,6 +383,8 @@ func newFixture(t *testing.T) *fixture {
 		}},
 	}
 	f.dashboardID = uuid.New()
+	f.agentID = uuid.New()
+	f.store.agents = []db.Agent{{ID: f.agentID, TeamID: f.teamID, Name: "triage"}, {ID: uuid.New(), TeamID: uuid.New(), Name: "elsewhere"}}
 	f.store.channels = append(f.store.channels, db.Channel{
 		ID: f.dashboardID, TeamID: f.teamID, Provider: "dashboard", Name: "Dashboard",
 	})

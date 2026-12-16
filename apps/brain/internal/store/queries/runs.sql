@@ -226,21 +226,21 @@ WHERE id IN (SELECT id FROM below)
   AND (status = 'running' OR (sqlc.arg('include_waiting')::bool AND status = 'waiting'))
 RETURNING id;
 
--- A message starts the run that answers its conversation: the builder's in a
--- builder conversation, the hub's in any other. The message has to
+-- A message starts the run that answers its conversation. The message has to
 -- be in the run's session: a message from another conversation inserts nothing
 -- and the caller gets pgx.ErrNoRows. A run started for steers that arrived too
 -- late for the run they were meant for has no message, and passes null.
--- runs_one_writer never refuses it: a message's run starts only when
--- ActiveSessionRun, asked under the session's lock, finds none working, and a
--- follow-up is made in the transaction that finishes the run before it.
+-- runs_one_writer never refuses it: a message's run starts only when the
+-- answerer's run at work (ActiveAgentRun, or ActiveSessionRun for the
+-- builder), asked under the session's lock, is none, and a follow-up is made
+-- in the transaction that finishes the run before it.
 --
--- Who answers: the agent the conversation was started with, else the agent
--- of the bot the message came in on (bot_id, a bot of this conversation's
--- channel, or no run at all), else the team's hub (its chosen agent, or the
--- built-in orchestrator), read in this statement as CreateHubRun reads it.
--- Only the last is a hub run; the gateway's answerer reads the same order to
--- find that agent's run at work. A builder conversation is the builder's.
+-- Who answers, in this order: the builder, in a builder conversation; the
+-- agent the conversation was started with; the agent of the bot the message
+-- came in on (bot_id, a bot of this conversation's channel, or no run at
+-- all); a custom channel's default agent. With none, no run: the hub answers
+-- no channel. The gateway's answerer reads the same order to find that
+-- agent's run at work.
 -- name: CreateChannelRun :one
 WITH pick AS (
     SELECT t.id AS team_id, ss.builder, ch.provider, b.id AS bot_id,
@@ -299,12 +299,13 @@ LIMIT 1;
 
 -- The top-level run one agent has working in this conversation: each agent
 -- keeps a transcript of its own here (agent_transcript), and a transcript has
--- one writer. agent_id names the agent; with none it is the hub of team_id,
--- read as CreateHubRun reads it: the team's chosen agent, or else the
--- built-in orchestrator. The two read it in separate statements, so a hub
--- changed between them can send the insert to a transcript whose run is
--- working, which runs_one_writer refuses. Read it under the session's lock,
--- as ActiveSessionRun is. No run, no row.
+-- one writer. agent_id names the agent, as a channel's message always does.
+-- With none it is the hub of team_id, for an API run (POST /runs) that asks
+-- the hub: read as CreateHubRun reads it, the team's chosen agent or else
+-- the built-in orchestrator, in a separate statement, so a hub changed
+-- between them can send the insert to a transcript whose run is working,
+-- which runs_one_writer refuses. Read it under the session's lock, as
+-- ActiveSessionRun is. No run, no row.
 -- name: ActiveAgentRun :one
 SELECT r.id FROM runs r
 WHERE r.session_id = sqlc.arg('session_id')::uuid AND r.parent_run_id IS NULL

@@ -82,7 +82,7 @@ function Agents() {
       ) : rows.length === 0 ? (
         <EmptyState
           title="No agents yet"
-          body="The hub answers on its own until there are agents to hand work to. Define one with a model, then grant it the servers and skills it may use."
+          body="Channels and conversations are each answered by an agent, so nothing answers them until there is one. Define one with a model, then grant it the servers and skills it may use."
           action={
             canWrite ? (
               <Button asChild variant="outline" size="sm">

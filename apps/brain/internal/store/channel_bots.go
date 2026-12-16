@@ -60,7 +60,7 @@ func updateChannelAndBot(
 	}
 	bot.ID, bot.TeamID = out.ID, out.TeamID
 	var b db.Bot
-	if bot.AnswersIn == nil && bot.TriggerWord == nil {
+	if bot.AnswersIn == nil && bot.TriggerWord == nil && bot.AgentID == nil {
 		b, err = q.GetBot(ctx, out.ID)
 	} else {
 		b, err = q.UpdateBot(ctx, bot)

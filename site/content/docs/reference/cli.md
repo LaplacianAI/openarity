@@ -45,8 +45,8 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa improvements revert <team> <proposal>` | Put back what an applied change replaced, if nothing has changed since |
 | `oa improvements clear <team> <proposal>` | Keep a change its watch flagged: a person looked (needs `improvement:approve` only) |
 | `oa channels list <team>`      | List a team's channels                                   |
-| `oa channels create <team> <name>` | Connect a channel: `--provider`, and optionally `--reply-url`, `--secret-stdin`, or `--credential-stdin NAME` for a provider's credential such as Telegram's `bot_token` |
-| `oa channels update <team> <channel>` | Set where a channel's replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), or send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`) |
+| `oa channels create <team> <name>` | Connect a channel: `--provider` and `--agent`, the agent that answers it, and optionally `--reply-url`, `--secret-stdin`, or `--credential-stdin NAME` for a provider's credential such as Telegram's `bot_token` |
+| `oa channels update <team> <channel>` | Set where a channel's replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), or give it another agent to answer it (`--agent`) |
 | `oa channels delete <team> <channel>` | Disconnect a channel                              |
 | `oa channels senders pending <team> <channel>` | List senders waiting to be approved      |
 | `oa channels senders list <team> <channel>` | List approved senders                       |

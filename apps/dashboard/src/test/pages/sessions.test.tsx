@@ -2987,7 +2987,7 @@ describe("writing in a conversation", () => {
   const sends = (seen: Seen[], path: string) =>
     seen
       .filter((x) => x.method === "POST" && x.path === path)
-      .map((x) => JSON.parse(String(x.body)) as { text: string; key: string });
+      .map((x) => JSON.parse(String(x.body)) as { text: string; key: string; agent_id?: string });
 
   it("replies in your own conversation on the dashboard", async () => {
     const seen = writer({
@@ -3064,6 +3064,8 @@ describe("writing in a conversation", () => {
 
   it("offers no reply on another channel, says where replies go, and starts one on the dashboard", async () => {
     const seen = writer({
+      "GET /teams/{id}/settings": { body: { hub: { id: "a-lead", name: "lead" } } },
+      "GET /teams/{id}/agents": { body: { items: [{ id: "a-lead", name: "lead" }] } },
       "POST /teams/{id}/sessions": {
         status: 201,
         body: { session_id: "new-session", message_id: "m1", run_id: "r1" },
@@ -3082,11 +3084,14 @@ describe("writing in a conversation", () => {
     await userEvent.click(screen.getByRole("button", { name: "Start one on the dashboard" }));
     const box = screen.getByRole("textbox", { name: "Start a conversation" });
     expect(box).toHaveFocus();
+    // Who answers is chosen beside the box: the team's hub agent until another is.
+    expect(await screen.findByRole("button", { name: /answered by/i })).toHaveTextContent("lead");
     await userEvent.type(box, "is staging up?");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/new-session"));
     expect(sends(seen, `/teams/${TEAM}/sessions`)[0]?.text).toBe("is staging up?");
+    expect(sends(seen, `/teams/${TEAM}/sessions`)[0]?.agent_id).toBe("a-lead");
   });
 
   // A reply is in the conversation once sent; when no run will take it, the

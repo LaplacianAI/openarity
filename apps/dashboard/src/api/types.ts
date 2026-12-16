@@ -60,6 +60,8 @@ export type Channel = {
   team_id: string;
   provider: string;
   name: string;
+  /** The agent that answers it: its bot's, or a custom channel's default. Absent on the dashboard channel. */
+  agent_id?: string;
   hook_url?: string;
   /** Where the team's replies are posted; absent when none is set. */
   reply_url?: string;
@@ -159,6 +161,8 @@ export type UpdateChannelRequest = {
   answers_in?: AnswersIn;
   /** The word a message must hold to ask it; `""` takes it away. */
   trigger_word?: string;
+  /** Another agent of the team to answer it: its bot's, or a custom channel's default. */
+  agent_id?: string;
 };
 
 /**
@@ -168,6 +172,8 @@ export type UpdateChannelRequest = {
 export type CreateChannelRequest = {
   provider: string;
   name: string;
+  /** The agent that answers it: its bot's, or a custom channel's default. Every channel names one. */
+  agent_id: string;
   signing_secret?: string;
   reply_url?: string;
   /** What the provider asks a person for: Telegram needs `bot_token`. */
@@ -413,8 +419,10 @@ export type SayText = {
   text: string;
   /** The same for a retry of the same send, so it is one message. */
   key: string;
-  /** On a new conversation only: the team's builder answers it, not the hub. */
+  /** On a new conversation only: the team's builder answers it. */
   builder?: boolean;
+  /** On a new conversation only, and required there unless `builder`: the agent that answers it. */
+  agent_id?: string;
 };
 
 /**

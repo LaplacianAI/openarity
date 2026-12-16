@@ -86,13 +86,13 @@ and say whose number it is. A WhatsApp channel asks for no token or secret:
 nothing is posted to a webhook.
 
 ```sh
-oa channels create platform support --provider whatsapp
+oa channels create platform support --provider whatsapp --agent triage
 ```
 
 For your own number, give it the word that calls the agent:
 
 ```sh
-oa channels create platform mine --provider whatsapp \
+oa channels create platform mine --provider whatsapp --agent triage \
   --trigger-word @Fduv --no-notify-strangers
 ```
 

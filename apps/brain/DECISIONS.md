@@ -823,7 +823,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     workspace, a WhatsApp phone), learnt once connected; two channels of a
     team with the same one are offered to combine.
   - `sessions.agent_id`: the agent a dashboard conversation was started with,
-    never changed; the API requires it (part C). Deleting the agent nulls it
+    never changed; `POST /sessions` requires it, or `builder`, never both,
+    and only an agent of the team. Deleting the agent nulls it
     (an old conversation is then answered by nobody, and says so) rather
     than refusing the delete; a second key holds it to the conversation's
     own team, as `runs_agent_in_team` does a run's.
@@ -838,9 +839,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   whose id is its channel's; the gateway reads the bot with the channel
   (`gateway.Target`) and answers by the bot's settings, `answers_in` and its
   trigger word, read from `bots` alone once `channels` dropped them. Who
-  answers is, in this order, the agent the conversation was started with,
-  the agent of the bot the message came in on (a custom channel's default
-  agent): the gateway computes it to find that agent's run at work
+  answers is, in this order, the builder in a builder conversation, the
+  agent the conversation was started with, the agent of the bot the message
+  came in on, a custom channel's default agent: the gateway computes it
+  (`answererOf`, `Target.Inbox`) to find that agent's run at work
   (`ActiveAgentRun`, so two agents work in one conversation at once, and a
   message never steers another agent's run).
   `CreateChannelRun` reads who answers from the database, taking the bot by
@@ -850,6 +852,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   work the message is for). A custom or dashboard channel has no bot and
   answers everything it is sent, as all of them did. A bot that cannot be
   read is a retry, never a message answered by another in its place.
+  A bot deleted after the hook read it starts no run, and the message is
+  unanswered rather than retried.
+  Rejected: passing the agent id from Go into `CreateChannelRun`, which would
+  trust the caller with the team; reading the bot by the channel's id in SQL,
+  which stops being one bot once a channel holds several.
 - **Every channel names its agent; the hub answers none** (`093650`,
   2026-12-17). A bot speaks for one agent, a custom channel has a default
   agent, and a dashboard conversation is started with one; `CreateChannelRun`
@@ -858,16 +865,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   unanswered and told why. The migration gives every agentless bot, custom
   channel and dashboard conversation its team's chosen hub agent, the agent
   that answered it until then, and stops for a team with none rather than
-  guess: the built-in orchestrator is no agent. `POST /channels` requires
-  `agent_id`. The hub stays where nothing names an agent outside channels
-  (schedules, watchers, API runs). Rejected: keeping NULL as "the team's
-  hub", which left two meanings of who answers and a run lookup of its own
-  for the hub.
-  A bot deleted after the hook read it starts no run, and the message is
-  unanswered rather than retried.
-  Rejected: passing the agent id from Go into `CreateChannelRun`, which would
-  trust the caller with the team; reading the bot by the channel's id in SQL,
-  which stops being one bot once a channel holds several.
+  guess: the built-in orchestrator is no agent. A deleted team, which a
+  restore brings back whole, with no hub agent is given its oldest agent;
+  with no agent at all it stops the move too, until restored and given
+  one. The dashboard conversations are given theirs in `093655`, apart, so
+  the lock `093650` holds on bots and channels is not held while every
+  conversation is read. `POST /channels` and `POST /sessions` require an
+  agent of the team, checked before the provider is asked about the
+  channel's credentials, and `PATCH /channels/{id}` gives a channel another
+  (its bot's, or a custom channel's default), so retiring an agent never
+  means remaking a channel and its hook. The hub stays where nothing names
+  an agent outside channels (schedules, watchers, API runs). Rejected:
+  keeping NULL as "the team's hub", which left two meanings of who answers
+  and a run lookup of its own for the hub; defaulting a new conversation to
+  the hub agent, for the same reason.
 - **A run keeps its bot.** A run records the bot it answers through
   (`runs.bot_id`, nulled when the bot goes, held to the run's team). A run
   started for what arrived as one finished is a copy of it

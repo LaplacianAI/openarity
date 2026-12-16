@@ -52,6 +52,7 @@ type Store interface {
 	UpdateChannelAndBot(ctx context.Context, ch db.UpdateChannelParams, bot db.UpdateBotParams) (db.Channel, *db.Bot, error)
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
 	GetBot(ctx context.Context, id uuid.UUID) (db.Bot, error)
+	TeamHasAgent(ctx context.Context, arg db.TeamHasAgentParams) (bool, error)
 	ListChannelsByTeam(ctx context.Context, arg db.ListChannelsByTeamParams) ([]db.ListChannelsByTeamRow, error)
 	DeleteChannel(ctx context.Context, id uuid.UUID) error
 
@@ -162,6 +163,11 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agent_id is required: every channel names the agent that answers it", http.StatusBadRequest)
 		return
 	}
+	// Before the credentials too: another team's agent never reaches the
+	// provider.
+	if !h.agentOfTeam(w, r, teamID, *req.AgentID) {
+		return
+	}
 	var replyURL *string
 	if req.ReplyURL != nil {
 		v := strings.TrimSpace(*req.ReplyURL)
@@ -214,10 +220,10 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "a channel with that name already exists", http.StatusConflict)
 			return
 		}
-		// The keys hold an agent to the channel's own team.
-		if errors.As(err, &pgErr) && (pgErr.ConstraintName == "bots_agent_fkey" ||
-			pgErr.ConstraintName == "channels_default_agent_fkey") {
-			http.Error(w, "agent_id is not an agent of this team", http.StatusBadRequest)
+		// The keys hold an agent to the channel's own team, should it go
+		// after it was read.
+		if store.IsAgentKey(err) {
+			http.Error(w, notTeamsAgent, http.StatusBadRequest)
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to create channel", err)
@@ -531,9 +537,21 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	if !api.DecodeJSON(w, r, &req) {
 		return
 	}
-	if !req.ReplyURL.Set && req.NotifyStrangers == nil && req.ReplyMode == nil && req.AnswersIn == nil && req.TriggerWord == nil {
-		http.Error(w, "send reply_url, notify_strangers, reply_mode, answers_in, trigger_word or several", http.StatusBadRequest)
+	if !req.ReplyURL.Set && req.NotifyStrangers == nil && req.ReplyMode == nil && req.AnswersIn == nil &&
+		req.TriggerWord == nil && req.AgentID == nil {
+		http.Error(w, "send reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id or several",
+			http.StatusBadRequest)
 		return
+	}
+	if req.AgentID != nil {
+		if row.Provider == dashboardProvider {
+			http.Error(w, "the dashboard channel names no agent: each conversation on it is started with one",
+				http.StatusBadRequest)
+			return
+		}
+		if !h.agentOfTeam(w, r, row.TeamID, *req.AgentID) {
+			return
+		}
 	}
 	if !answersInOK(w, row.Provider, req.AnswersIn) {
 		return
@@ -573,6 +591,12 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	params.ReplyMode = req.ReplyMode
 	botParams := db.UpdateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger}
+	// The agent that answers: the bot's, or a custom channel's default.
+	if gateway.HasBots(row.Provider) {
+		botParams.AgentID = req.AgentID
+	} else {
+		params.DefaultAgentID = req.AgentID
+	}
 	var updated db.Channel
 	var bot *db.Bot
 	var err error
@@ -586,6 +610,14 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	var shared *errWordShared
 	if errors.As(err, &shared) {
 		http.Error(w, shared.Error(), http.StatusConflict)
+		return
+	}
+	if store.IsAgentKey(err) {
+		http.Error(w, notTeamsAgent, http.StatusBadRequest)
+		return
+	}
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.ConstraintName == "bots_channel_agent_key" {
+		http.Error(w, "another bot in this channel already speaks for that agent", http.StatusConflict)
 		return
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -736,8 +768,9 @@ func (h *handler) view(row db.Channel, bot *db.Bot) channel {
 	// A word calls a number that is someone's own, which only a linked
 	// device is: the adapter that holds its connection sees the owner's own.
 	c.CanTriggerWord = c.CanPair
+	c.AgentID = row.DefaultAgentID
 	if bot != nil {
-		c.TriggerWord = bot.TriggerWord
+		c.TriggerWord, c.AgentID = bot.TriggerWord, bot.AgentID
 	}
 	c.ReplyMode = replyFinal
 	if c.CanShowEvents {
@@ -759,6 +792,24 @@ func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
 	return listedChannel{
 		channel: h.view(row.Channel, listedBot(row)), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
 	}
+}
+
+// notTeamsAgent refuses an agent_id the team has no agent of.
+const notTeamsAgent = "agent_id is not an agent of this team"
+
+// agentOfTeam is whether id is an agent of the team; one of another team, or
+// none, is refused as the same 400, so another team's agents are not told.
+func (h *handler) agentOfTeam(w http.ResponseWriter, r *http.Request, teamID, id uuid.UUID) bool {
+	has, err := h.store.TeamHasAgent(r.Context(), db.TeamHasAgentParams{ID: id, TeamID: teamID})
+	switch {
+	case err != nil:
+		api.Fail(w, h.logger, api.Caller(r), "failed to read the agent", err)
+		return false
+	case !has:
+		http.Error(w, notTeamsAgent, http.StatusBadRequest)
+		return false
+	}
+	return true
 }
 
 // botless are the channels of rows that hold bots and have none: a fault,

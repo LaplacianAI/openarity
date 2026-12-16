@@ -27,6 +27,9 @@ export function askProblem(input: string): string | null {
   return null;
 }
 
+/** The brain's words for an agent the team does not have, or no longer has. */
+export const NOT_TEAMS_AGENT = /not an agent of this team/i;
+
 /** Why asking failed, and whether the remedy is on Team settings. */
 export type AskRefusal = { text: string; settings: boolean };
 
@@ -49,6 +52,14 @@ export function unansweredRefusal(reason: string): AskRefusal {
   if (/no model/i.test(reason) && /builder/i.test(reason))
     return { text: NO_BUILDER_MODEL, settings: true };
   if (/no model/i.test(reason)) return { text: NO_MODEL, settings: true };
+  // gateway/answer.go's cannotRun: a conversation started before an agent
+  // was required, which nobody answers now.
+  if (/no agent answers/i.test(reason)) {
+    return {
+      text: "No agent answers this conversation. Start a new one and choose who answers it.",
+      settings: false,
+    };
+  }
   if (/may not start runs/i.test(reason)) {
     return { text: "You can't start runs in this team. An admin can grant it.", settings: false };
   }
@@ -61,6 +72,9 @@ export function askRefusal(err: unknown): AskRefusal {
     if (err.status === 409) return { text: NO_MODEL, settings: true };
     if (err.status === 403) {
       return { text: "You can't start runs in this team. An admin can grant it.", settings: false };
+    }
+    if (err.status === 400 && NOT_TEAMS_AGENT.test(err.message)) {
+      return { text: "That agent is no longer in this team. Choose another.", settings: false };
     }
     if (err.status === 400 && err.message) {
       // The brain names the rule in a sentence of its own.

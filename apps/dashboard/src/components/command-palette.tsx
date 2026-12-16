@@ -21,6 +21,7 @@ import { type ComponentType, useEffect, useId, useMemo, useState } from "react";
 
 import { listAgents, listSessions, listSkills } from "@/api";
 import { usePermissions } from "@/api/permissions";
+import { useAnswerer } from "@/components/answerer";
 import { isSend, Refusal, RUN_WRITE, useAsk } from "@/components/ask-team";
 import { askProblem, askRefusal } from "@/lib/ask";
 import { sessionName } from "@/lib/sessions";
@@ -140,10 +141,14 @@ export function CommandPalette({
   );
 
   const canAsk = usePermissions(teamId).can(RUN_WRITE);
-  const ask = useAsk(teamId ?? "");
+  // ⌘K asks the agent chosen last on Home, or the team's hub agent: it has no
+  // room for a picker, and says where to choose when there is none.
+  const answerer = useAnswerer(teamId ?? "");
+  const ask = useAsk(teamId ?? "", answerer);
   const question = query.trim();
+  const wouldAsk = canAsk && Boolean(teamId) && question !== "" && askProblem(question) === null;
   // Last, so a name that matches is still what Enter opens.
-  const askable = canAsk && Boolean(teamId) && question !== "" && askProblem(question) === null;
+  const askable = wouldAsk && answerer.agent !== null;
 
   const q = question.toLowerCase();
   const found = q === "" ? [...screens] : all.filter((d) => d.label.toLowerCase().includes(q));
@@ -284,8 +289,8 @@ export function CommandPalette({
                   {/* What a person typed: shown as text. */}
                   {question}
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  {ask.isPending ? "Asking…" : "Ask the team"}
+                <span className="max-w-[45%] truncate text-xs text-muted-foreground">
+                  {ask.isPending ? "Asking…" : `Ask ${answerer.agent?.name ?? "the team"}`}
                 </span>
                 {current === askAt ? (
                   <CornerDownLeft aria-hidden className="size-3.5 text-muted-foreground" />
@@ -297,6 +302,12 @@ export function CommandPalette({
             <div className="border-t border-rule px-3 py-2.5">
               <Refusal refusal={askRefusal(ask.error)} />
             </div>
+          ) : wouldAsk && !askable ? (
+            <p className="border-t border-rule px-3 py-2.5 text-xs text-muted-foreground">
+              {answerer.none
+                ? "This team has no agent to ask yet. Create one under Agents."
+                : "To ask from here, first choose who answers in Ask the team on Home."}
+            </p>
           ) : null}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

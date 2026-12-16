@@ -353,61 +353,90 @@ func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
 }
 
 // CreateChannelRun's pick, in order: the builder in its conversation, the
-// agent the conversation was started with, the bot's agent, the hub. The
-// same table is TestWhoAnswersIsInOrder's in internal/gateway, for the Go
-// rule that finds the run at work: the two must not drift.
+// agent the conversation was started with, the bot's agent; with none, no
+// run. The same table is TestWhoAnswersIsInOrder's in internal/gateway, for
+// the Go rule that finds the run at work, and the run made here is the one
+// that lookup finds (ActiveAgentRun for the agent the Go rule names,
+// ActiveSessionRun for the builder): the two must not drift.
 func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 	t.Parallel()
 
+	// who is the answer: the builder, an agent (the conversation's or the
+	// bot's), or nobody.
+	type who int
+	const (
+		nobody who = iota
+		builder
+		conversationsAgent
+		botsAgent
+	)
 	s := queryStore(t)
 	for i, c := range []struct {
 		name               string
 		builder            bool
 		conversationsAgent bool
-		botsAgent          bool
 		// botsAgent false is a message with no bot named: every bot
 		// names an agent, so only a run with none names nobody.
-		want string // "builder", "conversation", "bot" or "nobody"
+		botsAgent bool
+		want      who
 	}{
-		{"the builder", true, true, true, "builder"},
-		{"the conversation's agent", false, true, true, "conversation"},
-		{"the bot's agent", false, false, true, "bot"},
-		{"nobody", false, false, false, "nobody"},
+		{"the builder", true, true, true, builder},
+		{"the conversation's agent", false, true, true, conversationsAgent},
+		{"the bot's agent", false, false, true, botsAgent},
+		{"nobody", false, false, false, nobody},
 	} {
-		team := mustCreate(t, s, "platform-who-"+uuid.NewString()[:8]).ID
-		hub := insertAgent(t, s, team, "hub")
-		setHub(t, s, team, &hub)
-		conversation, bots := insertAgent(t, s, team, "starter"), insertAgent(t, s, team, "writer")
-		bc := newBotConversation(t, s, fmt.Sprintf("who-%d", i), &bots, team)
-		if c.conversationsAgent {
-			exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, conversation)
-		}
-		if c.builder {
-			exec(t, s, `UPDATE sessions SET builder = true WHERE id = $1`, bc.session.ID)
-		}
-		bot := &bc.bot.ID
-		if !c.botsAgent {
-			bot = nil
-		}
-		r, err := bc.startRunOn(t, s, bot, "hello")
-		if c.want == "nobody" {
-			if !errors.Is(err, pgx.ErrNoRows) {
-				t.Errorf("%s: CreateChannelRun = %+v, %v; want no run", c.name, r, err)
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			team := mustCreate(t, s, "platform-who-"+uuid.NewString()[:8]).ID
+			hub := insertAgent(t, s, team, "hub")
+			setHub(t, s, team, &hub)
+			conversation, bots := insertAgent(t, s, team, "starter"), insertAgent(t, s, team, "writer")
+			bc := newBotConversation(t, s, fmt.Sprintf("who-%d", i), &bots, team)
+			if c.conversationsAgent {
+				exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, conversation)
 			}
-			continue
-		}
-		if err != nil {
-			t.Fatalf("%s: CreateChannelRun: %v", c.name, err)
-		}
-		if c.want == "builder" {
-			if !r.Builder || r.Hub {
-				t.Errorf("%s: run builder %v hub %v; want the builder's", c.name, r.Builder, r.Hub)
+			if c.builder {
+				exec(t, s, `UPDATE sessions SET builder = true WHERE id = $1`, bc.session.ID)
 			}
-			continue
-		}
-		want := map[string]uuid.UUID{"conversation": conversation, "bot": bots}[c.want]
-		if r.AgentID == nil || *r.AgentID != want || r.Hub || r.Builder {
-			t.Errorf("%s: run agent %v hub %v builder %v; want %s (%s)", c.name, r.AgentID, r.Hub, r.Builder, want, c.want)
-		}
+			bot := &bc.bot.ID
+			if !c.botsAgent {
+				bot = nil
+			}
+			r, err := bc.startRunOn(t, s, bot, "hello")
+			switch c.want {
+			case nobody:
+				if !errors.Is(err, pgx.ErrNoRows) {
+					t.Errorf("CreateChannelRun = %+v, %v; want no run", r, err)
+				}
+				return
+			case builder:
+				if err != nil {
+					t.Fatalf("CreateChannelRun: %v", err)
+				}
+				if !r.Builder || r.Hub {
+					t.Errorf("run builder %v hub %v; want the builder's", r.Builder, r.Hub)
+				}
+				if got, err := s.ActiveSessionRun(t.Context(), bc.session.ID); err != nil || got != r.ID {
+					t.Errorf("the builder's run at work = %s, %v; want %s", got, err, r.ID)
+				}
+				return
+			case conversationsAgent, botsAgent:
+			}
+			if err != nil {
+				t.Fatalf("CreateChannelRun: %v", err)
+			}
+			want := bots
+			if c.want == conversationsAgent {
+				want = conversation
+			}
+			if r.AgentID == nil || *r.AgentID != want || r.Hub || r.Builder {
+				t.Errorf("run agent %v hub %v builder %v; want %s", r.AgentID, r.Hub, r.Builder, want)
+			}
+			got, err := s.ActiveAgentRun(t.Context(), db.ActiveAgentRunParams{SessionID: bc.session.ID, AgentID: &want, TeamID: team})
+			if err != nil || got != r.ID {
+				t.Errorf("the agent's run at work = %s, %v; want the run just made, %s", got, err, r.ID)
+			}
+		})
 	}
 }

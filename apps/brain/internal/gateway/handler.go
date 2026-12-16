@@ -78,7 +78,11 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 			return
 		}
 		channel := target.Channel
-		log := h.logger.With("channel_id", channel.ID, "bot_id", target.BotID())
+		log := h.logger.With("channel_id", channel.ID)
+		if target.Bot != nil {
+			// A custom channel has no bot: its log names the channel alone.
+			log = log.With("bot_id", target.Bot.ID)
+		}
 
 		creds, ok := h.credentials(w, r, p, target)
 		if !ok {
