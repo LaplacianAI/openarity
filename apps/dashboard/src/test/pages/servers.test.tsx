@@ -1113,6 +1113,60 @@ describe("trusting a server's hints", () => {
     const toggle = await screen.findByRole("switch", { name: "Trust this server's tool hints" });
     expect(toggle).toBeChecked();
     expect(toggle).toBeDisabled();
-    expect(screen.getByText("team:settings")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Approvals" })).getByText("team:settings"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a server's apps", () => {
+  async function detail(actions: string[], on = false, appsOrigin?: string) {
+    const seen = brain({
+      ...team(actions),
+      "GET /auth/config": {
+        body: {
+          environment: "development",
+          dev_token_accepted: true,
+          ...(appsOrigin ? { apps_origin: appsOrigin } : {}),
+        },
+      },
+      "GET /teams/{id}/mcp-servers": { body: { items: [{ ...github, apps: on }] } },
+      "GET /teams/{id}/mcp-servers/{sid}/tools": { body: { items: [] } },
+      "GET /teams/{id}/summary": { body: summary },
+      "PUT /teams/{id}/mcp-servers/{sid}/apps": { body: { ...github, apps: !on } },
+    });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: "github" }));
+    return seen;
+  }
+
+  it("says what turning them on lets in, and sends the choice to its own route", async () => {
+    const seen = await detail(["team:settings", "tool:write"], false, "https://apps.example.test");
+    const toggle = await screen.findByRole("switch", { name: "Show its tools' own screens" });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/made by the server's author/)).toBeInTheDocument();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(seen.some((s) => s.method === "PUT")).toBe(true));
+    const put = seen.find((s) => s.method === "PUT");
+    expect(put?.path).toMatch(/\/mcp-servers\/m1\/apps$/);
+    expect(JSON.parse(String(put?.body))).toEqual({ apps: true });
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(screen.queryByText(/no address to show apps from/)).toBeNull();
+  });
+
+  it("cannot be changed without team:settings", async () => {
+    const seen = await detail(["tool:write"], true);
+    const toggle = await screen.findByRole("switch", { name: "Show its tools' own screens" });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+    expect(
+      within(screen.getByRole("region", { name: "Apps" })).getByText("team:settings"),
+    ).toBeInTheDocument();
+    expect(seen.some((s) => s.method === "PUT")).toBe(false);
+  });
+
+  it("says when this openarity has nowhere to show them from", async () => {
+    await detail(["team:settings"], true);
+    expect(await screen.findByText(/no address to show apps from yet/)).toBeInTheDocument();
   });
 });

@@ -6,9 +6,11 @@
  * after a drop never shows anything twice.
  */
 import type {
+  AppCSP,
   ApprovalClass,
   ApprovalScope,
   ApprovalStatus,
+  CallToolResult,
   RunWaitingFor,
   SessionChoice,
   SessionEnvelope,
@@ -102,6 +104,34 @@ export type RunTurn = {
   questions: Question[];
   /** What it showed the person beyond words, in the order shown, each once. */
   shown: Shown[];
+  /** The tools with a screen of their own (MCP Apps) it called, in the order called, each once. */
+  apps: ShownApp[];
+};
+
+/** A run's call to a tool with a screen of its own: the page a client frames, and what it is handed. */
+export type ShownApp = {
+  runId: string;
+  toolCallId: string;
+  agent: string;
+  /** `<run id>:<seq>`: what its page is fetched and its server's tools called by. */
+  ref: string;
+  server: string;
+  tool: string;
+  /** The page's SHA-256. */
+  page: string;
+  csp: AppCSP | null;
+  input: Record<string, unknown> | null;
+  result: CallToolResult | null;
+  at: string;
+};
+
+/** A tool an app called for the conversation's person, and how it went. */
+export type AppCalled = {
+  tool: string;
+  by: string;
+  status: "done" | "failed";
+  at: string;
+  seq: number;
 };
 
 /** A surface a run showed: the stored A2UI message, and the name a choice answers it by. */
@@ -145,6 +175,8 @@ export type Conversation = {
   requests: Record<string, Request>;
   /** Each surface answered by choosing, by its ref: the first answer, which the brain keeps. */
   choices: Record<string, Chosen>;
+  /** What each app called, by its ref, oldest first. */
+  appCalls: Record<string, AppCalled[]>;
   /** Oldest first. A run handed work by another is in its parent, not here. */
   order: Entry[];
   /**
@@ -160,6 +192,7 @@ export const empty: Conversation = {
   runs: {},
   requests: {},
   choices: {},
+  appCalls: {},
   order: [],
   backgroundRuns: {},
 };
@@ -242,6 +275,7 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
         told: [],
         questions: [],
         shown: [],
+        apps: [],
       };
       const runs = { ...c.runs, [run.id]: run };
       if (parent) {
@@ -407,6 +441,45 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
             },
       );
     }
+    case "app": {
+      const d = env.data;
+      return withRun(next, d.run_id, (r) =>
+        r.apps.some((x) => x.ref === d.app)
+          ? r
+          : {
+              ...r,
+              apps: [
+                ...r.apps,
+                {
+                  runId: d.run_id,
+                  toolCallId: d.tool_call_id,
+                  agent: d.agent,
+                  ref: d.app,
+                  server: d.server,
+                  tool: d.tool,
+                  page: d.page,
+                  csp: d.csp ?? null,
+                  input: d.input ?? null,
+                  result: d.result ?? null,
+                  at: d.at,
+                },
+              ],
+            },
+      );
+    }
+    case "app_called": {
+      // The person's call, not a run's: it may come after its run ended, or
+      // name no run at all, so it is kept by its app.
+      const d = env.data;
+      const calls = c.appCalls[d.app] ?? [];
+      return {
+        ...next,
+        appCalls: {
+          ...c.appCalls,
+          [d.app]: [...calls, { tool: d.tool, by: d.by, status: d.status, at: d.at, seq: env.seq }],
+        },
+      };
+    }
     case "asked": {
       const d = env.data;
       return withRun(next, d.run_id, (r) =>
@@ -549,6 +622,14 @@ export function toldIn(c: Conversation, run: RunTurn): Told[] {
  */
 export function shownIn(c: Conversation, run: RunTurn): Shown[] {
   return inTree(c, run, (r) => r.shown);
+}
+
+/**
+ * The tools with a screen of their own that a run and the runs it handed
+ * work to called, oldest first.
+ */
+export function appsIn(c: Conversation, run: RunTurn): ShownApp[] {
+  return inTree(c, run, (r) => r.apps);
 }
 
 /** What a run and the runs it handed work to hold, by f, oldest first. */

@@ -149,8 +149,8 @@ func TestValidateRefusesAPublicURLNoSignInCouldReturnTo(t *testing.T) {
 func TestValidateAcceptsAPublicURLASignInCanReturnTo(t *testing.T) {
 	t.Parallel()
 
-	// http://LOCALHOST is localhost: a browser lowercases a host before
-	// anything compares it.
+	// http://LOCALHOST is localhost: ParseOrigin lowercases the host (as a
+	// browser does) before loopback compares it.
 	for _, u := range []string{
 		"", "https://openarity.example.com", "https://openarity.example.com/", "https://openarity.example.com:8443",
 		"http://localhost:21120", "http://LOCALHOST:21120", "http://127.0.0.1:21120", "http://[::1]:21120",

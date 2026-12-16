@@ -17,11 +17,13 @@ import {
   listChannels,
   listMembers,
   listSessionRuns,
+  sendSessionMessage,
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
-import { useCurrentTeam, useMe } from "@/api/session";
+import { useAuthConfig, useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
+import type { Apps } from "@/components/app-view";
 import { useChoose } from "@/components/choose";
 import { Composer } from "@/components/composer";
 import { ConversationView, type Surfaces } from "@/components/conversation-view";
@@ -348,6 +350,7 @@ function Conversation({
     if (at === null || at === document.body) document.getElementById(COMPOSER)?.focus();
   }, [fieldId, fieldLive, replying, fieldsSeen]);
   const surfaces = useSurfaces({ teamId, sessionId, session, me, nameOf, conversation: c });
+  const apps = useApps({ teamId, sessionId, session, me, nameOf });
 
   const [failed, setFailed] = useState<string | null>(null);
   const download = async (f: Pick<Attachment, "id" | "filename">) => {
@@ -407,6 +410,7 @@ function Conversation({
               rows={runs.data?.pages.flatMap((p) => p.items) ?? []}
               people={{ nameOf, me }}
               surfaces={surfaces}
+              apps={apps}
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (
@@ -658,6 +662,45 @@ function useSurfaces({
     ),
   };
 }
+
+/**
+ * How the tools' own screens (MCP Apps) in this conversation are used: drawn
+ * for anyone who reads it, from the apps origin when this openarity has one;
+ * what an app asks to do works only for the conversation's person, in their
+ * own dashboard conversation.
+ */
+function useApps({
+  teamId,
+  sessionId,
+  session,
+  me,
+  nameOf,
+}: {
+  teamId: string;
+  sessionId: string;
+  session: Session | null;
+  me: string | null;
+  nameOf: (userId: string) => string | null;
+}): Apps {
+  const config = useAuthConfig();
+  const permissions = usePermissions(teamId);
+  const { mine, canWrite, known } = useAccess(teamId, session, me);
+  return {
+    origin: config.data?.apps_origin ?? null,
+    teamId,
+    sessionId,
+    known,
+    mine: mine && canWrite,
+    owner: session?.user_id ? nameOf(session.user_id) : null,
+    canTurnOn: permissions.can(TEAM_SETTINGS),
+    send: async (text) => {
+      await sendSessionMessage(teamId, sessionId, { text, key: crypto.randomUUID() });
+    },
+  };
+}
+
+/** Turning a server's apps on, which a link from an app that is off offers. */
+const TEAM_SETTINGS = "team:settings";
 
 /** A channel as a person knows it: by its platform, where its name alone would not say. */
 function placeOf(channel: { provider: string; name: string }): string {

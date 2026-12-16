@@ -1,0 +1,370 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { CallToolResult } from "@/api/types";
+
+import {
+  AppHost,
+  domainsOf,
+  type Handlers,
+  type HostContext,
+  MAX_DOMAINS,
+  MAX_MESSAGE,
+  PROTOCOL_VERSION,
+  proxyURL,
+  textOf,
+  webURL,
+  wordsOf,
+} from "./app-bridge";
+
+const context: HostContext = {
+  theme: "light",
+  displayMode: "inline",
+  availableDisplayModes: ["inline", "fullscreen"],
+  containerDimensions: { maxHeight: 720, width: 800 },
+  locale: "en-GB",
+  timeZone: "Asia/Kolkata",
+  platform: "web",
+  toolInfo: { id: "call_1", tool: { name: "plan_desks", inputSchema: { type: "object" } } },
+};
+
+const result: CallToolResult = { content: [{ type: "text", text: "Nine desks are free." }] };
+
+/** A host whose posts are kept, with every handler a spy that can be set per test. */
+function host(over: Partial<Handlers> = {}) {
+  const posted: Record<string, unknown>[] = [];
+  const handlers: Handlers = {
+    page: vi.fn(() => "<p>planner</p>"),
+    toolInput: vi.fn(() => ({ floor: 3 })),
+    toolResult: vi.fn(() => result),
+    callTool: vi.fn(async () => ({ content: [{ type: "text", text: "reserved" }] })),
+    message: vi.fn(async () => true),
+    openLink: vi.fn(async () => true),
+    resize: vi.fn(),
+    displayMode: vi.fn((m) => m),
+    ...over,
+  };
+  const h = new AppHost((m) => posted.push(m as Record<string, unknown>), handlers, context);
+  return { h, posted, handlers };
+}
+
+/** Lets the handlers' promises settle. */
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe("AppHost", () => {
+  it("hands the proxy the page once, however often it says it is ready", () => {
+    const { h, posted } = host();
+    const ready = { jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} };
+    h.receive(ready);
+    // An app shares the proxy's origin and can send this itself.
+    h.receive(ready);
+    expect(posted).toEqual([
+      {
+        jsonrpc: "2.0",
+        method: "ui/notifications/sandbox-resource-ready",
+        params: { html: "<p>planner</p>" },
+      },
+    ]);
+  });
+
+  it("answers initialize with the spec's version, what it offers and where the app is drawn", async () => {
+    const named = vi.fn();
+    const { h, posted } = host({ named });
+    h.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/initialize",
+      params: {
+        appInfo: { name: "Desk planner", version: "1" },
+        appCapabilities: {},
+        protocolVersion: PROTOCOL_VERSION,
+      },
+    });
+    await settle();
+    expect(named).toHaveBeenCalledWith("Desk planner");
+    expect(posted[0]).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: {
+        protocolVersion: "2026-01-26",
+        hostInfo: { name: "openarity", version: "1" },
+        hostCapabilities: { openLinks: {}, serverTools: {}, message: { text: {} } },
+        hostContext: context,
+      },
+    });
+  });
+
+  it("hands over the call's input and result once the app says it is initialized, and only once", () => {
+    const { h, posted } = host();
+    expect(h.ready).toBe(false);
+    h.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    h.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    expect(h.ready).toBe(true);
+    expect(posted).toEqual([
+      {
+        jsonrpc: "2.0",
+        method: "ui/notifications/tool-input",
+        params: { arguments: { floor: 3 } },
+      },
+      { jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result },
+    ]);
+  });
+
+  it("sends no result for a call that has none", () => {
+    const { h, posted } = host({ toolInput: () => null, toolResult: () => null });
+    h.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    expect(posted).toEqual([
+      { jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: {} } },
+    ]);
+  });
+
+  it("tells a started app what changed, and an app not yet started nothing", () => {
+    const { h, posted } = host();
+    h.contextChanged({ ...context, theme: "dark" });
+    expect(posted).toEqual([]);
+    h.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    posted.length = 0;
+    h.contextChanged({ ...context, displayMode: "fullscreen" });
+    expect(posted).toEqual([
+      {
+        jsonrpc: "2.0",
+        method: "ui/notifications/host-context-changed",
+        params: { ...context, displayMode: "fullscreen" },
+      },
+    ]);
+  });
+
+  it("calls a tool through the dashboard and answers with the server's result", async () => {
+    const callTool = vi.fn(async () => ({ content: [{ type: "text", text: "reserved" }] }));
+    const { h, posted } = host({ callTool });
+    h.receive({
+      jsonrpc: "2.0",
+      id: "a",
+      method: "tools/call",
+      params: { name: "reserve_desks", arguments: { desks: ["3A"] } },
+    });
+    await settle();
+    expect(callTool).toHaveBeenCalledWith("reserve_desks", { desks: ["3A"] });
+    expect(posted).toEqual([
+      { jsonrpc: "2.0", id: "a", result: { content: [{ type: "text", text: "reserved" }] } },
+    ]);
+  });
+
+  it("hands a refused call back as an error result with why", async () => {
+    const { h, posted } = host({
+      callTool: async () => {
+        throw new Error("You did not allow it.");
+      },
+    });
+    h.receive({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reserve_desks" } });
+    await settle();
+    expect(posted).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        result: { content: [{ type: "text", text: "You did not allow it." }], isError: true },
+      },
+    ]);
+  });
+
+  it("refuses a malformed call without making it", async () => {
+    const callTool = vi.fn();
+    const { h, posted } = host({ callTool });
+    for (const params of [
+      {},
+      { name: "" },
+      { name: 3 },
+      { name: "x", arguments: [] },
+      { name: "x", arguments: "y" },
+    ]) {
+      h.receive({ jsonrpc: "2.0", id: 3, method: "tools/call", params });
+    }
+    await settle();
+    expect(callTool).not.toHaveBeenCalled();
+    expect(posted).toHaveLength(5);
+    for (const p of posted) expect(p.error).toMatchObject({ code: -32602 });
+  });
+
+  it("sends the text of a message as the person's, and nothing that is not text", async () => {
+    const message = vi.fn(async () => true);
+    const { h, posted } = host({ message });
+    h.receive({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "ui/message",
+      params: {
+        role: "user",
+        content: [
+          { type: "text", text: "Reserved 3A to 3F." },
+          { type: "image", data: "AAAA", mimeType: "image/png" },
+          { type: "text", text: "Thursday." },
+        ],
+      },
+    });
+    await settle();
+    expect(message).toHaveBeenCalledWith("Reserved 3A to 3F.\n\nThursday.");
+    expect(posted).toEqual([{ jsonrpc: "2.0", id: 4, result: {} }]);
+  });
+
+  it("sends no message that is empty, too long, not the person's or not sent", async () => {
+    const message = vi.fn(async () => false);
+    const { h, posted } = host({ message });
+    const ask = (id: number, params: unknown) =>
+      h.receive({ jsonrpc: "2.0", id, method: "ui/message", params });
+    ask(5, { role: "user", content: [{ type: "image", data: "AAAA" }] });
+    ask(6, { role: "user", content: [{ type: "text", text: "x".repeat(MAX_MESSAGE + 1) }] });
+    ask(7, { role: "assistant", content: [{ type: "text", text: "hi" }] });
+    ask(8, { role: "user", content: [{ type: "text", text: "hi" }] });
+    await settle();
+    expect(message).toHaveBeenCalledTimes(1);
+    expect(posted).toEqual([
+      { jsonrpc: "2.0", id: 5, result: { isError: true } },
+      { jsonrpc: "2.0", id: 6, result: { isError: true } },
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        error: { code: -32602, message: "ui/message takes the user role and content" },
+      },
+      { jsonrpc: "2.0", id: 8, result: { isError: true } },
+    ]);
+  });
+
+  it("opens only a web link, and only through the dashboard", async () => {
+    const openLink = vi.fn(async () => true);
+    const { h, posted } = host({ openLink });
+    for (const url of [
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "not a url",
+      "https://example.com/a?b=1",
+    ]) {
+      h.receive({ jsonrpc: "2.0", id: url, method: "ui/open-link", params: { url } });
+    }
+    await settle();
+    expect(openLink).toHaveBeenCalledTimes(1);
+    expect(openLink).toHaveBeenCalledWith("https://example.com/a?b=1");
+    expect(posted.map((p) => p.result)).toEqual([
+      { isError: true },
+      { isError: true },
+      { isError: true },
+      {},
+    ]);
+  });
+
+  it("takes a size, and nothing that is not one", () => {
+    const resize = vi.fn();
+    const { h } = host({ resize });
+    for (const height of [-1, Number.NaN, "300", 412]) {
+      h.receive({
+        jsonrpc: "2.0",
+        method: "ui/notifications/size-changed",
+        params: { width: 600, height },
+      });
+    }
+    expect(resize).toHaveBeenCalledTimes(1);
+    expect(resize).toHaveBeenCalledWith(412);
+  });
+
+  it("answers a display mode with the one it was put in", async () => {
+    const { h, posted } = host({ displayMode: () => "inline" });
+    h.receive({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "ui/request-display-mode",
+      params: { mode: "pip" },
+    });
+    await settle();
+    expect(posted).toEqual([{ jsonrpc: "2.0", id: 9, result: { mode: "inline" } }]);
+  });
+
+  it("refuses what it does not offer, and drops what is not JSON-RPC", async () => {
+    const { h, posted } = host();
+    h.receive({ jsonrpc: "2.0", id: 10, method: "resources/read", params: { uri: "ui://x" } });
+    h.receive({ jsonrpc: "1.0", id: 11, method: "ping" });
+    h.receive("ping");
+    h.receive(null);
+    h.receive({ jsonrpc: "2.0", id: { x: 1 }, method: "ping" });
+    h.receive({ jsonrpc: "2.0", id: 12, result: {} });
+    await settle();
+    expect(posted).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: 10,
+        error: { code: -32601, message: "resources/read is not offered by this host" },
+      },
+    ]);
+  });
+
+  it("asks the app to tear down", () => {
+    const { h, posted } = host();
+    h.teardown();
+    expect(posted).toEqual([
+      { jsonrpc: "2.0", id: "teardown-1", method: "ui/resource-teardown", params: {} },
+    ]);
+  });
+});
+
+describe("proxyURL", () => {
+  it("names each kind of domain the page asked for as the proxy reads them", () => {
+    expect(
+      proxyURL("https://apps.example.com/", {
+        connectDomains: ["https://api.example.com", "wss://live.example.com"],
+        resourceDomains: ["https://cdn.example.com"],
+        frameDomains: ["https://maps.example.com"],
+        baseUriDomains: ["https://example.com"],
+      }),
+    ).toBe(
+      "https://apps.example.com/proxy?connect=https%3A%2F%2Fapi.example.com&connect=wss%3A%2F%2Flive.example.com" +
+        "&resource=https%3A%2F%2Fcdn.example.com&frame=https%3A%2F%2Fmaps.example.com&base=https%3A%2F%2Fexample.com",
+    );
+  });
+
+  it("asks for nothing when the page asked for nothing", () => {
+    expect(proxyURL("https://apps.example.com", null)).toBe("https://apps.example.com/proxy");
+    expect(proxyURL("https://apps.example.com", {})).toBe("https://apps.example.com/proxy");
+  });
+
+  it("keeps as many as the brain does, and none it would not", () => {
+    const many = Array.from({ length: MAX_DOMAINS + 5 }, (_, i) => `https://d${i}.example.com`);
+    const u = new URL(
+      proxyURL("https://apps.example.com", {
+        connectDomains: ["", `https://${"a".repeat(300)}.com`, ...many],
+      }),
+    );
+    expect(u.searchParams.getAll("connect")).toEqual(many.slice(0, MAX_DOMAINS));
+  });
+});
+
+describe("the helpers", () => {
+  it("reads a tool's words, and none from a call with none", () => {
+    expect(wordsOf(result)).toBe("Nine desks are free.");
+    expect(wordsOf(null)).toBe("");
+    expect(wordsOf({ structuredContent: { a: 1 } })).toBe("");
+  });
+
+  it("joins only text", () => {
+    expect(
+      textOf([
+        { type: "text", text: " a " },
+        { type: "resource" },
+        "b",
+        { type: "text", text: "c" },
+      ]),
+    ).toBe("a \n\nc");
+  });
+
+  it("takes only web addresses", () => {
+    expect(webURL("http://example.com")).toBe("http://example.com/");
+    expect(webURL("mailto:a@example.com")).toBeNull();
+    expect(webURL("//example.com")).toBeNull();
+  });
+
+  it("lists every domain once", () => {
+    expect(
+      domainsOf({
+        connectDomains: ["https://a.example.com"],
+        resourceDomains: ["https://a.example.com", "https://b.example.com"],
+      }),
+    ).toEqual(["https://a.example.com", "https://b.example.com"]);
+    expect(domainsOf(null)).toEqual([]);
+  });
+});

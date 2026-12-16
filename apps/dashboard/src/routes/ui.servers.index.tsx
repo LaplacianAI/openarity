@@ -13,12 +13,13 @@ import {
   listMCPTools,
   putMCPSecret,
   replaceMCPServer,
+  setServerApps,
   setServerTrustHints,
   startMCPServerOAuth,
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
 import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
-import { useCurrentTeam } from "@/api/session";
+import { useAuthConfig, useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { MCPServer, MCPServerRequest } from "@/api/types";
 import { Time } from "@/components/facts";
@@ -622,6 +623,8 @@ function ServerDetail({
 
       <TrustHints teamId={teamId} server={server} onChanged={onChanged} />
 
+      <ServerApps teamId={teamId} server={server} onChanged={onChanged} />
+
       {canWrite ? (
         <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-rule pt-4">
           {/* A server that signs in has nothing to say until it is connected:
@@ -683,6 +686,56 @@ function TrustHints({
         <p className="text-xs text-muted-foreground">
           Changing it needs <span className="font-mono text-foreground">{TEAM_SETTINGS}</span> in
           the team.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Whether the server's tools may show their own screens (MCP Apps) in a
+ * conversation. A screen is code the server's author wrote, drawn beside the
+ * dashboard, so this is a team setting too.
+ */
+function ServerApps({
+  teamId,
+  server,
+  onChanged,
+}: {
+  teamId: string;
+  server: MCPServer;
+  onChanged: () => void;
+}) {
+  const perms = usePermissions(teamId);
+  const config = useAuthConfig();
+  const may = perms.can(TEAM_SETTINGS);
+  const apps = useMutation({
+    mutationFn: (on: boolean) => setServerApps(teamId, server.id, on),
+    onSuccess: () => onChanged(),
+    onError: (err: Error) => toast.error(err.message),
+  });
+  const on = apps.data?.apps ?? server.apps ?? false;
+  return (
+    <section aria-labelledby="server-apps" className="space-y-2">
+      <h3 id="server-apps" className="text-sm font-medium">
+        Apps
+      </h3>
+      <SwitchField
+        label="Show its tools' own screens"
+        description="Some tools come with a screen of their own, made by the server's author. On, a conversation shows it, kept apart from the dashboard, and it may call this server's tools for the conversation's person, who is asked first. Off, the tool's words stand in."
+        checked={on}
+        disabled={!may || perms.isPending || apps.isPending}
+        onCheckedChange={(v) => apps.mutate(v)}
+      />
+      {!may && !perms.isPending ? (
+        <p className="text-xs text-muted-foreground">
+          Changing it needs <span className="font-mono text-foreground">{TEAM_SETTINGS}</span> in
+          the team.
+        </p>
+      ) : on && config.isSuccess && !config.data.apps_origin ? (
+        <p className="text-xs text-muted-foreground">
+          This openarity has no address to show apps from yet, so the tools' words stand in until
+          one is set.
         </p>
       ) : null}
     </section>

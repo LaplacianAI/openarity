@@ -7,6 +7,14 @@
 import { type ReactNode, useId, useState } from "react";
 
 import type { Improvement, Run, RunEvent, SessionEnvelope, SessionEvent } from "@/api/types";
+import {
+  AppCalls,
+  AppConsent,
+  AppFailed,
+  AppFigure,
+  AppOpening,
+  AppWords,
+} from "@/components/app-view";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
@@ -1118,6 +1126,79 @@ function SurfaceDemo() {
   );
 }
 
+const APP_WORDS = "Nine window desks are free on floor 3 on Thursday: 3A to 3G, 3J and 3L.";
+const APP_DOMAINS = ["https://api.floorplan.test", "https://cdn.floorplan.test"];
+
+/** A tool's own screen in each state it is drawn in; the app's page itself is a stand-in. */
+function AppDemo() {
+  return (
+    <Grid>
+      <State label="Opening">
+        <AppFigure name="plan_desks" server="floorplan" domains={APP_DOMAINS}>
+          <AppOpening name="plan_desks" height={180} />
+        </AppFigure>
+      </State>
+      <State label="Someone else's conversation">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer="You can look. Only asha@acme.test can use it: what it asks to do from here is refused."
+        >
+          <div className="grid h-28 grid-cols-6 content-start gap-1.5 p-4">
+            {["3A", "3B", "3C", "3D", "3E", "3F"].map((d) => (
+              <span key={d} className="grid h-8 place-items-center rounded bg-muted text-xs">
+                {d}
+              </span>
+            ))}
+          </div>
+        </AppFigure>
+      </State>
+      <State label="Apps are off for its server">
+        <AppFigure name="plan_desks" server="floorplan" domains={[]}>
+          <AppWords words={APP_WORDS}>
+            floorplan's apps are off, or this screen is no longer kept, so this is what its tool
+            said in words.
+          </AppWords>
+        </AppFigure>
+      </State>
+      <State label="Did not open">
+        <AppFigure name="plan_desks" server="floorplan" domains={[]}>
+          <AppFailed
+            reason="plan_desks did not open: the apps' address did not answer."
+            words={APP_WORDS}
+            onRetry={() => {}}
+          />
+        </AppFigure>
+      </State>
+      <State label="Asks before a first call">
+        <AppConsent
+          name="plan_desks"
+          server="floorplan"
+          tool="reserve_desks"
+          args={{ desks: ["3A", "3B", "3C", "3D", "3E", "3F"], date: "2026-12-18" }}
+          onAnswer={() => {}}
+        />
+      </State>
+      <State label="What it called">
+        <AppCalls
+          calls={[
+            { tool: "reserve_desks", by: "u1", status: "done", at: "2026-12-17T11:07:00Z", seq: 1 },
+            {
+              tool: "release_desk",
+              by: "u1",
+              status: "failed",
+              at: "2026-12-17T11:09:00Z",
+              seq: 2,
+            },
+          ]}
+        />
+      </State>
+    </Grid>
+  );
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -1572,6 +1653,10 @@ export default function Gallery() {
 
       <Section title="Surface">
         <SurfaceDemo />
+      </Section>
+
+      <Section title="App">
+        <AppDemo />
       </Section>
 
       <Section title="Memory proposals">

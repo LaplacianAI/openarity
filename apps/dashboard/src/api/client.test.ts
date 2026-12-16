@@ -304,3 +304,33 @@ describe("renewal on 401", () => {
     expect(mock).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("a refusal's Retry-After", () => {
+  const refused = async (headers: Record<string, string>) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => new Response("slow down", { status: 429, headers })),
+    );
+    return request("/teams/t/x").then(
+      (): ApiError => {
+        throw new Error("the brain's refusal was taken as an answer");
+      },
+      (err: unknown) => err as ApiError,
+    );
+  };
+
+  it("is read in seconds, so a caller can wait as the brain asks", async () => {
+    const err = await refused({ "Retry-After": "7" });
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(429);
+    expect(err.message).toBe("slow down");
+    expect(err.retryAfter).toBe(7);
+  });
+
+  it("is nothing when it is absent or a date", async () => {
+    expect((await refused({})).retryAfter).toBeNull();
+    expect(
+      (await refused({ "Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT" })).retryAfter,
+    ).toBeNull();
+  });
+});

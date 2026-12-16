@@ -28,6 +28,8 @@ export type Reply = {
   body?: unknown;
   text?: string;
   stream?: ReadableStream<Uint8Array>;
+  /** Headers besides the body's type, such as a 429's Retry-After. */
+  headers?: Record<string, string>;
 };
 export type Seen = {
   method: string;
@@ -72,11 +74,13 @@ export function brain(
       const reply = typeof hit.reply === "function" ? await hit.reply(s) : hit.reply;
       const status = reply.status ?? 200;
       if (reply.stream) return streamed(reply.stream, init?.signal);
-      if (status === 204) return new Response(null, { status });
-      if (reply.text !== undefined) return new Response(reply.text, { status });
+      if (status === 204) return new Response(null, { status, headers: reply.headers });
+      if (reply.text !== undefined) {
+        return new Response(reply.text, { status, headers: reply.headers });
+      }
       return new Response(JSON.stringify(reply.body ?? {}), {
         status,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...reply.headers },
       });
     }),
   );
