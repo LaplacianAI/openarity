@@ -221,7 +221,7 @@ func acceptChoice(ctx context.Context, q Queries, ch Channel, s db.Session, m De
 	_, err = activeRun(ctx, q, ch, s)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		why, err := cannotRun(ctx, q, ch.TeamID, s.Builder, answerer(ch, s))
+		why, err := cannotRun(ctx, q, ch.TeamID, whoAnswers(ch, s))
 		if err != nil || why != "" {
 			return picked{}, why, err
 		}

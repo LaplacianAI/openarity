@@ -158,6 +158,36 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 	return i, err
 }
 
+const listAgentHolders = `-- name: ListAgentHolders :many
+SELECT (c.name || '/' || b.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
+WHERE b.agent_id = $1::uuid
+UNION ALL
+SELECT c.name::text FROM channels c WHERE c.default_agent_id = $1::uuid
+ORDER BY 1
+`
+
+// What holds an agent, refusing its delete: the bots that speak for it and
+// the channels whose default it is, each as "<channel>" or "<channel>/<bot>".
+func (q *Queries) ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAgentHolders, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var holder string
+		if err := rows.Scan(&holder); err != nil {
+			return nil, err
+		}
+		items = append(items, holder)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelUsersOf = `-- name: ListChannelUsersOf :many
 SELECT DISTINCT cs.user_id FROM channel_senders cs
 JOIN users u ON u.id = cs.user_id
@@ -357,7 +387,14 @@ UPDATE bots
 SET answers_in = COALESCE($1::text, answers_in),
     trigger_word = CASE WHEN $2::text IS NULL THEN trigger_word
                         ELSE NULLIF($2::text, '') END,
-    updated_at = now()
+    -- Moved only by a change: a PATCH that sends what is there changes
+    -- nothing.
+    updated_at = CASE
+        WHEN (COALESCE($1::text, answers_in),
+              CASE WHEN $2::text IS NULL THEN trigger_word
+                   ELSE NULLIF($2::text, '') END)
+             IS DISTINCT FROM (answers_in, trigger_word)
+        THEN now() ELSE updated_at END
 WHERE id = $3 AND team_id = $4
 RETURNING id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word, created_at, updated_at
 `

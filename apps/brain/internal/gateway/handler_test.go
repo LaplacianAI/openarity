@@ -1351,3 +1351,19 @@ func TestASecretPathIsItsBotsElseItsChannels(t *testing.T) {
 		t.Errorf("without one: %s, want %s", got, want)
 	}
 }
+
+// A bot is delivered on its own channel and no other: one whose channel is
+// not there (as a channel's id read as another channel's bot would name) is
+// refused as an unknown hook, nothing delivered.
+func TestABotOfAnotherChannelIsAFault(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.store.bot.ChannelID = uuid.New()
+	if rec := h.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403: %s", rec.Code, rec.Body)
+	}
+	if got := h.sink.delivered(); len(got) != 0 {
+		t.Errorf("delivered %d messages; want none", len(got))
+	}
+}

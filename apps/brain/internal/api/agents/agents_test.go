@@ -58,6 +58,8 @@ type fakeStore struct {
 
 	readErr, listErr, serversErr, skillsErr, deleteErr, delegatesErr error
 	createErr, updateErr, clearErr                                   error
+	// holders is what ListAgentHolders names.
+	holders []string
 
 	reads, txs int
 	created    []db.CreateAgentParams
@@ -288,6 +290,10 @@ func (s *fakeStore) ListAgentSkills(_ context.Context, id uuid.UUID) ([]uuid.UUI
 	out := slices.Clone(s.skills[id])
 	slices.SortFunc(out, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 	return out, nil
+}
+
+func (s *fakeStore) ListAgentHolders(context.Context, uuid.UUID) ([]string, error) {
+	return s.holders, nil
 }
 
 func (s *fakeStore) DeleteAgent(_ context.Context, id uuid.UUID) error {
@@ -1136,6 +1142,23 @@ func TestDeleteRemovesTheAgent(t *testing.T) {
 	rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 || !slices.Equal(s.deleted, []uuid.UUID{a.ID}) {
 		t.Errorf("%d %q, deleted %v", rec.Code, rec.Body, s.deleted)
+	}
+}
+
+// An agent a bot speaks for, or a channel's default, is not deleted: a 409
+// naming what holds it, so a channel never falls silently to the hub.
+func TestAnAgentABotSpeaksForIsNotDeleted(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"bots_agent_fkey", "channels_default_agent_fkey"} {
+		a := anAgent(uuid.New(), "triage")
+		s := newFakeStore(a)
+		s.deleteErr = constraint("23503", name)
+		s.holders = []string{"support/ledger", "webhooks"}
+		rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "support/ledger, webhooks") {
+			t.Errorf("%s: %d %q; want 409 naming what holds it", name, rec.Code, rec.Body)
+		}
 	}
 }
 

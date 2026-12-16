@@ -443,3 +443,32 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 		t.Errorf("b's check saw %+v; want a's word, committed before it ran", others)
 	}
 }
+
+// A number whose channel has lost its bot is passed over by the lease and
+// listed for the role to report; one with its bot is leased and not listed.
+func TestANumberWithoutABotIsListedNotLeased(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	whole, broken := waChannel(t, s), waChannel(t, s)
+	exec(t, s, `DELETE FROM bots WHERE id = $1`, broken.ID)
+
+	got := leased(t, s, "test/botless", 60, whole.ID, broken.ID)
+	if _, ok := got[whole.ID]; !ok {
+		t.Error("the number with its bot was not leased")
+	}
+	if _, ok := got[broken.ID]; ok {
+		t.Error("the number without a bot was leased")
+	}
+	ids, err := s.WhatsAppAccountsWithoutBot(t.Context())
+	if err != nil {
+		t.Fatalf("WhatsAppAccountsWithoutBot: %v", err)
+	}
+	listed := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		listed[id] = true
+	}
+	if !listed[broken.ID] || listed[whole.ID] {
+		t.Errorf("listed %v; want the number without a bot, not the other", ids)
+	}
+}

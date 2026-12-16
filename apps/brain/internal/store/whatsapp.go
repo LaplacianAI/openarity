@@ -7,10 +7,11 @@ import (
 )
 
 // UpdateChannelOnItsNumber is UpdateChannelAndBot for a change to a
-// channel's trigger word: every account on its number is held while check reads the
-// other channels' words and while the change is made, so two edits on one
-// number cannot each pass a check the other is about to make false. A
-// channel no number is linked to has no others, and check sees none.
+// channel's trigger word: every account on its number is held while check
+// reads the other channels' words and while the change is made, so two
+// edits on one number cannot each pass a check the other is about to make
+// false. A channel no number is linked to has no others, and check sees
+// none.
 func (s *Store) UpdateChannelOnItsNumber(
 	ctx context.Context, arg db.UpdateChannelParams, bot db.UpdateBotParams,
 	check func(others []db.ListWhatsAppSharersRow) error,

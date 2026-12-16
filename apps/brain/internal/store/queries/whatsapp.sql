@@ -10,7 +10,8 @@ ON CONFLICT (channel_id) DO NOTHING;
 -- A role takes the accounts nobody holds, or whose holder stopped renewing,
 -- and renews its own. Two roles at once each wait on the row's lock, and the
 -- second finds it fresh and held. A deleted team's are not taken: its
--- channels take no messages.
+-- channels take no messages, nor one without its bot, a fault that
+-- WhatsAppAccountsWithoutBot reports.
 -- name: LeaseWhatsAppAccounts :many
 UPDATE whatsapp_accounts a
 SET held_by = sqlc.arg('holder')::text, heartbeat_at = now()
@@ -27,6 +28,16 @@ RETURNING a.channel_id, c.team_id, c.notify_strangers, b.id AS bot_id, b.answers
           ARRAY(SELECT coalesce(ob.trigger_word, '')
                 FROM whatsapp_accounts o JOIN bots ob ON ob.id = o.channel_id
                 WHERE o.phone = a.phone AND o.channel_id <> a.channel_id)::text[] AS shared_words;
+
+-- The live team's numbers the lease passes over because their channel has
+-- no bot: never so but by a fault, which the role logs rather than leave a
+-- number unconnected with nothing said.
+-- name: WhatsAppAccountsWithoutBot :many
+SELECT a.channel_id FROM whatsapp_accounts a
+JOIN channels c ON c.id = a.channel_id
+JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+WHERE NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = c.id)
+ORDER BY a.channel_id;
 
 -- A role stopping lets its accounts go, so another takes them at once.
 -- name: ReleaseWhatsAppAccounts :exec

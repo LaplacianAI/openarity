@@ -31,7 +31,14 @@ UPDATE bots
 SET answers_in = COALESCE(sqlc.narg('answers_in')::text, answers_in),
     trigger_word = CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN trigger_word
                         ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END,
-    updated_at = now()
+    -- Moved only by a change: a PATCH that sends what is there changes
+    -- nothing.
+    updated_at = CASE
+        WHEN (COALESCE(sqlc.narg('answers_in')::text, answers_in),
+              CASE WHEN sqlc.narg('trigger_word')::text IS NULL THEN trigger_word
+                   ELSE NULLIF(sqlc.narg('trigger_word')::text, '') END)
+             IS DISTINCT FROM (answers_in, trigger_word)
+        THEN now() ELSE updated_at END
 WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id')
 RETURNING *;
 
@@ -107,3 +114,12 @@ JOIN channels c ON c.id = b.channel_id
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY(sqlc.arg('providers')::text[])
 ORDER BY b.created_at, b.id;
+
+-- What holds an agent, refusing its delete: the bots that speak for it and
+-- the channels whose default it is, each as "<channel>" or "<channel>/<bot>".
+-- name: ListAgentHolders :many
+SELECT (c.name || '/' || b.name)::text AS holder FROM bots b JOIN channels c ON c.id = b.channel_id
+WHERE b.agent_id = sqlc.arg('agent_id')::uuid
+UNION ALL
+SELECT c.name::text FROM channels c WHERE c.default_agent_id = sqlc.arg('agent_id')::uuid
+ORDER BY 1;

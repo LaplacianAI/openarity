@@ -32,6 +32,7 @@ const (
 type Store interface {
 	EnsureWhatsAppAccounts(ctx context.Context) error
 	LeaseWhatsAppAccounts(ctx context.Context, arg db.LeaseWhatsAppAccountsParams) ([]db.LeaseWhatsAppAccountsRow, error)
+	WhatsAppAccountsWithoutBot(ctx context.Context) ([]uuid.UUID, error)
 	ReleaseWhatsAppAccounts(ctx context.Context, holder string) error
 	SetWhatsAppPairing(ctx context.Context, arg db.SetWhatsAppPairingParams) (int64, error)
 	SetWhatsAppLinked(ctx context.Context, arg db.SetWhatsAppLinkedParams) (int64, error)
@@ -90,6 +91,11 @@ type Accounts struct {
 	mu      sync.Mutex
 	conns   map[uuid.UUID]*conn
 	orphans map[string]bool
+
+	// botless are the numbers already reported as passed over for having
+	// no bot, so each is logged once, not on every renewal. Only lease
+	// touches it.
+	botless map[uuid.UUID]bool
 }
 
 func New(cfg Config) *Accounts {
@@ -103,6 +109,7 @@ func New(cfg Config) *Accounts {
 		jitter:  func() time.Duration { return time.Duration(rand.Int64N(int64(typingJitter))) }, //nolint:gosec // G404: pacing, not a secret
 		conns:   map[uuid.UUID]*conn{},
 		orphans: map[string]bool{},
+		botless: map[uuid.UUID]bool{},
 	}
 }
 
@@ -202,7 +209,25 @@ func (a *Accounts) lease(ctx context.Context) {
 		a.closeAll()
 		return
 	}
+	a.reportBotless(ctx)
 	a.held(ctx, rows)
+}
+
+// reportBotless logs, once each, the numbers the lease passes over because
+// their channel has no bot: a fault, never a number left unconnected with
+// nothing said.
+func (a *Accounts) reportBotless(ctx context.Context) {
+	ids, err := a.store.WhatsAppAccountsWithoutBot(ctx)
+	if err != nil {
+		a.logger.Warn("whatsapp: listing numbers without a bot", "error", err)
+		return
+	}
+	for _, id := range ids {
+		if !a.botless[id] {
+			a.botless[id] = true
+			a.logger.Error("whatsapp: a number's channel has no bot, so it is not connected", "channel_id", id)
+		}
+	}
 }
 
 func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow) {

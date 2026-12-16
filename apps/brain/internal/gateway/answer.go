@@ -94,7 +94,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{steered: active, resumed: resumed}, nil
 	}
 
-	if why, err := cannotRun(ctx, q, ch.TeamID, s.Builder, answerer(ch, s)); err != nil || why != "" {
+	if why, err := cannotRun(ctx, q, ch.TeamID, whoAnswers(ch, s)); err != nil || why != "" {
 		return outcome{unanswered: why}, err
 	}
 
@@ -149,15 +149,26 @@ func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string,
 	return "", nil
 }
 
-// answerer is the agent a message in s on ch is for: the one the
-// conversation was started with, else the agent of the bot it was sent to;
-// nil is the team's hub. CreateChannelRun reads the same, in the same order.
-func answerer(ch Channel, s db.Session) *uuid.UUID {
-	if s.AgentID != nil {
-		return s.AgentID
-	}
-	return ch.AgentID
+// who is who answers a conversation: its builder; else a named agent, the
+// one the conversation was started with, else the agent of the bot the
+// message was sent to; else, with neither, the team's hub.
+// CreateChannelRun's pick reads the same, in the same order.
+type who struct {
+	builder bool
+	agent   *uuid.UUID // nil, not the builder, is the hub
 }
+
+func whoAnswers(ch Channel, s db.Session) who {
+	switch {
+	case s.Builder:
+		return who{builder: true}
+	case s.AgentID != nil:
+		return who{agent: s.AgentID}
+	}
+	return who{agent: ch.AgentID}
+}
+
+func (w who) hub() bool { return !w.builder && w.agent == nil }
 
 // activeRun is the top-level run at work that a message in s is for. A
 // named agent (the conversation's, else the bot's) has its own: one writer
@@ -168,19 +179,19 @@ func answerer(ch Channel, s db.Session) *uuid.UUID {
 // the builder's. pgx.ErrNoRows is none. Read under the session's lock, as
 // ActiveSessionRun says.
 func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session) (uuid.UUID, error) {
-	agent := answerer(ch, s)
-	if s.Builder || agent == nil {
+	w := whoAnswers(ch, s)
+	if w.agent == nil {
 		return q.ActiveSessionRun(ctx, s.ID)
 	}
-	return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: agent, TeamID: ch.TeamID})
+	return q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: s.ID, AgentID: w.agent, TeamID: ch.TeamID})
 }
 
 // cannotRun is why the agent that answers this conversation cannot run, or
 // "" when it can: the builder needs the team's model, the hub that or an
 // agent chosen to be it, and a named agent nothing (its row is held by the
 // conversation's or the bot's key).
-func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, builder bool, agent *uuid.UUID) (string, error) {
-	if builder {
+func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, w who) (string, error) {
+	if w.builder {
 		can, err := q.BuilderCanRun(ctx, teamID)
 		if err != nil {
 			return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
@@ -190,7 +201,7 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, builder bool, a
 		}
 		return "", nil
 	}
-	if agent != nil {
+	if !w.hub() {
 		return "", nil
 	}
 	can, err := q.HubCanRun(ctx, teamID)
