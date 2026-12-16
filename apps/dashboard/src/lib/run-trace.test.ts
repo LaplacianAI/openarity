@@ -906,29 +906,36 @@ describe("work in the background", () => {
     expect(t.items.map((i) => i.type)).toEqual(["step", "prompted", "waiting", "reported"]);
     expect(t.items[1]).toEqual({
       type: "prompted",
-      prompt: {
-        approvalId: APPROVAL,
-        run: CHILD,
-        agent: "billing",
-        tool: "mail__send",
-        code: "K7QM",
-      },
+      prompt: { runId: CHILD, agent: "billing", tool: "mail__send", code: "K7QM" },
     });
     expect(t.items[2]).toEqual({ type: "waiting", reason: "delegates", said: "Billing is on it." });
     expect(t.items[3]).toEqual({
       type: "reported",
-      report: { runId: CHILD, agent: "billing", callId: "c1" },
+      report: { runId: CHILD, agent: "billing" },
     });
     expect(stepsOf(t)[0]?.other).toEqual([]);
+  });
+
+  it("types a wait's reason, a reason it does not know read as none", () => {
+    const t = groupTrace([
+      e("waiting", { reason: "approval" }),
+      e("waiting", { reason: "later" }),
+      e("waiting", {}),
+    ]);
+    expect(t.items.map((i) => (i.type === "waiting" ? i.reason : "?"))).toEqual([
+      "approval",
+      null,
+      null,
+    ]);
   });
 
   it("keeps what an older event leaves out empty, never undefined", () => {
     const t = groupTrace([e("reported", {}), e("approval_prompted", { approval_id: APPROVAL })]);
     expect(t.items).toEqual([
-      { type: "reported", report: { runId: "", agent: "", callId: "" } },
+      { type: "reported", report: { runId: "", agent: "" } },
       {
         type: "prompted",
-        prompt: { approvalId: APPROVAL, run: "", agent: "", tool: "", code: "" },
+        prompt: { runId: "", agent: "", tool: "", code: "" },
       },
     ]);
   });

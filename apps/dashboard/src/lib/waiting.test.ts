@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+
+import { statusWord, waitingOn, waitReason } from "./waiting";
+
+describe("waitReason", () => {
+  it.each([
+    ["approval", "approval"],
+    ["question", "question"],
+    ["sandbox", "sandbox"],
+    ["delegates", "delegates"],
+    ["later", null],
+    ["", null],
+    [undefined, null],
+    [3, null],
+  ] as const)("reads %s as %s", (raw, want) => {
+    expect(waitReason(raw)).toBe(want);
+  });
+});
+
+describe("waitingOn", () => {
+  it.each([
+    ["delegates", "its delegates in the background"],
+    ["sandbox", "room in the sandbox"],
+    ["approval", "your answer"],
+    ["question", "your answer"],
+    [null, "your answer"],
+    [undefined, "your answer"],
+  ] as const)("says %s as %s", (reason, want) => {
+    expect(waitingOn(reason, "your answer")).toBe(want);
+  });
+});
+
+describe("statusWord", () => {
+  it.each([
+    ["waiting", "delegates", "waiting for delegates"],
+    ["waiting", "sandbox", "waiting for the sandbox"],
+    ["waiting", "approval", "waiting"],
+    ["waiting", "question", "waiting"],
+    ["waiting", null, "waiting"],
+    ["waiting", undefined, "waiting"],
+    ["running", "delegates", "running"],
+    ["succeeded", undefined, "succeeded"],
+  ] as const)("says %s for %s as %s", (status, waiting_for, want) => {
+    expect(statusWord({ status, waiting_for })).toBe(want);
+  });
+});

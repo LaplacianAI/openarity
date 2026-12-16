@@ -4331,15 +4331,16 @@ describe("work in the background", () => {
     expect(prompted).toHaveTextContent(
       "billing, in the background, asked a person before calling mail__send, code K7QM",
     );
-    expect(prompted).toHaveTextContent("It waits for the answer; this run carries on.");
-    expect(within(prompted).getByRole("link", { name: "Open its run" })).toHaveAttribute(
+    expect(prompted).toHaveTextContent("It waits for the answer.");
+    expect(prompted).not.toHaveTextContent("carries on");
+    expect(within(prompted).getByRole("link", { name: "Open billing's run" })).toHaveAttribute(
       "href",
       `${PAGE}?tab=runs&run=${CHILD}`,
     );
 
     const reported = detail.querySelector('[data-event="reported"]') as HTMLElement;
     expect(reported).toHaveTextContent("Read billing's report, from its work in the background");
-    expect(within(reported).getByRole("link", { name: "Open its run" })).toHaveAttribute(
+    expect(within(reported).getByRole("link", { name: "Open billing's run" })).toHaveAttribute(
       "href",
       `${PAGE}?tab=runs&run=${CHILD}`,
     );
@@ -4402,5 +4403,57 @@ describe("work in the background", () => {
       return el as HTMLElement;
     });
     expect(waiting).toHaveTextContent("Waiting · hub reads it now");
+  });
+});
+
+describe("a run's status beside its name", () => {
+  const CHILD = "5e55a1b2-0000-4000-8000-000000000002";
+
+  it("says a root waits for its delegates, and tags a delegate in the background", async () => {
+    const root = run("r1", "hub", "waiting", { waiting_for: "delegates" });
+    const child = run(CHILD, "billing", "running", {
+      parent_run_id: "r1",
+      depth: 1,
+      background: true,
+    });
+    listed({
+      [RUNS]: { body: { items: [root, child] } },
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+
+    await open("?tab=runs&run=r1");
+    const header = await waitFor(() => {
+      const el = pane().querySelector("header [data-status]");
+      if (!el) throw new Error("no status");
+      return el;
+    });
+    expect(header).toHaveTextContent("waiting for delegates");
+    const chosen = screen.getByRole("button", { name: /choose another run/i });
+    expect(chosen.querySelector("[data-status]")).toHaveTextContent("waiting for delegates");
+    const menu = await runList();
+    const rootRow = menu.querySelector("[data-run=r1]") as HTMLElement;
+    const childRow = menu.querySelector(`[data-run="${CHILD}"]`) as HTMLElement;
+    expect(rootRow.querySelector("[data-status]")).toHaveTextContent("waiting for delegates");
+    expect(rootRow.querySelector("[data-background]")).toBeNull();
+    expect(childRow.querySelector("[data-background]")).toHaveTextContent("in the background");
+    expect(childRow.querySelector("[data-status]")).toHaveTextContent("running");
+  });
+
+  it.each([
+    ["a wait a person answers", { waiting_for: "approval" }],
+    ["a wait it does not say", { waiting_for: null }],
+    ["a brain from before the field", {}],
+  ])("says plain waiting for %s", async (_, extra) => {
+    listed({
+      [RUNS]: { body: { items: [run("r1", "hub", "waiting", extra)] } },
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+    await open("?tab=runs&run=r1");
+    const pill = await waitFor(() => {
+      const el = pane().querySelector("header [data-status]");
+      if (!el) throw new Error("no status");
+      return el;
+    });
+    expect(pill.textContent).toBe("waiting");
   });
 });

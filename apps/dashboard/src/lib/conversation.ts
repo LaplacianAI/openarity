@@ -1,32 +1,8 @@
 /**
- * What the conversation says about a run beside its answer: what stands in
- * for an answer it has not given, and whether that answer reached the person
- * on the channel.
+ * What the conversation says about a run beside its answer: whether that
+ * answer reached the person on the channel.
  */
 import type { Reply, Run } from "@/api/types";
-import { explainRunError } from "@/lib/run-error";
-
-/** What stands in for an answer a run has not given. */
-export function noAnswer(run: Run): string {
-  switch (run.status) {
-    case "queued":
-      return "Waiting to start.";
-    case "running":
-      return "Working on it…";
-    case "waiting":
-      return run.waiting_for === "delegates"
-        ? "Waiting for its delegates in the background."
-        : run.waiting_for === "sandbox"
-          ? "Waiting for room in the sandbox."
-          : "Waiting for a person's answer.";
-    case "failed":
-      return run.error ? explainRunError(run.error).said : "It failed before answering.";
-    case "cancelled":
-      return "Cancelled before it answered.";
-    case "succeeded":
-      return "It finished without an answer.";
-  }
-}
 
 /**
  * What became of a run's answer to its channel, as one line under it: sent,

@@ -52,6 +52,7 @@ import {
 } from "@/lib/session-stream";
 import { parseSurface, writtenSince } from "@/lib/surface";
 import { cn } from "@/lib/utils";
+import { waitingOn } from "@/lib/waiting";
 
 /** Longer than this, an answer is cut here and read whole in its run. */
 const ANSWER_FOLD = 1200;
@@ -446,7 +447,11 @@ function RunTurnView({
       <div data-answer className="max-w-[75ch] text-sm">
         {run.status === "waiting" ? (
           // What it told the person, in its own words, as it would say a reply.
-          <Markdown>{run.waiting?.said.trim() || live || waitingFor(run.waiting?.reason)}</Markdown>
+          <Markdown>
+            {run.waiting?.said.trim() ||
+              live ||
+              `Waiting for ${waitingOn(run.waiting?.reason, "your answer")}.`}
+          </Markdown>
         ) : running ? (
           live ? (
             <p data-live className="whitespace-pre-wrap break-words">
@@ -774,7 +779,7 @@ function Handed({
       <Users aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="text-muted-foreground">Handed to</span>
       <span className="text-sm font-medium">{child.agent}</span>
-      {c.background[child.id] ? (
+      {c.backgroundRuns[child.id] ? (
         <span data-background className="text-muted-foreground">
           in the background
         </span>
@@ -863,16 +868,4 @@ function questionState(status: Question["status"]): string {
 function readsWhen(run: RunTurn): string {
   if (run.status !== "waiting") return "when its current step ends";
   return run.waiting?.reason === "delegates" ? "now" : "when it resumes";
-}
-
-/** What a waiting run waits for, as it would say it, when it said nothing itself. */
-function waitingFor(reason: string | undefined): string {
-  switch (reason) {
-    case "delegates":
-      return "Waiting for its delegates in the background.";
-    case "sandbox":
-      return "Waiting for room in the sandbox.";
-    default:
-      return "Waiting for your answer.";
-  }
 }

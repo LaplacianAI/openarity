@@ -114,6 +114,27 @@ describe("the team's runs", () => {
     expect(alone.querySelector("[data-delegates]")).toBeNull();
   });
 
+  it("says a run waits for its delegates, and plain waiting for one a person answers", async () => {
+    runs({
+      [RUNS]: {
+        body: {
+          items: [
+            run("r1", { status: "waiting", waiting_for: "delegates" }),
+            run("r2", { agent: "billing", hub: false, status: "waiting", waiting_for: "approval" }),
+          ],
+        },
+      },
+    });
+    at("/ui/runs");
+
+    const parked = (await screen.findByRole("link", { name: "orchestrator" })).closest(
+      "tr",
+    ) as HTMLElement;
+    expect(parked.querySelector("[data-status]")).toHaveTextContent("waiting for delegates");
+    const asking = screen.getByRole("link", { name: "billing" }).closest("tr") as HTMLElement;
+    expect(asking.querySelector("[data-status]")?.textContent).toBe("waiting");
+  });
+
   it("says how the last day went, from the brain's totals", async () => {
     runs();
     at("/ui/runs");

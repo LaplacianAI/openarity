@@ -25,7 +25,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { cancelRun, followRunEvents, getRun } from "@/api";
-import type { Run, RunEvent } from "@/api/types";
+import type { Run, RunEvent, RunWaitingFor } from "@/api/types";
 import { CopyId } from "@/components/facts";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
@@ -57,8 +57,11 @@ import {
   type Trace,
   type TraceAsk,
   type TraceDecision,
+  type TracePrompt,
+  type TraceReport,
 } from "@/lib/run-trace";
 import { cn } from "@/lib/utils";
+import { statusWord, waitingOn } from "@/lib/waiting";
 
 /* ----------------------------------------------------------------- status */
 
@@ -301,7 +304,7 @@ export function RunView({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold tracking-tight">{run.agent}</h2>
-              <RunStatus status={run.status} pill />
+              <RunStatus status={run.status} word={statusWord(run)} pill />
               {run.hub ? (
                 <span
                   data-hub
@@ -780,71 +783,11 @@ function TraceView({
               </Note>
             );
           case "waiting":
-            return (
-              <Note key={key} kind="waiting">
-                {item.reason === "delegates" ? (
-                  <span className="font-medium text-foreground">
-                    Waiting for its delegates in the background
-                  </span>
-                ) : item.reason === "sandbox" ? (
-                  <span className="font-medium text-foreground">
-                    Waiting for room in the sandbox
-                  </span>
-                ) : item.reason === "question" ? (
-                  <span className="font-medium text-foreground">
-                    Waiting for the person's answer
-                  </span>
-                ) : (
-                  <>
-                    <span className="font-medium text-foreground">Waiting for a person</span>
-                    {item.reason ? `: ${item.reason}` : null}
-                  </>
-                )}
-                {item.said ? (
-                  <span className="mt-0.5 block whitespace-pre-wrap">{item.said}</span>
-                ) : null}
-              </Note>
-            );
+            return <WaitingNote key={key} reason={item.reason} said={item.said} />;
           case "reported":
-            return (
-              <Note key={key} kind="reported">
-                <span className="font-medium text-foreground">
-                  Read {item.report.agent || "a delegate"}'s report
-                </span>
-                , from its work in the background
-                {item.report.runId ? (
-                  <RunLink sessionId={sessionId} runId={item.report.runId}>
-                    Open its run
-                  </RunLink>
-                ) : null}
-              </Note>
-            );
+            return <ReportedNote key={key} report={item.report} sessionId={sessionId} />;
           case "prompted":
-            return (
-              <Note key={key} kind="approval_prompted" warn>
-                <span className="font-medium text-foreground">
-                  {item.prompt.agent || "A delegate"}, in the background, asked a person
-                </span>
-                {item.prompt.tool ? (
-                  <>
-                    {" "}
-                    before calling{" "}
-                    <span className="font-mono text-foreground">{item.prompt.tool}</span>
-                  </>
-                ) : null}
-                {item.prompt.code ? (
-                  <>
-                    , code <span className="font-mono text-foreground">{item.prompt.code}</span>
-                  </>
-                ) : null}
-                <span className="mt-0.5 block">It waits for the answer; this run carries on.</span>
-                {item.prompt.run ? (
-                  <RunLink sessionId={sessionId} runId={item.prompt.run}>
-                    Open its run
-                  </RunLink>
-                ) : null}
-              </Note>
-            );
+            return <PromptedNote key={key} prompt={item.prompt} sessionId={sessionId} />;
           case "sent":
             return (
               <Note key={key} kind="file_sent">
@@ -992,26 +935,102 @@ export function skippedWords(what: string): string {
   }
 }
 
-/** A link to another run of the session, on a note's own line. */
+/** A link to another run of the session: "Open billing's run". */
 function RunLink({
   sessionId,
   runId,
-  children,
+  agent,
+  className,
 }: {
   sessionId: string;
   runId: string;
-  children: ReactNode;
+  /** Whose run it is; a delegate the event did not name is "the delegate". */
+  agent: string;
+  className?: string;
 }) {
   return (
     <Link
       to="/ui/sessions/$sessionId"
       params={{ sessionId }}
       search={{ tab: "runs", run: runId }}
-      className="mt-0.5 flex w-fit items-center gap-1 rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+      className={cn(
+        "inline-flex w-fit items-center gap-1 rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+        className,
+      )}
     >
-      {children}
+      Open {agent || "the delegate"}'s run
       <ChevronRight aria-hidden className="size-3" />
     </Link>
+  );
+}
+
+/** A run stopped until something comes: what for, and what it said about it. */
+function WaitingNote({ reason, said }: { reason: RunWaitingFor | null; said: string }) {
+  const person =
+    reason === "question"
+      ? "the person's answer"
+      : reason === "approval"
+        ? "a person's approval"
+        : "a person";
+  return (
+    <Note kind="waiting">
+      <span className="font-medium text-foreground">Waiting for {waitingOn(reason, person)}</span>
+      {said ? <span className="mt-0.5 block whitespace-pre-wrap">{said}</span> : null}
+    </Note>
+  );
+}
+
+/** A report the run read from a delegate it started in the background. */
+function ReportedNote({ report, sessionId }: { report: TraceReport; sessionId: string }) {
+  return (
+    <Note kind="reported">
+      <span className="font-medium text-foreground">
+        Read {report.agent || "a delegate"}'s report
+      </span>
+      , from its work in the background
+      {report.runId ? (
+        <RunLink
+          sessionId={sessionId}
+          runId={report.runId}
+          agent={report.agent}
+          className="mt-0.5 flex"
+        />
+      ) : null}
+    </Note>
+  );
+}
+
+/**
+ * A request a delegate in the background put to the person through this run.
+ * The delegate waits for the answer; whether this run does is its own note.
+ */
+function PromptedNote({ prompt, sessionId }: { prompt: TracePrompt; sessionId: string }) {
+  return (
+    <Note kind="approval_prompted" warn>
+      <span className="font-medium text-foreground">
+        {prompt.agent || "A delegate"}, in the background, asked a person
+      </span>
+      {prompt.tool ? (
+        <>
+          {" "}
+          before calling <span className="font-mono text-foreground">{prompt.tool}</span>
+        </>
+      ) : null}
+      {prompt.code ? (
+        <>
+          , code <span className="font-mono text-foreground">{prompt.code}</span>
+        </>
+      ) : null}
+      <span className="mt-0.5 block">It waits for the answer.</span>
+      {prompt.runId ? (
+        <RunLink
+          sessionId={sessionId}
+          runId={prompt.runId}
+          agent={prompt.agent}
+          className="mt-0.5 flex"
+        />
+      ) : null}
+    </Note>
   );
 }
 
@@ -1362,15 +1381,12 @@ function DelegateCard({
             </p>
           ) : null}
           {call.delegated ? (
-            <Link
-              to="/ui/sessions/$sessionId"
-              params={{ sessionId }}
-              search={{ tab: "runs", run: call.delegated.runId }}
-              className="inline-flex items-center gap-1 rounded text-xs text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              Open {call.delegated.agent || target}'s run
-              <ChevronRight aria-hidden className="size-3" />
-            </Link>
+            <RunLink
+              sessionId={sessionId}
+              runId={call.delegated.runId}
+              agent={call.delegated.agent || target}
+              className="text-xs"
+            />
           ) : null}
         </div>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

@@ -175,7 +175,7 @@ function runningRun(): { run: Run; events: RunEvent[] } {
  * request its delegate put to the person through it, the root parked for its
  * delegates, then the report read and the answer.
  */
-function backgroundRun(): { run: Run; events: RunEvent[] } {
+function workInTheBackgroundRun(): { run: Run; events: RunEvent[] } {
   const started = new Date(Date.now() - 95_000).toISOString();
   const child = "gallery-billing-run";
   const run: Run = {
@@ -242,7 +242,7 @@ function backgroundRun(): { run: Run; events: RunEvent[] } {
 }
 
 function BackgroundRunDemo() {
-  const [{ run, events }] = useState(backgroundRun);
+  const [{ run, events }] = useState(workInTheBackgroundRun);
   return (
     <div className="max-w-3xl">
       <RunView

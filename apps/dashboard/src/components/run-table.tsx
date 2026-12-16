@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/table";
 import { handedTo } from "@/lib/runs";
 import { cn } from "@/lib/utils";
+import { statusWord } from "@/lib/waiting";
 
 /** Where a run is read: its session's page, on the runs, with this run chosen. */
 export function runLink(run: Run) {
@@ -87,7 +88,7 @@ export function RunTable({ runs, label }: { runs: Run[]; label: string }) {
               <HandedTo run={run} className="mt-0.5" />
             </TableCell>
             <TableCell label="Status">
-              <StatusPill status={run.status} />
+              <StatusPill status={run.status} word={statusWord(run)} />
             </TableCell>
             <TableCell
               label="Asked"

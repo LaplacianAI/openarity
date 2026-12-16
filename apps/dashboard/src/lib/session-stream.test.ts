@@ -488,32 +488,50 @@ const delegated = (child: string, background = true, name = "delegated"): Sessio
 describe("fold: delegates in the background", () => {
   it("marks a run its parent started in the background, before its own start arrives", () => {
     const c = all(frames(started("r1", "hub"), delegated("r2"), started("r2", "billing", "r1")));
-    expect(c.background).toEqual({ r2: true });
+    expect(c.backgroundRuns).toEqual({ r2: true });
     expect(c.runs.r1?.children).toEqual(["r2"]);
   });
-  it("marks none for a delegate held by its parent, another custom frame, or another kind", () => {
-    for (const e of [
-      delegated("r2", false),
-      delegated("r2", true, "reported"),
+  it.each<[string, SessionEvent]>([
+    ["a delegate its parent holds", delegated("r2", false)],
+    ["another custom frame", delegated("r2", true, "reported")],
+    [
+      "another kind named delegated",
       {
         kind: "other",
         name: "delegated",
         data: { run_id: "r2", background: true },
       } as SessionEvent,
+    ],
+    [
+      "a delegated frame whose value is no object",
       { kind: "other", name: "custom", data: { name: "delegated", value: "r2" } } as SessionEvent,
+    ],
+    [
+      "another kind shaped as a custom delegated frame",
       {
         kind: "other",
         name: "a_newer_kind",
         data: { name: "delegated", value: { run_id: "r2", background: true } },
       } as SessionEvent,
-    ]) {
-      expect(all(frames(started("r1", "hub"), e)).background).toEqual({});
-    }
+    ],
+  ])("marks none for %s", (_, e) => {
+    expect(all(frames(started("r1", "hub"), e)).backgroundRuns).toEqual({});
   });
   it("is the same conversation for a frame seen twice", () => {
     const envs = frames(started("r1", "hub"), delegated("r2"));
     const once = all(envs);
     expect(all(envs, once)).toBe(once);
+  });
+});
+
+describe("fold: a wait's reason", () => {
+  it.each([
+    ["delegates", "delegates"],
+    ["approval", "approval"],
+    ["later", null],
+  ] as const)("keeps %s as %s", (reason, want) => {
+    const waits: SessionEvent = { kind: "run_waiting", data: { at, run_id: "r1", reason } };
+    expect(all(frames(started("r1", "hub"), waits)).runs.r1?.waiting?.reason).toBe(want);
   });
 });
 

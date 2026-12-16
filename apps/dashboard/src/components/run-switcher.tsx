@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { statusWord } from "@/lib/waiting";
 
 /** What a run spent, as its row in the list says it. */
 function tokensOf(run: Run): string {
@@ -103,7 +104,7 @@ export function RunSwitcher({
             {chosen ? (
               <>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{chosen.agent}</span>
-                <StatusPill status={chosen.status} />
+                <StatusPill status={chosen.status} word={statusWord(chosen)} />
                 <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
                   <Time iso={chosen.created_at} />
                 </span>
@@ -146,8 +147,13 @@ export function RunSwitcher({
                     {r.agent}
                   </span>
                   <HandedTo run={r} />
+                  {r.background === true ? (
+                    <span data-background className="block text-xs text-muted-foreground">
+                      in the background
+                    </span>
+                  ) : null}
                 </span>
-                <StatusPill status={r.status} />
+                <StatusPill status={r.status} word={statusWord(r)} />
                 <span className="flex basis-full gap-3 text-xs text-muted-foreground tabular-nums">
                   <span>{tokensOf(r)}</span>
                   <Time iso={r.created_at} />
