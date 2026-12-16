@@ -60,10 +60,10 @@ func openTurn(msgs []agent.Message) (open, bool) {
 // calls, then one message with everything the turn's tools attached. That
 // message is the files attached before the suspension, then those after it,
 // each named by its call; a provider takes them in any order.
-func finishTurn(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
+func finishTurn(ctx context.Context, in agent.Input, box toolbox,
 	msgs []agent.Message, o open,
 ) ([]agent.Message, error) {
-	results, attached, err := dispatch(ctx, in, byName, o.calls)
+	results, attached, err := dispatch(ctx, in, box, o.calls)
 
 	out := slices.Concat(msgs[:o.results], results)
 	inCallOrder(out[o.first:], o.asked)

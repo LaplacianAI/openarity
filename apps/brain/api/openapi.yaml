@@ -7464,7 +7464,7 @@ components:
     SessionEventRunWaiting:
       type: object
       description: |
-        The data of a `run_waiting` frame on a session's stream. A run that stopped rather than finishing, for a person's answer to a request (`reason` is `approval`) or to its question (`question`), or for room in the team's sandbox (`sandbox`); `said` is what it said about it, in its own words.
+        The data of a `run_waiting` frame on a session's stream. A run that stopped rather than finishing, for a person's answer to a request (`reason` is `approval`) or to its question (`question`), for room in the team's sandbox (`sandbox`), or for its delegates working in the background (`delegates`); `said` is what it said about it, in its own words.
       required: [reason]
       properties:
         at:
@@ -7475,7 +7475,7 @@ components:
           format: uuid
         reason:
           type: string
-          description: "`approval`, `question` or `sandbox`"
+          description: "`approval`, `question`, `sandbox` or `delegates`"
         said:
           type: string
     SessionEventFileSent:
@@ -7651,7 +7651,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like.
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
       required: [name]
       properties:
         at:
@@ -11418,9 +11418,10 @@ components:
       enum: [queued, running, waiting, succeeded, failed, cancelled]
       description: |
         Where a run stands. `queued` and `running` are live; `waiting` is a
-        run that stopped for a person's answer or for room in the team's
-        sandbox, holding nothing, and carries on when that comes; the other
-        three are final.
+        run that stopped for a person's answer, for room in the team's
+        sandbox, or for its delegates working in the background, holding
+        nothing, and carries on when that comes (`waiting_for` says which);
+        the other three are final.
 
     Run:
       type: object
@@ -11436,6 +11437,8 @@ components:
         - token_budget
         - created_at
         - depth
+        - background
+        - waiting_for
         - hub
         - builder
         - delegates
@@ -11474,6 +11477,20 @@ components:
           type: integer
           format: int32
           description: 0 for a run a person started, one more for each delegation beneath it
+        background:
+          type: boolean
+          description: |
+            Whether the run is a delegate started in the background: its
+            parent's call answered at once, and the parent reads its report
+            as a message later rather than waiting for it.
+        waiting_for:
+          type: string
+          nullable: true
+          enum: [approval, question, sandbox, delegates, null]
+          description: |
+            What a `waiting` run waits for: a person's approval, the person's
+            answer to a question, room in the sandbox, or its delegates
+            working in the background. Null for a run that is not waiting.
         builder:
           type: boolean
           description: Whether the run is the team's builder, which proposes and writes nothing.

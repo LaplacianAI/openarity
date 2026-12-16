@@ -34,7 +34,7 @@ func TestTheTranscriptShowsARequestAndTheRunWaiting(t *testing.T) {
 		"reply k7qm in chat",
 		"`oa approvals approve platform " + approvalIDInStream + "`",
 		"expires 2026-10-21 10:00 UTC",
-		"⏸ waiting for a person to answer",
+		"⏸ waiting for a person's approval",
 		"I need a person to say yes before I delete acme/site.",
 		"◆ approved for the rest of the run by 9c4e1a2b-3d5f-4a6b-8c7d-1e2f3a4b5c6d via cli",
 	} {

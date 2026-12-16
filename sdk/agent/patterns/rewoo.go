@@ -225,7 +225,7 @@ type stepFiles struct {
 // running the plan again makes those steps again.
 func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string, stepFiles, error) {
 	files := stepFiles{byCall: map[string][]agent.Content{}}
-	byName := toolsByName(in.Spec.Tools)
+	box := toolsOf(in.Spec).planned()
 
 	var (
 		b        strings.Builder
@@ -236,10 +236,10 @@ func (l rewoo) execute(ctx context.Context, in agent.Input, plan []step) (string
 	for first := 0; first < len(plan); {
 		last := batchEnd(first, len(plan), func(i int) bool {
 			s := plan[i]
-			return byName[s.Tool].RunsConcurrently(s.Args) && !readsStep(s.Args, first+1, i)
+			return runsConcurrently(box, agent.ToolCall{Name: s.Tool, Arguments: s.Args}) && !readsStep(s.Args, first+1, i)
 		})
 		steps := prepare(plan[first:last], first, evidence)
-		outcomes := runSteps(ctx, in, byName, steps)
+		outcomes := runSteps(ctx, in, box, steps)
 
 		var suspended error
 		for k, s := range steps {
@@ -297,7 +297,7 @@ func prepare(steps []step, first int, evidence []string) []prepared {
 // runSteps runs a batch's steps as one batch of calls and gives each step its
 // outcome, by its index: a step that could not be filled in runs nothing and
 // says nothing, as no call was made, and the reason is its output.
-func runSteps(ctx context.Context, in agent.Input, byName map[string]agent.Tool, steps []prepared) []outcome {
+func runSteps(ctx context.Context, in agent.Input, box toolbox, steps []prepared) []outcome {
 	out := make([]outcome, len(steps))
 	var (
 		calls []agent.ToolCall
@@ -311,7 +311,7 @@ func runSteps(ctx context.Context, in agent.Input, byName map[string]agent.Tool,
 		calls = append(calls, agent.ToolCall{ID: s.id, Name: s.tool, Arguments: s.args})
 		at = append(at, k)
 	}
-	for n, o := range runBatch(ctx, in, byName, calls) {
+	for n, o := range runBatch(ctx, in, box, calls) {
 		out[at[n]] = o
 	}
 	return out
