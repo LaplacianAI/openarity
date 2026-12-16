@@ -143,7 +143,7 @@ func (h *handler) getAttachment(w http.ResponseWriter, r *http.Request) {
 	row, err := h.store.GetAttachmentInSession(r.Context(),
 		db.GetAttachmentInSessionParams{ID: id, SessionID: session.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return
 	}
 	if err != nil {

@@ -1527,6 +1527,200 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /teams/{id}/sessions/{sessionID}/apps/{ref}/page:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: sessionID
+        in: path
+        required: true
+        description: The conversation
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/AppRef"
+    get:
+      operationId: getSessionAppPage
+      tags: [sessions]
+      summary: The page an app event names
+      description: |
+        An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
+        read it from its server, kept by its SHA-256: the same page however
+        often it is asked for, and after the server's changes. With it, what
+        the page asked to reach (`_meta.ui.csp`) when its event was written,
+        a request a client allows only as far as its own rules do.
+
+        Visible where the conversation is, while the server's apps are on:
+        a server deleted or its apps turned off shows no page. The `ETag` is
+        the page's hash; a request whose `If-None-Match` names it, weak or
+        strong, in a list, or `*`, answers 304 while the page is kept. A page
+        no event has named, kept or read, for about 30 days is deleted: it
+        answers 404 then, ETag or not, and its app shows the call's words
+        alone.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The ETag of the page the client has.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The page
+          headers:
+            ETag:
+              description: The page's SHA-256, quoted.
+              schema:
+                type: string
+            Cache-Control:
+              description: "`private, no-cache`: kept, and asked for again each time."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppPage"
+        "304":
+          description: The client has the page, and it is still kept.
+          headers:
+            ETag:
+              description: The page's SHA-256, quoted.
+              schema:
+                type: string
+            Cache-Control:
+              description: "`private, no-cache`: kept, and asked for again each time."
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/sessions/{sessionID}/apps/{ref}/calls:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: sessionID
+        in: path
+        required: true
+        description: The conversation
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/AppRef"
+    post:
+      operationId: callSessionApp
+      tags: [sessions]
+      summary: Call a tool for an app's page
+      description: |
+        A call an MCP App's page asks for (`tools/call`), made by the brain
+        on a connection of its own to the app's server, for the person the
+        conversation is with. Requires `run:write`, and the caller must be
+        that person, in a conversation of theirs on the dashboard: anyone
+        else who reads the conversation sees the app and may not act
+        through it.
+
+        Only a tool of the app's own server that it offers to pages (its
+        `_meta.ui.visibility` holds `app`, or says nothing), on a server
+        whose apps are on. The team's approval rules apply as they would to
+        a run's call: a tool they deny is refused, and one they want someone
+        else to approve cannot be called from a page.
+
+        The first call of a tool in the conversation answers 409
+        `consent_required`: the client asks the person, then calls again
+        with `consent`. `conversation` keeps the yes for the rest of the
+        conversation; `once` is this call alone. A tool the team's rules ask
+        about every time answers 409 until a call carries `consent`, and no
+        yes is kept.
+
+        The dashboard builds this request, never the page: a page's message
+        names the tool and its arguments, and `consent` is the answer to the
+        dashboard's own question, which a page's message never carries.
+
+        A conversation's apps may make 20 calls at once, then one a second,
+        with 4 in progress at most; past that a call answers 429, before
+        the app, its server or its tool are read. The pace is kept by each
+        process serving the API, so with several a conversation may go a
+        little faster.
+
+        A call's window is 5 minutes 30 seconds: its server started and
+        reached, then its tool called, all within it. The answer is held
+        open that long, and a client should not give up on it sooner.
+
+        Every call made is an `app_called` event on the conversation's
+        stream, and is answered even when it could not be recorded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppCallRequest"
+      responses:
+        "200":
+          description: |
+            The server's `CallToolResult`, as it sent it: its own error
+            included, with `isError` true.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: |
+            The caller is not the conversation's person; or the server's apps
+            are off, the tool is not offered to pages, or the team's rules
+            deny it or want someone else to approve it. The sentence says
+            which.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["this server's apps are turned off"]
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            `consent_required`: the person has not said yes to this tool;
+            ask, then call again with `consent`. Or the conversation is not
+            one on the dashboard.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["consent_required"]
+        "429":
+          description: |
+            The conversation's apps are calling too often, or have 4 calls in
+            progress; wait as `Retry-After` says. Nothing was read or called.
+            With 4 in progress it says 1 second: a place frees when one of
+            them ends, which may take up to the call's window.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+          content:
+            text/plain:
+              schema:
+                type: string
+        "502":
+          description: |
+            The server did not answer the call within its window, or could
+            not be reached or started. It is normally recorded as a failed
+            `app_called`. Reaching the server past its first 30 seconds
+            comes out of the tool's time, so a tool cut off at the end may
+            still be finished by its server: calling again may make it
+            twice.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the server did not answer the call"]
+
   /teams/{id}/sessions/{sessionID}/feedback:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -5243,6 +5437,46 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /teams/{id}/mcp-servers/{serverID}/apps:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/ServerID"
+    put:
+      operationId: setMCPServerApps
+      tags: [mcp-servers]
+      summary: Turn a server's apps on or off
+      description: |
+        Requires `team:settings` in this team, not `tool:write`: an app's
+        page is code the server's author wrote, framed beside the dashboard.
+        Off, as every server starts, no tool's page is read, and an app
+        already shown refuses its calls. Nothing else about the server
+        changes, and it is not discovered again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apps]
+              properties:
+                apps:
+                  type: boolean
+      responses:
+        "200":
+          description: Saved, the server as it now is
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MCPServer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /teams/{id}/mcp-servers/{serverID}/oauth:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -5615,6 +5849,14 @@ components:
         type: string
         format: uuid
 
+    AppRef:
+      name: ref
+      in: path
+      required: true
+      description: The app, as its `app` event names it, `<run id>:<seq>`.
+      schema:
+        type: string
+        pattern: "^[0-9a-f-]{36}:[1-9][0-9]*$"
     ServerID:
       name: serverID
       in: path
@@ -5900,6 +6142,14 @@ components:
             client sends the one it already holds in its own environment.
         oidc:
           $ref: "#/components/schemas/OIDCConfig"
+        apps_origin:
+          type: string
+          description: |
+            The origin the dashboard frames MCP Apps' pages from, a host of
+            its own that serves the apps' proxy page at `/proxy` and nothing
+            else. Absent when apps are off, and a tool's words stand in for
+            its page.
+          examples: ["https://apps.openarity.example.com"]
 
     OIDCConfig:
       type: object
@@ -7214,7 +7464,7 @@ components:
     SessionEventRunWaiting:
       type: object
       description: |
-        The data of a `run_waiting` frame on a session's stream. A run that stopped rather than finishing, for a person's answer to a request (`reason` is `approval`) or to its question (`question`), or for room in the team's sandbox (`sandbox`); `said` is what it said about it, in its own words.
+        The data of a `run_waiting` frame on a session's stream. A run that stopped rather than finishing, for a person's answer to a request (`reason` is `approval`) or to its question (`question`), for room in the team's sandbox (`sandbox`), or for its delegates working in the background (`delegates`); `said` is what it said about it, in its own words.
       required: [reason]
       properties:
         at:
@@ -7225,7 +7475,7 @@ components:
           format: uuid
         reason:
           type: string
-          description: "`approval`, `question` or `sandbox`"
+          description: "`approval`, `question`, `sandbox` or `delegates`"
         said:
           type: string
     SessionEventFileSent:
@@ -7401,7 +7651,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like.
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
       required: [name]
       properties:
         at:
@@ -7679,6 +7929,43 @@ components:
           type: string
           description: Absent on the last page
 
+    AppPage:
+      type: object
+      required: [page, html]
+      properties:
+        page:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The page's SHA-256, as the app event names it.
+        html:
+          type: string
+          description: The page, `text/html;profile=mcp-app`, 2 MB at most.
+        csp:
+          type: object
+          additionalProperties: true
+          description: |
+            What the page asked to reach (`_meta.ui.csp`) when its event was
+            written, as it asked: a request, not a grant. Absent when it
+            asked for nothing, or for more than 64 KiB.
+
+    AppCallRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+          description: The tool, as its server names it.
+        arguments:
+          type: object
+          additionalProperties: true
+        consent:
+          type: string
+          enum: [once, conversation]
+          description: |
+            The person's yes, to the dashboard's own question. Absent until
+            they have said it; never taken from a page's message.
+
     MCPServer:
       type: object
       required: [id, team_id, name, env, auth_kind, bare, created_at, updated_at]
@@ -7761,6 +8048,9 @@ components:
         trust_hints:
           type: boolean
           description: Whether the server's own read-only and destructive hints are believed when a call is classed for approval. Set with the trust-hints route.
+        apps:
+          type: boolean
+          description: Whether the server's tools may show their own pages (MCP Apps) on the dashboard. Off until set with the apps route.
         discovered_at:
           type: string
           format: date-time
@@ -11128,9 +11418,10 @@ components:
       enum: [queued, running, waiting, succeeded, failed, cancelled]
       description: |
         Where a run stands. `queued` and `running` are live; `waiting` is a
-        run that stopped for a person's answer or for room in the team's
-        sandbox, holding nothing, and carries on when that comes; the other
-        three are final.
+        run that stopped for a person's answer, for room in the team's
+        sandbox, or for its delegates working in the background, holding
+        nothing, and carries on when that comes (`waiting_for` says which);
+        the other three are final.
 
     Run:
       type: object
@@ -11146,6 +11437,8 @@ components:
         - token_budget
         - created_at
         - depth
+        - background
+        - waiting_for
         - hub
         - builder
         - delegates
@@ -11184,6 +11477,20 @@ components:
           type: integer
           format: int32
           description: 0 for a run a person started, one more for each delegation beneath it
+        background:
+          type: boolean
+          description: |
+            Whether the run is a delegate started in the background: its
+            parent's call answered at once, and the parent reads its report
+            as a message later rather than waiting for it.
+        waiting_for:
+          type: string
+          nullable: true
+          enum: [approval, question, sandbox, delegates, null]
+          description: |
+            What a `waiting` run waits for: a person's approval, the person's
+            answer to a question, room in the sandbox, or its delegates
+            working in the background. Null for a run that is not waiting.
         builder:
           type: boolean
           description: Whether the run is the team's builder, which proposes and writes nothing.

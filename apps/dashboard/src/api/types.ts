@@ -318,6 +318,9 @@ export type Attachment = {
 
 export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
 
+/** What a waiting run waits for: a person's approval or answer, room in the sandbox, or its delegates. */
+export type RunWaitingFor = "approval" | "question" | "sandbox" | "delegates";
+
 /** GET /teams/{id}/runs and GET /teams/{id}/sessions/{sessionID}/runs, newest first. */
 export type Run = {
   id: string;
@@ -344,6 +347,16 @@ export type Run = {
   parent_run_id: string | null;
   /** 0 for a run a person started, one more for each delegation beneath it. */
   depth: number;
+  /**
+   * A delegate whose parent's call was answered at once, which works on
+   * alone. Optional: a brain from before the field sends none.
+   */
+  background?: boolean;
+  /**
+   * What a waiting run waits for; null for one not waiting. Optional: a
+   * brain from before the field sends none.
+   */
+  waiting_for?: RunWaitingFor | null;
   /** Started for the team rather than for an agent: its agent is the team's hub. */
   hub: boolean;
   /** The team's builder, which proposes blueprints and writes nothing. Optional: older brains send none. */

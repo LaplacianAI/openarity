@@ -27,6 +27,10 @@ type Store interface {
 	DashboardChannel(ctx context.Context, teamID uuid.UUID) (db.Channel, error)
 	GetMessageByExternalID(ctx context.Context, arg db.GetMessageByExternalIDParams) (db.Message, error)
 	ListSessionEvents(ctx context.Context, arg db.ListSessionEventsParams) ([]db.ListSessionEventsRow, error)
+	GetAppEvent(ctx context.Context, arg db.GetAppEventParams) (db.GetAppEventRow, error)
+	GetAppPage(ctx context.Context, arg db.GetAppPageParams) (string, error)
+	TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) (bool, error)
+	GetMCPServer(ctx context.Context, id uuid.UUID) (db.McpServer, error)
 }
 
 const readEveryConversation = authz.Action("session:read_all")
@@ -53,13 +57,15 @@ type handler struct {
 	objects Objects
 	inbox   Deliverer
 	files   Files
+	// apps makes an app's calls; nil, and its route is not found.
+	apps AppCalls
 	// skips keeps an event too long to send from being logged by every
 	// client that passes it over.
 	skips loggedSkips
 }
 
-func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Deliverer, files Files) *api.Router {
-	h := &handler{logger: logger, store: s, authz: a, objects: o, inbox: inbox, files: files}
+func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Deliverer, files Files, apps AppCalls) *api.Router {
+	h := &handler{logger: logger, store: s, authz: a, objects: o, inbox: inbox, files: files, apps: apps}
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/channels/{channelID}/sessions", h.listByChannel)
@@ -69,6 +75,8 @@ func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Delive
 	r.Get("/{id}/sessions/{sessionID}/messages", h.listMessages)
 	r.Post("/{id}/sessions/{sessionID}/messages", h.sendMessage)
 	r.Get("/{id}/sessions/{sessionID}/events", h.events)
+	r.Get("/{id}/sessions/{sessionID}/apps/{ref}/page", h.appPage)
+	r.Post("/{id}/sessions/{sessionID}/apps/{ref}/calls", h.appCall)
 
 	r.Get("/{id}/sessions/{sessionID}/attachments", h.listAttachments)
 	r.Get("/{id}/sessions/{sessionID}/attachments/{attachmentID}", h.getAttachment)
@@ -273,7 +281,7 @@ func (h *handler) owned(
 
 	owner, err := teamOf(id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return uuid.Nil, false
 	}
 	if err != nil {
@@ -282,7 +290,7 @@ func (h *handler) owned(
 	}
 
 	if owner != teamID {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return uuid.Nil, false
 	}
 
@@ -384,7 +392,7 @@ func (h *handler) visible(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 
 	row, err := h.store.GetSession(r.Context(), id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return db.Session{}, false
 	}
 	if err != nil {
@@ -393,14 +401,14 @@ func (h *handler) visible(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 	}
 
 	if row.TeamID != teamID {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return db.Session{}, false
 	}
 
 	if row.Kind == "direct" &&
 		(row.UserID == nil || *row.UserID != u.ID) &&
 		!h.moderates(r, u, teamID) {
-		http.Error(w, "not found", http.StatusNotFound)
+		notFound(w)
 		return db.Session{}, false
 	}
 
@@ -415,4 +423,10 @@ func (h *handler) moderates(r *http.Request, u *auth.User, teamID uuid.UUID) boo
 		return false
 	}
 	return ok
+}
+
+// notFound is the package's 404: the same words whatever was not found, as
+// what is hidden is not told from what is missing.
+func notFound(w http.ResponseWriter) {
+	http.Error(w, "not found", http.StatusNotFound)
 }

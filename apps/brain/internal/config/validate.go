@@ -39,21 +39,28 @@ func checkHostPort(field, v string) error {
 }
 
 func checkURL(field, v string, schemes ...string) error {
-	url, err := url.Parse(v)
+	_, err := parseURL(field, v, schemes...)
+	return err
+}
+
+// parseURL is checkURL that keeps what it parsed, for a check that looks
+// further.
+func parseURL(field, v string, schemes ...string) (*url.URL, error) {
+	u, err := url.Parse(v)
 	if err != nil {
-		return fmt.Errorf("%s cannot be parsed as a URL — a password holding / ? # @ : or %% has to be "+
+		return nil, fmt.Errorf("%s cannot be parsed as a URL — a password holding / ? # @ : or %% has to be "+
 			"percent-encoded; the value is not repeated here, in case it carries one", field)
 	}
-	if url.Scheme == "" {
-		return fmt.Errorf("%s must have a scheme", field)
+	if u.Scheme == "" {
+		return nil, fmt.Errorf("%s must have a scheme", field)
 	}
-	if url.Host == "" {
-		return fmt.Errorf("%s must have a host", field)
+	if u.Host == "" {
+		return nil, fmt.Errorf("%s must have a host", field)
 	}
-	if !slices.Contains(schemes, url.Scheme) {
-		return fmt.Errorf("%s must have one of the following schemes: %v", field, schemes)
+	if !slices.Contains(schemes, u.Scheme) {
+		return nil, fmt.Errorf("%s must have one of the following schemes: %v", field, schemes)
 	}
-	return nil
+	return u, nil
 }
 
 // checkWebhookPublicURL allows the setting to be empty, which means the brain
@@ -64,10 +71,10 @@ func checkWebhookPublicURL(v string, env Environment) error {
 	if v == "" {
 		return nil
 	}
-	if err := checkURL("WEBHOOK_PUBLIC_URL", v, httpSchemes...); err != nil {
+	u, err := parseURL("WEBHOOK_PUBLIC_URL", v, httpSchemes...)
+	if err != nil {
 		return err
 	}
-	u, _ := url.Parse(v) // checkURL has just parsed it
 	switch {
 	case u.User != nil:
 		return errors.New("WEBHOOK_PUBLIC_URL holds a user or password, and every client is given it — take them out")
@@ -87,19 +94,99 @@ func checkPublicURL(v string) error {
 	if v == "" {
 		return nil
 	}
-	if err := checkURL("PUBLIC_URL", v, httpSchemes...); err != nil {
+	u, err := ParseOrigin(PublicURLSetting, v)
+	if err != nil {
 		return err
 	}
-	u, _ := url.Parse(v) // checkURL has just parsed it
-	switch {
-	case u.User != nil:
-		return errors.New("PUBLIC_URL holds a user or password, and every authorization server is given it — take them out")
-	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Trim(u.Path, "/") != "":
-		return errors.New("PUBLIC_URL is the dashboard's origin, such as https://openarity.example.com, so it has no path, query or fragment")
-	case u.Scheme != "https" && !loopback(u.Hostname()):
-		return errors.New("PUBLIC_URL must be https, or http to localhost: an authorization server refuses to send a browser anywhere else")
+	if u.Scheme != "https" && !loopback(u.Hostname()) {
+		return errors.New(PublicURLSetting + " must be https, or http to localhost: an authorization server refuses to send a browser anywhere else")
 	}
 	return nil
+}
+
+// checkAppsOrigin allows the setting to be empty, which turns apps off, and
+// returns it as a browser names it (ParseOrigin).
+// When set it is an origin, https or http to a loopback host as the
+// dashboard's is, on a host name of its own: the brain tells the apps host
+// from the dashboard's by the name alone, and an app's page on the
+// dashboard's origin could read its token. It frames only the dashboard,
+// so PUBLIC_URL must be set too.
+func checkAppsOrigin(apps, public string) (string, error) {
+	if apps == "" {
+		return "", nil
+	}
+	u, err := ParseOrigin(AppsOriginSetting, apps)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case strings.Contains(u.Hostname(), ":"):
+		return "", errors.New(AppsOriginSetting + " is an IPv6 address — use a name, or 127.0.0.1 locally")
+	case u.Scheme != "https" && !loopback(u.Hostname()):
+		return "", errors.New(AppsOriginSetting + " must be https, or http to localhost, as the dashboard's address is")
+	case public == "":
+		return "", errors.New(AppsOriginSetting + " needs " + PublicURLSetting + ": the apps host lets only the dashboard frame it, and that is its address")
+	}
+	// A PUBLIC_URL that does not parse is its own check's to report.
+	if d, err := url.Parse(public); err == nil && strings.EqualFold(d.Hostname(), u.Hostname()) {
+		return "", errors.New(AppsOriginSetting + " must have a host name of its own, not " + PublicURLSetting + "'s: " +
+			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)")
+	}
+	return u.String(), nil
+}
+
+// checkOrigin refuses, in field's name and never repeating it, a u that is
+// more than an origin (a user, a path, a query or a fragment), or whose
+// host a browser would name otherwise, so that the origin built from it
+// compares equal to a page's: no host at all (as in https://:443), one
+// ending in a dot, or one not in ASCII.
+func checkOrigin(field string, u *url.URL) error {
+	switch h := u.Hostname(); {
+	case h == "":
+		return fmt.Errorf("%s has no host name", field)
+	case strings.HasSuffix(h, "."):
+		return fmt.Errorf("%s's host ends in a dot — take it out: a browser names the host without one", field)
+	case strings.ContainsFunc(h, func(r rune) bool { return r > unicode.MaxASCII }):
+		return fmt.Errorf("%s's host is not ASCII — write it as a browser sends it, in punycode (xn--…)", field)
+	case u.User != nil:
+		return fmt.Errorf("%s holds a user or password, which every browser and server given the origin would see — take them out", field)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
+		return fmt.Errorf("%s is an origin, a scheme and a host (and a port) alone, so it has no path, query or fragment", field)
+	}
+	return nil
+}
+
+// ParseOrigin is v, the http or https origin of the setting named field,
+// as a browser writes it: host in lowercase, no default port, nothing
+// after. A page's origin is compared with its String exactly, so
+// https://Openarity.example.com:443 must read https://openarity.example.com.
+// It holds v to what Validate holds every origin to (checkOrigin), so an
+// error is complete, in field's name, and never repeats v; what one setting
+// alone refuses (APPS_ORIGIN an IPv6 address, say) stays Validate's.
+func ParseOrigin(field, v string) (*url.URL, error) {
+	u, err := parseURL(field, v, httpSchemes...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkOrigin(field, u); err != nil {
+		return nil, err
+	}
+	return originOf(u), nil
+}
+
+// originOf is u's origin as a browser writes it; url.Parse has already
+// lowercased its scheme.
+func originOf(u *url.URL) *url.URL {
+	scheme, host, port := u.Scheme, strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return &url.URL{Scheme: scheme, Host: host}
 }
 
 func loopback(host string) bool {
@@ -204,6 +291,15 @@ func (c *Config) Validate() error {
 
 	if err := checkPublicURL(c.PublicURL); err != nil {
 		errs = append(errs, err)
+	}
+
+	// Validate rewrites AppsOrigin as a browser names it, from the parse
+	// that checked it: the dashboard compares a frame's messages with it
+	// exactly, and authconfig and the apps host take it as written.
+	if apps, err := checkAppsOrigin(c.AppsOrigin, c.PublicURL); err != nil {
+		errs = append(errs, err)
+	} else {
+		c.AppsOrigin = apps
 	}
 
 	if err := checkURL("POSTGRES_DSN", c.PostgresDSN, postgresSchemes...); err != nil {

@@ -137,10 +137,12 @@ LEFT JOIN mcp_oauth_connections c ON c.server_id = s.id
 WHERE s.team_id = sqlc.arg(team_id) AND s.id = ANY (sqlc.arg(ids)::uuid[])
 ORDER BY s.name;
 
+-- As ListGrantedMCPTools reads them: a tool only an app may call is left out.
 -- name: ListCandidateMCPTools :many
-SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations
+SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource
 FROM mcp_tools t
 WHERE t.mcp_server_id = ANY (sqlc.arg(ids)::uuid[])
+  AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY t.mcp_server_id, t.name;
 
 -- Where a run began in its conversation: what a replay of it may read of

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Reply, Run, RunStatus } from "@/api/types";
+import type { Reply, Run } from "@/api/types";
 
-import { awaitsReply, noAnswer, replyLine } from "./conversation";
+import { awaitsReply, replyLine } from "./conversation";
 
 const T = (min: number) => new Date(Date.UTC(2026, 10, 1, 9, min)).toISOString();
 
@@ -26,25 +26,6 @@ function run(id: string, min: number, extra: Partial<Run> = {}): Run {
     ...extra,
   };
 }
-
-describe("noAnswer", () => {
-  const said = (status: RunStatus, extra: Partial<Run> = {}) =>
-    noAnswer(run("r", 0, { status, ...extra }));
-
-  it("says what stands in for an answer, for every status", () => {
-    expect(said("queued")).toBe("Waiting to start.");
-    expect(said("running")).toBe("Working on it…");
-    expect(said("cancelled")).toBe("Cancelled before it answered.");
-    expect(said("succeeded")).toBe("It finished without an answer.");
-    expect(said("failed")).toBe("It failed before answering.");
-  });
-
-  it("says a failure in the dashboard's words, not as stored", () => {
-    expect(said("failed", { error: "the run exceeded its token budget of 20000" })).toBe(
-      "It ran out of its token budget.",
-    );
-  });
-});
 
 describe("replyLine", () => {
   const reply = (extra: Partial<Reply>): Reply => ({

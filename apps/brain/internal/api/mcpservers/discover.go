@@ -226,10 +226,17 @@ func record(ctx context.Context, q Queries, row db.McpServer, tools []discovery.
 	names := make([]string, len(tools))
 	for i, t := range tools {
 		names[i] = t.Name
-		err := q.UpsertMCPTool(ctx, db.UpsertMCPToolParams{
+		p := db.UpsertMCPToolParams{
 			McpServerID: row.ID, TeamID: row.TeamID, Name: t.Name,
 			Description: t.Description, InputSchema: t.InputSchema, Annotations: t.Annotations,
-		})
+		}
+		if t.UI != nil {
+			if t.UI.ResourceURI != "" {
+				p.UiResource = &t.UI.ResourceURI
+			}
+			p.UiVisibility = t.UI.Visibility
+		}
+		err := q.UpsertMCPTool(ctx, p)
 		if err != nil {
 			return err
 		}

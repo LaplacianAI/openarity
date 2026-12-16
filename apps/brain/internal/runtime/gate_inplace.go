@@ -185,10 +185,14 @@ func (w *waitInPlace) giveUp(ctx context.Context, id, team uuid.UUID) {
 
 // approvalPromptedPayload is the event on the root that a background run's
 // prompt is sent for: a conversation's replies are named by an event of the
-// root that answers it.
+// root that answers it. Who asks, for what, and the code that answers it in
+// a chat ride with it, so a client says so without looking the request up.
 type approvalPromptedPayload struct {
 	ApprovalID uuid.UUID `json:"approval_id"`
 	Run        uuid.UUID `json:"run"`
+	Agent      string    `json:"agent"`
+	Tool       string    `json:"tool"`
+	Code       string    `json:"code"`
 }
 
 // promptInPlace sends a background run's request to its conversation now,
@@ -206,7 +210,9 @@ func (e *Executor) promptInPlace(ctx context.Context, run db.Run, a db.Approval)
 		if _, err := q.LockRunSession(ctx, root); err != nil {
 			return fmt.Errorf("lock the session of run %s: %w", root, err)
 		}
-		payload, err := json.Marshal(approvalPromptedPayload{ApprovalID: a.ID, Run: run.ID})
+		payload, err := json.Marshal(approvalPromptedPayload{
+			ApprovalID: a.ID, Run: run.ID, Agent: run.AgentName, Tool: a.Tool, Code: a.Code,
+		})
 		if err != nil {
 			return fmt.Errorf("encode the prompt's event: %w", err)
 		}

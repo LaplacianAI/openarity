@@ -637,9 +637,12 @@ SELECT id, agent_id, agent_name, parent_tool_call, input, status, output, error,
        finished_at::timestamptz AS finished_at, told_at::timestamptz AS told_at
 FROM taken ORDER BY finished_at, id;
 
--- Reports taken and then not passed on, given back to be taken again.
+-- Reports taken and then not passed on, given back to be taken again: only
+-- parent_id's own, and only those it took.
 -- name: UntellReports :exec
-UPDATE runs SET told_at = NULL WHERE id = ANY(sqlc.arg('ids')::uuid[]) AND background;
+UPDATE runs SET told_at = NULL
+WHERE parent_run_id = sqlc.arg('parent_id')::uuid AND id = ANY(sqlc.arg('ids')::uuid[])
+  AND background;
 
 -- Runs parked for their background children that nothing else will wake:
 --   1. one has finished with its report untold, as when the process died
@@ -649,8 +652,8 @@ UPDATE runs SET told_at = NULL WHERE id = ANY(sqlc.arg('ids')::uuid[]) AND backg
 --   3. one has stopped beating for stale_seconds, its worker gone.
 -- A child waiting (for sandbox room) is unfinished and beats no more, and
 -- that wait's wake wakes the root. The sweep wakes each, and its resume reads
--- the reports or carries the child on; a run woken meanwhile is
--- pgx.ErrNoRows from WakeForReport, and fine.
+-- the reports or carries the child on; a run woken meanwhile is not woken
+-- again (Queries.WakeParked's ok is false), and fine.
 -- name: ListParkedWithLostDelegates :many
 SELECT p.id FROM runs p
 WHERE p.status = 'waiting' AND p.waiting_for = 'delegates'

@@ -1117,8 +1117,8 @@ ORDER BY p.id
 //
 // A child waiting (for sandbox room) is unfinished and beats no more, and
 // that wait's wake wakes the root. The sweep wakes each, and its resume reads
-// the reports or carries the child on; a run woken meanwhile is
-// pgx.ErrNoRows from WakeForReport, and fine.
+// the reports or carries the child on; a run woken meanwhile is not woken
+// again (Queries.WakeParked's ok is false), and fine.
 func (q *Queries) ListParkedWithLostDelegates(ctx context.Context, staleSeconds float64) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listParkedWithLostDelegates, staleSeconds)
 	if err != nil {
@@ -2368,12 +2368,20 @@ func (q *Queries) UnreadSteers(ctx context.Context, arg UnreadSteersParams) ([]U
 }
 
 const untellReports = `-- name: UntellReports :exec
-UPDATE runs SET told_at = NULL WHERE id = ANY($1::uuid[]) AND background
+UPDATE runs SET told_at = NULL
+WHERE parent_run_id = $1::uuid AND id = ANY($2::uuid[])
+  AND background
 `
 
-// Reports taken and then not passed on, given back to be taken again.
-func (q *Queries) UntellReports(ctx context.Context, ids []uuid.UUID) error {
-	_, err := q.db.Exec(ctx, untellReports, ids)
+type UntellReportsParams struct {
+	ParentID uuid.UUID
+	Ids      []uuid.UUID
+}
+
+// Reports taken and then not passed on, given back to be taken again: only
+// parent_id's own, and only those it took.
+func (q *Queries) UntellReports(ctx context.Context, arg UntellReportsParams) error {
+	_, err := q.db.Exec(ctx, untellReports, arg.ParentID, arg.Ids)
 	return err
 }
 

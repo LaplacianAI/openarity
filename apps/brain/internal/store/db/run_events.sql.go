@@ -213,6 +213,40 @@ func (q *Queries) ListTreeEventsTail(ctx context.Context, arg ListTreeEventsTail
 	return items, nil
 }
 
+const reportedAlready = `-- name: ReportedAlready :many
+SELECT DISTINCT (payload->>'run_id')::uuid AS child
+FROM run_events
+WHERE run_id = $1::uuid AND kind = 'reported'
+  AND payload->>'run_id' = ANY($2::text[])
+`
+
+type ReportedAlreadyParams struct {
+	RunID    uuid.UUID
+	Children []string
+}
+
+// Which of these background delegates' reports run_id has a reported event
+// for already: a report given back and taken again is recorded once.
+func (q *Queries) ReportedAlready(ctx context.Context, arg ReportedAlreadyParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, reportedAlready, arg.RunID, arg.Children)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var child uuid.UUID
+		if err := rows.Scan(&child); err != nil {
+			return nil, err
+		}
+		items = append(items, child)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const runCalledOtherThan = `-- name: RunCalledOtherThan :one
 SELECT EXISTS (
     SELECT 1 FROM run_events

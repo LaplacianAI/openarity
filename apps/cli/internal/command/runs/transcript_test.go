@@ -612,7 +612,7 @@ func TestAWriteThatFailsStopsTheTranscript(t *testing.T) {
 	if err := shown.event(f, payload{Agent: "a"}); err == nil || err.Error() != "the pipe is closed" {
 		t.Errorf("event = %v, want the write's error", err)
 	}
-	if err := shown.finish("cancelled", "", nil, ""); err == nil {
+	if err := shown.finish("cancelled", "", "", nil, ""); err == nil {
 		t.Error("finish wrote into a closed pipe without an error")
 	}
 }

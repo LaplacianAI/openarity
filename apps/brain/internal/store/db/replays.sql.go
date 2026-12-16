@@ -267,7 +267,7 @@ func (q *Queries) InsertReplay(ctx context.Context, arg InsertReplayParams) erro
 }
 
 const listCandidateMCPServers = `-- name: ListCandidateMCPServers :many
-SELECT s.id, s.team_id, s.name, s.url, s.command, s.env, s.auth_secret_ref, s.bare, s.discovered_at, s.created_at, s.updated_at, s.last_discovery_error, s.last_discovery_at, s.auth_kind, s.oauth_client_id, s.oauth_client_secret_ref, s.oauth_scopes, s.vars, s.egress, s.trust_hints, c.status AS oauth_status
+SELECT s.id, s.team_id, s.name, s.url, s.command, s.env, s.auth_secret_ref, s.bare, s.discovered_at, s.created_at, s.updated_at, s.last_discovery_error, s.last_discovery_at, s.auth_kind, s.oauth_client_id, s.oauth_client_secret_ref, s.oauth_scopes, s.vars, s.egress, s.trust_hints, s.apps, c.status AS oauth_status
 FROM mcp_servers s
 LEFT JOIN mcp_oauth_connections c ON c.server_id = s.id
 WHERE s.team_id = $1 AND s.id = ANY ($2::uuid[])
@@ -316,6 +316,7 @@ func (q *Queries) ListCandidateMCPServers(ctx context.Context, arg ListCandidate
 			&i.McpServer.Vars,
 			&i.McpServer.Egress,
 			&i.McpServer.TrustHints,
+			&i.McpServer.Apps,
 			&i.OauthStatus,
 		); err != nil {
 			return nil, err
@@ -329,9 +330,10 @@ func (q *Queries) ListCandidateMCPServers(ctx context.Context, arg ListCandidate
 }
 
 const listCandidateMCPTools = `-- name: ListCandidateMCPTools :many
-SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations
+SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource
 FROM mcp_tools t
 WHERE t.mcp_server_id = ANY ($1::uuid[])
+  AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY t.mcp_server_id, t.name
 `
 
@@ -342,8 +344,10 @@ type ListCandidateMCPToolsRow struct {
 	Description string
 	InputSchema []byte
 	Annotations []byte
+	UiResource  *string
 }
 
+// As ListGrantedMCPTools reads them: a tool only an app may call is left out.
 func (q *Queries) ListCandidateMCPTools(ctx context.Context, ids []uuid.UUID) ([]ListCandidateMCPToolsRow, error) {
 	rows, err := q.db.Query(ctx, listCandidateMCPTools, ids)
 	if err != nil {
@@ -360,6 +364,7 @@ func (q *Queries) ListCandidateMCPTools(ctx context.Context, ids []uuid.UUID) ([
 			&i.Description,
 			&i.InputSchema,
 			&i.Annotations,
+			&i.UiResource,
 		); err != nil {
 			return nil, err
 		}
