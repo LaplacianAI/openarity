@@ -89,7 +89,7 @@ export function RunTable({ runs, label }: { runs: Run[]; label: string }) {
               {run.background === true ? <InBackground className="mt-0.5 block" /> : null}
             </TableCell>
             <TableCell label="Status">
-              <StatusPill status={run.status} word={runStatusWord(run)} />
+              <StatusPill status={run.status} word={runStatusWord(run.status, run.waiting_for)} />
             </TableCell>
             <TableCell
               label="Asked"

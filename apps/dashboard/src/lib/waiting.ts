@@ -2,19 +2,25 @@
  * What a waiting run waits for, in the words every part of the dashboard
  * says it in: the trace, the conversation, a run's status beside its name.
  */
-import type { Run, RunWaitingFor } from "@/api/types";
+import type { RunWaitingFor } from "@/api/types";
+
+const WAITING = "waiting";
 
 /**
  * Each reason, once: what follows "Waiting for " for a wait no person
- * answers (null for one a person does, worded where it is read), and the
- * status word beside a run's name. A new reason does not compile until it is
- * here.
+ * answers (null for one a person does, worded where it is read), the status
+ * word beside a run's name, and whether a message left for the run wakes it
+ * at once. A new reason does not compile until it is here.
  */
-const WAITS: Record<RunWaitingFor, { on: string | null; word: string }> = {
-  approval: { on: null, word: "waiting" },
-  question: { on: null, word: "waiting" },
-  sandbox: { on: "room in the sandbox", word: "waiting for the sandbox" },
-  delegates: { on: "its delegates in the background", word: "waiting for delegates" },
+const WAITS: Record<RunWaitingFor, { on: string | null; word: string; woken: boolean }> = {
+  approval: { on: null, word: WAITING, woken: false },
+  question: { on: null, word: WAITING, woken: false },
+  sandbox: { on: "room in the sandbox", word: "waiting for the sandbox", woken: false },
+  delegates: {
+    on: "its delegates in the background",
+    word: "waiting for delegates",
+    woken: true,
+  },
 };
 
 /** A wait's reason as the brain sent it, typed; null for none, or one this dashboard does not know. */
@@ -37,8 +43,18 @@ export function waitingOn(reason: RunWaitingFor | null | undefined, person: stri
  * A run's status as a word beside its name: a wait no person answers says
  * what it waits for, so it is not read as one that needs the reader.
  */
-export function runStatusWord(run: Pick<Run, "status" | "waiting_for">): string {
-  if (run.status !== "waiting") return run.status;
-  const known = waitReason(run.waiting_for);
-  return known ? WAITS[known].word : "waiting";
+export function runStatusWord(status: string, reason: unknown): string {
+  if (status !== WAITING) return status;
+  const known = waitReason(reason);
+  return known ? WAITS[known].word : WAITING;
+}
+
+/**
+ * Whether a message left for a run waiting on `reason` wakes it at once: one
+ * waiting on its delegates does, one held up on a person or the sandbox reads
+ * it only when it resumes.
+ */
+export function wokenByMessage(reason: unknown): boolean {
+  const known = waitReason(reason);
+  return known !== null && WAITS[known].woken;
 }

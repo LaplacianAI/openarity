@@ -112,7 +112,9 @@ export function StatusPill({
       ) : (
         <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full bg-current", look.tone)} />
       )}
-      <span className="truncate">{word ?? status}</span>
+      <span title={word ?? status} className="truncate">
+        {word ?? status}
+      </span>
     </span>
   );
 }

@@ -304,7 +304,11 @@ export function RunView({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold tracking-tight">{run.agent}</h2>
-              <RunStatus status={run.status} word={runStatusWord(run)} pill />
+              <RunStatus
+                status={run.status}
+                word={runStatusWord(run.status, run.waiting_for)}
+                pill
+              />
               {run.hub ? (
                 <span
                   data-hub

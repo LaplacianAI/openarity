@@ -52,7 +52,7 @@ import {
 } from "@/lib/session-stream";
 import { parseSurface, writtenSince } from "@/lib/surface";
 import { cn } from "@/lib/utils";
-import { runStatusWord, waitingOn } from "@/lib/waiting";
+import { runStatusWord, waitingOn, wokenByMessage } from "@/lib/waiting";
 
 /** Longer than this, an answer is cut here and read whole in its run. */
 const ANSWER_FOLD = 1200;
@@ -345,10 +345,17 @@ function RunTurnView({
   const questions = questionsIn(c, run);
   return (
     <li data-turn={run.id} data-status={run.status} className="space-y-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <div
+        data-turn-head
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+      >
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{run.agent}</span>
         {row?.hub ? <HubTag /> : null}
-        {running ? <LiveBadge /> : <StatusPill status={run.status} word={turnStatusWord(run)} />}
+        {running ? (
+          <LiveBadge />
+        ) : (
+          <StatusPill status={run.status} word={runStatusWord(run.status, run.waiting?.reason)} />
+        )}
         {w.ms !== null && !running ? <span className="tabular-nums">{duration(w.ms)}</span> : null}
         <time dateTime={run.startedAt} className="ml-auto shrink-0">
           {absoluteTime(run.startedAt)}
@@ -780,7 +787,7 @@ function Handed({
       <span className="text-muted-foreground">Handed to</span>
       <span className="text-sm font-medium">{child.agent}</span>
       {c.backgroundRuns[child.id] ? <InBackground /> : null}
-      <StatusPill status={child.status} word={turnStatusWord(child)} />
+      <StatusPill status={child.status} word={runStatusWord(child.status, child.waiting?.reason)} />
       {w.ms !== null && child.status !== "running" ? (
         <span className="text-muted-foreground tabular-nums">{duration(w.ms)}</span>
       ) : null}
@@ -863,10 +870,5 @@ function questionState(status: Question["status"]): string {
  */
 function readsWhen(run: RunTurn): string {
   if (run.status !== "waiting") return "when its current step ends";
-  return run.waiting?.reason === "delegates" ? "now" : "when it resumes";
-}
-
-/** A turn's status beside its agent, as a run row's is: from what the stream said it waits for. */
-function turnStatusWord(run: RunTurn): string {
-  return runStatusWord({ status: run.status, waiting_for: run.waiting?.reason ?? null });
+  return wokenByMessage(run.waiting?.reason) ? "now" : "when it resumes";
 }

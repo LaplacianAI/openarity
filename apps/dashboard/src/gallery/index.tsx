@@ -277,12 +277,13 @@ function backgroundRuns(): Run[] {
 
 function BackgroundRunsDemo() {
   const [rows] = useState(backgroundRuns);
+  const root = rows.find((r) => r.waiting_for === "delegates");
   return (
     <div className="flex max-w-3xl flex-col gap-4">
       <RunSwitcher
         sessionId="gallery-session"
         rows={rows}
-        chosen={rows[2]}
+        chosen={root}
         hasMore={false}
         loadingMore={false}
         onLoadMore={async () => rows}

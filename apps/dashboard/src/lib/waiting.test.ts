@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { runStatusWord, waitingOn, waitReason } from "./waiting";
+import { runStatusWord, waitingOn, waitReason, wokenByMessage } from "./waiting";
 
 describe("waitReason", () => {
   it.each([
@@ -42,7 +42,20 @@ describe("runStatusWord", () => {
     ["waiting", undefined, "waiting"],
     ["running", "delegates", "running"],
     ["succeeded", undefined, "succeeded"],
-  ] as const)("says %s for %s as %s", (status, waiting_for, want) => {
-    expect(runStatusWord({ status, waiting_for })).toBe(want);
+  ] as const)("says %s for %s as %s", (status, reason, want) => {
+    expect(runStatusWord(status, reason)).toBe(want);
+  });
+});
+
+describe("wokenByMessage", () => {
+  it.each([
+    ["delegates", true],
+    ["sandbox", false],
+    ["approval", false],
+    ["question", false],
+    [null, false],
+    ["toString", false],
+  ] as const)("says a run waiting on %s is woken: %s", (reason, want) => {
+    expect(wokenByMessage(reason)).toBe(want);
   });
 });
