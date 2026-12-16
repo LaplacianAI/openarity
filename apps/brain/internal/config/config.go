@@ -23,6 +23,8 @@ type Config struct {
 	// AppsOrigin is the origin the dashboard frames MCP Apps' pages from:
 	// a host of its own, which the brain answers with the apps' proxy page
 	// alone. Empty, and apps are drawn nowhere; their tools' words stand in.
+	// Validate rewrites it as a browser names it (ParseOrigin); everything
+	// after Load reads it so.
 	AppsOrigin string `env:"APPS_ORIGIN" envDefault:""`
 
 	/* Logging Configuration */

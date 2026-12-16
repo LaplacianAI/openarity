@@ -136,6 +136,7 @@ func TestValidateRefusesAPublicURLNoSignInCouldReturnTo(t *testing.T) {
 		{"https://openarity.example.com.", "dot"},
 		{"https://öpenarity.example.com", "punycode"},
 		{"https://openarity.example.com//", "origin"},
+		{"https://:443", "no host name"},
 	} {
 		err := checkPublicURL(tc.url)
 		if err == nil || !strings.Contains(err.Error(), tc.said) {
@@ -177,6 +178,7 @@ func TestValidateRefusesAnAppsOriginTheDashboardCannotFrame(t *testing.T) {
 		{"https://apps.example.com//", public, "origin"},
 		{"https://äpps.example.com", public, "punycode"},
 		{"http://[::1]:21120", "http://localhost:21120", "IPv6"},
+		{"https://:443", public, "no host name"},
 	} {
 		_, err := checkAppsOrigin(tc.apps, tc.public)
 		if err == nil || !strings.Contains(err.Error(), tc.said) {
@@ -214,13 +216,17 @@ func TestAnOriginIsCanonicalAsABrowserWritesIt(t *testing.T) {
 		"http://[::1]:21120":                 "http://[::1]:21120",
 		"http://[::1]":                       "http://[::1]",
 	} {
-		if got, err := CanonicalOrigin(in); err != nil || got != want {
-			t.Errorf("CanonicalOrigin(%q) = %q, %v; want %q", in, got, err, want)
+		if got, err := ParseOrigin(in); err != nil || got.String() != want {
+			t.Errorf("ParseOrigin(%q) = %v, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "openarity.example.com", "https://%zz"} {
-		if got, err := CanonicalOrigin(bad); err == nil {
-			t.Errorf("CanonicalOrigin(%q) = %q, want an error", bad, got)
+	// An error names what is wrong, never the value: it is logged.
+	for _, bad := range []string{"", "openarity.example.com", "https://%zz", "https://:443", "https://u:secret@%zz"} {
+		got, err := ParseOrigin(bad)
+		if err == nil {
+			t.Errorf("ParseOrigin(%q) = %v, want an error", bad, got)
+		} else if bad != "" && strings.Contains(err.Error(), bad) {
+			t.Errorf("ParseOrigin(%q) = %v, which repeats the value", bad, err)
 		}
 	}
 }

@@ -74,11 +74,16 @@ func withApps(cfg *config.Config) *config.Config {
 // routing table, and serve nothing.
 func routersFor(t *testing.T, cfg *config.Config) []server.Router {
 	t.Helper()
-	routers, err := newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil)
+	routers, err := bareRouters(cfg)
 	if err != nil {
 		t.Fatalf("newRouters: %v", err)
 	}
 	return routers
+}
+
+// bareRouters is newRouters with every dependency nil, and its error.
+func bareRouters(cfg *config.Config) ([]server.Router, error) {
+	return newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
 type patterned interface {

@@ -14,7 +14,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/appsproxy"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runtime"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
@@ -142,7 +141,7 @@ func TestTheAppsHostIsMountedWhenAppsAreOn(t *testing.T) {
 // serving without its apps host.
 func TestAnAppsOriginTheRouterCannotUseIsAnError(t *testing.T) {
 	cfg := &config.Config{Environment: config.EnvironmentProduction, AppsOrigin: "https://apps.example.com", PublicURL: "openarity"}
-	if _, err := newRouters(cfg, discardLogger(), nil, nil, nil, nil, gateway.Registry{}, nil, nil, nil, nil, nil, nil, nil, nil); err == nil {
+	if _, err := bareRouters(cfg); err == nil {
 		t.Error("newRouters took a dashboard origin with no host")
 	}
 }

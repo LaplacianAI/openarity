@@ -510,13 +510,22 @@ public_urls() {
 # script's to rewrite and remove.
 APPS_SITE_MARK="# Written by start-docker.sh from HTTPS_APPS_HOST in .env; rewritten and removed with it."
 
+# Where the apps host's site sends its requests: the brain's API listener,
+# which tells the apps host from the dashboard's by name.
+APPS_UPSTREAM="brain:21120"
+
 # Whether caddy/sites/apps.caddy is absent or this script's own: marked, or
-# the one site block a first version of this script wrote unmarked.
+# the one site block a first version of this script wrote unmarked, for the
+# host it wrote into OPENARITY_APPS_ORIGIN beside it.
 apps_site_ours() {
+	local written
+	written=$(env_value OPENARITY_APPS_ORIGIN || true)
+	written=${written#https://}
 	[ ! -f caddy/sites/apps.caddy ] ||
 		[ "$(head -n 1 caddy/sites/apps.caddy)" = "$APPS_SITE_MARK" ] ||
-		awk 'NR == 1 && /^[a-z0-9.-]+ \{$/ { a = 1 } NR == 2 && /^\treverse_proxy brain:21120$/ { b = 1 } NR == 3 && /^}$/ { c = 1 }
-			END { exit !(NR == 3 && a && b && c) }' caddy/sites/apps.caddy
+		{ [ -n "$written" ] && awk -v host="$written" -v up="$APPS_UPSTREAM" \
+			'NR == 1 && $0 == host " {" { a = 1 } NR == 2 && $0 == "\treverse_proxy " up { b = 1 } NR == 3 && $0 == "}" { c = 1 }
+			END { exit !(NR == 3 && a && b && c) }' caddy/sites/apps.caddy; }
 }
 
 # Caddy, and a certificate for both names, before the issuer points at them.
@@ -728,6 +737,7 @@ if [ -n "$HTTPS_APPS_HOST" ] && [ -z "$HTTPS_HOST" ]; then
 fi
 if [ -n "$HTTPS_APPS_HOST" ]; then
 	HTTPS_APPS_HOST=$(printf '%s' "$HTTPS_APPS_HOST" | tr '[:upper:]' '[:lower:]')
+	# The brain holds a declared domain to the same rule (internal/api/appsproxy/csp.go).
 	label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
 	[[ "$HTTPS_APPS_HOST" =~ ^($label\.)+$label$ && "${HTTPS_APPS_HOST##*.}" =~ [a-z] ]] ||
 		die "HTTPS_APPS_HOST is '$HTTPS_APPS_HOST', which is not a host name. Write one alone, such as apps.example.com."
@@ -737,16 +747,15 @@ if [ -n "$HTTPS_APPS_HOST" ]; then
 	done
 	apps_site_ours || die "caddy/sites/apps.caddy was not written by this script. Move it aside, or take HTTPS_APPS_HOST out of .env."
 	mkdir -p caddy/sites
-	printf '%s\n%s {\n\treverse_proxy brain:21120\n}\n' "$APPS_SITE_MARK" "$HTTPS_APPS_HOST" > caddy/sites/apps.caddy
+	printf '%s\n%s {\n\treverse_proxy %s\n}\n' "$APPS_SITE_MARK" "$HTTPS_APPS_HOST" "$APPS_UPSTREAM" > caddy/sites/apps.caddy
 	env_set OPENARITY_APPS_ORIGIN "https://$HTTPS_APPS_HOST"
 elif [ -f caddy/sites/apps.caddy ] && apps_site_ours; then
 	rm -f caddy/sites/apps.caddy
 	env_set OPENARITY_APPS_ORIGIN ""
 elif [ -n "$HTTPS_HOST" ] && [ ! -f caddy/sites/apps.caddy ] && env_is_set OPENARITY_APPS_ORIGIN; then
-	# Behind Caddy, nothing serves an apps host without a site file, so an
-	# origin left in .env (its file deleted by hand) would only break apps.
-	note "OPENARITY_APPS_ORIGIN is set and no site serves it, so apps are turned off. Set HTTPS_APPS_HOST to turn them on."
-	env_set OPENARITY_APPS_ORIGIN ""
+	# Left as it is: the name may be served from a site file or a tunnel of
+	# the operator's own. If nothing serves it, apps draw nothing.
+	note "OPENARITY_APPS_ORIGIN is set and no site file here serves it. If nothing else does, take it out of .env, or set HTTPS_APPS_HOST."
 fi
 
 HOOKS_HOST=""

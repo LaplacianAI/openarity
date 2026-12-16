@@ -141,8 +141,9 @@ hand-written `apps.caddy` is left alone: the script stops and says so. If
 the name has no certificate within five minutes (its A record missing,
 say), the script turns apps off and carries on; add the record and run
 step 4 again. Taking the line out and
-running step 4 again turns apps off. Without it, a tool's words stand in for
-its screen.
+running step 4 again turns apps off. An `OPENARITY_APPS_ORIGIN` set by hand,
+for a name served some other way, is left as it is. Without it, a tool's
+words stand in for its screen.
 
 ### Webhooks from the internet
 

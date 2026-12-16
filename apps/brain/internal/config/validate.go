@@ -92,7 +92,7 @@ func checkPublicURL(v string) error {
 	}
 	u, err := url.Parse(v)
 	if err != nil {
-		return fmt.Errorf("PUBLIC_URL: %w", err)
+		return errors.New("PUBLIC_URL does not parse as a URL")
 	}
 	if err := checkOriginHost("PUBLIC_URL", u); err != nil {
 		return err
@@ -109,7 +109,7 @@ func checkPublicURL(v string) error {
 }
 
 // checkAppsOrigin allows the setting to be empty, which turns apps off, and
-// returns it as a browser names it (CanonicalOrigin).
+// returns it as a browser names it (ParseOrigin).
 // When set it is an origin, https or http to a loopback host as the
 // dashboard's is, on a host name of its own: the brain tells the apps host
 // from the dashboard's by the name alone, and an app's page on the
@@ -124,7 +124,7 @@ func checkAppsOrigin(apps, public string) (string, error) {
 	}
 	u, err := url.Parse(apps)
 	if err != nil {
-		return "", fmt.Errorf("APPS_ORIGIN: %w", err)
+		return "", errors.New("APPS_ORIGIN does not parse as a URL")
 	}
 	if err := checkOriginHost("APPS_ORIGIN", u); err != nil {
 		return "", err
@@ -146,14 +146,16 @@ func checkAppsOrigin(apps, public string) (string, error) {
 		return "", fmt.Errorf("APPS_ORIGIN must have a host name of its own, not %s, which PUBLIC_URL has: "+
 			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)", u.Hostname())
 	}
-	return canonicalOf(u), nil
+	return originOf(u).String(), nil
 }
 
 // checkOriginHost refuses a host a browser would name otherwise, so that
-// an origin built from it compares equal to a page's: one ending in a dot,
-// or one not in ASCII.
+// an origin built from it compares equal to a page's: none at all (as in
+// https://:443), one ending in a dot, or one not in ASCII.
 func checkOriginHost(field string, u *url.URL) error {
 	switch h := u.Hostname(); {
+	case h == "":
+		return fmt.Errorf("%s has no host name", field)
 	case strings.HasSuffix(h, "."):
 		return fmt.Errorf("%s's host ends in a dot — take it out: a browser names the host without one", field)
 	case strings.ContainsFunc(h, func(r rune) bool { return r > unicode.MaxASCII }):
@@ -162,34 +164,33 @@ func checkOriginHost(field string, u *url.URL) error {
 	return nil
 }
 
-// CanonicalOrigin is an origin as a browser writes it: scheme and host in
-// lowercase, no default port, no trailing slash. A page's origin is
-// compared with it exactly, so https://Openarity.example.com:443 must read
-// https://openarity.example.com.
-func CanonicalOrigin(v string) (string, error) {
+// ParseOrigin is v's origin as a browser writes it: scheme and host in
+// lowercase, no default port, nothing after. A page's origin is compared
+// with its String exactly, so https://Openarity.example.com:443 must read
+// https://openarity.example.com. Its errors never repeat v.
+func ParseOrigin(v string) (*url.URL, error) {
 	u, err := url.Parse(v)
 	if err != nil {
-		return "", err
+		return nil, errors.New("does not parse as a URL")
 	}
-	if u.Host == "" {
-		return "", fmt.Errorf("%q is not an origin", v)
+	if u.Hostname() == "" {
+		return nil, errors.New("has no host name")
 	}
-	return canonicalOf(u), nil
+	return originOf(u), nil
 }
 
-// canonicalOf is u's origin as a browser writes it.
-func canonicalOf(u *url.URL) string {
+// originOf is u's origin as a browser writes it.
+func originOf(u *url.URL) *url.URL {
 	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
 	}
 	if port != "" {
-		return scheme + "://" + net.JoinHostPort(host, port)
-	}
-	if strings.Contains(host, ":") {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
-	return scheme + "://" + host
+	return &url.URL{Scheme: scheme, Host: host}
 }
 
 func loopback(host string) bool {
@@ -296,8 +297,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, err)
 	}
 
-	// Kept as a browser names it: the dashboard compares a frame's messages
-	// with it exactly.
+	// Validate rewrites AppsOrigin as a browser names it, from the parse
+	// that checked it: the dashboard compares a frame's messages with it
+	// exactly, and authconfig and the apps host take it as written.
 	if apps, err := checkAppsOrigin(c.AppsOrigin, c.PublicURL); err != nil {
 		errs = append(errs, err)
 	} else {

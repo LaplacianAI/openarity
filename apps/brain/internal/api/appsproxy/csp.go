@@ -47,7 +47,11 @@ func declaredOf(q url.Values) declared {
 // suffix list.) Nothing here can end a CSP directive or add one.
 const label = `[a-z0-9]([a-z0-9-]*[a-z0-9])?`
 
-var domainPattern = regexp.MustCompile(`^([a-z]+)://(\*\.)?((` + label + `\.)+` + label + `)(:[0-9]{1,5})?$`)
+var (
+	domainPattern = regexp.MustCompile(`^(?P<scheme>[a-z]+)://(\*\.)?(?P<host>(` + label + `\.)+` + label + `)(:[0-9]{1,5})?$`)
+	schemeGroup   = domainPattern.SubexpIndex("scheme")
+	hostGroup     = domainPattern.SubexpIndex("host")
+)
 
 // domains is the well-formed of vs whose scheme is one of schemes,
 // lowercased and in their order: one that is not is left out, so a page
@@ -60,7 +64,7 @@ func domains(vs, schemes []string) []string {
 			continue
 		}
 		m := domainPattern.FindStringSubmatch(v)
-		if m == nil || !slices.Contains(schemes, m[1]) || !named(m[3]) {
+		if m == nil || !slices.Contains(schemes, m[schemeGroup]) || !named(m[hostGroup]) {
 			continue
 		}
 		out = append(out, v)

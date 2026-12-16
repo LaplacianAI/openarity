@@ -31,8 +31,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/config"
@@ -61,22 +59,19 @@ type Router struct {
 // New is the apps host's router, for apps at appsOrigin framed by the
 // dashboard at dashboard, both origins.
 func New(appsOrigin, dashboard string) (*Router, error) {
-	apps, err := url.Parse(appsOrigin)
+	apps, err := config.ParseOrigin(appsOrigin)
 	if err != nil {
-		return nil, fmt.Errorf("the apps origin: %w", err)
+		return nil, fmt.Errorf("the apps origin %w", err)
 	}
-	if apps.Hostname() == "" {
-		return nil, fmt.Errorf("the apps origin %q has no host", appsOrigin)
-	}
-	d, err := config.CanonicalOrigin(dashboard)
+	d, err := config.ParseOrigin(dashboard)
 	if err != nil {
-		return nil, fmt.Errorf("the dashboard's origin: %w", err)
+		return nil, fmt.Errorf("the dashboard's origin %w", err)
 	}
-	page, err := render(d)
+	page, err := render(d.String())
 	if err != nil {
 		return nil, err
 	}
-	return &Router{host: strings.ToLower(apps.Hostname()), dashboard: d, page: page}, nil
+	return &Router{host: apps.Hostname(), dashboard: d.String(), page: page}, nil
 }
 
 // render is the proxy page, talking to dashboard alone.

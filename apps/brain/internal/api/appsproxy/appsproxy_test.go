@@ -1,6 +1,7 @@
 package appsproxy
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -259,19 +260,23 @@ func TestAHeadOfTheProxyIsAnswered(t *testing.T) {
 	}
 }
 
-// Every kind's domains at their limits, encoded as a browser's
-// URLSearchParams or url.Values encodes them, fit under the cap.
+// Every kind's domains at their limits, the longest a domain can be (a
+// wildcard and a port in it), encoded as url.Values encodes them (a
+// browser's URLSearchParams escapes less), fit under the cap, and each
+// kind keeps all of its own.
 func TestEveryDomainAtItsLimitFitsTheQuery(t *testing.T) {
 	t.Parallel()
-	domain := "https://" + strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." +
-		strings.Repeat("d", 56) + ".com"
-	if len(domain) != maxDomainBytes {
-		t.Fatalf("the domain is %d bytes, want %d", len(domain), maxDomainBytes)
+	domain := func(i int) string {
+		return fmt.Sprintf("https://*.d%02d", i) + strings.Repeat("a", 60) + "." + strings.Repeat("b", 63) + "." +
+			strings.Repeat("c", 63) + "." + strings.Repeat("e", 48) + ".com:65535"
+	}
+	if n := len(domain(0)); n != maxDomainBytes {
+		t.Fatalf("the domain is %d bytes, want %d", n, maxDomainBytes)
 	}
 	q := url.Values{}
 	for _, kind := range []string{"connect", "resource", "frame", "base"} {
-		for range maxDomains {
-			q.Add(kind, domain)
+		for i := range maxDomains {
+			q.Add(kind, domain(i))
 		}
 	}
 	encoded := q.Encode()
@@ -279,8 +284,15 @@ func TestEveryDomainAtItsLimitFitsTheQuery(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d for a %d-byte query, want 200", rec.Code, len(encoded))
 	}
-	if n := strings.Count(rec.Header().Get("Content-Security-Policy"), domain); n == 0 {
-		t.Error("no domain reached the policy")
+	kept := map[string]int{}
+	for _, d := range strings.Split(rec.Header().Get("Content-Security-Policy"), "; ") {
+		name, sources, _ := strings.Cut(d, " ")
+		kept[name] = strings.Count(sources, "https://*.d")
+	}
+	for _, name := range []string{"connect-src", "script-src", "style-src", "img-src", "font-src", "media-src", "frame-src", "base-uri"} {
+		if kept[name] != maxDomains {
+			t.Errorf("%s kept %d domains, want %d", name, kept[name], maxDomains)
+		}
 	}
 }
 
