@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -148,9 +149,11 @@ func TestValidateRefusesAPublicURLNoSignInCouldReturnTo(t *testing.T) {
 func TestValidateAcceptsAPublicURLASignInCanReturnTo(t *testing.T) {
 	t.Parallel()
 
+	// http://LOCALHOST is localhost: a browser lowercases a host before
+	// anything compares it.
 	for _, u := range []string{
 		"", "https://openarity.example.com", "https://openarity.example.com/", "https://openarity.example.com:8443",
-		"http://localhost:21120", "http://127.0.0.1:21120", "http://[::1]:21120",
+		"http://localhost:21120", "http://LOCALHOST:21120", "http://127.0.0.1:21120", "http://[::1]:21120",
 	} {
 		if err := checkPublicURL(u); err != nil {
 			t.Errorf("checkPublicURL(%q) = %v", u, err)
@@ -206,6 +209,7 @@ func TestValidateAcceptsAnAppsOriginTheDashboardCanFrame(t *testing.T) {
 		{"https://apps.openarity.example.com", "https://openarity.example.com"},
 		{"https://apps.openarity.example.com/", "https://openarity.example.com"},
 		{"http://127.0.0.1:21120", "http://localhost:21120"},
+		{"http://LOCALHOST:21122", "http://127.0.0.1:21120"},
 	} {
 		if _, err := checkAppsOrigin(tc.apps, tc.public); err != nil {
 			t.Errorf("checkAppsOrigin(%q, %q) = %v", tc.apps, tc.public, err)
@@ -422,5 +426,19 @@ func TestTheMCPRegistryCanBeTurnedOff(t *testing.T) {
 	}
 	if cfg.MCPRegistryURL != NoMCPRegistry {
 		t.Errorf("MCPRegistryURL = %q, want %q", cfg.MCPRegistryURL, NoMCPRegistry)
+	}
+}
+
+// The origin settings' names, which their errors give, are the names they
+// are read by.
+func TestTheOriginSettingsAreNamedAsTheyAreRead(t *testing.T) {
+	t.Parallel()
+
+	typ := reflect.TypeFor[Config]()
+	for field, name := range map[string]string{"PublicURL": PublicURLSetting, "AppsOrigin": AppsOriginSetting} {
+		f, ok := typ.FieldByName(field)
+		if !ok || f.Tag.Get("env") != name {
+			t.Errorf("Config.%s is read as %q, and its errors name %q", field, f.Tag.Get("env"), name)
+		}
 	}
 }

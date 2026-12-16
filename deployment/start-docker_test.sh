@@ -12,25 +12,35 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 
 # The script's own definitions it is tested with: its messages, .env
-# helpers and apps host. A function is taken from its "name() {" line to
-# the first "}" at the start of a line, or is that one line when it closes
-# there; a function written otherwise is not found, and the test says so.
+# helpers and apps host. A function is that one line when it closes there
+# (a comment after it allowed), or else runs from its "name() {" line to the
+# first "}" at the start of a line, and must hold no other function; one
+# written otherwise is not found, and the test says so rather than run
+# whatever followed it.
 fns=(note die env_value env_is_set env_set apps_site_block apps_site_marked apps_site_unmarked_ours set_apps_host)
+vars=(APPS_SITE_MARK APPS_UPSTREAM)
 definitions="$root/definitions.sh"
 {
 	# note's colours, which the script reads from the terminal.
 	echo 'bold="" dim="" plain=""'
-	grep -E '^(APPS_SITE_MARK|APPS_UPSTREAM)=' "$script"
+	for var in "${vars[@]}"; do
+		line=$(grep -E "^$var=" "$script") || { echo "FAIL start-docker.sh sets no $var" >&2; exit 1; }
+		printf '%s\n' "$line"
+	done
 	for fn in "${fns[@]}"; do
-		body=$(grep -E "^$fn\(\) *\{.*\} *\$" "$script" || sed -n "/^$fn() {/,/^}/p" "$script")
+		body=$(grep -E "^$fn\(\) *\{.*\} *(#.*)?\$" "$script" || sed -n "/^$fn() {/,/^}/p" "$script")
 		[ -n "$body" ] || { echo "FAIL start-docker.sh has no $fn, or not written as the test reads it" >&2; exit 1; }
+		[ "$(grep -cE '^[a-z_]+\(\) *\{' <<<"$body")" = 1 ] ||
+			{ echo "FAIL $fn, as the test reads it, runs into another function" >&2; exit 1; }
 		printf '%s\n' "$body"
 	done
 } > "$definitions"
-# shellcheck source=/dev/null
 . "$definitions"
 for fn in "${fns[@]}"; do
 	declare -F "$fn" >/dev/null || { echo "FAIL $fn did not load" >&2; exit 1; }
+done
+for var in "${vars[@]}"; do
+	[ -n "${!var}" ] || { echo "FAIL $var is empty" >&2; exit 1; }
 done
 
 nl=$'\n'
@@ -68,7 +78,6 @@ check() {
 	if eval "$1"; then :; else
 		echo "FAIL $name: $1 (status $status, said: $said)" >&2
 		failed=1 case_failed=1
-		return
 	fi
 }
 done_() { [ "$case_failed" = 1 ] || echo "ok   $name"; rm -rf "$dir"; }

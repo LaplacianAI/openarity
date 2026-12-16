@@ -99,7 +99,7 @@ func checkPublicURL(v string) error {
 		return err
 	}
 	if u.Scheme != "https" && !loopback(u.Hostname()) {
-		return errors.New("PUBLIC_URL must be https, or http to localhost: an authorization server refuses to send a browser anywhere else")
+		return errors.New(PublicURLSetting + " must be https, or http to localhost: an authorization server refuses to send a browser anywhere else")
 	}
 	return nil
 }
@@ -121,15 +121,15 @@ func checkAppsOrigin(apps, public string) (string, error) {
 	}
 	switch {
 	case strings.Contains(u.Hostname(), ":"):
-		return "", errors.New("APPS_ORIGIN is an IPv6 address — use a name, or 127.0.0.1 locally")
+		return "", errors.New(AppsOriginSetting + " is an IPv6 address — use a name, or 127.0.0.1 locally")
 	case u.Scheme != "https" && !loopback(u.Hostname()):
-		return "", errors.New("APPS_ORIGIN must be https, or http to localhost, as the dashboard's address is")
+		return "", errors.New(AppsOriginSetting + " must be https, or http to localhost, as the dashboard's address is")
 	case public == "":
-		return "", errors.New("APPS_ORIGIN needs PUBLIC_URL: the apps host lets only the dashboard frame it, and that is its address")
+		return "", errors.New(AppsOriginSetting + " needs " + PublicURLSetting + ": the apps host lets only the dashboard frame it, and that is its address")
 	}
 	// A PUBLIC_URL that does not parse is its own check's to report.
 	if d, err := url.Parse(public); err == nil && strings.EqualFold(d.Hostname(), u.Hostname()) {
-		return "", errors.New("APPS_ORIGIN must have a host name of its own, not PUBLIC_URL's: " +
+		return "", errors.New(AppsOriginSetting + " must have a host name of its own, not " + PublicURLSetting + "'s: " +
 			"a page on the dashboard's host could read its token (locally, one may be localhost and the other 127.0.0.1)")
 	}
 	return u.String(), nil

@@ -11,7 +11,8 @@ import (
 )
 
 // The names of the two origin settings, without the OPENARITY_ prefix, as
-// their errors name them: ParseOrigin's callers pass them.
+// their errors name them: ParseOrigin's callers pass them. A struct tag
+// cannot name a constant, so a test pins each to its field's env tag.
 const (
 	PublicURLSetting  = "PUBLIC_URL"
 	AppsOriginSetting = "APPS_ORIGIN"
