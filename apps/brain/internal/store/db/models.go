@@ -145,6 +145,19 @@ type Attachment struct {
 	CallID     *string
 }
 
+type Bot struct {
+	ID          uuid.UUID
+	TeamID      uuid.UUID
+	ChannelID   uuid.UUID
+	AgentID     *uuid.UUID
+	Name        string
+	BotRef      *string
+	AnswersIn   string
+	TriggerWord *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Channel struct {
 	ID              uuid.UUID
 	TeamID          uuid.UUID
@@ -157,6 +170,8 @@ type Channel struct {
 	ReplyMode       string
 	AnswersIn       string
 	TriggerWord     *string
+	AccountRef      *string
+	DefaultAgentID  *uuid.UUID
 }
 
 type ChannelSender struct {
@@ -824,6 +839,7 @@ type Session struct {
 	Builder       bool
 	ScheduleID    *uuid.UUID
 	WatcherID     *uuid.UUID
+	AgentID       *uuid.UUID
 }
 
 type Skill struct {

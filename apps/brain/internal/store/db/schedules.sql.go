@@ -327,7 +327,7 @@ VALUES (
     $1, $2::uuid, $3::text,
     $4, $5, $6, $7
 )
-RETURNING id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id
+RETURNING id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id
 `
 
 type CreateTriggerSessionParams struct {
@@ -368,6 +368,7 @@ func (q *Queries) CreateTriggerSession(ctx context.Context, arg CreateTriggerSes
 		&i.Builder,
 		&i.ScheduleID,
 		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }
@@ -611,7 +612,7 @@ func (q *Queries) GetScheduleView(ctx context.Context, arg GetScheduleViewParams
 }
 
 const getTriggerSessionOfSchedule = `-- name: GetTriggerSessionOfSchedule :one
-SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id FROM sessions WHERE schedule_id = $1
+SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id FROM sessions WHERE schedule_id = $1
 `
 
 func (q *Queries) GetTriggerSessionOfSchedule(ctx context.Context, scheduleID *uuid.UUID) (Session, error) {
@@ -631,6 +632,7 @@ func (q *Queries) GetTriggerSessionOfSchedule(ctx context.Context, scheduleID *u
 		&i.Builder,
 		&i.ScheduleID,
 		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }

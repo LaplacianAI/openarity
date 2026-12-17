@@ -786,6 +786,51 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   stream are numbered by `brain backfill session-seq`, down to 0, in time
   order, a session at a time under its lock: rerunnable, and safe to stop.
 
+- **A channel is an account; it holds bots.** A channel is one connected
+  account on a platform (a Slack workspace, a WhatsApp number, a custom
+  webhook, the dashboard), and a bot is one identity in it that speaks for one
+  agent (a Slack app, a Telegram token, a WhatsApp trigger word). Custom and
+  dashboard channels have no bots: the caller names the agent, or a person
+  picks it. `channels` stayed the account rather than being renamed to
+  `bots`, because every table that points at it (sessions, messages, senders,
+  the WhatsApp device, replies, notices) already meant the account: no
+  foreign key moves and no row is deleted, so the secret tombstone never
+  fires. Rejected: renaming the table and re-pointing every key (a
+  validation pass over the largest tables, and a delete of custom and
+  dashboard bot rows that the tombstone would have turned into purged
+  secrets); merging channels on one workspace in SQL, which cannot know the
+  workspace and cannot choose between two people bound to one sender (a
+  person combines them instead).
+  - Every channel but custom and dashboard got one bot, a hub's, with the
+    channel's own id, so a hook URL and a secret path, which carry that id,
+    name the bot as well, and the channel's tombstone covers the bot's
+    secret. Until bots of their own ids exist, `bots.id = channels.id` for a
+    channel's first bot holds by construction; the part that adds such bots
+    gives `bots` a tombstone of its own. Which providers have bots is a list
+    of the two that do not, so a provider added later has bots unless it is
+    added to that list.
+  - `bots.agent_id`: NULL is the hub. One bot per agent in a channel, and one
+    hub's bot (two partial unique indexes, as NULL is distinct in a unique
+    index and Postgres 14 has no `NULLS NOT DISTINCT`). Deleting an agent a
+    bot speaks for is refused (NO ACTION), as a channel would otherwise fall
+    silently to the hub; the API turns that refusal into a 409 naming the
+    bots when it learns to set an agent.
+  - `channels.default_agent_id`: the agent of a custom or dashboard channel
+    when the message names none; refused on delete, as a bot's.
+  - `channels.account_ref`: the platform's own id of the account (a Slack
+    workspace, a WhatsApp phone), learnt once connected; two channels of a
+    team with the same one are offered to combine.
+  - `sessions.agent_id`: the agent a dashboard conversation was started with,
+    never changed. Deleting the agent nulls it (an old conversation falls to
+    the hub) rather than refusing the delete; a second key holds it to the
+    conversation's own team, as `runs_agent_in_team` does a run's.
+  - The release lands in two parts. The first adds and fills `bots` and the
+    columns, read by nothing, so `answers_in` and `trigger_word` live in both
+    tables for as long as it alone is deployed, and the channel's copy is the
+    one written. The second moves every reader to `bots`, copies again (an
+    insert for channels made since, an update for settings changed since),
+    and drops the two columns from `channels`. The first part's Down is
+    lossless only before the second part has run.
 - **The dashboard is a channel.** Every team has one dashboard channel, made
   with the team and never deleted, and what a person types there is a message
   on it, delivered through the same inbox as a webhook's (`Inbox.DeliverOne`,
