@@ -10,6 +10,7 @@ import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "re
 import { Button } from "@/components/ui/button";
 import { absoluteTime } from "@/lib/format";
 import type { AppCalled } from "@/lib/session-stream";
+import { shownText } from "@/lib/shown-text";
 import { cn } from "@/lib/utils";
 
 /** Why a screen whose page the brain does not have is the tool's words. */
@@ -34,25 +35,36 @@ export const AT_HOME_TEXT =
 export const IN_WORDS_TEXT =
   "This screen opens in its conversation, so this is what the tool said in words.";
 
-/** What a call the brain is pacing reads while it waits. */
-export function pacedText(tool: string): string {
-  return `${tool} is waiting: openarity is pacing this conversation's app calls, and tries again by itself.`;
+/** What calls the brain is pacing read while they wait. */
+export function pacedText(tool: string, calls = 1): string {
+  return calls === 1
+    ? `${tool} is waiting: openarity is pacing this conversation's app calls, and tries again by itself.`
+    : `${calls} of ${tool}'s calls are waiting: openarity is pacing this conversation's app calls, and tries each again by itself.`;
 }
 
-/** Calls the brain is pacing: that they wait, and a way to stop waiting. */
-export function AppPaced({ tool, onStop }: { tool: string; onStop: () => void }) {
+/**
+ * Calls the brain is pacing: that they wait, and a way to stop waiting for
+ * all of them. What a screen reader hears is a status of its own, there
+ * before anything waits (see `Framed`).
+ */
+export function AppPaced({
+  tool,
+  calls,
+  onStop,
+}: {
+  tool: string;
+  calls: number;
+  onStop: () => void;
+}) {
   return (
-    <p
-      role="status"
-      className="m-0 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
-    >
-      <span>{pacedText(tool)}</span>
+    <p className="m-0 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+      <span>{pacedText(tool, calls)}</span>
       <button
         type="button"
-        className="min-h-6 text-primary underline-offset-2 hover:underline max-sm:min-h-11"
+        className="min-h-8 text-primary underline-offset-2 hover:underline max-sm:min-h-11"
         onClick={onStop}
       >
-        Stop waiting
+        {calls === 1 ? "Stop waiting" : "Stop waiting for them"}
       </button>
     </p>
   );
@@ -80,8 +92,9 @@ export function AppFigure({
   onFullscreen?: () => void;
   footer?: ReactNode;
   /**
-   * What is drawn under the screen, inside it while full screen covers the
-   * window: a question for the person, and the lines about its calls.
+   * What the app asks the person, and the lines about its calls, drawn at
+   * the screen's foot: in the same place inline and in full screen, so a
+   * question is never drawn again when the screen changes size.
    */
   tray?: ReactNode;
   children: ReactNode;
@@ -164,8 +177,15 @@ export function AppFigure({
       {footer ? (
         <div className="border-t border-rule px-3 py-2 text-xs text-muted-foreground">{footer}</div>
       ) : null}
-      {tray ? (
-        <div className="relative max-h-[50dvh] shrink-0 space-y-2 overflow-y-auto border-t border-rule bg-background p-3">
+      {tray !== undefined ? (
+        // Drawn only while it holds something; in full screen it scrolls,
+        // past half the window, so the app keeps the rest.
+        <div
+          className={cn(
+            "relative shrink-0 space-y-2 border-t border-rule bg-background p-3 empty:hidden",
+            fullscreen && "relative max-h-[50dvh] overflow-y-auto",
+          )}
+        >
           {tray}
         </div>
       ) : null}
@@ -256,7 +276,7 @@ export function AppCalls({ calls }: { calls: AppCalled[] }) {
             <X aria-hidden className="size-3.5 shrink-0 text-destructive" />
           )}
           <span className="min-w-0 truncate">
-            Called <span className="font-mono">{c.tool}</span> ·{" "}
+            Called <span className="font-mono">{shownText(c.tool)}</span> ·{" "}
             {c.status === "done" ? "done" : "failed"}
           </span>
           <time dateTime={c.at} className="ml-auto shrink-0">

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 
-import { CONSENT_REQUIRED, callFor, LONGEST_WAIT, MOST_ASKED } from "./app-calls";
+import { CONSENT_REQUIRED, callFor } from "./app-calls";
+import { LONGEST_WAIT, MOST_ASKED } from "./app-limits";
 
 const callSessionApp = vi.hoisted(() => vi.fn());
 vi.mock("@/api", () => ({ callSessionApp }));

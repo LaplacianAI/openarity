@@ -7,15 +7,14 @@ import {
   domainsOf,
   type Handlers,
   type HostContext,
-  MAX_DOMAINS,
-  MAX_MESSAGE,
   PROTOCOL_VERSION,
   proxyURL,
-  shownText,
   textOf,
   webURL,
   wordsOf,
 } from "./app-bridge";
+import { MAX_DOMAINS, MAX_MESSAGE } from "./app-limits";
+import { fallbackEmoji, shownStart, shownText } from "./shown-text";
 
 const context: HostContext = {
   theme: "light",
@@ -474,11 +473,52 @@ describe("shownText without Intl.Segmenter", () => {
     const real = intl.Segmenter;
     intl.Segmenter = undefined;
     try {
-      const fresh = await import("./app-bridge");
+      const fresh = await import("./shown-text");
       expect(fresh.shownText("❤\u{FE0F}")).toBe("❤\uFFFD");
       expect(fresh.shownText("a\u200Bb")).toBe("a\uFFFDb");
     } finally {
       intl.Segmenter = real;
     }
+  });
+});
+
+describe("shownText's emoji", () => {
+  const M = "\u{FFFD}";
+
+  it("keeps no joiner between pictographs that do not draw as emoji", () => {
+    expect(shownText("©\u{200D}©\u{200D}©")).toBe(`©${M}©${M}©`);
+    expect(shownText("😀\u{FE0E}\u{200D}😀")).toBe(`😀${M}${M}😀`);
+    // Without the `v` flag, the same from its parts.
+    const fallback = fallbackEmoji();
+    for (const ok of [
+      "👨\u{200D}👩\u{200D}👧",
+      "🏳\u{FE0F}\u{200D}🌈",
+      "👍🏽",
+      "1\u{FE0F}\u{20E3}",
+      "🇮🇳",
+    ]) {
+      expect(fallback.test(ok)).toBe(true);
+    }
+    for (const no of ["©\u{200D}©", "😀\u{FE0E}\u{200D}😀", "😀\u{200D}\u{200D}😀"]) {
+      expect(fallback.test(no)).toBe(false);
+    }
+  });
+
+  it("marks what a language may use but a reader cannot see, on purpose", () => {
+    // Pinned: a decision, not an accident. See shown-text.ts.
+    expect(shownText("שלום\u{200F}!")).toBe(`שלום${M}!`);
+    expect(shownText("co\u{00AD}operate")).toBe(`co${M}operate`);
+    expect(shownText("葛\u{E0100}")).toBe(`葛${M}`);
+    expect(shownText("می\u{200C} خواهم")).toBe(`می${M} خواهم`);
+  });
+
+  it("cuts a long text between whole characters, and counts the rest in characters", () => {
+    const family = "👨\u{200D}👩\u{200D}👧";
+    const cut = shownStart(`${"a".repeat(9)}${family}b`, 10);
+    // The family is five characters: it does not fit, so it is not split.
+    expect(cut.text).toBe("a".repeat(9));
+    expect(cut.more).toBe(6);
+    const whole = shownStart("😀".repeat(3), 3);
+    expect(whole).toEqual({ text: "😀😀😀", more: 0 });
   });
 });

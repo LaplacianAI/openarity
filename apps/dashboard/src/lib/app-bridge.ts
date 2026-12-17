@@ -11,18 +11,9 @@
  * to is the dashboard's own, through the handlers.
  */
 import type { AppCSP, CallToolResult } from "@/api/types";
+import { MAX_DOMAIN_LENGTH, MAX_DOMAINS, MAX_MESSAGE } from "@/lib/app-limits";
 
 export const PROTOCOL_VERSION = "2026-01-26";
-
-/**
- * The most domains of each kind the brain's proxy keeps, and the longest
- * (internal/api/appsproxy/csp.go): past them its address could be refused.
- */
-export const MAX_DOMAINS = 32;
-export const MAX_DOMAIN_LENGTH = 260;
-
-/** The most of a `ui/message` the dashboard sends as the person's words. */
-export const MAX_MESSAGE = 8000;
 
 export type DisplayMode = "inline" | "fullscreen";
 
@@ -250,81 +241,6 @@ export function textOf(content: unknown[]): string {
     .filter((t) => t !== "")
     .join("\n\n")
     .trim();
-}
-
-/**
- * Text from an app as the person is shown it: every character that draws
- * nothing, turns the direction of text, or controls it is shown as a mark,
- * so nothing reads as what it is not and nothing hidden reaches a model.
- * Line breaks and tabs stay. Kept as written: a well-formed emoji sequence
- * (its joiners, selectors, skin tone, a keycap, a subdivision flag), and one
- * joiner between two letters of a script that is written joined (Arabic,
- * Persian, the Indic scripts and their kin), where it is part of the word.
- */
-export function shownText(v: string): string {
-  const cs = [...v];
-  const emoji = inEmoji(v, cs.length);
-  let out = "";
-  for (let i = 0; i < cs.length; i++) {
-    const ch = cs[i] as string;
-    out += hidden(ch) && !emoji[i] && !joinsLetters(cs, i) ? "\u{FFFD}" : ch;
-  }
-  return out;
-}
-
-/** Made when first needed: a browser without Intl.Segmenter still loads the page. */
-let graphemes: Intl.Segmenter | null | undefined;
-
-/**
- * Which code points are inside a well-formed emoji sequence. Without a
- * segmenter none are: there is no telling an emoji's own joiners from a
- * hidden run, so every one is marked.
- */
-function inEmoji(v: string, n: number): boolean[] {
-  const kept = new Array<boolean>(n).fill(false);
-  if (graphemes === undefined) {
-    graphemes =
-      typeof Intl.Segmenter === "function"
-        ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-        : null;
-  }
-  if (graphemes === null || !PICTOGRAPHIC.test(v)) return kept;
-  let at = 0;
-  for (const { segment } of graphemes.segment(v)) {
-    const len = [...segment].length;
-    if (EMOJI.test(segment)) kept.fill(true, at, at + len);
-    at += len;
-  }
-  return kept;
-}
-
-const PICTOGRAPHIC = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u{20E3}/u;
-
-/**
- * One whole emoji: a flag of two regional indicators; a keycap; England,
- * Scotland or Wales; or pictographs, each with its selector and skin tone,
- * joined by zero width joiners. Anything else around a pictograph is not
- * the emoji's.
- */
-const EMOJI =
-  /^(?:\p{Regional_Indicator}{2}|[#*0-9]\u{FE0F}?\u{20E3}|\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|\p{Extended_Pictographic}[\u{FE0E}\u{FE0F}]?\p{Emoji_Modifier}?(?:\u{200D}\p{Extended_Pictographic}\u{FE0F}?\p{Emoji_Modifier}?)*)$/u;
-
-/** What draws nothing or controls text: ignorable, format, control, and the line and paragraph separators. */
-const HIDDEN = /^[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Zl}\p{Zp}]$/u;
-
-function hidden(ch: string): boolean {
-  return ch !== "\t" && ch !== "\n" && ch !== "\r" && HIDDEN.test(ch);
-}
-
-/** A letter or mark of a script written joined, where a joiner or non-joiner is part of the word. */
-const JOINED =
-  /^(?=[\p{L}\p{M}])[\p{scx=Arabic}\p{scx=Syriac}\p{scx=Nko}\p{scx=Mongolian}\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}\p{scx=Khmer}\p{scx=Myanmar}]$/u;
-
-/** A single zero width joiner or non-joiner between two letters of a script written joined. */
-function joinsLetters(cs: string[], i: number): boolean {
-  const ch = cs[i];
-  if (ch !== "\u{200C}" && ch !== "\u{200D}") return false;
-  return JOINED.test(cs[i - 1] ?? "") && JOINED.test(cs[i + 1] ?? "");
 }
 
 /** An http or https address, as written; anything else is not opened. */

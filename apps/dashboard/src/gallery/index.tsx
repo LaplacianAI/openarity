@@ -1268,8 +1268,13 @@ function AppDemo() {
       </State>
       <State label="Paced, and a tool refused">
         <div className="space-y-2">
-          <AppPaced tool="plan_desks" onStop={() => {}} />
-          <AppRefused tools={["release_desk"]} onAskAgain={() => {}} />
+          <AppPaced tool="plan_desks" calls={2} onStop={() => {}} />
+          <AppRefused
+            name="plan_desks"
+            tools={["release_desk"]}
+            tooLarge={["import_floor"]}
+            onAskAgain={() => {}}
+          />
         </div>
       </State>
       <State label="Where its chat cannot be found">
@@ -1317,7 +1322,7 @@ function AppDemo() {
       <State label="Words with something hidden in them">
         <AppSay
           name="plan_desks"
-          text={"Reserve 3A\u200B\u{E0049}\u{E0047}\u{E004E} for Thursday ❤️\nمی\u200Cخواهم"}
+          text={"Reserve 3A\u200B\u{E0049}\u{E0047}\u{E004E} for Thursday ❤\u{FE0F}\nمی\u200Cخواهم"}
           onAnswer={() => {}}
         />
       </State>

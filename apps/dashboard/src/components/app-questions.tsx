@@ -5,7 +5,7 @@
  * wants and nothing more. The queue behind them is lib/app-questions.ts.
  */
 import { Check, MessageSquare, ShieldAlert } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -16,18 +16,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { shownText } from "@/lib/app-bridge";
 import type { Consent } from "@/lib/app-calls";
-
-/**
- * How long a question is shown before an answer counts, in milliseconds: a
- * click meant for the question before, or a double click, does not answer one
- * the person has not read.
- */
-export const READ_FIRST = 300;
-
-/** The most of one argument shown at first; the rest is counted, and shown on asking. */
-export const SHOWN_CHARS = 10_000;
+import { READ_FIRST, SHOWN_CHARS } from "@/lib/app-limits";
+import { shownStart, shownText } from "@/lib/shown-text";
+import { cn } from "@/lib/utils";
 
 /** Whether what was just drawn has been on screen long enough for an answer to count. */
 function useReadFirst(): boolean {
@@ -39,16 +31,6 @@ function useReadFirst(): boolean {
   return read;
 }
 
-/** Text an app sent, cut where it is long without splitting a character, then marked. */
-function cut(v: string, all: boolean): { text: string; more: number } {
-  if (all || v.length <= SHOWN_CHARS) return { text: shownText(v), more: 0 };
-  let end = SHOWN_CHARS;
-  // Not between the halves of a surrogate pair.
-  const last = v.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end--;
-  return { text: shownText(v.slice(0, end)), more: v.length - end };
-}
-
 function moreText(more: number): string {
   return `… and ${more.toLocaleString()} more ${more === 1 ? "character" : "characters"}`;
 }
@@ -56,13 +38,63 @@ function moreText(more: number): string {
 /** Answers a thumb finds on a phone, as a choice's are, and that look held while they are. */
 const ANSWER = "h-10 aria-disabled:opacity-50 max-sm:h-11 max-sm:text-base";
 
-/** A question's heading takes focus when it appears: it is news, and is read before a button is. */
-function useFocusOnShow() {
+/** A link-like control in a quiet line: big enough to hit with a pointer, and with a thumb. */
+const QUIET_ACTION = "min-h-8 text-primary underline-offset-2 hover:underline max-sm:min-h-11";
+
+/**
+ * The frame every question shares: an Ochre mark and a heading that takes
+ * focus when it appears, what is asked, and two answers that count only once
+ * it has been read. Pinned, the answers stay in sight at the foot of the box
+ * that scrolls it, as in full screen on a short window.
+ */
+function QuestionShell({
+  icon,
+  title,
+  kind,
+  pinned,
+  children,
+  answers,
+}: {
+  icon: ReactNode;
+  title: string;
+  kind: Record<string, string>;
+  pinned: boolean;
+  children: ReactNode;
+  answers: (read: boolean) => ReactNode;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const read = useReadFirst();
+  const titleId = useId();
+  // The question is news: it is read, and focus waits on it rather than on a button.
   useEffect(() => {
     heading.current?.focus();
   }, []);
-  return heading;
+  return (
+    <section
+      aria-labelledby={titleId}
+      {...kind}
+      className="max-w-[75ch] space-y-2.5 rounded-lg bg-card px-4 py-3 text-sm"
+    >
+      <h3
+        id={titleId}
+        ref={heading}
+        tabIndex={-1}
+        className="m-0 flex items-center gap-2 text-sm font-medium outline-none"
+      >
+        {icon}
+        {title}
+      </h3>
+      {children}
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2",
+          pinned && "sticky bottom-0 -mx-4 -mb-3 bg-card px-4 pt-2 pb-3",
+        )}
+      >
+        {answers(read)}
+      </div>
+    </section>
+  );
 }
 
 /**
@@ -75,91 +107,103 @@ export function AppConsent({
   server,
   tool,
   args,
+  pinned = false,
   onAnswer,
 }: {
   name: string;
   server: string;
   tool: string;
   args: Record<string, unknown>;
+  pinned?: boolean;
   onAnswer: (c: Consent | "no") => void;
 }) {
   const [always, setAlways] = useState(false);
-  const heading = useFocusOnShow();
-  const read = useReadFirst();
-  const titleId = useId();
+  const box = useRef<HTMLDListElement>(null);
+  const toolShown = useMemo(() => shownText(tool), [tool]);
   const entries = Object.entries(args);
-  const answer = (c: Consent | "no") => {
-    if (read) onAnswer(c);
-  };
-  const toolShown = shownText(tool);
   return (
-    <section
-      aria-labelledby={titleId}
-      data-consent={tool}
-      className="max-w-[75ch] space-y-2.5 rounded-lg bg-card px-4 py-3 text-sm"
+    <QuestionShell
+      icon={<ShieldAlert aria-hidden className="size-4 shrink-0 text-waiting" />}
+      title={`${name} wants to call a tool`}
+      kind={{ "data-consent": tool }}
+      pinned={pinned}
+      answers={(read) => (
+        <>
+          <Button
+            variant="outline"
+            className={ANSWER}
+            aria-disabled={!read}
+            onClick={() => {
+              if (read) onAnswer(always ? "conversation" : "once");
+            }}
+          >
+            <Check aria-hidden />
+            Allow
+          </Button>
+          <Button
+            variant="outline"
+            className={ANSWER}
+            aria-disabled={!read}
+            onClick={() => {
+              if (read) onAnswer("no");
+            }}
+          >
+            Don't allow
+          </Button>
+          <label className="flex min-h-10 items-center gap-2 text-xs text-muted-foreground max-sm:min-h-11">
+            <input
+              type="checkbox"
+              checked={always}
+              onChange={(e) => setAlways(e.target.checked)}
+              className="size-4 accent-[var(--primary)]"
+            />
+            Allow its {toolShown} calls for the rest of this conversation
+          </label>
+        </>
+      )}
     >
-      <h3
-        id={titleId}
-        ref={heading}
-        tabIndex={-1}
-        className="m-0 flex items-center gap-2 text-sm font-medium outline-none"
-      >
-        <ShieldAlert aria-hidden className="size-4 shrink-0 text-waiting" />
-        {name} wants to call a tool
-      </h3>
       <dl
+        ref={box}
         // A box that scrolls is reached by keyboard.
         tabIndex={0}
         aria-label="The call"
-        className="relative m-0 grid max-h-60 grid-cols-[fit-content(16ch)_minmax(0,1fr)] gap-x-3 gap-y-0.5 overflow-auto rounded-lg bg-background px-3 py-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className={cn(
+          "relative m-0 grid grid-cols-[fit-content(16ch)_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-lg bg-background px-3 py-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          // Pinned, the box around it scrolls: one scroller, not two.
+          pinned ? "" : "relative max-h-60 overflow-auto",
+        )}
       >
         <dt className="text-muted-foreground">Tool</dt>
         <dd className="m-0 font-mono [overflow-wrap:anywhere]">
           {server} · {toolShown}
         </dd>
         {entries.map(([k, v]) => (
-          <ArgRow key={k} name={k} value={v} />
+          <ArgRow key={k} name={k} value={v} onShown={() => box.current?.focus()} />
         ))}
       </dl>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          className={ANSWER}
-          aria-disabled={!read}
-          onClick={() => answer(always ? "conversation" : "once")}
-        >
-          <Check aria-hidden />
-          Allow
-        </Button>
-        <Button
-          variant="outline"
-          className={ANSWER}
-          aria-disabled={!read}
-          onClick={() => answer("no")}
-        >
-          Don't allow
-        </Button>
-        <label className="flex min-h-10 items-center gap-2 text-xs text-muted-foreground max-sm:min-h-11">
-          <input
-            type="checkbox"
-            checked={always}
-            onChange={(e) => setAlways(e.target.checked)}
-            className="size-4 accent-[var(--primary)]"
-          />
-          Allow its {toolShown} calls for the rest of this conversation
-        </label>
-      </div>
-    </section>
+    </QuestionShell>
   );
 }
 
-function ArgRow({ name, value }: { name: string; value: unknown }) {
+function ArgRow({
+  name,
+  value,
+  onShown,
+}: {
+  name: string;
+  value: unknown;
+  /** The rest was shown: the button that asked is gone, and focus stays in the call. */
+  onShown: () => void;
+}) {
   const [all, setAll] = useState(false);
   const raw = useMemo(
     () => (typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value))),
     [value],
   );
-  const shown = useMemo(() => cut(raw, all), [raw, all]);
+  const shown = useMemo(
+    () => (all ? { text: shownText(raw), more: 0 } : shownStart(raw, SHOWN_CHARS)),
+    [raw, all],
+  );
   const key = useMemo(() => shownText(name), [name]);
   return (
     <>
@@ -172,8 +216,11 @@ function ArgRow({ name, value }: { name: string; value: unknown }) {
             <span className="text-muted-foreground">{moreText(shown.more)}</span>{" "}
             <button
               type="button"
-              className="font-sans text-primary underline-offset-2 hover:underline"
-              onClick={() => setAll(true)}
+              className={cn("font-sans", QUIET_ACTION)}
+              onClick={() => {
+                setAll(true);
+                onShown();
+              }}
             >
               Show the rest
             </button>
@@ -188,81 +235,85 @@ function ArgRow({ name, value }: { name: string; value: unknown }) {
 export function AppSay({
   name,
   text,
+  pinned = false,
   onAnswer,
 }: {
   name: string;
   text: string;
+  pinned?: boolean;
   onAnswer: (send: boolean) => void;
 }) {
-  const heading = useFocusOnShow();
-  const read = useReadFirst();
-  const titleId = useId();
   // A message is at most MAX_MESSAGE characters, so it is shown whole.
   const shown = useMemo(() => shownText(text), [text]);
-  const answer = (send: boolean) => {
-    if (read) onAnswer(send);
-  };
   return (
-    <section
-      aria-labelledby={titleId}
-      data-app-say=""
-      className="max-w-[75ch] space-y-2.5 rounded-lg bg-card px-4 py-3 text-sm"
+    <QuestionShell
+      icon={<MessageSquare aria-hidden className="size-4 shrink-0 text-waiting" />}
+      title={`${name} wants to send this as you`}
+      kind={{ "data-app-say": "" }}
+      pinned={pinned}
+      answers={(read) => (
+        <>
+          <Button
+            variant="outline"
+            className={ANSWER}
+            aria-disabled={!read}
+            onClick={() => {
+              if (read) onAnswer(true);
+            }}
+          >
+            Send
+          </Button>
+          <Button
+            variant="outline"
+            className={ANSWER}
+            aria-disabled={!read}
+            onClick={() => {
+              if (read) onAnswer(false);
+            }}
+          >
+            Don't send
+          </Button>
+        </>
+      )}
     >
-      <h3
-        id={titleId}
-        ref={heading}
-        tabIndex={-1}
-        className="m-0 flex items-center gap-2 text-sm font-medium outline-none"
-      >
-        <MessageSquare aria-hidden className="size-4 shrink-0 text-waiting" />
-        {name} wants to send this as you
-      </h3>
       <p
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls is reached by keyboard
         tabIndex={0}
-        className="relative m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-background px-3 py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className={cn(
+          "relative m-0 whitespace-pre-wrap break-words rounded-lg bg-background px-3 py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          pinned ? "" : "relative max-h-60 overflow-auto",
+        )}
       >
         {shown}
       </p>
       <p className="m-0 text-xs text-muted-foreground">
         It goes into this conversation as your message, as shown here, and the agent answers it.
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          className={ANSWER}
-          aria-disabled={!read}
-          onClick={() => answer(true)}
-        >
-          Send
-        </Button>
-        <Button
-          variant="outline"
-          className={ANSWER}
-          aria-disabled={!read}
-          onClick={() => answer(false)}
-        >
-          Don't send
-        </Button>
-      </div>
-    </section>
+    </QuestionShell>
   );
 }
 
-/** The tools the person said no to in this screen: refused without asking, until asked again. */
+/**
+ * What this screen asked that was refused without asking: the tools the
+ * person said no to, until they say to ask again; and calls too large to show.
+ */
 export function AppRefused({
+  name,
   tools,
+  tooLarge,
   onAskAgain,
 }: {
+  name: string;
   tools: string[];
+  tooLarge: string[];
   onAskAgain: (tool: string) => void;
 }) {
-  if (tools.length === 0) return null;
+  if (tools.length === 0 && tooLarge.length === 0) return null;
   return (
-    <ul aria-label="Tools you did not allow" className="m-0 list-none space-y-0.5 p-0">
+    <ul aria-label="Calls refused without asking" className="m-0 list-none space-y-0.5 p-0">
       {tools.map((t) => (
         <li
-          key={t}
+          key={`no ${t}`}
           data-app-refused={t}
           className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
         >
@@ -270,13 +321,15 @@ export function AppRefused({
             You did not allow <span className="font-mono">{shownText(t)}</span>: its calls from this
             screen are refused without asking.
           </span>
-          <button
-            type="button"
-            className="min-h-6 text-primary underline-offset-2 hover:underline max-sm:min-h-11"
-            onClick={() => onAskAgain(t)}
-          >
+          <button type="button" className={QUIET_ACTION} onClick={() => onAskAgain(t)}>
             Ask me again
           </button>
+        </li>
+      ))}
+      {tooLarge.map((t) => (
+        <li key={`large ${t}`} data-app-too-large={t} className="text-xs text-muted-foreground">
+          {name} asked to call <span className="font-mono">{shownText(t)}</span> with more than can
+          be shown here, so it was not called.
         </li>
       ))}
     </ul>
@@ -305,14 +358,15 @@ export function OpenLink({
       <DialogContent>
         {/* One body a link: its wait before Open counts starts with it. */}
         {link === null ? null : (
-          <LinkBody key={link} link={link} name={name} server={server} onAnswer={onAnswer} />
+          <OpenLinkBody key={link} link={link} name={name} server={server} onAnswer={onAnswer} />
         )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function LinkBody({
+/** What the link dialog says and offers: one a link, so its wait starts with it. */
+function OpenLinkBody({
   link,
   name,
   server,

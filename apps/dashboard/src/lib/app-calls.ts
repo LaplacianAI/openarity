@@ -8,23 +8,13 @@ import { callSessionApp } from "@/api";
 import { ApiError } from "@/api/client";
 import type { CallToolResult } from "@/api/types";
 import { errorResult } from "@/lib/app-bridge";
+import { LONGEST_WAIT, MOST_ASKED, PACED_TRIES } from "@/lib/app-limits";
 
 /** The person's yes to a first call: this call, or the tool's calls for the rest of the conversation. */
 export type Consent = "once" | "conversation";
 
 /** What asking about a call comes back with: a yes, a no, or too many already waiting. */
 export type CallAnswer = Consent | "no" | "busy";
-
-/**
- * The most of a call, as JSON, the person is asked about. A call bigger than
- * this cannot be read in a question, so it is not made: a yes to what was
- * not seen is no yes.
- */
-export const MOST_ASKED = 100_000;
-
-/** How many times a call the brain is pacing is tried again, and the longest wait between, in seconds. */
-export const PACED_TRIES = 8;
-export const LONGEST_WAIT = 30;
 
 /**
  * What the brain answers a first call the person has not said yes to: a 409
@@ -52,6 +42,7 @@ export async function callFor(
     ask,
     signal,
     paced,
+    tooLarge,
   }: {
     ask: (tool: string, args: Record<string, unknown>) => Promise<CallAnswer>;
     signal: AbortSignal;
@@ -60,6 +51,8 @@ export async function callFor(
      * it; what it returns is called when the wait ends.
      */
     paced?: (stop: () => void) => () => void;
+    /** Told when a call that needs a yes is too large to show, so is not made. */
+    tooLarge?: (tool: string) => void;
   },
 ): Promise<CallToolResult> {
   const gone = () => errorResult("The app was closed.");
@@ -90,6 +83,7 @@ export async function callFor(
         // Asked once a call: a yes the brain still wants again is not asked twice.
         if (consent !== undefined) return errorResult("The call still needs your yes.");
         if ((JSON.stringify(args) ?? "").length > MOST_ASKED) {
+          tooLarge?.(name);
           return errorResult("This call is too large to show you, so it was not made.");
         }
         const answer = await ask(name, args);

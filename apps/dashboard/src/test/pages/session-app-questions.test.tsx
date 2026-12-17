@@ -6,8 +6,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SHOWN_CHARS } from "@/components/app-questions";
-import { LONGEST_WAIT, MOST_ASKED, PACED_TRIES } from "@/lib/app-calls";
+import { LONGEST_WAIT, MOST_ASKED, PACED_TRIES, SHOWN_CHARS } from "@/lib/app-limits";
 import {
   answerTo,
   CALLS,
@@ -16,12 +15,15 @@ import {
   called,
   callsMade,
   consentRegion,
+  ME,
   page,
   press,
+  REF,
   RESERVED,
   RUN,
   resetApps,
   SID,
+  sf,
   started,
 } from "@/test/app-page";
 
@@ -141,6 +143,7 @@ describe("what an app asks the person", () => {
   });
 
   it("stops waiting on the brain when the app goes, and calls nothing more", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { seen } = page({
       frames: called(),
       routes: { [CALLS]: { status: 429, text: "slow down", headers: { "Retry-After": "1" } } },
@@ -149,7 +152,7 @@ describe("what an app asks the person", () => {
     send(call(31));
     await waitFor(() => expect(callsMade(seen)).toHaveLength(1));
     cleanup();
-    await new Promise((r) => setTimeout(r, 1300));
+    await vi.advanceTimersByTimeAsync(1500);
     expect(callsMade(seen)).toHaveLength(1);
   });
 
@@ -228,7 +231,8 @@ describe("what keeps a question in sight", () => {
     const { posted, send } = await started();
     send(call(59));
     const ask = await consentRegion();
-    expect(figure()).not.toContainElement(ask);
+    // Inline too, asked at the screen's foot, in the same place full screen asks.
+    expect(figure()).toContainElement(ask);
     await press(ask, "Don't allow");
     await waitFor(() => expect(answerTo(posted, 59)).toBeDefined());
     expect(document.activeElement).toBe(screen.getByTitle("plan_desks, an app from floorplan"));
@@ -298,15 +302,13 @@ describe("what keeps a question in sight", () => {
     });
     const { posted, send } = await started();
     send(call(64));
-    expect(
-      await screen.findByText(/openarity is pacing this conversation's app calls/),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(paced()).toHaveLength(2));
     await act(() => vi.advanceTimersByTimeAsync((LONGEST_WAIT - 1) * 1000));
     expect(callsMade(seen)).toHaveLength(1);
     await act(() => vi.advanceTimersByTimeAsync(1500));
     await waitFor(() => expect(answerTo(posted, 64)?.result).toEqual(RESERVED.body));
     expect(callsMade(seen)).toHaveLength(2);
-    expect(screen.queryByText(/openarity is pacing/)).toBeNull();
+    expect(paced()).toHaveLength(0);
   });
 
   it("says which tools it refused, and asks again when the person says to", async () => {
@@ -315,12 +317,12 @@ describe("what keeps a question in sight", () => {
     send(call(65));
     await press(await consentRegion(), "Don't allow");
     await waitFor(() => expect(answerTo(posted, 65)).toBeDefined());
-    const refused = screen.getByRole("list", { name: "Tools you did not allow" });
+    const refused = screen.getByRole("list", { name: "Calls refused without asking" });
     expect(refused).toHaveTextContent(
       "You did not allow reserve_desks: its calls from this screen are refused without asking.",
     );
     await userEvent.click(within(refused).getByRole("button", { name: "Ask me again" }));
-    expect(screen.queryByRole("list", { name: "Tools you did not allow" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Calls refused without asking" })).toBeNull();
     send(call(67));
     await consentRegion();
     expect(callsMade(seen)).toHaveLength(2);
@@ -398,7 +400,7 @@ describe("what the person can do about a call", () => {
     });
     const { posted, send } = await started();
     send(call(80));
-    expect(await screen.findByText(/openarity is pacing/)).toBeInTheDocument();
+    await waitFor(() => expect(paced()).toHaveLength(2));
     await userEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
     await waitFor(() =>
       expect(answerTo(posted, 80)?.result).toEqual({
@@ -407,7 +409,7 @@ describe("what the person can do about a call", () => {
       }),
     );
     expect(callsMade(seen)).toHaveLength(1);
-    expect(screen.queryByText(/openarity is pacing/)).toBeNull();
+    expect(paced()).toHaveLength(0);
   });
 
   it("shows the pacing in full screen too", async () => {
@@ -418,7 +420,9 @@ describe("what the person can do about a call", () => {
     const { send } = await started();
     await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
     send(call(81));
-    expect(figure()).toContainElement(await screen.findByText(/openarity is pacing/));
+    await waitFor(() => expect(paced()).toHaveLength(2));
+    // The line drawn is in the screen; the other is what a screen reader hears.
+    expect(figure()).toContainElement(paced()[0] ?? null);
   });
 
   it("does not ask about a call too large to show, and does not make it", async () => {
@@ -451,5 +455,97 @@ describe("what the person can do about a call", () => {
     await userEvent.click(within(box).getByRole("button", { name: "Show the rest" }));
     expect(box).toHaveTextContent("END");
     expect(box).not.toHaveTextContent(/more characters?/);
+  });
+});
+
+/** The pacing line drawn, and the status a screen reader hears, while calls wait. */
+function paced() {
+  return screen.queryAllByText(/openarity is pacing/);
+}
+
+describe("where a question is asked", () => {
+  const figure = () => screen.getByRole("figure", { name: "plan_desks from floorplan" });
+
+  it("keeps a question as it is when the screen goes full screen and back", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { send } = await started();
+    send(call(90));
+    const ask = await consentRegion();
+    const always = within(ask).getByRole("checkbox", { name: /for the rest of this conversation/ });
+    await userEvent.click(always);
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    expect(figure()).toHaveClass("fixed");
+    // The same question, not drawn again: what the person ticked stays ticked.
+    expect(screen.getByRole("region", { name: "plan_desks wants to call a tool" })).toBe(ask);
+    expect(always).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Leave full screen" }));
+    expect(screen.getByRole("region", { name: "plan_desks wants to call a tool" })).toBe(ask);
+  });
+
+  it("leaves what the app called out of full screen, so the app keeps its room", async () => {
+    page({
+      frames: [
+        ...called(),
+        sf("app_called", { app: REF, tool: "reserve_desks", by: ME, status: "done" }),
+      ],
+    });
+    await started();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    expect(figure()).not.toContainElement(
+      screen.getByRole("list", { name: "What this app called" }),
+    );
+  });
+
+  it("leaves full screen alone when Escape is for another layer open over it", async () => {
+    page({ frames: called() });
+    await started();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    document.body.append(menu);
+    try {
+      await userEvent.keyboard("{Escape}");
+      expect(figure()).toHaveClass("fixed");
+    } finally {
+      menu.remove();
+    }
+    await userEvent.keyboard("{Escape}");
+    expect(figure()).not.toHaveClass("fixed");
+  });
+
+  it("keeps focus in the call when the rest of a value is shown", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { send } = await started();
+    send(call(91, "reserve_desks", { note: "x".repeat(SHOWN_CHARS + 5) }));
+    const box = within(await consentRegion()).getByLabelText("The call");
+    await userEvent.click(within(box).getByRole("button", { name: "Show the rest" }));
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("tells the person about a call too large to show", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { posted, send } = await started();
+    send(call(92, "import_floor", { plan: "x".repeat(MOST_ASKED + 1) }));
+    await waitFor(() => expect(answerTo(posted, 92)).toBeDefined());
+    expect(screen.getByText(/asked to call/, { selector: "li" })).toHaveTextContent(
+      "plan_desks asked to call import_floor with more than can be shown here, so it was not called.",
+    );
+  });
+
+  it("stops every call the brain is pacing when the person says to", async () => {
+    const { seen } = page({
+      frames: called(),
+      routes: { [CALLS]: { status: 429, text: "slow down", headers: { "Retry-After": "30" } } },
+    });
+    const { posted, send } = await started();
+    send(call(93, "a"));
+    send(call(94, "b"));
+    await waitFor(() => expect(callsMade(seen)).toHaveLength(2));
+    await userEvent.click(await screen.findByRole("button", { name: "Stop waiting for them" }));
+    await waitFor(() => expect(answerTo(posted, 94)).toBeDefined());
+    for (const id of [93, 94]) {
+      expect(answerTo(posted, id)?.result).toMatchObject({ isError: true });
+    }
+    expect(callsMade(seen)).toHaveLength(2);
   });
 });
