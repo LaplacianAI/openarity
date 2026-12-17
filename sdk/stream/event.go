@@ -243,8 +243,9 @@ type ApprovalDecided struct {
 
 // RunWaiting is a run that stopped rather than finishing, for what Reason
 // names: approval, a person's answer to a request; question, a person's
-// answer to what it asked; or sandbox, room in the team's sandbox. It holds nothing, and carries on when that comes. Said is what it
-// said about it, in its own words.
+// answer to what it asked; sandbox, room in the team's sandbox; or delegates,
+// its delegates in the background, which report back. It holds nothing, and
+// carries on when that comes. Said is what it said about it, in its own words.
 type RunWaiting struct {
 	Reason string `json:"reason"`
 	Said   string `json:"said,omitempty"`

@@ -40,7 +40,8 @@ type NoteTaking interface {
 	// forgets them: a note is handed over once, and a note taken by a run
 	// that then fails before its transcript is saved is lost, as a steer
 	// is. A session it holds nothing for has none and no error. It may be
-	// called from more than one run at once.
+	// called from more than one run at once. One that fails hands over no
+	// notes: any it returns beside its error are not sent.
 	TakeNotes(ctx context.Context, session string) ([]string, error)
 }
 

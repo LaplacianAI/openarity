@@ -57,6 +57,16 @@ arrived after the end.
 `Run` is unchanged and still right when you only want the answer — it is
 `Start(...).Wait()`.
 
+A panic in the model client, the pattern or a tool ends that run and not your
+process: `Wait` returns an `*agent.PanicError`, whose `Error` says what the
+panic was and whose `Stack` says where it was raised, for your log. `Error`
+carries the panic's value as it is, so wherever people read your errors, show
+them something of your own instead. Of the `Result`, only
+`UnappliedSteers` comes back: the steers left for the run, as for any run that
+ends. Its messages, usage and output are not known for a run cut short, and no
+transcript is saved past what its requests already saved. A run whose goroutine
+is ended by `runtime.Goexit` returns `agent.ErrRunEnded` the same way.
+
 ## Steering on what the run does
 
 A steer does not have to come from a person. Watch the event stream and send one
