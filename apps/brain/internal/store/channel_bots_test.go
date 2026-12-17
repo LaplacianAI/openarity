@@ -10,11 +10,11 @@ import (
 // channelBots is 20261231093000_channel_bots.sql, which gives each channel
 // that can have bots one, with the channel's own id; indexSessionAgents is
 // the last migration of that part; beforeChannelBots is the migration before
-// it, 20261231091400_validate_background_events.sql.
+// it, 20261231092100_validate_app_events.sql.
 const (
 	channelBots        = 20261231093000
 	indexSessionAgents = 20261231093200
-	beforeChannelBots  = 20261231091400
+	beforeChannelBots  = 20261231092100
 )
 
 // Every channel that can have bots gets one with its own id, its own name,
@@ -316,5 +316,37 @@ func TestAConversationsAgentIsOfItsOwnTeam(t *testing.T) {
 	exec(t, s, `DELETE FROM agents WHERE id = $1`, f.agent)
 	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, session); got != nil {
 		t.Errorf("the conversation still names the deleted agent %s", got)
+	}
+}
+
+// A team purged takes its agents with everything that names them in one
+// statement: a bot's agent, a custom channel's default and a conversation's
+// agent hold an agent against its own delete, never against its team's.
+func TestAPurgedTeamTakesTheAgentsItsChannelsName(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	custom := scalar[uuid.UUID](t, s,
+		`INSERT INTO channels (team_id, provider, name, default_agent_id) VALUES ($1, 'custom', 'orders', $2) RETURNING id`,
+		f.team, f.agent)
+	if got := insertBot(t, s, f.team, f.channel, &f.agent, nil); got != "" {
+		t.Fatalf("adding a bot: refused by %q", got)
+	}
+	exec(t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, agent_id)
+		VALUES ($1, $2, 'u-1', 'direct', $3)`, f.team, custom, f.agent)
+
+	exec(t, s, `DELETE FROM teams WHERE id = $1`, f.team)
+	for table, n := range map[string]int{
+		"agents":   scalar[int](t, s, `SELECT count(*) FROM agents WHERE team_id = $1`, f.team),
+		"bots":     scalar[int](t, s, `SELECT count(*) FROM bots WHERE team_id = $1`, f.team),
+		"channels": scalar[int](t, s, `SELECT count(*) FROM channels WHERE team_id = $1`, f.team),
+		"sessions": scalar[int](t, s, `SELECT count(*) FROM sessions WHERE team_id = $1`, f.team),
+	} {
+		if n != 0 {
+			t.Errorf("the purged team left %d %s", n, table)
+		}
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM agents WHERE id = $1`, f.outside); n != 1 {
+		t.Error("purging one team took another team's agent")
 	}
 }
