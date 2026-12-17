@@ -37,6 +37,18 @@ func TestEveryChannelIsGivenItsTeamsHubAgent(t *testing.T) {
 		team, maker)
 	scheduled := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, schedule_id) VALUES ($1, $2, 'schedule:1', 'direct', $3) RETURNING id`,
 		team, dashboard, schedule)
+	watcher := scalar[uuid.UUID](t, s, `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
+		VALUES (gen_random_uuid(), $1, $2, true, 'gate', 'o', 'webhook', $3, 'waiting_secret') RETURNING id`,
+		team, maker, "hook-"+uuid.NewString()[:16])
+	watched := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, watcher_id) VALUES ($1, $2, 'watcher:1', 'direct', $3) RETURNING id`,
+		team, dashboard, watcher)
+	// A chat on a channel follows its bot, so the backfill names no agent
+	// for it; nor for a dashboard conversation of a team with no hub agent.
+	chatOnSlack := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'U1', 'direct') RETURNING id`,
+		team, slack)
+	hubless := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('hubless') RETURNING id`)
+	hublessChat := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind)
+		SELECT $1, id, 'u:9', 'direct' FROM channels WHERE team_id = $1 AND provider = 'dashboard' RETURNING id`, hubless)
 
 	if _, err := p.UpTo(t.Context(), sessionsAgentsNamed); err != nil {
 		t.Fatalf("UpTo(%d): %v", sessionsAgentsNamed, err)
@@ -55,8 +67,13 @@ func TestEveryChannelIsGivenItsTeamsHubAgent(t *testing.T) {
 		if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, builder); got != nil {
 			t.Errorf("the builder's conversation was given agent %v, want none", got)
 		}
-		if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, scheduled); got != nil {
-			t.Errorf("the schedule's session was given agent %v, want none", got)
+		for name, id := range map[string]uuid.UUID{
+			"the schedule's session": scheduled, "the watcher's session": watched,
+			"a chat on a channel": chatOnSlack, "a conversation of a team with no hub agent": hublessChat,
+		} {
+			if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, id); got != nil {
+				t.Errorf("%s was given agent %v, want none", name, got)
+			}
 		}
 	}
 	given()

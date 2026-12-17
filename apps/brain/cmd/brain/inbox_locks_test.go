@@ -62,7 +62,7 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- in.Deliver(ctx, gch, say("m-2")) }()
-	waitBlockedBy(t, w.raw, pid)
+	storetest.WaitBlockedOn(t, w.raw, int(pid), "something waiting on the held locks")
 
 	// Then the conversation, as CarryUser rewrites it.
 	if _, err := bind.Exec(ctx, `UPDATE sessions SET user_id = $1 WHERE id = $2`, w.user, session); err != nil {
@@ -79,12 +79,4 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the message never landed")
 	}
-}
-
-// waitBlockedBy waits until a backend waits on a lock pid holds. raw is a
-// connection outside pid's transaction: pg_stat_activity is read once per
-// transaction.
-func waitBlockedBy(t *testing.T, raw *pgx.Conn, pid int32) {
-	t.Helper()
-	storetest.WaitBlockedOn(t, raw, int(pid), "something waiting on the held locks")
 }

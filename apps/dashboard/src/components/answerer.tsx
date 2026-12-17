@@ -7,7 +7,7 @@
  * (`lib/answerer.ts`), else the team's hub agent, else nothing; a team with
  * no agent yet is told so, with the way to make one, and nothing can be sent.
  */
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { getAgent, getTeamSettings } from "@/api";
 import {
@@ -45,17 +45,15 @@ export function useAnswerer(
   const kept = useKeptAnswerer(team);
   const settings = useQuery({
     queryKey: ["settings", team],
-    queryFn: () => getTeamSettings(team as string),
     // The hub agent is only the default: a kept choice needs no settings.
-    enabled: team !== null && kept === undefined,
+    queryFn: team !== null && kept === undefined ? () => getTeamSettings(team) : skipToken,
   });
   const agents = useAgentsKnown(team);
   // The name kept is the one it had when chosen: read it as it is now, so a
   // renamed agent shows its new one.
   const current = useQuery({
     queryKey: ["agent", team, kept?.id],
-    queryFn: () => getAgent(team as string, kept?.id as string),
-    enabled: team !== null && Boolean(kept),
+    queryFn: team !== null && kept ? () => getAgent(team, kept.id) : skipToken,
     retry: false,
   });
   const named = kept && current.data ? { id: kept.id, name: current.data.name } : kept;

@@ -172,6 +172,35 @@ func TestAStartRetriedAfterItsAgentIsGoneAnswersWhatWasStored(t *testing.T) {
 	}
 }
 
+// A retry is only the caller's own, on their own team: the same key sent
+// before by another person, or by them on another team's dashboard, is not
+// theirs to be answered with, and the start begins afresh.
+func TestARetryKeyIsTheCallersOwnOnTheirTeam(t *testing.T) {
+	for name, stored := range map[string]func(*fixture) db.Message{
+		"another person's": func(f *fixture) db.Message {
+			return db.Message{ID: uuid.New(), ChannelID: f.dashboardID, SessionID: uuid.New(), ExternalID: uuid.NewString() + ":k1"}
+		},
+		"on another team": func(f *fixture) db.Message {
+			return db.Message{ID: uuid.New(), ChannelID: uuid.New(), SessionID: uuid.New(), ExternalID: f.caller.ID.String() + ":k1"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			other := stored(f)
+			f.store.messages = append(f.store.messages, other)
+			f.inbox.out = gateway.Delivered{Session: uuid.New(), Message: uuid.New()}
+
+			rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hi", Key: "k1", AgentID: &f.agentID})
+			if rec.Code != http.StatusCreated || len(f.inbox.got) != 1 {
+				t.Fatalf("%d %q, delivered %d; want 201 and a fresh start", rec.Code, rec.Body, len(f.inbox.got))
+			}
+			if got := decodeSaid(t, rec); got.MessageID == other.ID || got.SessionID == other.SessionID {
+				t.Errorf("answered %+v, the other start's", got)
+			}
+		})
+	}
+}
+
 // A start whose earlier copy cannot be read is a failure of ours, a 500,
 // rather than a 400 that would tell a retry its agent is gone.
 func TestAStartWhoseRetryCannotBeReadFails(t *testing.T) {

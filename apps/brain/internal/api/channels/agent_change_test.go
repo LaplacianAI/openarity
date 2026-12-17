@@ -63,6 +63,21 @@ func TestAChannelIsGivenAnotherAgent(t *testing.T) {
 		})
 	}
 
+	// null beside another change is no change of agent: the other is made,
+	// and the agent stays.
+	t.Run("null beside another change", func(t *testing.T) {
+		t.Parallel()
+		was := uuid.New()
+		ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "custom", Name: "orders", DefaultAgentID: &was}
+		s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
+		if code, got := patch(s, ch, `{"agent_id":null,"reply_mode":"events"}`); code != http.StatusOK {
+			t.Fatalf("PATCH = %d %s", code, got)
+		}
+		if c := s.channels[0]; c.ReplyMode != "events" || c.DefaultAgentID == nil || *c.DefaultAgentID != was {
+			t.Errorf("reply mode %q, default %v; want events and %s kept", c.ReplyMode, c.DefaultAgentID, was)
+		}
+	})
+
 	for name, c := range map[string]struct {
 		provider string
 		setup    func(*pairStore)

@@ -51,6 +51,7 @@ export function AgentPicker({
   field,
   exclude,
   placeholder = "Choose an agent",
+  label = "Agents",
 }: {
   teamId: string;
   value: Picked | null;
@@ -60,10 +61,12 @@ export function AgentPicker({
   /** Agents not offered, such as the one already chosen. */
   exclude?: string[];
   placeholder?: string;
+  /** The search's own name, read out with its list. */
+  label?: string;
 }) {
   return (
     <Picker
-      label="Agents"
+      label={label}
       noun="agent"
       max={1}
       value={value ? [value] : []}
