@@ -6000,7 +6000,8 @@ type UpdateChannelRequest struct {
 	// `custom` channel's default. The dashboard channel names none, as
 	// each conversation on it is started with one (400). One not of
 	// this team is refused with 400; one another bot of the channel
-	// already speaks for, with 409.
+	// already speaks for, with 409. Absent or null keeps the agent it
+	// has: a channel always names one, so none takes it away.
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
@@ -9322,11 +9323,12 @@ type ClientInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is
-	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -9353,11 +9355,12 @@ type ClientInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is
-	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -13562,11 +13565,12 @@ func (c *Client) ListSessionMessages(ctx context.Context, id TeamID, sessionID o
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is
-// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
@@ -13603,11 +13607,12 @@ func (c *Client) SendSessionMessageWithBody(ctx context.Context, id TeamID, sess
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is
-// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
@@ -24140,11 +24145,12 @@ type ClientWithResponsesInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is
-	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -24171,11 +24177,12 @@ type ClientWithResponsesInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is
-	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -34404,11 +34411,12 @@ func (c *ClientWithResponses) ListSessionMessagesWithResponse(ctx context.Contex
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is
-// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
@@ -34441,11 +34449,12 @@ func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is
-// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.

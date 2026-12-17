@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/keys"
 )
 
 // A message in a builder conversation starts the builder, on the dashboard
@@ -262,21 +261,6 @@ func TestTeamHasAgentIsTheTeamsOwnOnly(t *testing.T) {
 		has, err := s.TeamHasAgent(t.Context(), db.TeamHasAgentParams{ID: c.agent, TeamID: mine.ID})
 		if err != nil || has != c.want {
 			t.Errorf("%s: TeamHasAgent = %v, %v; want %v", c.name, has, err, c.want)
-		}
-	}
-}
-
-// Every key store/keys answers for is one the schema has, a constraint or a
-// unique index (whose name a violation of it carries): a key renamed in a
-// migration would otherwise stop matching, and its refusal turn into a 500.
-func TestEveryKeyAnsweredForExists(t *testing.T) {
-	t.Parallel()
-
-	s := queryStore(t)
-	for _, name := range keys.Names() {
-		if n := scalar[int](t, s, `SELECT (SELECT count(*) FROM pg_constraint WHERE conname = $1)
-			+ (SELECT count(*) FROM pg_class WHERE relname = $1 AND relkind = 'i')`, name); n == 0 {
-			t.Errorf("%s is answered for but no constraint has that name", name)
 		}
 	}
 }

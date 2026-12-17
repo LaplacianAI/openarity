@@ -266,14 +266,34 @@ func TestAConversationNobodyAnswersIsNotAnswered(t *testing.T) {
 
 	a := newAnswering()
 	a.ch.AgentID = nil
-	if err := a.deliver(t, delivery("m-1", "hello")); err != nil {
-		t.Fatalf("Deliver: %v", err)
-	}
+	got := a.deliverOne(t, delivery("m-1", "hello"))
 	if len(a.store.created) != 0 || len(a.store.asked) != 0 {
 		t.Errorf("started %d runs, marked %d asking; want none", len(a.store.created), len(a.store.asked))
 	}
+	// The sender is told: what the dashboard shows them, and the log.
+	if got.Message == uuid.Nil || !strings.Contains(got.Unanswered, "no agent answers this conversation") {
+		t.Errorf("delivered %+v; want stored, unanswered with why", got)
+	}
 	if !strings.Contains(a.log.String(), "no agent answers this conversation") {
 		t.Errorf("log %q; want why", a.log.String())
+	}
+}
+
+// A tap on the dashboard in a conversation nobody answers (its agent deleted
+// since it began) starts no run, and the person is told why.
+func TestATapInAConversationNobodyAnswersSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.ch.AgentID = nil
+	d := delivery("tap-1", "")
+	_, ref := a.showStreamed(t, d)
+	got := a.deliverOne(t, tapOn(d, ref, "", 1))
+	if got.Run != uuid.Nil || len(a.store.created) != 0 {
+		t.Errorf("run %s, %d created; want none", got.Run, len(a.store.created))
+	}
+	if !strings.Contains(got.Unanswered, "no agent answers this conversation") {
+		t.Errorf("unanswered %q; want why", got.Unanswered)
 	}
 }
 

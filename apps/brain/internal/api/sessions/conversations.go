@@ -73,7 +73,7 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	// A retry of a start already stored is that start, answered with what
 	// was stored, even when the agent it named has been deleted since.
-	if done := h.startedBefore(w, r, ch.ID, req.Key); done {
+	if h.startedBefore(w, r, ch.ID, req.Key) {
 		return
 	}
 	if !h.answerable(w, r, teamID, req) {

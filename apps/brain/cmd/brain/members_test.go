@@ -14,6 +14,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 type memberWorld struct {
@@ -183,7 +184,7 @@ func TestAMemberChangeWaitsForTheTeamsLock(t *testing.T) {
 	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	waitBlockedBy(t, watcher, pid)
+	storetest.WaitBlockedOn(t, watcher, int(pid), "something waiting on the held locks")
 	select {
 	case err := <-done:
 		t.Fatalf("the change finished while the team was locked: %v", err)
@@ -270,7 +271,7 @@ func TestANameAndRoleChangeWaitsOnARemovalHoldingNothingItWants(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = watch.Close(context.WithoutCancel(ctx)) })
-	waitBlockedBy(t, watch, pid)
+	storetest.WaitBlockedOn(t, watch, int(pid), "something waiting on the held locks")
 
 	if _, err := removal.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
 		t.Fatal(err)

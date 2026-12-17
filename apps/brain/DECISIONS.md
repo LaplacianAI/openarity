@@ -859,32 +859,31 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   which stops being one bot once a channel holds several.
 - **Every channel names its agent; the hub answers none** (`093650`,
   2026-12-17). A bot speaks for one agent, a custom channel has a default
-  agent, and a dashboard conversation is started with one; `CreateChannelRun`
-  has no hub branch, and a conversation that names nobody (a dashboard one
-  from before its pick was required, on a team with no agent to give it) is
-  unanswered and told why. The migration gives every agentless bot, custom
-  channel and dashboard conversation its team's chosen hub agent, the agent
-  that answered it until then, and stops for a team with none rather than
-  guess: the built-in orchestrator is no agent. A deleted team, which a
-  restore brings back whole, with no hub agent is given its oldest agent;
-  with no agent at all it stops the move too, until restored and given
-  one. The dashboard conversations are given theirs in `093655`, apart, so
-  the lock `093650` holds on bots and channels is not held while every
-  conversation is read. `POST /channels` requires an agent of the team,
-  checked before the provider is asked about the channel's credentials;
-  `POST /sessions` requires one, or `builder`, never both; and
+  agent, and a dashboard conversation is started with one;
+  `CreateChannelRun` has no hub branch, and a conversation that names nobody
+  (a dashboard one from before its pick was required, on a team with no
+  agent to give it) is unanswered and told why. The migration gives every
+  agentless bot, custom channel and dashboard conversation its team's chosen
+  hub agent, the agent that answered it until then, and stops for a team
+  with none rather than guess: the built-in orchestrator is no agent. A
+  deleted team, which a restore brings back whole, with no hub agent is
+  given its oldest agent; with no agent at all it stops the move too, until
+  restored and given one. The dashboard conversations are given theirs in
+  `093655`, apart, so the lock `093650` holds on bots and channels is not
+  held while every conversation is read. `POST /channels` requires an agent
+  of the team, checked before the provider is asked about the channel's
+  credentials; `POST /sessions` requires one, or `builder`, never both; and
   `PATCH /channels/{id}` gives a channel another (its bot's, or a custom
-  channel's default), so retiring an agent never
-  means remaking a channel and its hook. Only a dashboard conversation keeps
-  the agent it was started with: a chat on a channel follows its bot, so
-  after a change its next message is the new agent's, and a run the old
-  agent has at work finishes as it would, beside it rather than steered.
-  Pinning each chat's agent at the change was rejected: a channel's agent
-  is the channel's, and a chat begun before would answer as the old one
-  for as long as it lasted. A conversation whose agent was deleted is
-  answered by nobody and says so; a retry of its start is still the start
-  stored. The hub stays where nothing names
-  an agent outside channels (schedules, watchers, API runs). Rejected:
+  channel's default), so retiring an agent never means remaking a channel
+  and its hook. Only a dashboard conversation keeps the agent it was started
+  with: a chat on a channel follows its bot, so after a change its next
+  message is the new agent's, and a run the old agent has at work finishes
+  as it would, beside it rather than steered. Pinning each chat's agent at
+  the change was rejected: a channel's agent is the channel's, and a chat
+  begun before would answer as the old one for as long as it lasted. A
+  conversation whose agent was deleted is answered by nobody and says so; a
+  retry of its start is still the start stored. The hub stays where nothing
+  names an agent outside channels (schedules, watchers, API runs). Rejected:
   keeping NULL as "the team's hub", which left two meanings of who answers
   and a run lookup of its own for the hub; defaulting a new conversation to
   the hub agent, for the same reason.

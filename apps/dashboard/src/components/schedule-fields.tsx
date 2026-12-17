@@ -267,6 +267,7 @@ export function ScheduleAgentField({
         onChange={onChange}
         field={{ id: `${id}-field`, labelId: `${id}-label` }}
         placeholder="The hub"
+        label="Agent"
       />
       <p className="text-xs text-muted-foreground">
         The hub runs it, and hands work on, unless you pick one agent.{" "}

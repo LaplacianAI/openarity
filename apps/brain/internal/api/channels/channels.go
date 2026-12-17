@@ -28,7 +28,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/keys"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
 )
 
 const (
@@ -623,7 +623,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	if api.AgentKeyRefused(w, err) {
 		return
 	}
-	if keys.IsChannelAgentTaken(err) {
+	if dbkeys.IsChannelAgentTaken(err) {
 		http.Error(w, "another bot in this channel already speaks for that agent", http.StatusConflict)
 		return
 	}
