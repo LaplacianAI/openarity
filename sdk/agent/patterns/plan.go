@@ -82,13 +82,25 @@ func (l plan) Run(ctx context.Context, in agent.Input) (agent.Result, error) {
 // step. The renumbering ends however the turn does, a panic included.
 func (l plan) act(ctx context.Context, in agent.Input, spec agent.Spec, msgs []agent.Message) (agent.Result, error) {
 	events, drain := renumber(ctx, in.Events, 1)
-	defer drain()
-	return react{stream: l.stream}.Run(ctx, agent.Input{
+	ended := false
+	defer func() {
+		if ended {
+			drain()
+			return
+		}
+		// The turn is panicking: its panic is the one raised, and one
+		// forwarding an event, which drain would raise, would replace it.
+		defer func() { _ = recover() }()
+		drain()
+	}()
+	result, err := react{stream: l.stream}.Run(ctx, agent.Input{
 		Spec:     spec,
 		Messages: msgs,
 		Model:    in.Model,
 		Events:   events,
 	})
+	ended = true
+	return result, err
 }
 
 func renumber(ctx context.Context, out chan<- agent.Event, offset int) (chan agent.Event, func()) {

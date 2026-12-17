@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
 	"runtime/debug"
 )
@@ -24,10 +23,6 @@ func (p *PanicError) Unwrap() error {
 	err, _ := p.Value.(error)
 	return err
 }
-
-// ErrRunEnded is what Wait returns for a run whose goroutine was ended under
-// it, by runtime.Goexit, before it finished: it neither answered nor panicked.
-var ErrRunEnded = errors.New("the run's goroutine was ended before the run finished")
 
 // NewPanicError is the PanicError for a value recover returned, and is never
 // nil. A *PanicError is kept as it is, so a panic raised again on another

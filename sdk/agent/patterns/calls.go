@@ -29,9 +29,9 @@ import (
 // starts may still let it start, on the cancelled context.
 //
 // A tool that panics beside others panics here, once the rest of its batch
-// has ended, with the stack it panicked on: the value raised is an error that
-// says both, and unwraps to the tool's own panic when that was an error. Of
-// several, the earliest call's is raised.
+// has ended, with an *agent.PanicError: its Error says what the tool panicked
+// with, its Stack where, and it unwraps to the tool's own panic when that was
+// an error. Of several, the earliest call's is raised.
 func CallTools(ctx context.Context, in agent.Input, calls []agent.ToolCall) ([]agent.Message, error) {
 	return callTools(ctx, in, toolsOf(in.Spec), calls)
 }

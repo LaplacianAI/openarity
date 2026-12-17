@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/agent/stores/memory"
@@ -123,6 +125,15 @@ type Replayer struct {
 	scheduling Scheduling
 	// codeMemory is the code sandbox's, for a replay of an agent in code mode.
 	codeMemory int64
+	// logger keeps what a replay panicked with, which its error never does.
+	logger *slog.Logger
+}
+
+// WithLogger logs a replay that panicked to logger, rather than to slog's
+// default.
+func (p *Replayer) WithLogger(l *slog.Logger) *Replayer {
+	p.logger = l
+	return p
 }
 
 // WithCode replays an agent in code mode as its runs are: its scripts run in
@@ -145,7 +156,10 @@ func (p *Replayer) WithScheduling(s Scheduling) *Replayer {
 func NewReplayer(m MCPClients, rules TeamRules, g *GraphDeps, search *SearchDeps, fetch *FetchDeps,
 	r *agent.Runner, endpoint agent.Endpoint,
 ) *Replayer {
-	return &Replayer{mcp: m, rules: rules, graph: g, search: search, fetch: fetch, runner: r, endpoint: endpoint, now: time.Now}
+	return &Replayer{
+		mcp: m, rules: rules, graph: g, search: search, fetch: fetch, runner: r, endpoint: endpoint,
+		now: time.Now, logger: slog.Default(),
+	}
 }
 
 // ReplayInput is one past run to replay, and the harness to replay it on.
@@ -166,6 +180,7 @@ type ReplayInput struct {
 // Replay runs a past run again on the harness its input names.
 func (p *Replayer) Replay(ctx context.Context, in ReplayInput) (Replayed, error) {
 	run, msgs, lim := in.Run, in.Messages, in.Limits
+	source := run.ID
 	b := &Builder{
 		store: in.Store, objects: in.Objects, rules: p.rules,
 		mcp: p.mcp, graph: p.graph, search: p.search, fetch: p.fetch,
@@ -234,6 +249,9 @@ func (p *Replayer) Replay(ctx context.Context, in ReplayInput) (Replayed, error)
 		}()
 		return p.runner.Run(withSession(runCtx, run.SessionID), built.Spec, msgs, p.endpoint, events)
 	}()
+	// A try is stored with its error: what it panicked with is logged only.
+	err = runpanic.Seal(ctx, p.logger, "Replay panicked", err,
+		"source_run", source, "team", run.TeamID, "agent", run.AgentName)
 	out.Elapsed = p.now().Sub(start)
 	out.Output, out.Usage, out.Steps, out.Calls = res.Output, res.Usage, res.Steps, r.served()
 	if used.InputTokens+used.OutputTokens > out.Usage.InputTokens+out.Usage.OutputTokens {

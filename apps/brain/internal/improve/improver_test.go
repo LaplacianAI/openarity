@@ -1,6 +1,7 @@
 package improve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -551,5 +553,45 @@ func TestARunThatFoughtAToolIsDigested(t *testing.T) {
 				t.Errorf("verdict %s, digest %s; want done and %s", o.Verdict, o.Digest, tc.want)
 			}
 		})
+	}
+}
+
+// panickingClient is a model client that panics with value.
+type panickingClient struct{ value any }
+
+func (c panickingClient) Complete(context.Context, agent.Request) (agent.Response, error) {
+	panic(c.value)
+}
+
+func (c panickingClient) Stream(context.Context, agent.Request) (agent.Stream, error) {
+	panic(c.value)
+}
+
+// A pass whose model panics fails with the brain's constant, never reads as
+// one cut short at its step limit, keeps what it panicked with in the log
+// alone, and is not tried again.
+func TestAPassThatPanicsFailsWithoutItsValue(t *testing.T) {
+	w := newWorld(t)
+	var logged bytes.Buffer
+	judge := NewJudge(func(agent.Endpoint) (agent.ModelClient, error) {
+		return panickingClient{value: agent.ErrMaxSteps}, nil
+	}, agent.Endpoint{})
+	im, err := NewImprover(w.store, noObjects{}, judge, []string{"react", "plan"}, slog.New(slog.NewJSONHandler(&logged, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.exec(t, `UPDATE agents SET instructions = $2 WHERE id = $1`, w.agent, instructions)
+	pass := w.begin(t, im, plannedPass{TeamID: w.team, AgentID: w.agent, Trigger: triggerDaily})
+
+	err = im.Run(t.Context(), pass.ID)
+
+	if !errors.Is(err, runpanic.ErrPanicked) || errors.Is(err, agent.ErrMaxSteps) {
+		t.Fatalf("Run() = %v; want runpanic.ErrPanicked, and not the step limit it panicked with", err)
+	}
+	if passRetryable(err) {
+		t.Error("a pass that panicked would be tried again")
+	}
+	if !strings.Contains(logged.String(), `"msg":"Improver pass panicked"`) || !strings.Contains(logged.String(), pass.ID.String()) {
+		t.Errorf("the log does not keep the panic beside its pass:\n%s", logged.String())
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/proposals"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 	"github.com/LaplacianAI/openarity/sdk/agent/patterns"
@@ -415,6 +416,9 @@ func (im *Improver) try(ctx context.Context, pass db.ImproverPass, settings db.G
 	}, []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: m.text}}}}, im.judge.endpoint, events)
 	close(events)
 	<-watched
+	// What it panicked with is logged only: never in the pass's stored
+	// failure, and never read as a pass that ran out of steps.
+	err = runpanic.Seal(ctx, im.logger, "Improver pass panicked", err, "pass", pass.ID)
 
 	// Written even when the worker is shutting down: a try tried again
 	// starts from what this one spent.

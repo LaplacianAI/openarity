@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,14 +18,25 @@ import (
 func TestAToolsPanicFailsItsRunWithTheToolsStack(t *testing.T) {
 	t.Parallel()
 
-	boom := concurrent("boom", func(context.Context) (string, error) { panic("tool broke") })
-	other := concurrent("other", func(context.Context) (string, error) { return "ok", nil })
 	for name, call := range map[string]agent.Message{
 		"alone":  askedFor("boom"),
 		"beside": askedFor("other", "boom"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			// The other call ends only once the tool has panicked, so the
+			// panic reaching the run before it ended would be seen.
+			booming := make(chan struct{})
+			var otherEnded atomic.Bool
+			boom := concurrent("boom", func(context.Context) (string, error) {
+				close(booming)
+				panic("tool broke")
+			})
+			other := concurrent("other", func(context.Context) (string, error) {
+				<-booming
+				otherEnded.Store(true)
+				return "ok", nil
+			})
 			model := &fakeModel{turns: []turn{answered(call), answered(text("done"))}}
 			r, err := agent.New(func(agent.Endpoint) (agent.ModelClient, error) { return model, nil }, ReAct())
 			if err != nil {
@@ -39,6 +51,9 @@ func TestAToolsPanicFailsItsRunWithTheToolsStack(t *testing.T) {
 			}
 			if !strings.Contains(string(p.Stack), "TestAToolsPanicFailsItsRunWithTheToolsStack") {
 				t.Errorf("the stack is not the tool's own:\n%s", p.Stack)
+			}
+			if name == "beside" && !otherEnded.Load() {
+				t.Error("the panic reached the run before the other call ended")
 			}
 		})
 	}
@@ -86,11 +101,36 @@ func TestAPanicForwardingAnEventIsRaisedWhereTheTurnIsDrained(t *testing.T) {
 	}
 
 	defer func() {
-		p, ok := recover().(*agent.PanicError)
-		if !ok || !strings.Contains(fmt.Sprint(p.Value), "closed channel") {
-			t.Errorf("drain raised %v; want the closed channel's panic as a *agent.PanicError", p)
+		raised := recover()
+		if raised == nil {
+			t.Error("drain returned; want the forwarding goroutine's panic")
+			return
+		}
+		if p, ok := raised.(*agent.PanicError); !ok || !strings.Contains(fmt.Sprint(p.Value), "closed channel") {
+			t.Errorf("drain raised %v; want the closed channel's panic as a *agent.PanicError", raised)
 		}
 	}()
 	drain()
-	t.Error("drain returned; want the forwarding goroutine's panic")
+}
+
+// A turn that panics while an event cannot be forwarded raises its own panic:
+// the forwarding one, which comes second, does not replace it.
+func TestAPlansTurnKeepsItsPanicOverAForwardingOne(t *testing.T) {
+	t.Parallel()
+
+	out := make(chan agent.Event)
+	close(out)
+	boom := concurrent("boom", func(context.Context) (string, error) { panic("tool broke") })
+	model := &fakeModel{turns: []turn{answered(askedFor("boom"))}}
+
+	defer func() {
+		raised := recover()
+		if p, ok := raised.(*agent.PanicError); ok && strings.Contains(fmt.Sprint(p.Value), "closed channel") {
+			t.Errorf("the forwarding panic replaced the turn's: %v", p.Value)
+		} else if raised != "tool broke" {
+			t.Errorf("raised %v; want the tool's own panic", raised)
+		}
+	}()
+	_, _ = plan{}.act(t.Context(), agent.Input{Events: out, Model: model}, spec(boom), ask("go"))
+	t.Error("the turn returned; want the tool's panic")
 }

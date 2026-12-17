@@ -41,6 +41,12 @@ func New(clientFor ClientFactory, patterns ...Pattern) (*Runner, error) {
 	return &Runner{clientFor: clientFor, patterns: byName}, nil
 }
 
+// ErrRunEnded is what Wait returns for a run whose goroutine was ended under
+// it, by runtime.Goexit, before it finished: it neither answered nor
+// panicked. A Run that ended so then refuses steers with ErrRunFinished, as
+// any finished run does.
+var ErrRunEnded = errors.New("the run's goroutine was ended before the run finished")
+
 // Start runs the spec on a goroutine of its own and returns at once; Wait
 // returns what the run came to. A panic in the model client, the pattern or a
 // tool ends the run and not the process: Wait returns a *PanicError, and of

@@ -89,8 +89,10 @@ func TestARunWhoseGoroutineIsEndedSaysSo(t *testing.T) {
 	if _, err := run.Wait(); !errors.Is(err, ErrRunEnded) {
 		t.Errorf("Wait() = %v; want ErrRunEnded", err)
 	}
-	if err := run.Steer("too late"); !errors.Is(err, ErrRunFinished) {
-		t.Errorf("Steer() after the run ended = %v; want ErrRunFinished", err)
+	for name, late := range map[string]func(string) error{"Steer": run.Steer, "Note": run.Note, "WrapUp": run.WrapUp} {
+		if err := late("too late"); !errors.Is(err, ErrRunFinished) {
+			t.Errorf("%s() after the run ended = %v; want ErrRunFinished", name, err)
+		}
 	}
 }
 

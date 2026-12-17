@@ -1,9 +1,11 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -436,5 +439,34 @@ func TestAReplayKeepsADenyOnAServersRead(t *testing.T) {
 	}
 	if n := f.crm.calls.Load(); n != 0 {
 		t.Errorf("a denied read reached its server %d times", n)
+	}
+}
+
+// A replay whose model panics fails with the brain's constant, never with
+// what it panicked with, which the log alone keeps, beside the run it
+// replayed.
+func TestAReplayThatPanicsKeepsItsValueOutOfItsError(t *testing.T) {
+	f := newReplayFixture(t)
+	runner, err := agent.New(func(agent.Endpoint) (agent.ModelClient, error) {
+		return panickingModel{value: "SELECT secret FROM vault"}, nil
+	}, Patterns()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	f.replayer = NewReplayer(f.clients, teamRules{}, nil, nil, nil, runner, agent.Endpoint{}).
+		WithLogger(slog.New(slog.NewJSONHandler(&logged, nil)))
+
+	_, err = f.replayer.Replay(t.Context(), ReplayInput{
+		Store: f.store, Objects: f.objects, Run: f.run,
+		Messages: []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: "find the customer"}}}},
+	})
+
+	if !errors.Is(err, runpanic.ErrPanicked) || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("Replay() = %v; want runpanic.ErrPanicked and nothing of the panic", err)
+	}
+	if !strings.Contains(logged.String(), "SELECT secret FROM vault") ||
+		!strings.Contains(logged.String(), f.run.ID.String()) {
+		t.Errorf("the log holds neither the panic nor the run replayed:\n%s", logged.String())
 	}
 }

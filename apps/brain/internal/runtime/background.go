@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -129,7 +130,7 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 			if p == nil {
 				return
 			}
-			e.logPanic(runCtx, "A delegate in the background panicked", child.ID, p, debug.Stack())
+			runpanic.Log(runCtx, e.logger, "A delegate in the background panicked", p, debug.Stack(), "run", child.ID)
 			if !held {
 				e.failPanicked(runCtx, child, l)
 			}

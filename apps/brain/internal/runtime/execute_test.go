@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/graph"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
@@ -1105,15 +1107,32 @@ func TestAFailedRunIsLoggedNamingItsModel(t *testing.T) {
 	}
 }
 
-// panickingModel is a model client that panics with value on every request.
-type panickingModel struct{ value any }
+// panickingModel is a model client that panics with value on every request,
+// once before has run, or ends its goroutine instead when goexit is set.
+type panickingModel struct {
+	value  any
+	before func()
+	goexit bool
+}
 
 func (m panickingModel) Complete(context.Context, agent.Request) (agent.Response, error) {
+	if m.before != nil {
+		m.before()
+	}
+	if m.goexit {
+		runtime.Goexit()
+	}
 	panic(m.value)
 }
 
-func (m panickingModel) Stream(context.Context, agent.Request) (agent.Stream, error) {
-	panic(m.value)
+func (m panickingModel) Stream(ctx context.Context, req agent.Request) (agent.Stream, error) {
+	_, err := m.Complete(ctx, req)
+	return nil, err
+}
+
+// panicLines is how many "Run panicked" lines the log holds.
+func panicLines(logged *bytes.Buffer) int {
+	return strings.Count(logged.String(), `"msg":"Run panicked"`)
 }
 
 // panicLine is the log's "Run panicked" line, or nil.
@@ -1140,8 +1159,8 @@ func TestARunWhoseModelPanicsFailsAndItsStackIsLogged(t *testing.T) {
 	f.mustExecute(t)
 
 	r := f.row(t)
-	if r.Status != "failed" || deref(r.Error) != runPanicked {
-		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runPanicked)
+	if r.Status != "failed" || deref(r.Error) != runpanic.ErrPanicked.Error() {
+		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runpanic.ErrPanicked.Error())
 	}
 	line := panicLine(&logged)
 	if line == nil {
@@ -1157,17 +1176,61 @@ func TestARunWhoseModelPanicsFailsAndItsStackIsLogged(t *testing.T) {
 }
 
 // A panic that carries one of the run's own errors is still a panic: the run
-// fails, rather than parking as one with nothing new to do would.
+// fails, rather than parking as one with nothing new to do would, or ending
+// as one cut short at its step limit.
 func TestARunThatPanicsWithItsOwnErrorStillFails(t *testing.T) {
+	for name, value := range map[string]error{"nothing new": errNothingNew, "max steps": agent.ErrMaxSteps} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecFixture(t, newScripted())
+			f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+				return panickingModel{value: value}, nil
+			}, agent.Endpoint{})
+
+			f.mustExecute(t)
+
+			if r := f.row(t); r.Status != "failed" || deref(r.Error) != runpanic.ErrPanicked.Error() {
+				t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runpanic.ErrPanicked.Error())
+			}
+		})
+	}
+}
+
+// A run cancelled as its model panics ends cancelled, and its panic is still
+// logged, once.
+func TestARunCancelledAsItPanicsLogsThePanicOnce(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+		return panickingModel{value: "secret", before: func() { stop(ErrCancelled) }}, nil
+	}, agent.Endpoint{})
+	var logged bytes.Buffer
+	f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+
+	if err := f.execute(t, ctx); err != nil {
+		t.Fatalf("Execute() = %v", err)
+	}
+
+	if r := f.row(t); r.Status != "cancelled" || strings.Contains(deref(r.Error), "secret") {
+		t.Errorf("run is %s, %q; want cancelled, and nothing of the panic", r.Status, deref(r.Error))
+	}
+	if n := panicLines(&logged); n != 1 {
+		t.Errorf("%d Run panicked lines, want 1:\n%s", n, logged.String())
+	}
+}
+
+// A model client that ends the run's goroutine fails the run rather than
+// succeeding with nothing, and the worker carries on.
+func TestARunWhoseGoroutineIsEndedFails(t *testing.T) {
 	f := newExecFixture(t, newScripted())
 	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
-		return panickingModel{value: errNothingNew}, nil
+		return panickingModel{goexit: true}, nil
 	}, agent.Endpoint{})
 
 	f.mustExecute(t)
 
-	if r := f.row(t); r.Status != "failed" || deref(r.Error) != runPanicked {
-		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runPanicked)
+	if r := f.row(t); r.Status != "failed" || deref(r.Error) != agent.ErrRunEnded.Error() {
+		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), agent.ErrRunEnded.Error())
 	}
 }
 
@@ -1183,33 +1246,12 @@ func TestARunWhoseToolPanicsFailsAndTheToolsStackIsLogged(t *testing.T) {
 
 	f.mustExecute(t)
 
-	if r := f.row(t); r.Status != "failed" || deref(r.Error) != runPanicked {
-		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runPanicked)
+	if r := f.row(t); r.Status != "failed" || deref(r.Error) != runpanic.ErrPanicked.Error() {
+		t.Errorf("run is %s, %q; want failed, %q", r.Status, deref(r.Error), runpanic.ErrPanicked.Error())
 	}
 	line := panicLine(&logged)
 	if line == nil || line["panic"] != "graph broke" || !strings.Contains(fmt.Sprint(line["stack"]), "graphtool_test.go") {
 		t.Errorf("logged %v; want the tool's panic with the tool's stack", line)
-	}
-}
-
-// A panic fails the run with the same words whatever it panicked with: an
-// error it carries is never read as the run's own, so it neither leaks into
-// the run nor reads as a model, a file or a limit.
-func TestAPanickedRunIsFailedWithoutItsValue(t *testing.T) {
-	for name, value := range map[string]any{
-		"text":        "SELECT secret FROM vault",
-		"unreachable": &url.Error{Op: "Post", URL: "https://internal.example/v1", Err: errors.New("refused")},
-		"model":       &agent.ModelError{Status: 401},
-		"files":       &filesRefused{model: "m", err: errors.New("no")},
-		"max steps":   agent.ErrMaxSteps,
-		"nothing new": errNothingNew,
-	} {
-		t.Run(name, func(t *testing.T) {
-			status, failure := outcome(agent.NewPanicError(value), nil)
-			if status != "failed" || failure != runPanicked {
-				t.Errorf("outcome = %s, %q; want failed, %q", status, failure, runPanicked)
-			}
-		})
 	}
 }
 

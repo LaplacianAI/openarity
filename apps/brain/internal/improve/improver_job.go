@@ -9,6 +9,7 @@ import (
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -108,7 +109,7 @@ func (j *ImproverJob) pass(ctx dbos.Context, input string) (string, error) {
 	},
 		dbos.WithStepMaxRetries(passRetries),
 		dbos.WithStepBaseInterval(passRetryFirst), dbos.WithStepMaxInterval(passRetryMost),
-		dbos.WithStepRetryPredicate(func(err error) bool { return !errors.Is(err, context.Canceled) }))
+		dbos.WithStepRetryPredicate(passRetryable))
 	if stopped(ctx, failed) {
 		return id, failed
 	}
@@ -239,4 +240,10 @@ func (j *ImproverJob) enqueue(p plannedPass, id string) error {
 		return fmt.Errorf("queuing agent %s's pass: %w", p.AgentID, err)
 	}
 	return nil
+}
+
+// passRetryable is whether a pass's run is tried again: not once the worker
+// stops, and not once it panicked, as it would most likely panic again.
+func passRetryable(err error) bool {
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, runpanic.ErrPanicked)
 }
