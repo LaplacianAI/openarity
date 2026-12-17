@@ -3,18 +3,14 @@
  * another later. Every channel but the dashboard's own names one; a message
  * in any chat on it goes to that agent.
  */
+
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
 import { toast } from "sonner";
-
 import { updateChannel } from "@/api";
+import { useAgent } from "@/api/agents";
 import type { ListedChannel } from "@/api/types";
-import {
-  AgentPicker,
-  agentsBlockedNotice,
-  useAgent,
-  useAgentsKnown,
-} from "@/components/agent-picker";
+import { AgentPicker, agentsBlockedNotice, useAgentsKnown } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

@@ -1179,7 +1179,7 @@ func TestAHeldAgentIsCountedToOneWhoCannotReadChannels(t *testing.T) {
 	s.holders = []db.ListAgentHoldersRow{{Bot: "ledger", Channel: "support"}, {Channel: "orders"}}
 	rec := call(t, s, &fakeAuthz{allowed: true, denied: map[authz.Action]bool{"channel:read": true}}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
 	body := rec.Body.String()
-	if rec.Code != http.StatusConflict || !strings.Contains(body, "held by 2 bots or channels") {
+	if rec.Code != http.StatusConflict || !strings.Contains(body, "held by 2 bots or channels you may not read") {
 		t.Errorf("%d %q; want a 409 counting what holds it", rec.Code, body)
 	}
 	for _, name := range []string{"ledger", "support", "orders"} {

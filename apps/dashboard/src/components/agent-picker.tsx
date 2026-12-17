@@ -8,7 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { getAgent, listAgents } from "@/api";
+import { listAgents } from "@/api";
 import { type Picked, Picker } from "@/components/picker";
 import { PICK_PAGE } from "@/lib/team-settings/catalogue";
 
@@ -40,19 +40,6 @@ export function useAgentsKnown(teamId: string | null): AgentsKnown {
   if (any.isError) return { state: "error", retry: () => void any.refetch() };
   if (any.data === undefined) return { state: "loading" };
   return { state: any.data.items.length === 0 ? "none" : "some" };
-}
-
-/**
- * One agent of the team, read by its id as it is now: its current name, or
- * an error for one deleted since or not in the team. Nothing is read for no
- * team or no id. Not retried: a missing agent stays missing.
- */
-export function useAgent(teamId: string | null, id: string | undefined) {
-  return useQuery({
-    queryKey: ["agent", teamId, id],
-    queryFn: teamId !== null && id ? () => getAgent(teamId, id) : skipToken,
-    retry: false,
-  });
 }
 
 /** One agent of the team, searched for by name: the single-select picker. */

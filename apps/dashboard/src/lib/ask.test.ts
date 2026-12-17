@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/api/client";
-
+import { isSend } from "@/components/send-key";
 import {
   ASK_LIMIT_BYTES,
   askProblem,
@@ -9,7 +9,6 @@ import {
   choiceRefusal,
   chooseTheAgent,
   isNotTeamsAgent,
-  isSend,
   NO_BUILDER_MODEL,
   Unanswered,
   unansweredRefusal,

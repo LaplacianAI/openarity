@@ -3,7 +3,9 @@ SET LOCAL lock_timeout = '3s';
 -- Not expand then contract, on purpose: this drops channels.answers_in and
 -- trigger_word, which a brain from before this release reads and writes on
 -- every channel. Do not run this release beside an older brain: stop the
--- brain and the worker, run `brain migrate up`, then start the new image.
+-- brain, the worker and the WhatsApp process, run `brain migrate up`, then
+-- start the new image (deployment/README.md, "Upgrading across
+-- 20261231093300").
 -- No channel is made or changed between the copy and the drop: one made by a
 -- brain still on the old code would otherwise lose its settings.
 LOCK TABLE channels IN SHARE ROW EXCLUSIVE MODE;

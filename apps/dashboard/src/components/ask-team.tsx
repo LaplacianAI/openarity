@@ -6,8 +6,8 @@
  *
  * Offered on Home and in ⌘K, and only to someone who may start runs.
  */
-import { useId, useState } from "react";
 
+import { useId, useState } from "react";
 import { AnswererField, unchosen, useAnswerer } from "@/components/answerer";
 import {
   AttachButton,
@@ -19,10 +19,11 @@ import {
 } from "@/components/attachments";
 import { useSay } from "@/components/composer";
 import { Refusal } from "@/components/refusal";
+import { isSend } from "@/components/send-key";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/input";
-import { askProblem, askRefusal, isSend } from "@/lib/ask";
+import { askProblem, askRefusal } from "@/lib/ask";
 import { cn } from "@/lib/utils";
 
 /** The box on Home. */

@@ -829,6 +829,72 @@ helm install authentik authentik/authentik -f your-values.yaml
 
 The brain's side is the same three settings as above, in `configmap.yaml`.
 
+## Upgrading across 20261231093300
+
+Most migrations add before they take away, so a new brain can roll beside an
+old one. This one does not: `20261231093300` drops `channels.answers_in` and
+`channels.trigger_word`, which a brain from before it reads and writes on
+every channel, and `20261231093650` makes every bot and custom channel name
+an agent, which an older brain does not. Stop every process running the old
+image (`brain`, `worker`, and `whatsapp` where it runs), migrate, then start
+the new image. Do not roll it.
+
+Before it, both of these must return no rows. The first lists the teams that
+stop `20261231093650`, each needing an agent for its channels first
+(`team_settings.hub_agent_id` is enough); the second, the teams whose
+dashboard conversations would be left answered by nobody. Run them on the
+schema before the upgrade:
+
+```sql
+SELECT t.id FROM teams t
+LEFT JOIN team_settings s ON s.team_id = t.id
+WHERE s.hub_agent_id IS NULL
+  AND (t.deleted_at IS NULL OR NOT EXISTS (SELECT 1 FROM agents a WHERE a.team_id = t.id))
+  AND EXISTS (SELECT 1 FROM channels c WHERE c.team_id = t.id AND c.provider <> 'dashboard');
+
+SELECT DISTINCT x.team_id FROM sessions x
+JOIN channels c ON c.id = x.channel_id AND c.provider = 'dashboard'
+LEFT JOIN team_settings s ON s.team_id = x.team_id
+WHERE s.hub_agent_id IS NULL AND NOT x.builder
+  AND x.schedule_id IS NULL AND x.watcher_id IS NULL;
+```
+
+From then on a team's hub agent answers its channels as itself, not as the
+hub: `delegate` to the whole team, `plan`, the web and browser tools and
+scheduling come only from its own settings (`delegation: team`, `web`,
+`browser`, `schedule`). Give it those before the upgrade if its channels
+relied on them.
+
+With compose:
+
+```sh
+docker compose -f deployment/docker-compose.yml --profile brain --profile whatsapp stop brain worker whatsapp
+docker compose -f deployment/docker-compose.yml --profile brain run --rm migrate
+docker compose -f deployment/docker-compose.yml --profile brain up -d brain worker
+```
+
+Add `--profile whatsapp` and `whatsapp` to the last line where it runs.
+
+On Kubernetes, where the init container migrates as each pod starts:
+
+```sh
+kubectl scale deploy/brain deploy/brain-worker --replicas=0
+kubectl apply -f deployment/k8s/deployment.yaml -f deployment/k8s/worker.yaml
+```
+
+`deployment/staging/deploy.sh` migrates and then replaces the brain, the
+worker and the WhatsApp process at once, so the old image is up only while
+the migration runs; a channel's message in those seconds fails, and the
+platforms that retry deliver it again.
+
+Afterwards, every channel of a provider with bots has one:
+
+```sql
+SELECT c.id, c.provider FROM channels c
+WHERE c.provider NOT IN ('custom', 'dashboard')
+  AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.id);
+```
+
 ## What is not here yet
 
 A HorizontalPodAutoscaler, a PodDisruptionBudget, a NetworkPolicy, and an

@@ -8,6 +8,11 @@
  */
 import { useRef } from "react";
 
+/** Ctrl+Enter, or ⌘+Enter on a Mac: Enter alone is a new line. */
+export function isSend(e: { key: string; metaKey: boolean; ctrlKey: boolean }): boolean {
+  return e.key === "Enter" && (e.metaKey || e.ctrlKey);
+}
+
 export function useSendKeys() {
   const last = useRef<{ text: string; to: string; key: string } | null>(null);
   return {

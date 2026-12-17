@@ -368,16 +368,28 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 			team := mustCreate(t, s, "platform-who-"+uuid.NewString()[:8]).ID
 			hub := insertAgent(t, s, team, "hub")
 			setHub(t, s, team, &hub)
-			conversation, bots := insertAgent(t, s, team, "starter"), insertAgent(t, s, team, "writer")
-			bc := newBotConversation(t, s, fmt.Sprintf("who-%d", i), &bots, team)
+			starter, bots := insertAgent(t, s, team, "starter"), insertAgent(t, s, team, "writer")
+			var bc botConversation
+			if c.Custom {
+				// A custom channel has no bot: its default is the channel's agent.
+				name := fmt.Sprintf("who-%d", i)
+				ch := insertCustomChannel(t, s, team, name, &bots)
+				bc.conversation = conversation{
+					team: team, channel: db.Channel{ID: ch},
+					session: mustEnsureSession(t, s, team, ch, "C-"+name, "direct"),
+					user:    insertUser(t, s, "dev", name),
+				}
+			} else {
+				bc = newBotConversation(t, s, fmt.Sprintf("who-%d", i), &bots, team)
+			}
 			if c.ConversationsAgent {
-				exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, conversation)
+				exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, starter)
 			}
 			if c.Builder {
 				exec(t, s, `UPDATE sessions SET builder = true WHERE id = $1`, bc.session.ID)
 			}
 			bot := &bc.bot.ID
-			if !c.BotsAgent {
+			if !c.ChannelsAgent || c.Custom {
 				bot = nil
 			}
 			r, err := bc.startRunOn(t, s, bot, "hello")
@@ -398,14 +410,14 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 					t.Errorf("the builder's run at work = %s, %v; want %s", got, err, r.ID)
 				}
 				return
-			case storetest.ConversationsAgent, storetest.BotsAgent:
+			case storetest.ConversationsAgent, storetest.ChannelsAgent:
 			}
 			if err != nil {
 				t.Fatalf("CreateChannelRun: %v", err)
 			}
 			want := bots
 			if c.Want == storetest.ConversationsAgent {
-				want = conversation
+				want = starter
 			}
 			if r.AgentID == nil || *r.AgentID != want || r.Hub || r.Builder {
 				t.Errorf("run agent %v hub %v builder %v; want %s", r.AgentID, r.Hub, r.Builder, want)

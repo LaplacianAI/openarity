@@ -806,9 +806,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     name the bot as well, and the channel's tombstone covers the bot's
     secret. `bots.id = channels.id` holds by construction for a channel's
     first bot only; a bot added after has an id of its own (`093700`), and
-    `bots` has a tombstone of its own for its secret. Which providers have bots is a list
-    of the two that do not, so a provider added later has bots unless it is
-    added to that list.
+    `bots` has a tombstone of its own for its secret. Which providers have
+    bots is a list of the two that do not (`db.HasBots`), so a provider
+    added later has bots unless it is added to that list.
   - `bots.agent_id`: required (`bots_agent_present`, since `093650`); one
     bot per agent in a channel. It was NULL for the hub at first, with a key
     for one hub's bot per channel, which went when every channel came to
@@ -870,8 +870,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   agent then answers as itself, not as the hub: `delegate` to the whole
   team, `plan`, the web, the browser and scheduling come only from its own
   settings, so a team whose hub agent answered its channels gives it what
-  it needs there (the release note says so). A
-  deleted team, which a restore brings back whole, with no hub agent is
+  it needs there first (`deployment/README.md`, "Upgrading across
+  20261231093300"). A deleted team, which a restore brings back whole, with
+  no hub agent is
   given its oldest agent; with no agent at all it stops the move too, until
   restored and given one. The dashboard conversations, but for a schedule's
   or a watcher's, are given theirs in `093655`, apart, so the lock `093650` holds on bots and channels is not
@@ -915,8 +916,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   API answers it with a 409 naming them, as `bot "<bot>" in "<channel>"` or
   `channel "<channel>"`, each name quoted in Go (`%q`) so one holding a
   quote reads whole; one gone between the refusal and the naming leaves a
-  409 that names none. The release is deployed as one step, migrations first
-  (the PR's release note), as `093300` drops columns old brains read.
+  409 that names none; a caller who may not read channels is told how many,
+  not which. The release is deployed with the old brain stopped, migrations
+  first (`deployment/README.md`, "Upgrading across 20261231093300"), as
+  `093300` drops columns old brains read.
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
   secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is

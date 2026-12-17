@@ -152,8 +152,8 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	// Everything checked before the credentials, which ask the provider: a
 	// request refused here never reaches it.
-	params, botParams, ok := h.createRows(w, r, teamID, req)
-	if !ok {
+	rows := h.createRows(w, r, teamID, req)
+	if rows == nil {
 		return
 	}
 
@@ -174,7 +174,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	creds[gateway.KeySigning] = secret
 
-	row, bot, err := h.store.CreateChannelWithBot(r.Context(), params, botParams)
+	row, bot, err := h.store.CreateChannelWithBot(r.Context(), rows.channel, rows.bot)
 	if err != nil {
 		h.createFailed(w, u, err)
 		return
@@ -206,42 +206,47 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, h.logger, http.StatusCreated, out)
 }
 
+// newChannel is the rows a new channel is made of: the channel, and for a
+// provider with bots, its first bot.
+type newChannel struct {
+	channel db.CreateChannelParams
+	bot     *db.CreateBotParams
+}
+
 // createRows checks what a new channel says of itself, all but its
 // credentials, and is the rows it makes: the channel, and for a provider
-// with bots, its first bot. A refusal is written to w.
-func (h *handler) createRows(
-	w http.ResponseWriter, r *http.Request, teamID uuid.UUID, req createRequest,
-) (db.CreateChannelParams, *db.CreateBotParams, bool) {
+// with bots, its first bot. A refusal is written to w, and is nil.
+func (h *handler) createRows(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, req createRequest) *newChannel {
 	name, ok := api.Name(req.Name, maxNameBytes)
 	if !ok {
 		http.Error(w, "name must be between 1 and 200 characters", http.StatusBadRequest)
-		return db.CreateChannelParams{}, nil, false
+		return nil
 	}
 	if _, known := h.providers.Get(req.Provider); !known {
 		http.Error(w, "unknown provider", http.StatusBadRequest)
-		return db.CreateChannelParams{}, nil, false
+		return nil
 	}
 	if req.AgentID == nil {
 		http.Error(w, "agent_id is required: every channel names the agent that answers it", http.StatusBadRequest)
-		return db.CreateChannelParams{}, nil, false
+		return nil
 	}
 	if !api.RequireTeamAgent(w, r, h.logger, h.store, teamID, *req.AgentID) {
-		return db.CreateChannelParams{}, nil, false
+		return nil
 	}
 	var replyURL *string
 	if req.ReplyURL != nil {
 		v := strings.TrimSpace(*req.ReplyURL)
 		if !h.replyURLOK(w, req.Provider, v) {
-			return db.CreateChannelParams{}, nil, false
+			return nil
 		}
 		replyURL = &v
 	}
 	if !answersInOK(w, req.Provider, req.AnswersIn) || !h.notifyOK(w, req.Provider, req.NotifyStrangers) {
-		return db.CreateChannelParams{}, nil, false
+		return nil
 	}
 	trigger, ok := h.triggerOK(w, req.Provider, req.TriggerWord)
 	if !ok {
-		return db.CreateChannelParams{}, nil, false
+		return nil
 	}
 
 	params := db.CreateChannelParams{TeamID: teamID, Provider: req.Provider, Name: name, ReplyUrl: replyURL}
@@ -253,9 +258,9 @@ func (h *handler) createRows(
 	// made here: it has no adapter, so it was refused as an unknown provider.
 	if !db.HasBots(req.Provider) {
 		params.DefaultAgentID = req.AgentID
-		return params, nil, true
+		return &newChannel{channel: params}
 	}
-	return params, &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger, AgentID: req.AgentID}, true
+	return &newChannel{channel: params, bot: &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger, AgentID: req.AgentID}}
 }
 
 // createFailed answers a channel the database would not make.
@@ -554,19 +559,19 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	if !api.DecodeJSON(w, r, &req) {
 		return
 	}
-	params, botParams, ok := h.updateRows(w, r, row, req)
-	if !ok {
+	edit := h.updateRows(w, r, row, req)
+	if edit == nil {
 		return
 	}
 	var updated db.Channel
 	var bot *db.Bot
 	var err error
-	if botParams.TriggerWord != nil {
+	if word := edit.bot.TriggerWord; word != nil {
 		// A word on a number other channels link must stay one each, so the
 		// change is checked with the number held.
-		updated, bot, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), params, botParams, sharedWordCheck(*botParams.TriggerWord))
+		updated, bot, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), edit.channel, edit.bot, sharedWordCheck(*word))
 	} else {
-		updated, bot, err = h.store.UpdateChannelAndBot(r.Context(), params, botParams)
+		updated, bot, err = h.store.UpdateChannelAndBot(r.Context(), edit.channel, edit.bot)
 	}
 	if err != nil {
 		h.updateFailed(w, u, err)
@@ -575,46 +580,50 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, h.logger, http.StatusOK, h.view(updated, bot))
 }
 
+// channelEdit is what an edit changes: the channel, and its bot.
+type channelEdit struct {
+	channel db.UpdateChannelParams
+	bot     db.UpdateBotParams
+}
+
 // updateRows checks a channel's edit and is the changes it makes: to the
-// channel, and to its bot. A refusal is written to w.
-func (h *handler) updateRows(
-	w http.ResponseWriter, r *http.Request, row db.Channel, req updateRequest,
-) (db.UpdateChannelParams, db.UpdateBotParams, bool) {
+// channel, and to its bot. A refusal is written to w, and is nil.
+func (h *handler) updateRows(w http.ResponseWriter, r *http.Request, row db.Channel, req updateRequest) *channelEdit {
 	if req.empty() {
 		http.Error(w, "send reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id or several",
 			http.StatusBadRequest)
-		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+		return nil
 	}
 	if req.AgentID != nil {
 		if row.Provider == dashboardProvider {
 			http.Error(w, "the dashboard channel names no agent: each conversation on it is started with one",
 				http.StatusBadRequest)
-			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+			return nil
 		}
 		if !api.RequireTeamAgent(w, r, h.logger, h.store, row.TeamID, *req.AgentID) {
-			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+			return nil
 		}
 	}
 	if !answersInOK(w, row.Provider, req.AnswersIn) {
-		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+		return nil
 	}
 	trigger, ok := h.triggerOK(w, row.Provider, req.TriggerWord)
 	if !ok {
-		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+		return nil
 	}
 	if m := req.ReplyMode; m != nil {
 		if *m != replyFinal && *m != replyEvents {
 			http.Error(w, `reply_mode is "final" or "events"`, http.StatusBadRequest)
-			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+			return nil
 		}
 		if !h.providers.RepliesWithEvents(row.Provider) {
 			http.Error(w, "the "+row.Provider+" provider sends no steps, so it takes no reply_mode",
 				http.StatusBadRequest)
-			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+			return nil
 		}
 	}
 	if !h.notifyOK(w, row.Provider, req.NotifyStrangers) {
-		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+		return nil
 	}
 	// "" stops replies as null does: a client generated from the spec cannot
 	// always send a null for a required field.
@@ -622,7 +631,7 @@ func (h *handler) updateRows(
 		req.ReplyURL.Value = nil
 	}
 	if v := req.ReplyURL.Value; v != nil && !h.replyURLOK(w, row.Provider, *v) {
-		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
+		return nil
 	}
 
 	params := db.UpdateChannelParams{
@@ -645,7 +654,7 @@ func (h *handler) updateRows(
 	default:
 		params.DefaultAgentID = req.AgentID
 	}
-	return params, botParams, true
+	return &channelEdit{channel: params, bot: botParams}
 }
 
 // updateFailed answers an edit the database refused. A channel of a
@@ -844,12 +853,7 @@ func botless(rows []db.ListChannelsByTeamRow, limit int32) []uuid.UUID {
 // readsEveryConversation is whether the caller counts direct sessions they are
 // not in. A failed check counts less and says so in the log, as the summary does.
 func (h *handler) readsEveryConversation(r *http.Request, u *auth.User, teamID uuid.UUID) bool {
-	ok, err := h.authz.Can(r.Context(), u, authz.Action("session:read_all"), authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check session:read_all", "error", err, "team_id", teamID)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, teamID, authz.Action("session:read_all"))
 }
 
 // listedBot is the bot settings a listed channel was read with, nil for a

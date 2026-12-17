@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 
 import { listMCPServers, listTeamPendingSenders, listTeamRuns } from "@/api";
-import { usePermissions } from "@/api/permissions";
+import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { TeamSummary } from "@/api/types";
@@ -15,7 +15,6 @@ import { StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar, EmptyState, Mono, PageHeader } from "@/components/ui-bits";
-import { RUN_WRITE } from "@/lib/ask";
 import { waitedFor } from "@/lib/format";
 import { count, DAY_MS, RUN_STATUSES } from "@/lib/runs";
 

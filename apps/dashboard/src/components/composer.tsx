@@ -20,7 +20,7 @@ import {
   useProgress,
 } from "@/components/attachments";
 import { Refusal } from "@/components/refusal";
-import { useSendKeys } from "@/components/send-key";
+import { isSend, useSendKeys } from "@/components/send-key";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import {
@@ -28,7 +28,6 @@ import {
   askRefusal,
   chooseTheAgent,
   isNotTeamsAgent,
-  isSend,
   Unanswered,
   unansweredRefusal,
 } from "@/lib/ask";

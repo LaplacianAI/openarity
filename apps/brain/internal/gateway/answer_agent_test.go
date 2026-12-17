@@ -237,15 +237,17 @@ func TestWhoAnswersIsInOrder(t *testing.T) {
 			if c.ConversationsAgent {
 				s.AgentID = &conversation
 			}
+			// The channel's agent: its bot's, or a custom channel's default,
+			// which the gateway reads alike.
 			var ch Channel
-			if c.BotsAgent {
+			if c.ChannelsAgent {
 				ch.AgentID = &bots
 			}
 			want := map[storetest.Answerer]answerer{
 				storetest.Nobody:             {},
 				storetest.Builder:            {builder: true},
 				storetest.ConversationsAgent: {agent: &conversation},
-				storetest.BotsAgent:          {agent: &bots},
+				storetest.ChannelsAgent:      {agent: &bots},
 			}[c.Want]
 			got := answererOf(ch, s)
 			if got.builder != want.builder || idOf(got.agent) != idOf(want.agent) {
@@ -346,5 +348,21 @@ func TestAMessageWhoseBotIsGoneIsKeptAndToldWhy(t *testing.T) {
 	}
 	if got.Run != uuid.Nil || len(a.store.created) != 0 {
 		t.Errorf("run %s, %d created; want none", got.Run, len(a.store.created))
+	}
+}
+
+// The dashboard tells a person why their message went unanswered by the
+// phrase each reason holds (lib/ask.ts, unansweredRefusal): a reason
+// reworded here must keep it, or the dashboard shows the brain's words raw.
+func TestTheUnansweredReasonsKeepTheWordsTheDashboardReads(t *testing.T) {
+	t.Parallel()
+	for reason, phrase := range map[string]string{
+		MayNotStart:    "may not start runs",
+		NoAgentAnswers: "no agent answers",
+		NoBuilderModel: "no model",
+	} {
+		if !strings.Contains(reason, phrase) {
+			t.Errorf("%q lost %q, which the dashboard matches", reason, phrase)
+		}
 	}
 }

@@ -7,14 +7,15 @@
  * (`lib/answerer.ts`), else the team's hub agent, else nothing; a team with
  * no agent yet is told so, with the way to make one, and nothing can be sent.
  */
+
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { getTeamSettings } from "@/api";
+import { useAgent } from "@/api/agents";
 import {
   AgentPicker,
   type AgentsKnown,
   agentsBlockedNotice,
-  useAgent,
   useAgentsKnown,
 } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";

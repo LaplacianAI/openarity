@@ -10,7 +10,7 @@ import {
   listSessionRuns,
   listTeamRuns,
 } from "@/api";
-import { usePermissions } from "@/api/permissions";
+import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Run, SessionEventFile } from "@/api/types";
 
@@ -26,7 +26,6 @@ import { StatusPill as RunStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
-import { RUN_WRITE } from "@/lib/ask";
 import { conversationsOf, isLive, liveOf, saidOf, type Turn, turnsOf } from "@/lib/build";
 import { relativeTime } from "@/lib/format";
 

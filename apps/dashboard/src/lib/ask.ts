@@ -30,14 +30,6 @@ export function askProblem(input: string): string | null {
   return null;
 }
 
-/** What starting a run takes in a team. */
-export const RUN_WRITE = "run:write";
-
-/** Ctrl+Enter, or ⌘+Enter on a Mac: Enter alone is a new line. */
-export function isSend(e: { key: string; metaKey: boolean; ctrlKey: boolean }): boolean {
-  return e.key === "Enter" && (e.metaKey || e.ctrlKey);
-}
-
 /** What a form says while no agent is chosen for what it starts or connects. */
 export function chooseTheAgent(what: "it" | "the channel"): string {
   return `Choose the agent that answers ${what}.`;

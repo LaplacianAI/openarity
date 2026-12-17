@@ -234,10 +234,12 @@ func TestUpdateRefusesAModeItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// --agent gives the channel another agent, sent by id; an empty one sends
-// nothing.
+// --agent gives the channel another agent, sent by id and said by its name;
+// an empty one sends nothing.
 func TestUpdateGivesTheChannelAnotherAgent(t *testing.T) {
-	script := clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
+	routes := updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})
+	routes["GET /teams/{id}/agents/{agentID}"] = clitest.Reply{Status: http.StatusOK, Body: triageAgent}
+	script := clitest.Routes(t, routes)
 
 	out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", testAgentID)
 	if err != nil {
@@ -246,8 +248,9 @@ func TestUpdateGivesTheChannelAnotherAgent(t *testing.T) {
 	if body := patchBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
 		t.Errorf("sent %s, want the agent's id alone", body)
 	}
-	if !strings.Contains(out, "answered by") {
-		t.Errorf("output does not say who answers:\n%s", out)
+	// Named as the agent is, though it was given by id.
+	if !strings.Contains(out, "answered by triage") {
+		t.Errorf("output does not name who answers:\n%s", out)
 	}
 
 	clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
@@ -262,6 +265,11 @@ func TestUpdateGivesTheChannelAnotherAgent(t *testing.T) {
 const triageAgents = `{"items":[{"id":"` + testAgentID + `","team_id":"` + teamID + `","name":"triage",
   "kind":"custom","model":{"name":"m","max_tokens":1024},"pattern":"react",
   "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}]}`
+
+// triageAgent is triage as the brain reads it back.
+const triageAgent = `{"id":"` + testAgentID + `","team_id":"` + teamID + `","name":"triage",
+  "kind":"custom","model":{"name":"m","max_tokens":1024},"pattern":"react",
+  "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}`
 
 // --agent takes a name as well as an id: create and update look the name up
 // among the team's agents and send its id.
@@ -285,7 +293,9 @@ func TestTheAgentIsNamedByName(t *testing.T) {
 	})
 
 	t.Run("update", func(t *testing.T) {
-		script := clitest.Routes(t, withAgents(updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})))
+		routes := withAgents(updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
+		routes["GET /teams/{id}/agents/{agentID}"] = clitest.Reply{Status: http.StatusOK, Body: triageAgent}
+		script := clitest.Routes(t, routes)
 		if out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "triage"); err != nil {
 			t.Fatalf("channels update --agent triage: %v\n%s", err, out)
 		}

@@ -137,6 +137,16 @@ func SteerTree(ctx context.Context, q Steering, root uuid.UUID, text string) err
 	return nil
 }
 
+// Why a message is stored unanswered, as the dashboard reads them: it tells
+// the person each in words of its own by matching the phrase each holds
+// ("may not start runs", "no agent answers", "no model"), which
+// TestTheUnansweredReasonsKeepTheWordsTheDashboardReads pins.
+const (
+	MayNotStart    = "the sender's member may not start runs"
+	NoAgentAnswers = "no agent answers this conversation: start one with an agent"
+	NoBuilderModel = "the team has no model set, so its builder cannot run"
+)
+
 // mayStart is why the sender may not start runs, or "" when they may: the
 // one check for a typed message and a tap alike.
 func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string, error) {
@@ -145,7 +155,7 @@ func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string,
 		return "", fmt.Errorf("may %s start runs: %w", userID, err)
 	}
 	if !may {
-		return "the sender's member may not start runs", nil
+		return MayNotStart, nil
 	}
 	return "", nil
 }
@@ -203,14 +213,14 @@ func activeRun(ctx context.Context, q Queries, ch Channel, s db.Session) (uuid.U
 func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, a answerer) (string, error) {
 	switch {
 	case a.nobody():
-		return "no agent answers this conversation: start one with an agent", nil
+		return NoAgentAnswers, nil
 	case a.builder:
 		can, err := q.BuilderCanRun(ctx, teamID)
 		if err != nil {
 			return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
 		}
 		if !can {
-			return "the team has no model set, so its builder cannot run", nil
+			return NoBuilderModel, nil
 		}
 		return "", nil
 	}

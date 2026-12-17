@@ -12,11 +12,10 @@ import { ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { clearRunFeedback, getSessionFeedback, getTeamSettings, giveRunFeedback } from "@/api";
-import { usePermissions } from "@/api/permissions";
+import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import type { FeedbackValue, SessionFeedback } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RUN_WRITE } from "@/lib/ask";
 import { cn } from "@/lib/utils";
 
 /** The brain's limit on a note. */

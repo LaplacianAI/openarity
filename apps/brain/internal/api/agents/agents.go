@@ -17,7 +17,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
@@ -45,10 +44,6 @@ type handler struct {
 	loops  []string
 	authz  api.Authorizer
 }
-
-// readChannels is what naming the channels and bots that hold an agent asks:
-// a caller who may delete an agent but not read channels is told how many.
-const readChannels = authz.Action("channel:read")
 
 type grants struct {
 	servers   []harness.ServerGrant
@@ -243,8 +238,10 @@ func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.Use
 		http.Error(w, "a bot or a channel held the agent; try again", http.StatusConflict)
 		return
 	}
-	if !h.mayReadChannels(r, u, teamID) {
-		http.Error(w, fmt.Sprintf("the agent is held by %d bots or channels; give them another agent first", len(holders)), http.StatusConflict)
+	// A caller who may delete an agent but not read channels is told how
+	// many hold it, not which.
+	if !api.Can(r, h.logger, h.authz, u, teamID, api.ReadChannels) {
+		http.Error(w, fmt.Sprintf("the agent is held by %d bots or channels you may not read; someone who may read channels can give them another agent first", len(holders)), http.StatusConflict)
 		return
 	}
 	// Each name is quoted whole, so one holding a quote or a comma still
@@ -257,17 +254,6 @@ func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.Use
 		}
 	}
 	http.Error(w, "the agent is held by "+strings.Join(names, ", ")+"; give them another agent first", http.StatusConflict)
-}
-
-// mayReadChannels is whether u may read the team's channels; a failed check
-// is a no, logged.
-func (h *handler) mayReadChannels(r *http.Request, u *auth.User, teamID uuid.UUID) bool {
-	ok, err := h.authz.Can(r.Context(), u, readChannels, authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(readChannels), "error", err, "team_id", teamID)
-		return false
-	}
-	return ok
 }
 
 func (h *handler) list(w http.ResponseWriter, r *http.Request) {

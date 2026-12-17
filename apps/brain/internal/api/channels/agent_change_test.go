@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -65,6 +66,41 @@ func TestAChannelIsGivenAnotherAgent(t *testing.T) {
 
 	// null beside another change is no change of agent: the other is made,
 	// and the agent stays.
+	// An edit that leaves agent_id out keeps the agent, on a custom channel's
+	// default and a bot's alike: only what was sent changes.
+	t.Run("left out", func(t *testing.T) {
+		t.Parallel()
+		was := uuid.New()
+		custom := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "custom", Name: "orders", DefaultAgentID: &was}
+		number := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "number"}
+		s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{custom, number}}}
+		s.keep(&db.Bot{ID: number.ID, TeamID: teamID, ChannelID: number.ID, Name: "number", AnswersIn: "everywhere", AgentID: &was})
+		if code, got := patch(s, custom, `{"reply_mode":"events"}`); code != http.StatusOK {
+			t.Fatalf("PATCH custom = %d %s", code, got)
+		}
+		if code, got := patch(s, number, `{"answers_in":"groups"}`); code != http.StatusOK {
+			t.Fatalf("PATCH number = %d %s", code, got)
+		}
+		if c := s.channels[0]; c.ReplyMode != "events" || c.DefaultAgentID == nil || *c.DefaultAgentID != was {
+			t.Errorf("custom: reply mode %q, default %v; want events and %s kept", c.ReplyMode, c.DefaultAgentID, was)
+		}
+		if b := s.bot(number.ID); b.AnswersIn != "groups" || b.AgentID == nil || *b.AgentID != was {
+			t.Errorf("bot answers in %q for %v; want groups and %s kept", b.AnswersIn, b.AgentID, was)
+		}
+	})
+
+	// A bot channel found with no bot as it is written is a fault: a 500,
+	// and the store changed nothing (store.ErrNoBot rolls it back).
+	t.Run("its bot gone", func(t *testing.T) {
+		t.Parallel()
+		ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "number"}
+		s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
+		s.updateErr = store.ErrNoBot
+		if code, got := patch(s, ch, body); code != http.StatusInternalServerError {
+			t.Errorf("PATCH = %d %q; want 500", code, got)
+		}
+	})
+
 	t.Run("null beside another change", func(t *testing.T) {
 		t.Parallel()
 		was := uuid.New()

@@ -15,7 +15,7 @@ import (
 
 const (
 	readEveryConversation = authz.Action("session:read_all")
-	readTheQueue          = authz.Action("channel:read")
+	readTheQueue          = api.ReadChannels
 )
 
 type Store interface {
@@ -87,10 +87,5 @@ func (h *handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) can(r *http.Request, u *auth.User, teamID uuid.UUID, a authz.Action) bool {
-	ok, err := h.authz.Can(r.Context(), u, a, authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(a), "error", err, "team_id", teamID)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, teamID, a)
 }

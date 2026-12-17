@@ -7,17 +7,19 @@ const (
 	Nobody Answerer = iota
 	Builder
 	ConversationsAgent
-	BotsAgent
+	ChannelsAgent
 )
 
 // WhoAnswersCase is one conversation: whether it is the builder's, whether
-// it was started with an agent, and whether the message names a bot (every
-// bot names an agent), with who answers it.
+// it was started with an agent, whether its channel names one (the bot's
+// agent the message names, or a custom channel's default), and whether the
+// channel is custom, with who answers it.
 type WhoAnswersCase struct {
 	Name               string
 	Builder            bool
 	ConversationsAgent bool
-	BotsAgent          bool
+	ChannelsAgent      bool
+	Custom             bool
 	Want               Answerer
 }
 
@@ -25,11 +27,14 @@ type WhoAnswersCase struct {
 // (TestWhoAnswersIsInOrder) and by CreateChannelRun's pick
 // (TestWhoAnswersIsTheSameInTheDatabase), so the two cannot drift: the
 // builder in its conversation, the agent the conversation was started with,
-// the bot's agent; else nobody, never the hub.
+// the channel's (its bot's, or a custom channel's default); else nobody,
+// never the hub.
 var WhoAnswers = []WhoAnswersCase{
-	{"the builder", true, true, true, Builder},
-	{"the conversation's agent", false, true, true, ConversationsAgent},
-	{"the conversation's agent, with no bot named", false, true, false, ConversationsAgent},
-	{"the bot's agent", false, false, true, BotsAgent},
-	{"nobody", false, false, false, Nobody},
+	{Name: "the builder", Builder: true, ConversationsAgent: true, ChannelsAgent: true, Want: Builder},
+	{Name: "the conversation's agent", ConversationsAgent: true, ChannelsAgent: true, Want: ConversationsAgent},
+	{Name: "the conversation's agent, with no bot named", ConversationsAgent: true, Want: ConversationsAgent},
+	{Name: "the bot's agent", ChannelsAgent: true, Want: ChannelsAgent},
+	{Name: "a custom channel's default", ChannelsAgent: true, Custom: true, Want: ChannelsAgent},
+	{Name: "the conversation's agent on a custom channel", ConversationsAgent: true, ChannelsAgent: true, Custom: true, Want: ConversationsAgent},
+	{Name: "nobody", Want: Nobody},
 }

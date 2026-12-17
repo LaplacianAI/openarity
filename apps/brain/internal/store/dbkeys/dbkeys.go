@@ -5,6 +5,7 @@ package dbkeys
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -76,20 +77,24 @@ func IsChannelWordTaken(err error) bool {
 	return ok && k == channelWord
 }
 
-// Names is every key named here, sorted, for a test that holds each to the
-// schema: a key renamed in a migration would otherwise stop matching unseen.
-func Names() []string {
-	names := make([]string, 0, len(keys))
-	for n := range keys {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	return names
+// Key is one key named here: its name, and whether it is a unique one
+// (refusing with 23505) rather than a foreign key (23503).
+type Key struct {
+	Name   string
+	Unique bool
 }
 
-// IsUnique is whether the key named is a unique one (refusing with 23505),
-// not a foreign key, for the test that holds each to the schema's kind.
-func IsUnique(name string) bool { return keys[name].code == uniqueViolation }
+// Keys is every key named here, sorted by name, for a test that holds each
+// to the schema's kind: a key renamed or remade in a migration would
+// otherwise stop matching unseen.
+func Keys() []Key {
+	out := make([]Key, 0, len(keys))
+	for n, k := range keys {
+		out = append(out, Key{Name: n, Unique: k.code == uniqueViolation})
+	}
+	slices.SortFunc(out, func(a, b Key) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
 
 func of(err error) (kind, bool) {
 	var pgErr *pgconn.PgError

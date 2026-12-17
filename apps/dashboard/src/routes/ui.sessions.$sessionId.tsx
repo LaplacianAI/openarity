@@ -19,7 +19,7 @@ import {
   listSessionRuns,
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
-import { usePermissions } from "@/api/permissions";
+import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
 import { useChoose } from "@/components/choose";
@@ -38,7 +38,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
-import { RUN_WRITE } from "@/lib/ask";
 import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";

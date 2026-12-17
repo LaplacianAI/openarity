@@ -2545,7 +2545,7 @@ paths:
                 type: string
                 examples:
                   - "the agent is held by bot \"ledger\" in \"support\"; give them another agent first"
-                  - "the agent is held by 2 bots or channels; give them another agent first"
+                  - "the agent is held by 2 bots or channels you may not read; someone who may read channels can give them another agent first"
 
   /teams/{id}/blueprint:
     parameters:
