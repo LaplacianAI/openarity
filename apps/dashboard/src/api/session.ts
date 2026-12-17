@@ -139,7 +139,13 @@ export function useCurrentTeam() {
   const items = teams.data?.items ?? [];
   const known = chosen && items.some((t) => t.id === chosen) ? chosen : (items[0]?.id ?? null);
 
-  return { teamId: known, teams: items, isPending: teams.isPending, choose: chooseTeam };
+  return {
+    teamId: known,
+    teams: items,
+    isPending: teams.isPending,
+    failed: teams.isError,
+    choose: chooseTeam,
+  };
 }
 
 /** One string field of /whoami's answer, if it carries it. */

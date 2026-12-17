@@ -29,7 +29,7 @@ import {
   sf,
   started,
 } from "@/test/app-page";
-import type { Reply } from "@/test/brain";
+import { type Reply, type Seen, STAMP, TEAM } from "@/test/brain";
 
 beforeAll(loadSessionPage);
 afterEach(resetApps);
@@ -564,5 +564,97 @@ describe("what full screen holds, and what a failure leaves", () => {
     await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN_MS));
     await screen.findByRole("button", { name: "Try again" });
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("a link to a screen from a chat", () => {
+  const OTHER = "7a2c9f5e-0000-4000-8000-0000000000aa";
+  const twoTeams = {
+    "GET /teams": {
+      body: {
+        items: [
+          { id: TEAM, name: "platform", role: "member" },
+          { id: OTHER, name: "facilities", role: "member" },
+        ],
+      },
+    },
+  };
+  const readsOf = (seen: Seen[], team: string) =>
+    seen.filter((x) => x.path.startsWith(`/teams/${team}/sessions/`));
+
+  it("opens the team it names, and only then reads the conversation", async () => {
+    const { seen, router } = page({
+      frames: called(),
+      routes: twoTeams,
+      query: `team=${OTHER}&app=${encodeURIComponent(REF)}`,
+    });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    expect(readsOf(seen, OTHER).length).toBeGreaterThan(0);
+    // Nothing of this conversation was asked of the team that was open.
+    expect(readsOf(seen, TEAM)).toEqual([]);
+    expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER);
+    // Chosen, the address lets go of it: picking another team later is not undone.
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty("team"));
+    expect(router.state.location.search).toMatchObject({ app: REF });
+  });
+
+  it("says the conversation is in a team the reader is not in, and reads nothing", async () => {
+    const { seen } = page({
+      frames: called(),
+      query: `team=${OTHER}&app=${encodeURIComponent(REF)}`,
+    });
+    expect(await screen.findByText("Not in your teams")).toBeInTheDocument();
+    expect(screen.getByText(/a team you are not in/)).toBeInTheDocument();
+    expect(seen.filter((x) => x.path.includes("/sessions/"))).toEqual([]);
+    expect(window.sessionStorage.getItem("openarity.team")).toBeNull();
+  });
+
+  it("scrolls to the screen it names, once, and marks it", async () => {
+    const scrolled: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+    const { push } = page({ frames: called(), query: `app=${encodeURIComponent(REF)}` });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    const shown = document.querySelector(`[data-app-ref="${REF}"]`);
+    await waitFor(() => expect(shown).toHaveAttribute("data-found"));
+    // The conversation goes on: the reader is not taken back to the screen.
+    push(sf("message", { id: "m9", user_id: ME, parts: [{ type: "text", text: "Thanks" }] }));
+    await screen.findByText("Thanks");
+    expect(scrolled.filter((e) => e === shown)).toHaveLength(1);
+  });
+
+  it("opens on the conversation, not the runs, when it names a screen", async () => {
+    // A failed latest run would open on the runs: a link to a screen wins.
+    const failed = {
+      id: RUN,
+      session_id: SID,
+      agent: "hub",
+      status: "failed",
+      input: "Desks for Thursday",
+      output: null,
+      error: "the model timed out",
+      input_tokens: 1,
+      output_tokens: 1,
+      created_at: STAMP,
+      started_at: STAMP,
+      finished_at: STAMP,
+      parent_run_id: null,
+      depth: 0,
+      hub: true,
+      builder: false,
+      delegates: [],
+      reply: null,
+    };
+    page({
+      frames: called(),
+      query: `app=${encodeURIComponent(REF)}`,
+      routes: { "GET /teams/{id}/sessions/{sid}/runs": { body: { items: [failed] } } },
+    });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Runs/ })).toHaveTextContent("1"));
+    expect(await screen.findByRole("tab", { name: "Conversation" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });

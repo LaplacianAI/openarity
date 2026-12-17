@@ -69,15 +69,29 @@ type SessionSearch = {
   run?: string | undefined;
   /** A call in the run to open and scroll to: a request links to the call it asked about. */
   call?: string | undefined;
+  /**
+   * The team the conversation is in, as a link from a chat names it: the
+   * dashboard's own addresses carry no team, so it is chosen from this.
+   */
+  team?: string | undefined;
+  /** A tool's own screen in the conversation to scroll to, by its ref: a chat's link names it. */
+  app?: string | undefined;
 };
 
+/** A non-empty string from the query string, or nothing. */
+function word(v: unknown): string | undefined {
+  return typeof v === "string" && v !== "" ? v : undefined;
+}
+
 function sessionSearch(search: Record<string, unknown>): SessionSearch {
-  const { tab, run, call } = search;
+  const { tab, run, call, team, app } = search;
   return {
     tab: tab === "messages" || tab === "runs" ? tab : undefined,
     run:
       (typeof run === "string" && run !== "") || typeof run === "number" ? String(run) : undefined,
-    call: typeof call === "string" && call !== "" ? call : undefined,
+    call: word(call),
+    team: word(team),
+    app: word(app),
   };
 }
 
@@ -116,7 +130,24 @@ function SessionPage() {
   const { sessionId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { teamId } = useCurrentTeam();
+  const current = useCurrentTeam();
+  const asked = search.team;
+  const askedKnown = asked !== undefined && current.teams.some((t) => t.id === asked);
+  // A link names a team the reader is not in: say so, rather than look in
+  // the team they have open, where the conversation is not.
+  const elsewhere = asked !== undefined && !current.isPending && !current.failed && !askedKnown;
+  // Until the team the link names is the one open, nothing is read for another.
+  const teamId = asked === undefined || asked === current.teamId ? current.teamId : null;
+  const { choose } = current;
+  useEffect(() => {
+    if (asked === undefined || !askedKnown) return;
+    if (asked !== current.teamId) {
+      choose(asked);
+      return;
+    }
+    // Chosen: the address drops it, so choosing another team later is not undone.
+    navigate({ search: (prev) => ({ ...prev, team: undefined }), replace: true });
+  }, [asked, askedKnown, current.teamId, choose, navigate]);
   const session = useSession(teamId, sessionId);
   // Kept by the page, not the conversation, which is drawn again when the
   // layout or the tab changes: a field takes focus once, however often.
@@ -145,7 +176,9 @@ function SessionPage() {
   // opens on it; a tab the reader chose always wins.
   const latest = runs.data?.pages[0]?.items[0];
   const needsLook = latest?.status === "failed" || latest?.status === "running";
-  const tab: Tab = search.tab ?? (search.run || needsLook ? "runs" : "messages");
+  // A link to a screen opens where the screen is drawn.
+  const tab: Tab =
+    search.tab ?? (search.app ? "messages" : search.run || needsLook ? "runs" : "messages");
   const s = session.data ?? null;
   const title = s ? sessionName(s) : sessionId;
   const loadedRuns = runs.data?.pages.reduce((n, p) => n + p.items.length, 0) ?? 0;
@@ -221,7 +254,16 @@ function SessionPage() {
         {s && teamId ? <TriggerStrip teamId={teamId} session={s} /> : null}
       </header>
 
-      {!teamId ? (
+      {elsewhere ? (
+        <EmptyState
+          title="Not in your teams"
+          body="This conversation is in a team you are not in. Someone in that team can add you."
+        />
+      ) : !teamId && asked !== undefined && !current.failed ? (
+        <div className="space-y-3" role="status" aria-label="Opening its team">
+          <Skeleton className="h-14 w-full" />
+        </div>
+      ) : !teamId ? (
         <EmptyState title="No team" body="Join or create a team to see its sessions." />
       ) : sideBySide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-8">
@@ -235,6 +277,7 @@ function SessionPage() {
               session={s}
               runs={runs}
               fieldsSeen={fieldsSeen.current}
+              focusApp={search.app}
               pane
             />
           </section>
@@ -276,6 +319,7 @@ function SessionPage() {
               session={s}
               runs={runs}
               fieldsSeen={fieldsSeen.current}
+              focusApp={search.app}
             />
           </TabsContent>
           <TabsContent value="runs">{runsPanel}</TabsContent>
@@ -302,6 +346,7 @@ function Conversation({
   session,
   runs,
   fieldsSeen,
+  focusApp,
   pane = false,
 }: {
   teamId: string;
@@ -310,6 +355,8 @@ function Conversation({
   runs: RunsQuery;
   /** The fields this page has seen open, by id: each moves focus once at most. */
   fieldsSeen: Set<string>;
+  /** A tool's screen to scroll to once it is drawn, by its ref. */
+  focusApp?: string | undefined;
   /** A pane of its own, which scrolls by itself with the composer under it. */
   pane?: boolean;
 }) {
@@ -417,6 +464,7 @@ function Conversation({
               people={{ nameOf, me }}
               surfaces={surfaces}
               apps={apps}
+              focusApp={focusApp}
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (

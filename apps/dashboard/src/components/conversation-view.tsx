@@ -18,7 +18,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
@@ -100,6 +100,7 @@ export function ConversationView({
   afterRun,
   surfaces,
   apps,
+  focusApp,
 }: {
   /** The team, for answering the requests its runs make; without it they are shown, not answered. */
   teamId?: string;
@@ -119,7 +120,10 @@ export function ConversationView({
   surfaces?: Surfaces;
   /** How tools' own screens are shown and used here; without it, a tool's words stand in. */
   apps?: AppAccess;
+  /** A tool's screen to scroll to once it is drawn, by its ref: a chat's link names one. */
+  focusApp?: string | undefined;
 }) {
+  useFoundApp(focusApp, c);
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
   // Who reads a message waiting now: one answer for every waiting message,
   // worked out only when one waits.
@@ -405,7 +409,7 @@ function RunTurnView({
                 <Markdown>{e.told.text}</Markdown>
               </li>
             ) : e.kind === "app" ? (
-              <li key={e.app.ref} data-shown-app>
+              <li key={e.app.ref} data-shown-app data-app-ref={e.app.ref}>
                 {e.app.agent !== run.agent ? (
                   <span className="mb-0.5 block text-xs text-muted-foreground">{e.app.agent}</span>
                 ) : null}
@@ -897,4 +901,26 @@ function questionState(status: Question["status"]): string {
 function readsWhen(run: RunTurn): string {
   if (run.status !== "waiting") return "when its current step ends";
   return wokenByMessage(run.waiting?.reason) ? "now" : "when it resumes";
+}
+
+/**
+ * Scrolls to the screen a link named, once, when it is first drawn, and
+ * marks it so the eye finds it. Scrolled up from the end, the conversation
+ * stops following its end, so what arrives later leaves the reader there.
+ */
+function useFoundApp(ref: string | undefined, c: Conversation) {
+  const found = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run again as the conversation grows, until the screen is in it
+  useEffect(() => {
+    if (!ref || found.current === ref) return;
+    const el = Array.from(document.querySelectorAll<HTMLElement>("[data-app-ref]")).find(
+      (e) => e.dataset.appRef === ref,
+    );
+    if (!el) return;
+    found.current = ref;
+    // At once, not smoothly: a smooth scroll's first steps stay near the end,
+    // where the conversation following its end would pull it back down.
+    el.scrollIntoView?.({ block: "center" });
+    el.setAttribute("data-found", "");
+  }, [ref, c]);
 }
