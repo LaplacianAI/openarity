@@ -51,7 +51,9 @@ func TestAChannelsMessageIsForItsAgentNotTheRunAtWork(t *testing.T) {
 	}
 }
 
-// The channel's agent's own run at work takes the message as a steer.
+// The channel's agent's own run at work takes the message as a steer, and
+// another agent's run at work in the same conversation (a sibling bot's in
+// the chat) is left alone.
 func TestAMessageSteersItsAgentsRun(t *testing.T) {
 	t.Parallel()
 
@@ -62,14 +64,17 @@ func TestAMessageSteersItsAgentsRun(t *testing.T) {
 		t.Fatalf("Deliver: %v", err)
 	}
 	session := a.store.created[0].SessionID
-	mine := uuid.New()
-	a.store.agentActive = map[agentRun]uuid.UUID{{session, agent}: mine}
+	mine, siblings := uuid.New(), uuid.New()
+	a.store.agentActive = map[agentRun]uuid.UUID{{session, agent}: mine, {session, uuid.New()}: siblings}
 
 	if err := a.deliver(t, delivery("m-2", "use the darker theme")); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if got := a.store.steers[mine]; len(got) != 1 || got[0] != "Asha: use the darker theme" {
 		t.Errorf("the agent's run was steered %q, want the message", got)
+	}
+	if got := a.store.steers[siblings]; len(got) != 0 {
+		t.Errorf("another agent's run was steered %q, want left alone", got)
 	}
 	if len(a.store.created) != 1 {
 		t.Errorf("started %d runs, want none beside the first", len(a.store.created))

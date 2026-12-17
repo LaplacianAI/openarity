@@ -204,17 +204,19 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, a answerer) (st
 	switch {
 	case a.nobody():
 		return "no agent answers this conversation: start one with an agent", nil
-	case !a.builder:
+	case a.builder:
+		can, err := q.BuilderCanRun(ctx, teamID)
+		if err != nil {
+			return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
+		}
+		if !can {
+			return "the team has no model set, so its builder cannot run", nil
+		}
+		return "", nil
+	default:
+		// An agent: its row is held by the key that names it.
 		return "", nil
 	}
-	can, err := q.BuilderCanRun(ctx, teamID)
-	if err != nil {
-		return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
-	}
-	if !can {
-		return "the team has no model set, so its builder cannot run", nil
-	}
-	return "", nil
 }
 
 // asksUs is whether a stored message asks the bot. A tap on a surface the

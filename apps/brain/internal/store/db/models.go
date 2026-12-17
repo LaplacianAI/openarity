@@ -549,6 +549,7 @@ type Notice struct {
 	NextAttemptAt time.Time
 	CreatedAt     time.Time
 	SentAt        *time.Time
+	BotID         *uuid.UUID
 }
 
 type PendingSender struct {
@@ -562,6 +563,7 @@ type PendingSender struct {
 	NoticeSessionRef  *string
 	NoticeSessionKind *string
 	NoticeMessageRef  *string
+	NoticeBotID       *uuid.UUID
 }
 
 type Permission struct {

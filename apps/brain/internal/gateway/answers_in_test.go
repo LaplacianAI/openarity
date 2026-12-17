@@ -185,3 +185,26 @@ func TestAStrangerIsQueuedOnlyWhenTheyUseTheWord(t *testing.T) {
 		t.Errorf("TellWaiting = %v, %v; a stranger without the word is told nothing", told, err)
 	}
 }
+
+// A waiting notice names the bot the stranger wrote to, so it goes out as
+// that bot; a channel with no bot names none.
+func TestAWaitingNoticeNamesTheBotWrittenTo(t *testing.T) {
+	t.Parallel()
+
+	tg := botTarget(AnswersEverywhere, nil)
+	s := newFakeSenders()
+	in := message("u-new", "Asha")
+	if _, told, err := TellWaiting(t.Context(), s, tg, in); err != nil || !told {
+		t.Fatalf("TellWaiting = %v, %v; want told", told, err)
+	}
+	if got := s.noted[0].BotID; got == nil || *got != tg.Bot.ID {
+		t.Errorf("the notice names bot %v; want the one written to, %s", got, tg.Bot.ID)
+	}
+	tg.Bot = nil
+	if _, _, err := TellWaiting(t.Context(), s, tg, message("u-other", "Ravi")); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.noted[len(s.noted)-1].BotID; got != nil {
+		t.Errorf("a channel with no bot: the notice names bot %v; want none", got)
+	}
+}

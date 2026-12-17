@@ -62,14 +62,21 @@ WITH due AS (
     SET notified_at         = now(),
         notice_session_ref  = sqlc.arg('session_ref')::text,
         notice_session_kind = sqlc.arg('session_kind')::text,
-        notice_message_ref  = sqlc.arg('message_ref')::text
+        notice_message_ref  = sqlc.arg('message_ref')::text,
+        -- The bot they wrote to, when it is this channel's; NULL otherwise,
+        -- and the notices go out as the channel's own bot.
+        notice_bot_id       = (SELECT b.id FROM bots b
+                               WHERE b.id = sqlc.narg('bot_id')::uuid
+                                 AND b.channel_id = pending_senders.channel_id)
     WHERE channel_id = sqlc.arg('channel_id')::uuid
       AND sender_ref = sqlc.arg('sender_ref')::text
       AND notified_at IS NULL
-    RETURNING channel_id, sender_ref, sender_name
+    RETURNING channel_id, sender_ref, sender_name, notice_bot_id
 )
-INSERT INTO notices (team_id, channel_id, sender_ref, sender_name, session_ref, session_kind, in_reply_to, kind)
-SELECT sqlc.arg('team_id')::uuid, d.channel_id, d.sender_ref, d.sender_name,
+INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, in_reply_to, kind)
+SELECT sqlc.arg('team_id')::uuid, d.channel_id,
+       d.notice_bot_id,
+       d.sender_ref, d.sender_name,
        sqlc.arg('session_ref')::text, sqlc.arg('session_kind')::text, sqlc.arg('message_ref')::text, 'waiting'
 FROM due d
 RETURNING id;
@@ -136,8 +143,8 @@ WITH linked AS (
     -- the pending row the dequeue below deletes. "You're in" goes only to a
     -- sender who was told they were waiting, where they were told, and only
     -- while the channel still sends notices.
-    INSERT INTO notices (team_id, channel_id, sender_ref, sender_name, session_ref, session_kind, kind)
-    SELECT c.team_id, p.channel_id, p.sender_ref, p.sender_name,
+    INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, kind)
+    SELECT c.team_id, p.channel_id, p.notice_bot_id, p.sender_ref, p.sender_name,
            p.notice_session_ref, p.notice_session_kind, 'admitted'
     FROM pending_senders p
     JOIN channels c ON c.id = p.channel_id
@@ -224,8 +231,8 @@ WITH made AS (
        OR channel_senders.user_id IS NOT DISTINCT FROM sqlc.narg('expected_holder')::uuid
     RETURNING 1
 ), admitted AS (
-    INSERT INTO notices (team_id, channel_id, sender_ref, sender_name, session_ref, session_kind, kind)
-    SELECT c.team_id, p.channel_id, p.sender_ref, p.sender_name,
+    INSERT INTO notices (team_id, channel_id, bot_id, sender_ref, sender_name, session_ref, session_kind, kind)
+    SELECT c.team_id, p.channel_id, p.notice_bot_id, p.sender_ref, p.sender_name,
            p.notice_session_ref, p.notice_session_kind, 'admitted'
     FROM pending_senders p
     JOIN channels c ON c.id = p.channel_id

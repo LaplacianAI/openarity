@@ -10,6 +10,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // botSettings is 20261231093300_bot_settings.sql, which moves where a channel
@@ -298,6 +299,10 @@ func TestTwoEditsOfABotAtOnceKeepEachOthersChange(t *testing.T) {
 	if _, err := db.New(first).UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, AnswersIn: &groups}); err != nil {
 		t.Fatalf("the first edit: %v", err)
 	}
+	var firstPID int
+	if err := first.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&firstPID); err != nil {
+		t.Fatalf("the first edit's backend: %v", err)
+	}
 
 	type result struct {
 		b   db.Bot
@@ -308,15 +313,9 @@ func TestTwoEditsOfABotAtOnceKeepEachOthersChange(t *testing.T) {
 		b, err := s.UpdateBot(t.Context(), db.UpdateBotParams{ID: ch.ID, TeamID: team, TriggerWord: &word})
 		second <- result{b, err}
 	}()
-	// The second edit is waiting on the first's lock before the first commits.
-	deadline := time.Now().Add(10 * time.Second)
-	for scalar[int](t, s, `SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%UPDATE bots b%'`) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the second edit never waited on the first")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// The second edit is waiting on the first's lock before the first commits:
+	// blocked by the first's backend itself, which no parallel test shares.
+	storetest.WaitBlockedOn(t, s.pool, firstPID, "the second edit waiting on the first")
 	if err := first.Commit(t.Context()); err != nil {
 		t.Fatalf("commit: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -86,6 +87,29 @@ func CleanName(raw string) string {
 	return cleaned
 }
 
+// BotSecretPath is where a bot's credentials are kept: at its own id, a bot
+// being one identity with credentials of its own. The one place the rule is
+// written; the two below say which bot.
+func BotSecretPath(team, bot uuid.UUID) string {
+	return secrets.Path(team, secrets.KindChannel, bot)
+}
+
+// ChannelSecretPath is where the credentials of what acts for a channel as a
+// whole are kept: its own bot's, which has the channel's id, on a provider
+// with bots, and the channel's own secrets on one without (custom).
+func ChannelSecretPath(team, channel uuid.UUID) string {
+	return BotSecretPath(team, channel)
+}
+
+// SecretPath is where the credentials a message on channel comes in or goes
+// out with are kept: its bot's, else, for no bot, the channel's.
+func SecretPath(team, channel uuid.UUID, bot *uuid.UUID) string {
+	if bot != nil {
+		return BotSecretPath(team, *bot)
+	}
+	return ChannelSecretPath(team, channel)
+}
+
 // HasBots is whether a channel of provider holds bots: every provider but
 // custom, whose caller names the agent, and the dashboard, where a person
 // picks it.
@@ -100,6 +124,15 @@ type Target struct {
 	Bot     *db.Bot
 }
 
+// BotID is the id of the bot the hook named; nil on a channel with no bots.
+func (t Target) BotID() *uuid.UUID {
+	if t.Bot == nil {
+		return nil
+	}
+	id := t.Bot.ID
+	return &id
+}
+
 // Inbox is the target as the inbox answers it: the channel, where and by
 // which word its bot answers, and the agent that answers, its bot's or, for
 // a channel with no bots (custom), its default agent.
@@ -110,7 +143,7 @@ func (t Target) Inbox() Channel {
 		c.AgentID = t.Channel.DefaultAgentID
 		return c
 	}
-	c.BotID, c.AgentID = &t.Bot.ID, t.Bot.AgentID
+	c.BotID, c.AgentID = t.BotID(), t.Bot.AgentID
 	return c
 }
 
@@ -137,6 +170,7 @@ func TellWaiting(ctx context.Context, s Senders, t Target, in Inbound) (int64, b
 		return 0, false, nil
 	}
 	id, err := s.NoteWaitingSender(ctx, db.NoteWaitingSenderParams{
+		BotID:       t.BotID(),
 		TeamID:      ch.TeamID,
 		ChannelID:   ch.ID,
 		SenderRef:   in.Author.Ref,

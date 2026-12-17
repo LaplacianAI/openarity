@@ -29,10 +29,21 @@ WITH claimed AS (
         FOR UPDATE SKIP LOCKED)
     RETURNING n.*
 )
+-- A notice goes out as the bot the sender wrote to when it is still a bot of
+-- the notice's own channel, else as the channel's own, as a reply does.
 SELECT c.id, c.team_id, c.channel_id, c.sender_ref, c.sender_name, c.session_ref, c.session_kind,
-       c.in_reply_to, c.kind, c.attempts, ch.provider
+       c.in_reply_to, c.kind, c.attempts, ch.provider,
+       sb.id AS bot_id
 FROM claimed c
 JOIN channels ch ON ch.id = c.channel_id
+LEFT JOIN bots sb ON sb.id = (
+    -- Of this channel's bots, the one named, else the channel's own: the
+    -- order puts false (not the channel's own) first. The same pick as
+    -- ClaimDueReplies's.
+    SELECT b.id FROM bots b
+    WHERE b.channel_id = c.channel_id AND (b.id = c.bot_id OR b.id = c.channel_id)
+    ORDER BY b.id = c.channel_id
+    LIMIT 1)
 ORDER BY c.id;
 
 -- name: NoticeSent :execrows

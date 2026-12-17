@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -79,8 +78,13 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 			return
 		}
 		channel := target.Channel
+		log := h.logger.With("channel_id", channel.ID)
+		if target.Bot != nil {
+			// A custom channel has no bot: its log names the channel alone.
+			log = log.With("bot_id", target.Bot.ID)
+		}
 
-		creds, ok := h.credentials(w, r, p, channel)
+		creds, ok := h.credentials(w, r, p, target)
 		if !ok {
 			return
 		}
@@ -95,16 +99,16 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 		}
 
 		if err := p.Verify(req, creds); err != nil {
-			h.logger.Warn("gateway: signature rejected",
-				"channel_id", channel.ID, "provider", p.Name(), "error", err)
+			log.Warn("gateway: signature rejected",
+				"provider", p.Name(), "error", err)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 
 		result, err := p.Parse(req, creds)
 		if err != nil {
-			h.logger.Warn("gateway: parse failed",
-				"channel_id", channel.ID, "provider", p.Name(), "error", err)
+			log.Warn("gateway: parse failed",
+				"provider", p.Name(), "error", err)
 			ack(w, nil)
 			return
 		}
@@ -114,7 +118,7 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 		}
 		err = h.receiver.Receive(r.Context(), p, target, result.Messages, files)
 		if errors.Is(err, ErrTeamDeleted) {
-			h.logger.Info("gateway: delivery refused, the team is deleted", "channel_id", channel.ID)
+			log.Info("gateway: delivery refused, the team is deleted")
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -122,9 +126,9 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 			// A sender moved to another user meanwhile is expected: the
 			// retry finds who they are now.
 			if errors.Is(err, ErrSenderGone) {
-				h.logger.Info("gateway: delivery retried, the sender's user moved", "channel_id", channel.ID)
+				log.Info("gateway: delivery retried, the sender's user moved")
 			} else {
-				h.logger.Error("gateway: deliver", "channel_id", channel.ID, "error", err)
+				log.Error("gateway: deliver", "error", err)
 			}
 			http.Error(w, "try again", http.StatusInternalServerError)
 			return
@@ -149,27 +153,31 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return nil, false
 }
 
-func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider) (db.Channel, bool) {
-	channelID, err := uuid.Parse(r.PathValue("channel_id"))
-	if err != nil {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return db.Channel{}, false
-	}
-
+// channel is the channel channelID names, refused unless it is of the
+// provider whose path was posted to. bot is the bot the path named, for the
+// log; nil when it named a channel.
+func (h *handler) channel(
+	w http.ResponseWriter, r *http.Request, p Provider, channelID uuid.UUID, bot *uuid.UUID,
+) (db.Channel, bool) {
 	channel, err := h.store.GetChannel(r.Context(), channelID)
+	// A bot's path names it in the logs; a channel's has none to name.
+	ids := []any{"channel_id", channelID}
+	if bot != nil {
+		ids = append(ids, "bot_id", *bot)
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return db.Channel{}, false
 	case err != nil:
-		h.logger.Error("gateway: read channel", "channel_id", channelID, "error", err)
+		h.logger.Error("gateway: read channel", append(ids, "error", err)...)
 		http.Error(w, "try again", http.StatusInternalServerError)
 		return db.Channel{}, false
 	}
 
 	if channel.Provider != p.Name() {
 		h.logger.Warn("gateway: channel posted to another provider's path",
-			"channel_id", channelID, "channel_provider", channel.Provider, "path_provider", p.Name())
+			append(ids, "channel_provider", channel.Provider, "path_provider", p.Name())...)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return db.Channel{}, false
 	}
@@ -177,50 +185,58 @@ func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider) (d
 	return channel, true
 }
 
-// target is the channel a hook's path names and, on a channel of a provider
-// with bots, the bot of that id: a hook URL names a bot, whose id is its
-// channel's. A channel with no bots (custom) answers everything it is sent.
+// target is what a hook's path names: a bot, and the channel it is in, or
+// a channel with no bots (custom), which answers everything it is sent. A
+// channel's first bot has the channel's own id; a bot added later, one of
+// its own.
 func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Target, bool) {
-	channel, ok := h.channel(w, r, p)
-	if !ok {
+	id, err := uuid.Parse(r.PathValue("channel_id"))
+	if err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return Target{}, false
 	}
-	bot, err := h.store.GetBot(r.Context(), channel.ID)
+	bot, err := h.store.GetBot(r.Context(), id)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows) && !HasBots(channel.Provider):
-		return Target{Channel: channel}, true
 	case errors.Is(err, pgx.ErrNoRows):
-		// A provider with bots never has a channel without one: a fault,
-		// never a channel answering everything in the bot's place.
-		h.logger.Error("gateway: a channel has no bot", "channel_id", channel.ID, "provider", channel.Provider)
-		http.Error(w, "try again", http.StatusInternalServerError)
-		return Target{}, false
+		channel, ok := h.channel(w, r, p, id, nil)
+		if !ok {
+			return Target{}, false
+		}
+		if HasBots(channel.Provider) {
+			// A provider with bots never has a channel without one: a fault,
+			// never a channel answering everything in the bot's place.
+			h.logger.Error("gateway: a channel has no bot", "channel_id", channel.ID, "provider", channel.Provider)
+			http.Error(w, "try again", http.StatusInternalServerError)
+			return Target{}, false
+		}
+		return Target{Channel: channel}, true
 	case err != nil:
-		h.logger.Error("gateway: read bot", "channel_id", channel.ID, "error", err)
+		h.logger.Error("gateway: read bot", "bot_id", id, "error", err)
 		http.Error(w, "try again", http.StatusInternalServerError)
 		return Target{}, false
-	case bot.ChannelID != channel.ID:
-		// The bot with a channel's id is that channel's own; one of another
-		// channel's is a fault, never another channel's settings and agent.
-		h.logger.Error("gateway: a channel's bot is another channel's",
-			"channel_id", channel.ID, "bot_channel_id", bot.ChannelID)
-		http.Error(w, "try again", http.StatusInternalServerError)
+	}
+	channel, ok := h.channel(w, r, p, bot.ChannelID, &bot.ID)
+	if !ok {
 		return Target{}, false
 	}
 	return Target{Channel: channel, Bot: &bot}, true
 }
 
 func (h *handler) credentials(
-	w http.ResponseWriter, r *http.Request, p Provider, channel db.Channel,
+	w http.ResponseWriter, r *http.Request, p Provider, t Target,
 ) (Credentials, bool) {
-	path := secrets.Path(channel.TeamID, secrets.KindChannel, channel.ID)
+	channel := t.Channel
+	path := SecretPath(channel.TeamID, channel.ID, t.BotID())
 
 	creds := make(Credentials, len(p.Keys()))
 	for _, key := range p.Keys() {
 		value, err := h.secrets.Get(r.Context(), path, key)
 		if err != nil {
-			h.logger.Error("gateway: credential unavailable",
-				"channel_id", channel.ID, "key", key, "error", err)
+			log := h.logger.With("channel_id", channel.ID)
+			if t.Bot != nil {
+				log = log.With("bot_id", t.Bot.ID)
+			}
+			log.Error("gateway: credential unavailable", "key", key, "error", err)
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return nil, false
 		}

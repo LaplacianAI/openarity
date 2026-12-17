@@ -1167,7 +1167,7 @@ func TestAnAgentABotSpeaksForIsNotDeleted(t *testing.T) {
 }
 
 // Holders gone between the refusal and the naming leave a 409 that names
-// none, never "speaks for ;".
+// none and asks to try again.
 func TestAHeldAgentLetGoMeanwhileIsAPlainConflict(t *testing.T) {
 	t.Parallel()
 
@@ -1175,8 +1175,7 @@ func TestAHeldAgentLetGoMeanwhileIsAPlainConflict(t *testing.T) {
 	s := newFakeStore(a)
 	s.deleteErr = constraint("23503", "bots_agent_fkey")
 	rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
-	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "speaks for ;") ||
-		!strings.Contains(rec.Body.String(), "try again") {
+	if rec.Code != http.StatusConflict || rec.Body.String() != "a bot or a channel held the agent; try again\n" {
 		t.Errorf("%d %q; want a 409 asking to try again", rec.Code, rec.Body)
 	}
 }

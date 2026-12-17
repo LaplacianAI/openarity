@@ -244,8 +244,12 @@ func TestAChannelListedWithoutItsBotIsSaid(t *testing.T) {
 		{Channel: db.Channel{ID: broken, Provider: "telegram"}},
 		{Channel: db.Channel{ID: custom, Provider: "custom"}},
 	}
-	if got := botless(rows); len(got) != 1 || got[0] != broken {
+	if got := botless(rows, 3); len(got) != 1 || got[0] != broken {
 		t.Errorf("botless = %v, want only %s", got, broken)
+	}
+	// Read past a page of one, the broken row is the next page's to say.
+	if got := botless(rows, 1); len(got) != 0 {
+		t.Errorf("botless of a page of one = %v, want none: the broken row is on the next page", got)
 	}
 }
 

@@ -17,11 +17,14 @@ a generic signed webhook for anything else. A Discord adapter is not written.
 ## Connecting a channel
 
 ```sh
-oa channels create platform support --provider custom \
+oa channels create platform support --provider custom --agent triage \
   --reply-url https://support.example.com/openarity/replies
 ```
 
-Needs `channel:write` in the team. The name is unique in the team, ignoring
+Needs `channel:write` in the team. Every channel names the agent that answers
+it, `--agent`, by name or id: its bot speaks for that agent, or a custom
+channel takes it as its default. `oa channels update --agent` gives a channel
+another; a conversation already going keeps its agent. The name is unique in the team, ignoring
 case. The brain generates the signing secret and prints it once; it is never
 shown again, and it is kept in the secret store rather than in Postgres. If the
 provider issues its own secret, pipe it in with `--secret-stdin`. `--reply-url`
@@ -47,7 +50,7 @@ is one stdin:
 
 ```sh
 printf %s "$SLACK_BOT_TOKEN" | oa channels create platform acme \
-  --provider slack --credential-stdin bot_token \
+  --provider slack --agent triage --credential-stdin bot_token \
   --secret-file <(printf %s "$SLACK_SIGNING_SECRET")
 ```
 
@@ -78,7 +81,8 @@ a flag:
 
 ```sh
 printf %s "$BOT_TOKEN" |
-  oa channels create platform bot --provider telegram --credential-stdin bot_token
+  oa channels create platform bot --provider telegram --agent triage \
+    --credential-stdin bot_token
 ```
 
 In the dashboard, choose **Telegram** under **Connect channel** and paste the

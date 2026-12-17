@@ -113,16 +113,17 @@ WHERE c.team_id = sqlc.arg('team_id')
 ORDER BY c.created_at DESC, c.id DESC
 LIMIT sqlc.arg('page_size');
 
--- Every channel of these providers in a team not deleted, for pointing each
--- at its channel again when the brain starts.
--- name: ListLiveChannelsOf :many
-SELECT c.* FROM channels c
+-- Every bot on a channel of these providers in a team not deleted, for
+-- pointing each at its own hook again when the brain starts.
+-- name: ListLiveBotsOf :many
+SELECT b.id, b.channel_id, b.team_id, c.provider FROM bots b
+JOIN channels c ON c.id = b.channel_id
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY(sqlc.arg('providers')::text[])
-ORDER BY c.created_at, c.id;
+ORDER BY b.created_at, b.id;
 
 -- What holds an agent, refusing its delete: the bots that speak for it, and
--- the channels whose default it is, with no bot ('').
+-- the channels whose default it is, whose bot is the empty string.
 -- name: ListAgentHolders :many
 SELECT b.name::text AS bot, c.name::text AS channel FROM bots b JOIN channels c ON c.id = b.channel_id
 WHERE b.agent_id = sqlc.arg('agent_id')::uuid
