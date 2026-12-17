@@ -575,14 +575,19 @@ describe("where a question is asked", () => {
     expect(within(refused).getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("cuts a tool's name past the most a line shows, and marks what would hide in it", async () => {
+  it("asks about a tool's whole name, and cuts it only in a line about it", async () => {
     page({ frames: called(), routes: { [CALLS]: CONSENT } });
     const { posted, send } = await started();
     const long = `reserve\u{200B}${"d".repeat(SHOWN_NAME + 10)}`;
     send(call(97, long));
     const ask = await consentRegion();
+    // A yes is to the whole name: two that start alike must not look alike.
+    const whole = `reserve\u{FFFD}${"d".repeat(SHOWN_NAME + 10)}`;
+    expect(within(ask).getByLabelText("The call")).toHaveTextContent(`floorplan · ${whole}`);
+    expect(
+      within(ask).getByRole("checkbox", { name: /for the rest of this conversation/ }),
+    ).toHaveAccessibleName(`Allow its ${whole} calls for the rest of this conversation`);
     const cut = `reserve\u{FFFD}${"d".repeat(SHOWN_NAME - 8)}…`;
-    expect(within(ask).getByLabelText("The call")).toHaveTextContent(`floorplan · ${cut}`);
     await press(ask, "Don't allow");
     await waitFor(() => expect(answerTo(posted, 97)).toBeDefined());
     const line = within(

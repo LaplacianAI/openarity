@@ -149,7 +149,8 @@ export function AppConsent({
 }) {
   const [always, setAlways] = useState(false);
   const box = useRef<HTMLDListElement>(null);
-  const toolShown = useMemo(() => shownName(tool), [tool]);
+  // Whole, not cut: a yes is to this name, so two that start alike must not look alike.
+  const toolShown = useMemo(() => shownText(tool), [tool]);
   const entries = Object.entries(args);
   return (
     <QuestionShell
@@ -166,14 +167,16 @@ export function AppConsent({
           <Answer read={read} onPress={() => onAnswer("no")}>
             Don't allow
           </Answer>
-          <label className="flex min-h-10 items-center gap-2 text-xs text-muted-foreground max-sm:min-h-11">
+          <label className="flex min-h-10 min-w-0 items-center gap-2 text-xs text-muted-foreground max-sm:min-h-11">
             <input
               type="checkbox"
               checked={always}
               onChange={(e) => setAlways(e.target.checked)}
-              className="size-4 accent-[var(--primary)]"
+              className="size-4 shrink-0 accent-[var(--primary)]"
             />
-            Allow its {toolShown} calls for the rest of this conversation
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              Allow its {toolShown} calls for the rest of this conversation
+            </span>
           </label>
         </>
       )}
