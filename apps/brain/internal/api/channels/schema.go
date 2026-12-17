@@ -85,7 +85,7 @@ type updateRequest struct {
 	// TriggerWord sets the word; "" takes it away.
 	TriggerWord *string `json:"trigger_word"`
 	// AgentID gives the channel another agent to answer it: its bot's, or a
-	// custom channel's default, an agent of the team. Absent keeps it.
+	// custom channel's default, an agent of the team. Absent or null keeps it.
 	AgentID *uuid.UUID `json:"agent_id"`
 }
 

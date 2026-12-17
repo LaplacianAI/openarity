@@ -14,9 +14,12 @@ func TestEveryKeyAnsweredForExists(t *testing.T) {
 
 	s := queryStore(t)
 	for _, name := range dbkeys.Names() {
-		if n := scalar[int](t, s, `SELECT (SELECT count(*) FROM pg_constraint WHERE conname = $1)
-			+ (SELECT count(*) FROM pg_class WHERE relname = $1 AND relkind = 'i')`, name); n == 0 {
-			t.Errorf("%s is answered for but no constraint has that name", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if n := scalar[int](t, s, `SELECT (SELECT count(*) FROM pg_constraint WHERE conname = $1)
+				+ (SELECT count(*) FROM pg_class WHERE relname = $1 AND relkind = 'i')`, name); n == 0 {
+				t.Errorf("%s is answered for but no constraint or unique index has that name", name)
+			}
+		})
 	}
 }

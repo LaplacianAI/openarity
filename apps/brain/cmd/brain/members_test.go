@@ -184,7 +184,7 @@ func TestAMemberChangeWaitsForTheTeamsLock(t *testing.T) {
 	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	storetest.WaitBlockedOn(t, watcher, int(pid), "something waiting on the held locks")
+	storetest.WaitBlockedOn(t, watcher, int(pid), heldLocksWaited)
 	select {
 	case err := <-done:
 		t.Fatalf("the change finished while the team was locked: %v", err)
@@ -271,7 +271,7 @@ func TestANameAndRoleChangeWaitsOnARemovalHoldingNothingItWants(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = watch.Close(context.WithoutCancel(ctx)) })
-	storetest.WaitBlockedOn(t, watch, int(pid), "something waiting on the held locks")
+	storetest.WaitBlockedOn(t, watch, int(pid), heldLocksWaited)
 
 	if _, err := removal.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
 		t.Fatal(err)

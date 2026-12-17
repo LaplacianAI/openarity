@@ -130,7 +130,7 @@ func TestAnAnswerDuringABindOfItsPersonWaitsRatherThanDeadlocks(t *testing.T) {
 		})
 		done <- err
 	}()
-	storetest.WaitBlockedOn(t, w.raw, int(pid), "something waiting on the held locks")
+	storetest.WaitBlockedOn(t, w.raw, int(pid), heldLocksWaited)
 
 	if _, err := bind.Exec(ctx, `UPDATE sessions SET user_id = user_id WHERE id = $1`, w.session); err != nil {
 		t.Fatalf("the bind rewriting the conversation: %v", err)

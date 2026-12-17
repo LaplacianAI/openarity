@@ -78,6 +78,18 @@ func TestAChannelIsGivenAnotherAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("null beside another change, on a bot's channel", func(t *testing.T) {
+		t.Parallel()
+		ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "number"}
+		s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
+		if code, got := patch(s, ch, `{"agent_id":null,"answers_in":"groups"}`); code != http.StatusOK {
+			t.Fatalf("PATCH = %d %s", code, got)
+		}
+		if b := s.bot(ch.ID); b.AnswersIn != "groups" || b.AgentID != nil {
+			t.Errorf("bot answers in %q for %v; want groups, its agent not sent", b.AnswersIn, b.AgentID)
+		}
+	})
+
 	for name, c := range map[string]struct {
 		provider string
 		setup    func(*pairStore)

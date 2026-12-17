@@ -167,6 +167,42 @@ describe("asking the team from Home", () => {
     ).toBeNull();
   });
 
+  // A choice kept needs no default: the team's settings are not read for it.
+  it("reads no settings when a choice is kept", async () => {
+    window.localStorage.setItem(`openarity:answerer:${TEAM}`, JSON.stringify(TRIAGE));
+    const { seen } = home(["run:write"]);
+    await screen.findByRole("textbox", { name: "Ask the team" });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /answered by/i })).toHaveTextContent("triage"),
+    );
+    expect(seen.some((s) => s.method === "GET" && s.path === `/teams/${TEAM}/settings`)).toBe(
+      false,
+    );
+  });
+
+  // The team's agents could not be read: said so, with the way to ask again,
+  // and nothing is asked until they are.
+  it("says when the team's agents could not be read, and offers to try again", async () => {
+    brain({
+      ...team(["run:write"]),
+      "GET /teams/{id}/settings": { body: { hub: LEAD } },
+      "GET /teams/{id}/agents": { status: 500, text: "the database is down" },
+      "GET /teams/{id}/summary": {
+        body: {
+          runs_24h: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+          sessions: 0,
+          waiting_senders: null,
+          servers_failing: 0,
+        },
+      },
+      "GET /teams/{id}/runs": { body: { items: [] } },
+    });
+    showAt("/ui/", [["/ui/", HomeRoute]]);
+
+    expect(await screen.findByText(/Couldn't load the team's agents/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
   // The name kept is the one it had when chosen; a rename since shows.
   it("shows the agent chosen by the name it has now", async () => {
     window.localStorage.setItem(
