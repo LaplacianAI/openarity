@@ -160,6 +160,22 @@ func insertBot(t *testing.T, s *Store, team, channel uuid.UUID, agent *uuid.UUID
 	return constraintName(err)
 }
 
+// insertCustomChannel adds a custom channel named name, with agent as its
+// default (nil for none).
+func insertCustomChannel(t *testing.T, s *Store, team uuid.UUID, name string, agent *uuid.UUID) uuid.UUID {
+	t.Helper()
+	return scalar[uuid.UUID](t, s,
+		`INSERT INTO channels (team_id, provider, name, default_agent_id) VALUES ($1, 'custom', $2, $3) RETURNING id`,
+		team, name, agent)
+}
+
+// insertAgentSession adds a direct conversation on channel, started with agent.
+func insertAgentSession(t *testing.T, s *Store, team, channel uuid.UUID, ref string, agent uuid.UUID) uuid.UUID {
+	t.Helper()
+	return scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, agent_id)
+		VALUES ($1, $2, $3, 'direct', $4) RETURNING id`, team, channel, ref, agent)
+}
+
 // A bot speaks for an agent of its own team, on a channel of its own team;
 // one bot per agent in a channel, and a trigger word picks one bot whatever
 // its case. Each refusal leaves no bot behind.
@@ -277,8 +293,7 @@ func TestAChannelsDefaultAgentIsItsTeams(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	f := newBotFixture(t, s)
-	custom := scalar[uuid.UUID](t, s,
-		`INSERT INTO channels (team_id, provider, name) VALUES ($1, 'custom', 'orders') RETURNING id`, f.team)
+	custom := insertCustomChannel(t, s, f.team, "orders", nil)
 
 	_, err := s.pool.Exec(t.Context(), `UPDATE channels SET account_ref = '' WHERE id = $1`, f.channel)
 	if got := constraintName(err); got != "channels_account_ref_present" {
@@ -311,42 +326,45 @@ func TestAConversationsAgentIsOfItsOwnTeam(t *testing.T) {
 		t.Errorf("another team's agent: refused by %q, want sessions_agent_in_team", got)
 	}
 
-	session := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, agent_id)
-		VALUES ($1, $2, 'u-1', 'direct', $3) RETURNING id`, f.team, f.channel, f.agent)
+	session := insertAgentSession(t, s, f.team, f.channel, "u-1", f.agent)
 	exec(t, s, `DELETE FROM agents WHERE id = $1`, f.agent)
 	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, session); got != nil {
 		t.Errorf("the conversation still names the deleted agent %s", got)
 	}
 }
 
-// A team purged takes its agents with everything that names them in one
-// statement: a bot's agent, a custom channel's default and a conversation's
-// agent hold an agent against its own delete, never against its team's.
-func TestAPurgedTeamTakesTheAgentsItsChannelsName(t *testing.T) {
+// A team's delete takes its agents with the rows that name them, in one
+// statement. A bot's agent and a custom channel's default hold an agent
+// against its own delete (NO ACTION, checked at the statement's end, so a
+// cascade that takes both rows passes), never against its team's; a
+// conversation's agent is nulled by the agent's delete and never holds.
+func TestATeamsDeleteTakesTheAgentsItsRowsName(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	f := newBotFixture(t, s)
-	custom := scalar[uuid.UUID](t, s,
-		`INSERT INTO channels (team_id, provider, name, default_agent_id) VALUES ($1, 'custom', 'orders', $2) RETURNING id`,
-		f.team, f.agent)
+	custom := insertCustomChannel(t, s, f.team, "orders", &f.agent)
 	if got := insertBot(t, s, f.team, f.channel, &f.agent, nil); got != "" {
 		t.Fatalf("adding a bot: refused by %q", got)
 	}
-	exec(t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, agent_id)
-		VALUES ($1, $2, 'u-1', 'direct', $3)`, f.team, custom, f.agent)
+	insertAgentSession(t, s, f.team, custom, "u-1", f.agent)
+
+	// The kind of each key: a cascade's order is Postgres's, so the outcome
+	// below cannot tell RESTRICT from NO ACTION; the catalogue can.
+	for key, want := range map[string]string{
+		"bots_agent_fkey": "a", "channels_default_agent_fkey": "a", "sessions_agent_fkey": "n",
+	} {
+		if got := scalar[string](t, s, `SELECT confdeltype::text FROM pg_constraint WHERE conname = $1`, key); got != want {
+			t.Errorf("%s deletes as %q, want %q (a: no action, n: set null)", key, got, want)
+		}
+	}
 
 	exec(t, s, `DELETE FROM teams WHERE id = $1`, f.team)
-	for table, n := range map[string]int{
-		"agents":   scalar[int](t, s, `SELECT count(*) FROM agents WHERE team_id = $1`, f.team),
-		"bots":     scalar[int](t, s, `SELECT count(*) FROM bots WHERE team_id = $1`, f.team),
-		"channels": scalar[int](t, s, `SELECT count(*) FROM channels WHERE team_id = $1`, f.team),
-		"sessions": scalar[int](t, s, `SELECT count(*) FROM sessions WHERE team_id = $1`, f.team),
-	} {
-		if n != 0 {
-			t.Errorf("the purged team left %d %s", n, table)
+	for _, table := range []string{"agents", "bots", "channels", "sessions"} {
+		if n := scalar[int](t, s, `SELECT count(*) FROM `+table+` WHERE team_id = $1`, f.team); n != 0 {
+			t.Errorf("the deleted team left %d %s", n, table)
 		}
 	}
 	if n := scalar[int](t, s, `SELECT count(*) FROM agents WHERE id = $1`, f.outside); n != 1 {
-		t.Error("purging one team took another team's agent")
+		t.Error("deleting one team took another team's agent")
 	}
 }
