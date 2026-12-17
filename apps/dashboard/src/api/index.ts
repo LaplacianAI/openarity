@@ -11,6 +11,8 @@ import { readFrames } from "./sse";
 import type {
   Agent,
   AgentRequest,
+  AppCallRequest,
+  AppPage,
   Approval,
   ApprovalDecision,
   ApprovalRule,
@@ -25,6 +27,7 @@ import type {
   BlueprintDiscovered,
   BlueprintPlan,
   BuiltinSkillList,
+  CallToolResult,
   Channel,
   ChannelPairing,
   CreateChannelRequest,
@@ -402,6 +405,41 @@ export function sendSessionMessage(
   });
 }
 
+/**
+ * An MCP App's page, as its run's call read it. Kept by its hash, so a page
+ * once fetched is the same page for good.
+ */
+export function getSessionAppPage(
+  teamId: string,
+  sessionId: string,
+  ref: string,
+  signal?: AbortSignal,
+): Promise<AppPage> {
+  return request<AppPage>(
+    `/teams/${teamId}/sessions/${sessionId}/apps/${ref}/page`,
+    signal ? { signal } : {},
+  );
+}
+
+/**
+ * A tool an app's page asked for, called by the brain for the conversation's
+ * person. The server's own answer, its errors included; a refusal throws.
+ * The brain holds the answer open for up to 5 minutes 30 seconds.
+ */
+export function callSessionApp(
+  teamId: string,
+  sessionId: string,
+  ref: string,
+  call: AppCallRequest,
+  signal?: AbortSignal,
+): Promise<CallToolResult> {
+  return request<CallToolResult>(`/teams/${teamId}/sessions/${sessionId}/apps/${ref}/calls`, {
+    method: "POST",
+    body: call,
+    ...(signal ? { signal } : {}),
+  });
+}
+
 /** The nil UUID: what `message_id` is when the brain refused a choice and stored nothing. */
 const NOTHING_STORED = "00000000-0000-0000-0000-000000000000";
 
@@ -452,6 +490,8 @@ const SESSION_KINDS = new Set([
   "asked",
   "answered",
   "ui",
+  "app",
+  "app_called",
 ]);
 
 /**
@@ -1039,6 +1079,14 @@ export function setServerTrustHints(
   return request<MCPServer>(`/teams/${teamId}/mcp-servers/${serverId}/trust-hints`, {
     method: "PUT",
     body: { trust },
+  });
+}
+
+/** Whether the server's tools may show their own pages (MCP Apps) on the dashboard. */
+export function setServerApps(teamId: string, serverId: string, apps: boolean): Promise<MCPServer> {
+  return request<MCPServer>(`/teams/${teamId}/mcp-servers/${serverId}/apps`, {
+    method: "PUT",
+    body: { apps },
   });
 }
 

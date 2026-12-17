@@ -607,7 +607,66 @@ export type SessionEvent =
         status: "answered" | "expired" | "cancelled";
       };
     }
+  | {
+      kind: "app";
+      data: {
+        at: string;
+        run_id: string;
+        tool_call_id: string;
+        agent: string;
+        /** The ref its page is fetched and its server's tools called by, `<run id>:<seq>`. */
+        app: string;
+        server: string;
+        tool: string;
+        /** The page's SHA-256, hex. */
+        page: string;
+        /** What the page asks to reach (`_meta.ui.csp`): a request, not a grant. */
+        csp?: AppCSP | null;
+        input?: Record<string, unknown> | null;
+        /** The server's CallToolResult, as it sent it. */
+        result?: CallToolResult | null;
+      };
+    }
+  | {
+      kind: "app_called";
+      data: {
+        at: string;
+        run_id?: string;
+        app: string;
+        tool: string;
+        /** The person it was called for, a user id. */
+        by: string;
+        status: "done" | "failed";
+      };
+    }
   | { kind: "other"; name: string; data: unknown };
+
+/** What an MCP App's page asks to reach (`_meta.ui.csp`), as its server asked. */
+export type AppCSP = {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+  frameDomains?: string[];
+  baseUriDomains?: string[];
+};
+
+/** An MCP tool's answer, as its server sent it. */
+export type CallToolResult = {
+  content?: { type: string; text?: string; [k: string]: unknown }[];
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+  [k: string]: unknown;
+};
+
+/** GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page */
+export type AppPage = { page: string; html: string; csp?: AppCSP };
+
+/** POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls */
+export type AppCallRequest = {
+  name: string;
+  arguments?: Record<string, unknown>;
+  /** The person's yes to the dashboard's own question; never taken from a page. */
+  consent?: "once" | "conversation";
+};
 
 export type RunRequest = {
   input: string;
@@ -634,6 +693,8 @@ export type AuthConfig = {
   environment: string;
   dev_token_accepted: boolean;
   oidc?: { issuer: string; client_id: string };
+  /** The origin MCP Apps' pages are framed from; absent when apps are off. */
+  apps_origin?: string;
 };
 
 /* --------------------------------------------------------------- registry */
@@ -843,6 +904,8 @@ export type MCPServer = {
   oauth_registration?: MCPServerOAuthRegistration | null;
   /** Whether the server's own read-only and destructive hints are believed when a call is classed for approval. */
   trust_hints: boolean;
+  /** Whether its tools may show their own pages (MCP Apps) on the dashboard. */
+  apps?: boolean;
   bare: boolean;
   discovered_at?: string | null;
   /** Why the last discovery failed, as the caller was told; null once one works. */

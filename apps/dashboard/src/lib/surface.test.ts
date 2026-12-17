@@ -35,6 +35,7 @@ const runWith = (shown: Shown[]): RunTurn => ({
   told: [],
   questions: [],
   shown,
+  apps: [],
 });
 
 const fieldShown = (label: string): Shown => ({

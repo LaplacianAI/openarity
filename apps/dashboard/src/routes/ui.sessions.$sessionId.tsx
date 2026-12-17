@@ -17,10 +17,11 @@ import {
   listChannels,
   listMembers,
   listSessionRuns,
+  sendSessionMessage,
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
-import { usePermissions } from "@/api/permissions";
-import { useCurrentTeam, useMe } from "@/api/session";
+import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
+import { useAuthConfig, useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
 import { useChoose } from "@/components/choose";
 import { Composer } from "@/components/composer";
@@ -44,7 +45,14 @@ import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
 import { atRest, type Conversation as Folded } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
-import { elsewhereText, type OpenField, openField } from "@/lib/surface";
+import {
+  appReaderText,
+  elsewhereText,
+  type OpenField,
+  openField,
+  type Reader,
+} from "@/lib/surface";
+import type { AppAccess } from "@/lib/use-app-bridge";
 import { cn } from "@/lib/utils";
 
 type Tab = "messages" | "runs";
@@ -348,6 +356,7 @@ function Conversation({
     if (at === null || at === document.body) document.getElementById(COMPOSER)?.focus();
   }, [fieldId, fieldLive, replying, fieldsSeen]);
   const surfaces = useSurfaces({ teamId, sessionId, session, me, nameOf, conversation: c });
+  const apps = useApps({ teamId, sessionId, session, me, nameOf });
 
   const [failed, setFailed] = useState<string | null>(null);
   const download = async (f: Pick<Attachment, "id" | "filename">) => {
@@ -407,6 +416,7 @@ function Conversation({
               rows={runs.data?.pages.flatMap((p) => p.items) ?? []}
               people={{ nameOf, me }}
               surfaces={surfaces}
+              apps={apps}
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (
@@ -640,23 +650,83 @@ function useSurfaces({
     mine: mine && canWrite,
     where: channel && !onDashboard ? ` in ${placeOf(channel)}` : "",
     elsewhere: elsewhereText(
-      {
-        known,
-        held: !session?.channel_id
-          ? "nowhere"
-          : !channel
-            ? "unknown"
-            : onDashboard
-              ? "dashboard"
-              : "channel",
-        place: channel ? placeOf(channel) : "",
-        mine,
-        ended,
-        owner: session?.user_id ? nameOf(session.user_id) : null,
-      },
+      { ...readerOf({ known, session, channel, onDashboard, mine, nameOf }), ended },
       RUN_WRITE,
     ),
   };
+}
+
+/**
+ * How the tools' own screens (MCP Apps) in this conversation are used: drawn
+ * for anyone who reads it, from the apps origin when this openarity has one;
+ * what an app asks to do works only for the conversation's person, in their
+ * own dashboard conversation.
+ */
+function useApps({
+  teamId,
+  sessionId,
+  session,
+  me,
+  nameOf,
+}: {
+  teamId: string;
+  sessionId: string;
+  session: Session | null;
+  me: string | null;
+  nameOf: (userId: string) => string | null;
+}): AppAccess {
+  const config = useAuthConfig();
+  const permissions = usePermissions(teamId);
+  const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
+  return {
+    pending: config.isPending,
+    origin: config.data?.apps_origin ?? null,
+    teamId,
+    sessionId,
+    known,
+    mine: mine && canWrite,
+    why: appReaderText(readerOf({ known, session, channel, onDashboard, mine, nameOf }), RUN_WRITE),
+    canTurnOn: permissions.can(TEAM_SETTINGS),
+    send: async (text) => {
+      await sendSessionMessage(teamId, sessionId, { text, key: crypto.randomUUID() });
+    },
+  };
+}
+
+/** Who the reader is to a conversation, for what they read where they cannot act. */
+function readerOf({
+  known,
+  session,
+  channel,
+  onDashboard,
+  mine,
+  nameOf,
+}: {
+  known: boolean;
+  session: Session | null;
+  channel: { provider: string; name: string } | undefined;
+  onDashboard: boolean;
+  mine: boolean;
+  nameOf: (userId: string) => string | null;
+}): Omit<Reader, "ended"> {
+  return {
+    known,
+    held: heldOf(session, channel, onDashboard),
+    place: channel ? placeOf(channel) : "",
+    mine,
+    owner: session?.user_id ? nameOf(session.user_id) : null,
+  };
+}
+
+/** Where a conversation is held, as a reader is told it. */
+function heldOf(
+  session: Session | null,
+  channel: { provider: string } | undefined,
+  onDashboard: boolean,
+): "nowhere" | "dashboard" | "channel" | "unknown" {
+  if (!session?.channel_id) return "nowhere";
+  if (!channel) return "unknown";
+  return onDashboard ? "dashboard" : "channel";
 }
 
 /** A channel as a person knows it: by its platform, where its name alone would not say. */

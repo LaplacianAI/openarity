@@ -1081,13 +1081,18 @@ describe("editing a server", () => {
 
 describe("trusting a server's hints", () => {
   async function detail(actions: string[], trusted = false) {
+    // The server as the brain keeps it: a PUT changes what the next list says.
+    let now = trusted;
     const seen = brain({
       ...team(actions),
-      "GET /teams/{id}/mcp-servers": { body: { items: [{ ...github, trust_hints: trusted }] } },
+      "GET /teams/{id}/mcp-servers": () => ({
+        body: { items: [{ ...github, trust_hints: now }] },
+      }),
       "GET /teams/{id}/mcp-servers/{sid}/tools": { body: { items: [] } },
       "GET /teams/{id}/summary": { body: summary },
-      "PUT /teams/{id}/mcp-servers/{sid}/trust-hints": {
-        body: { ...github, trust_hints: !trusted },
+      "PUT /teams/{id}/mcp-servers/{sid}/trust-hints": () => {
+        now = !trusted;
+        return { body: { ...github, trust_hints: now } };
       },
     });
     showServers();
@@ -1113,6 +1118,106 @@ describe("trusting a server's hints", () => {
     const toggle = await screen.findByRole("switch", { name: "Trust this server's tool hints" });
     expect(toggle).toBeChecked();
     expect(toggle).toBeDisabled();
-    expect(screen.getByText("team:settings")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Approvals" })).getByText("team:settings"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a server's apps", () => {
+  async function detail(
+    actions: string[],
+    on = false,
+    appsOrigin?: string,
+    put: () =>
+      | { status?: number; text?: string }
+      | undefined
+      | Promise<{ status?: number; text?: string } | undefined> = () => undefined,
+  ) {
+    let now = on;
+    const seen = brain({
+      ...team(actions),
+      "GET /auth/config": {
+        body: {
+          environment: "development",
+          dev_token_accepted: true,
+          ...(appsOrigin ? { apps_origin: appsOrigin } : {}),
+        },
+      },
+      "GET /teams/{id}/mcp-servers": () => ({ body: { items: [{ ...github, apps: now }] } }),
+      "GET /teams/{id}/mcp-servers/{sid}/tools": { body: { items: [] } },
+      "GET /teams/{id}/summary": { body: summary },
+      "PUT /teams/{id}/mcp-servers/{sid}/apps": async () => {
+        const refused = await put();
+        if (refused) return refused;
+        now = !on;
+        return { body: { ...github, apps: now } };
+      },
+    });
+    showServers();
+    await userEvent.click(await screen.findByRole("button", { name: "github" }));
+    return seen;
+  }
+
+  it("says what turning them on lets in, and sends the choice to its own route", async () => {
+    const seen = await detail(["team:settings", "tool:write"], false, "https://apps.example.test");
+    const toggle = await screen.findByRole("switch", { name: "Show its tools' own screens" });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/made by the server's author/)).toBeInTheDocument();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(seen.some((s) => s.method === "PUT")).toBe(true));
+    const put = seen.find((s) => s.method === "PUT");
+    expect(put?.path).toMatch(/\/mcp-servers\/m1\/apps$/);
+    expect(JSON.parse(String(put?.body))).toEqual({ apps: true });
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(screen.queryByText(/no address to show apps from/)).toBeNull();
+  });
+
+  it("cannot be changed without team:settings", async () => {
+    const seen = await detail(["tool:write"], true);
+    const toggle = await screen.findByRole("switch", { name: "Show its tools' own screens" });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+    expect(
+      within(screen.getByRole("region", { name: "Apps" })).getByText("team:settings"),
+    ).toBeInTheDocument();
+    expect(seen.some((s) => s.method === "PUT")).toBe(false);
+  });
+
+  it("goes back to what the server says when the change is refused, and says why", async () => {
+    const seen = await detail(["team:settings"], false, "https://apps.example.test", () => ({
+      status: 500,
+      text: "the store is down",
+    }));
+    const toggle = await screen.findByRole("switch", { name: "Show its tools' own screens" });
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("the store is down"));
+    expect(toggle).not.toBeChecked();
+    expect(seen.filter((s) => s.method === "PUT")).toHaveLength(1);
+  });
+
+  it("holds what was asked until the server is fetched again, then follows the server", async () => {
+    let saved: () => void = () => {};
+    await detail(
+      ["team:settings"],
+      false,
+      "https://apps.example.test",
+      () => new Promise((r) => (saved = () => r(undefined))),
+    );
+    const toggle = await screen.findByRole("switch", { name: "Show its tools' own screens" });
+    await userEvent.click(toggle);
+    // While it is saved, the switch shows what was asked, not what the server last said.
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(toggle).toBeDisabled();
+    saved();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeEnabled();
+  });
+
+  it("says when this openarity has nowhere to show them from", async () => {
+    await detail(["team:settings"], true);
+    expect(await screen.findByText(/no address to show apps from yet/)).toBeInTheDocument();
   });
 });

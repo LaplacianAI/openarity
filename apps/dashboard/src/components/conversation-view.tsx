@@ -21,6 +21,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
+import { AppInWords, AppView } from "@/components/app-view";
 import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
@@ -34,6 +35,7 @@ import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
 import { explainRunError } from "@/lib/run-error";
 import {
+  appsIn,
   byTime,
   type Conversation,
   type Question,
@@ -42,6 +44,7 @@ import {
   readerOf,
   type Said,
   type Shown,
+  type ShownApp,
   type Step,
   saying,
   shownIn,
@@ -51,6 +54,7 @@ import {
   worked,
 } from "@/lib/session-stream";
 import { parseSurface, writtenSince } from "@/lib/surface";
+import type { AppAccess } from "@/lib/use-app-bridge";
 import { cn } from "@/lib/utils";
 import { runStatusWord, waitingOn, wokenByMessage } from "@/lib/waiting";
 
@@ -95,6 +99,7 @@ export function ConversationView({
   files,
   afterRun,
   surfaces,
+  apps,
 }: {
   /** The team, for answering the requests its runs make; without it they are shown, not answered. */
   teamId?: string;
@@ -112,6 +117,8 @@ export function ConversationView({
   afterRun?: (runId: string) => ReactNode;
   /** How what runs show is answered here; without it, surfaces are drawn and not answered. */
   surfaces?: Surfaces;
+  /** How tools' own screens are shown and used here; without it, a tool's words stand in. */
+  apps?: AppAccess;
 }) {
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
   // Who reads a message waiting now: one answer for every waiting message,
@@ -142,6 +149,7 @@ export function ConversationView({
             files={files}
             after={afterRun?.(e.id)}
             surfaces={surfaces}
+            apps={apps}
           />
         ),
       )}
@@ -319,6 +327,7 @@ function RunTurnView({
   files,
   after,
   surfaces,
+  apps,
 }: {
   run: RunTurn;
   teamId: string | undefined;
@@ -330,6 +339,7 @@ function RunTurnView({
   files?: SentFiles;
   after?: ReactNode;
   surfaces?: Surfaces;
+  apps?: AppAccess;
 }) {
   const running = run.status === "running";
   const w = worked(c, run, now);
@@ -338,9 +348,14 @@ function RunTurnView({
   const asked = requestsOf(c, run);
   const answerStep = [...run.steps].reverse().find((s) => s.text !== "")?.step ?? null;
   // What it told and what it showed, one list by time, as a channel has them.
-  const said: ({ kind: "told"; told: Told } | { kind: "shown"; shown: Shown })[] = [
+  const said: (
+    | { kind: "told"; told: Told }
+    | { kind: "shown"; shown: Shown }
+    | { kind: "app"; app: ShownApp }
+  )[] = [
     ...toldIn(c, run).map((t) => ({ kind: "told" as const, told: t, at: t.at })),
     ...shownIn(c, run).map((x) => ({ kind: "shown" as const, shown: x, at: x.at })),
+    ...appsIn(c, run).map((x) => ({ kind: "app" as const, app: x, at: x.at })),
   ].sort(byTime);
   const questions = questionsIn(c, run);
   return (
@@ -388,6 +403,17 @@ function RunTurnView({
                   <span className="mb-0.5 block text-xs text-muted-foreground">{e.told.agent}</span>
                 ) : null}
                 <Markdown>{e.told.text}</Markdown>
+              </li>
+            ) : e.kind === "app" ? (
+              <li key={e.app.ref} data-shown-app>
+                {e.app.agent !== run.agent ? (
+                  <span className="mb-0.5 block text-xs text-muted-foreground">{e.app.agent}</span>
+                ) : null}
+                {apps ? (
+                  <AppView app={e.app} calls={c.appCalls[e.app.ref] ?? []} apps={apps} />
+                ) : (
+                  <AppInWords app={e.app} />
+                )}
               </li>
             ) : (
               <li key={`${e.shown.runId}:${e.shown.toolCallId}`} data-shown>

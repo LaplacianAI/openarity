@@ -7,6 +7,18 @@
 import { type ReactNode, useId, useState } from "react";
 
 import type { Improvement, Run, RunEvent, SessionEnvelope, SessionEvent } from "@/api/types";
+import {
+  AppCalls,
+  AppFailed,
+  AppFigure,
+  AppOpening,
+  AppPaced,
+  AppWords,
+  AT_HOME_TEXT,
+  appOffText,
+  notOpenedText,
+} from "@/components/app-chrome";
+import { AppConsent, AppRefused, AppSay, OpenLink } from "@/components/app-questions";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
@@ -55,7 +67,7 @@ import {
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
 import { empty, fold } from "@/lib/session-stream";
-import { parseSurface } from "@/lib/surface";
+import { appReaderText, parseSurface } from "@/lib/surface";
 import { useTheme } from "@/lib/theme";
 
 const VARIANTS = ["default", "outline", "ghost", "destructive"] as const;
@@ -1118,6 +1130,268 @@ function SurfaceDemo() {
   );
 }
 
+const APP_WORDS = "Nine window desks are free on floor 3 on Thursday: 3A to 3G, 3J and 3L.";
+const APP_DOMAINS = ["https://api.floorplan.test", "https://cdn.floorplan.test"];
+
+/** A tool's own screen in each state it is drawn in; the app's page itself is a stand-in. */
+/** A question drawn anew, its answers held for a moment until it has been read. */
+function AskedAgainDemo() {
+  const [n, setN] = useState(0);
+  return (
+    <div className="space-y-2">
+      <AppConsent
+        key={n}
+        name="plan_desks"
+        server="floorplan"
+        tool="release_desk"
+        args={{ desk: "3G" }}
+        onAnswer={() => {}}
+      />
+      <Button variant="outline" size="sm" onClick={() => setN((x) => x + 1)}>
+        Ask again
+      </Button>
+    </div>
+  );
+}
+
+/** The link an app asks to open, in its dialog. */
+function OpenLinkDemo() {
+  const [link, setLink] = useState<string | null>(null);
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setLink("https://floorplan.example.com/floors/3?date=2026-12-18")}
+      >
+        Show the link question
+      </Button>
+      <OpenLink link={link} name="plan_desks" server="floorplan" onAnswer={() => setLink(null)} />
+    </>
+  );
+}
+
+function AppDemo() {
+  return (
+    <Grid>
+      <State label="Opening">
+        <AppFigure name="plan_desks" server="floorplan" domains={APP_DOMAINS}>
+          <AppOpening name="plan_desks" height={180} />
+        </AppFigure>
+      </State>
+      <State label="Someone else's conversation">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer={appReaderText(
+            {
+              known: true,
+              held: "dashboard",
+              place: "",
+              mine: false,
+              owner: "asha@acme.test",
+            },
+            "run:write",
+          )}
+        >
+          <div className="grid h-28 grid-cols-6 content-start gap-1.5 p-4">
+            {["3A", "3B", "3C", "3D", "3E", "3F"].map((d) => (
+              <span key={d} className="grid h-8 place-items-center rounded bg-muted text-xs">
+                {d}
+              </span>
+            ))}
+          </div>
+        </AppFigure>
+      </State>
+      <State label="Apps are off for its server">
+        <AppFigure name="plan_desks" server="floorplan" domains={[]}>
+          <AppWords words={APP_WORDS}>{appOffText("floorplan")}</AppWords>
+        </AppFigure>
+      </State>
+      <State label="Did not open">
+        <AppFigure name="plan_desks" server="floorplan" domains={[]}>
+          <AppFailed reason={notOpenedText("plan_desks")} words={APP_WORDS} onRetry={() => {}} />
+        </AppFigure>
+      </State>
+      <State label="Asks before a first call">
+        <AppConsent
+          name="plan_desks"
+          server="floorplan"
+          tool="reserve_desks"
+          args={{
+            desks: ["3A", "3B", "3C", "3D", "3E", "3F"],
+            date: "2026-12-18",
+            note: "Window side, near the kitchen",
+          }}
+          onAnswer={() => {}}
+        />
+      </State>
+      <State label="Its person's own, held in another chat">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer={appReaderText(
+            { known: true, held: "channel", place: "Slack", mine: false, owner: null },
+            "run:write",
+          )}
+        >
+          <AppWords words={APP_WORDS}>The frame is drawn here.</AppWords>
+        </AppFigure>
+      </State>
+      <State label="Asks before sending as you">
+        <AppSay
+          name="plan_desks"
+          text={"Reserve 3A to 3F for Thursday, and tell the team.\nI'll release 3G."}
+          onAnswer={() => {}}
+        />
+      </State>
+      <State label="Its person, without run:write">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer={appReaderText(
+            { known: true, held: "dashboard", place: "", mine: true, owner: null },
+            "run:write",
+          )}
+        >
+          <AppWords words={APP_WORDS}>The frame is drawn here.</AppWords>
+        </AppFigure>
+      </State>
+      <State label="Apps address is the dashboard's own">
+        <AppFigure name="plan_desks" server="floorplan" domains={[]}>
+          <AppWords words={APP_WORDS}>{AT_HOME_TEXT}</AppWords>
+        </AppFigure>
+      </State>
+      <State label="Full screen (drawn in this box)">
+        {/* A transform makes this box hold the figure's fixed position. */}
+        <div className="relative h-64 overflow-hidden rounded-lg [transform:translateZ(0)]">
+          <AppFigure
+            name="plan_desks"
+            server="floorplan"
+            domains={APP_DOMAINS}
+            fullscreen
+            onFullscreen={() => {}}
+          >
+            <div className="grid flex-1 grid-cols-6 content-start gap-1.5 p-4">
+              {["3A", "3B", "3C", "3D", "3E", "3F"].map((d) => (
+                <span key={d} className="grid h-8 place-items-center rounded bg-muted text-xs">
+                  {d}
+                </span>
+              ))}
+            </div>
+          </AppFigure>
+        </div>
+      </State>
+      <State label="A long call, its box scrolling">
+        <AppConsent
+          name="plan_desks"
+          server="floorplan"
+          tool="reserve_desks"
+          args={{
+            desks: ["3A", "3B", "3C", "3D", "3E", "3F", "3G", "3J", "3L"],
+            date: "2026-12-18",
+            attendees_with_a_long_field_name: ["asha@acme.test", "ravi@acme.test"],
+            note: "Window side, near the kitchen.\u202Eexe.txt",
+            recurrence: { every: "week", until: "2027-03-31" },
+          }}
+          onAnswer={() => {}}
+        />
+      </State>
+      <State label="Paced, and a tool refused">
+        <div className="space-y-2">
+          <AppPaced tool="plan_desks" calls={2} onStop={() => {}} />
+          <AppRefused
+            name="plan_desks"
+            tools={["release_desk"]}
+            tooLarge={["import_floor"]}
+            onAskAgain={() => {}}
+          />
+        </div>
+      </State>
+      <State label="Where its chat cannot be found">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer={appReaderText(
+            { known: true, held: "unknown", place: "", mine: false, owner: null },
+            "run:write",
+          )}
+        >
+          <AppWords words={APP_WORDS}>The frame is drawn here.</AppWords>
+        </AppFigure>
+      </State>
+      <State label="A question in full screen (drawn in this box)">
+        <div className="relative h-[28rem] overflow-hidden rounded-lg [transform:translateZ(0)]">
+          <AppFigure
+            name="plan_desks"
+            server="floorplan"
+            domains={APP_DOMAINS}
+            fullscreen
+            onFullscreen={() => {}}
+            tray={
+              <AppConsent
+                name="plan_desks"
+                server="floorplan"
+                tool="reserve_desks"
+                args={{
+                  desks: ["3A", "3B"],
+                  date: "2026-12-18",
+                  note: "Window side, near the kitchen. ".repeat(40),
+                }}
+                pinned
+                onAnswer={() => {}}
+              />
+            }
+          >
+            <div className="grid flex-1 grid-cols-6 content-start gap-1.5 p-4">
+              {["3A", "3B", "3C", "3D", "3E", "3F"].map((d) => (
+                <span key={d} className="grid h-8 place-items-center rounded bg-muted text-xs">
+                  {d}
+                </span>
+              ))}
+            </div>
+          </AppFigure>
+        </div>
+      </State>
+      <State label="Asked again: held until read">
+        <AskedAgainDemo />
+      </State>
+      <State label="Asks before opening a link">
+        <OpenLinkDemo />
+      </State>
+      <State label="Words with something hidden in them">
+        <AppSay
+          name="plan_desks"
+          text={"Reserve 3A\u200B\u{E0049}\u{E0047}\u{E004E} for Thursday ❤\u{FE0F}\nمی\u200Cخواهم"}
+          onAnswer={() => {}}
+        />
+      </State>
+      <State label="What it called">
+        <AppCalls
+          calls={[
+            { tool: "reserve_desks", by: "u1", status: "done", at: "2026-12-17T11:07:00Z", seq: 1 },
+            {
+              tool: "release_desk",
+              by: "u1",
+              status: "failed",
+              at: "2026-12-17T11:09:00Z",
+              seq: 2,
+            },
+          ]}
+        />
+      </State>
+    </Grid>
+  );
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -1572,6 +1846,10 @@ export default function Gallery() {
 
       <Section title="Surface">
         <SurfaceDemo />
+      </Section>
+
+      <Section title="App">
+        <AppDemo />
       </Section>
 
       <Section title="Memory proposals">
