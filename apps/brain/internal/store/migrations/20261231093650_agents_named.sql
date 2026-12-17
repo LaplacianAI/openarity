@@ -15,7 +15,8 @@ LOCK TABLE bots, channels IN SHARE ROW EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
-    stuck record;
+    live text;
+    deleted text;
 BEGIN
     -- Made in here rather than beside the updates below, which read it, so
     -- sqlc, which reads every migration as schema, sees no table in it.
@@ -29,16 +30,20 @@ BEGIN
     FROM teams t
     LEFT JOIN team_settings s ON s.team_id = t.id;
 
-    SELECT g.team_id, g.deleted INTO stuck FROM given g
+    -- Every team that stops it, named at once, so one deploy shows them all
+    -- rather than one a run.
+    SELECT string_agg(g.team_id::text, ', ' ORDER BY g.team_id::text) FILTER (WHERE NOT g.deleted),
+           string_agg(g.team_id::text, ', ' ORDER BY g.team_id::text) FILTER (WHERE g.deleted)
+    INTO live, deleted
+    FROM given g
     WHERE g.agent_id IS NULL
       AND (EXISTS (SELECT 1 FROM bots b WHERE b.team_id = g.team_id AND b.agent_id IS NULL)
         OR EXISTS (SELECT 1 FROM channels c WHERE c.team_id = g.team_id AND c.provider = 'custom'
-                   AND c.default_agent_id IS NULL))
-    LIMIT 1;
-    IF stuck.deleted THEN
-        RAISE EXCEPTION 'deleted team % has bots or custom channels with no agent, and no agent to give them; restore it (POST /teams/{id}/restore), choose an agent for them, and delete it again', stuck.team_id;
-    ELSIF stuck.team_id IS NOT NULL THEN
-        RAISE EXCEPTION 'team % has bots or custom channels with no agent and no hub agent to give them; choose an agent for them first (bots.agent_id, channels.default_agent_id, or team_settings.hub_agent_id)', stuck.team_id;
+                   AND c.default_agent_id IS NULL));
+    IF live IS NOT NULL OR deleted IS NOT NULL THEN
+        RAISE EXCEPTION '%', concat_ws('; ',
+            CASE WHEN live IS NOT NULL THEN format('teams %s have bots or custom channels with no agent and no hub agent to give them; choose an agent for them first (bots.agent_id, channels.default_agent_id, or team_settings.hub_agent_id)', live) END,
+            CASE WHEN deleted IS NOT NULL THEN format('deleted teams %s have bots or custom channels with no agent, and no agent to give them; restore each (POST /teams/{id}/restore), choose an agent for them, and delete it again', deleted) END);
     END IF;
     -- A channel already holding a bot of the agent its agentless bot is
     -- given would hold two bots of one agent.

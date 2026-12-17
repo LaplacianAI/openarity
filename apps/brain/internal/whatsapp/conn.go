@@ -121,10 +121,12 @@ type quoted struct {
 	text   string
 }
 
-func (a *Accounts) newConn(ctx context.Context, ch db.Channel) *conn {
+// newConn holds ch with its settings from the start, so no message is taken
+// for a bot it has not been told of.
+func (a *Accounts) newConn(ctx context.Context, ch db.Channel, s settings) *conn {
 	ctx, stop := context.WithCancel(ctx)
 	c := &conn{
-		a: a, channel: ch, events: make(chan any, queueDepth), done: make(chan struct{}), ctx: ctx, stop: stop,
+		a: a, channel: ch, settings: s, events: make(chan any, queueDepth), done: make(chan struct{}), ctx: ctx, stop: stop,
 		quotes: map[types.MessageID]quoted{}, own: map[types.MessageID]struct{}{},
 	}
 	go c.run(ctx)

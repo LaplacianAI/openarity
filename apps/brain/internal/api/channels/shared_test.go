@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
@@ -147,5 +148,20 @@ func TestANumberOfItsOwnSaysNothingOfSharing(t *testing.T) {
 	s.sharers = nil
 	if got := readPairing(t, s, &fakeAuthz{allowed: true}, teamID, ch.ID); got.SharedWith != nil || got.NeedsTriggerWord {
 		t.Errorf("pairing = %+v; want nothing about sharing", got)
+	}
+}
+
+// A word another bot in the channel is already called by is a 409 saying so,
+// not a failure: the key that keeps one word to one bot refused it.
+func TestAWordAnotherBotHasIsAConflict(t *testing.T) {
+	t.Parallel()
+
+	teamID := uuid.New()
+	ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "number"}
+	s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
+	s.updateErr = &pgconn.PgError{Code: "23505", ConstraintName: "bots_channel_word_key"}
+	code, got := patchWord(t, s, teamID, ch.ID, `{"trigger_word":"@ledger"}`)
+	if code != http.StatusConflict || !strings.Contains(got, "already called by that word") {
+		t.Errorf("PATCH = %d %q; want 409 saying the word is another bot's", code, got)
 	}
 }

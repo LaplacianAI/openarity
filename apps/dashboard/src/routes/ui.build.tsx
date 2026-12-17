@@ -13,7 +13,7 @@ import {
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Run, SessionEventFile } from "@/api/types";
-import { RUN_WRITE } from "@/components/ask-team";
+
 import { Composer } from "@/components/composer";
 import { type SentFiles, SentFilesView } from "@/components/conversation-view";
 import { saveDownload } from "@/components/file-chip";
@@ -26,6 +26,7 @@ import { StatusPill as RunStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
+import { RUN_WRITE } from "@/lib/ask";
 import { conversationsOf, isLive, liveOf, saidOf, type Turn, turnsOf } from "@/lib/build";
 import { relativeTime } from "@/lib/format";
 

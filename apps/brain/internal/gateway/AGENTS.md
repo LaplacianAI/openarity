@@ -199,7 +199,7 @@ person types on the dashboard reaches the inbox from the API, through
 the message. Its runs queue no reply; the session's stream is the answer.
 
 A dashboard conversation is answered by the agent it was started with
-(`Session.Agent`), or by the builder when it started as the builder's
+(`Session.AgentID`), or by the builder when it started as the builder's
 (`Session.Builder`), on the team's model. Both are set only when it begins.
 The hub answers no conversation on any channel.
 

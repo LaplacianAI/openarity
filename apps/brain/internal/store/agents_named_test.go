@@ -200,7 +200,77 @@ func TestADeletedTeamWithNoAgentStopsTheMove(t *testing.T) {
 	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, team)
 
 	_, err = p.UpTo(t.Context(), agentsNamed)
-	if err == nil || !strings.Contains(err.Error(), team.String()) || !strings.Contains(err.Error(), "restore it") {
+	if err == nil || !strings.Contains(err.Error(), team.String()) || !strings.Contains(err.Error(), "restore each") {
 		t.Fatalf("UpTo(%d) = %v, want refused naming the team and the restore", agentsNamed, err)
+	}
+}
+
+// Every team that stops the move is named in the one error, live and deleted
+// alike, so a deploy shows them all rather than one a run.
+func TestEveryTeamThatStopsTheMoveIsNamedAtOnce(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), agentsNamed-1); err != nil {
+		t.Fatalf("UpTo(%d): %v", agentsNamed-1, err)
+	}
+	var live []uuid.UUID
+	for _, name := range []string{"platform", "support"} {
+		team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ($1) RETURNING id`, name)
+		slack := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'acme') RETURNING id`, team)
+		exec(t, s, `INSERT INTO bots (id, team_id, channel_id, name) VALUES ($1, $2, $1, 'acme')`, slack, team)
+		live = append(live, team)
+	}
+	gone := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('gone') RETURNING id`)
+	exec(t, s, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'custom', 'orders')`, gone)
+	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, gone)
+
+	_, err = p.UpTo(t.Context(), agentsNamed)
+	if err == nil {
+		t.Fatalf("UpTo(%d) succeeded, want refused", agentsNamed)
+	}
+	for _, team := range append(live, gone) {
+		if !strings.Contains(err.Error(), team.String()) {
+			t.Errorf("the refusal does not name team %s: %v", team, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "choose an agent") || !strings.Contains(err.Error(), "restore each") {
+		t.Errorf("the refusal %v does not say how to mend both kinds", err)
+	}
+}
+
+// The backfill of dashboard conversations commits a batch at a time and goes
+// on until none is left: more conversations than one batch holds are all
+// given the hub agent, and a run stopped part way and started again finishes
+// the rest.
+func TestEveryDashboardConversationIsGivenItsAgentPastOneBatch(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), sessionsAgentsNamed-1); err != nil {
+		t.Fatalf("UpTo(%d): %v", sessionsAgentsNamed-1, err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('platform') RETURNING id`)
+	hub := insertAgent(t, s, team, "hub")
+	exec(t, s, `INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)
+		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = EXCLUDED.hub_agent_id`, team, hub)
+	exec(t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind)
+		SELECT $1, c.id, 'u:' || g, 'direct' FROM channels c, generate_series(1, 12001) g
+		WHERE c.team_id = $1 AND c.provider = 'dashboard'`, team)
+	// One already given, as a run stopped part way leaves it.
+	exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE team_id = $1 AND provider_ref = 'u:1'`, team, hub)
+
+	if _, err := p.UpTo(t.Context(), sessionsAgentsNamed); err != nil {
+		t.Fatalf("UpTo(%d): %v", sessionsAgentsNamed, err)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM sessions WHERE team_id = $1 AND agent_id IS NULL`, team); n != 0 {
+		t.Errorf("%d conversations left with no agent, want none", n)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM sessions WHERE team_id = $1 AND agent_id = $2`, team, hub); n != 12001 {
+		t.Errorf("%d conversations given the hub agent, want 12001", n)
 	}
 }

@@ -267,6 +267,7 @@ SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('
        CASE WHEN p.builder THEN 'builder' ELSE a.name END,
        sqlc.narg('user_id')::uuid, sqlc.arg('input')::text,
        CASE WHEN p.builder THEN NULL ELSE a.token_budget END,
+       -- Never the hub's: the hub answers no channel (20261231093650).
        false, p.builder,
        sqlc.narg('message_id')::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.

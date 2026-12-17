@@ -150,40 +150,9 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	if !api.DecodeJSON(w, r, &req) {
 		return
 	}
-
-	name, ok := api.Name(req.Name, maxNameBytes)
-	if !ok {
-		http.Error(w, "name must be between 1 and 200 characters", http.StatusBadRequest)
-		return
-	}
-
-	if _, known := h.providers.Get(req.Provider); !known {
-		http.Error(w, "unknown provider", http.StatusBadRequest)
-		return
-	}
-	if req.AgentID == nil {
-		http.Error(w, "agent_id is required: every channel names the agent that answers it", http.StatusBadRequest)
-		return
-	}
-	// Before the credentials too: another team's agent never reaches the
-	// provider.
-	if !api.RequireTeamAgent(w, r, h.logger, h.store, teamID, *req.AgentID) {
-		return
-	}
-	var replyURL *string
-	if req.ReplyURL != nil {
-		v := strings.TrimSpace(*req.ReplyURL)
-		if !h.replyURLOK(w, req.Provider, v) {
-			return
-		}
-		replyURL = &v
-	}
-	// Before the credentials, which ask the provider: a request refused here
-	// must not reach it.
-	if !answersInOK(w, req.Provider, req.AnswersIn) || !h.notifyOK(w, req.Provider, req.NotifyStrangers) {
-		return
-	}
-	trigger, ok := h.triggerOK(w, req.Provider, req.TriggerWord)
+	// Everything checked before the credentials, which ask the provider: a
+	// request refused here never reaches it.
+	params, botParams, ok := h.createRows(w, r, teamID, req)
 	if !ok {
 		return
 	}
@@ -205,32 +174,9 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	creds[gateway.KeySigning] = secret
 
-	params := db.CreateChannelParams{TeamID: teamID, Provider: req.Provider, Name: name, ReplyUrl: replyURL}
-	if req.NotifyStrangers != nil {
-		params.NotifyStrangers = pgtype.Bool{Bool: *req.NotifyStrangers, Valid: true}
-	}
-	var botParams *db.CreateBotParams
-	// A provider with bots names its agent on its bot; any other here is
-	// custom, which names it as its default. The dashboard channel is never
-	// made here: it has no adapter, so it was refused as an unknown provider.
-	if gateway.HasBots(req.Provider) {
-		botParams = &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger, AgentID: req.AgentID}
-	} else {
-		params.DefaultAgentID = req.AgentID
-	}
 	row, bot, err := h.store.CreateChannelWithBot(r.Context(), params, botParams)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
-			http.Error(w, "a channel with that name already exists", http.StatusConflict)
-			return
-		}
-		// The keys hold an agent to the channel's own team, should it go
-		// after it was read.
-		if api.AgentKeyRefused(w, err) {
-			return
-		}
-		api.Fail(w, h.logger, u, "failed to create channel", err)
+		h.createFailed(w, u, err)
 		return
 	}
 
@@ -258,6 +204,73 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WriteJSON(w, h.logger, http.StatusCreated, out)
+}
+
+// createRows checks what a new channel says of itself, all but its
+// credentials, and is the rows it makes: the channel, and for a provider
+// with bots, its first bot. A refusal is written to w.
+func (h *handler) createRows(
+	w http.ResponseWriter, r *http.Request, teamID uuid.UUID, req createRequest,
+) (db.CreateChannelParams, *db.CreateBotParams, bool) {
+	name, ok := api.Name(req.Name, maxNameBytes)
+	if !ok {
+		http.Error(w, "name must be between 1 and 200 characters", http.StatusBadRequest)
+		return db.CreateChannelParams{}, nil, false
+	}
+	if _, known := h.providers.Get(req.Provider); !known {
+		http.Error(w, "unknown provider", http.StatusBadRequest)
+		return db.CreateChannelParams{}, nil, false
+	}
+	if req.AgentID == nil {
+		http.Error(w, "agent_id is required: every channel names the agent that answers it", http.StatusBadRequest)
+		return db.CreateChannelParams{}, nil, false
+	}
+	if !api.RequireTeamAgent(w, r, h.logger, h.store, teamID, *req.AgentID) {
+		return db.CreateChannelParams{}, nil, false
+	}
+	var replyURL *string
+	if req.ReplyURL != nil {
+		v := strings.TrimSpace(*req.ReplyURL)
+		if !h.replyURLOK(w, req.Provider, v) {
+			return db.CreateChannelParams{}, nil, false
+		}
+		replyURL = &v
+	}
+	if !answersInOK(w, req.Provider, req.AnswersIn) || !h.notifyOK(w, req.Provider, req.NotifyStrangers) {
+		return db.CreateChannelParams{}, nil, false
+	}
+	trigger, ok := h.triggerOK(w, req.Provider, req.TriggerWord)
+	if !ok {
+		return db.CreateChannelParams{}, nil, false
+	}
+
+	params := db.CreateChannelParams{TeamID: teamID, Provider: req.Provider, Name: name, ReplyUrl: replyURL}
+	if req.NotifyStrangers != nil {
+		params.NotifyStrangers = pgtype.Bool{Bool: *req.NotifyStrangers, Valid: true}
+	}
+	// A provider with bots names its agent on its bot; any other here is
+	// custom, which names it as its default. The dashboard channel is never
+	// made here: it has no adapter, so it was refused as an unknown provider.
+	if !db.HasBots(req.Provider) {
+		params.DefaultAgentID = req.AgentID
+		return params, nil, true
+	}
+	return params, &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger, AgentID: req.AgentID}, true
+}
+
+// createFailed answers a channel the database would not make.
+func (h *handler) createFailed(w http.ResponseWriter, u *auth.User, err error) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
+		http.Error(w, "a channel with that name already exists", http.StatusConflict)
+		return
+	}
+	// The keys hold an agent to the channel's own team, should it go after
+	// it was read.
+	if api.AgentKeyRefused(w, err) {
+		return
+	}
+	api.Fail(w, h.logger, u, "failed to create channel", err)
 }
 
 // connect points the provider at a new channel, for a provider that can be
@@ -541,41 +554,67 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	if !api.DecodeJSON(w, r, &req) {
 		return
 	}
+	params, botParams, ok := h.updateRows(w, r, row, req)
+	if !ok {
+		return
+	}
+	var updated db.Channel
+	var bot *db.Bot
+	var err error
+	if botParams.TriggerWord != nil {
+		// A word on a number other channels link must stay one each, so the
+		// change is checked with the number held.
+		updated, bot, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), params, botParams, sharedWordCheck(*botParams.TriggerWord))
+	} else {
+		updated, bot, err = h.store.UpdateChannelAndBot(r.Context(), params, botParams)
+	}
+	if err != nil {
+		h.updateFailed(w, u, err)
+		return
+	}
+	api.WriteJSON(w, h.logger, http.StatusOK, h.view(updated, bot))
+}
+
+// updateRows checks a channel's edit and is the changes it makes: to the
+// channel, and to its bot. A refusal is written to w.
+func (h *handler) updateRows(
+	w http.ResponseWriter, r *http.Request, row db.Channel, req updateRequest,
+) (db.UpdateChannelParams, db.UpdateBotParams, bool) {
 	if req.empty() {
 		http.Error(w, "send reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id or several",
 			http.StatusBadRequest)
-		return
+		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 	}
 	if req.AgentID != nil {
 		if row.Provider == dashboardProvider {
 			http.Error(w, "the dashboard channel names no agent: each conversation on it is started with one",
 				http.StatusBadRequest)
-			return
+			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 		}
 		if !api.RequireTeamAgent(w, r, h.logger, h.store, row.TeamID, *req.AgentID) {
-			return
+			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 		}
 	}
 	if !answersInOK(w, row.Provider, req.AnswersIn) {
-		return
+		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 	}
 	trigger, ok := h.triggerOK(w, row.Provider, req.TriggerWord)
 	if !ok {
-		return
+		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 	}
 	if m := req.ReplyMode; m != nil {
 		if *m != replyFinal && *m != replyEvents {
 			http.Error(w, `reply_mode is "final" or "events"`, http.StatusBadRequest)
-			return
+			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 		}
 		if !h.providers.RepliesWithEvents(row.Provider) {
 			http.Error(w, "the "+row.Provider+" provider sends no steps, so it takes no reply_mode",
 				http.StatusBadRequest)
-			return
+			return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 		}
 	}
 	if !h.notifyOK(w, row.Provider, req.NotifyStrangers) {
-		return
+		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 	}
 	// "" stops replies as null does: a client generated from the spec cannot
 	// always send a null for a required field.
@@ -583,16 +622,16 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		req.ReplyURL.Value = nil
 	}
 	if v := req.ReplyURL.Value; v != nil && !h.replyURLOK(w, row.Provider, *v) {
-		return
+		return db.UpdateChannelParams{}, db.UpdateBotParams{}, false
 	}
 
 	params := db.UpdateChannelParams{
 		ID: row.ID, TeamID: row.TeamID, SetReplyUrl: req.ReplyURL.Set, ReplyUrl: req.ReplyURL.Value,
+		ReplyMode: req.ReplyMode,
 	}
 	if req.NotifyStrangers != nil {
 		params.NotifyStrangers = pgtype.Bool{Bool: *req.NotifyStrangers, Valid: true}
 	}
-	params.ReplyMode = req.ReplyMode
 	botParams := db.UpdateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger}
 	// The agent that answers: the bot's, or a custom channel's default (the
 	// dashboard channel was refused above). Only a dashboard conversation
@@ -601,48 +640,33 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.AgentID == nil:
 		// Not sent, or null: the agent stays as it is.
-	case gateway.HasBots(row.Provider):
+	case db.HasBots(row.Provider):
 		botParams.AgentID = req.AgentID
 	default:
 		params.DefaultAgentID = req.AgentID
 	}
-	var updated db.Channel
-	var bot *db.Bot
-	var err error
-	if trigger != nil {
-		// A word on a number other channels link must stay one each, so the
-		// change is checked with the number held.
-		updated, bot, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), params, botParams, sharedWordCheck(*trigger))
-	} else {
-		updated, bot, err = h.store.UpdateChannelAndBot(r.Context(), params, botParams)
-	}
+	return params, botParams, true
+}
+
+// updateFailed answers an edit the database refused. A channel of a
+// provider with bots always has its own: one missing is a fault
+// (store.ErrNoBot, nothing changed), never a channel to show as answering
+// everything.
+func (h *handler) updateFailed(w http.ResponseWriter, u *auth.User, err error) {
 	var shared *errWordShared
-	if errors.As(err, &shared) {
+	switch {
+	case errors.As(err, &shared):
 		http.Error(w, shared.Error(), http.StatusConflict)
-		return
-	}
-	if api.AgentKeyRefused(w, err) {
-		return
-	}
-	if dbkeys.IsChannelAgentTaken(err) {
+	case api.AgentKeyRefused(w, err):
+	case dbkeys.IsChannelAgentTaken(err):
 		http.Error(w, "another bot in this channel already speaks for that agent", http.StatusConflict)
-		return
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
+	case dbkeys.IsChannelWordTaken(err):
+		http.Error(w, "another bot in this channel is already called by that word", http.StatusConflict)
+	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
+	default:
 		api.Fail(w, h.logger, u, "failed to update channel", err)
-		return
 	}
-	// A channel of a provider with bots always has its own: one missing is
-	// a fault, never a channel to show as answering everything.
-	if bot == nil && gateway.HasBots(updated.Provider) {
-		api.Fail(w, h.logger, u, "failed to update channel", errors.New("the channel has no bot"))
-		return
-	}
-	api.WriteJSON(w, h.logger, http.StatusOK, h.view(updated, bot))
 }
 
 func (h *handler) replyURLOK(w http.ResponseWriter, provider, raw string) bool {
@@ -713,7 +737,7 @@ func answersInOK(w http.ResponseWriter, provider string, v *string) bool {
 	}
 	// A channel with no bot answers everything it is sent: there is nothing
 	// to keep the setting on.
-	if !gateway.HasBots(provider) {
+	if !db.HasBots(provider) {
 		http.Error(w, "the "+provider+" provider answers everything it is sent, so it takes no answers_in",
 			http.StatusBadRequest)
 		return false
@@ -810,7 +834,7 @@ func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
 func botless(rows []db.ListChannelsByTeamRow, limit int32) []uuid.UUID {
 	var ids []uuid.UUID
 	for _, row := range rows[:min(len(rows), int(limit))] {
-		if listedBot(row) == nil && gateway.HasBots(row.Channel.Provider) {
+		if listedBot(row) == nil && db.HasBots(row.Channel.Provider) {
 			ids = append(ids, row.Channel.ID)
 		}
 	}

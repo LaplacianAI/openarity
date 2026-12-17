@@ -11,7 +11,6 @@ import { useId, useState } from "react";
 import { type Progress, sendSessionMessage, startConversation } from "@/api";
 import type { Said } from "@/api/types";
 import { type Answerer, AnswererField, unchosen, useAnswerer } from "@/components/answerer";
-import { isSend, Refusal } from "@/components/ask-team";
 import {
   AttachButton,
   AttachedList,
@@ -20,10 +19,19 @@ import {
   useAttachments,
   useProgress,
 } from "@/components/attachments";
+import { Refusal } from "@/components/refusal";
 import { useSendKeys } from "@/components/send-key";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
-import { askProblem, askRefusal, NOT_TEAMS_AGENT, Unanswered, unansweredRefusal } from "@/lib/ask";
+import {
+  askProblem,
+  askRefusal,
+  chooseTheAgent,
+  isNotTeamsAgent,
+  isSend,
+  Unanswered,
+  unansweredRefusal,
+} from "@/lib/ask";
 import { MAX_FILES, sendContent } from "@/lib/attach";
 import { fileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -58,7 +66,7 @@ export function useSay(teamId: string, writes: Writes, onProgress?: Progress) {
       let who: { builder: true } | { agent_id: string };
       if ("builder" in writes) who = { builder: true };
       else if (writes.answerer.agent) who = { agent_id: writes.answerer.agent.id };
-      else throw new Error("Choose the agent that answers it.");
+      else throw new Error(chooseTheAgent("it"));
       const key = keys.keyFor(content, "builder" in who ? "builder" : who.agent_id);
       const said = await startConversation(teamId, { text, key, ...who }, files, onProgress);
       // Stored, and nothing will answer it: say why here rather than open a
@@ -70,7 +78,7 @@ export function useSay(teamId: string, writes: Writes, onProgress?: Progress) {
       return said;
     },
     onError: (err) => {
-      if ("answerer" in writes && NOT_TEAMS_AGENT.test(err.message)) {
+      if ("answerer" in writes && isNotTeamsAgent(err)) {
         writes.answerer.forget();
       }
     },

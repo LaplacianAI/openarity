@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
@@ -358,5 +360,32 @@ func TestAChannelIsGivenAnotherAgentInItsEdit(t *testing.T) {
 	elsewhere := insertAgent(t, s, mustCreate(t, s, "elsewhere-"+uuid.NewString()[:8]).ID, "theirs")
 	if _, _, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{AgentID: &elsewhere}); !dbkeys.IsAgentRefused(err) {
 		t.Errorf("another team's agent: %v; want refused by the agent's key", err)
+	}
+}
+
+// An edit to a channel whose provider has bots but which has lost its bot is
+// ErrNoBot, and nothing is changed: a fault, not a channel saved as if it
+// answered everything.
+func TestAnEditToAChannelWithItsBotGoneChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform-bot-gone-"+uuid.NewString()[:8]).ID
+	next := insertAgent(t, s, team, "next")
+	ch := mustCreateChannel(t, s, team, "telegram", "support")
+	exec(t, s, `DELETE FROM bots WHERE channel_id = $1`, ch.ID)
+
+	for name, bot := range map[string]db.UpdateBotParams{
+		"a bot read":    {},
+		"a bot written": {AgentID: &next},
+	} {
+		_, got, err := s.UpdateChannelAndBot(t.Context(),
+			db.UpdateChannelParams{ID: ch.ID, TeamID: team, NotifyStrangers: pgtype.Bool{Bool: !ch.NotifyStrangers, Valid: true}}, bot)
+		if !errors.Is(err, ErrNoBot) || got != nil {
+			t.Errorf("%s: UpdateChannelAndBot = %v, %v; want ErrNoBot", name, got, err)
+		}
+		if n := scalar[bool](t, s, `SELECT notify_strangers FROM channels WHERE id = $1`, ch.ID); n != ch.NotifyStrangers {
+			t.Errorf("%s: the refused edit changed notify_strangers to %v", name, n)
+		}
 	}
 }

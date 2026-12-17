@@ -7,6 +7,9 @@ import {
   askProblem,
   askRefusal,
   choiceRefusal,
+  chooseTheAgent,
+  isNotTeamsAgent,
+  isSend,
   NO_BUILDER_MODEL,
   Unanswered,
   unansweredRefusal,
@@ -26,6 +29,49 @@ describe("askProblem", () => {
 
   it("catches a NUL character, which the brain refuses", () => {
     expect(askProblem("before\u0000after")).toMatch(/can't be sent/);
+  });
+});
+
+// The brain's words for an agent of another team, or one deleted since
+// (api.NotTeamsAgent). Only its 400 is that refusal: the same words in
+// another status, or in an error that is not the brain's, are not.
+describe("isNotTeamsAgent", () => {
+  it("is the brain's 400 for an agent the team does not have", () => {
+    expect(isNotTeamsAgent(new ApiError(400, "agent_id is not an agent of this team"))).toBe(true);
+  });
+
+  it("is no other status, and no error but the brain's", () => {
+    expect(isNotTeamsAgent(new ApiError(409, "agent_id is not an agent of this team"))).toBe(false);
+    expect(isNotTeamsAgent(new Error("agent_id is not an agent of this team"))).toBe(false);
+    expect(isNotTeamsAgent(new ApiError(400, "input must be at most 100 KiB"))).toBe(false);
+  });
+
+  it("is what askRefusal says a deleted agent with", () => {
+    expect(askRefusal(new ApiError(400, "agent_id is not an agent of this team")).text).toBe(
+      "That agent is no longer in this team. Choose another.",
+    );
+  });
+});
+
+describe("isSend", () => {
+  it("sends on Ctrl+Enter and ⌘+Enter, and Enter alone is a new line", () => {
+    const k = (key: string, mod: Partial<{ metaKey: boolean; ctrlKey: boolean }> = {}) => ({
+      key,
+      metaKey: false,
+      ctrlKey: false,
+      ...mod,
+    });
+    expect(isSend(k("Enter", { ctrlKey: true }))).toBe(true);
+    expect(isSend(k("Enter", { metaKey: true }))).toBe(true);
+    expect(isSend(k("Enter"))).toBe(false);
+    expect(isSend(k("a", { ctrlKey: true }))).toBe(false);
+  });
+});
+
+describe("chooseTheAgent", () => {
+  it("says the one sentence for what is started and what is connected", () => {
+    expect(chooseTheAgent("it")).toBe("Choose the agent that answers it.");
+    expect(chooseTheAgent("the channel")).toBe("Choose the agent that answers the channel.");
   });
 });
 

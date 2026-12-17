@@ -9,11 +9,12 @@
  */
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
-import { getAgent, getTeamSettings } from "@/api";
+import { getTeamSettings } from "@/api";
 import {
   AgentPicker,
   type AgentsKnown,
   agentsBlockedNotice,
+  useAgent,
   useAgentsKnown,
 } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
@@ -51,11 +52,7 @@ export function useAnswerer(
   const agents = useAgentsKnown(team);
   // The name kept is the one it had when chosen: read it as it is now, so a
   // renamed agent shows its new one.
-  const current = useQuery({
-    queryKey: ["agent", team, kept?.id],
-    queryFn: team !== null && kept ? () => getAgent(team, kept.id) : skipToken,
-    retry: false,
-  });
+  const current = useAgent(team, kept?.id);
   const named = kept && current.data ? { id: kept.id, name: current.data.name } : kept;
   const agent = named !== undefined ? named : (settings.data?.hub ?? null);
   const choose = (p: Picked | null) => {

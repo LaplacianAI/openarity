@@ -106,7 +106,7 @@ func (f *fakeStore) bot(channel uuid.UUID) *db.Bot {
 		return b
 	}
 	for _, c := range f.channels {
-		if c.ID == channel && gateway.HasBots(c.Provider) {
+		if c.ID == channel && db.HasBots(c.Provider) {
 			b := &db.Bot{ID: c.ID, TeamID: c.TeamID, ChannelID: c.ID, Name: c.Name, AnswersIn: "everywhere"}
 			f.keep(b)
 			return b

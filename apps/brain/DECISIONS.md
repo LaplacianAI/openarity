@@ -804,9 +804,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - Every channel but custom and dashboard got one bot, a hub's, with the
     channel's own id, so a hook URL and a secret path, which carry that id,
     name the bot as well, and the channel's tombstone covers the bot's
-    secret. Until bots of their own ids exist, `bots.id = channels.id` for a
-    channel's first bot holds by construction; the part that adds such bots
-    gives `bots` a tombstone of its own. Which providers have bots is a list
+    secret. `bots.id = channels.id` holds by construction for a channel's
+    first bot only; a bot added after has an id of its own (`093700`), and
+    `bots` has a tombstone of its own for its secret. Which providers have bots is a list
     of the two that do not, so a provider added later has bots unless it is
     added to that list.
   - `bots.agent_id`: required (`bots_agent_present`, since `093650`); one
@@ -865,7 +865,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   agent to give it) is unanswered and told why. The migration gives every
   agentless bot, custom channel and dashboard conversation its team's chosen
   hub agent, the agent that answered it until then, and stops for a team
-  with none rather than guess: the built-in orchestrator is no agent. A
+  with none rather than guess: the built-in orchestrator is no agent. It
+  stops naming every such team at once, so one deploy shows them all. The
+  agent then answers as itself, not as the hub: `delegate` to the whole
+  team, `plan`, the web, the browser and scheduling come only from its own
+  settings, so a team whose hub agent answered its channels gives it what
+  it needs there (the release note says so). A
   deleted team, which a restore brings back whole, with no hub agent is
   given its oldest agent; with no agent at all it stops the move too, until
   restored and given one. The dashboard conversations, but for a schedule's
@@ -897,8 +902,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   runtime fails it as an agent deleted before the run started, rather than
   the hub answering in its place. A bot named for a run that is not of the
   conversation's channel starts no run, rather than one quietly the hub's.
-  A channel of a provider with bots and no bot row is a fault (a 500, a
-  retry), never a channel that answers everything; `answers_in` on a custom
+  A channel of a provider with bots and no bot row is a fault, never a
+  channel that answers everything: a hook to it is a 403, as for an unknown
+  id (checked before any signature, so a 500 would tell a caller which ids
+  exist), an edit of it a 500 that changes nothing; `answers_in` on a custom
   channel is a 400, and the move refuses one set before it. The move locks
   `channels` while it copies and drops, and a brain still on the old code
   fails on channels from then until it is replaced: the release is deployed

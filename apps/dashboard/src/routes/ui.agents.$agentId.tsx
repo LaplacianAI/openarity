@@ -240,7 +240,8 @@ function DeleteAgent({
         </h2>
         <p className="text-xs text-muted-foreground">
           Agents that list it lose it from their lists. If it answers as the team's hub, the
-          built-in orchestrator answers instead.
+          built-in orchestrator answers instead. One that answers a channel is kept until the
+          channel is given another agent.
         </p>
       </div>
       <Button

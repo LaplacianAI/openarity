@@ -38,6 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
+import { RUN_WRITE } from "@/lib/ask";
 import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
@@ -665,8 +666,6 @@ function placeOf(channel: { provider: string; name: string }): string {
 }
 
 /* ------------------------------------------------------------------- runs */
-
-const RUN_WRITE = "run:write";
 
 // Owned by the page rather than the tab, so the tab can show the count.
 type RunsQuery = UseInfiniteQueryResult<InfiniteData<Page<Run>, unknown>, Error>;

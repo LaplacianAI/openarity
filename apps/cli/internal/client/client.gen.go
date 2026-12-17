@@ -7164,7 +7164,8 @@ type ClientInterface interface {
 	// Requires `agent:write` in this team. Its grants go with it; the
 	// servers and skills it was granted are untouched. Refused with 409
 	// while a bot speaks for it or it is a channel's default agent, naming
-	// them: give them another agent first.
+	// them to a caller with `channel:read` and counting them to one
+	// without: give them another agent first.
 	//
 	// Corresponds with DELETE /teams/{id}/agents/{agentID} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, id TeamID, agentID AgentID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10095,7 +10096,8 @@ func (c *Client) CreateAgent(ctx context.Context, id TeamID, body CreateAgentJSO
 // Requires `agent:write` in this team. Its grants go with it; the
 // servers and skills it was granted are untouched. Refused with 409
 // while a bot speaks for it or it is a channel's default agent, naming
-// them: give them another agent first.
+// them to a caller with `channel:read` and counting them to one
+// without: give them another agent first.
 //
 // Corresponds with DELETE /teams/{id}/agents/{agentID} (the `DeleteAgent` operationId).
 func (c *Client) DeleteAgent(ctx context.Context, id TeamID, agentID AgentID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21852,7 +21854,8 @@ type ClientWithResponsesInterface interface {
 	// Requires `agent:write` in this team. Its grants go with it; the
 	// servers and skills it was granted are untouched. Refused with 409
 	// while a bot speaks for it or it is a channel's default agent, naming
-	// them: give them another agent first.
+	// them to a caller with `channel:read` and counting them to one
+	// without: give them another agent first.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -31331,7 +31334,8 @@ func (c *ClientWithResponses) CreateAgentWithResponse(ctx context.Context, id Te
 // Requires `agent:write` in this team. Its grants go with it; the
 // servers and skills it was granted are untouched. Refused with 409
 // while a bot speaks for it or it is a channel's default agent, naming
-// them: give them another agent first.
+// them to a caller with `channel:read` and counting them to one
+// without: give them another agent first.
 //
 // Returns a wrapper object for the known response body format(s).
 //

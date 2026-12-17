@@ -460,6 +460,7 @@ SELECT $1::uuid, p.team_id, $2::uuid, $1::uuid,
        CASE WHEN p.builder THEN 'builder' ELSE a.name END,
        $3::uuid, $4::text,
        CASE WHEN p.builder THEN NULL ELSE a.token_budget END,
+       -- Never the hub's: the hub answers no channel (20261231093650).
        false, p.builder,
        $5::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.

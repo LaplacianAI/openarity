@@ -3,13 +3,18 @@
  * another later. Every channel but the dashboard's own names one; a message
  * in any chat on it goes to that agent.
  */
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
 import { toast } from "sonner";
 
-import { getAgent, updateChannel } from "@/api";
+import { updateChannel } from "@/api";
 import type { ListedChannel } from "@/api/types";
-import { AgentPicker, agentsBlockedNotice, useAgentsKnown } from "@/components/agent-picker";
+import {
+  AgentPicker,
+  agentsBlockedNotice,
+  useAgent,
+  useAgentsKnown,
+} from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -76,12 +81,7 @@ export function ChannelAgentField({
 
 /** The agent's name, read for the sheet: a placeholder while it is, a line when it can't be. */
 function AgentName({ teamId, agentId }: { teamId: string; agentId: string | undefined }) {
-  const agent = useQuery({
-    queryKey: ["agent", teamId, agentId],
-    queryFn: () => getAgent(teamId, agentId as string),
-    enabled: Boolean(agentId),
-    retry: false,
-  });
+  const agent = useAgent(teamId, agentId);
   // A channel from before every one named its agent, read by an old brain.
   if (!agentId) return <>No agent: nothing answers it.</>;
   if (agent.data) return <span className="font-medium">{agent.data.name}</span>;

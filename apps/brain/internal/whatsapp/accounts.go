@@ -256,17 +256,21 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 		if c == nil {
 			c = a.open(ctx, r)
 		}
-		c.setSettings(settings{notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords})
+		c.setSettings(settingsOf(r))
 		if r.PairSeq > r.PairSeen {
 			c.pair(ctx, r)
 		}
 	}
 }
 
+// settingsOf is what a lease says about answering on its channel.
+func settingsOf(r db.LeaseWhatsAppAccountsRow) settings {
+	return settings{notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords}
+}
+
 // open starts holding a channel, connecting the device it was linked to.
 func (a *Accounts) open(ctx context.Context, r db.LeaseWhatsAppAccountsRow) *conn {
-	c := a.newConn(ctx, db.Channel{ID: r.ChannelID, TeamID: r.TeamID})
-	c.setSettings(settings{notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords})
+	c := a.newConn(ctx, db.Channel{ID: r.ChannelID, TeamID: r.TeamID}, settingsOf(r))
 	a.mu.Lock()
 	a.conns[r.ChannelID] = c
 	a.mu.Unlock()

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // channelBots is 20261231093000_channel_bots.sql, which gives each channel
@@ -335,7 +335,7 @@ func TestAConversationsAgentIsOfItsOwnTeam(t *testing.T) {
 }
 
 // The migrations that made and moved bots give one to exactly the channels
-// whose provider the gateway says has bots (gateway.HasBots): the rule is
+// whose provider has bots by db.HasBots, the rule the gateway reads: it is
 // said in Go and in the migrations' SQL, and this holds them to one list by
 // what they do, for channels made before the bots table and between its two
 // parts alike.
@@ -367,8 +367,8 @@ func TestTheMigrationsGiveBotsWhereTheGatewayLooksForThem(t *testing.T) {
 		t.Helper()
 		for id, prov := range channels {
 			has := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id = $1`, id) == 1
-			if has != gateway.HasBots(prov) {
-				t.Errorf("%s: a %s channel has a bot %v; gateway.HasBots says %v", when, prov, has, gateway.HasBots(prov))
+			if has != db.HasBots(prov) {
+				t.Errorf("%s: a %s channel has a bot %v; db.HasBots says %v", when, prov, has, db.HasBots(prov))
 			}
 		}
 	}

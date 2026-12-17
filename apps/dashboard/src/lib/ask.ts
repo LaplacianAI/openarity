@@ -30,8 +30,29 @@ export function askProblem(input: string): string | null {
   return null;
 }
 
-/** The brain's words for an agent the team does not have, or no longer has. */
-export const NOT_TEAMS_AGENT = /not an agent of this team/i;
+/** What starting a run takes in a team. */
+export const RUN_WRITE = "run:write";
+
+/** Ctrl+Enter, or ⌘+Enter on a Mac: Enter alone is a new line. */
+export function isSend(e: { key: string; metaKey: boolean; ctrlKey: boolean }): boolean {
+  return e.key === "Enter" && (e.metaKey || e.ctrlKey);
+}
+
+/** What a form says while no agent is chosen for what it starts or connects. */
+export function chooseTheAgent(what: "it" | "the channel"): string {
+  return `Choose the agent that answers ${what}.`;
+}
+
+/**
+ * Whether the brain refused an agent the team does not have, or no longer
+ * has: a 400 in its words (api.NotTeamsAgent, pinned on the brain's side by
+ * TestNotTeamsAgentKeepsTheWordsTheDashboardReads).
+ */
+export function isNotTeamsAgent(err: unknown): boolean {
+  return (
+    err instanceof ApiError && err.status === 400 && /not an agent of this team/i.test(err.message)
+  );
+}
 
 /** Why asking failed, and whether the remedy is on Team settings. */
 export type AskRefusal = { text: string; settings: boolean };
@@ -77,7 +98,7 @@ export function askRefusal(err: unknown): AskRefusal {
     if (err.status === 403) {
       return { text: "You can't start runs in this team. An admin can grant it.", settings: false };
     }
-    if (err.status === 400 && NOT_TEAMS_AGENT.test(err.message)) {
+    if (isNotTeamsAgent(err)) {
       return { text: "That agent is no longer in this team. Choose another.", settings: false };
     }
     if ((err.status === 400 || err.status === 409) && err.message) {

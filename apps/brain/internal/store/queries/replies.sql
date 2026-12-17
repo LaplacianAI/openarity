@@ -157,11 +157,13 @@ ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 
 -- name: RunTriggerWord :one
 -- The word a run's bot is called by: empty when it has none, or when the
--- run's channel has no bot, so a run is never failed for asking.
+-- run's channel has no bot, so a run is never failed for asking. The run's
+-- own bot, which may have an id of its own; a run from before runs named
+-- their bot reads its channel's first, which shares the channel's id.
 SELECT COALESCE((
     SELECT b.trigger_word FROM runs r
     JOIN sessions s ON s.id = r.session_id
-    JOIN bots b ON b.id = s.channel_id
+    JOIN bots b ON b.id = coalesce(r.bot_id, s.channel_id)
     WHERE r.id = sqlc.arg('run_id')::uuid), '')::text;
 
 -- A run that waits for a person asks them in its conversation: what the

@@ -21,14 +21,24 @@ const keyOf = (teamId: string) => `${PREFIX}${teamId}`;
 const cache = new Map<string, Kept>();
 const listeners = new Set<() => void>();
 
+/** An agent as kept: anything else in storage is read as nothing kept. */
+function isPicked(p: unknown): p is Picked {
+  return (
+    typeof p === "object" &&
+    p !== null &&
+    "id" in p &&
+    typeof p.id === "string" &&
+    "name" in p &&
+    typeof p.name === "string"
+  );
+}
+
 function parse(raw: string | null): Kept {
   if (raw === null) return undefined;
   try {
-    const p = JSON.parse(raw) as Partial<Picked> | null;
+    const p: unknown = JSON.parse(raw);
     if (p === null) return null;
-    return typeof p.id === "string" && typeof p.name === "string"
-      ? { id: p.id, name: p.name }
-      : undefined;
+    return isPicked(p) ? { id: p.id, name: p.name } : undefined;
   } catch {
     return undefined;
   }

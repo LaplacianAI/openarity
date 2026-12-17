@@ -8,13 +8,14 @@ import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { TeamSummary } from "@/api/types";
-import { AskTeam, RUN_WRITE } from "@/components/ask-team";
+import { AskTeam } from "@/components/ask-team";
 import { RunTable } from "@/components/run-table";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar, EmptyState, Mono, PageHeader } from "@/components/ui-bits";
+import { RUN_WRITE } from "@/lib/ask";
 import { waitedFor } from "@/lib/format";
 import { count, DAY_MS, RUN_STATUSES } from "@/lib/runs";
 

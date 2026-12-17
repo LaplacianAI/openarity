@@ -202,11 +202,14 @@ func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Ta
 		if !ok {
 			return Target{}, false
 		}
-		if HasBots(channel.Provider) {
+		if db.HasBots(channel.Provider) {
 			// A provider with bots never has a channel without one: a fault,
-			// never a channel answering everything in the bot's place.
+			// never a channel answering everything in the bot's place. It is
+			// answered as an unknown id is, before any signature is checked,
+			// so a caller learns nothing of which ids exist; a retry would
+			// find the same, and the log says why.
 			h.logger.Error("gateway: a channel has no bot", "channel_id", channel.ID, "provider", channel.Provider)
-			http.Error(w, "try again", http.StatusInternalServerError)
+			http.Error(w, "forbidden", http.StatusForbidden)
 			return Target{}, false
 		}
 		return Target{Channel: channel}, true

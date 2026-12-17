@@ -17,6 +17,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
@@ -42,7 +43,12 @@ type handler struct {
 	logger *slog.Logger
 	store  Store
 	loops  []string
+	authz  api.Authorizer
 }
+
+// readChannels is what naming the channels and bots that hold an agent asks:
+// a caller who may delete an agent but not read channels is told how many.
+const readChannels = authz.Action("channel:read")
 
 type grants struct {
 	servers   []harness.ServerGrant
@@ -51,8 +57,8 @@ type grants struct {
 	notes     []harness.ToolNote
 }
 
-func New(logger *slog.Logger, s Store, loops []string) *api.Router {
-	h := &handler{logger: logger, store: s, loops: loops}
+func New(logger *slog.Logger, s Store, loops []string, a api.Authorizer) *api.Router {
+	h := &handler{logger: logger, store: s, loops: loops, authz: a}
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/agents", h.list)
@@ -212,7 +218,7 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.store.DeleteAgent(r.Context(), row.ID); err != nil {
 		if dbkeys.IsAgentHeld(err) {
-			h.refuseHeld(w, r, u, row.ID)
+			h.refuseHeld(w, r, u, teamID, row.ID)
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to delete agent", err)
@@ -224,12 +230,21 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 
 // refuseHeld answers a delete refused because bots or channels hold the
 // agent: a 409 naming them, so the person knows what to give another agent
-// first. Ones let go between the refusal and the naming leave it naming
-// none, which a retry settles.
-func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.User, agent uuid.UUID) {
+// first, or, to a caller who may not read channels, saying how many. Ones
+// let go between the refusal and the naming leave it naming none, which a
+// retry settles.
+func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.User, teamID, agent uuid.UUID) {
 	holders, err := h.store.ListAgentHolders(r.Context(), agent)
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to list what holds an agent", err)
+		return
+	}
+	if len(holders) == 0 {
+		http.Error(w, "a bot or a channel held the agent; try again", http.StatusConflict)
+		return
+	}
+	if !h.mayReadChannels(r, u, teamID) {
+		http.Error(w, fmt.Sprintf("the agent is held by %d bots or channels; give them another agent first", len(holders)), http.StatusConflict)
 		return
 	}
 	// Each name is quoted whole, so one holding a quote or a comma still
@@ -241,11 +256,18 @@ func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.Use
 			names[i] = fmt.Sprintf("bot %q in %q", o.Bot, o.Channel)
 		}
 	}
-	if len(names) == 0 {
-		http.Error(w, "a bot or a channel held the agent; try again", http.StatusConflict)
-		return
-	}
 	http.Error(w, "the agent is held by "+strings.Join(names, ", ")+"; give them another agent first", http.StatusConflict)
+}
+
+// mayReadChannels is whether u may read the team's channels; a failed check
+// is a no, logged.
+func (h *handler) mayReadChannels(r *http.Request, u *auth.User, teamID uuid.UUID) bool {
+	ok, err := h.authz.Can(r.Context(), u, readChannels, authz.Resource{TeamID: teamID})
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "failed to check "+string(readChannels), "error", err, "team_id", teamID)
+		return false
+	}
+	return ok
 }
 
 func (h *handler) list(w http.ResponseWriter, r *http.Request) {

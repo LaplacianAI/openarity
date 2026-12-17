@@ -988,6 +988,27 @@ describe("editing an agent", () => {
     expect(seen.find((s) => s.method === "DELETE")?.path).toBe(`/teams/${TEAM}/agents/a1`);
   });
 
+  // An agent a channel or a bot answers as is not deleted: the brain names
+  // what holds it, said in the dialog, and the agent stays where it is.
+  it("says what holds an agent the brain would not delete, and keeps it", async () => {
+    const { seen, router } = editing(current, {
+      "DELETE /teams/{id}/agents/{agentID}": {
+        status: 409,
+        text: 'the agent is held by bot "support-bot" in "support"; give them another agent first',
+      },
+    });
+    await opened();
+    await userEvent.click(screen.getByRole("button", { name: "Delete agent" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete triage?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      'the agent is held by bot "support-bot" in "support"; give them another agent first',
+    );
+    expect(router.state.location.pathname).toBe("/ui/agents/a1");
+    expect(seen.filter((s) => s.method === "DELETE")).toHaveLength(1);
+  });
+
   // Without agent:write the agent is read in the same layout, and nothing moves.
   it("shows the agent to a reader without agent:write, with no control that changes it", async () => {
     const { seen } = editing(current, {}, ["skill:write"]);

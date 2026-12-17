@@ -750,8 +750,9 @@ paths:
         "409":
           description: |
             `trigger_word` would leave a shared number with a channel that
-            answers everything, or with two words one message could hold; or
-            another bot in this channel already speaks for `agent_id`.
+            answers everything, or with two words one message could hold, or
+            another bot in this channel is already called by it; or another
+            bot in this channel already speaks for `agent_id`.
           content:
             text/plain:
               schema:
@@ -2523,7 +2524,8 @@ paths:
         Requires `agent:write` in this team. Its grants go with it; the
         servers and skills it was granted are untouched. Refused with 409
         while a bot speaks for it or it is a channel's default agent, naming
-        them: give them another agent first.
+        them to a caller with `channel:read` and counting them to one
+        without: give them another agent first.
       responses:
         "204":
           description: Deleted
@@ -2541,7 +2543,9 @@ paths:
             text/plain:
               schema:
                 type: string
-                examples: ["the agent is held by bot \"ledger\" in \"support\"; give them another agent first"]
+                examples:
+                  - "the agent is held by bot \"ledger\" in \"support\"; give them another agent first"
+                  - "the agent is held by 2 bots or channels; give them another agent first"
 
   /teams/{id}/blueprint:
     parameters:

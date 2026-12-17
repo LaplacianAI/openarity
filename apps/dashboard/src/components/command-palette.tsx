@@ -22,8 +22,9 @@ import { type ComponentType, useEffect, useId, useMemo, useState } from "react";
 import { listAgents, listSessions, listSkills } from "@/api";
 import { usePermissions } from "@/api/permissions";
 import { type Answerer, useAnswerer } from "@/components/answerer";
-import { isSend, Refusal, RUN_WRITE, useAsk } from "@/components/ask-team";
-import { askProblem, askRefusal } from "@/lib/ask";
+import { useSay } from "@/components/composer";
+import { Refusal } from "@/components/refusal";
+import { askProblem, askRefusal, isSend, RUN_WRITE } from "@/lib/ask";
 import { sessionName } from "@/lib/sessions";
 import { cn } from "@/lib/utils";
 
@@ -145,7 +146,7 @@ export function CommandPalette({
   // room for a picker, and says where to choose when there is none.
   // Read only while open, and only for someone who may ask.
   const answerer = useAnswerer(teamId, { enabled: open && canAsk });
-  const ask = useAsk(teamId ?? "", answerer);
+  const ask = useSay(teamId ?? "", { kind: "start", answerer });
   const question = query.trim();
   const wouldAsk = canAsk && Boolean(teamId) && question !== "" && askProblem(question) === null;
   // Last, so a name that matches is still what Enter opens.

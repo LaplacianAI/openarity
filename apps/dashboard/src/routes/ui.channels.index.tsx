@@ -59,6 +59,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
+import { chooseTheAgent } from "@/lib/ask";
 import { count } from "@/lib/runs";
 
 export const Route = createFileRoute("/ui/channels/")({
@@ -894,7 +895,7 @@ export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
   if (name === "") return "A channel needs a name.";
   if (name.length > MAX_NAME) return `A name is at most ${MAX_NAME} characters.`;
   if (provider === "") return "A channel needs a provider: the adapter that reads its webhooks.";
-  if (!d.agent) return "Choose the agent that answers the channel.";
+  if (!d.agent) return chooseTheAgent("the channel");
   const settings = { ...settingsOf(d, provider), agent_id: d.agent.id };
   // A linked number has no webhook to sign; it is paired once the channel is made.
   if (provider === WHATSAPP) {

@@ -105,10 +105,10 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// The pick inserted nothing: most likely a bot deleted since the
-		// hook read it, which is no longer the conversation's channel's. A
-		// retry would find the same.
-		return outcome{unanswered: "no run could start for it (its bot may have been removed)"}, nil
+		// The pick inserted nothing: something it needs went since the hook
+		// read it (the bot named, the agent that answers, or the message).
+		// A retry would find the same.
+		return outcome{unanswered: "no run could start for it: its bot or the agent that answers it was removed since it arrived"}, nil
 	case err != nil:
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
 	}
@@ -213,10 +213,9 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, a answerer) (st
 			return "the team has no model set, so its builder cannot run", nil
 		}
 		return "", nil
-	default:
-		// An agent: its row is held by the key that names it.
-		return "", nil
 	}
+	// An agent: its row is held by the key that names it.
+	return "", nil
 }
 
 // asksUs is whether a stored message asks the bot. A tap on a surface the

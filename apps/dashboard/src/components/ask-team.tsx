@@ -6,12 +6,9 @@
  *
  * Offered on Home and in ⌘K, and only to someone who may start runs.
  */
-import { Link } from "@tanstack/react-router";
-import { ArrowRight, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 
-import type { Progress } from "@/api";
-import { type Answerer, AnswererField, unchosen, useAnswerer } from "@/components/answerer";
+import { AnswererField, unchosen, useAnswerer } from "@/components/answerer";
 import {
   AttachButton,
   AttachedList,
@@ -21,59 +18,20 @@ import {
   useProgress,
 } from "@/components/attachments";
 import { useSay } from "@/components/composer";
+import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/input";
-import { type AskRefusal, askProblem, askRefusal } from "@/lib/ask";
+import { askProblem, askRefusal, isSend } from "@/lib/ask";
 import { cn } from "@/lib/utils";
-
-/** What starting a run takes in a team. */
-export const RUN_WRITE = "run:write";
-
-/**
- * Starts a conversation with what was asked, answered by the agent chosen,
- * and opens it once the brain has stored it: a new conversation as the
- * composer starts one (`useSay`).
- */
-export function useAsk(teamId: string, answerer: Answerer, onProgress?: Progress) {
-  return useSay(teamId, { kind: "start", answerer }, onProgress);
-}
-
-/** Ctrl+Enter, or ⌘+Enter on a Mac: Enter alone is a new line. */
-export function isSend(e: { key: string; metaKey: boolean; ctrlKey: boolean }): boolean {
-  return e.key === "Enter" && (e.metaKey || e.ctrlKey);
-}
-
-/** Why the brain refused, with the way to Team settings when that is where the fix is. */
-export function Refusal({ refusal }: { refusal: AskRefusal }) {
-  return (
-    <div role="alert" className="flex items-start gap-2 text-sm">
-      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-failed" />
-      <p className="min-w-0">
-        {refusal.text}
-        {refusal.settings ? (
-          <>
-            {" "}
-            <Link
-              to="/ui/settings/general"
-              className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
-            >
-              Open team settings
-              <ArrowRight aria-hidden className="size-3" />
-            </Link>
-          </>
-        ) : null}
-      </p>
-    </div>
-  );
-}
 
 /** The box on Home. */
 export function AskTeam({ teamId }: { teamId: string }) {
   const [input, setInput] = useState("");
   const progress = useProgress();
   const answerer = useAnswerer(teamId);
-  const ask = useAsk(teamId, answerer, progress.report);
+  // A new conversation, started as the composer starts one.
+  const ask = useSay(teamId, { kind: "start", answerer }, progress.report);
   const a = useAttachments({ busy: ask.isPending, changed: () => ask.isError && ask.reset() });
   const id = useId();
 

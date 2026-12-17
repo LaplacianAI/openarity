@@ -16,9 +16,12 @@ export function useSendKeys() {
      * conversation a reply is in): the last one's again only for both the same.
      */
     keyFor(text: string, to = ""): string {
-      const l = last.current;
-      if (l?.text !== text || l.to !== to) last.current = { text, to, key: crypto.randomUUID() };
-      return (last.current as { key: string }).key;
+      let l = last.current;
+      if (l?.text !== text || l.to !== to) {
+        l = { text, to, key: crypto.randomUUID() };
+        last.current = l;
+      }
+      return l.key;
     },
     /** The send went through: the next one is new, even with the same words. */
     done(): void {

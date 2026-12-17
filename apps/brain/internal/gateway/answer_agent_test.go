@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // A bot's message is its agent's: that agent's run is looked up, and a run
@@ -223,32 +224,32 @@ func TestARunThatCannotStartLeavesTheMessageUnanswered(t *testing.T) {
 	}
 }
 
-// Who answers, in order: the builder in its conversation; the agent the
-// conversation was started with; the bot's agent (a custom channel's
-// default); else nobody, never the hub. The same table
-// is TestWhoAnswersIsTheSameInTheDatabase's in internal/store, for
-// CreateChannelRun's pick: the two must not drift.
+// Who answers follows storetest.WhoAnswers, the table CreateChannelRun's
+// pick is checked against in internal/store, so the two cannot drift.
 func TestWhoAnswersIsInOrder(t *testing.T) {
 	t.Parallel()
 
 	conversation, bots := uuid.New(), uuid.New()
-	for _, c := range []struct {
-		name               string
-		builder            bool
-		conversationsAgent *uuid.UUID
-		botsAgent          *uuid.UUID
-		want               answerer
-	}{
-		{"the builder", true, &conversation, &bots, answerer{builder: true}},
-		{"the conversation's agent", false, &conversation, &bots, answerer{agent: &conversation}},
-		{"the bot's agent", false, nil, &bots, answerer{agent: &bots}},
-		{"nobody", false, nil, nil, answerer{}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	for _, c := range storetest.WhoAnswers {
+		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
-			got := answererOf(Channel{AgentID: c.botsAgent}, db.Session{Builder: c.builder, AgentID: c.conversationsAgent})
-			if got.builder != c.want.builder || idOf(got.agent) != idOf(c.want.agent) {
-				t.Errorf("got %+v, want %+v", got, c.want)
+			s := db.Session{Builder: c.Builder}
+			if c.ConversationsAgent {
+				s.AgentID = &conversation
+			}
+			var ch Channel
+			if c.BotsAgent {
+				ch.AgentID = &bots
+			}
+			want := map[storetest.Answerer]answerer{
+				storetest.Nobody:             {},
+				storetest.Builder:            {builder: true},
+				storetest.ConversationsAgent: {agent: &conversation},
+				storetest.BotsAgent:          {agent: &bots},
+			}[c.Want]
+			got := answererOf(ch, s)
+			if got.builder != want.builder || idOf(got.agent) != idOf(want.agent) {
+				t.Errorf("got %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -328,8 +329,9 @@ func TestAConversationNobodyAnswersAnswersNoQuestion(t *testing.T) {
 	}
 }
 
-// A message whose run cannot start because its bot was removed after the
-// hook read it is kept and told so: stored, unanswered with why, and no run.
+// A message whose run cannot start because its bot or its agent was removed
+// after the hook read it is kept and told so: stored, unanswered with why,
+// and no run.
 func TestAMessageWhoseBotIsGoneIsKeptAndToldWhy(t *testing.T) {
 	t.Parallel()
 
@@ -339,7 +341,7 @@ func TestAMessageWhoseBotIsGoneIsKeptAndToldWhy(t *testing.T) {
 	if got.Message == uuid.Nil {
 		t.Error("the message was not stored")
 	}
-	if !strings.Contains(got.Unanswered, "its bot may have been removed") {
+	if !strings.Contains(got.Unanswered, "no run could start for it") {
 		t.Errorf("unanswered %q, want why no run started", got.Unanswered)
 	}
 	if got.Run != uuid.Nil || len(a.store.created) != 0 {

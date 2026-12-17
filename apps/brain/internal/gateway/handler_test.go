@@ -1240,7 +1240,8 @@ func TestAHookDeliversWithTheBotOfItsID(t *testing.T) {
 
 // A custom channel has no bot: what it is sent is delivered with none,
 // answering everywhere. A channel of a provider with bots and no bot row is a
-// fault: a retry, never delivered as if it answered everything.
+// fault: refused as an unknown id is, never delivered as if it answered
+// everything.
 func TestOnlyAChannelOfAProviderWithoutBotsHasNone(t *testing.T) {
 	t.Parallel()
 
@@ -1260,8 +1261,8 @@ func TestOnlyAChannelOfAProviderWithoutBotsHasNone(t *testing.T) {
 
 	missing := newHarness(t)
 	missing.store.bot = nil
-	if rec := missing.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("a bot's provider with no bot row: status = %d, want 500", rec.Code)
+	if rec := missing.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusForbidden {
+		t.Fatalf("a bot's provider with no bot row: status = %d, want 403, as for an unknown id", rec.Code)
 	}
 	if got := missing.sink.delivered(); len(got) != 0 {
 		t.Errorf("delivered %d messages for a channel missing its bot; want none", len(got))

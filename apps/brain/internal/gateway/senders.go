@@ -110,13 +110,6 @@ func SecretPath(team, channel uuid.UUID, bot *uuid.UUID) string {
 	return ChannelSecretPath(team, channel)
 }
 
-// HasBots is whether a channel of provider holds bots: every provider but
-// custom, whose caller names the agent, and the dashboard, where a person
-// picks it.
-func HasBots(provider string) bool {
-	return provider != "custom" && provider != "dashboard"
-}
-
 // Target is where messages came in: their channel, and the bot they were
 // sent to, nil on a channel with no bots (custom, the dashboard).
 type Target struct {

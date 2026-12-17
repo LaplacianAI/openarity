@@ -263,6 +263,11 @@ func TestAnAdmittedNoticeGoesOutAsTheBotWrittenTo(t *testing.T) {
 			switch c.meanwhile {
 			case "bot deleted":
 				exec(t, s, `DELETE FROM bots WHERE id = $1`, bot)
+				// The wait is kept, naming no bot: the key lets go of it.
+				if n := scalar[int](t, s, `SELECT count(*) FROM pending_senders
+					WHERE channel_id = $1 AND sender_ref = $2 AND notice_bot_id IS NULL`, w.channel, w.ref); n != 1 {
+					t.Fatalf("%d waits naming no bot after the bot went, want the one, kept", n)
+				}
 			case "from before":
 				exec(t, s, `UPDATE pending_senders SET notice_bot_id = NULL WHERE channel_id = $1`, w.channel)
 			}
@@ -356,5 +361,33 @@ func TestBotsOfTheirOwnRollBack(t *testing.T) {
 	}
 	if _, err := p.UpTo(t.Context(), botsOfTheirOwn); err != nil {
 		t.Fatalf("migrating again: %v", err)
+	}
+}
+
+// A run's trigger word is its own bot's, which may have an id of its own,
+// not the word of the channel's first bot; a run naming no bot reads the
+// channel's first.
+func TestARunsTriggerWordIsItsOwnBots(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	tag := uuid.NewString()[:8]
+	team := mustCreate(t, s, "platform-bot-word-"+tag).ID
+	writer := insertAgent(t, s, team, "writer")
+	c := newBotConversation(t, s, "bot-word-"+tag, nil, team)
+	second := c.addBot(t, s, &writer, "writer")
+	exec(t, s, `UPDATE bots SET trigger_word = 'first' WHERE id = $1`, c.bot.ID)
+	exec(t, s, `UPDATE bots SET trigger_word = 'second' WHERE id = $1`, second.ID)
+
+	r, err := c.startRunOn(t, s, &second.ID, "hello")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	if got, err := s.RunTriggerWord(t.Context(), r.ID); err != nil || got != "second" {
+		t.Errorf("RunTriggerWord = %q, %v; want its own bot's, second", got, err)
+	}
+	exec(t, s, `UPDATE runs SET bot_id = NULL WHERE id = $1`, r.ID)
+	if got, err := s.RunTriggerWord(t.Context(), r.ID); err != nil || got != "first" {
+		t.Errorf("RunTriggerWord naming no bot = %q, %v; want the channel's first, first", got, err)
 	}
 }

@@ -352,14 +352,16 @@ func before(a db.Agent, at time.Time, id uuid.UUID) bool {
 
 type fakeAuthz struct {
 	allowed bool
-	asked   []authz.Action
+	// denied are actions refused though allowed is true.
+	denied map[authz.Action]bool
+	asked  []authz.Action
 }
 
 func (*fakeAuthz) IsSuperAdmin(*auth.User) bool { return false }
 
 func (f *fakeAuthz) Can(_ context.Context, _ *auth.User, a authz.Action, _ authz.Resource) (bool, error) {
 	f.asked = append(f.asked, a)
-	return f.allowed, nil
+	return f.allowed && !f.denied[a], nil
 }
 
 func (*fakeAuthz) CanInAnyTeam(context.Context, *auth.User, authz.Action) (bool, error) {
@@ -397,7 +399,7 @@ func callWith(t *testing.T, loops []string, s *fakeStore, a *fakeAuthz, u *auth.
 	t.Helper()
 
 	mux := http.NewServeMux()
-	New(discardLogger(), s, loops).Register(mux, api.NewGuard(agentRoutes(t), a, liveTeams{}, discardLogger()))
+	New(discardLogger(), s, loops, a).Register(mux, api.NewGuard(agentRoutes(t), a, liveTeams{}, discardLogger()))
 
 	var in io.Reader = http.NoBody
 	switch b := body.(type) {
@@ -1163,6 +1165,27 @@ func TestAnAgentABotSpeaksForIsNotDeleted(t *testing.T) {
 				t.Errorf("%d %q; want 409 naming what holds it", rec.Code, rec.Body)
 			}
 		})
+	}
+}
+
+// A caller who may delete the agent but not read channels is told how many
+// hold it, not their names.
+func TestAHeldAgentIsCountedToOneWhoCannotReadChannels(t *testing.T) {
+	t.Parallel()
+
+	a := anAgent(uuid.New(), "triage")
+	s := newFakeStore(a)
+	s.deleteErr = constraint("23503", "bots_agent_fkey")
+	s.holders = []db.ListAgentHoldersRow{{Bot: "ledger", Channel: "support"}, {Channel: "orders"}}
+	rec := call(t, s, &fakeAuthz{allowed: true, denied: map[authz.Action]bool{"channel:read": true}}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
+	body := rec.Body.String()
+	if rec.Code != http.StatusConflict || !strings.Contains(body, "held by 2 bots or channels") {
+		t.Errorf("%d %q; want a 409 counting what holds it", rec.Code, body)
+	}
+	for _, name := range []string{"ledger", "support", "orders"} {
+		if strings.Contains(body, name) {
+			t.Errorf("the 409 %q names %q to one who cannot read channels", body, name)
+		}
 	}
 }
 

@@ -21,14 +21,30 @@ const (
 	naming
 	// channelAgent refuses a second bot in one channel for one agent.
 	channelAgent
+	// channelWord refuses a second bot in one channel called by one word.
+	channelWord
 )
 
-var keys = map[string]kind{
-	"bots_agent_fkey":             holder,
-	"channels_default_agent_fkey": holder,
-	"sessions_agent_fkey":         naming,
-	"sessions_agent_in_team":      naming,
-	"bots_channel_agent_key":      channelAgent,
+// The SQLSTATEs the keys refuse with: a foreign key's, and a unique index's.
+const (
+	foreignKeyViolation = "23503"
+	uniqueViolation     = "23505"
+)
+
+// key is what a constraint holds and the SQLSTATE it refuses with, so an
+// error from the same name with another code (a rename, a check) is none.
+type key struct {
+	kind kind
+	code string
+}
+
+var keys = map[string]key{
+	"bots_agent_fkey":             {holder, foreignKeyViolation},
+	"channels_default_agent_fkey": {holder, foreignKeyViolation},
+	"sessions_agent_fkey":         {naming, foreignKeyViolation},
+	"sessions_agent_in_team":      {naming, foreignKeyViolation},
+	"bots_channel_agent_key":      {channelAgent, uniqueViolation},
+	"bots_channel_word_key":       {channelWord, uniqueViolation},
 }
 
 // IsAgentHeld is whether err is an agent's delete refused because a bot or
@@ -53,6 +69,13 @@ func IsChannelAgentTaken(err error) bool {
 	return ok && k == channelAgent
 }
 
+// IsChannelWordTaken is whether err is the refusal of a second bot in one
+// channel called by the same word.
+func IsChannelWordTaken(err error) bool {
+	k, ok := of(err)
+	return ok && k == channelWord
+}
+
 // Names is every key named here, sorted, for a test that holds each to the
 // schema: a key renamed in a migration would otherwise stop matching unseen.
 func Names() []string {
@@ -64,11 +87,18 @@ func Names() []string {
 	return names
 }
 
+// IsUnique is whether the key named is a unique one (refusing with 23505),
+// not a foreign key, for the test that holds each to the schema's kind.
+func IsUnique(name string) bool { return keys[name].code == uniqueViolation }
+
 func of(err error) (kind, bool) {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {
 		return 0, false
 	}
 	k, ok := keys[pgErr.ConstraintName]
-	return k, ok
+	if !ok || k.code != pgErr.Code {
+		return 0, false
+	}
+	return k.kind, true
 }

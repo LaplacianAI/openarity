@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // botConversation is a conversation on a Slack channel whose one bot speaks
@@ -352,41 +353,16 @@ func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
 	}
 }
 
-// CreateChannelRun's pick, in order: the builder in its conversation, the
-// agent the conversation was started with, the bot's agent; with none, no
-// run. The same table is TestWhoAnswersIsInOrder's in internal/gateway, for
-// the Go rule that finds the run at work, and the run made here is the one
+// CreateChannelRun's pick follows storetest.WhoAnswers, the table the
+// gateway's Go rule that finds the run at work reads too, and the run made here is the one
 // that lookup finds (ActiveAgentRun for the agent the Go rule names,
 // ActiveSessionRun for the builder): the two must not drift.
 func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 	t.Parallel()
 
-	// who is the answer: the builder, an agent (the conversation's or the
-	// bot's), or nobody.
-	type who int
-	const (
-		nobody who = iota
-		builder
-		conversationsAgent
-		botsAgent
-	)
 	s := queryStore(t)
-	for i, c := range []struct {
-		name               string
-		builder            bool
-		conversationsAgent bool
-		// botsAgent false is a message with no bot named: every bot
-		// names an agent, so only a run with none names nobody.
-		botsAgent bool
-		want      who
-	}{
-		{"the builder", true, true, true, builder},
-		{"the conversation's agent", false, true, true, conversationsAgent},
-		{"the conversation's agent, with no bot named", false, true, false, conversationsAgent},
-		{"the bot's agent", false, false, true, botsAgent},
-		{"nobody", false, false, false, nobody},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	for i, c := range storetest.WhoAnswers {
+		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 
 			team := mustCreate(t, s, "platform-who-"+uuid.NewString()[:8]).ID
@@ -394,24 +370,24 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 			setHub(t, s, team, &hub)
 			conversation, bots := insertAgent(t, s, team, "starter"), insertAgent(t, s, team, "writer")
 			bc := newBotConversation(t, s, fmt.Sprintf("who-%d", i), &bots, team)
-			if c.conversationsAgent {
+			if c.ConversationsAgent {
 				exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, bc.session.ID, conversation)
 			}
-			if c.builder {
+			if c.Builder {
 				exec(t, s, `UPDATE sessions SET builder = true WHERE id = $1`, bc.session.ID)
 			}
 			bot := &bc.bot.ID
-			if !c.botsAgent {
+			if !c.BotsAgent {
 				bot = nil
 			}
 			r, err := bc.startRunOn(t, s, bot, "hello")
-			switch c.want {
-			case nobody:
+			switch c.Want {
+			case storetest.Nobody:
 				if !errors.Is(err, pgx.ErrNoRows) {
 					t.Errorf("CreateChannelRun = %+v, %v; want no run", r, err)
 				}
 				return
-			case builder:
+			case storetest.Builder:
 				if err != nil {
 					t.Fatalf("CreateChannelRun: %v", err)
 				}
@@ -422,13 +398,13 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 					t.Errorf("the builder's run at work = %s, %v; want %s", got, err, r.ID)
 				}
 				return
-			case conversationsAgent, botsAgent:
+			case storetest.ConversationsAgent, storetest.BotsAgent:
 			}
 			if err != nil {
 				t.Fatalf("CreateChannelRun: %v", err)
 			}
 			want := bots
-			if c.want == conversationsAgent {
+			if c.Want == storetest.ConversationsAgent {
 				want = conversation
 			}
 			if r.AgentID == nil || *r.AgentID != want || r.Hub || r.Builder {

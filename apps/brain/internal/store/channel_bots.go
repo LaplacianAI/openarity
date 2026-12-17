@@ -35,9 +35,14 @@ func (s *Store) CreateChannelWithBot(
 	return out, made, err
 }
 
+// ErrNoBot is a change to a channel whose provider has bots but which has
+// none: a fault, and nothing is changed.
+var ErrNoBot = errors.New("the channel has no bot")
+
 // UpdateChannelAndBot changes a channel and the bot of its id together; a
-// bot sent no change is read, not written. A channel with no bot changes
-// alone, and the bot it returns is nil.
+// bot sent no change is read, not written. A channel of a provider with no
+// bots changes alone, and the bot it returns is nil; one whose provider has
+// bots and that has none is ErrNoBot, and nothing is changed.
 func (s *Store) UpdateChannelAndBot(
 	ctx context.Context, ch db.UpdateChannelParams, bot db.UpdateBotParams,
 ) (db.Channel, *db.Bot, error) {
@@ -66,6 +71,8 @@ func updateChannelAndBot(
 		b, err = q.UpdateBot(ctx, bot)
 	}
 	switch {
+	case errors.Is(err, pgx.ErrNoRows) && db.HasBots(out.Provider):
+		return out, nil, ErrNoBot
 	case errors.Is(err, pgx.ErrNoRows):
 		return out, nil, nil
 	case err != nil:

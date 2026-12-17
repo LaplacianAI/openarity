@@ -14,7 +14,12 @@ oa runs start platform 'Reconcile payment REF-9 against our open invoices.'
 The hub answers no [channel](channels.md): a message on a channel goes to the
 agent that channel names (its bot's agent, or a custom channel's default), and
 a dashboard conversation to the agent it was started with. To have the hub's
-agent answer a channel, name that agent for it.
+agent answer a channel, name that agent for it. It then answers as itself,
+not as the hub: it has `delegate` to the whole team, `plan`, the web and
+browser tools and scheduling only if its own settings give them (`delegation:
+team`, `web`, `browser`, `schedule`). A team whose hub agent answered its
+channels before channels named their agents should give that agent what it
+needs there.
 
 ## The built-in orchestrator
 
