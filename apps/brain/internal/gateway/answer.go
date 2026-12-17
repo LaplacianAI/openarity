@@ -160,7 +160,7 @@ func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string,
 // the builder is none of the team's agents), {agent: a}, or {} nobody: a
 // conversation whose agent was deleted since it began (sessions.agent_id is
 // SET NULL), or a dashboard one started before its pick was required on a
-// team with no agent to give it. Nobody is told so.
+// team with no agent to give it. The sender is told so.
 type answerer struct {
 	builder bool
 	agent   *uuid.UUID
@@ -203,17 +203,19 @@ func cannotRun(ctx context.Context, q Queries, teamID uuid.UUID, a answerer) (st
 	switch {
 	case a.nobody():
 		return "no agent answers this conversation: start one with an agent", nil
-	case a.agent != nil:
+	case a.builder:
+		can, err := q.BuilderCanRun(ctx, teamID)
+		if err != nil {
+			return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
+		}
+		if !can {
+			return "the team has no model set, so its builder cannot run", nil
+		}
+		return "", nil
+	default:
+		// An agent: its row is held by the key that names it.
 		return "", nil
 	}
-	can, err := q.BuilderCanRun(ctx, teamID)
-	if err != nil {
-		return "", fmt.Errorf("can the builder of %s run: %w", teamID, err)
-	}
-	if !can {
-		return "the team has no model set, so its builder cannot run", nil
-	}
-	return "", nil
 }
 
 // asksUs is whether a stored message asks the bot. A tap on a surface the

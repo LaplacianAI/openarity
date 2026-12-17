@@ -232,8 +232,11 @@ func (h *handler) credentials(
 	for _, key := range p.Keys() {
 		value, err := h.secrets.Get(r.Context(), path, key)
 		if err != nil {
-			h.logger.Error("gateway: credential unavailable",
-				"channel_id", channel.ID, "bot_id", t.BotID(), "key", key, "error", err)
+			log := h.logger.With("channel_id", channel.ID)
+			if t.Bot != nil {
+				log = log.With("bot_id", t.Bot.ID)
+			}
+			log.Error("gateway: credential unavailable", "key", key, "error", err)
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return nil, false
 		}

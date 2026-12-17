@@ -59,7 +59,8 @@ const AGENTS = {
 
 /** Chooses the agent that answers the channel, from the team's agents. */
 async function pickAgent() {
-  await userEvent.click(screen.getByRole("button", { name: /agent that answers/i }));
+  // Shown once the team's agents are known.
+  await userEvent.click(await screen.findByRole("button", { name: /^answered by/i }));
   await userEvent.click(await screen.findByRole("option", { name: "triage" }));
 }
 
@@ -1723,20 +1724,24 @@ describe("the agent that answers a channel", () => {
   const at = () => showAt("/ui/channels/", [["/ui/channels/", Route]]);
   const hooked = { ...support, agent_id: "a1" };
 
-  // The sheet says who answers, and another is given in place: the pick is
-  // the change, sent as the agent's id alone.
-  it("is shown, and another given in place", async () => {
+  const agents = {
+    "GET /teams/{id}/agents": {
+      body: {
+        items: [
+          { id: "a1", name: "triage" },
+          { id: "a2", name: "billing" },
+        ],
+      },
+    },
+    "GET /teams/{id}/agents/{agentID}": { body: { id: "a1", name: "triage" } },
+  };
+
+  // The sheet says who answers, and another is given in place: chosen, then
+  // saved, sent as the agent's id alone. The agent it has is not offered.
+  it("is shown, and another given in place once confirmed", async () => {
     const seen = brain({
       ...team(["channel:write"]),
-      "GET /teams/{id}/agents": {
-        body: {
-          items: [
-            { id: "a1", name: "triage" },
-            { id: "a2", name: "billing" },
-          ],
-        },
-      },
-      "GET /teams/{id}/agents/{agentID}": { body: { id: "a1", name: "triage" } },
+      ...agents,
       "GET /teams/{id}/channels": { body: { items: [hooked] } },
       "PATCH /teams/{id}/channels/{channelID}": { body: { ...hooked, agent_id: "a2" } },
     });
@@ -1745,12 +1750,85 @@ describe("the agent that answers a channel", () => {
     const sheet = await opened("support");
     expect(await within(sheet).findByText("triage")).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole("button", { name: "Give it another agent" }));
-    await userEvent.click(within(sheet).getByRole("button", { name: /another agent/i }));
-    await userEvent.click(await screen.findByRole("option", { name: "billing" }));
+    await userEvent.click(await within(sheet).findByRole("button", { name: /^another agent/i }));
+    expect(await screen.findByRole("option", { name: "billing" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "triage" })).toBeNull();
+    await userEvent.click(screen.getByRole("option", { name: "billing" }));
+    // A pick alone changes nothing.
+    expect(seen.some((s) => s.method === "PATCH")).toBe(false);
 
+    await userEvent.click(within(sheet).getByRole("button", { name: "Give it to billing" }));
     await waitFor(() => expect(seen.some((s) => s.method === "PATCH")).toBe(true));
     const patch = seen.find((s) => s.method === "PATCH");
     expect(JSON.parse(String(patch?.body))).toEqual({ agent_id: "a2" });
+  });
+
+  // A refusal is said where the choice is, and the choice stays to try again.
+  it("says why the brain refused another agent", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...agents,
+      "GET /teams/{id}/channels": { body: { items: [hooked] } },
+      "PATCH /teams/{id}/channels/{channelID}": {
+        status: 409,
+        body: "another bot in this channel already speaks for that agent",
+      },
+    });
+    at();
+
+    const sheet = await opened("support");
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Give it another agent" }),
+    );
+    await userEvent.click(await within(sheet).findByRole("button", { name: /^another agent/i }));
+    await userEvent.click(await screen.findByRole("option", { name: "billing" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Give it to billing" }));
+    expect(await within(sheet).findByRole("alert")).toHaveTextContent(/already speaks for/);
+    expect(within(sheet).getByRole("button", { name: "Give it to billing" })).toBeEnabled();
+  });
+
+  // A linked number names its agent as any channel does: in the request.
+  it("is sent when connecting a WhatsApp number", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    onTestFinished(() => {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      "GET /teams/{id}/channels": { body: { items: [] } },
+      "POST /teams/{id}/channels": {
+        status: 201,
+        body: { ...support, provider: "whatsapp", name: "numbers", agent_id: "a1" },
+      },
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "numbers");
+    await pickAgent();
+    screen.getByRole("combobox", { name: /^provider$/i }).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.click(await screen.findByRole("option", { name: /whatsapp/i }));
+    await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
+
+    await waitFor(() => expect(posted(seen)).toBeDefined());
+    expect(posted(seen)).toMatchObject({ name: "numbers", provider: "whatsapp", agent_id: "a1" });
+  });
+
+  // Unknown is not "has agents": Connect waits, and the way to try again is offered.
+  it("holds Connect when the team's agents can't be read", async () => {
+    const seen = brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/agents": { status: 500, body: "down" },
+      "GET /teams/{id}/channels": { body: { items: [] } },
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /connect channel/i }));
+    expect(await screen.findByText(/couldn't load the team's agents/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+    expect(screen.getByRole("button", { name: /^connect$/i })).toBeDisabled();
+    expect(seen.some((s) => s.method === "POST")).toBe(false);
   });
 
   it("is only read without channel:write", async () => {

@@ -21,7 +21,7 @@ import { type ComponentType, useEffect, useId, useMemo, useState } from "react";
 
 import { listAgents, listSessions, listSkills } from "@/api";
 import { usePermissions } from "@/api/permissions";
-import { useAnswerer } from "@/components/answerer";
+import { type Answerer, useAnswerer } from "@/components/answerer";
 import { isSend, Refusal, RUN_WRITE, useAsk } from "@/components/ask-team";
 import { askProblem, askRefusal } from "@/lib/ask";
 import { sessionName } from "@/lib/sessions";
@@ -143,7 +143,8 @@ export function CommandPalette({
   const canAsk = usePermissions(teamId).can(RUN_WRITE);
   // ⌘K asks the agent chosen last on Home, or the team's hub agent: it has no
   // room for a picker, and says where to choose when there is none.
-  const answerer = useAnswerer(teamId ?? "");
+  // Read only while open, and only for someone who may ask.
+  const answerer = useAnswerer(teamId, { enabled: open && canAsk });
   const ask = useAsk(teamId ?? "", answerer);
   const question = query.trim();
   const wouldAsk = canAsk && Boolean(teamId) && question !== "" && askProblem(question) === null;
@@ -302,15 +303,25 @@ export function CommandPalette({
             <div className="border-t border-rule px-3 py-2.5">
               <Refusal refusal={askRefusal(ask.error)} />
             </div>
-          ) : wouldAsk && !askable ? (
+          ) : wouldAsk && !askable && !answerer.loading ? (
             <p className="border-t border-rule px-3 py-2.5 text-xs text-muted-foreground">
-              {answerer.none
-                ? "This team has no agent to ask yet. Create one under Agents."
-                : "To ask from here, first choose who answers in Ask the team on Home."}
+              {cannotAsk(answerer)}
             </p>
           ) : null}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );
+}
+
+/** Why ⌘K can't ask, once that is known: it has no room for a picker. */
+function cannotAsk(a: Answerer): string {
+  switch (a.agents.state) {
+    case "none":
+      return "This team has no agent to ask yet. Create one under Agents.";
+    case "error":
+      return "Couldn't load the team's agents, so there is no one to ask. Try again in a moment.";
+    default:
+      return "To ask from here, first choose who answers in Ask the team on Home.";
+  }
 }

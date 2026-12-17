@@ -7,7 +7,7 @@ import {
   askProblem,
   askRefusal,
   choiceRefusal,
-  NO_MODEL,
+  NO_BUILDER_MODEL,
   Unanswered,
   unansweredRefusal,
 } from "./ask";
@@ -30,14 +30,11 @@ describe("askProblem", () => {
 });
 
 describe("askRefusal", () => {
-  it("sends a team with no model to its settings, in the dashboard's words", () => {
-    const r = askRefusal(
-      new ApiError(
-        409,
-        "the team has no model set, so its orchestrator cannot run; set one in the team's settings",
-      ),
+  // A 409 on asking is a rule of the brain's, said in its words.
+  it("passes on the rule a 409 names", () => {
+    expect(askRefusal(new ApiError(409, "this conversation is a schedule's")).text).toBe(
+      "The brain refused it: this conversation is a schedule's.",
     );
-    expect(r).toEqual({ text: NO_MODEL, settings: true });
   });
 
   it("says a refusal of the permission without naming it", () => {
@@ -71,9 +68,16 @@ describe("unansweredRefusal", () => {
   // The brain stored the message and started no run; each of its reasons is
   // said in the dashboard's words, and only a missing model points at settings.
   it("says each reason the brain gives in the dashboard's words", () => {
-    expect(unansweredRefusal("the team has no model set, so its hub cannot run")).toEqual({
-      text: NO_MODEL,
+    // gateway/answer.go: only the builder runs on the team's model.
+    expect(unansweredRefusal("the team has no model set, so its builder cannot run")).toEqual({
+      text: NO_BUILDER_MODEL,
       settings: true,
+    });
+    expect(
+      unansweredRefusal("no agent answers this conversation: start one with an agent"),
+    ).toEqual({
+      text: "No agent answers this conversation. Start a new one and choose who answers it.",
+      settings: false,
     });
     expect(unansweredRefusal("the sender's member may not start runs")).toEqual({
       text: "You can't start runs in this team. An admin can grant it.",
@@ -86,8 +90,10 @@ describe("unansweredRefusal", () => {
   });
 
   it("is what asking says when the brain stored the question and started nothing", () => {
-    expect(askRefusal(new Unanswered("the team has no model set, so its hub cannot run"))).toEqual({
-      text: NO_MODEL,
+    expect(
+      askRefusal(new Unanswered("the team has no model set, so its builder cannot run")),
+    ).toEqual({
+      text: NO_BUILDER_MODEL,
       settings: true,
     });
   });
@@ -113,8 +119,8 @@ describe("a refused choice", () => {
   });
 
   it("says why no run answers, for any other reason", () => {
-    expect(choiceRefusal({ reason: "the team has no model set, so its hub cannot run" })).toBe(
-      `Your choice was not sent. ${NO_MODEL}`,
+    expect(choiceRefusal({ reason: "the team has no model set, so its builder cannot run" })).toBe(
+      `Your choice was not sent. ${NO_BUILDER_MODEL}`,
     );
   });
 

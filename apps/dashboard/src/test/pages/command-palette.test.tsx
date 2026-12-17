@@ -10,12 +10,17 @@ const real = window.matchMedia;
 let seen: Seen[] = [];
 afterEach(() => {
   window.matchMedia = real;
+  window.localStorage.clear();
 });
 
 function open(
   actions: string[] = [],
   started: Reply = { status: 404 },
   hub: { id: string; name: string } | null = { id: "a-2", name: "ops-lead" },
+  agents: { id: string; name: string; description?: string }[] = [
+    { id: "a-1", name: "log-reader", description: "Reads logs" },
+    { id: "a-2", name: "ops-lead" },
+  ],
 ) {
   window.matchMedia = ((query: string) => ({
     matches: true,
@@ -29,14 +34,7 @@ function open(
     "GET /teams/{id}/settings": { body: { hub } },
     "GET /whoami": { body: { subject: "ann" } },
     "GET /teams/{id}/channels": { body: { items: [] } },
-    "GET /teams/{id}/agents": {
-      body: {
-        items: [
-          { id: "a-1", name: "log-reader", description: "Reads logs" },
-          { id: "a-2", name: "ops-lead" },
-        ],
-      },
-    },
+    "GET /teams/{id}/agents": { body: { items: agents } },
     "GET /teams/{id}/skills": { body: { items: [{ name: "incident-postmortem" }] } },
     "GET /teams/{id}/sessions": {
       body: {
@@ -171,6 +169,30 @@ describe("asking the team from the palette", () => {
     expect(posts()).toHaveLength(0);
   });
 
+  // A team with no agent has nobody to ask: it says so, rather than where to choose.
+  it("says a team with no agent has nobody to ask", async () => {
+    open(["run:write"], { status: 201, body: queued }, null, []);
+    const palette = await typed("why did the deploy fail");
+    expect(await within(palette).findByText(/no agent to ask yet/i)).toBeInTheDocument();
+    expect(within(palette).queryByRole("option", { name: /^Ask/ })).toBeNull();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(posts()).toHaveLength(0);
+  });
+
+  // The choice made last in Ask the team, not the hub agent, is who ⌘K asks.
+  it("asks the agent chosen last on Home", async () => {
+    window.localStorage.setItem(
+      `openarity:answerer:${TEAM}`,
+      JSON.stringify({ id: "a-1", name: "log-reader" }),
+    );
+    open(["run:write"], { status: 201, body: queued });
+    const palette = await typed("why did the export fail");
+    await within(palette).findByRole("option", { name: /Ask log-reader/ });
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(String(posts()[0]?.body)).agent_id).toBe("a-1");
+  });
+
   // Asking comes last, so Enter on a name still goes where it always went.
   it("opens a name that matched on Enter, and asks only on Ctrl+Enter", async () => {
     const router = open(["run:write"], { status: 201, body: queued });
@@ -204,7 +226,7 @@ describe("asking the team from the palette", () => {
       body: {
         ...queued,
         run_id: undefined,
-        unanswered: "the team has no model set, so its hub cannot run",
+        unanswered: "no agent answers this conversation: start one with an agent",
       },
     });
     const palette = await typed("anyone there");
@@ -212,7 +234,7 @@ describe("asking the team from the palette", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(await within(palette).findByRole("alert")).toHaveTextContent(
-      "The hub can't run until a model is set.",
+      "No agent answers this conversation.",
     );
     expect(within(palette).getByRole("combobox")).toHaveValue("anyone there");
     expect(router.state.location.pathname).toBe("/ui");

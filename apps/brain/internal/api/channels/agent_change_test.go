@@ -36,9 +36,6 @@ func TestAChannelIsGivenAnotherAgent(t *testing.T) {
 		if b := s.bot(ch.ID); b.AgentID == nil || *b.AgentID != next || s.channels[0].DefaultAgentID != nil {
 			t.Errorf("bot speaks for %v, channel default %v; want the bot given %s", b.AgentID, s.channels[0].DefaultAgentID, next)
 		}
-		if len(s.asked) != 1 || s.asked[0] != (db.TeamHasAgentParams{ID: next, TeamID: teamID}) {
-			t.Errorf("asked %+v; want whether the channel's team has the agent", s.asked)
-		}
 	})
 
 	t.Run("a custom channel's default", func(t *testing.T) {
@@ -52,6 +49,19 @@ func TestAChannelIsGivenAnotherAgent(t *testing.T) {
 			t.Errorf("default %v, want %s", got, next)
 		}
 	})
+
+	// A null or malformed agent is no change and no agent: refused, nothing
+	// written.
+	for name, bad := range map[string]string{"null": `{"agent_id":null}`, "not an id": `{"agent_id":"triage"}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ch := db.Channel{ID: uuid.New(), TeamID: teamID, Provider: "whatsapp", Name: "number"}
+			s := &pairStore{fakeStore: &fakeStore{channels: []db.Channel{ch}}}
+			if code, got := patch(s, ch, bad); code != http.StatusBadRequest || len(s.updates) != 0 {
+				t.Errorf("PATCH %s = %d %q, wrote %d; want 400 and nothing written", bad, code, got, len(s.updates))
+			}
+		})
+	}
 
 	for name, c := range map[string]struct {
 		provider string

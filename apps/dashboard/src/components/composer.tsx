@@ -10,7 +10,7 @@ import { useId, useState } from "react";
 
 import { type Progress, sendSessionMessage, startConversation } from "@/api";
 import type { Said } from "@/api/types";
-import { AnswererField, useAnswerer } from "@/components/answerer";
+import { type Answerer, AnswererField, unchosen, useAnswerer } from "@/components/answerer";
 import { isSend, Refusal } from "@/components/ask-team";
 import {
   AttachButton,
@@ -29,34 +29,50 @@ import { fileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
- * Where a message goes: a reply in a conversation, or the first of a new one,
- * the builder's or an agent's, chosen beside the box.
+ * Where a message goes: a reply in a conversation, or the first of a new
+ * one, which names who answers it: the builder, or the agent chosen.
  */
-export type Writes = { kind: "reply"; sessionId: string } | { kind: "start"; builder?: boolean };
+export type Writes =
+  | { kind: "reply"; sessionId: string }
+  | { kind: "start"; builder: true }
+  | { kind: "start"; answerer: Answerer };
 
-type Message = { text: string; files: File[]; agentId?: string };
+type Message = { text: string; files?: File[] };
 
 /**
  * Sends what was typed and attached, and takes the writer to the conversation
- * it went to when that is a new one.
+ * it went to when that is a new one. A start whose agent the brain refused
+ * (deleted since it was chosen) lets the choice go, to choose again.
  */
 export function useSay(teamId: string, writes: Writes, onProgress?: Progress) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const keys = useSendKeys();
-  const mutation = useMutation({
-    mutationFn: async ({ text, files, agentId }: Message): Promise<Said> => {
-      const key = keys.keyFor(sendContent(text, files));
-      if (writes.kind === "reply")
+  return useMutation({
+    mutationFn: async ({ text, files = [] }: Message): Promise<Said> => {
+      const content = sendContent(text, files);
+      if (writes.kind === "reply") {
+        const key = keys.keyFor(content, writes.sessionId);
         return sendSessionMessage(teamId, writes.sessionId, { text, key }, files, onProgress);
-      const who = writes.builder ? { builder: true } : { agent_id: agentId };
+      }
+      let who: { builder: true } | { agent_id: string };
+      if ("builder" in writes) who = { builder: true };
+      else if (writes.answerer.agent) who = { agent_id: writes.answerer.agent.id };
+      else throw new Error("Choose the agent that answers it.");
+      const key = keys.keyFor(content, "builder" in who ? "builder" : who.agent_id);
       const said = await startConversation(teamId, { text, key, ...who }, files, onProgress);
-      // As asking from Home: a new conversation nothing will answer is not opened.
+      // Stored, and nothing will answer it: say why here rather than open a
+      // conversation that will stay silent. Sent again, it is a new message.
       if (said.unanswered) {
         keys.done();
         throw new Unanswered(said.unanswered);
       }
       return said;
+    },
+    onError: (err) => {
+      if (writes.kind === "start" && "answerer" in writes && NOT_TEAMS_AGENT.test(err.message)) {
+        writes.answerer.forget();
+      }
     },
     onSuccess: (said) => {
       keys.done();
@@ -64,15 +80,18 @@ export function useSay(teamId: string, writes: Writes, onProgress?: Progress) {
       void qc.invalidateQueries({ queryKey: ["runs", teamId] });
       void qc.invalidateQueries({ queryKey: ["summary", teamId] });
       void qc.invalidateQueries({ queryKey: ["build", teamId] });
-      if (writes.kind === "start" && writes.builder) {
+      if (writes.kind === "reply") return;
+      if ("builder" in writes) {
         void navigate({ to: "/ui/build", search: { session: said.session_id } });
-      } else if (writes.kind === "start") {
+      } else {
         void navigate({ to: "/ui/sessions/$sessionId", params: { sessionId: said.session_id } });
       }
     },
   });
-  return mutation;
 }
+
+/** What a page asks a composer to write: the agent of a start is chosen in it. */
+type Writing = { kind: "reply"; sessionId: string } | { kind: "start"; builder?: boolean };
 
 export function Composer({
   teamId,
@@ -84,7 +103,7 @@ export function Composer({
   id: given,
 }: {
   teamId: string;
-  writes: Writes;
+  writes: Writing;
   label: string;
   placeholder: string;
   className?: string;
@@ -94,10 +113,18 @@ export function Composer({
 }) {
   const [input, setInput] = useState("");
   const progress = useProgress();
-  const say = useSay(teamId, writes, progress.report);
   // A new conversation names who answers it; the builder's names itself.
   const choosing = writes.kind === "start" && !writes.builder;
-  const answerer = useAnswerer(choosing ? teamId : "");
+  const answerer = useAnswerer(teamId, { enabled: choosing });
+  const say = useSay(
+    teamId,
+    writes.kind === "reply"
+      ? writes
+      : choosing
+        ? { kind: "start", answerer }
+        : { kind: "start", builder: true },
+    progress.report,
+  );
   const a = useAttachments({ busy: say.isPending, changed: () => say.isError && say.reset() });
   const own = useId();
   const id = given ?? own;
@@ -113,15 +140,11 @@ export function Composer({
     if (!sendable || say.isPending) return;
     progress.reset();
     say.mutate(
-      { text, files: a.files, agentId: answerer.agent?.id },
+      { text, files: a.files },
       {
         onSuccess: () => {
           setInput("");
           a.clear();
-        },
-        // An agent deleted since it was chosen is let go, to choose again.
-        onError: (err) => {
-          if (choosing && NOT_TEAMS_AGENT.test(err.message)) answerer.forget();
         },
       },
     );
@@ -191,6 +214,8 @@ export function Composer({
             {a.files.length === 1 ? "1 file" : `${a.files.length} files`}, {fileSize(total)}.
             Ctrl+Enter or ⌘+Enter sends it.
           </p>
+        ) : choosing && unchosen(answerer) ? (
+          <p>Choose who answers it, then send.</p>
         ) : (
           <p>Ctrl+Enter or ⌘+Enter sends it.</p>
         )}

@@ -14,7 +14,7 @@ import (
 )
 
 // botConversation is a conversation on a Slack channel whose one bot speaks
-// for agent (nil: the team's hub).
+// for agent (nil: an agent made for it, since every bot names one).
 type botConversation struct {
 	conversation
 	bot db.Bot
@@ -382,6 +382,7 @@ func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 	}{
 		{"the builder", true, true, true, builder},
 		{"the conversation's agent", false, true, true, conversationsAgent},
+		{"the conversation's agent, with no bot named", false, true, false, conversationsAgent},
 		{"the bot's agent", false, false, true, botsAgent},
 		{"nobody", false, false, false, nobody},
 	} {

@@ -101,17 +101,17 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"When the provider issues its own, such as Meta's App Secret, pass\n" +
 			"--secret-stdin and pipe it in:\n\n" +
 			"    printf %s \"$APP_SECRET\" | oa channels create platform hooks \\\n" +
-			"        --provider custom --secret-stdin\n\n" +
+			"        --provider custom --agent triage --secret-stdin\n\n" +
 			"A provider that needs a credential of its own, such as Telegram's bot\n" +
 			"token, takes it with --credential-stdin NAME, which reads that one\n" +
 			"value from stdin:\n\n" +
 			"    printf %s \"$BOT_TOKEN\" | oa channels create platform bot \\\n" +
-			"        --provider telegram --credential-stdin bot_token\n\n" +
+			"        --provider telegram --agent triage --credential-stdin bot_token\n\n" +
 			"It cannot be combined with --secret-stdin: there is one stdin. A\n" +
 			"provider that needs both, as Slack does, takes the signing secret\n" +
 			"from a file with --secret-file instead:\n\n" +
 			"    printf %s \"$SLACK_BOT_TOKEN\" | oa channels create platform acme \\\n" +
-			"        --provider slack --credential-stdin bot_token \\\n" +
+			"        --provider slack --agent triage --credential-stdin bot_token \\\n" +
 			"        --secret-file <(printf %s \"$SLACK_SIGNING_SECRET\")\n\n" +
 			"There is deliberately no --secret flag. Arguments are readable by\n" +
 			"every process on the machine through ps, and they land in shell\n" +
@@ -126,7 +126,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"mention of the number no longer does. On your own number you call it\n" +
 			"from any chat by typing the word. For a WhatsApp number that is also\n" +
 			"your own:\n\n" +
-			"    oa channels create platform mine --provider whatsapp \\\n" +
+			"    oa channels create platform mine --provider whatsapp --agent triage \\\n" +
 			"        --trigger-word @Fduv --no-notify-strangers\n\n" +
 			"answers only a message holding the word, and tells nobody waiting\n" +
 			"anything.",

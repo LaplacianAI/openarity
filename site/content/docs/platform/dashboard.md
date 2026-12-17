@@ -37,10 +37,11 @@ The phone is for reading and for one-tap answers, not for defining an agent.
 **Home** says in one line what needs you: runs that failed in the last 24
 hours, people waiting to be let in, servers whose last discovery failed, or
 that nothing does. Under it are the last day's runs by status, each count a
-link to those runs, the latest failures, the hub's recent runs, the senders
+link to those runs, the latest failures, the runs asked of the team, the senders
 waiting and any failing servers. If you may start runs, the box at the top asks
-the team a question: it goes to the [hub](hub.md), and you land on the run's
-trace to watch it. Ctrl+Enter (⌘+Enter on a Mac) sends it.
+the team a question: it goes to the agent you choose under **Answered by**
+(the last one you chose in this team, else the team's [hub](hub.md) agent),
+and you land on the conversation to watch it. Ctrl+Enter (⌘+Enter on a Mac) sends it.
 
 **Runs** lists every top-level run, newest first, filtered by status, by whether
 the hub or a named agent answered, and by time. The filters are in the address,

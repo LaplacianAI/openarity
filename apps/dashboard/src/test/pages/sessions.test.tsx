@@ -3119,7 +3119,7 @@ describe("writing in a conversation", () => {
         body: {
           session_id: SID,
           message_id: "m9",
-          unanswered: "the team has no model set, so its hub cannot run",
+          unanswered: "the team has no model set, so its builder cannot run",
         },
       },
     });
@@ -3130,7 +3130,7 @@ describe("writing in a conversation", () => {
 
     const form = screen.getByRole("form", { name: "Reply" });
     expect(await within(form).findByRole("alert")).toHaveTextContent(
-      "The hub can't run until a model is set.",
+      "The builder can't run until the team has a model.",
     );
     expect(within(form).getByRole("link", { name: /Open team settings/ })).toBeInTheDocument();
     expect(box).toHaveValue("");

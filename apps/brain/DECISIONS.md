@@ -874,7 +874,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   agent of the team, checked before the provider is asked about the
   channel's credentials, and `PATCH /channels/{id}` gives a channel another
   (its bot's, or a custom channel's default), so retiring an agent never
-  means remaking a channel and its hook. The hub stays where nothing names
+  means remaking a channel and its hook. Only a dashboard conversation keeps
+  the agent it was started with: a chat on a channel follows its bot, so
+  after a change its next message is the new agent's, and a run the old
+  agent has at work finishes as it would, beside it rather than steered.
+  Pinning each chat's agent at the change was rejected: a channel's agent
+  is the channel's, and a chat begun before would answer as the old one
+  for as long as it lasted. A conversation whose agent was deleted is
+  answered by nobody and says so; a retry of its start is still the start
+  stored. The hub stays where nothing names
   an agent outside channels (schedules, watchers, API runs). Rejected:
   keeping NULL as "the team's hub", which left two meanings of who answers
   and a run lookup of its own for the hub; defaulting a new conversation to

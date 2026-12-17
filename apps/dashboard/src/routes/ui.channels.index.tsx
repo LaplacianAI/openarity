@@ -1,10 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 
-import { createChannel, deleteChannel, getAgent, listChannels, updateChannel } from "@/api";
+import { createChannel, deleteChannel, listChannels, updateChannel } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
@@ -15,8 +15,9 @@ import type {
   ListedChannel,
   ReplyMode,
 } from "@/api/types";
-import { AgentField, useNoAgents } from "@/components/answerer";
+import { useAgentsKnown } from "@/components/agent-picker";
 import { AnswersInChoice, answersInWords } from "@/components/answers-in";
+import { AnsweredBy, ChannelAgentField } from "@/components/channel-agent";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { LinkNumber } from "@/components/link-number";
 import type { Picked } from "@/components/picker";
@@ -521,85 +522,6 @@ function EditReplyMode({
  * Where the channel answers, changed in place: each choice is saved as it is
  * made, as the reply mode is.
  */
-/**
- * The agent that answers the channel, and, with channel:write, another given
- * in its place: the pick is the change, as where it answers is. A
- * conversation already started with an agent keeps it.
- */
-function AnsweredBy({
-  teamId,
-  channel,
-  canWrite,
-  onChanged,
-}: {
-  teamId: string;
-  channel: ListedChannel;
-  canWrite: boolean;
-  onChanged: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const agentId = channel.agent_id;
-  const agent = useQuery({
-    queryKey: ["agent", teamId, agentId],
-    queryFn: () => getAgent(teamId, agentId as string),
-    enabled: Boolean(agentId),
-    retry: false,
-  });
-  const save = useMutation({
-    mutationFn: (next: Picked) => updateChannel(teamId, channel.id, { agent_id: next.id }),
-    onSuccess: (_, next) => {
-      toast.success(`${next.name} answers ${channel.name} now`);
-      setOpen(false);
-      onChanged();
-    },
-  });
-  const name = agent.data?.name;
-  return (
-    <>
-      {!agentId ? (
-        // A channel from before every one named its agent, read by an old brain.
-        "No agent: nothing answers it."
-      ) : name ? (
-        <span className="font-medium">{name}</span>
-      ) : agent.isError ? (
-        "An agent you can't read here."
-      ) : (
-        <Skeleton className="inline-block h-4 w-24 align-middle" />
-      )}
-      {canWrite && !open ? (
-        <Button variant="outline" size="sm" className="mt-2 block" onClick={() => setOpen(true)}>
-          Give it another agent
-        </Button>
-      ) : null}
-      {canWrite && open ? (
-        <div className="mt-2 space-y-2">
-          <AgentField
-            teamId={teamId}
-            label="Another agent"
-            value={null}
-            onChange={(next) => (next ? save.mutate(next) : undefined)}
-            hint="New conversations on this channel go to it. One already going keeps its agent."
-          />
-          {save.isPending ? <p className="text-xs text-muted-foreground">Saving…</p> : null}
-          {save.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {save.error.message}
-            </p>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setOpen(false)}
-            disabled={save.isPending}
-          >
-            Keep {name ?? "this agent"}
-          </Button>
-        </div>
-      ) : null}
-    </>
-  );
-}
-
 function EditAnswersIn({
   teamId,
   channel,
@@ -1119,8 +1041,9 @@ function ConnectSheet({
   const [draft, setDraft] = useState<ChannelDraft>(EMPTY);
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  // Nothing could answer a channel made now: the form says so and offers no Connect.
-  const noAgents = useNoAgents(teamId);
+  // Connect waits until the team's agents are known: with none, nothing
+  // could answer a channel made now, and the form says so.
+  const agents = useAgentsKnown(teamId);
   const set = (patch: Partial<ChannelDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
   // Closing forgets everything typed, the secret included, rather than
@@ -1206,7 +1129,7 @@ function ConnectSheet({
               </SelectContent>
             </Select>
           </Field>
-          <AgentField
+          <ChannelAgentField
             teamId={teamId}
             value={draft.agent}
             onChange={(agent) => set({ agent })}
@@ -1341,7 +1264,7 @@ function ConnectSheet({
             <Button type="button" variant="ghost" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" loading={pending} disabled={noAgents}>
+            <Button type="submit" loading={pending} disabled={agents.state !== "some"}>
               Connect
             </Button>
           </SheetFooter>

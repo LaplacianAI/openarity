@@ -12,21 +12,23 @@ SET LOCAL lock_timeout = '3s';
 -- 093655, outside this lock.
 LOCK TABLE bots, channels IN SHARE ROW EXCLUSIVE MODE;
 
-CREATE TEMP TABLE given ON COMMIT DROP AS
-SELECT t.id AS team_id,
-       coalesce(s.hub_agent_id,
-                CASE WHEN t.deleted_at IS NOT NULL THEN
-                    (SELECT a.id FROM agents a WHERE a.team_id = t.id ORDER BY a.created_at, a.id LIMIT 1)
-                END) AS agent_id,
-       t.deleted_at IS NOT NULL AS deleted
-FROM teams t
-LEFT JOIN team_settings s ON s.team_id = t.id;
-
 -- +goose StatementBegin
 DO $$
 DECLARE
     stuck record;
 BEGIN
+    -- Made in here rather than beside the updates below, which read it, so
+    -- sqlc, which reads every migration as schema, sees no table in it.
+    CREATE TEMP TABLE given ON COMMIT DROP AS
+    SELECT t.id AS team_id,
+           coalesce(s.hub_agent_id,
+                    CASE WHEN t.deleted_at IS NOT NULL THEN
+                        (SELECT a.id FROM agents a WHERE a.team_id = t.id ORDER BY a.created_at, a.id LIMIT 1)
+                    END) AS agent_id,
+           t.deleted_at IS NOT NULL AS deleted
+    FROM teams t
+    LEFT JOIN team_settings s ON s.team_id = t.id;
+
     SELECT g.team_id, g.deleted INTO stuck FROM given g
     WHERE g.agent_id IS NULL
       AND (EXISTS (SELECT 1 FROM bots b WHERE b.team_id = g.team_id AND b.agent_id IS NULL)
