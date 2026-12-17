@@ -300,6 +300,32 @@ func TestATapInAConversationNobodyAnswersSaysWhy(t *testing.T) {
 	if !strings.Contains(got.Unanswered, "no agent answers this conversation") {
 		t.Errorf("unanswered %q; want why", got.Unanswered)
 	}
+	// The surface stays open: the tap is not stored as its answer.
+	if len(a.store.stored) != 0 || len(a.store.notices) != 0 {
+		t.Errorf("stored %d, noticed %d; want the surface left open", len(a.store.stored), len(a.store.notices))
+	}
+}
+
+// A conversation nobody answers answers no question either, not even one a
+// run asked there before its agent was deleted: the message is told why, and
+// the question is left as it was.
+func TestAConversationNobodyAnswersAnswersNoQuestion(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.ch.AgentID = nil
+	first := a.deliverOne(t, delivery("m-1", "release it"))
+	asked := uuid.New()
+	a.store.active[first.Session] = asked
+	a.store.sessionQuestion = &db.Question{ID: uuid.New(), RootRunID: asked, Status: "pending"}
+
+	got := a.deliverOne(t, delivery("m-2", "v1.0.0"))
+	if len(a.store.answered) != 0 {
+		t.Errorf("answered %+v; want the question left alone", a.store.answered)
+	}
+	if !strings.Contains(got.Unanswered, "no agent answers this conversation") {
+		t.Errorf("unanswered %q; want why", got.Unanswered)
+	}
 }
 
 // A message whose run cannot start because its bot was removed after the

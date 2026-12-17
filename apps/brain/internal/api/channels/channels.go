@@ -600,7 +600,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	// the new agent's; a run the old one has at work finishes as it would.
 	switch {
 	case req.AgentID == nil:
-		// Not sent: the agent stays as it is.
+		// Not sent, or null: the agent stays as it is.
 	case gateway.HasBots(row.Provider):
 		botParams.AgentID = req.AgentID
 	default:

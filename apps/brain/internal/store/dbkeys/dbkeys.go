@@ -16,8 +16,8 @@ const (
 	// holder holds an agent against its delete, and refuses a write that
 	// names an agent deleted or of another team.
 	holder kind = iota
-	// naming refuses a write that names an agent deleted or of another
-	// team, and never an agent's delete (it is SET NULL).
+	// naming is as holder for a write, and never refuses an agent's delete
+	// (it is SET NULL).
 	naming
 	// channelAgent refuses a second bot in one channel for one agent.
 	channelAgent

@@ -6000,8 +6000,10 @@ type UpdateChannelRequest struct {
 	// `custom` channel's default. The dashboard channel names none, as
 	// each conversation on it is started with one (400). One not of
 	// this team is refused with 400; one another bot of the channel
-	// already speaks for, with 409. Absent or null keeps the agent it
-	// has: a channel always names one, so none takes it away.
+	// already speaks for, with 409. Leave it out to keep the agent it
+	// has: a channel always names one, so there is none to take it
+	// away. The brain reads a null as left out, and a body of nothing
+	// else (as `{"agent_id": null}`) as no change, a 400.
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,

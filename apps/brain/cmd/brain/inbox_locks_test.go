@@ -62,7 +62,7 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- in.Deliver(ctx, gch, say("m-2")) }()
-	storetest.WaitBlockedOn(t, w.raw, int(pid), "something waiting on the held locks")
+	storetest.WaitBlockedOn(t, w.raw, int(pid), heldLocksWaited)
 
 	// Then the conversation, as CarryUser rewrites it.
 	if _, err := bind.Exec(ctx, `UPDATE sessions SET user_id = $1 WHERE id = $2`, w.user, session); err != nil {
@@ -80,3 +80,7 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 		t.Fatal("the message never landed")
 	}
 }
+
+// heldLocksWaited is what a test waits for once it holds a lock: another
+// backend blocked on it.
+const heldLocksWaited = "something waiting on the held locks"
