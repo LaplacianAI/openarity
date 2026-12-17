@@ -21,7 +21,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
-import { AppInWords, type Apps, AppView } from "@/components/app-view";
+import { type AppAccess, AppInWords, AppView } from "@/components/app-view";
 import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
@@ -117,7 +117,7 @@ export function ConversationView({
   /** How what runs show is answered here; without it, surfaces are drawn and not answered. */
   surfaces?: Surfaces;
   /** How tools' own screens are shown and used here; without it, a tool's words stand in. */
-  apps?: Apps;
+  apps?: AppAccess;
 }) {
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
   // Who reads a message waiting now: one answer for every waiting message,
@@ -338,7 +338,7 @@ function RunTurnView({
   files?: SentFiles;
   after?: ReactNode;
   surfaces?: Surfaces;
-  apps?: Apps;
+  apps?: AppAccess;
 }) {
   const running = run.status === "running";
   const w = worked(c, run, now);

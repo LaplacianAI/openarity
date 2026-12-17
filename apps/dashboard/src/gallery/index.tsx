@@ -7,13 +7,15 @@
 import { type ReactNode, useId, useState } from "react";
 
 import type { Improvement, Run, RunEvent, SessionEnvelope, SessionEvent } from "@/api/types";
+import { AppConsent, AppSay } from "@/components/app-questions";
 import {
   AppCalls,
-  AppConsent,
   AppFailed,
   AppFigure,
   AppOpening,
   AppWords,
+  appOffText,
+  notOpenedText,
 } from "@/components/app-view";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
@@ -63,7 +65,7 @@ import {
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
 import { empty, fold } from "@/lib/session-stream";
-import { parseSurface } from "@/lib/surface";
+import { appReaderText, parseSurface } from "@/lib/surface";
 import { useTheme } from "@/lib/theme";
 
 const VARIANTS = ["default", "outline", "ghost", "destructive"] as const;
@@ -1144,7 +1146,16 @@ function AppDemo() {
           server="floorplan"
           domains={APP_DOMAINS}
           onFullscreen={() => {}}
-          footer="You can look. Only asha@acme.test can use it: what it asks to do from here is refused."
+          footer={appReaderText(
+            {
+              known: true,
+              held: "dashboard",
+              place: "",
+              mine: false,
+              owner: "asha@acme.test",
+            },
+            "run:write",
+          )}
         >
           <div className="grid h-28 grid-cols-6 content-start gap-1.5 p-4">
             {["3A", "3B", "3C", "3D", "3E", "3F"].map((d) => (
@@ -1157,19 +1168,12 @@ function AppDemo() {
       </State>
       <State label="Apps are off for its server">
         <AppFigure name="plan_desks" server="floorplan" domains={[]}>
-          <AppWords words={APP_WORDS}>
-            floorplan's apps are off, or this screen is no longer kept, so this is what its tool
-            said in words.
-          </AppWords>
+          <AppWords words={APP_WORDS}>{appOffText("floorplan")}</AppWords>
         </AppFigure>
       </State>
       <State label="Did not open">
         <AppFigure name="plan_desks" server="floorplan" domains={[]}>
-          <AppFailed
-            reason="plan_desks did not open: the apps' address did not answer."
-            words={APP_WORDS}
-            onRetry={() => {}}
-          />
+          <AppFailed reason={notOpenedText("plan_desks")} words={APP_WORDS} onRetry={() => {}} />
         </AppFigure>
       </State>
       <State label="Asks before a first call">
@@ -1177,7 +1181,32 @@ function AppDemo() {
           name="plan_desks"
           server="floorplan"
           tool="reserve_desks"
-          args={{ desks: ["3A", "3B", "3C", "3D", "3E", "3F"], date: "2026-12-18" }}
+          args={{
+            desks: ["3A", "3B", "3C", "3D", "3E", "3F"],
+            date: "2026-12-18",
+            note: "Window side, near the kitchen",
+          }}
+          onAnswer={() => {}}
+        />
+      </State>
+      <State label="Its person's own, held in another chat">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer={appReaderText(
+            { known: true, held: "channel", place: "Slack", mine: false, owner: null },
+            "run:write",
+          )}
+        >
+          <AppWords words={APP_WORDS}>The frame is drawn here.</AppWords>
+        </AppFigure>
+      </State>
+      <State label="Asks before sending as you">
+        <AppSay
+          name="plan_desks"
+          text={"Reserve 3A to 3F for Thursday, and tell the team.\nI'll release 3G."}
           onAnswer={() => {}}
         />
       </State>

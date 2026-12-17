@@ -327,6 +327,18 @@ describe("a refusal's Retry-After", () => {
     expect(err.retryAfter).toBe(7);
   });
 
+  it("is whole seconds alone, around spaces, and nothing else", async () => {
+    for (const [v, want] of [
+      ["0", 0],
+      [" 5 ", 5],
+      ["1.5", null],
+      ["-1", null],
+      ["", null],
+    ] as const) {
+      expect((await refused({ "Retry-After": v })).retryAfter).toBe(want);
+    }
+  });
+
   it("is nothing when it is absent or a date", async () => {
     expect((await refused({})).retryAfter).toBeNull();
     expect(

@@ -10,7 +10,7 @@
  * message about who sent it: it only answers, and every act an answer leads
  * to is the dashboard's own, through the handlers.
  */
-import type { CallToolResult } from "@/api/types";
+import type { AppCSP, CallToolResult } from "@/api/types";
 
 export const PROTOCOL_VERSION = "2026-01-26";
 
@@ -26,6 +26,13 @@ export const MAX_MESSAGE = 8000;
 
 export type DisplayMode = "inline" | "fullscreen";
 
+/**
+ * The modes an app may ask for. Full screen is the person's alone, from the
+ * dashboard's button: an app that could cover the page could draw its own
+ * consent over it.
+ */
+export const APP_DISPLAY_MODES: DisplayMode[] = ["inline"];
+
 /** What the host tells the app about where it is drawn. */
 export type HostContext = {
   theme: "light" | "dark";
@@ -40,7 +47,7 @@ export type HostContext = {
 
 /** What the dashboard does when the app asks; each answer goes back to the app. */
 export type Handlers = {
-  /** The page to write into the proxy's frame. */
+  /** The page to write into the proxy's frame: asked for once, when the proxy is ready. */
   page: () => string;
   /** The run's call, handed to the app once it says it is ready. */
   toolInput: () => Record<string, unknown> | null;
@@ -53,10 +60,8 @@ export type Handlers = {
   openLink: (url: string) => Promise<boolean>;
   /** The height the app's content wants. */
   resize: (height: number) => void;
-  /** The mode the dashboard put it in. */
-  displayMode: (mode: DisplayMode) => DisplayMode;
-  /** The app's own name for itself, once it has said it. */
-  named?: (name: string) => void;
+  /** The app asked to be drawn inline again. */
+  inline: () => void;
 };
 
 type Id = string | number;
@@ -71,17 +76,13 @@ export class AppHost {
   private context: HostContext;
   private pageSent = false;
   private initialized = false;
+  private tornDown = false;
   private next = 1;
 
   constructor(post: (message: unknown) => void, handlers: Handlers, context: HostContext) {
     this.post = post;
     this.handlers = handlers;
     this.context = context;
-  }
-
-  /** Whether the app has said it is ready, and has been handed its call. */
-  get ready(): boolean {
-    return this.initialized;
   }
 
   /** One message from the app's frame. Anything that is not JSON-RPC 2.0 is dropped. */
@@ -97,8 +98,10 @@ export class AppHost {
     void this.answer(m.id, m.method, params);
   }
 
-  /** Tells the app it is being taken down. Answered or not, the frame goes. */
+  /** Tells the app it is being taken down, once. Answered or not, the frame goes. */
   teardown(): void {
+    if (this.tornDown) return;
+    this.tornDown = true;
     this.post({
       jsonrpc: "2.0",
       id: `teardown-${this.next++}`,
@@ -166,8 +169,9 @@ export class AppHost {
         this.post({ jsonrpc: "2.0", id, error: { code: err.code, message: err.message } });
         return;
       }
-      // A handler that failed: the app hears it as a result it can show.
-      this.reply(id, errorResult(err instanceof Error ? err.message : String(err)));
+      // A handler that failed: the app hears that it did, and nothing of why,
+      // which is the dashboard's own business.
+      this.reply(id, errorResult("The dashboard could not do that."));
     }
   }
 
@@ -178,9 +182,6 @@ export class AppHost {
   private async handle(method: string, params: Record<string, unknown>): Promise<unknown> {
     switch (method) {
       case "ui/initialize": {
-        if (isObject(params.appInfo) && typeof params.appInfo.name === "string") {
-          this.handlers.named?.(params.appInfo.name);
-        }
         return {
           protocolVersion: PROTOCOL_VERSION,
           hostInfo: { name: "openarity", version: "1" },
@@ -216,8 +217,10 @@ export class AppHost {
         return (await this.handlers.openLink(url)) ? {} : { isError: true };
       }
       case "ui/request-display-mode": {
-        const asked = params.mode === "fullscreen" ? "fullscreen" : "inline";
-        return { mode: this.handlers.displayMode(asked) };
+        // Inline is granted; anything else leaves it where the person put it.
+        if (params.mode !== "inline") return { mode: this.context.displayMode };
+        this.handlers.inline();
+        return { mode: "inline" };
       }
       default:
         // resources/read, model context, downloads, sampling: not offered.
@@ -248,6 +251,33 @@ export function textOf(content: unknown[]): string {
     .trim();
 }
 
+/**
+ * Text from an app as the person is shown it: control and direction
+ * characters, which could make it read as something it is not, are shown as
+ * a mark instead. Line breaks and tabs stay.
+ */
+export function shownText(v: string): string {
+  let out = "";
+  for (const ch of v) out += unshown(ch.codePointAt(0) ?? 0) ? "\uFFFD" : ch;
+  return out;
+}
+
+/**
+ * C0 and C1 controls but tab and line endings, and the bidi marks, embeddings,
+ * overrides and isolates.
+ */
+function unshown(c: number): boolean {
+  return (
+    (c <= 0x1f && c !== 0x09 && c !== 0x0a && c !== 0x0d) ||
+    (c >= 0x7f && c <= 0x9f) ||
+    c === 0x061c ||
+    c === 0x200e ||
+    c === 0x200f ||
+    (c >= 0x202a && c <= 0x202e) ||
+    (c >= 0x2066 && c <= 0x2069)
+  );
+}
+
 /** An http or https address, as written; anything else is not opened. */
 export function webURL(v: string): string | null {
   try {
@@ -265,56 +295,49 @@ export function wordsOf(result: CallToolResult | null): string {
 }
 
 /**
+ * The domains of one kind the brain's proxy keeps, in order: strings, not
+ * empty, no longer than it reads, and no more than it keeps.
+ */
+function kept(vs: unknown): string[] {
+  if (!Array.isArray(vs)) return [];
+  const out: string[] = [];
+  for (const v of vs) {
+    if (out.length === MAX_DOMAINS) break;
+    if (typeof v === "string" && v !== "" && v.length <= MAX_DOMAIN_LENGTH) out.push(v);
+  }
+  return out;
+}
+
+/**
  * The proxy's address for a page, with the domains it asked to reach as the
  * proxy reads them: the brain builds the page's CSP from these, and drops
  * any that is not an origin.
  */
-export function proxyURL(
-  origin: string,
-  csp: {
-    connectDomains?: string[];
-    resourceDomains?: string[];
-    frameDomains?: string[];
-    baseUriDomains?: string[];
-  } | null,
-): string {
+export function proxyURL(origin: string, csp: AppCSP | null): string {
   const q = new URLSearchParams();
-  // As many of each kind as the brain keeps, so the address stays under its cap.
-  const add = (key: string, vs: unknown) => {
-    if (!Array.isArray(vs)) return;
-    let n = 0;
-    for (const v of vs) {
-      if (n === MAX_DOMAINS) return;
-      if (typeof v !== "string" || v === "" || v.length > MAX_DOMAIN_LENGTH) continue;
-      q.append(key, v);
-      n++;
-    }
-  };
-  add("connect", csp?.connectDomains);
-  add("resource", csp?.resourceDomains);
-  add("frame", csp?.frameDomains);
-  add("base", csp?.baseUriDomains);
+  for (const [key, vs] of [
+    ["connect", csp?.connectDomains],
+    ["resource", csp?.resourceDomains],
+    ["frame", csp?.frameDomains],
+    ["base", csp?.baseUriDomains],
+  ] as const) {
+    for (const v of kept(vs)) q.append(key, v);
+  }
   const s = q.toString();
   return `${origin.replace(/\/+$/, "")}/proxy${s === "" ? "" : `?${s}`}`;
 }
 
-/** Every domain a page asked to reach, each once, for the person to read. */
-export function domainsOf(
-  csp: {
-    connectDomains?: string[];
-    resourceDomains?: string[];
-    frameDomains?: string[];
-    baseUriDomains?: string[];
-  } | null,
-): string[] {
+/** Every domain a page may reach, as the proxy keeps them, each once, for the person to read. */
+export function domainsOf(csp: AppCSP | null): string[] {
   if (csp === null) return [];
-  const all = [
-    ...(csp.connectDomains ?? []),
-    ...(csp.resourceDomains ?? []),
-    ...(csp.frameDomains ?? []),
-    ...(csp.baseUriDomains ?? []),
+  return [
+    ...new Set([
+      ...kept(csp.connectDomains),
+      ...kept(csp.resourceDomains),
+      ...kept(csp.frameDomains),
+      ...kept(csp.baseUriDomains),
+    ]),
   ];
-  return [...new Set(all.filter((d): d is string => typeof d === "string" && d !== ""))];
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

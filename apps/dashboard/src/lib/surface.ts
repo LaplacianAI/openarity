@@ -362,3 +362,22 @@ export function elsewhereText(r: Reader, permission: string): string {
     ? `Not answered yet. Only ${owner} can answer, in their conversation.`
     : `Waiting for ${owner}. It can be answered only in their conversation.`;
 }
+
+/**
+ * Why the reader can look at a tool's own screen (an MCP App) but not use it,
+ * for its footer and for the app's refused calls; "" when they can use it, or
+ * before it is known. An app acts only for the conversation's person, in their
+ * own dashboard conversation.
+ */
+export function appReaderText(r: Omit<Reader, "ended">, permission: string): string {
+  if (!r.known || r.held === "unknown") return "";
+  if (r.held === "nowhere") {
+    return "This conversation has no chat to act in, so what it asks to do from here is refused.";
+  }
+  if (r.held === "channel") {
+    return `This conversation is held in ${r.place}, so what it asks to do from here is refused.`;
+  }
+  if (r.mine) return `Using it takes ${permission}: what it asks to do from here is refused.`;
+  const owner = r.owner ?? "the person this conversation is with";
+  return `You can look. Only ${owner} can use it: what it asks to do from here is refused.`;
+}

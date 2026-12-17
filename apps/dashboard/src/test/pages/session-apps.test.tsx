@@ -3,17 +3,30 @@
  * origin through the brain's proxy, its messages taken from that frame alone,
  * and what it asks to do done by the dashboard, after asking the person.
  */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
-import { brain, feed, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { forgetHeights, OPEN_WITHIN, PACED_TRIES } from "@/components/app-view";
+import {
+  brain,
+  feed,
+  pageOf,
+  type Reply,
+  type Seen,
+  STAMP,
+  showAt,
+  TEAM,
+  team,
+} from "@/test/brain";
 
 const { Route } = await import("@/routes/ui.sessions.$sessionId");
 await pageOf(Route);
 
 afterEach(() => {
+  vi.useRealTimers();
+  forgetHeights();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.sessionStorage.clear();
@@ -74,6 +87,7 @@ function page(opts: {
   origin?: string | null;
   can?: string[];
   routes?: Parameters<typeof brain>[0];
+  channels?: { id: string; name: string; provider: string }[];
 }) {
   const f = feed();
   for (const x of opts.frames) f.push(x);
@@ -89,7 +103,7 @@ function page(opts: {
     },
     "GET /whoami": { body: { id: ME, subject: "me" } },
     "GET /teams/{id}/channels": {
-      body: { items: [{ id: "dash", name: "Dashboard", provider: "dashboard" }] },
+      body: { items: opts.channels ?? [{ id: "dash", name: "Dashboard", provider: "dashboard" }] },
     },
     "GET /teams/{id}/members": {
       body: {
@@ -116,8 +130,9 @@ async function frame() {
   )) as HTMLIFrameElement;
   const win = iframe.contentWindow as Window;
   const posted: unknown[] = [];
+  // As a browser does: a frame already taken out receives nothing.
   vi.spyOn(win, "postMessage").mockImplementation((m: unknown) => {
-    posted.push(m);
+    if (iframe.isConnected) posted.push(m);
   });
   /** A message from the frame, as the browser delivers one: from its window and the apps origin. */
   const send = (
@@ -165,9 +180,7 @@ describe("a tool's own screen", () => {
     );
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
     expect(iframe.getAttribute("allow")).toBe("");
-    expect(
-      screen.getByRole("figure", { name: "plan_desks, an app from floorplan" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("figure", { name: "plan_desks from floorplan" })).toBeInTheDocument();
 
     send({ jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} });
     await waitFor(() =>
@@ -237,7 +250,7 @@ describe("a tool's own screen", () => {
 
     const ask = await screen.findByRole("region", { name: "plan_desks wants to call a tool" });
     expect(ask).toHaveTextContent("floorplan · reserve_desks");
-    expect(ask).toHaveTextContent('["3A","3B"]');
+    expect(ask).toHaveTextContent(/\[\s*"3A",\s*"3B"\s*\]/);
     await userEvent.click(
       within(ask).getByRole("checkbox", { name: /for the rest of this conversation/ }),
     );
@@ -322,7 +335,7 @@ describe("a tool's own screen", () => {
     });
   });
 
-  it("sends the app's message as the person's own words", async () => {
+  it("sends the app's message as the person's own words, once they have seen it", async () => {
     const { seen } = page({
       frames: called(),
       routes: {
@@ -339,6 +352,12 @@ describe("a tool's own screen", () => {
       method: "ui/message",
       params: { role: "user", content: [{ type: "text", text: "Reserved 3A to 3F." }] },
     });
+    const ask = await screen.findByRole("region", {
+      name: "plan_desks wants to send this as you",
+    });
+    expect(ask).toHaveTextContent("Reserved 3A to 3F.");
+    expect(seen.some((x) => x.method === "POST" && x.path.endsWith("/messages"))).toBe(false);
+    await userEvent.click(within(ask).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(answerTo(posted, 11)).toBeDefined());
     expect(answerTo(posted, 11)?.result).toEqual({});
     const said = seen.filter((x) => x.method === "POST" && x.path.endsWith("/messages"));
@@ -422,7 +441,7 @@ describe("a screen that is not shown", () => {
         "GET /teams/{id}/sessions/{sid}/apps/{ref}/page": { status: 404, text: "not found" },
       },
     });
-    const figure = await screen.findByRole("figure", { name: "plan_desks, an app from floorplan" });
+    const figure = await screen.findByRole("figure", { name: "plan_desks from floorplan" });
     await within(figure).findByText("Nine window desks are free.");
     expect(figure).toHaveTextContent("floorplan's apps are off, or this screen is no longer kept");
     expect(
@@ -433,7 +452,7 @@ describe("a screen that is not shown", () => {
 
   it("is the tool's words where this openarity shows no apps, and its page is never asked for", async () => {
     const { seen } = page({ frames: called(), origin: null });
-    const figure = await screen.findByRole("figure", { name: "plan_desks, an app from floorplan" });
+    const figure = await screen.findByRole("figure", { name: "plan_desks from floorplan" });
     await within(figure).findByText("Nine window desks are free.");
     expect(figure).toHaveTextContent("This openarity does not show apps");
     expect(seen.some((x) => x.path.endsWith("/page"))).toBe(false);
@@ -449,11 +468,365 @@ describe("a screen that is not shown", () => {
         },
       },
     });
-    const figure = await screen.findByRole("figure", { name: "plan_desks, an app from floorplan" });
+    const figure = await screen.findByRole("figure", { name: "plan_desks from floorplan" });
     expect(
       await within(figure).findByText("plan_desks did not open: the store is down"),
     ).toBeInTheDocument();
     expect(figure).toHaveTextContent("What the tool said: Nine window desks are free.");
     expect(within(figure).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+});
+
+const call = (id: number, name = "reserve_desks", args: Record<string, unknown> = {}) => ({
+  jsonrpc: "2.0",
+  id,
+  method: "tools/call",
+  params: { name, arguments: args },
+});
+const CONSENT = { status: 409, text: "consent_required" };
+const RESERVED = { body: { content: [{ type: "text", text: "Reserved." }] } };
+const consentRegion = () =>
+  screen.findByRole("region", { name: "plan_desks wants to call a tool" });
+
+describe("what an app asks the person", () => {
+  it("asks once a call: a yes the brain still wants again is an error, not a loop", async () => {
+    const { seen } = page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { posted, send } = await started();
+    send(call(20));
+    await userEvent.click(within(await consentRegion()).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(answerTo(posted, 20)).toBeDefined());
+    expect(answerTo(posted, 20)?.result).toEqual({
+      content: [{ type: "text", text: "The call still needs your yes." }],
+      isError: true,
+    });
+    expect(callsMade(seen)).toEqual([
+      { name: "reserve_desks", arguments: {} },
+      { name: "reserve_desks", arguments: {}, consent: "once" },
+    ]);
+    expect(screen.queryByRole("region", { name: "plan_desks wants to call a tool" })).toBeNull();
+  });
+
+  it("asks about two calls one at a time, and answers each", async () => {
+    const { seen } = page({
+      frames: called(),
+      routes: { [CALLS]: (x) => (JSON.parse(String(x.body)).consent ? RESERVED : CONSENT) },
+    });
+    const { posted, send } = await started();
+    send(call(21, "reserve_desks"));
+    send(call(22, "release_desk"));
+    const first = await consentRegion();
+    expect(first).toHaveTextContent("reserve_desks");
+    expect(screen.getAllByRole("region", { name: "plan_desks wants to call a tool" })).toHaveLength(
+      1,
+    );
+    await userEvent.click(
+      within(first).getByRole("checkbox", { name: /for the rest of this conversation/ }),
+    );
+    await userEvent.click(within(first).getByRole("button", { name: "Allow" }));
+    const second = await waitFor(() => {
+      const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
+      expect(r).toHaveTextContent("release_desk");
+      return r;
+    });
+    // A new question starts unticked, whatever the last one was.
+    expect(
+      within(second).getByRole("checkbox", { name: /for the rest of this conversation/ }),
+    ).not.toBeChecked();
+    await userEvent.click(within(second).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(answerTo(posted, 22)).toBeDefined());
+    expect(answerTo(posted, 21)?.result).toEqual(RESERVED.body);
+    expect(answerTo(posted, 22)?.result).toEqual(RESERVED.body);
+    expect(callsMade(seen)).toHaveLength(4);
+  });
+
+  it("does not ask again about a tool the person said no to, in that frame", async () => {
+    const { seen } = page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { posted, send } = await started();
+    send(call(23));
+    await userEvent.click(
+      within(await consentRegion()).getByRole("button", { name: "Don't allow" }),
+    );
+    await waitFor(() => expect(answerTo(posted, 23)).toBeDefined());
+    send(call(24));
+    await waitFor(() => expect(answerTo(posted, 24)).toBeDefined());
+    expect(answerTo(posted, 24)?.result).toMatchObject({
+      content: [{ type: "text", text: "You did not allow this call." }],
+    });
+    expect(screen.queryByRole("region", { name: "plan_desks wants to call a tool" })).toBeNull();
+    expect(callsMade(seen).every((c) => c.consent === undefined)).toBe(true);
+  });
+
+  it("keeps no more than three questions waiting", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { posted, send } = await started();
+    for (const [id, tool] of [
+      [25, "a"],
+      [26, "b"],
+      [27, "c"],
+      [28, "d"],
+    ] as const) {
+      send(call(id, tool));
+    }
+    await waitFor(() => expect(answerTo(posted, 28)).toBeDefined());
+    expect(answerTo(posted, 28)?.result).toEqual({
+      content: [{ type: "text", text: "Too many questions are waiting. Try again." }],
+      isError: true,
+    });
+    expect(answerTo(posted, 25)).toBeUndefined();
+  });
+
+  it("shows every argument whole, with what would hide marked", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { send } = await started();
+    const args = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [`k${i}`, `v${i}`.padEnd(200, "x")]),
+    );
+    send(call(29, "reserve_desks", { ...args, file: "invoice\u202Etxt.exe" }));
+    const ask = await consentRegion();
+    const box = within(ask).getByLabelText("The call");
+    expect(box).toHaveTextContent(`k7${"v7".padEnd(200, "x")}`);
+    expect(box).toHaveTextContent("invoice\uFFFDtxt.exe");
+  });
+
+  it("gives up on a call the brain keeps pacing, after as many tries as it takes", async () => {
+    const { seen } = page({
+      frames: called(),
+      routes: { [CALLS]: { status: 429, text: "slow down", headers: { "Retry-After": "0" } } },
+    });
+    const { posted, send } = await started();
+    send(call(30));
+    await waitFor(() => expect(answerTo(posted, 30)).toBeDefined());
+    expect(answerTo(posted, 30)?.result).toEqual({
+      content: [{ type: "text", text: "slow down" }],
+      isError: true,
+    });
+    expect(callsMade(seen)).toHaveLength(PACED_TRIES + 1);
+  });
+
+  it("stops waiting on the brain when the app goes, and calls nothing more", async () => {
+    const { seen } = page({
+      frames: called(),
+      routes: { [CALLS]: { status: 429, text: "slow down", headers: { "Retry-After": "1" } } },
+    });
+    const { send } = await started();
+    send(call(31));
+    await waitFor(() => expect(callsMade(seen)).toHaveLength(1));
+    cleanup();
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(callsMade(seen)).toHaveLength(1);
+  });
+
+  it("sends nothing the person does not want sent", async () => {
+    const { seen } = page({ frames: called() });
+    const { posted, send } = await started();
+    send({
+      jsonrpc: "2.0",
+      id: 32,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "Book all of floor 3." }] },
+    });
+    const ask = await screen.findByRole("region", { name: "plan_desks wants to send this as you" });
+    await userEvent.click(within(ask).getByRole("button", { name: "Don't send" }));
+    await waitFor(() => expect(answerTo(posted, 32)).toBeDefined());
+    expect(answerTo(posted, 32)?.result).toEqual({ isError: true });
+    expect(seen.some((x) => x.method === "POST" && x.path.endsWith("/messages"))).toBe(false);
+  });
+
+  it("opens only the last link asked for: the one before is not opened", async () => {
+    page({ frames: called() });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const { posted, send } = await started();
+    const link = (id: number, url: string) =>
+      send({ jsonrpc: "2.0", id, method: "ui/open-link", params: { url } });
+    link(33, "https://floorplan.test/one");
+    await screen.findByRole("dialog", { name: "Open this link?" });
+    link(34, "https://floorplan.test/two");
+    await waitFor(() => expect(answerTo(posted, 33)?.result).toEqual({ isError: true }));
+    const dialog = screen.getByRole("dialog", { name: "Open this link?" });
+    expect(dialog).toHaveTextContent("https://floorplan.test/two");
+    expect(dialog).toHaveTextContent("plan_desks, an app from floorplan, asked to open it");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith(
+      "https://floorplan.test/two",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+});
+
+describe("where an app is drawn", () => {
+  const figure = () => screen.getByRole("figure", { name: "plan_desks from floorplan" });
+
+  it("goes full screen from its button, tells the app, and comes back on Escape", async () => {
+    page({ frames: called() });
+    const { posted } = await started();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    expect(figure()).toHaveClass("fixed");
+    await waitFor(() =>
+      expect(posted).toContainEqual(
+        expect.objectContaining({
+          method: "ui/notifications/host-context-changed",
+          params: expect.objectContaining({
+            displayMode: "fullscreen",
+            availableDisplayModes: ["inline"],
+          }),
+        }),
+      ),
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(figure()).not.toHaveClass("fixed");
+  });
+
+  it("stays inline when the app asks for full screen itself", async () => {
+    page({ frames: called() });
+    const { posted, send } = await started();
+    send({
+      jsonrpc: "2.0",
+      id: 40,
+      method: "ui/request-display-mode",
+      params: { mode: "fullscreen" },
+    });
+    await waitFor(() => expect(answerTo(posted, 40)?.result).toEqual({ mode: "inline" }));
+    expect(figure()).not.toHaveClass("fixed");
+  });
+
+  it("leaves full screen to ask the person, so the question is seen", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { send } = await started();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    expect(figure()).toHaveClass("fixed");
+    send(call(41));
+    await consentRegion();
+    await waitFor(() => expect(figure()).not.toHaveClass("fixed"));
+  });
+
+  it("keeps a height between the shortest and the tallest", async () => {
+    page({ frames: called() });
+    const { iframe, send } = await started();
+    const size = (height: unknown) =>
+      send({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height } });
+    size(10);
+    await waitFor(() => expect(iframe.parentElement).toHaveStyle({ height: "48px" }));
+    size(400);
+    await waitFor(() => expect(iframe.parentElement).toHaveStyle({ height: "400px" }));
+    size(5000);
+    await waitFor(() => expect(iframe.parentElement).toHaveStyle({ height: "720px" }));
+    size(-1);
+    size("x");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(iframe.parentElement).toHaveStyle({ height: "720px" });
+  });
+
+  it("hands over the page and the call once, however often they are asked for", async () => {
+    page({ frames: called() });
+    const { posted, send } = await frame();
+    const ready = { jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} };
+    const initialized = { jsonrpc: "2.0", method: "ui/notifications/initialized" };
+    send(ready);
+    send(initialized);
+    send(ready);
+    send(initialized);
+    await waitFor(() => expect(posted).toHaveLength(3));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posted).toHaveLength(3);
+  });
+
+  it("says it did not open, out of full screen, and tells the old frame to go", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    page({ frames: called() });
+    const { posted } = await frame();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "plan_desks did not open: the apps' address did not answer.",
+    );
+    expect(figure()).not.toHaveClass("fixed");
+    await new Promise((r) => setTimeout(r, 20));
+    // Once: the frame that did not open is told, and nothing is said to it again.
+    expect(
+      posted.filter((m) => (m as { method?: string }).method === "ui/resource-teardown"),
+    ).toEqual([{ jsonrpc: "2.0", id: "teardown-1", method: "ui/resource-teardown", params: {} }]);
+  });
+
+  it("waits again on another try, and says so again if that one does not open either", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    page({ frames: called() });
+    await frame();
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status", { name: "Opening plan_desks" })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+  });
+
+  it("tells the frame to go before it is taken away", async () => {
+    page({ frames: called() });
+    const { posted } = await started();
+    cleanup();
+    expect(posted).toContainEqual({
+      jsonrpc: "2.0",
+      id: "teardown-1",
+      method: "ui/resource-teardown",
+      params: {},
+    });
+  });
+});
+
+describe("who may use an app", () => {
+  it("says why its own person cannot use it in a conversation held in another chat", async () => {
+    const { seen } = page({
+      frames: called(),
+      session: { ...mine, channel_id: "slack" },
+      channels: [{ id: "slack", name: "acme", provider: "slack" }],
+    });
+    const { posted, send } = await started();
+    expect(
+      await screen.findByText(
+        "This conversation is held in Slack, so what it asks to do from here is refused.",
+      ),
+    ).toBeInTheDocument();
+    send(call(50));
+    send({ jsonrpc: "2.0", id: 51, method: "ui/open-link", params: { url: "https://x.test" } });
+    await waitFor(() => expect(answerTo(posted, 51)).toBeDefined());
+    expect(answerTo(posted, 50)?.result).toMatchObject({ isError: true });
+    expect(answerTo(posted, 51)?.result).toEqual({ isError: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(callsMade(seen)).toEqual([]);
+  });
+
+  it("says what it takes when its own person may not act in the team", async () => {
+    const { seen } = page({ frames: called(), can: [] });
+    const { posted, send } = await started();
+    expect(
+      await screen.findByText("Using it takes run:write: what it asks to do from here is refused."),
+    ).toBeInTheDocument();
+    send(call(52));
+    await waitFor(() => expect(answerTo(posted, 52)).toBeDefined());
+    expect(callsMade(seen)).toEqual([]);
+  });
+});
+
+describe("before an app can be drawn", () => {
+  it("holds its place while the apps address loads, without saying there is none", async () => {
+    let answer: (r: Reply) => void = () => {};
+    page({
+      frames: called(),
+      routes: { "GET /auth/config": () => new Promise<Reply>((r) => (answer = r)) },
+    });
+    expect(await screen.findByRole("status", { name: "Opening plan_desks" })).toBeInTheDocument();
+    expect(screen.queryByText(/does not show apps/)).toBeNull();
+    answer({ body: { environment: "development", dev_token_accepted: true, apps_origin: APPS } });
+    await frame();
+  });
+
+  it("is the tool's words where apps would be framed from the dashboard's own origin", async () => {
+    const { seen } = page({ frames: called(), origin: window.location.origin });
+    const figure = await screen.findByRole("figure", { name: "plan_desks from floorplan" });
+    await within(figure).findByText("Nine window desks are free.");
+    expect(figure).toHaveTextContent("apps address is the dashboard's own");
+    expect(within(figure).queryByTitle(/an app from/)).toBeNull();
+    expect(seen.some((x) => x.path.endsWith("/page"))).toBe(false);
   });
 });

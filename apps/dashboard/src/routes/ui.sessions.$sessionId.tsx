@@ -20,10 +20,10 @@ import {
   sendSessionMessage,
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
-import { usePermissions } from "@/api/permissions";
+import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
 import { useAuthConfig, useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
-import type { Apps } from "@/components/app-view";
+import type { AppAccess } from "@/components/app-view";
 import { useChoose } from "@/components/choose";
 import { Composer } from "@/components/composer";
 import { ConversationView, type Surfaces } from "@/components/conversation-view";
@@ -46,7 +46,7 @@ import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
 import { atRest, type Conversation as Folded } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
-import { elsewhereText, type OpenField, openField } from "@/lib/surface";
+import { appReaderText, elsewhereText, type OpenField, openField } from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
 type Tab = "messages" | "runs";
@@ -646,13 +646,7 @@ function useSurfaces({
     elsewhere: elsewhereText(
       {
         known,
-        held: !session?.channel_id
-          ? "nowhere"
-          : !channel
-            ? "unknown"
-            : onDashboard
-              ? "dashboard"
-              : "channel",
+        held: heldOf(session, channel, onDashboard),
         place: channel ? placeOf(channel) : "",
         mine,
         ended,
@@ -681,17 +675,27 @@ function useApps({
   session: Session | null;
   me: string | null;
   nameOf: (userId: string) => string | null;
-}): Apps {
+}): AppAccess {
   const config = useAuthConfig();
   const permissions = usePermissions(teamId);
-  const { mine, canWrite, known } = useAccess(teamId, session, me);
+  const { channel, onDashboard, mine, canWrite, known } = useAccess(teamId, session, me);
   return {
+    pending: config.isPending,
     origin: config.data?.apps_origin ?? null,
     teamId,
     sessionId,
     known,
     mine: mine && canWrite,
-    owner: session?.user_id ? nameOf(session.user_id) : null,
+    why: appReaderText(
+      {
+        known,
+        held: heldOf(session, channel, onDashboard),
+        place: channel ? placeOf(channel) : "",
+        mine,
+        owner: session?.user_id ? nameOf(session.user_id) : null,
+      },
+      RUN_WRITE,
+    ),
     canTurnOn: permissions.can(TEAM_SETTINGS),
     send: async (text) => {
       await sendSessionMessage(teamId, sessionId, { text, key: crypto.randomUUID() });
@@ -699,8 +703,16 @@ function useApps({
   };
 }
 
-/** Turning a server's apps on, which a link from an app that is off offers. */
-const TEAM_SETTINGS = "team:settings";
+/** Where a conversation is held, as a reader is told it. */
+function heldOf(
+  session: Session | null,
+  channel: { provider: string } | undefined,
+  onDashboard: boolean,
+): "nowhere" | "dashboard" | "channel" | "unknown" {
+  if (!session?.channel_id) return "nowhere";
+  if (!channel) return "unknown";
+  return onDashboard ? "dashboard" : "channel";
+}
 
 /** A channel as a person knows it: by its platform, where its name alone would not say. */
 function placeOf(channel: { provider: string; name: string }): string {

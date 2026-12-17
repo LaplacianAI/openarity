@@ -14,6 +14,7 @@ import type {
   RunWaitingFor,
   SessionChoice,
   SessionEnvelope,
+  SessionEvent,
   SessionEventFile,
 } from "@/api/types";
 import { isRecord } from "@/lib/json";
@@ -444,27 +445,7 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
     case "app": {
       const d = env.data;
       return withRun(next, d.run_id, (r) =>
-        r.apps.some((x) => x.ref === d.app)
-          ? r
-          : {
-              ...r,
-              apps: [
-                ...r.apps,
-                {
-                  runId: d.run_id,
-                  toolCallId: d.tool_call_id,
-                  agent: d.agent,
-                  ref: d.app,
-                  server: d.server,
-                  tool: d.tool,
-                  page: d.page,
-                  csp: d.csp ?? null,
-                  input: d.input ?? null,
-                  result: d.result ?? null,
-                  at: d.at,
-                },
-              ],
-            },
+        r.apps.some((x) => x.ref === d.app) ? r : { ...r, apps: [...r.apps, toShownApp(d)] },
       );
     }
     case "app_called": {
@@ -550,6 +531,23 @@ function resumed(r: RunTurn): RunTurn {
 
 function newStep(step: number): Step {
   return { step, reasoning: "", text: "", tools: [], read: [] };
+}
+
+/** A tool's own screen as a run's turn shows it, from its event. */
+function toShownApp(d: Extract<SessionEvent, { kind: "app" }>["data"]): ShownApp {
+  return {
+    runId: d.run_id,
+    toolCallId: d.tool_call_id,
+    agent: d.agent,
+    ref: d.app,
+    server: d.server,
+    tool: d.tool,
+    page: d.page,
+    csp: d.csp ?? null,
+    input: d.input ?? null,
+    result: d.result ?? null,
+    at: d.at,
+  };
 }
 
 function withRun(c: Conversation, id: string, f: (r: RunTurn) => RunTurn): Conversation {

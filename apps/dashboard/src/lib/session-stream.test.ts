@@ -855,4 +855,10 @@ describe("fold: apps", () => {
     );
     expect(again.appCalls["r1:3"]).toHaveLength(2);
   });
+
+  it("keeps a call that comes before its app, and the app after it", () => {
+    const c = all(frames(started("r1"), appCalled("r1:3", "done", "r1"), app("r1", 3)));
+    expect(c.appCalls["r1:3"]?.map((x) => x.status)).toEqual(["done"]);
+    expect(c.runs.r1?.apps.map((a) => a.ref)).toEqual(["r1:3"]);
+  });
 });

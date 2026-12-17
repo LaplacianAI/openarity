@@ -11,6 +11,7 @@ import {
   MAX_MESSAGE,
   PROTOCOL_VERSION,
   proxyURL,
+  shownText,
   textOf,
   webURL,
   wordsOf,
@@ -19,7 +20,7 @@ import {
 const context: HostContext = {
   theme: "light",
   displayMode: "inline",
-  availableDisplayModes: ["inline", "fullscreen"],
+  availableDisplayModes: ["inline"],
   containerDimensions: { maxHeight: 720, width: 800 },
   locale: "en-GB",
   timeZone: "Asia/Kolkata",
@@ -40,7 +41,7 @@ function host(over: Partial<Handlers> = {}) {
     message: vi.fn(async () => true),
     openLink: vi.fn(async () => true),
     resize: vi.fn(),
-    displayMode: vi.fn((m) => m),
+    inline: vi.fn(),
     ...over,
   };
   const h = new AppHost((m) => posted.push(m as Record<string, unknown>), handlers, context);
@@ -67,8 +68,7 @@ describe("AppHost", () => {
   });
 
   it("answers initialize with the spec's version, what it offers and where the app is drawn", async () => {
-    const named = vi.fn();
-    const { h, posted } = host({ named });
+    const { h, posted } = host();
     h.receive({
       jsonrpc: "2.0",
       id: 1,
@@ -80,7 +80,6 @@ describe("AppHost", () => {
       },
     });
     await settle();
-    expect(named).toHaveBeenCalledWith("Desk planner");
     expect(posted[0]).toEqual({
       jsonrpc: "2.0",
       id: 1,
@@ -95,10 +94,9 @@ describe("AppHost", () => {
 
   it("hands over the call's input and result once the app says it is initialized, and only once", () => {
     const { h, posted } = host();
-    expect(h.ready).toBe(false);
     h.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    // An app can send this again itself: its call is not handed over twice.
     h.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
-    expect(h.ready).toBe(true);
     expect(posted).toEqual([
       {
         jsonrpc: "2.0",
@@ -149,10 +147,10 @@ describe("AppHost", () => {
     ]);
   });
 
-  it("hands a refused call back as an error result with why", async () => {
+  it("hands a handler that failed back as an error result, and nothing of the dashboard's own error", async () => {
     const { h, posted } = host({
       callTool: async () => {
-        throw new Error("You did not allow it.");
+        throw new Error("secret detail from inside the dashboard");
       },
     });
     h.receive({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "reserve_desks" } });
@@ -161,7 +159,10 @@ describe("AppHost", () => {
       {
         jsonrpc: "2.0",
         id: 2,
-        result: { content: [{ type: "text", text: "You did not allow it." }], isError: true },
+        result: {
+          content: [{ type: "text", text: "The dashboard could not do that." }],
+          isError: true,
+        },
       },
     ]);
   });
@@ -212,6 +213,7 @@ describe("AppHost", () => {
       h.receive({ jsonrpc: "2.0", id, method: "ui/message", params });
     ask(5, { role: "user", content: [{ type: "image", data: "AAAA" }] });
     ask(6, { role: "user", content: [{ type: "text", text: "x".repeat(MAX_MESSAGE + 1) }] });
+    ask(9, { role: "user", content: [{ type: "text", text: "  \n " }] });
     ask(7, { role: "assistant", content: [{ type: "text", text: "hi" }] });
     ask(8, { role: "user", content: [{ type: "text", text: "hi" }] });
     await settle();
@@ -219,6 +221,7 @@ describe("AppHost", () => {
     expect(posted).toEqual([
       { jsonrpc: "2.0", id: 5, result: { isError: true } },
       { jsonrpc: "2.0", id: 6, result: { isError: true } },
+      { jsonrpc: "2.0", id: 9, result: { isError: true } },
       {
         jsonrpc: "2.0",
         id: 7,
@@ -231,29 +234,27 @@ describe("AppHost", () => {
   it("opens only a web link, and only through the dashboard", async () => {
     const openLink = vi.fn(async () => true);
     const { h, posted } = host({ openLink });
-    for (const url of [
+    const refused = [
       "javascript:alert(1)",
       "data:text/html,x",
+      "file:///etc/passwd",
+      "//example.com",
+      "",
       "not a url",
-      "https://example.com/a?b=1",
-    ]) {
+    ];
+    for (const url of [...refused, "https://example.com/a?b=1"]) {
       h.receive({ jsonrpc: "2.0", id: url, method: "ui/open-link", params: { url } });
     }
     await settle();
     expect(openLink).toHaveBeenCalledTimes(1);
     expect(openLink).toHaveBeenCalledWith("https://example.com/a?b=1");
-    expect(posted.map((p) => p.result)).toEqual([
-      { isError: true },
-      { isError: true },
-      { isError: true },
-      {},
-    ]);
+    expect(posted.map((p) => p.result)).toEqual([...refused.map(() => ({ isError: true })), {}]);
   });
 
   it("takes a size, and nothing that is not one", () => {
     const resize = vi.fn();
     const { h } = host({ resize });
-    for (const height of [-1, Number.NaN, "300", 412]) {
+    for (const height of [-1, Number.NaN, "300", Number.POSITIVE_INFINITY, 412]) {
       h.receive({
         jsonrpc: "2.0",
         method: "ui/notifications/size-changed",
@@ -264,16 +265,29 @@ describe("AppHost", () => {
     expect(resize).toHaveBeenCalledWith(412);
   });
 
-  it("answers a display mode with the one it was put in", async () => {
-    const { h, posted } = host({ displayMode: () => "inline" });
-    h.receive({
-      jsonrpc: "2.0",
-      id: 9,
-      method: "ui/request-display-mode",
-      params: { mode: "pip" },
-    });
+  it("goes inline when the app asks, and stays where the person put it otherwise", async () => {
+    const inline = vi.fn();
+    const { h, posted } = host({ inline });
+    const ask = (id: number, mode: unknown) =>
+      h.receive({ jsonrpc: "2.0", id, method: "ui/request-display-mode", params: { mode } });
+    // Full screen is the person's alone: an app could draw its own consent over the page.
+    ask(1, "fullscreen");
+    ask(2, "pip");
+    ask(3, 5);
     await settle();
-    expect(posted).toEqual([{ jsonrpc: "2.0", id: 9, result: { mode: "inline" } }]);
+    expect(inline).not.toHaveBeenCalled();
+    h.contextChanged({ ...context, displayMode: "fullscreen" });
+    ask(4, "fullscreen");
+    ask(5, "inline");
+    await settle();
+    expect(inline).toHaveBeenCalledTimes(1);
+    expect(posted.map((p) => p.result)).toEqual([
+      { mode: "inline" },
+      { mode: "inline" },
+      { mode: "inline" },
+      { mode: "fullscreen" },
+      { mode: "inline" },
+    ]);
   });
 
   it("refuses what it does not offer, and drops what is not JSON-RPC", async () => {
@@ -294,8 +308,9 @@ describe("AppHost", () => {
     ]);
   });
 
-  it("asks the app to tear down", () => {
+  it("asks the app to tear down, once", () => {
     const { h, posted } = host();
+    h.teardown();
     h.teardown();
     expect(posted).toEqual([
       { jsonrpc: "2.0", id: "teardown-1", method: "ui/resource-teardown", params: {} },
@@ -358,7 +373,17 @@ describe("the helpers", () => {
     expect(webURL("//example.com")).toBeNull();
   });
 
-  it("lists every domain once", () => {
+  it("shows text with what would hide marked, and line breaks kept", () => {
+    expect(shownText("Allow\u202Eexe.txt")).toBe("Allow\uFFFDexe.txt");
+    expect(shownText("a\u0000b\u200Fc\u2066d")).toBe("a\uFFFDb\uFFFDc\uFFFDd");
+    expect(shownText("line one\n\tline two")).toBe("line one\n\tline two");
+  });
+
+  it("lists every domain once, as the proxy keeps them", () => {
+    const many = Array.from({ length: MAX_DOMAINS + 3 }, (_, i) => `https://d${i}.example.com`);
+    expect(domainsOf({ connectDomains: ["", `https://${"a".repeat(300)}.com`, ...many] })).toEqual(
+      many.slice(0, MAX_DOMAINS),
+    );
     expect(
       domainsOf({
         connectDomains: ["https://a.example.com"],

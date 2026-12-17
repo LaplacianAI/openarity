@@ -8,23 +8,14 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import {
-  AppWindow,
-  Check,
-  Info,
-  Maximize2,
-  Minimize2,
-  RotateCw,
-  ShieldAlert,
-  X,
-} from "lucide-react";
+import { AppWindow, Check, Info, Maximize2, Minimize2, RotateCw, X } from "lucide-react";
 import {
   type ReactNode,
   type Ref,
   useCallback,
   useEffect,
   useId,
-  useMemo,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -32,16 +23,17 @@ import {
 import { callSessionApp, getSessionAppPage } from "@/api";
 import { ApiError } from "@/api/client";
 import type { AppCSP, CallToolResult } from "@/api/types";
+import {
+  AppConsent,
+  AppSay,
+  type CallAnswer,
+  type Consent,
+  OpenLink,
+  useQuestions,
+} from "@/components/app-questions";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
+  APP_DISPLAY_MODES,
   AppHost,
   type DisplayMode,
   domainsOf,
@@ -56,52 +48,86 @@ import { cn } from "@/lib/utils";
 
 /** The tallest an app is drawn in the conversation; past it, it scrolls inside. */
 export const MAX_HEIGHT = 720;
+/** The shortest: room for a line and its frame, whatever the app says. */
+const MIN_HEIGHT = 48;
 /** The height an app is given before it says what it wants. */
 const FIRST_HEIGHT = 180;
 /** How long the proxy has to say it is ready before the app is said not to have opened. */
-const OPEN_WITHIN = 10_000;
-/** How many times a call the brain is pacing is tried, and the longest wait between. */
-const PACED_TRIES = 8;
+export const OPEN_WITHIN = 10_000;
+/** How many times a call the brain is pacing is tried again, and the longest wait between, in seconds. */
+export const PACED_TRIES = 8;
 const LONGEST_WAIT = 30;
+/** What the brain answers a first call the person has not said yes to (409, as text). */
+const CONSENT_REQUIRED = "consent_required";
 
-/** Each page's last height, so a page drawn again does not jump. */
+/** How many pages' heights are remembered, so a page drawn again does not jump. */
+const HEIGHTS_KEPT = 200;
 const heights = new Map<string, number>();
 
+function rememberHeight(page: string, h: number) {
+  // Newest last: the oldest goes first once there are too many.
+  heights.delete(page);
+  heights.set(page, h);
+  if (heights.size > HEIGHTS_KEPT) {
+    const oldest = heights.keys().next().value;
+    if (oldest !== undefined) heights.delete(oldest);
+  }
+}
+
+/** For tests: forget every remembered height. */
+export function forgetHeights() {
+  heights.clear();
+}
+
 /** How this conversation's apps may be used by the reader. */
-export type Apps = {
+export type AppAccess = {
+  /** Where apps are framed from is still loading. */
+  pending: boolean;
   /** Where apps are framed from; null when this openarity shows none. */
   origin: string | null;
   teamId: string;
   sessionId: string;
   /** Who the reader is to the conversation has loaded. */
   known: boolean;
-  /** The reader is the conversation's person, and may act through its apps. */
+  /** The reader is the conversation's person, in their own dashboard conversation, and may act through its apps. */
   mine: boolean;
-  /** Who may, for anyone else to read. */
-  owner: string | null;
+  /** Why the reader may only look, once known; "" when they may use it. */
+  why: string;
   /** The reader may turn a server's apps on. */
   canTurnOn: boolean;
   /** Sends words as the reader's own message in this conversation. */
   send: (text: string) => Promise<void>;
 };
 
-/** The person's answer to a first call. */
-type Consent = "once" | "conversation";
+/**
+ * Whether apps are framed from the dashboard's own origin. The proxy's frame
+ * keeps its own origin, so there it could read the dashboard's session: such
+ * an openarity is treated as showing no apps.
+ */
+export function framedAtHome(origin: string): boolean {
+  try {
+    return new URL(origin).origin === window.location.origin;
+  } catch {
+    return true;
+  }
+}
 
-type Asking = {
-  tool: string;
-  args: Record<string, unknown>;
-  answer: (c: Consent | null) => void;
-};
-
-export function AppView({ app, calls, apps }: { app: ShownApp; calls: AppCalled[]; apps: Apps }) {
+export function AppView({
+  app,
+  calls,
+  apps,
+}: {
+  app: ShownApp;
+  calls: AppCalled[];
+  apps: AppAccess;
+}) {
+  const origin = apps.origin !== null && !framedAtHome(apps.origin) ? apps.origin : null;
   const page = useQuery({
     queryKey: ["app-page", apps.teamId, apps.sessionId, app.ref],
     queryFn: ({ signal }) => getSessionAppPage(apps.teamId, apps.sessionId, app.ref, signal),
-    enabled: apps.origin !== null,
-    // Kept by its hash: the same page for good.
+    enabled: !apps.pending && origin !== null,
+    // Kept by its hash, so never stale; let go a while after its frame is gone.
     staleTime: Number.POSITIVE_INFINITY,
-    gcTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
   const words = wordsOf(app.result);
@@ -110,7 +136,16 @@ export function AppView({ app, calls, apps }: { app: ShownApp; calls: AppCalled[
   const domains = domainsOf(csp);
 
   let body: ReactNode;
-  if (apps.origin === null) {
+  if (apps.pending) {
+    body = <AppOpening name={app.tool} height={heights.get(app.page) ?? FIRST_HEIGHT} />;
+  } else if (apps.origin !== null && origin === null) {
+    body = (
+      <AppWords words={words}>
+        This openarity's apps address is the dashboard's own, where an app is not kept apart, so
+        this is what the tool said in words.
+      </AppWords>
+    );
+  } else if (origin === null) {
     body = (
       <AppWords words={words}>
         This openarity does not show apps, so this is what the tool said in words.
@@ -122,8 +157,7 @@ export function AppView({ app, calls, apps }: { app: ShownApp; calls: AppCalled[
     body =
       page.error instanceof ApiError && page.error.status === 404 ? (
         <AppWords words={words}>
-          {app.server}'s apps are off, or this screen is no longer kept, so this is what its tool
-          said in words.
+          {appOffText(app.server)}
           {apps.canTurnOn ? (
             <>
               {" "}
@@ -147,7 +181,7 @@ export function AppView({ app, calls, apps }: { app: ShownApp; calls: AppCalled[
         app={app}
         calls={calls}
         apps={apps}
-        origin={apps.origin}
+        origin={origin}
         html={page.data.html}
         csp={csp}
         domains={domains}
@@ -166,6 +200,16 @@ export function AppView({ app, calls, apps }: { app: ShownApp; calls: AppCalled[
   );
 }
 
+/** Why a screen whose page the brain does not have is the tool's words. */
+export function appOffText(server: string): string {
+  return `${server}'s apps are off, or this screen is no longer kept, so this is what its tool said in words.`;
+}
+
+/** Why a screen that did not open is the tool's words. */
+export function notOpenedText(tool: string): string {
+  return `${tool} did not open: the apps' address did not answer.`;
+}
+
 /** A tool's screen where this page shows none: its words, under its name. */
 export function AppInWords({ app }: { app: ShownApp }) {
   return (
@@ -177,7 +221,12 @@ export function AppInWords({ app }: { app: ShownApp }) {
   );
 }
 
-/** The page, loaded: the frame, its bridge, and what the app asks the person. */
+/**
+ * The page, loaded: the frame, its bridge, and what the app asks the person.
+ * Each frame (a first load, or another try) has a bridge of its own, made
+ * when the frame is and ended with it: told to tear down, its calls stopped,
+ * and what it was asking the person answered no.
+ */
 function Framed({
   app,
   calls,
@@ -190,7 +239,7 @@ function Framed({
 }: {
   app: ShownApp;
   calls: AppCalled[];
-  apps: Apps;
+  apps: AppAccess;
   origin: string;
   html: string;
   csp: AppCSP | null;
@@ -200,19 +249,18 @@ function Framed({
   const frame = useRef<HTMLIFrameElement>(null);
   const figure = useRef<HTMLElement>(null);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
+  const host = useRef<AppHost | null>(null);
   const [height, setHeight] = useState(() => heights.get(app.page) ?? FIRST_HEIGHT);
   const [mode, setMode] = useState<DisplayMode>("inline");
   const [opened, setOpened] = useState(false);
   const [failed, setFailed] = useState(false);
   // Each try is a frame of its own: a new key loads the proxy again.
   const [attempt, setAttempt] = useState(0);
-  const [asking, setAsking] = useState<Asking | null>(null);
-  const [link, setLink] = useState<{ url: string; answer: (open: boolean) => void } | null>(null);
-  // One question to the person at a time: calls wait their turn here.
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const questions = useQuestions();
+  const { askCall, askSay, askLink, clear } = questions;
   const sending = useRef(false);
 
-  // What the handlers read, kept current without rebuilding the bridge.
+  // What the handlers read, kept current without making the bridge again.
   const latest = useRef({ apps, app, mode });
   latest.current = { apps, app, mode };
 
@@ -220,7 +268,7 @@ function Framed({
     (m: DisplayMode): HostContext => ({
       theme: document.documentElement.classList.contains("dark") ? "dark" : "light",
       displayMode: m,
-      availableDisplayModes: ["inline", "fullscreen"],
+      availableDisplayModes: APP_DISPLAY_MODES,
       containerDimensions: {
         maxHeight: m === "fullscreen" ? window.innerHeight : MAX_HEIGHT,
         width: figure.current?.clientWidth ?? 0,
@@ -229,112 +277,107 @@ function Framed({
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       platform: "web",
       toolInfo: {
-        id: app.toolCallId,
-        tool: { name: app.tool, inputSchema: { type: "object" } },
+        id: latest.current.app.toolCallId,
+        tool: { name: latest.current.app.tool, inputSchema: { type: "object" } },
       },
     }),
-    [app.toolCallId, app.tool],
-  );
-
-  const ask = useCallback(
-    (tool: string, args: Record<string, unknown>) =>
-      new Promise<Consent | null>((resolve) => {
-        const turn = queue.current.then(
-          () =>
-            new Promise<void>((done) => {
-              setAsking({
-                tool,
-                args,
-                answer: (c) => {
-                  setAsking(null);
-                  resolve(c);
-                  done();
-                },
-              });
-            }),
-        );
-        queue.current = turn;
-      }),
     [],
   );
 
-  // A new frame is a new app: the bridge starts again with it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt names the frame the bridge talks to
-  const host = useMemo(
-    () =>
-      new AppHost(
-        (m) => frame.current?.contentWindow?.postMessage(m, origin),
-        {
-          page: () => html,
-          toolInput: () => latest.current.app.input,
-          toolResult: () => latest.current.app.result,
-          callTool: (name, args) => callFor(latest.current, name, args, ask),
-          message: async (text) => {
-            const { apps } = latest.current;
-            if (!apps.known || !apps.mine || sending.current) return false;
-            sending.current = true;
-            try {
-              await apps.send(text);
-              return true;
-            } catch {
-              return false;
-            } finally {
-              sending.current = false;
-            }
-          },
-          openLink: (url) =>
-            new Promise<boolean>((resolve) => {
-              setLink({ url, answer: resolve });
-            }),
-          resize: (h) => {
-            const next = Math.max(48, Math.min(Math.ceil(h), MAX_HEIGHT));
-            heights.set(app.page, next);
-            setHeight(next);
-          },
-          displayMode: (m) => {
-            setMode(m);
-            return m;
-          },
+  // The frame's bridge, for as long as that frame is there. A layout effect,
+  // so that when the whole app goes its teardown reaches the frame before the
+  // frame is taken out; another try and a frame that did not open say it first.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt and failed name the frame the bridge talks to
+  useLayoutEffect(() => {
+    const win = frame.current?.contentWindow ?? null;
+    if (win === null) return;
+    const stop = new AbortController();
+    const h = new AppHost(
+      (m) => {
+        // A frame already gone takes nothing.
+        try {
+          win.postMessage(m, origin);
+        } catch {}
+      },
+      {
+        page: () => {
+          setOpened(true);
+          return html;
         },
-        context("inline"),
-      ),
-    [origin, html, app.page, ask, context, attempt],
-  );
-
-  // The frame's messages, and nobody else's: its window, from the apps origin.
-  useEffect(() => {
+        toolInput: () => latest.current.app.input,
+        toolResult: () => latest.current.app.result,
+        callTool: (name, args) => callFor(latest.current, name, args, askCall, stop.signal),
+        message: async (text) => {
+          if (!mayAct(latest.current.apps) || sending.current) return false;
+          sending.current = true;
+          try {
+            if (!(await askSay(text))) return false;
+            // Asked a while: still theirs, and still here, to send.
+            if (stop.signal.aborted || !mayAct(latest.current.apps)) return false;
+            await latest.current.apps.send(text);
+            return true;
+          } catch {
+            return false;
+          } finally {
+            sending.current = false;
+          }
+        },
+        openLink: async (url) => {
+          if (!mayAct(latest.current.apps)) return false;
+          const open = await askLink(url);
+          if (open && !stop.signal.aborted) window.open(url, "_blank", "noopener,noreferrer");
+          return open;
+        },
+        resize: (px) => {
+          const next = Math.max(MIN_HEIGHT, Math.min(Math.ceil(px), MAX_HEIGHT));
+          rememberHeight(latest.current.app.page, next);
+          setHeight(next);
+        },
+        inline: () => setMode("inline"),
+      },
+      context(latest.current.mode),
+    );
+    host.current = h;
+    // The frame's messages, and nobody else's: its window, from the apps origin.
     const onMessage = (e: MessageEvent) => {
-      if (e.source === null || e.source !== frame.current?.contentWindow || e.origin !== origin) {
-        return;
-      }
-      const m = e.data as { method?: unknown } | null;
-      if (
-        m !== null &&
-        typeof m === "object" &&
-        m.method === "ui/notifications/sandbox-proxy-ready"
-      ) {
-        setOpened(true);
-      }
-      host.receive(e.data);
+      if (e.source === null || e.source !== win || e.origin !== origin) return;
+      h.receive(e.data);
     };
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
-      host.teardown();
+      h.teardown();
+      stop.abort();
+      clear();
+      if (host.current === h) host.current = null;
     };
-  }, [host, origin]);
+  }, [origin, html, attempt, failed, askCall, askSay, askLink, clear, context]);
 
-  // A proxy that never says it is ready did not open.
+  // A proxy that never says it is ready did not open: for each frame, its own
+  // wait, started again when another try clears the failure.
   useEffect(() => {
-    if (opened) return;
-    const t = window.setTimeout(() => setFailed(true), OPEN_WITHIN);
+    if (opened || failed) return;
+    const t = window.setTimeout(() => {
+      host.current?.teardown();
+      setFailed(true);
+      // The way out of full screen goes with the frame.
+      setMode("inline");
+    }, OPEN_WITHIN);
     return () => window.clearTimeout(t);
-  }, [opened]);
+  }, [opened, failed]);
+
+  // A question for the person is drawn under the frame: full screen gives way to it.
+  useEffect(() => {
+    if (questions.shown !== null) setMode("inline");
+  }, [questions.shown]);
 
   // Where it is drawn changes: its mode, the theme, the width.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt and failed name the bridge to tell
   useEffect(() => {
-    host.contextChanged(context(mode));
-    const tell = () => host.contextChanged(context(latest.current.mode));
+    const h = host.current;
+    if (h === null) return;
+    h.contextChanged(context(mode));
+    const tell = () => h.contextChanged(context(latest.current.mode));
     const theme = new MutationObserver(tell);
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     let frameId = 0;
@@ -348,7 +391,7 @@ function Framed({
       width.disconnect();
       cancelAnimationFrame(frameId);
     };
-  }, [host, context, mode]);
+  }, [context, mode, attempt, failed]);
 
   // Full screen ends with Escape, and focus goes back to where it began.
   useEffect(() => {
@@ -364,12 +407,14 @@ function Framed({
   }, [mode]);
 
   const retry = () => {
+    host.current?.teardown();
     setFailed(false);
     setOpened(false);
     setAttempt((a) => a + 1);
   };
 
   const full = mode === "fullscreen";
+  const asking = questions.shown;
   return (
     <div className="space-y-2">
       <AppFigure
@@ -380,21 +425,10 @@ function Framed({
         fullscreen={full}
         fullscreenButton={fullscreenButton}
         onFullscreen={failed ? undefined : () => setMode(full ? "inline" : "fullscreen")}
-        footer={
-          apps.known && !apps.mine ? (
-            <>
-              You can look. Only {apps.owner ?? "the conversation's person"} can use it: what it
-              asks to do from here is refused.
-            </>
-          ) : null
-        }
+        footer={apps.known && !apps.mine && apps.why !== "" ? apps.why : null}
       >
         {failed ? (
-          <AppFailed
-            reason={`${app.tool} did not open: the apps' address did not answer.`}
-            words={words}
-            onRetry={retry}
-          />
+          <AppFailed reason={notOpenedText(app.tool)} words={words} onRetry={retry} />
         ) : (
           <div className="relative" style={full ? { flex: 1 } : { height }}>
             <iframe
@@ -417,64 +451,89 @@ function Framed({
           </div>
         )}
       </AppFigure>
-      {asking ? (
+      {asking?.kind === "call" ? (
         <AppConsent
+          key={asking.id}
           name={app.tool}
           server={app.server}
           tool={asking.tool}
           args={asking.args}
-          onAnswer={asking.answer}
+          onAnswer={questions.answerCall}
         />
+      ) : asking?.kind === "say" ? (
+        <AppSay key={asking.id} name={app.tool} text={asking.text} onAnswer={questions.answerSay} />
       ) : null}
       <AppCalls calls={calls} />
       <OpenLink
-        link={link?.url ?? null}
-        onAnswer={(open) => {
-          if (open && link) window.open(link.url, "_blank", "noopener,noreferrer");
-          link?.answer(open);
-          setLink(null);
-        }}
+        link={questions.link}
+        name={app.tool}
+        server={app.server}
+        onAnswer={questions.answerLink}
       />
     </div>
   );
+}
+
+/** The reader may act through the app: known, and theirs. */
+function mayAct(apps: AppAccess): boolean {
+  return apps.known && apps.mine;
+}
+
+/** Waits a number of seconds, or until stopped. */
+function pause(seconds: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(done, seconds * 1000);
+    function done() {
+      clearTimeout(t);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done);
+  });
 }
 
 /**
  * A tool the app asked for, made for the person: asked about first when the
  * brain wants their yes, waited for while it paces the conversation, and
  * refused with why otherwise. The app hears a refusal as an error result.
+ * Stopped with its frame: nothing is sent for an app that is gone.
  */
 async function callFor(
-  { apps, app }: { apps: Apps; app: ShownApp },
+  { apps, app }: { apps: AppAccess; app: ShownApp },
   name: string,
   args: Record<string, unknown>,
-  ask: (tool: string, args: Record<string, unknown>) => Promise<Consent | null>,
+  ask: (tool: string, args: Record<string, unknown>) => Promise<CallAnswer>,
+  signal: AbortSignal,
 ): Promise<CallToolResult> {
   if (!apps.known) return errorResult("The dashboard is still checking who you are. Try again.");
-  if (!apps.mine) {
-    return errorResult(
-      `Only ${apps.owner ?? "the conversation's person"} can use this app: calls from here are refused.`,
-    );
-  }
+  if (!apps.mine) return errorResult(apps.why || "Calls from here are refused.");
+  const gone = () => errorResult("The app was closed.");
   let consent: Consent | undefined;
-  for (let tries = 0; ; tries++) {
+  for (let paced = 0; ; ) {
+    if (signal.aborted) return gone();
     try {
-      return await callSessionApp(apps.teamId, apps.sessionId, app.ref, {
-        name,
-        arguments: args,
-        ...(consent ? { consent } : {}),
-      });
+      return await callSessionApp(
+        apps.teamId,
+        apps.sessionId,
+        app.ref,
+        { name, arguments: args, ...(consent ? { consent } : {}) },
+        signal,
+      );
     } catch (err) {
-      if (!(err instanceof ApiError)) throw err;
-      if (err.status === 409 && err.message === "consent_required" && consent === undefined) {
-        const yes = await ask(name, args);
-        if (yes === null) return errorResult("You did not allow this call.");
-        consent = yes;
+      if (signal.aborted) return gone();
+      if (!(err instanceof ApiError)) return errorResult("The call did not reach openarity.");
+      if (err.status === 409 && err.message === CONSENT_REQUIRED) {
+        // Asked once a call: a yes the brain still wants again is not asked twice.
+        if (consent !== undefined) return errorResult("The call still needs your yes.");
+        const answer = await ask(name, args);
+        if (answer === "busy") return errorResult("Too many questions are waiting. Try again.");
+        if (answer === "no") return errorResult("You did not allow this call.");
+        consent = answer;
         continue;
       }
-      if (err.status === 429 && tries < PACED_TRIES) {
-        const wait = Math.min(err.retryAfter ?? 1, LONGEST_WAIT);
-        await new Promise((r) => setTimeout(r, wait * 1000));
+      if (err.status === 429 && paced < PACED_TRIES) {
+        paced++;
+        await pause(Math.min(err.retryAfter ?? 1, LONGEST_WAIT), signal);
         continue;
       }
       return errorResult(err.message);
@@ -506,10 +565,11 @@ export function AppFigure({
 }) {
   const [about, setAbout] = useState(false);
   const aboutId = useId();
+  const captionId = useId();
   return (
     <figure
       ref={ref}
-      aria-label={`${name}, an app from ${server}`}
+      aria-labelledby={captionId}
       data-app={name}
       className={cn(
         "m-0 flex flex-col overflow-hidden bg-background shadow-[inset_0_0_0_1px_var(--sheet-edge)]",
@@ -518,14 +578,15 @@ export function AppFigure({
     >
       <div className="flex min-h-10 items-center gap-2 bg-card py-1 pr-1 pl-3 text-xs text-muted-foreground">
         <AppWindow aria-hidden className="size-4 shrink-0 text-foreground" />
-        <figcaption className="min-w-0 truncate text-sm font-medium text-foreground">
-          {name}
+        <figcaption id={captionId} className="flex min-w-0 items-baseline gap-2">
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">{name}</span>{" "}
+          <span className="min-w-0 truncate">from {server}</span>
         </figcaption>
-        <span className="min-w-0 truncate">from {server}</span>
         <span className="ml-auto flex shrink-0 items-center">
           <Button
             variant="ghost"
             size="icon"
+            className="max-sm:size-11"
             aria-label="What this app may reach"
             aria-expanded={about}
             aria-controls={aboutId}
@@ -538,6 +599,7 @@ export function AppFigure({
               ref={fullscreenButton}
               variant="ghost"
               size="icon"
+              className="max-sm:size-11"
               aria-label={fullscreen ? "Leave full screen" : "Open full screen"}
               onClick={onFullscreen}
             >
@@ -620,7 +682,10 @@ export function AppFailed({
   onRetry: () => void;
 }) {
   return (
-    <div className="space-y-2.5 bg-[color-mix(in_oklch,var(--destructive)_8%,var(--background))] p-4 text-sm">
+    <div
+      role="alert"
+      className="space-y-2.5 bg-[color-mix(in_oklch,var(--destructive)_8%,var(--background))] p-4 text-sm"
+    >
       <p className="m-0 flex gap-1.5 text-destructive">
         <X aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span className="min-w-0 break-words">{reason}</span>
@@ -635,99 +700,6 @@ export function AppFailed({
         Try again
       </Button>
     </div>
-  );
-}
-
-/** How many of a call's arguments are listed before the rest are counted. */
-const SHOWN_ARGS = 6;
-/** How much of one argument is shown. */
-const ARG_CHARS = 160;
-
-/**
- * The person's yes to the app's first call of a tool. Asked by the dashboard,
- * in its own words: the app names the tool and its arguments, nothing more.
- */
-export function AppConsent({
-  name,
-  server,
-  tool,
-  args,
-  onAnswer,
-}: {
-  name: string;
-  server: string;
-  tool: string;
-  args: Record<string, unknown>;
-  onAnswer: (c: Consent | null) => void;
-}) {
-  const [always, setAlways] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const titleId = useId();
-  // The question is news: it is read, and focus waits on it rather than on a button.
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-  const entries = Object.entries(args);
-  return (
-    <section
-      aria-labelledby={titleId}
-      data-consent={tool}
-      className="max-w-[75ch] space-y-2.5 rounded-lg bg-card px-4 py-3 text-sm"
-    >
-      <h3
-        id={titleId}
-        ref={heading}
-        tabIndex={-1}
-        className="m-0 flex items-center gap-2 text-sm font-medium outline-none"
-      >
-        <ShieldAlert aria-hidden className="size-4 shrink-0 text-waiting" />
-        {name} wants to call a tool
-      </h3>
-      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
-        <dt className="text-muted-foreground">Tool</dt>
-        <dd className="m-0 break-all font-mono">
-          {server} · {tool}
-        </dd>
-        {entries.slice(0, SHOWN_ARGS).map(([k, v]) => (
-          <ArgRow key={k} name={k} value={v} />
-        ))}
-      </dl>
-      {entries.length > SHOWN_ARGS ? (
-        <p className="m-0 text-xs text-muted-foreground">and {entries.length - SHOWN_ARGS} more</p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={() => onAnswer(always ? "conversation" : "once")}>
-          <Check aria-hidden />
-          Allow
-        </Button>
-        <Button variant="outline" onClick={() => onAnswer(null)}>
-          Don't allow
-        </Button>
-        <label className="flex min-h-9 items-center gap-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={always}
-            onChange={(e) => setAlways(e.target.checked)}
-            className="size-4 accent-[var(--primary)]"
-          />
-          Allow its {tool} calls for the rest of this conversation
-        </label>
-      </div>
-    </section>
-  );
-}
-
-function ArgRow({ name, value }: { name: string; value: unknown }) {
-  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
-  return (
-    <>
-      <dt className="truncate text-muted-foreground" title={name}>
-        {name}
-      </dt>
-      <dd className="m-0 break-words font-mono">
-        {text.length > ARG_CHARS ? `${text.slice(0, ARG_CHARS)}…` : text}
-      </dd>
-    </>
   );
 }
 
@@ -756,31 +728,5 @@ export function AppCalls({ calls }: { calls: AppCalled[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/** A link the app asked to open, shown before it is. */
-function OpenLink({ link, onAnswer }: { link: string | null; onAnswer: (open: boolean) => void }) {
-  return (
-    <Dialog
-      open={link !== null}
-      onOpenChange={(open) => {
-        if (!open) onAnswer(false);
-      }}
-    >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Open this link?</DialogTitle>
-          <DialogDescription>The app asked to open it in a new tab.</DialogDescription>
-        </DialogHeader>
-        <p className="m-0 break-all rounded-lg bg-card px-3 py-2 font-mono text-xs">{link}</p>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onAnswer(false)}>
-            Cancel
-          </Button>
-          <Button onClick={() => onAnswer(true)}>Open</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
