@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/keys"
 )
 
 // NotTeamsAgent refuses an agent_id the team has no agent of: another
@@ -32,5 +33,16 @@ func RequireTeamAgent(w http.ResponseWriter, r *http.Request, logger *slog.Logge
 		http.Error(w, NotTeamsAgent, http.StatusBadRequest)
 		return false
 	}
+	return true
+}
+
+// AgentKeyRefused answers a write whose agent its key refused (one deleted
+// or moved since it was checked) as the check would have, 400 with
+// NotTeamsAgent, and says whether it did.
+func AgentKeyRefused(w http.ResponseWriter, err error) bool {
+	if !keys.IsAgentKey(err) {
+		return false
+	}
+	http.Error(w, NotTeamsAgent, http.StatusBadRequest)
 	return true
 }

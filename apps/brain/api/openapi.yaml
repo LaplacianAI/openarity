@@ -1394,8 +1394,8 @@ paths:
         conversation on another channel is written in on that channel.
 
         With no run working in the conversation, the agent it was started
-        with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-        its next step: `steered` says so, and `run_id` is that run. Either
+        with (or the builder) starts on it. With one working, the message is
+        sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
         way the message is pending until a run takes it, which the session's
         stream reports as `message_consumed`.
 

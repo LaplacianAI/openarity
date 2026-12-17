@@ -70,7 +70,7 @@ export function useSay(teamId: string, writes: Writes, onProgress?: Progress) {
       return said;
     },
     onError: (err) => {
-      if (writes.kind === "start" && "answerer" in writes && NOT_TEAMS_AGENT.test(err.message)) {
+      if ("answerer" in writes && NOT_TEAMS_AGENT.test(err.message)) {
         writes.answerer.forget();
       }
     },

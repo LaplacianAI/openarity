@@ -92,6 +92,17 @@ export function NoAgentLink({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * What stands in for a picker the team's agents keep from being used: with
+ * none, the line saying so and the way to make one; when they could not be
+ * read, the way to ask again; otherwise nothing, and the picker shows.
+ */
+export function agentsBlocked(known: AgentsKnown, none: ReactNode): ReactNode {
+  if (known.state === "none") return <NoAgentLink>{none}</NoAgentLink>;
+  if (known.state === "error") return <AgentsUnread retry={known.retry} />;
+  return null;
+}
+
 /** The brain could not say what agents the team has, and the way to ask again. */
 export function AgentsUnread({ retry }: { retry: () => void }) {
   return (

@@ -9,12 +9,11 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
-import { getTeamSettings } from "@/api";
+import { getAgent, getTeamSettings } from "@/api";
 import {
   AgentPicker,
   type AgentsKnown,
-  AgentsUnread,
-  NoAgentLink,
+  agentsBlocked,
   useAgentsKnown,
 } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
@@ -51,7 +50,16 @@ export function useAnswerer(
     enabled: team !== null && kept === undefined,
   });
   const agents = useAgentsKnown(team);
-  const agent = kept !== undefined ? kept : (settings.data?.hub ?? null);
+  // The name kept is the one it had when chosen: read it as it is now, so a
+  // renamed agent shows its new one.
+  const current = useQuery({
+    queryKey: ["agent", team, kept?.id],
+    queryFn: () => getAgent(team as string, kept?.id as string),
+    enabled: team !== null && Boolean(kept),
+    retry: false,
+  });
+  const named = kept && current.data ? { id: kept.id, name: current.data.name } : kept;
+  const agent = named !== undefined ? named : (settings.data?.hub ?? null);
   const choose = (p: Picked | null) => {
     if (team !== null) keepAnswerer(team, p);
   };
@@ -84,18 +92,8 @@ export function AnswererField({
   className?: string;
 }) {
   const id = useId();
-  const known = answerer.agents;
-  if (known.state === "none" || known.state === "error") {
-    return (
-      <p className={cn("text-xs text-muted-foreground", className)}>
-        {known.state === "none" ? (
-          <NoAgentLink>No agent can answer yet: this team has none.</NoAgentLink>
-        ) : (
-          <AgentsUnread retry={known.retry} />
-        )}
-      </p>
-    );
-  }
+  const blocked = agentsBlocked(answerer.agents, "No agent can answer yet: this team has none.");
+  if (blocked) return <p className={cn("text-xs text-muted-foreground", className)}>{blocked}</p>;
   return (
     <div className={cn("flex min-w-0 items-center gap-2", className)}>
       <span id={`${id}-label`} className="shrink-0 text-xs text-muted-foreground">

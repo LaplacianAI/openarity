@@ -41,7 +41,9 @@ type fakeStore struct {
 	sessions []db.Session
 	messages []db.Message
 
-	channelErr    error
+	channelErr error
+	// messageErr fails GetMessageByExternalID alone.
+	messageErr    error
 	sessionErr    error
 	listErr       error
 	firstAskedErr error
@@ -170,6 +172,9 @@ func (f *fakeStore) DashboardChannel(_ context.Context, teamID uuid.UUID) (db.Ch
 }
 
 func (f *fakeStore) GetMessageByExternalID(_ context.Context, arg db.GetMessageByExternalIDParams) (db.Message, error) {
+	if f.messageErr != nil {
+		return db.Message{}, f.messageErr
+	}
 	for _, m := range f.messages {
 		if m.ChannelID == arg.ChannelID && m.ExternalID == arg.ExternalID {
 			return m, nil

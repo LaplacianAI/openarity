@@ -167,6 +167,34 @@ describe("asking the team from Home", () => {
     ).toBeNull();
   });
 
+  // The name kept is the one it had when chosen; a rename since shows.
+  it("shows the agent chosen by the name it has now", async () => {
+    window.localStorage.setItem(
+      `openarity:answerer:${TEAM}`,
+      JSON.stringify({ id: TRIAGE.id, name: "triage-old" }),
+    );
+    brain({
+      ...team(["run:write"]),
+      "GET /teams/{id}/settings": { body: { hub: LEAD } },
+      "GET /teams/{id}/agents": { body: { items: [LEAD, TRIAGE] } },
+      "GET /teams/{id}/agents/{agentID}": { body: { ...TRIAGE, name: "triage-desk" } },
+      "GET /teams/{id}/summary": {
+        body: {
+          runs_24h: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+          sessions: 0,
+          waiting_senders: null,
+          servers_failing: 0,
+        },
+      },
+      "GET /teams/{id}/runs": { body: { items: [] } },
+    });
+    showAt("/ui/", [["/ui/", HomeRoute]]);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /answered by/i })).toHaveTextContent("triage-desk"),
+    );
+  });
+
   it("sends on Ctrl+Enter, and Enter alone is a new line", async () => {
     const { seen, router } = home(["run:write"]);
     const box = await screen.findByRole("textbox", { name: "Ask the team" });

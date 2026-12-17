@@ -19,7 +19,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
@@ -68,9 +67,13 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a choice answers a surface in a conversation already begun", http.StatusBadRequest)
 		return
 	}
+	ch, ok := h.dashboardChannel(w, r, teamID)
+	if !ok {
+		return
+	}
 	// A retry of a start already stored is that start, answered with what
 	// was stored, even when the agent it named has been deleted since.
-	if h.startedBefore(w, r, teamID, req.Key) {
+	if done := h.startedBefore(w, r, ch.ID, req.Key); done {
 		return
 	}
 	if !h.answerable(w, r, teamID, req) {
@@ -78,23 +81,34 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	// Named by the caller and their key, so a retry of the same start finds
 	// the conversation it began rather than beginning another.
-	h.say(w, r, teamID, u.ID.String()+":"+req.Key, req, http.StatusCreated)
+	h.say(w, r, ch, u.ID.String()+":"+req.Key, req, http.StatusCreated)
+}
+
+// dashboardChannel is the team's dashboard channel, which every
+// conversation started or written in here is on.
+func (h *handler) dashboardChannel(w http.ResponseWriter, r *http.Request, teamID uuid.UUID) (db.Channel, bool) {
+	ch, err := h.store.DashboardChannel(r.Context(), teamID)
+	if err != nil {
+		api.Fail(w, h.logger, api.Caller(r), "failed to read the dashboard channel", err)
+		return db.Channel{}, false
+	}
+	return ch, true
 }
 
 // startedBefore is whether the caller's start with this key was stored
-// before, answering it 200 with what was stored when it was.
-func (h *handler) startedBefore(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, key string) bool {
+// before, answering it 200 with what was stored when it was; a failure to
+// read is answered as one, so a retry is never refused for a fault of ours.
+func (h *handler) startedBefore(w http.ResponseWriter, r *http.Request, channelID uuid.UUID, key string) bool {
 	u := api.Caller(r)
-	ch, err := h.store.DashboardChannel(r.Context(), teamID)
-	if err != nil {
-		// Read again by say, which answers for it.
-		return false
-	}
 	m, err := h.store.GetMessageByExternalID(r.Context(), db.GetMessageByExternalIDParams{
-		ChannelID: ch.ID, ExternalID: u.ID.String() + ":" + key,
+		ChannelID: channelID, ExternalID: u.ID.String() + ":" + key,
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return false
+	case err != nil:
+		api.Fail(w, h.logger, u, "failed to read the start sent before", err)
+		return true
 	}
 	api.WriteJSON(w, h.logger, http.StatusOK, said{SessionID: m.SessionID, MessageID: m.ID})
 	return true
@@ -140,19 +154,19 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "who answers is chosen when a conversation starts; this one is answered by whom it began with", http.StatusBadRequest)
 		return
 	}
-	h.say(w, r, teamID, *session.ProviderRef, req, http.StatusAccepted)
+	ch, ok := h.dashboardChannel(w, r, teamID)
+	if !ok {
+		return
+	}
+	h.say(w, r, ch, *session.ProviderRef, req, http.StatusAccepted)
 }
 
 // say delivers what the caller said to the conversation ref names on the
 // team's dashboard channel, and answers what became of it. A key sent before
 // is the same message again: it is answered with what was stored, 200.
-func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, ref string, req sayRequest, created int) {
+func (h *handler) say(w http.ResponseWriter, r *http.Request, ch db.Channel, ref string, req sayRequest, created int) {
 	u := api.Caller(r)
-	ch, err := h.store.DashboardChannel(r.Context(), teamID)
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read the dashboard channel", err)
-		return
-	}
+	teamID := ch.TeamID
 	// A key is the caller's: scoped to them, one person's key never collides
 	// with another's message.
 	external := u.ID.String() + ":" + req.Key
@@ -179,8 +193,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 	}
 	// The agent deleted, or moved, between the check and the conversation's
 	// insert: refused as one the team does not have, as the check would.
-	if store.IsAgentKey(err) {
-		http.Error(w, api.NotTeamsAgent, http.StatusBadRequest)
+	if api.AgentKeyRefused(w, err) {
 		return
 	}
 	if err != nil {

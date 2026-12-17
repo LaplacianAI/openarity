@@ -9323,8 +9323,8 @@ type ClientInterface interface {
 	// conversation on another channel is written in on that channel.
 	//
 	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
+	// with (or the builder) starts on it. With one working, the message is
+	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 	// way the message is pending until a run takes it, which the session's
 	// stream reports as `message_consumed`.
 	//
@@ -9354,8 +9354,8 @@ type ClientInterface interface {
 	// conversation on another channel is written in on that channel.
 	//
 	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
+	// with (or the builder) starts on it. With one working, the message is
+	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 	// way the message is pending until a run takes it, which the session's
 	// stream reports as `message_consumed`.
 	//
@@ -13563,8 +13563,8 @@ func (c *Client) ListSessionMessages(ctx context.Context, id TeamID, sessionID o
 // conversation on another channel is written in on that channel.
 //
 // With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
+// with (or the builder) starts on it. With one working, the message is
+// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 // way the message is pending until a run takes it, which the session's
 // stream reports as `message_consumed`.
 //
@@ -13604,8 +13604,8 @@ func (c *Client) SendSessionMessageWithBody(ctx context.Context, id TeamID, sess
 // conversation on another channel is written in on that channel.
 //
 // With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
+// with (or the builder) starts on it. With one working, the message is
+// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 // way the message is pending until a run takes it, which the session's
 // stream reports as `message_consumed`.
 //
@@ -24141,8 +24141,8 @@ type ClientWithResponsesInterface interface {
 	// conversation on another channel is written in on that channel.
 	//
 	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
+	// with (or the builder) starts on it. With one working, the message is
+	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 	// way the message is pending until a run takes it, which the session's
 	// stream reports as `message_consumed`.
 	//
@@ -24172,8 +24172,8 @@ type ClientWithResponsesInterface interface {
 	// conversation on another channel is written in on that channel.
 	//
 	// With no run working in the conversation, the agent it was started
-	// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
+	// with (or the builder) starts on it. With one working, the message is
+	// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 	// way the message is pending until a run takes it, which the session's
 	// stream reports as `message_consumed`.
 	//
@@ -34405,8 +34405,8 @@ func (c *ClientWithResponses) ListSessionMessagesWithResponse(ctx context.Contex
 // conversation on another channel is written in on that channel.
 //
 // With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
+// with (or the builder) starts on it. With one working, the message is
+// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 // way the message is pending until a run takes it, which the session's
 // stream reports as `message_consumed`.
 //
@@ -34442,8 +34442,8 @@ func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context
 // conversation on another channel is written in on that channel.
 //
 // With no run working in the conversation, the agent it was started
-// with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
+// with (or the builder) starts on it. With one working, the message is
+// sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
 // way the message is pending until a run takes it, which the session's
 // stream reports as `message_consumed`.
 //
