@@ -30,18 +30,23 @@ import {
 } from "@/components/app-chrome";
 import { AppConsent, AppRefused, AppSay, OpenLink } from "@/components/app-questions";
 import { type DisplayMode, domainsOf, proxyURL, wordsOf } from "@/lib/app-bridge";
-import { FIRST_HEIGHT, HEIGHTS_KEPT, MAX_HEIGHT, MIN_HEIGHT, OPEN_WITHIN } from "@/lib/app-limits";
-import { type QuestionQueue, useQuestions } from "@/lib/app-questions";
+import {
+  FIRST_HEIGHT,
+  HEIGHTS_KEPT,
+  MAX_HEIGHT,
+  MIN_HEIGHT,
+  OPEN_WITHIN_MS,
+} from "@/lib/app-limits";
+import { type QuestionQueue, type Shown, useQuestions } from "@/lib/app-questions";
 import type { AppCalled, ShownApp } from "@/lib/session-stream";
 import {
   type AppAccess,
   type FrameEvents,
+  type FrameState,
   hostContext,
-  type Now,
   useAppBridge,
 } from "@/lib/use-app-bridge";
-
-export type { AppAccess } from "@/lib/use-app-bridge";
+import { useFullscreen } from "@/lib/use-fullscreen";
 
 /** Each page's last height, so a page drawn again does not jump. */
 const heights = new Map<string, number>();
@@ -200,30 +205,7 @@ function Framed({
   // A frame that did not open ends full screen; a question is drawn inside it.
   const full = mode === "fullscreen" && failed === false;
 
-  // Full screen ends with Escape, heard first, unless another layer is open
-  // over it (the link dialog, the palette, a menu): that Escape is theirs.
-  // Nothing behind it scrolls. Focus goes back to the button that opened it.
-  useEffect(() => {
-    if (!full) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || layerOver(figure.current)) return;
-      setMode("inline");
-    };
-    document.addEventListener("keydown", onKey, { capture: true });
-    const held = [
-      document.body,
-      ...document.querySelectorAll<HTMLElement>("main, [data-scroller]"),
-    ];
-    const before = held.map((el) => el.style.overflow);
-    for (const el of held) el.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey, { capture: true });
-      held.forEach((el, i) => {
-        el.style.overflow = before[i] ?? "";
-      });
-      fullscreenRef.current?.focus();
-    };
-  }, [full]);
+  useFullscreen({ full, over: figure, opener: fullscreenRef, onLeave: () => setMode("inline") });
 
   // A question answered takes its focus with it: back to the app, where the
   // person was working, rather than to the page.
@@ -325,15 +307,6 @@ function Framed({
   );
 }
 
-/** Whether another layer (a dialog, a menu, a popover) is open over the page, outside this app. */
-function layerOver(figure: HTMLElement | null): boolean {
-  return [
-    ...document.querySelectorAll(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper]',
-    ),
-  ].some((el) => !figure?.contains(el));
-}
-
 /** What the app asks the person, and what it was refused: one place, inline or full screen. */
 function Asked({
   app,
@@ -344,7 +317,7 @@ function Asked({
   onStopWaiting,
 }: {
   app: ShownApp;
-  shown: ReturnType<typeof useQuestions>["shown"];
+  shown: Shown;
   queue: QuestionQueue;
   pinned: boolean;
   pacedCount: number;
@@ -414,14 +387,14 @@ function AppFrame({
   const frame = useRef<HTMLIFrameElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState(false);
-  const latest = useRef<Now>({ app, apps, mode, queue, on });
+  const latest = useRef<FrameState>({ app, apps, mode, queue, on });
   latest.current = { app, apps, mode, queue, on };
   const host = useAppBridge({ frame, area, origin, html, latest, onOpened: setOpened });
 
   // A proxy that never says it is ready did not open.
   useEffect(() => {
     if (opened) return;
-    const t = window.setTimeout(() => latest.current.on.failed(), OPEN_WITHIN);
+    const t = window.setTimeout(() => latest.current.on.failed(), OPEN_WITHIN_MS);
     return () => window.clearTimeout(t);
   }, [opened]);
 

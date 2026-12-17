@@ -5,9 +5,9 @@
  */
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { OPEN_WITHIN } from "@/lib/app-limits";
+import { OPEN_WITHIN_MS } from "@/lib/app-limits";
 import {
   APPS,
   answerTo,
@@ -17,6 +17,7 @@ import {
   callsMade,
   frame,
   HTML,
+  loadSessionPage,
   ME,
   mine,
   page,
@@ -30,6 +31,7 @@ import {
 } from "@/test/app-page";
 import type { Reply } from "@/test/brain";
 
+beforeAll(loadSessionPage);
 afterEach(resetApps);
 
 describe("a tool's own screen", () => {
@@ -413,7 +415,7 @@ describe("where an app is drawn", () => {
     page({ frames: called() });
     const { posted } = await frame();
     await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
-    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN_MS));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "plan_desks did not open: the apps' address did not answer.",
     );
@@ -431,11 +433,11 @@ describe("where an app is drawn", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     page({ frames: called() });
     await frame();
-    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN_MS));
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("status", { name: "Opening plan_desks" })).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN_MS));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 
@@ -559,7 +561,7 @@ describe("what full screen holds, and what a failure leaves", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     page({ frames: called() });
     await frame();
-    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN_MS));
     await screen.findByRole("button", { name: "Try again" });
     expect(document.activeElement).toBe(document.body);
   });

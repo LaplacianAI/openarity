@@ -24,11 +24,11 @@ export const FIRST_HEIGHT = 180;
 export const HEIGHTS_KEPT = 200;
 
 /** How long the proxy has to say it is ready before the app is said not to have opened, in milliseconds. */
-export const OPEN_WITHIN = 10_000;
+export const OPEN_WITHIN_MS = 10_000;
 
 /** How many times a call the brain is pacing is tried again, and the longest wait between, in seconds. */
 export const PACED_TRIES = 8;
-export const LONGEST_WAIT = 30;
+export const LONGEST_WAIT_S = 30;
 
 /**
  * The most of a call, as JSON, the person is asked about. A call bigger than
@@ -45,7 +45,10 @@ export const MOST_WAITING = 3;
  * click meant for the question before, or a double click, does not answer one
  * the person has not read.
  */
-export const READ_FIRST = 300;
+export const READ_FIRST_MS = 300;
 
 /** The most characters of one argument shown at first; the rest is counted, and shown on asking. */
 export const SHOWN_CHARS = 10_000;
+
+/** The most characters of a tool's name shown in a line about it; past them it is cut, with an ellipsis. */
+export const SHOWN_NAME = 128;

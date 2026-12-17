@@ -34,15 +34,19 @@ type Waiting =
   | { kind: "call"; question: Extract<Question, { kind: "call" }>; answer: (a: CallAnswer) => void }
   | { kind: "say"; question: Extract<Question, { kind: "say" }>; answer: (send: boolean) => void };
 
-const NOTHING: Shown = { question: null, link: null, refused: [], tooLarge: [] };
-
 export class QuestionQueue {
   private waiting: Waiting[] = [];
   private refused: string[] = [];
   private tooLarge: string[] = [];
   private link: { url: string; answer: (open: boolean) => void } | null = null;
   private next = 1;
-  private shown: Shown = NOTHING;
+  // Made from the lists themselves, so nothing reads as changed until one does.
+  private shown: Shown = {
+    question: null,
+    link: null,
+    refused: this.refused,
+    tooLarge: this.tooLarge,
+  };
   private readonly listeners = new Set<() => void>();
 
   /** For React: told whenever what is drawn changes. */
@@ -128,8 +132,9 @@ export class QuestionQueue {
     const all = this.waiting;
     const link = this.link;
     this.waiting = [];
-    this.refused = [];
-    this.tooLarge = [];
+    // Kept as they are when already empty: nothing drawn changes, nobody is told.
+    if (this.refused.length > 0) this.refused = [];
+    if (this.tooLarge.length > 0) this.tooLarge = [];
     this.link = null;
     this.changed();
     for (const w of all) {

@@ -11,8 +11,14 @@ import { setToken } from "@/api/token";
 import { forgetHeights } from "@/components/app-view";
 import { brain, feed, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
 
-const { Route } = await import("@/routes/ui.sessions.$sessionId");
-await pageOf(Route);
+type SessionRoute = typeof import("@/routes/ui.sessions.$sessionId")["Route"];
+let Route: SessionRoute | undefined;
+
+/** The session page, loaded once for a file's tests: in its `beforeAll`, not as the file is read. */
+export async function loadSessionPage() {
+  ({ Route } = await import("@/routes/ui.sessions.$sessionId"));
+  await pageOf(Route);
+}
 
 /** What each test leaves behind, taken away. */
 export function resetApps() {
@@ -110,6 +116,7 @@ export function page(opts: {
     },
     ...opts.routes,
   });
+  if (Route === undefined) throw new Error("loadSessionPage first, in beforeAll");
   showAt(`/ui/sessions/${SID}?tab=messages`, [["/ui/sessions/$sessionId", Route]]);
   return { seen, push: f.push };
 }

@@ -70,4 +70,48 @@ describe("QuestionQueue", () => {
     void q.call("a", {});
     expect(told).toBe(1);
   });
+
+  it("tells nobody when a frame with nothing waiting goes", () => {
+    const q = new QuestionQueue();
+    let told = 0;
+    q.subscribe(() => told++);
+    const before = q.snapshot();
+    q.clear();
+    expect(told).toBe(0);
+    expect(q.snapshot()).toBe(before);
+  });
+
+  it("tells a listener that has stopped listening nothing", () => {
+    const q = new QuestionQueue();
+    let told = 0;
+    const stop = q.subscribe(() => told++);
+    stop();
+    void q.call("a", {});
+    expect(told).toBe(0);
+  });
+
+  it("names a tool too large to show once, however often it asks", () => {
+    const q = new QuestionQueue();
+    let told = 0;
+    q.subscribe(() => told++);
+    q.wasTooLarge("b");
+    q.wasTooLarge("b");
+    expect(q.snapshot().tooLarge).toEqual(["b"]);
+    expect(told).toBe(1);
+  });
+
+  it("passes on a yes for the rest of the conversation as it was given", async () => {
+    const q = new QuestionQueue();
+    const call = q.call("a", {});
+    q.answerCall("conversation");
+    expect(await call).toBe("conversation");
+    expect(q.snapshot().refused).toEqual([]);
+  });
+
+  it("takes an answer of the wrong kind as no answer", async () => {
+    const q = new QuestionQueue();
+    void q.say("hi");
+    q.answerCall("once");
+    expect(q.snapshot().question).toMatchObject({ kind: "say" });
+  });
 });

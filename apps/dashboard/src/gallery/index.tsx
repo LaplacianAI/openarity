@@ -18,7 +18,7 @@ import {
   appOffText,
   notOpenedText,
 } from "@/components/app-chrome";
-import { AppConsent, AppRefused, AppSay } from "@/components/app-questions";
+import { AppConsent, AppRefused, AppSay, OpenLink } from "@/components/app-questions";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
@@ -1134,6 +1134,43 @@ const APP_WORDS = "Nine window desks are free on floor 3 on Thursday: 3A to 3G, 
 const APP_DOMAINS = ["https://api.floorplan.test", "https://cdn.floorplan.test"];
 
 /** A tool's own screen in each state it is drawn in; the app's page itself is a stand-in. */
+/** A question drawn anew, its answers held for a moment until it has been read. */
+function AskedAgainDemo() {
+  const [n, setN] = useState(0);
+  return (
+    <div className="space-y-2">
+      <AppConsent
+        key={n}
+        name="plan_desks"
+        server="floorplan"
+        tool="release_desk"
+        args={{ desk: "3G" }}
+        onAnswer={() => {}}
+      />
+      <Button variant="outline" size="sm" onClick={() => setN((x) => x + 1)}>
+        Ask again
+      </Button>
+    </div>
+  );
+}
+
+/** The link an app asks to open, in its dialog. */
+function OpenLinkDemo() {
+  const [link, setLink] = useState<string | null>(null);
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setLink("https://floorplan.example.com/floors/3?date=2026-12-18")}
+      >
+        Show the link question
+      </Button>
+      <OpenLink link={link} name="plan_desks" server="floorplan" onAnswer={() => setLink(null)} />
+    </>
+  );
+}
+
 function AppDemo() {
   return (
     <Grid>
@@ -1304,7 +1341,12 @@ function AppDemo() {
                 name="plan_desks"
                 server="floorplan"
                 tool="reserve_desks"
-                args={{ desks: ["3A", "3B"], date: "2026-12-18" }}
+                args={{
+                  desks: ["3A", "3B"],
+                  date: "2026-12-18",
+                  note: "Window side, near the kitchen. ".repeat(40),
+                }}
+                pinned
                 onAnswer={() => {}}
               />
             }
@@ -1318,6 +1360,12 @@ function AppDemo() {
             </div>
           </AppFigure>
         </div>
+      </State>
+      <State label="Asked again: held until read">
+        <AskedAgainDemo />
+      </State>
+      <State label="Asks before opening a link">
+        <OpenLinkDemo />
       </State>
       <State label="Words with something hidden in them">
         <AppSay

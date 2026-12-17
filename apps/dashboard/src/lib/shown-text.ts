@@ -7,7 +7,9 @@
  * Kept as written: tab and line endings; a whole emoji (Unicode's recommended
  * set, so its joiners, selectors, skin tones, keycaps and flags); and one
  * joiner between two letters of a script written joined (Arabic, Persian,
- * the Indic scripts and their kin), where it is part of the word.
+ * the Indic scripts and their kin), where it is part of the word. A browser
+ * without Unicode's set (no regex `v` flag) keeps fewer: a joined emoji there
+ * shows its joiners marked, rather than let one through that carries words.
  *
  * Marked even where a language uses them, on purpose: left-to-right and
  * right-to-left marks, the soft hyphen, ideographic variation selectors.
@@ -15,21 +17,25 @@
  * the agent gets what they read.
  */
 
+import { SHOWN_NAME } from "@/lib/app-limits";
+
 /** The mark shown, and sent, in place of what would hide. */
 export const MARK = "\u{FFFD}";
 
-/** Anything that would hide, tab and line endings aside: if none, the text is shown as it is. */
-const ANY_HIDDEN = /(?![\t\n\r])[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Zl}\p{Zp}]/u;
-const HIDDEN = /^(?![\t\n\r])[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Zl}\p{Zp}]$/u;
+/** A character that would hide: tab and line endings aside. */
+const HIDDEN_CHAR = String.raw`(?![\t\n\r])[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Zl}\p{Zp}]`;
+/** Anywhere in a text: if none, the text is shown as it is. */
+const ANY_HIDDEN = new RegExp(HIDDEN_CHAR, "u");
+const HIDDEN = new RegExp(`^${HIDDEN_CHAR}$`, "u");
 
 export function shownText(v: string): string {
   if (!ANY_HIDDEN.test(v)) return v;
   const cs = [...v];
-  const emoji = inEmoji(v, cs.length);
+  const kept = inEmoji(v, cs.length);
   let out = "";
   for (let i = 0; i < cs.length; i++) {
     const ch = cs[i] as string;
-    out += HIDDEN.test(ch) && !emoji[i] && !joinsLetters(cs, i) ? MARK : ch;
+    out += HIDDEN.test(ch) && !kept[i] && !joinsLetters(cs, i) ? MARK : ch;
   }
   return out;
 }
@@ -46,17 +52,27 @@ export function shownStart(v: string, most: number): { text: string; more: numbe
     if (c < 0xdc00 || c > 0xdfff) total++;
   }
   if (total <= most) return { text: shownText(v), more: 0 };
-  // Enough of the start to hold `most` characters, however wide.
+  // Enough of the start to hold `most` characters, however wide. Its last
+  // grapheme may run on past it, cut short: it is left out, so no emoji or
+  // flag is split.
   const head = v.slice(0, most * 2);
+  const graphemes = graphemesOf(head);
+  if (head.length < v.length) graphemes.pop();
   let taken = 0;
   let end = 0;
-  for (const g of graphemesOf(head)) {
+  for (const g of graphemes) {
     const n = [...g].length;
     if (taken + n > most) break;
     taken += n;
     end += g.length;
   }
   return { text: shownText(v.slice(0, end)), more: total - taken };
+}
+
+/** A name, such as a tool's, shown in a line of its own words: marked, and cut short past `most` characters. */
+export function shownName(v: string, most = SHOWN_NAME): string {
+  const { text, more } = shownStart(v, most);
+  return more > 0 ? `${text}…` : text;
 }
 
 /** Made when first needed: a browser without Intl.Segmenter still loads the page. */
@@ -89,46 +105,69 @@ function inEmoji(v: string, n: number): boolean[] {
 
 const PICTOGRAPHIC = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u{20E3}/u;
 
-/** The patterns a whole emoji is built from, for a browser without Unicode's own list. */
-const FLAG = String.raw`\p{Regional_Indicator}{2}`;
-const KEYCAP = String.raw`[#*0-9]\u{FE0F}?\u{20E3}`;
+/**
+ * Where a browser has no `v` flag, only the emoji whose hidden parts can be
+ * told apart from their look without Unicode's own list. It fails closed:
+ * joined emoji (a family, a flag with a rainbow, a skin tone joined to a
+ * gender) are drawn there with their joiners marked, as no joiner can be told
+ * from one that carries something.
+ */
+const KEYCAP = String.raw`[#*0-9]\u{FE0F}\u{20E3}`;
 /** England, Scotland and Wales: the only subdivision flags in the recommended set. */
 const SUBDIVISION = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
-/** A pictograph drawn as an emoji: by default, or asked to be; with a skin tone if it has one. */
-const DRAWN = String.raw`(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\u{FE0F})\p{Emoji_Modifier}?`;
-/** Pictographs drawn as emoji, joined: the longest in the recommended set joins seven. */
-const JOINED_EMOJI = String.raw`${DRAWN}(?:\u{200D}${DRAWN}){0,6}`;
-/** One pictograph asked to be drawn as text or as an emoji. */
-const SELECTED = String.raw`\p{Extended_Pictographic}[\u{FE0E}\u{FE0F}]`;
+/** An emoji drawn as text by default, asked to be drawn as an emoji: the selector changes its look. */
+const AS_EMOJI = String.raw`(?![#*0-9])(?!\p{Emoji_Presentation})\p{Emoji}\u{FE0F}`;
 
-let emoji: RegExp | undefined;
+let wholeEmoji: RegExp | undefined;
 const V_FLAG: string = "v";
 
 /**
  * A whole emoji: Unicode's recommended set where the browser knows it (the
- * `v` flag), otherwise the same built from its parts. Joiners between
- * pictographs that do not draw as emoji, such as `©`, are not one.
+ * `v` flag), otherwise the few kinds above. Joiners between pictographs that
+ * do not draw as emoji, such as `©`, are not one.
  */
 function emojiPattern(): RegExp {
-  if (emoji) return emoji;
+  if (wholeEmoji) return wholeEmoji;
   try {
     // Made at run time, not written as a literal: a browser without the `v`
     // flag would fail to read this whole file, rather than only this line.
-    emoji = new RegExp(String.raw`^\p{RGI_Emoji}$`, V_FLAG);
+    wholeEmoji = new RegExp(String.raw`^\p{RGI_Emoji}$`, V_FLAG);
   } catch {
-    emoji = fallbackEmoji();
+    wholeEmoji = fallbackEmoji();
   }
-  return emoji;
+  return wholeEmoji;
 }
 
 /** The pattern used where a browser has no `v` flag; exported for its tests. */
 export function fallbackEmoji(): RegExp {
-  return new RegExp(`^(?:${FLAG}|${KEYCAP}|${SUBDIVISION}|${JOINED_EMOJI}|${SELECTED})$`, "u");
+  return new RegExp(`^(?:${KEYCAP}|${SUBDIVISION}|${AS_EMOJI})$`, "u");
 }
 
+/** Scripts written joined, where a joiner or non-joiner is part of a word. */
+const JOINED_SCRIPTS = [
+  "Arabic",
+  "Syriac",
+  "Nko",
+  "Mongolian",
+  "Devanagari",
+  "Bengali",
+  "Gurmukhi",
+  "Gujarati",
+  "Oriya",
+  "Tamil",
+  "Telugu",
+  "Kannada",
+  "Malayalam",
+  "Sinhala",
+  "Khmer",
+  "Myanmar",
+];
+
 /** A letter or mark of a script written joined, where a joiner or non-joiner is part of the word. */
-const JOINED =
-  /^(?=[\p{L}\p{M}])[\p{scx=Arabic}\p{scx=Syriac}\p{scx=Nko}\p{scx=Mongolian}\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}\p{scx=Khmer}\p{scx=Myanmar}]$/u;
+const JOINED = new RegExp(
+  `^(?=[\\p{L}\\p{M}])[${JOINED_SCRIPTS.map((x) => `\\p{scx=${x}}`).join("")}]$`,
+  "u",
+);
 
 /** A single zero width joiner or non-joiner between two letters of a script written joined. */
 function joinsLetters(cs: string[], i: number): boolean {

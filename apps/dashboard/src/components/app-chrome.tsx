@@ -10,7 +10,7 @@ import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "re
 import { Button } from "@/components/ui/button";
 import { absoluteTime } from "@/lib/format";
 import type { AppCalled } from "@/lib/session-stream";
-import { shownText } from "@/lib/shown-text";
+import { shownName } from "@/lib/shown-text";
 import { cn } from "@/lib/utils";
 
 /** Why a screen whose page the brain does not have is the tool's words. */
@@ -183,7 +183,10 @@ export function AppFigure({
         <div
           className={cn(
             "relative shrink-0 space-y-2 border-t border-rule bg-background p-3 empty:hidden",
-            fullscreen && "relative max-h-[50dvh] overflow-y-auto",
+            // On a short window (a phone on its side) it takes less, so the app keeps
+            // room to be seen; its answers stay pinned in sight either way.
+            fullscreen &&
+              "relative max-h-[50dvh] overflow-y-auto [@media(max-height:480px)]:max-h-[38dvh]",
           )}
         >
           {tray}
@@ -276,7 +279,7 @@ export function AppCalls({ calls }: { calls: AppCalled[] }) {
             <X aria-hidden className="size-3.5 shrink-0 text-destructive" />
           )}
           <span className="min-w-0 truncate">
-            Called <span className="font-mono">{shownText(c.tool)}</span> ·{" "}
+            Called <span className="font-mono">{shownName(c.tool)}</span> ·{" "}
             {c.status === "done" ? "done" : "failed"}
           </span>
           <time dateTime={c.at} className="ml-auto shrink-0">

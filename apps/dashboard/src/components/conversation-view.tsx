@@ -21,7 +21,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
-import { type AppAccess, AppInWords, AppView } from "@/components/app-view";
+import { AppInWords, AppView } from "@/components/app-view";
 import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
@@ -54,6 +54,7 @@ import {
   worked,
 } from "@/lib/session-stream";
 import { parseSurface, writtenSince } from "@/lib/surface";
+import type { AppAccess } from "@/lib/use-app-bridge";
 import { cn } from "@/lib/utils";
 import { runStatusWord, waitingOn, wokenByMessage } from "@/lib/waiting";
 

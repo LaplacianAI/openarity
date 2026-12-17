@@ -17,15 +17,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { Consent } from "@/lib/app-calls";
-import { READ_FIRST, SHOWN_CHARS } from "@/lib/app-limits";
-import { shownStart, shownText } from "@/lib/shown-text";
+import { READ_FIRST_MS, SHOWN_CHARS } from "@/lib/app-limits";
+import { shownName, shownStart, shownText } from "@/lib/shown-text";
 import { cn } from "@/lib/utils";
 
 /** Whether what was just drawn has been on screen long enough for an answer to count. */
 function useReadFirst(): boolean {
   const [read, setRead] = useState(false);
   useEffect(() => {
-    const t = window.setTimeout(() => setRead(true), READ_FIRST);
+    const t = window.setTimeout(() => setRead(true), READ_FIRST_MS);
     return () => window.clearTimeout(t);
   }, []);
   return read;
@@ -40,6 +40,34 @@ const ANSWER = "h-10 aria-disabled:opacity-50 max-sm:h-11 max-sm:text-base";
 
 /** A link-like control in a quiet line: big enough to hit with a pointer, and with a thumb. */
 const QUIET_ACTION = "min-h-8 text-primary underline-offset-2 hover:underline max-sm:min-h-11";
+
+/** An answer that counts only once what it answers has been read: held until then, and said to be. */
+function Answer({
+  read,
+  onPress,
+  variant = "outline",
+  className = ANSWER,
+  children,
+}: {
+  read: boolean;
+  onPress: () => void;
+  variant?: "outline" | "default";
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant={variant}
+      className={className}
+      aria-disabled={!read}
+      onClick={() => {
+        if (read) onPress();
+      }}
+    >
+      {children}
+    </Button>
+  );
+}
 
 /**
  * The frame every question shares: an Ochre mark and a heading that takes
@@ -88,7 +116,9 @@ function QuestionShell({
       <div
         className={cn(
           "flex flex-wrap items-center gap-2",
-          pinned && "sticky bottom-0 -mx-4 -mb-3 bg-card px-4 pt-2 pb-3",
+          // Sticky edges are measured inside the scroller's padding: -bottom-3
+          // takes it to the very foot, so nothing scrolls past underneath.
+          pinned && "sticky -bottom-3 -mx-4 -mb-3 bg-card px-4 pt-2 pb-3",
         )}
       >
         {answers(read)}
@@ -119,7 +149,7 @@ export function AppConsent({
 }) {
   const [always, setAlways] = useState(false);
   const box = useRef<HTMLDListElement>(null);
-  const toolShown = useMemo(() => shownText(tool), [tool]);
+  const toolShown = useMemo(() => shownName(tool), [tool]);
   const entries = Object.entries(args);
   return (
     <QuestionShell
@@ -129,27 +159,13 @@ export function AppConsent({
       pinned={pinned}
       answers={(read) => (
         <>
-          <Button
-            variant="outline"
-            className={ANSWER}
-            aria-disabled={!read}
-            onClick={() => {
-              if (read) onAnswer(always ? "conversation" : "once");
-            }}
-          >
+          <Answer read={read} onPress={() => onAnswer(always ? "conversation" : "once")}>
             <Check aria-hidden />
             Allow
-          </Button>
-          <Button
-            variant="outline"
-            className={ANSWER}
-            aria-disabled={!read}
-            onClick={() => {
-              if (read) onAnswer("no");
-            }}
-          >
+          </Answer>
+          <Answer read={read} onPress={() => onAnswer("no")}>
             Don't allow
-          </Button>
+          </Answer>
           <label className="flex min-h-10 items-center gap-2 text-xs text-muted-foreground max-sm:min-h-11">
             <input
               type="checkbox"
@@ -164,8 +180,9 @@ export function AppConsent({
     >
       <dl
         ref={box}
-        // A box that scrolls is reached by keyboard.
-        tabIndex={0}
+        // A box that scrolls is reached by keyboard; pinned, the box around it
+        // scrolls instead, and this one only takes focus when the rest is shown.
+        tabIndex={pinned ? -1 : 0}
         aria-label="The call"
         className={cn(
           "relative m-0 grid grid-cols-[fit-content(16ch)_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-lg bg-background px-3 py-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
@@ -253,32 +270,18 @@ export function AppSay({
       pinned={pinned}
       answers={(read) => (
         <>
-          <Button
-            variant="outline"
-            className={ANSWER}
-            aria-disabled={!read}
-            onClick={() => {
-              if (read) onAnswer(true);
-            }}
-          >
+          <Answer read={read} onPress={() => onAnswer(true)}>
             Send
-          </Button>
-          <Button
-            variant="outline"
-            className={ANSWER}
-            aria-disabled={!read}
-            onClick={() => {
-              if (read) onAnswer(false);
-            }}
-          >
+          </Answer>
+          <Answer read={read} onPress={() => onAnswer(false)}>
             Don't send
-          </Button>
+          </Answer>
         </>
       )}
     >
       <p
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls is reached by keyboard
-        tabIndex={0}
+        // A box that scrolls is reached by keyboard; pinned, the box around it scrolls instead.
+        tabIndex={pinned ? undefined : 0}
         className={cn(
           "relative m-0 whitespace-pre-wrap break-words rounded-lg bg-background px-3 py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
           pinned ? "" : "relative max-h-60 overflow-auto",
@@ -317,9 +320,10 @@ export function AppRefused({
           data-app-refused={t}
           className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
         >
-          <span>
-            You did not allow <span className="font-mono">{shownText(t)}</span>: its calls from this
-            screen are refused without asking.
+          <span className="min-w-0">
+            You did not allow{" "}
+            <span className="font-mono [overflow-wrap:anywhere]">{shownName(t)}</span>: its calls
+            from this screen are refused without asking.
           </span>
           <button type="button" className={QUIET_ACTION} onClick={() => onAskAgain(t)}>
             Ask me again
@@ -328,8 +332,9 @@ export function AppRefused({
       ))}
       {tooLarge.map((t) => (
         <li key={`large ${t}`} data-app-too-large={t} className="text-xs text-muted-foreground">
-          {name} asked to call <span className="font-mono">{shownText(t)}</span> with more than can
-          be shown here, so it was not called.
+          {name} asked to call{" "}
+          <span className="font-mono [overflow-wrap:anywhere]">{shownName(t)}</span> with more than
+          can be shown here, so it was not called.
         </li>
       ))}
     </ul>
@@ -393,15 +398,14 @@ function OpenLinkBody({
         <Button variant="outline" className="max-sm:h-11" onClick={() => onAnswer(false)}>
           Cancel
         </Button>
-        <Button
+        <Answer
+          read={read}
+          onPress={() => onAnswer(true)}
+          variant="default"
           className="aria-disabled:opacity-50 max-sm:h-11"
-          aria-disabled={!read}
-          onClick={() => {
-            if (read) onAnswer(true);
-          }}
         >
           Open
-        </Button>
+        </Answer>
       </DialogFooter>
     </>
   );

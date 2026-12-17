@@ -6,7 +6,13 @@
  * must, and as things stand when it does.
  */
 import { type RefObject, useLayoutEffect, useRef } from "react";
-import { APP_DISPLAY_MODES, AppHost, type DisplayMode, type HostContext } from "@/lib/app-bridge";
+import {
+  APP_DISPLAY_MODES,
+  AppHost,
+  type DisplayMode,
+  type Handlers,
+  type HostContext,
+} from "@/lib/app-bridge";
 import { type Caller, callFor } from "@/lib/app-calls";
 import { MAX_HEIGHT } from "@/lib/app-limits";
 import type { QuestionQueue } from "@/lib/app-questions";
@@ -46,7 +52,7 @@ export type FrameEvents = {
 };
 
 /** What the bridge reads as it stands now, without being made again. */
-export type Now = {
+export type FrameState = {
   app: ShownApp;
   apps: AppAccess;
   mode: DisplayMode;
@@ -72,7 +78,7 @@ export function useAppBridge({
   area: RefObject<HTMLElement | null>;
   origin: string;
   html: string;
-  latest: RefObject<Now>;
+  latest: RefObject<FrameState>;
   onOpened: (opened: boolean) => void;
 }): RefObject<AppHost | null> {
   const host = useRef<AppHost | null>(null);
@@ -82,71 +88,94 @@ export function useAppBridge({
     if (win === null) return;
     const stop = new AbortController();
     const now = () => latest.current;
-    const may = () => now().apps.known && now().apps.mine;
-    const h = new AppHost(
+    const bridge = new AppHost(
       (m) => {
         // A frame already gone takes nothing.
         try {
           win.postMessage(m, origin);
         } catch {}
       },
-      {
-        page: () => {
-          onOpened(true);
-          return html;
-        },
-        toolInput: () => now().app.input,
-        toolResult: () => now().app.result,
-        callTool: (name, args) =>
-          callFor(() => callerOf(now()), name, args, {
-            ask: (tool, a) => now().queue.call(tool, a),
-            signal: stop.signal,
-            paced: (stopWait) => now().on.paced(stopWait),
-            tooLarge: (tool) => now().queue.wasTooLarge(tool),
-          }),
-        message: async (text) => {
-          if (!may() || sending.current) return false;
-          sending.current = true;
-          try {
-            if (!(await now().queue.say(text))) return false;
-            // Asked a while: still theirs, and still here, to send.
-            if (stop.signal.aborted || !may()) return false;
-            // What was shown is what is sent: nothing hidden in it reaches the agent.
-            await now().apps.send(shownText(text));
-            return true;
-          } catch {
-            return false;
-          } finally {
-            sending.current = false;
-          }
-        },
-        openLink: async (url) => {
-          if (!may()) return false;
-          const open = await now().queue.openLink(url);
-          if (open && !stop.signal.aborted) window.open(url, "_blank", "noopener,noreferrer");
-          return open;
-        },
-        resize: (px) => now().on.height(px),
-        inline: () => now().on.inline(),
-      },
+      handlersFor({ now, stop: stop.signal, sending, html, onOpened }),
       hostContext(now().app, now().mode, area.current),
     );
-    host.current = h;
+    host.current = bridge;
     // The frame's messages, and nobody else's: its window, from the apps origin.
     const onMessage = (e: MessageEvent) => {
       if (e.source === null || e.source !== win || e.origin !== origin) return;
-      h.receive(e.data);
+      bridge.receive(e.data);
     };
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
-      h.teardown();
+      bridge.teardown();
       stop.abort();
       now().queue.clear();
       host.current = null;
     };
   }, [frame, area, origin, html, latest, onOpened]);
   return host;
+}
+
+/**
+ * What the dashboard does for each thing the app asks, read as things stand
+ * when it asks: a call through the brain's rules, words and links only for
+ * the conversation's person, and only once they say so.
+ */
+function handlersFor({
+  now,
+  stop,
+  sending,
+  html,
+  onOpened,
+}: {
+  now: () => FrameState;
+  /** Aborted when the frame goes. */
+  stop: AbortSignal;
+  /** Whether words are being sent: one message at a time. */
+  sending: RefObject<boolean>;
+  html: string;
+  onOpened: (opened: boolean) => void;
+}): Handlers {
+  const mayAct = () => now().apps.known && now().apps.mine;
+  return {
+    page: () => {
+      onOpened(true);
+      return html;
+    },
+    toolInput: () => now().app.input,
+    toolResult: () => now().app.result,
+    callTool: (name, args) =>
+      callFor(() => callerOf(now()), name, args, {
+        ask: (tool, a) => now().queue.call(tool, a),
+        signal: stop,
+        paced: (stopWait) => now().on.paced(stopWait),
+        tooLarge: (tool) => now().queue.wasTooLarge(tool),
+      }),
+    message: async (text) => {
+      if (!mayAct() || sending.current) return false;
+      sending.current = true;
+      try {
+        if (!(await now().queue.say(text))) return false;
+        // Asked a while: still theirs, and still here, to send.
+        if (stop.aborted || !mayAct()) return false;
+        // What was shown is what is sent: nothing hidden in it reaches the agent.
+        await now().apps.send(shownText(text));
+        return true;
+      } catch {
+        return false;
+      } finally {
+        sending.current = false;
+      }
+    },
+    openLink: async (url) => {
+      if (!mayAct()) return false;
+      const open = await now().queue.openLink(url);
+      if (open && !stop.aborted) window.open(url, "_blank", "noopener,noreferrer");
+      return open;
+    },
+    resize: (px) => now().on.height(px),
+    inline: () => now().on.inline(),
+  };
 }
 
 /** Who calls, as the app's calls read it each time. */

@@ -8,7 +8,7 @@ import { callSessionApp } from "@/api";
 import { ApiError } from "@/api/client";
 import type { CallToolResult } from "@/api/types";
 import { errorResult } from "@/lib/app-bridge";
-import { LONGEST_WAIT, MOST_ASKED, PACED_TRIES } from "@/lib/app-limits";
+import { LONGEST_WAIT_S, MOST_ASKED, PACED_TRIES } from "@/lib/app-limits";
 
 /** The person's yes to a first call: this call, or the tool's calls for the rest of the conversation. */
 export type Consent = "once" | "conversation";
@@ -100,7 +100,7 @@ export async function callFor(
         signal.addEventListener("abort", stopWait);
         const ended = paced?.(stopWait);
         try {
-          await pause(Math.min(err.retryAfter ?? 1, LONGEST_WAIT), wait.signal);
+          await pause(Math.min(err.retryAfter ?? 1, LONGEST_WAIT_S), wait.signal);
         } finally {
           signal.removeEventListener("abort", stopWait);
           ended?.();

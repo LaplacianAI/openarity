@@ -23,7 +23,6 @@ import { ApiError, nextCursorOf } from "@/api/client";
 import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
 import { useAuthConfig, useCurrentTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
-import type { AppAccess } from "@/components/app-view";
 import { useChoose } from "@/components/choose";
 import { Composer } from "@/components/composer";
 import { ConversationView, type Surfaces } from "@/components/conversation-view";
@@ -53,6 +52,7 @@ import {
   openField,
   type Reader,
 } from "@/lib/surface";
+import type { AppAccess } from "@/lib/use-app-bridge";
 import { cn } from "@/lib/utils";
 
 type Tab = "messages" | "runs";

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client";
 
 import { CONSENT_REQUIRED, callFor } from "./app-calls";
-import { LONGEST_WAIT, MOST_ASKED } from "./app-limits";
+import { LONGEST_WAIT_S, MOST_ASKED } from "./app-limits";
 
 const callSessionApp = vi.hoisted(() => vi.fn());
 vi.mock("@/api", () => ({ callSessionApp }));
@@ -93,7 +93,7 @@ describe("callFor", () => {
     const ended = vi.fn();
     const paced = vi.fn(() => ended);
     const done = callFor(() => caller, "reserve", {}, { ...no, paced });
-    await vi.advanceTimersByTimeAsync(LONGEST_WAIT * 1000 - 1);
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_S * 1000 - 1);
     expect(callSessionApp).toHaveBeenCalledTimes(1);
     expect(paced).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
