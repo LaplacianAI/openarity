@@ -276,3 +276,22 @@ func TestAConversationNobodyAnswersIsNotAnswered(t *testing.T) {
 		t.Errorf("log %q; want why", a.log.String())
 	}
 }
+
+// A message whose run cannot start because its bot was removed after the
+// hook read it is kept and told so: stored, unanswered with why, and no run.
+func TestAMessageWhoseBotIsGoneIsKeptAndToldWhy(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.store.runErr = pgx.ErrNoRows
+	got := a.deliverOne(t, delivery("m-1", "still there?"))
+	if got.Message == uuid.Nil {
+		t.Error("the message was not stored")
+	}
+	if !strings.Contains(got.Unanswered, "its bot may have been removed") {
+		t.Errorf("unanswered %q, want why no run started", got.Unanswered)
+	}
+	if got.Run != uuid.Nil || len(a.store.created) != 0 {
+		t.Errorf("run %s, %d created; want none", got.Run, len(a.store.created))
+	}
+}

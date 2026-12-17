@@ -54,7 +54,8 @@ type Store interface {
 	UpdateChannelAndBot(ctx context.Context, ch db.UpdateChannelParams, bot db.UpdateBotParams) (db.Channel, *db.Bot, error)
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
 	GetBot(ctx context.Context, id uuid.UUID) (db.Bot, error)
-	TeamHasAgent(ctx context.Context, arg db.TeamHasAgentParams) (bool, error)
+	// TeamHasAgent, for api.RequireTeamAgent.
+	api.TeamAgents
 	ListChannelsByTeam(ctx context.Context, arg db.ListChannelsByTeamParams) ([]db.ListChannelsByTeamRow, error)
 	DeleteChannel(ctx context.Context, id uuid.UUID) error
 

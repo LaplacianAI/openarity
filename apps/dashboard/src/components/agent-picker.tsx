@@ -13,7 +13,7 @@ import { type Picked, Picker } from "@/components/picker";
 import { PICK_PAGE } from "@/lib/team-settings/catalogue";
 
 /** The team's agents searched by name, a page at a time. */
-export function searchAgents(teamId: string) {
+function searchAgents(teamId: string) {
   return (q: string) =>
     listAgents(teamId, null, { q, limit: PICK_PAGE }).then((page) => ({
       items: page.items.map((a) => ({ id: a.id, name: a.name })),

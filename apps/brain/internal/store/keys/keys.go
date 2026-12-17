@@ -32,7 +32,8 @@ func IsAgentHeld(err error) bool {
 }
 
 // IsAgentKey is whether err is a write naming an agent refused by its key:
-// an agent deleted since it was checked, or one of another team.
+// an agent deleted since it was checked, or one of another team. An agent's
+// own delete refused by a holder is IsAgentHeld's.
 func IsAgentKey(err error) bool {
 	return constraintIn(err, namingKeys)
 }
@@ -41,6 +42,16 @@ func IsAgentKey(err error) bool {
 // channel speaking for the same agent.
 func IsChannelAgentTaken(err error) bool {
 	return constraintIn(err, map[string]bool{"bots_channel_agent_key": true})
+}
+
+// Names is every constraint named here, for a test that holds each to the
+// schema: a key renamed in a migration would otherwise stop matching unseen.
+func Names() []string {
+	names := []string{"bots_channel_agent_key"}
+	for n := range namingKeys {
+		names = append(names, n)
+	}
+	return names
 }
 
 func constraintIn(err error, keys map[string]bool) bool {

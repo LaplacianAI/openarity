@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/keys"
 )
 
 // A message in a builder conversation starts the builder, on the dashboard
@@ -206,6 +207,20 @@ func TestAConversationWhoseAgentIsDeletedIsAnsweredByNobody(t *testing.T) {
 		t.Fatalf("EnsureSession = %+v, %v; want started with its agent", session, err)
 	}
 
+	// While it is there, a message starts its run: the control for the no
+	// run below.
+	first, err := s.InsertMessage(t.Context(), db.InsertMessageParams{
+		ChannelID: ch.ID, SessionID: session.ID, UserID: user, ExternalID: uuid.NewString(), Text: "triage this",
+	})
+	if err != nil {
+		t.Fatalf("InsertMessage: %v", err)
+	}
+	if run, err := s.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
+		ID: uuid.New(), TeamID: team.ID, SessionID: session.ID, UserID: &user, Input: "triage this", MessageID: &first,
+	}); err != nil || run.AgentID == nil || *run.AgentID != agent {
+		t.Fatalf("CreateChannelRun before the delete = agent %v, %v; want its agent's run", run.AgentID, err)
+	}
+
 	if err := s.DeleteAgent(t.Context(), agent); err != nil {
 		t.Fatalf("DeleteAgent: %v", err)
 	}
@@ -247,6 +262,21 @@ func TestTeamHasAgentIsTheTeamsOwnOnly(t *testing.T) {
 		has, err := s.TeamHasAgent(t.Context(), db.TeamHasAgentParams{ID: c.agent, TeamID: mine.ID})
 		if err != nil || has != c.want {
 			t.Errorf("%s: TeamHasAgent = %v, %v; want %v", c.name, has, err, c.want)
+		}
+	}
+}
+
+// Every key store/keys answers for is one the schema has, a constraint or a
+// unique index (whose name a violation of it carries): a key renamed in a
+// migration would otherwise stop matching, and its refusal turn into a 500.
+func TestEveryKeyAnsweredForExists(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	for _, name := range keys.Names() {
+		if n := scalar[int](t, s, `SELECT (SELECT count(*) FROM pg_constraint WHERE conname = $1)
+			+ (SELECT count(*) FROM pg_class WHERE relname = $1 AND relkind = 'i')`, name); n == 0 {
+			t.Errorf("%s is answered for but no constraint has that name", name)
 		}
 	}
 }

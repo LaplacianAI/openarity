@@ -29,6 +29,14 @@ func TestEveryChannelIsGivenItsTeamsHubAgent(t *testing.T) {
 	dashboard := scalar[uuid.UUID](t, s, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'dashboard'`, team)
 	chat := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'u:1', 'direct') RETURNING id`, team, dashboard)
 	builder := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, builder) VALUES ($1, $2, 'u:2', 'direct', true) RETURNING id`, team, dashboard)
+	// A schedule's session on the dashboard is its trigger's, which names
+	// its own agent: the backfill leaves it.
+	maker := mustUser(t, s)
+	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, true, 'daily', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+		team, maker)
+	scheduled := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, schedule_id) VALUES ($1, $2, 'schedule:1', 'direct', $3) RETURNING id`,
+		team, dashboard, schedule)
 
 	if _, err := p.UpTo(t.Context(), sessionsAgentsNamed); err != nil {
 		t.Fatalf("UpTo(%d): %v", sessionsAgentsNamed, err)
@@ -46,6 +54,9 @@ func TestEveryChannelIsGivenItsTeamsHubAgent(t *testing.T) {
 		}
 		if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, builder); got != nil {
 			t.Errorf("the builder's conversation was given agent %v, want none", got)
+		}
+		if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, scheduled); got != nil {
+			t.Errorf("the schedule's session was given agent %v, want none", got)
 		}
 	}
 	given()
@@ -65,6 +76,11 @@ func TestEveryChannelIsGivenItsTeamsHubAgent(t *testing.T) {
 		t.Fatalf("migrating again: %v", err)
 	}
 	given()
+	// Proven by 093660, not left NOT VALID.
+	if n := scalar[int](t, s, `SELECT count(*) FROM pg_constraint
+		WHERE conname IN ('bots_agent_present', 'channels_custom_agent_present') AND convalidated`); n != 2 {
+		t.Errorf("%d of the two checks are validated, want both", n)
+	}
 }
 
 // A team whose agentless bots or custom channels have no hub agent to be

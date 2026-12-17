@@ -10,6 +10,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // A bind moving a sender holds their user, then rewrites the rows that name
@@ -85,15 +86,5 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 // transaction.
 func waitBlockedBy(t *testing.T, raw *pgx.Conn, pid int32) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		var n int
-		if err := raw.QueryRow(t.Context(),
-			`SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&n); err != nil {
-			t.Fatalf("read who waits: %v", err)
-		}
-		if n > 0 {
-			return
-		}
-	}
-	t.Fatal("nothing waited on the held locks")
+	storetest.WaitBlockedOn(t, raw, int(pid), "something waiting on the held locks")
 }
