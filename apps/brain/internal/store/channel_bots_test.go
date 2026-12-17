@@ -161,7 +161,7 @@ func insertBot(t *testing.T, s *Store, team, channel uuid.UUID, agent *uuid.UUID
 }
 
 // insertCustomChannel adds a custom channel named name, with agent as its
-// default (nil for none).
+// default (nil for none), and fails the test if it is refused.
 func insertCustomChannel(t *testing.T, s *Store, team uuid.UUID, name string, agent *uuid.UUID) uuid.UUID {
 	t.Helper()
 	return scalar[uuid.UUID](t, s,
@@ -169,7 +169,8 @@ func insertCustomChannel(t *testing.T, s *Store, team uuid.UUID, name string, ag
 		team, name, agent)
 }
 
-// insertAgentSession adds a direct conversation on channel, started with agent.
+// insertAgentSession adds a direct conversation on channel, started with
+// agent, and fails the test if it is refused.
 func insertAgentSession(t *testing.T, s *Store, team, channel uuid.UUID, ref string, agent uuid.UUID) uuid.UUID {
 	t.Helper()
 	return scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, agent_id)
@@ -350,11 +351,15 @@ func TestATeamsDeleteTakesTheAgentsItsRowsName(t *testing.T) {
 
 	// The kind of each key: a cascade's order is Postgres's, so the outcome
 	// below cannot tell RESTRICT from NO ACTION; the catalogue can.
-	for key, want := range map[string]string{
-		"bots_agent_fkey": "a", "channels_default_agent_fkey": "a", "sessions_agent_fkey": "n",
+	for _, k := range []struct{ table, key, want string }{
+		{"bots", "bots_agent_fkey", "a"},
+		{"channels", "channels_default_agent_fkey", "a"},
+		{"sessions", "sessions_agent_fkey", "n"},
 	} {
-		if got := scalar[string](t, s, `SELECT confdeltype::text FROM pg_constraint WHERE conname = $1`, key); got != want {
-			t.Errorf("%s deletes as %q, want %q (a: no action, n: set null)", key, got, want)
+		got := scalar[string](t, s, `SELECT confdeltype::text FROM pg_constraint
+			WHERE conname = $1 AND conrelid = $2::regclass`, k.key, k.table)
+		if got != k.want {
+			t.Errorf("%s deletes as %q, want %q (a: no action, n: set null)", k.key, got, k.want)
 		}
 	}
 
