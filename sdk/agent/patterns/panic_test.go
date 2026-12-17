@@ -125,12 +125,39 @@ func TestAPlansTurnKeepsItsPanicOverAForwardingOne(t *testing.T) {
 
 	defer func() {
 		raised := recover()
-		if p, ok := raised.(*agent.PanicError); ok && strings.Contains(fmt.Sprint(p.Value), "closed channel") {
-			t.Errorf("the forwarding panic replaced the turn's: %v", p.Value)
-		} else if raised != "tool broke" {
-			t.Errorf("raised %v; want the tool's own panic", raised)
+		if raised == nil {
+			t.Error("the turn returned; want the tool's panic")
+			return
+		}
+		if p, ok := raised.(*agent.PanicError); !ok || p.Value != "tool broke" {
+			t.Errorf("raised %v; want the tool's own panic, not the forwarding one", raised)
 		}
 	}()
 	_, _ = plan{}.act(t.Context(), agent.Input{Events: out, Model: model}, spec(boom), ask("go"))
-	t.Error("the turn returned; want the tool's panic")
+}
+
+// CallTools raises a tool's panic as an *agent.PanicError with the tool's
+// stack whether the tool ran alone or beside others, and it unwraps to the
+// tool's own error.
+func TestCallToolsRaisesAToolsPanicTheSameWayAloneOrBeside(t *testing.T) {
+	t.Parallel()
+
+	broke := errors.New("tool broke")
+	boom := concurrent("boom", func(context.Context) (string, error) { panic(broke) })
+	other := concurrent("other", func(context.Context) (string, error) { return "ok", nil })
+	for name, calls := range map[string][]agent.ToolCall{
+		"alone":  askedFor("boom").ToolCalls,
+		"beside": askedFor("other", "boom").ToolCalls,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				p, ok := recover().(*agent.PanicError)
+				if !ok || !errors.Is(p, broke) || !strings.Contains(string(p.Stack), "TestCallToolsRaisesAToolsPanicTheSameWayAloneOrBeside") {
+					t.Errorf("raised %v; want the tool's panic as a *agent.PanicError with its stack", p)
+				}
+			}()
+			_, _ = CallTools(t.Context(), agent.Input{Spec: spec(boom, other)}, calls)
+		})
+	}
 }

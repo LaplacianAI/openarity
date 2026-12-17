@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime/debug"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/agent"
 )
 
 // maxBackground is how many of a root's delegates may be at work in the
@@ -36,10 +36,6 @@ var errStopping = errors.New("this worker is stopping: no delegate starts in the
 // carries its parent on carries it on too, so asking again would run it twice.
 var errLeftForAnother = errors.New("this delegate has started, but this worker is stopping: another carries it on " +
 	"and its report reaches you as it finishes. Do not ask for it again")
-
-// panicked is what a delegate in the background that panicked is failed
-// with; what it panicked with is logged, never kept on its run.
-const panicked = "the delegate stopped on an internal error"
 
 // mayRunInBackground is whether a delegate may start in the background now:
 // with a life to run on, and no drain begun.
@@ -130,7 +126,7 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 			if p == nil {
 				return
 			}
-			runpanic.Log(runCtx, e.logger, "A delegate in the background panicked", p, debug.Stack(), "run", child.ID)
+			_ = runpanic.Seal(runCtx, e.logger, "A delegate in the background panicked", agent.NewPanicError(p), "run", child.ID)
 			if !held {
 				e.failPanicked(runCtx, child, l)
 			}
@@ -150,7 +146,7 @@ func (e *Executor) runInBackground(ctx context.Context, child db.Run, l Lineage)
 // failPanicked fails child, which panicked while held, and wakes its parent
 // for the report that says so. One not failed is carried on by the sweep.
 func (e *Executor) failPanicked(ctx context.Context, child db.Run, l Lineage) {
-	if _, err := e.finish(ctx, child.ID, l.Worker, "failed", "", panicked); err != nil {
+	if _, err := e.finish(ctx, child.ID, l.Worker, "failed", "", runpanic.ErrPanicked.Error()); err != nil {
 		e.logger.WarnContext(ctx, "A delegate that panicked was not failed; the sweep carries it on", "run", child.ID, "err", err)
 		return
 	}

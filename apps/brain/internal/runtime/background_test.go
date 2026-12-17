@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -402,8 +403,8 @@ func (b *logBook) String() string {
 // A delegate in the background that panics while it runs is failed, its
 // place freed and its parent woken to read why, even when the worker began
 // to stop meanwhile, as one carried on would only panic again. What it
-// panicked with, and where, is in the log, never on the run. (A panic inside
-// the SDK's own run goroutine, as a model or a tool's, is not caught here.)
+// panicked with, and where, is in the log, never on the run. A panic inside
+// the SDK's own run goroutine, as a model's or a tool's, is the next test's.
 func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -437,8 +438,8 @@ func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 			f.exec.WaitBackground()
 
 			got := f.runOf(t, billing.ID)
-			if got.Status != "failed" || got.FinishedAt == nil || deref(got.Error) != panicked {
-				t.Fatalf("billing is %s with %q, want failed with %q", got.Status, deref(got.Error), panicked)
+			if want := runpanic.ErrPanicked.Error(); got.Status != "failed" || got.FinishedAt == nil || deref(got.Error) != want {
+				t.Fatalf("billing is %s with %q, want failed with %q", got.Status, deref(got.Error), want)
 			}
 			waitUntil(t, "the root's wake", func() bool { return f.row(t).Status == "queued" })
 			log := logged.String()
@@ -447,6 +448,34 @@ func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 				t.Errorf("the log does not hold the panic and where it was:\n%s", log)
 			}
 		})
+	}
+}
+
+// A delegate in the background whose model panics is failed the same way:
+// the SDK ends its run, hold seals the panic, and its parent is woken. The
+// child's model is never asked again, so the lock its panic leaves held in
+// scripted is never wanted.
+func TestABackgroundDelegateWhoseModelPanicsIsFailed(t *testing.T) {
+	root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
+	child := newScripted()
+	child.onCall = func() { panic("boom: secret-token-123") }
+	f := newExecFixture(t, root)
+	f.teamLead(t)
+	f.routed(t, root, child)
+	var logged logBook
+	f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+
+	f.mustExecute(t)
+	billing := f.onlyChild(t)
+	f.exec.WaitBackground()
+
+	got := f.runOf(t, billing.ID)
+	if want := runpanic.ErrPanicked.Error(); got.Status != "failed" || deref(got.Error) != want {
+		t.Fatalf("billing is %s with %q, want failed with %q", got.Status, deref(got.Error), want)
+	}
+	waitUntil(t, "the root's wake", func() bool { return f.row(t).Status == "queued" })
+	if log := logged.String(); strings.Count(log, `"msg":"Run panicked"`) != 1 || !strings.Contains(log, "secret-token-123") {
+		t.Errorf("want one Run panicked line holding the panic:\n%s", log)
 	}
 }
 

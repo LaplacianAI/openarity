@@ -2,6 +2,7 @@ package runpanic
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,5 +65,69 @@ func TestSealLeavesAnyOtherErrorAlone(t *testing.T) {
 	}
 	if logged.Len() != 0 {
 		t.Errorf("logged %s; want nothing", logged.String())
+	}
+}
+
+// A panic wrapped by whoever handed it back is sealed all the same.
+func TestSealFindsAWrappedPanic(t *testing.T) {
+	pe := agent.NewPanicError("SELECT secret FROM vault")
+	for name, err := range map[string]error{
+		"wrapped": fmt.Errorf("running pass p1: %w", pe),
+		"joined":  errors.Join(errors.New("recording usage"), pe),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logged bytes.Buffer
+			got := Seal(t.Context(), slog.New(slog.NewJSONHandler(&logged, nil)), "Run panicked", err)
+			if !errors.Is(got, ErrPanicked) || strings.Contains(got.Error(), "secret") {
+				t.Errorf("Seal() = %v; want ErrPanicked", got)
+			}
+			if !strings.Contains(logged.String(), "SELECT secret FROM vault") {
+				t.Errorf("the log does not hold the panic:\n%s", logged.String())
+			}
+		})
+	}
+}
+
+// A goroutine beside a run that panics stops the run with ErrPanicked,
+// logs the panic once, and reads the run's events after it, so the run's
+// sends never block.
+func TestRecoverStopsTheRunAndReadsItsEvents(t *testing.T) {
+	var logged bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logged, nil))
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	events := make(chan agent.Event)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		defer Recover(ctx, logger, "A watcher panicked", events, stop, "pass", "p1")
+		<-events
+		panic("watcher broke")
+	}()
+	for range 10 { // unbuffered: each is read, by the watcher or after it
+		events <- agent.StepEvent{Step: 1}
+	}
+	close(events)
+	<-done
+
+	if cause := context.Cause(ctx); !errors.Is(cause, ErrPanicked) {
+		t.Errorf("the run's cause is %v; want ErrPanicked", cause)
+	}
+	if n := strings.Count(logged.String(), `"msg":"A watcher panicked"`); n != 1 || !strings.Contains(logged.String(), "watcher broke") {
+		t.Errorf("want one line holding the panic:\n%s", logged.String())
+	}
+}
+
+// Recover with nothing to recover does nothing.
+func TestRecoverWithNoPanicDoesNothing(t *testing.T) {
+	var logged bytes.Buffer
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	func() {
+		defer Recover(ctx, slog.New(slog.NewJSONHandler(&logged, nil)), "A watcher panicked", nil, stop)
+	}()
+	if ctx.Err() != nil || logged.Len() != 0 {
+		t.Errorf("a goroutine that did not panic stopped the run (%v) or logged %s", ctx.Err(), logged.String())
 	}
 }

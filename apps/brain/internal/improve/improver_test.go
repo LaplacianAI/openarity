@@ -556,10 +556,17 @@ func TestARunThatFoughtAToolIsDigested(t *testing.T) {
 	}
 }
 
-// panickingClient is a model client that panics with value.
-type panickingClient struct{ value any }
+// panickingClient is a model client that panics with value, once its
+// request's context ends when late is set.
+type panickingClient struct {
+	value any
+	late  bool
+}
 
-func (c panickingClient) Complete(context.Context, agent.Request) (agent.Response, error) {
+func (c panickingClient) Complete(ctx context.Context, _ agent.Request) (agent.Response, error) {
+	if c.late {
+		<-ctx.Done()
+	}
 	panic(c.value)
 }
 
@@ -571,27 +578,37 @@ func (c panickingClient) Stream(context.Context, agent.Request) (agent.Stream, e
 // one cut short at its step limit, keeps what it panicked with in the log
 // alone, and is not tried again.
 func TestAPassThatPanicsFailsWithoutItsValue(t *testing.T) {
-	w := newWorld(t)
-	var logged bytes.Buffer
-	judge := NewJudge(func(agent.Endpoint) (agent.ModelClient, error) {
-		return panickingClient{value: agent.ErrMaxSteps}, nil
-	}, agent.Endpoint{})
-	im, err := NewImprover(w.store, noObjects{}, judge, []string{"react", "plan"}, slog.New(slog.NewJSONHandler(&logged, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.exec(t, `UPDATE agents SET instructions = $2 WHERE id = $1`, w.agent, instructions)
-	pass := w.begin(t, im, plannedPass{TeamID: w.team, AgentID: w.agent, Trigger: triggerDaily})
+	// past its time: the panic comes once the pass's minutes are up, and it
+	// still fails the pass rather than reading as one cut short.
+	for name, late := range map[string]bool{"at once": false, "past its time": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			var logged bytes.Buffer
+			judge := NewJudge(func(agent.Endpoint) (agent.ModelClient, error) {
+				return panickingClient{value: agent.ErrMaxSteps, late: late}, nil
+			}, agent.Endpoint{})
+			im, err := NewImprover(w.store, noObjects{}, judge, []string{"react", "plan"}, slog.New(slog.NewJSONHandler(&logged, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.exec(t, `UPDATE agents SET instructions = $2 WHERE id = $1`, w.agent, instructions)
+			if late {
+				w.exec(t, `UPDATE team_settings SET improvement_pass_minutes = 1 WHERE team_id = $1`, w.team)
+				im.minute = 20 * time.Millisecond
+			}
+			pass := w.begin(t, im, plannedPass{TeamID: w.team, AgentID: w.agent, Trigger: triggerDaily})
 
-	err = im.Run(t.Context(), pass.ID)
+			err = im.Run(t.Context(), pass.ID)
 
-	if !errors.Is(err, runpanic.ErrPanicked) || errors.Is(err, agent.ErrMaxSteps) {
-		t.Fatalf("Run() = %v; want runpanic.ErrPanicked, and not the step limit it panicked with", err)
-	}
-	if passRetryable(err) {
-		t.Error("a pass that panicked would be tried again")
-	}
-	if !strings.Contains(logged.String(), `"msg":"Improver pass panicked"`) || !strings.Contains(logged.String(), pass.ID.String()) {
-		t.Errorf("the log does not keep the panic beside its pass:\n%s", logged.String())
+			if !errors.Is(err, runpanic.ErrPanicked) || errors.Is(err, agent.ErrMaxSteps) {
+				t.Fatalf("Run() = %v; want runpanic.ErrPanicked, and not a limit", err)
+			}
+			if passRetryable(err) {
+				t.Error("a pass that panicked would be tried again")
+			}
+			if !strings.Contains(logged.String(), `"msg":"Improver pass panicked"`) || !strings.Contains(logged.String(), pass.ID.String()) {
+				t.Errorf("the log does not keep the panic beside its pass:\n%s", logged.String())
+			}
+		})
 	}
 }

@@ -118,6 +118,12 @@ func (j *ImproverJob) pass(ctx dbos.Context, input string) (string, error) {
 	}, dbos.WithStepName("fail"), dbos.WithStepMaxRetries(giveUpRetries))
 }
 
+// passRetryable is whether a pass's run is tried again: not once the worker
+// stops, and not once it panicked, as it would most likely panic again.
+func passRetryable(err error) bool {
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, runpanic.ErrPanicked)
+}
+
 func (j *ImproverJob) patternSweep(ctx dbos.Context, in dbos.ScheduledWorkflowInput) (string, error) {
 	return dbos.RunAsStep(ctx, func(sctx context.Context) (string, error) {
 		return in.ScheduledTime.UTC().Format(time.RFC3339), j.sweepPatterns(sctx, in.ScheduledTime)
@@ -240,10 +246,4 @@ func (j *ImproverJob) enqueue(p plannedPass, id string) error {
 		return fmt.Errorf("queuing agent %s's pass: %w", p.AgentID, err)
 	}
 	return nil
-}
-
-// passRetryable is whether a pass's run is tried again: not once the worker
-// stops, and not once it panicked, as it would most likely panic again.
-func passRetryable(err error) bool {
-	return !errors.Is(err, context.Canceled) && !errors.Is(err, runpanic.ErrPanicked)
 }

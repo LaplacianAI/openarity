@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -468,5 +469,35 @@ func TestAReplayThatPanicsKeepsItsValueOutOfItsError(t *testing.T) {
 	if !strings.Contains(logged.String(), "SELECT secret FROM vault") ||
 		!strings.Contains(logged.String(), f.run.ID.String()) {
 		t.Errorf("the log holds neither the panic nor the run replayed:\n%s", logged.String())
+	}
+}
+
+// A replay that panics past its time cap failed, rather than reading as a try
+// that ran over its time.
+func TestAReplayThatPanicsPastItsCapFails(t *testing.T) {
+	f := newReplayFixture(t)
+	runner, err := agent.New(func(agent.Endpoint) (agent.ModelClient, error) {
+		return panickingModel{value: "secret", late: true}, nil
+	}, Patterns()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.replayer = NewReplayer(f.clients, teamRules{}, nil, nil, nil, runner, agent.Endpoint{}).
+		WithLogger(slog.New(slog.NewJSONHandler(io.Discard, nil)))
+
+	out, err := f.replayer.Replay(t.Context(), ReplayInput{
+		Store: f.store, Objects: f.objects, Run: f.run, Limits: ReplayLimits{Time: 20 * time.Millisecond},
+		Messages: []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: "find the customer"}}}},
+	})
+
+	if !errors.Is(err, runpanic.ErrPanicked) || out.Over != nil {
+		t.Errorf("Replay() = over %v, %v; want runpanic.ErrPanicked and not over", out.Over, err)
+	}
+}
+
+// A nil logger leaves the replayer's own, so a replay that panics still logs.
+func TestAReplayerKeepsItsLoggerOverANilOne(t *testing.T) {
+	if r := NewReplayer(nil, teamRules{}, nil, nil, nil, nil, agent.Endpoint{}).WithLogger(nil); r.logger == nil {
+		t.Error("WithLogger(nil) left the replayer with no logger")
 	}
 }

@@ -132,7 +132,9 @@ type Replayer struct {
 // WithLogger logs a replay that panicked to logger, rather than to slog's
 // default.
 func (p *Replayer) WithLogger(l *slog.Logger) *Replayer {
-	p.logger = l
+	if l != nil {
+		p.logger = l
+	}
 	return p
 }
 
@@ -231,6 +233,8 @@ func (p *Replayer) Replay(ctx context.Context, in ReplayInput) (Replayed, error)
 	var used agent.Usage
 	go func() {
 		defer close(watched)
+		defer runpanic.Recover(ctx, p.logger, "A replay's usage watcher panicked", events, stop,
+			"source_run", source, "team", run.TeamID)
 		for e := range events {
 			if u, ok := e.(agent.UsageEvent); ok {
 				used.Add(u.Usage)
@@ -256,6 +260,10 @@ func (p *Replayer) Replay(ctx context.Context, in ReplayInput) (Replayed, error)
 	out.Output, out.Usage, out.Steps, out.Calls = res.Output, res.Usage, res.Steps, r.served()
 	if used.InputTokens+used.OutputTokens > out.Usage.InputTokens+out.Usage.OutputTokens {
 		out.Usage = used
+	}
+	// A panic, in the run or beside it, fails the try even past a cap.
+	if errors.Is(err, runpanic.ErrPanicked) || errors.Is(context.Cause(runCtx), runpanic.ErrPanicked) {
+		return out, runpanic.ErrPanicked
 	}
 	if err != nil {
 		if cause := context.Cause(runCtx); errors.Is(cause, ErrReplayTokens) || errors.Is(cause, ErrReplayTime) {

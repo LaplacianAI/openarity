@@ -143,6 +143,8 @@ func (im *Improver) OnStored(fn func(ctx context.Context, proposalID, teamID uui
 // NewImprover runs passes through the judge's model endpoint. loops are the
 // patterns the brain runs, which a pattern proposal must name.
 func NewImprover(s ImproverStore, objects proposals.Getter, j Judge, loops []string, logger *slog.Logger) (*Improver, error) {
+	// Whoever runs it seals the error it hands back with runpanic.Seal, and
+	// recovers with runpanic.Recover on any goroutine it starts beside a run.
 	runner, err := agent.New(j.clients, patterns.ReAct())
 	if err != nil {
 		return nil, fmt.Errorf("building the improver's runner: %w", err)
@@ -408,6 +410,7 @@ func (im *Improver) try(ctx context.Context, pass db.ImproverPass, settings db.G
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
+		defer runpanic.Recover(ctx, im.logger, "An improver pass's watcher panicked", events, stop, "pass", pass.ID)
 		t.watch(runCtx, events)
 	}()
 	res, err := im.runner.Run(runCtx, agent.Spec{
@@ -438,6 +441,9 @@ func (im *Improver) try(ctx context.Context, pass db.ImproverPass, settings db.G
 		return outcome{}, fmt.Errorf("running pass %s: %w", pass.ID, context.Cause(ctx))
 	case errors.Is(cause, errPassLost):
 		return outcome{lost: true}, nil
+	case errors.Is(err, runpanic.ErrPanicked), errors.Is(cause, runpanic.ErrPanicked):
+		// A panic, in the run or beside it, fails the pass even past a cap.
+		return outcome{}, fmt.Errorf("running pass %s: %w", pass.ID, runpanic.ErrPanicked)
 	case errors.Is(cause, errPassTime), errors.Is(cause, errPassTokens):
 		// Trying again would spend as much again: it stops with what it has.
 		return outcome{report: strings.TrimSpace(report + "\n\nThe pass stopped: " + cause.Error() + "."), cutShort: true}, nil

@@ -445,9 +445,10 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 			return e.parkForDelegates(ctx, row, l, output, false)
 		}
 	}
+	// A panic was logged as it was sealed, with more than this says.
 	if status == "failed" && !errors.Is(runErr, runpanic.ErrPanicked) {
-		// The model too: a provider's own words are never kept, so a model
-		// the gateway cannot route reads only as its status.
+		// The model is named, as a provider's own words are never kept: a
+		// model the gateway cannot route reads only as its status.
 		said, _ := clip(failure)
 		e.logger.WarnContext(ctx, "Run failed",
 			"run", row.ID, "team", row.TeamID, "agent", row.AgentName, "model", model, "error", said)

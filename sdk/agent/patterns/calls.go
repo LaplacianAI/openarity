@@ -28,10 +28,10 @@ import (
 // A context already cancelled makes no call. A cancel that lands as a call
 // starts may still let it start, on the cancelled context.
 //
-// A tool that panics beside others panics here, once the rest of its batch
-// has ended, with an *agent.PanicError: its Error says what the tool panicked
-// with, its Stack where, and it unwraps to the tool's own panic when that was
-// an error. Of several, the earliest call's is raised.
+// A tool that panics panics here as an *agent.PanicError, alone or beside
+// others, once the rest of its batch has ended: its Error says what the tool
+// panicked with, its Stack where, and it unwraps to the tool's own panic when
+// that was an error. Of several, the earliest call's is raised.
 func CallTools(ctx context.Context, in agent.Input, calls []agent.ToolCall) ([]agent.Message, error) {
 	return callTools(ctx, in, toolsOf(in.Spec), calls)
 }
@@ -188,7 +188,8 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 		return out
 	}
 	if len(batch) == 1 {
-		out[0] = answer(ctx, in, box, batch[0], announce(ctx, in, batch[0]))
+		shown := announce(ctx, in, batch[0])
+		out[0] = answerOrRaise(ctx, in, box, batch[0], shown)
 		return out
 	}
 	var (
@@ -231,6 +232,17 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 		}
 	}
 	return out
+}
+
+// answerOrRaise is answer for a call made on the caller's goroutine: a tool
+// that panics panics on as an *agent.PanicError, as one beside others does.
+func answerOrRaise(ctx context.Context, in agent.Input, box toolbox, call, shown agent.ToolCall) outcome {
+	defer func() {
+		if p := recover(); p != nil {
+			panic(agent.NewPanicError(p))
+		}
+	}()
+	return answer(ctx, in, box, call, shown)
 }
 
 // interrupt marks outcomes as calls a cancel kept from starting.

@@ -1113,9 +1113,15 @@ type panickingModel struct {
 	value  any
 	before func()
 	goexit bool
+	// late waits for the run's context to end before panicking, as a panic
+	// past a cap does.
+	late bool
 }
 
-func (m panickingModel) Complete(context.Context, agent.Request) (agent.Response, error) {
+func (m panickingModel) Complete(ctx context.Context, _ agent.Request) (agent.Response, error) {
+	if m.late {
+		<-ctx.Done()
+	}
 	if m.before != nil {
 		m.before()
 	}
@@ -1195,27 +1201,39 @@ func TestARunThatPanicsWithItsOwnErrorStillFails(t *testing.T) {
 	}
 }
 
-// A run cancelled as its model panics ends cancelled, and its panic is still
-// logged, once.
-func TestARunCancelledAsItPanicsLogsThePanicOnce(t *testing.T) {
-	f := newExecFixture(t, newScripted())
-	ctx, stop := context.WithCancelCause(t.Context())
-	defer stop(nil)
-	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
-		return panickingModel{value: "secret", before: func() { stop(ErrCancelled) }}, nil
-	}, agent.Endpoint{})
-	var logged bytes.Buffer
-	f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+// A run stopped as its model panics, cancelled, lost to another worker or
+// with the worker itself stopping, still logs its panic once, and keeps it
+// out of what it says.
+func TestARunStoppedAsItPanicsLogsThePanicOnce(t *testing.T) {
+	errWorkerStops := errors.New("the worker stops")
+	for name, cause := range map[string]error{"cancelled": ErrCancelled, "lost": ErrLostRun, "worker stops": errWorkerStops} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecFixture(t, newScripted())
+			ctx, stop := context.WithCancelCause(t.Context())
+			defer stop(nil)
+			f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) {
+				return panickingModel{value: "secret", before: func() { stop(cause) }}, nil
+			}, agent.Endpoint{})
+			var logged bytes.Buffer
+			f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
 
-	if err := f.execute(t, ctx); err != nil {
-		t.Fatalf("Execute() = %v", err)
-	}
+			err := f.execute(t, ctx)
 
-	if r := f.row(t); r.Status != "cancelled" || strings.Contains(deref(r.Error), "secret") {
-		t.Errorf("run is %s, %q; want cancelled, and nothing of the panic", r.Status, deref(r.Error))
-	}
-	if n := panicLines(&logged); n != 1 {
-		t.Errorf("%d Run panicked lines, want 1:\n%s", n, logged.String())
+			switch {
+			case errors.Is(cause, errWorkerStops):
+				if err == nil || strings.Contains(err.Error(), "secret") {
+					t.Errorf("Execute() = %v; want the worker's stop, and nothing of the panic", err)
+				}
+			case err != nil:
+				t.Fatalf("Execute() = %v", err)
+			}
+			if r := f.row(t); (errors.Is(cause, ErrCancelled) && r.Status != "cancelled") || strings.Contains(deref(r.Error), "secret") {
+				t.Errorf("run is %s, %q; want nothing of the panic on it", r.Status, deref(r.Error))
+			}
+			if n := panicLines(&logged); n != 1 {
+				t.Errorf("%d Run panicked lines, want 1:\n%s", n, logged.String())
+			}
+		})
 	}
 }
 
