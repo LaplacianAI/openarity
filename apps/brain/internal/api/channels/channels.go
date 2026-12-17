@@ -166,7 +166,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	// Before the credentials too: another team's agent never reaches the
 	// provider.
-	if !h.agentOfTeam(w, r, teamID, *req.AgentID) {
+	if !api.RequireTeamAgent(w, r, h.logger, h.store, teamID, *req.AgentID) {
 		return
 	}
 	var replyURL *string
@@ -224,7 +224,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		// The keys hold an agent to the channel's own team, should it go
 		// after it was read.
 		if store.IsAgentKey(err) {
-			http.Error(w, notTeamsAgent, http.StatusBadRequest)
+			http.Error(w, api.NotTeamsAgent, http.StatusBadRequest)
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to create channel", err)
@@ -536,8 +536,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	if !api.DecodeJSON(w, r, &req) {
 		return
 	}
-	if !req.ReplyURL.Set && req.NotifyStrangers == nil && req.ReplyMode == nil && req.AnswersIn == nil &&
-		req.TriggerWord == nil && req.AgentID == nil {
+	if req.empty() {
 		http.Error(w, "send reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id or several",
 			http.StatusBadRequest)
 		return
@@ -548,7 +547,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 				http.StatusBadRequest)
 			return
 		}
-		if !h.agentOfTeam(w, r, row.TeamID, *req.AgentID) {
+		if !api.RequireTeamAgent(w, r, h.logger, h.store, row.TeamID, *req.AgentID) {
 			return
 		}
 	}
@@ -590,10 +589,15 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	params.ReplyMode = req.ReplyMode
 	botParams := db.UpdateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger}
-	// The agent that answers: the bot's, or a custom channel's default.
-	if gateway.HasBots(row.Provider) {
+	// The agent that answers: the bot's, or a custom channel's default (the
+	// dashboard channel was refused above). Only a dashboard conversation
+	// keeps the agent it began with, so the next message in any chat here is
+	// the new agent's; a run the old one has at work finishes as it would.
+	switch {
+	case req.AgentID == nil:
+	case gateway.HasBots(row.Provider):
 		botParams.AgentID = req.AgentID
-	} else {
+	default:
 		params.DefaultAgentID = req.AgentID
 	}
 	var updated db.Channel
@@ -612,10 +616,10 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if store.IsAgentKey(err) {
-		http.Error(w, notTeamsAgent, http.StatusBadRequest)
+		http.Error(w, api.NotTeamsAgent, http.StatusBadRequest)
 		return
 	}
-	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.ConstraintName == "bots_channel_agent_key" {
+	if store.IsChannelAgentTaken(err) {
 		http.Error(w, "another bot in this channel already speaks for that agent", http.StatusConflict)
 		return
 	}
@@ -791,24 +795,6 @@ func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
 	return listedChannel{
 		channel: h.view(row.Channel, listedBot(row)), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
 	}
-}
-
-// notTeamsAgent refuses an agent_id the team has no agent of.
-const notTeamsAgent = "agent_id is not an agent of this team"
-
-// agentOfTeam is whether id is an agent of the team; one of another team, or
-// none, is refused as the same 400, so another team's agents are not told.
-func (h *handler) agentOfTeam(w http.ResponseWriter, r *http.Request, teamID, id uuid.UUID) bool {
-	has, err := h.store.TeamHasAgent(r.Context(), db.TeamHasAgentParams{ID: id, TeamID: teamID})
-	switch {
-	case err != nil:
-		api.Fail(w, h.logger, api.Caller(r), "failed to read the agent", err)
-		return false
-	case !has:
-		http.Error(w, notTeamsAgent, http.StatusBadRequest)
-		return false
-	}
-	return true
 }
 
 // botless are the channels of rows that hold bots and have none: a fault,

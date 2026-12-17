@@ -74,8 +74,8 @@ above the others, so Home serves all four:
    MCP servers and skills; then try it.
 3. **Ask the team something.** Start a conversation and watch it work. The
    question goes to the dashboard's own channel (`POST /sessions`), from the
-   box on Home or from ⌘K; the hub answers it or hands the work on, and the
-   asker lands on the conversation, which shows the run thinking, calling
+   box on Home or from ⌘K; the agent the asker chose answers it or hands the
+   work on, and the asker lands on the conversation, which shows the run thinking, calling
    tools and writing as it happens, and takes their reply.
 4. **Let people in.** Approve senders waiting on a channel and bind each to a
    user, add members to a team, connect a channel.

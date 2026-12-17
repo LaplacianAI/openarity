@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
@@ -146,6 +148,44 @@ func TestASendRetriedWithItsKeyAnswersWhatWasStored(t *testing.T) {
 	}
 	if got := decodeSaid(t, rec); got.MessageID != first.ID || got.SessionID != first.SessionID || got.RunID != nil {
 		t.Fatalf("answered %+v, want the message stored first", got)
+	}
+}
+
+// A retry of a start stored before is that start, even when the agent it
+// named has been deleted since: 200 with what was stored, nothing delivered
+// again, rather than a 400 for an agent the team no longer has.
+func TestAStartRetriedAfterItsAgentIsGoneAnswersWhatWasStored(t *testing.T) {
+	f := newFixture(t)
+	first := db.Message{ID: uuid.New(), ChannelID: f.dashboardID, SessionID: uuid.New(), ExternalID: f.caller.ID.String() + ":k1"}
+	f.store.messages = append(f.store.messages, first)
+	gone := uuid.New()
+
+	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "again", Key: "k1", AgentID: &gone})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s; want 200, the start stored before", rec.Code, rec.Body)
+	}
+	if got := decodeSaid(t, rec); got.MessageID != first.ID || got.SessionID != first.SessionID {
+		t.Errorf("answered %+v, want the message stored first", got)
+	}
+	if len(f.inbox.got) != 0 {
+		t.Errorf("delivered %d messages, want none", len(f.inbox.got))
+	}
+}
+
+// An agent deleted between the check and the conversation's insert is
+// refused by the conversation's key as the check would refuse it: 400, not
+// a failure of the brain's.
+func TestAnAgentGoneBeforeItsConversationIsMadeIsRefused(t *testing.T) {
+	for _, key := range []string{"sessions_agent_fkey", "sessions_agent_in_team"} {
+		t.Run(key, func(t *testing.T) {
+			f := newFixture(t)
+			f.inbox.err = fmt.Errorf("deliver: %w", &pgconn.PgError{Code: "23503", ConstraintName: key})
+
+			rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hi", Key: "k", AgentID: &f.agentID})
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), api.NotTeamsAgent) {
+				t.Errorf("%d %q; want 400 saying %q", rec.Code, rec.Body, api.NotTeamsAgent)
+			}
+		})
 	}
 }
 

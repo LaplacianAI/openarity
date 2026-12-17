@@ -89,6 +89,12 @@ type updateRequest struct {
 	AgentID *uuid.UUID `json:"agent_id"`
 }
 
+// empty is whether the edit sends nothing to change.
+func (r updateRequest) empty() bool {
+	return !r.ReplyURL.Set && r.NotifyStrangers == nil && r.ReplyMode == nil && r.AnswersIn == nil &&
+		r.TriggerWord == nil && r.AgentID == nil
+}
+
 type created struct {
 	channel
 	SigningSecret string `json:"signing_secret,omitempty"`

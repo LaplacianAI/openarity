@@ -37,7 +37,6 @@ func discardLogger() *slog.Logger {
 type fakeStore struct {
 	// foreign are agents the team does not have; every other is its own.
 	foreign map[uuid.UUID]bool
-	asked   []db.TeamHasAgentParams
 	// updateErr fails UpdateChannelAndBot alone.
 	updateErr error
 	channels  []db.Channel
@@ -124,7 +123,6 @@ func (f *fakeStore) keep(b *db.Bot) {
 }
 
 func (f *fakeStore) TeamHasAgent(_ context.Context, arg db.TeamHasAgentParams) (bool, error) {
-	f.asked = append(f.asked, arg)
 	return !f.foreign[arg.ID], nil
 }
 

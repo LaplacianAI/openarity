@@ -14,7 +14,7 @@ import (
 )
 
 // botConversation is a conversation on a Slack channel whose one bot speaks
-// for agent (nil: the team's hub).
+// for agent (nil: an agent made for it, since every bot names one).
 type botConversation struct {
 	conversation
 	bot db.Bot

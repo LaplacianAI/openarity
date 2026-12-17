@@ -6,9 +6,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useId, useMemo } from "react";
 
-import { listAgents, previewSchedule } from "@/api";
+import { previewSchedule } from "@/api";
 import { triggerKeys } from "@/api/scheduled";
 import type { ScheduleWhen } from "@/api/types";
+import { searchAgents } from "@/components/agent-picker";
 import { Choice, Segments } from "@/components/choices";
 import { type Picked, Picker } from "@/components/picker";
 import { Field } from "@/components/registry-bits";
@@ -245,8 +246,8 @@ export function ZoneField({
   );
 }
 
-/** Who runs it: the hub unless one agent is picked. */
-export function AgentField({
+/** Who runs a schedule: the hub unless one agent is picked. */
+export function ScheduleAgentField({
   teamId,
   value,
   onChange,
@@ -267,12 +268,7 @@ export function AgentField({
         max={1}
         value={value ? [value] : []}
         onChange={(next: Picked[]) => onChange(next[0] ?? null)}
-        search={(q) =>
-          listAgents(teamId, null, { q, limit: 20 }).then((p) => ({
-            items: p.items.map((a) => ({ id: a.id, name: a.name })),
-            more: Boolean(p.next_cursor),
-          }))
-        }
+        search={searchAgents(teamId)}
         searchKey={["agents", teamId, "pick"]}
         field={{ id: `${id}-field`, labelId: `${id}-label`, placeholder: "The hub" }}
       />

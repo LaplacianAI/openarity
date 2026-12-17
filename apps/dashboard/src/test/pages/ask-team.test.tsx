@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
-import { NO_MODEL } from "@/lib/ask";
+import { NO_BUILDER_MODEL } from "@/lib/ask";
 import { brain, pageOf, type Reply, type Seen, showAt, TEAM, team } from "@/test/brain";
 
 const { Route: HomeRoute } = await import("@/routes/ui.index");
@@ -101,8 +101,33 @@ describe("asking the team from Home", () => {
       "Choose an agent",
     );
     expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+    // Disabled with the reason beside it, not silently.
+    expect(screen.getByText("Choose who answers it, then ask.")).toBeInTheDocument();
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     expect(posts(seen)).toHaveLength(0);
+  });
+
+  // A retry of the same words to the same agent is one message; to another
+  // agent it is a new start, which the brain must not answer with the first.
+  it("keys a retry by who answers it as well as what was asked", async () => {
+    const { seen } = home(["run:write"], { status: 503, text: "unavailable" });
+    const box = await screen.findByRole("textbox", { name: "Ask the team" });
+    await userEvent.type(box, "Who owns the deploy?");
+    const ask = screen.getByRole("button", { name: "Ask" });
+    await userEvent.click(ask);
+    await screen.findByRole("alert");
+    await userEvent.click(ask);
+    await waitFor(() => expect(posts(seen)).toHaveLength(2));
+
+    await userEvent.click(screen.getByRole("button", { name: /answered by/i }));
+    await userEvent.click(await screen.findByRole("option", { name: "triage" }));
+    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await waitFor(() => expect(posts(seen)).toHaveLength(3));
+
+    const [first, again, other] = posts(seen).map(sent);
+    expect(again?.key).toBe(first?.key);
+    expect(other?.agent_id).toBe(TRIAGE.id);
+    expect(other?.key).not.toBe(first?.key);
   });
 
   // A team with no agent can be asked nothing: it says so, and where to make one.
@@ -136,7 +161,10 @@ describe("asking the team from Home", () => {
     expect(screen.getByRole("button", { name: /answered by/i })).toHaveTextContent(
       "Choose an agent",
     );
-    expect(window.localStorage.getItem(`openarity:answerer:${TEAM}`)).toBeNull();
+    // Kept cleared: the next visit chooses again too.
+    expect(
+      JSON.parse(String(window.localStorage.getItem(`openarity:answerer:${TEAM}`))),
+    ).toBeNull();
   });
 
   it("sends on Ctrl+Enter, and Enter alone is a new line", async () => {
@@ -205,13 +233,13 @@ describe("asking the team from Home", () => {
 
   // The brain stores the message and starts nothing; a conversation that
   // would stay silent is not opened.
-  it("says a team with no model can't be asked, points at its settings, and keeps the question", async () => {
+  it("says why nothing will answer, points at settings when the fix is there, and keeps the question", async () => {
     const { router, seen } = home(["run:write"], {
       status: 201,
       body: {
         ...started,
         run_id: undefined,
-        unanswered: "the team has no model set, so its hub cannot run",
+        unanswered: "the team has no model set, so its builder cannot run",
       },
     });
     const box = await screen.findByRole("textbox", { name: "Ask the team" });
@@ -219,7 +247,7 @@ describe("asking the team from Home", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ask" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(NO_MODEL);
+    expect(alert).toHaveTextContent(NO_BUILDER_MODEL);
     expect(alert).not.toHaveTextContent("orchestrator");
     expect(within(alert).getByRole("link", { name: /Open team settings/ })).toHaveAttribute(
       "href",

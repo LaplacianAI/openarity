@@ -6,13 +6,12 @@
  *
  * Offered on Home and in ⌘K, and only to someone who may start runs.
  */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { ArrowRight, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 
-import { type Progress, startConversation } from "@/api";
-import { type Answerer, AnswererField, useAnswerer } from "@/components/answerer";
+import type { Progress } from "@/api";
+import { type Answerer, AnswererField, unchosen, useAnswerer } from "@/components/answerer";
 import {
   AttachButton,
   AttachedList,
@@ -21,56 +20,23 @@ import {
   useAttachments,
   useProgress,
 } from "@/components/attachments";
-import { useSendKeys } from "@/components/send-key";
+import { useSay } from "@/components/composer";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/input";
-import { type AskRefusal, askProblem, askRefusal, NOT_TEAMS_AGENT, Unanswered } from "@/lib/ask";
-import { sendContent } from "@/lib/attach";
+import { type AskRefusal, askProblem, askRefusal } from "@/lib/ask";
 import { cn } from "@/lib/utils";
 
 /** What starting a run takes in a team. */
 export const RUN_WRITE = "run:write";
 
 /**
- * Starts a conversation with what was asked, and opens it once the brain has
- * stored it. Every list a new run or session would appear in is read again.
+ * Starts a conversation with what was asked, answered by the agent chosen,
+ * and opens it once the brain has stored it: a new conversation as the
+ * composer starts one (`useSay`).
  */
 export function useAsk(teamId: string, answerer: Answerer, onProgress?: Progress) {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const keys = useSendKeys();
-  return useMutation({
-    mutationFn: async ({ text, files = [] }: { text: string; files?: File[] }) => {
-      const agent = answerer.agent;
-      if (!agent) throw new Error("Choose the agent that answers it.");
-      const key = keys.keyFor(sendContent(text, files));
-      const said = await startConversation(
-        teamId,
-        { text, key, agent_id: agent.id },
-        files,
-        onProgress,
-      );
-      // Stored, and nothing will answer it: say why here rather than open a
-      // conversation that will stay silent. Asked again, it is a new message.
-      if (said.unanswered) {
-        keys.done();
-        throw new Unanswered(said.unanswered);
-      }
-      return said;
-    },
-    // An agent deleted since it was chosen is let go, so the next ask picks again.
-    onError: (err) => {
-      if (NOT_TEAMS_AGENT.test(err.message)) answerer.forget();
-    },
-    onSuccess: (said) => {
-      keys.done();
-      void qc.invalidateQueries({ queryKey: ["runs", teamId] });
-      void qc.invalidateQueries({ queryKey: ["summary", teamId] });
-      void qc.invalidateQueries({ queryKey: ["sessions", teamId] });
-      void navigate({ to: "/ui/sessions/$sessionId", params: { sessionId: said.session_id } });
-    },
-  });
+  return useSay(teamId, { kind: "start", answerer }, onProgress);
 }
 
 /** Ctrl+Enter, or ⌘+Enter on a Mac: Enter alone is a new line. */
@@ -167,6 +133,8 @@ export function AskTeam({ teamId }: { teamId: string }) {
             <RefusedFiles a={a} />
           ) : ask.isError ? (
             <Refusal refusal={askRefusal(ask.error)} />
+          ) : unchosen(answerer) ? (
+            <p className="text-muted-foreground">Choose who answers it, then ask.</p>
           ) : null}
         </div>
         <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:flex-nowrap">

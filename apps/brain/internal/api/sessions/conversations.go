@@ -19,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
@@ -67,12 +68,36 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a choice answers a surface in a conversation already begun", http.StatusBadRequest)
 		return
 	}
+	// A retry of a start already stored is that start, answered with what
+	// was stored, even when the agent it named has been deleted since.
+	if h.startedBefore(w, r, teamID, req.Key) {
+		return
+	}
 	if !h.answerable(w, r, teamID, req) {
 		return
 	}
 	// Named by the caller and their key, so a retry of the same start finds
 	// the conversation it began rather than beginning another.
 	h.say(w, r, teamID, u.ID.String()+":"+req.Key, req, http.StatusCreated)
+}
+
+// startedBefore is whether the caller's start with this key was stored
+// before, answering it 200 with what was stored when it was.
+func (h *handler) startedBefore(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, key string) bool {
+	u := api.Caller(r)
+	ch, err := h.store.DashboardChannel(r.Context(), teamID)
+	if err != nil {
+		// Read again by say, which answers for it.
+		return false
+	}
+	m, err := h.store.GetMessageByExternalID(r.Context(), db.GetMessageByExternalIDParams{
+		ChannelID: ch.ID, ExternalID: u.ID.String() + ":" + key,
+	})
+	if err != nil {
+		return false
+	}
+	api.WriteJSON(w, h.logger, http.StatusOK, said{SessionID: m.SessionID, MessageID: m.ID})
+	return true
 }
 
 // answerable is whether a start names who answers it: the builder, or an
@@ -89,16 +114,7 @@ func (h *handler) answerable(w http.ResponseWriter, r *http.Request, teamID uuid
 		http.Error(w, "agent_id is required: name the agent that answers this conversation, or set builder", http.StatusBadRequest)
 		return false
 	}
-	has, err := h.store.TeamHasAgent(r.Context(), db.TeamHasAgentParams{ID: *req.AgentID, TeamID: teamID})
-	switch {
-	case err != nil:
-		api.Fail(w, h.logger, api.Caller(r), "failed to read the agent", err)
-		return false
-	case !has:
-		http.Error(w, "agent_id is not an agent of this team", http.StatusBadRequest)
-		return false
-	}
-	return true
+	return api.RequireTeamAgent(w, r, h.logger, h.store, teamID, *req.AgentID)
 }
 
 // sendMessage is a person writing in a conversation of theirs on the
@@ -159,6 +175,12 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 	// in as is no one now.
 	if errors.Is(err, gateway.ErrSenderGone) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	// The agent deleted, or moved, between the check and the conversation's
+	// insert: refused as one the team does not have, as the check would.
+	if store.IsAgentKey(err) {
+		http.Error(w, api.NotTeamsAgent, http.StatusBadRequest)
 		return
 	}
 	if err != nil {

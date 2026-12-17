@@ -262,7 +262,7 @@ export type MemberChange = { role?: string; name?: string };
 export type Session = {
   id: string;
   channel_id: string | null;
-  /** A dashboard conversation the team's builder answers, rather than its hub. */
+  /** A dashboard conversation the team's builder answers, rather than an agent of the team. */
   builder?: boolean;
   /** The schedule whose own conversation this is; absent on any other. */
   schedule_id?: string;
@@ -363,7 +363,7 @@ export type Run = {
    * brain from before the field sends none.
    */
   waiting_for?: RunWaitingFor | null;
-  /** Started for the team rather than for an agent: its agent is the team's hub. */
+  /** An API run (POST /runs) that named no agent: its agent is the team's hub. No conversation on a channel is the hub's. */
   hub: boolean;
   /** The team's builder, which proposes blueprints and writes nothing. Optional: older brains send none. */
   builder?: boolean;
